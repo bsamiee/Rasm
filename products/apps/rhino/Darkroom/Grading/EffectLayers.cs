@@ -179,7 +179,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                     Rules = new([(s_dot, ViewStyle.Unpainted with {
                     Shape = new Shape.Capsule(),
                     Strokes = enabled ? [] : Seq(new Stroke(ink)),
-                    Fills = enabled ? Seq<Material>(new Material.Solid(ink)) : [],
+                    Fills = enabled ? Seq<Paint>(new Paint.Solid(ink)) : [],
                     Lengths = [(StyleLength.Stroke, new Metric.Stems(1f))],
                 })])
                 },

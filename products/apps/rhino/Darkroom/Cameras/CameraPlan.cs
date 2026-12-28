@@ -362,7 +362,7 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
         return new(s_plane.Center, new Mark(new Figure.Points([cue.Position]) { Marker = Some(s_diamond) }) {
             Key = Some(key),
             Inspect = false,
-            Style = MarkStyle(s_cue, Station(timing) with { Fills = Seq<Material>(new Material.Solid(Gray(0.58f))) }, active, Hover.Exists(held => held.Within(key))),
+            Style = MarkStyle(s_cue, Station(timing) with { Fills = Seq<Paint>(new Paint.Solid(Gray(0.58f))) }, active, Hover.Exists(held => held.Within(key))),
             Behavior = Behavior.None with {
                 Part = Some<Part>(new Part.Press(_ => CameraGuides.Visit(Room, entry, cue, nearby, label))),
                 Help = new Adaptive(_ => Note(caption)),
@@ -397,7 +397,7 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
     private static ViewStyle Covered(KeyPlanCamera camera, TimingCurve timing) {
         ViewStyle Emphasis(float fill, float edge, float width)
             => new() {
-                Fills = camera.Field.Count < 3 ? [] : Seq<Material>(new Material.Gradient(new ColorRamp.Smooth([
+                Fills = camera.Field.Count < 3 ? [] : Seq<Paint>(new Paint.Gradient(new ColorRamp.Smooth([
                     new Stop(Gray(fill), Fraction.MinValue),
                     new Stop(Gray(fill * 0.42f), Fraction.Half),
                     new Stop(Gray(0f), Fraction.MaxValue),
@@ -419,7 +419,7 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
         static ViewStyle Ink(float alpha) => new() { Strokes = Seq(new Stroke(Gray(alpha))) };
         ViewStyle pointed = Ink(1f);
         return Ink(0.68f) with {
-            Fills = Seq<Material>(),
+            Fills = Seq<Paint>(),
             Lengths = [(StyleLength.Reach, new Metric.Points(StationReach))],
             States = [(StyleState.Chosen, Ink(0.87f)),
                 (StyleState.Hovered, pointed), (StyleState.Focused, pointed)],

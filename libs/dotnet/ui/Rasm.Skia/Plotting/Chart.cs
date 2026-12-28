@@ -121,7 +121,7 @@ public closed record Legend : View.Component {
                 None: static () => s_strip))) {
                 Guides = [new Guide(plane.Along)],
                 Style = new(StyleRole.Legend) {
-                    Rules = new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Data())), Scale = Axis.Ramp }))),
+                    Rules = new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Data())), Scale = Axis.Ramp }))),
                 },
             }.Stretched(plane.Along);
         }

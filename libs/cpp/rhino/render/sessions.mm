@@ -1,3 +1,5 @@
+#include "sessions.h"
+
 #include <RhRdkPlugIn.h>
 #include <RhRdkSdkRender.h>
 #include <RhinoSdkRenderFrame.h>
@@ -24,7 +26,6 @@
 #include "rhino/values/identities.h"
 #include "rhino/values/identities.hpp"
 #include "rhino/values/threads.hpp"
-#include "windows.h"
 #include "windows.hpp"
 
 namespace rhino::render {

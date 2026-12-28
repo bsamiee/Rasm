@@ -21,6 +21,6 @@ public sealed class MeshBooleanTests {
             Cutting = new MeshCutting { SplitAtCoplanar = coplanar, CreateNgons = ngons },
             ResolveSelfIntersections = split,
         };
-        _ = await Expect.FailReasonAsync(operation.Run(ModelGrid.Model, new Operands<Mesh>([solid], [cutter])), RhinoReason.Unsupported);
+        _ = await Expect.FailReasonAsync(operation.Run(ModelGrid.Model, new Operands<Mesh>([solid], Seq(cutter))), RhinoReason.Unsupported);
     }
 }

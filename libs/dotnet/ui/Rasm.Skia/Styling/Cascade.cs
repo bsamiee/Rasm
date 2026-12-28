@@ -113,7 +113,7 @@ internal sealed record RoleStyle {
 
     // --- [CHANNELS]
 
-    internal Seq<Material> Fills => Cascaded.Fills.IfNone([]);
+    internal Seq<Paint> Fills => Cascaded.Fills.IfNone([]);
     internal Seq<Stroke> Strokes => Cascaded.Strokes.IfNone([]);
     internal ColorValue Text => Cascaded.Text.IfNone(s_inherited);
     internal Seq<Shadow> Shadows => Cascaded.Shadows.IfNone([]);
@@ -127,10 +127,10 @@ internal sealed record RoleStyle {
     private ViewStyle Accessible(ViewStyle style)
         => Phase.Has(StyleState.LessTransparency) ? style with {
             Backdrop = style.Backdrop.Map(static Backdrop (_) => new Backdrop.Solid()),
-            Fills = style.Fills.Map(static fills => fills.Map(static Material (fill) => fill switch {
-                Material.Solid { Color: ColorValue.Fixed fixedColor } when (float)fixedColor.Alpha is > 0f && fixedColor.Color.Alpha.A is > 0d
-                    => new Material.Solid(fixedColor with { Alpha = Fraction.MaxValue, Color = fixedColor.Color.WithAlpha(1d) }),
-                Material.Solid { Color: ColorValue.Ground ground } when (float)ground.Alpha is > 0f => new Material.Solid(ground with { Alpha = Fraction.MaxValue }),
+            Fills = style.Fills.Map(static fills => fills.Map(static Paint (fill) => fill switch {
+                Paint.Solid { Color: ColorValue.Fixed fixedColor } when (float)fixedColor.Alpha is > 0f && fixedColor.Color.Alpha.A is > 0d
+                    => new Paint.Solid(fixedColor with { Alpha = Fraction.MaxValue, Color = fixedColor.Color.WithAlpha(1d) }),
+                Paint.Solid { Color: ColorValue.Ground ground } when (float)ground.Alpha is > 0f => new Paint.Solid(ground with { Alpha = Fraction.MaxValue }),
                 _ => fill,
             }).Strict()),
         } : style;

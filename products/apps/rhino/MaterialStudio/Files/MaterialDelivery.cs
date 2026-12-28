@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Text.Json;
-using MaterialStudio.Viewport;
 using Rasm.Imaging.Materials;
 using Rasm.Metal.Materials;
 using Rasm.RhinoCommon.Documents;
@@ -32,11 +31,11 @@ internal static class MaterialDelivery {
 
     // --- [DESIGNS]
 
-    internal static IO<MaterialSample> Open(FilePath file)
+    internal static IO<MaterialAppearance> Open(FilePath file)
         => MaterialBake.InBackground(Matches(file, SurfaceExtension)
-            ? TextureSet.Read(file.To()).Bind(MaterialBake.Import).Map<MaterialSample>(static material => new MaterialSample.Physical(material))
+            ? TextureSet.Read(file.To()).Bind(MaterialBake.Import).Map<MaterialAppearance>(static material => material)
             : IO.liftAsync(env => File.ReadAllTextAsync(file.To(), env.Token)).Bind(text => IO.lift(() =>
-                MaterialDesign.From(text).Map<MaterialSample>(design => new MaterialSample.Formed(new MaterialFinish(design.At(file.Folder.To())))))));
+                MaterialDesign.From(text).Map<MaterialAppearance>(design => new MaterialFinish(design.At(file.Folder.To()))))));
 
     internal static bool IsSample(FilePath file) => Matches(file, DesignExtension) || Matches(file, SurfaceExtension);
 
@@ -61,7 +60,7 @@ internal static class MaterialDelivery {
 
     internal static IO<Unit> Save(RhinoDoc doc, MaterialFinish finish)
         => from file in Ask(doc, FileChoice.Save, "Save Design", DesignExtension.To())
-           from design in IO.lift(() => finish.Design.Relocated(file.Folder.To(), path => MetalMaterial.FindAsset(doc, path))).OnMainThread
+           from design in IO.lift(() => finish.Design.Relocated(file.Folder.To(), path => DesignMaterial.FindAsset(doc, path))).OnMainThread
            from saved in FilePublication.Write(file, stream => IO.lift(() => stream.Write(System.Text.Encoding.UTF8.GetBytes(design.To()))), durability: Durability.Atomic)
            select unit;
 
@@ -84,17 +83,17 @@ internal static class MaterialDelivery {
     // --- [TILES]
 
     private static IO<MaterialMaps> Baked(RhinoDoc doc, MaterialFinish finish, int texels, TextureProfile profile)
-        => from design in MetalMaterial.Resolve(finish.Design, doc)
+        => from design in DesignMaterial.Resolve(finish.Design, doc)
            from library in IO.lift(design.Library)
-           from maps in MaterialBake.InBackground(library.Baked(design, profile, texels, width: design.Width))
+           from maps in MaterialBake.InBackground(library.Baked(design, profile, texels, width: finish.Formed))
            select maps with { Span = finish.Width };
 
     internal static IO<Unit> Archive(RhinoDoc doc, MaterialFinish finish, int texels)
         => from file in Ask(doc, FileChoice.Save, "Save All Channels", Rasm.Imaging.Files.ImageFile.Exr.Suffix)
-           from design in MetalMaterial.Resolve(finish.Design, doc)
+           from design in DesignMaterial.Resolve(finish.Design, doc)
            from library in IO.lift(design.Library)
            from saved in MaterialBake.InBackground(FilePublication.Write(file,
-               stream => library.Archive(design, stream, texels, span: finish.Width, width: design.Width), durability: Durability.Atomic))
+               stream => library.Archive(design, stream, texels, span: finish.Width, width: finish.Formed), durability: Durability.Atomic))
            select unit;
 
     internal static IO<Unit> Pack(RhinoDoc doc, MaterialFinish finish, int texels, TextureProfile profile)
@@ -115,13 +114,13 @@ internal static class MaterialDelivery {
     // --- [OBJECTS]
 
     internal static IO<Unit> ObjectTextures(RhinoDoc doc, int texels, BakeSide side)
-        => Prompt.Of("Select an object or a face to bake its assigned textures", new ObjectRequest(Placement.Surfaces) {
+        => Prompt.Of("Select an object or a face to bake its assigned textures", new ObjectRequest(SurfaceTarget.Shapes) {
             Scope = Some(SelectionScope.SubObjects),
-            Filter = Some<GetObjectGeometryFilter>((_, _, component) => !component.IsSet || (side is BakeSide.Front && Placement.Face(component))),
+            Filter = Some<GetObjectGeometryFilter>((_, _, component) => !component.IsSet || (side is BakeSide.Front && SurfaceTarget.IsFace(component))),
         },
             rows => from found in Calls.Of(rows[0].Object)
                     let part = rows[0].GeometryComponentIndex
-                    from material in BakeSurface.Assigned(found, part, side)
+                    from material in new SurfaceTarget(found.Id, part).Material(doc, side)
                     from target in Ask(doc, FileChoice.Save, "Save Object Texture Manifest", DesignExtension.To())
                     from slots in Slots(material)
                     let bake = new TextureBake(new BakeSurface(found) { Material = Some(material) }, new Size(texels, texels), side) { AllowCancel = true }
@@ -130,9 +129,9 @@ internal static class MaterialDelivery {
 
     private static IO<Seq<MaterialSlot>> Slots(RenderMaterial material)
         => material switch {
-            MetalMaterial formed => from finish in IO.lift(formed.Binding.Read)
-                                    from render in formed.Prepare()
-                                    select render.SlotsFor(finish),
+            DesignMaterial formed => from finish in IO.lift(formed.Binding.Read)
+                                     from render in formed.Baked()
+                                     select render.SlotsFor(finish),
             _ => (from surface in Scopes.Acquired(Calls.Of(() => material.ToMaterial(RenderTexture.TextureGeneration.Allow)))
                   from textures in Scopes.Acquired(IO.lift(() => Conversions.Rows(surface.GetTextures())))
                   select textures.Filter(static texture => texture.Enabled).Map(static texture => texture.TextureType).Distinct()

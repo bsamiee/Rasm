@@ -9,12 +9,12 @@ namespace Rasm.Skia.Media;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record Material {
-    public sealed record Solid(ColorValue Color) : Material {
+public closed record Paint {
+    public sealed record Solid(ColorValue Color) : Paint {
         internal override Option<SKShader> Shader(PaintTarget target) => target.Resolve(Color).Map(static color => SKShader.CreateColor(color, SkiaColors.Srgb));
     }
 
-    public sealed record Gradient(ColorRamp Ramp, GradientShape Shape) : Material {
+    public sealed record Gradient(ColorRamp Ramp, GradientShape Shape) : Paint {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Matrix3x2 UnitTransform { get; init; } = Matrix3x2.Identity;
 
@@ -32,17 +32,17 @@ public closed record Material {
         }
     }
 
-    public sealed record Drawn : Material {
+    public sealed record Effect : Paint {
         private readonly RuntimeEffect<SKShader> _effect;
 
-        private Drawn(RuntimeEffect<SKShader> effect) => _effect = effect;
+        private Effect(RuntimeEffect<SKShader> effect) => _effect = effect;
 
         [MethodShape]
-        public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
-            HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
+        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
+            HashMap<string, Paint> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
             HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
             => RuntimeEffect<SKShader>.Validated(SKRuntimeEffect.CreateShader, static (program, values, effects, local) => program.ToShader(values, effects, local),
-                sksl, colors, lengths, children, uniforms, nativeChildren).Map(static effect => new Drawn(effect));
+                sksl, colors, lengths, children, uniforms, nativeChildren).Map(static effect => new Effect(effect));
 
         internal override PaintInputs Inputs => _effect.Inputs;
 
@@ -50,7 +50,7 @@ public closed record Material {
             => _effect.Bound(target, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
     }
 
-    public sealed record Hatch(ColorValue Color, float Angle, float Spacing, float Width) : Material {
+    public sealed record Hatch(ColorValue Color, float Angle, float Spacing, float Width) : Paint {
         private bool Valid => Spacing is > 0f and < float.PositiveInfinity && Width is > 0f and < float.PositiveInfinity && float.IsFinite(Angle);
 
         internal SKPaint Lined(SKColorF color) {
@@ -62,7 +62,7 @@ public closed record Material {
             => Valid ? target.Resolve(Color).Bind(color => Lined(color).Using(paint => Pictured(target.Frame, canvas => canvas.DrawRect(target.Frame, paint)))) : None;
     }
 
-    public sealed record Skin(SKImage Source, SKRectI Center) : Material {
+    public sealed record NinePatch(SKImage Source, SKRectI Center) : Paint {
         public SKFilterMode Sampling { get; init; } = SKFilterMode.Linear;
 
         internal override Option<SKShader> Shader(PaintTarget target) => Pictured(target.Frame, canvas => Draw(canvas, target.Frame));
@@ -76,7 +76,7 @@ public closed record Material {
         }
     }
 
-    public sealed record Noise(float Frequency, int Octaves) : Material {
+    public sealed record Noise(float Frequency, int Octaves) : Paint {
         public float Seed { get; init; }
         public bool Turbulent { get; init; }
         public Option<SKSizeI> Tile { get; init; }
@@ -89,7 +89,7 @@ public closed record Material {
         }
     }
 
-    public sealed record Image(SKImage Source) : Material {
+    public sealed record Image(SKImage Source) : Paint {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Option<SKShaderTileMode> Vertical { get; init; }
         public SKSamplingOptions Sampling { get; init; } = new(SKFilterMode.Linear);
@@ -109,7 +109,7 @@ public closed record Material {
         }
     }
 
-    public sealed record Art(Icon Icon) : Material {
+    public sealed record Art(Icon Icon) : Paint {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Option<Matrix3x2> Transform { get; init; }
 

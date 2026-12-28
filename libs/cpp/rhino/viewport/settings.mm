@@ -1,3 +1,5 @@
+#include "settings.h"
+
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -14,7 +16,6 @@
 #include <vector>
 
 #include "displays.hpp"
-#include "pipelines.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/enumerations.hpp"

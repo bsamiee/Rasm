@@ -42,6 +42,7 @@
 #include "rhino/viewport/picks.hpp"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
+#include "rhino/viewport/settings.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/hosts/attachments.h"

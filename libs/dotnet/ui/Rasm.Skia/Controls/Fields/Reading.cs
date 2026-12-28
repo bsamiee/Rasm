@@ -233,7 +233,7 @@ public sealed partial class Polarity {
 public sealed partial class ColorMode {
     public static readonly ColorMode Value = new(static color => new StyleSheet([(StyleRole.Stat, ViewStyle.Empty with { Text = Some(color) })]));
     public static readonly ColorMode Background = new(static color => new StyleSheet([(StyleRole.Card, ViewStyle.Empty with {
-        Fills = Some(Seq<Material>(new Material.Solid(color))),
+        Fills = Some(Seq<Paint>(new Paint.Solid(color))),
         Text = Some<ColorValue>(new ColorValue.Contrasting(color, [new ColorValue.Ink(Ink.Strong), new ColorValue.Ground()])),
     })]));
 

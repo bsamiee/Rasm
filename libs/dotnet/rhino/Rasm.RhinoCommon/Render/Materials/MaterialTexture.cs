@@ -28,6 +28,8 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
     private sealed record Channel(TextureType Role, material_property Input, params Seq<string> Names) {
         internal bool Color { get; init; }
         internal bool Floating { get; init; }
+        internal uint Kept { get; init; } = uint.MaxValue;
+        internal uint Reduced { get; init; }
         internal Seq<material_property> Sources { get; init; } = Input.Sources;
         internal Func<material_texel, Vector4, Vector3> Read { get; init; } = static (_, sample) => new Vector3(sample.X);
     }
@@ -39,7 +41,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         new(TextureType.PBR_Metallic, material_property.metalness, "metallic", "metalness", "metal"),
         new(TextureType.PBR_Roughness, material_property.resolved_roughness, "roughness", "specularroughness", "rough"),
         new(TextureType.PBR_Specular, material_property.specular, "specular") {
-            Sources = [material_property.specular, material_property.ior], Floating = true,
+            Sources = [material_property.specular, material_property.ior], Floating = true, Kept = 0b1000u,
             Read = static (texel, sample) => new Vector3((float)(sample.W * PhysicalMaterial.SpecularFor(texel.surface.ior))),
         },
         Tint(TextureType.PBR_SpecularTint, material_property.specular, "speculartint"),
@@ -54,9 +56,10 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         Normal(TextureType.PBR_ClearcoatBump, material_property.coat_normal, "clearcoatbump", "coatnormal", "clearcoatnormal"),
         Weight(TextureType.PBR_Subsurface, material_property.subsurface, "subsurface", "subsurfaceweight"),
         new(TextureType.PBR_SubsurfaceScattering, material_property.subsurface, "subsurfacecolor", "subsurfacescattering") {
-            Color = true, Read = static (_, sample) => sample.AsVector3(),
+            Color = true, Kept = 0b0111u, Read = static (_, sample) => sample.AsVector3(),
         },
         new(TextureType.PBR_SubsurfaceScatteringRadius, material_property.subsurface_radius, "subsurfaceradius", "subsurfacescatteringradius") {
+            Kept = 0u, Reduced = 0b0111u,
             Read = static (_, sample) => new Vector3(Vector3.Dot(sample.AsVector3(), Gamut.StandardRgb.Luminance)),
         },
         new(TextureType.PBR_Emission, material_property.emission, "emissive", "emission", "emissioncolor") {
@@ -64,7 +67,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         },
         new(TextureType.PBR_AmbientOcclusion, material_property.visibility, "ao", "occlusion", "ambientocclusion"),
         new(TextureType.PBR_Alpha, material_property.opacity, "alpha", "cutout", "opacity"),
-        new(TextureType.Opacity, material_property.transmission, "pbropacity") { Read = static (_, sample) => new Vector3(1f - sample.W) },
+        new(TextureType.Opacity, material_property.transmission, "pbropacity") { Kept = 0b1000u, Read = static (_, sample) => new Vector3(1f - sample.W) },
         new(TextureType.PBR_OpacityIor, material_property.ior, "ior", "opacityior", "refractionior") { Floating = true },
         new(TextureType.PBR_OpacityRoughness, material_property.resolved_roughness, "opacityroughness", "transmissionroughness"),
         Normal(TextureType.Bump, material_property.normal, "bump", "normal", "normalgl", "nor", "norgl", "norm", "nrm", "nrmgl", "normalopengl"),
@@ -83,6 +86,13 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
 
     public static Seq<TextureType> Roles { get; } = s_channels.Map(static channel => channel.Role).Strict();
     internal static Seq<material_property> Properties { get; } = s_channels.Bind(static channel => channel.Sources).Distinct().Strict();
+
+    internal static (uint Kept, uint Reduced) Carried(material_property property)
+        => s_channels.Fold((Kept: 0u, Reduced: 0u), (held, channel) => (channel.Input == property, channel.Sources.Exists(source => source == property)) switch {
+            (true, _) => (held.Kept | channel.Kept, held.Reduced | channel.Reduced),
+            (false, true) => (uint.MaxValue, held.Reduced),
+            (false, false) => held,
+        });
 
     internal static Seq<TextureType> Supplied(MaterialMaps maps) {
         FrozenSet<material_property> inputs = maps.Constants.Map(static channel => channel.Property)
@@ -220,7 +230,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
             select Sampled(role, file, projection, heightSpan, scatteringRadius) with { Linear = Some(!Colored(role)) });
 
     private static Channel Weight(TextureType role, material_property input, params Seq<string> names)
-        => new(role, input, names) { Read = static (_, sample) => new Vector3(sample.W) };
+        => new(role, input, names) { Kept = 0b1000u, Read = static (_, sample) => new Vector3(sample.W) };
 
     private static Channel Normal(TextureType role, material_property input, params Seq<string> names)
         => new(role, input, names) {
@@ -230,6 +240,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
 
     private static Channel Tint(TextureType role, material_property input, string name)
         => new(role, input, name) {
+            Kept = 0u, Reduced = 0b0111u,
             Sources = material_property.color.Sources.Add(input),
             Read = static (texel, sample) => {
                 Vector3 direction = texel.surface.WeightedBase - Vector3.One;

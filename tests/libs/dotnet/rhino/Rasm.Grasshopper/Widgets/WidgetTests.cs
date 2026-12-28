@@ -17,6 +17,8 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Styling;
+using Rhino;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Widgets;
@@ -38,6 +40,15 @@ internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
                 Placement = new Placement.Viewport(new ViewportWidget<WidgetState>(new WidgetDefinition<WidgetState>(static _ => Widget.Empty), TimeProvider.System)),
             }),
     };
+}
+
+internal sealed class Lantern : IDefined<ObjectDefinition> {
+    internal static Atom<Seq<int>> Lit { get; } = Atom(Seq<int>());
+
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x6be1d0f4, 0x92a7, 0x4c3e, 0xa8, 0x5b, 0x1f, 0x70, 0xc6, 0x3d, 0x9e, 0x24),
+        static (int level) => new Previewed<int>(level, new Func<RhinoDoc, IO<Unit>>(_ => Scopes.Acquired(
+            Lit.SwapIO(held => held.Add(level)), _ => Lit.SwapIO(held => held.Filter(other => other != level)).Map(unit)).Map(unit))));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -87,6 +98,36 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 });
             }).OnMainThread
             select unit).Bracket());
+
+    // --- [PREVIEWS]
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task APreviewStaysUntilTheNextResultShowsAndLeavesWithAHiddenComponent() {
+        RhinoDoc model = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from graph in Definition.With<Lantern>(Garden.TreeFromList([1]))
+            let lit = HostEvent.Of(Lantern.Lit)
+            from seen in IO.lift(static () => Atom(Seq<Seq<int>>()))
+            from watched in lit.Subscribe(levels => ignore(seen.Swap(held => held.Add(levels))))
+            from activated in IO.lift(() => {
+                graph.Document.Display.Enabled = true;
+                graph.Document.Display.DrawMeshes = true;
+                graph.Document.State = DocumentState.Active;
+            })
+            from first in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels == Seq(1), unit)),
+                DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless).Map(unit))
+            from second in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels == Seq(2), unit)),
+                IO.lift(() => graph.Component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList([2]))
+                    >> DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless).Map(unit))
+            from hidden in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels.IsEmpty, unit)),
+                IO.lift(() => graph.Component.Display = ObjectDisplay.Hidden).Map(unit))
+            from observed in IO.lift(() => {
+                Assert.Equal<Seq<int>>([[1], [1, 2], [2], []], seen.Value);
+                Assert.Empty(model.Objects.GetObjectList(ObjectType.AnyObject));
+            })
+            select unit));
+    }
 
     // --- [ASSIGNMENTS]
 

@@ -20,7 +20,7 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "rhino/values/errors.h"
-#include "rhino/viewport/depth.h"
+#include "rhino/viewport/scenes.h"
 #include "rhino_host/runtime.hpp"
 
 namespace bench {
@@ -122,11 +122,19 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
                 const auto start = std::size_t{width} * top;
                 const auto rows = end - top;
                 const auto count = std::size_t{width} * rows;
-                return std::bind_front<rhino_depth_scene_render>(&ready, top, rows, std::span{depths}.subspan(start, count).data(), std::span{ids}.subspan(start, count).data(), count);
+                return rhino_depth_band{
+                    .area = {.x = 0, .y = static_cast<int>(top), .width = static_cast<int>(width), .height = static_cast<int>(rows)},
+                    .comparison = rhino_depth_comparison_nearer,
+                    .facing = rhino_depth_facing_both,
+                    .depths = std::span{depths}.subspan(start, count).data(),
+                    .ids = std::span{ids}.subspan(start, count).data(),
+                    .count = count,
+                    .cancellation = {}
+                };
             }) | std::ranges::to<std::vector>();
             bool rendered = true;
-            const auto render_band = [](const auto& render) static { return render() == rhino_status_done; };
-            verify_oracle(state, measure(state, [&] { return rendered = std::ranges::all_of(slices, render_band) && rendered; }), "rhino_depth_scene_render refused a band of the scene");
+            const auto render_band = [&ready](const rhino_depth_band& band) { return rhino_depth_scene_sample(&ready, &band) == rhino_status_done; };
+            verify_oracle(state, measure(state, [&] { return rendered = std::ranges::all_of(slices, render_band) && rendered; }), "rhino_depth_scene_sample refused a band of the scene");
             const auto columns = axis_samples(width);
             const auto rows = axis_samples(height);
             const auto expected = [&](const Axis_sample& row, const Axis_sample& column, std::uint32_t id) -> Hit {

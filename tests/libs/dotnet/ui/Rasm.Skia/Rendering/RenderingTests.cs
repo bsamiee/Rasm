@@ -157,7 +157,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         SKImageInfo info = raster.Format.WithSize(new SKSizeI(64, 40));
         SKRect bounds = SKRect.Create(64f, 40f);
         View view = new View.Layers {
-            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red))) }),
+            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(Css.Red))) }),
         }.Grown();
         Painting painting = Assert.Single(raster.Composed(view, bounds).Panes).Painting;
         using SKSurface target = Snapshots.Raster(info);
@@ -201,8 +201,8 @@ public sealed class RenderingTests(RasterFixture raster) {
     [Fact]
     public void TwoFillsOfTheSameHalfOpaqueArtAccumulateThreeQuartersCoverage() {
         using SKData svg = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='red' fill-opacity='.5'/></svg>"u8);
-        Material.Art fill = new(new Icon.Art(nameof(fill), svg));
-        View box = new View.Layers { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Material>(fill, fill) }) }.Grown();
+        Paint.Art fill = new(new Icon.Art(nameof(fill), svg));
+        View box = new View.Layers { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(fill, fill) }) }.Grown();
         using SKImage image = raster.Composed(box, SKRect.Create(32f, 32f)).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
@@ -215,7 +215,7 @@ public sealed class RenderingTests(RasterFixture raster) {
     public void ARecordedPictureCanBeReopenedAfterTheCaptureCacheIsGone() {
         SKRect bounds = SKRect.Create(96f, 50f);
         View view = new View.Layers {
-            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red))) }),
+            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(Css.Red))) }),
         }.Grown();
         Composition composition = raster.Composed(view, bounds);
         using SKPicture recorded = (composition with {

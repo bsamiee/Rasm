@@ -1,7 +1,6 @@
 using MaterialStudio.Files;
 using MaterialStudio.Viewport;
 using Rasm.Imaging.Materials;
-using Rasm.Metal.Materials;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -30,44 +29,22 @@ internal sealed record MaterialEntry(Guid Id, string Name, string Kind, string T
     internal static MaterialEntry Of(RenderMaterial material)
         => new(material.Id, material.Name, material.TypeName, material.Tags, material.RenderHash,
             material.TypeId == ContentUuids.PhysicallyBasedMaterialType, material switch {
-                MetalMaterial formed => formed.Binding.Read().ToOption(),
+                DesignMaterial formed => formed.Binding.Read().ToOption(),
                 _ => None,
             });
 
     internal static IO<RenderMaterial> Existing(RhinoDoc doc, Guid id)
         => Calls.Of(() => doc.RenderMaterials.Find(id)).OnMainThread;
 
-    internal IO<Option<MaterialSample>> Read(RhinoDoc doc) => Physical switch {
-        true => Existing(doc, Id).Bind(PhysicalMaterial.Read).Map(static material => Some<MaterialSample>(new MaterialSample.Physical(material))),
-        false => IO.pure(Finish.Map<MaterialSample>(static finish => new MaterialSample.Formed(finish))),
-    };
-}
-
-internal closed record MaterialSample {
-    internal sealed record Formed(MaterialFinish Finish) : MaterialSample;
-    internal sealed record Physical(PhysicalMaterial Material) : MaterialSample;
-
-    internal string Title => this switch {
-        Formed formed => MetalMaterial.Titled(formed.Finish.Design),
-        Physical physical => physical.Material.Textures.Choose(static map => map.File).Head
-            .Map(static file => Path.GetFileNameWithoutExtension(file.To())).IfNone("Physically Based"),
-    };
-
-    internal IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default) => this switch {
-        Formed formed => MetalMaterial.Create(doc, formed.Finish, name),
-        Physical physical => physical.Material.Create(doc, name || Some(Title)),
-    };
-
-    internal IO<Unit> Write(RenderMaterial material) => this switch {
-        Formed formed when material is MetalMaterial held => held.Binding.Change(_ => formed.Finish).Map(unit),
-        Formed => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, material.Id)),
-        Physical physical => physical.Material.Apply(material).Map(unit),
+    internal IO<Option<MaterialAppearance>> Read(RhinoDoc doc) => Editable switch {
+        true => Existing(doc, Id).Bind(MaterialAppearance.Read).Map(Some),
+        false => IO.pure(Option<MaterialAppearance>.None),
     };
 }
 
 internal sealed record MaterialCatalog {
     private closed record Focus {
-        internal sealed record Draft(Guid Id, MaterialSample Sample, Option<string> Name) : Focus;
+        internal sealed record Draft(Guid Id, MaterialAppearance Sample, Option<string> Name) : Focus;
         internal sealed record Stored(Guid Id) : Focus;
         internal sealed record Selection : Focus;
     }
@@ -77,7 +54,7 @@ internal sealed record MaterialCatalog {
         public TextureProfile Profile { get; init; } = TextureProfile.Separate;
         public BakeSide Side { get; init; } = BakeSide.Front;
         public material_view_flags View { get; init; } = material_view_flags.whole;
-        public Viewport.Projection Placement { get; init; }
+        public TextureMappingType Placement { get; init; }
         public bool KeepFaces { get; init; } = true;
         public bool SizeAtPick { get; init; } = true;
         public bool Measure { get; init; }
@@ -85,13 +62,20 @@ internal sealed record MaterialCatalog {
         public bool Original { get; init; }
         public bool SelectionOnly { get; init; }
         internal int Revision { get; init; }
+
+        internal MaterialTarget.Surfaces Over(Seq<SelectedSurface> selected) => new(selected.Map(static row => row.Surface).Strict()) {
+            Faces = KeepFaces switch {
+                true => RenderMaterial.AssignToSubFaceChoices.Keep,
+                false => RenderMaterial.AssignToSubFaceChoices.Remove,
+            },
+        };
     }
 
     private sealed record Work(Focus Focus, Options Options);
 
     private sealed class Session(RhinoDoc doc) {
         internal Atom<Work> State { get; } = Atom(new Work(new Focus.Selection(), new Options()));
-        internal MaterialPreview Preview { get; } = new(doc);
+        internal SelectionPreview Preview { get; } = new(doc);
 
         internal IO<Unit> Set(Focus focus)
             => Preview.Clear >> State.SwapIO(work => new Work(focus, work.Options with {
@@ -101,7 +85,7 @@ internal sealed record MaterialCatalog {
             })).Map(unit);
 
         internal IO<Target<MaterialCatalog>> Read
-            => (from targets in Placement.Selected(doc)
+            => (from targets in SelectedSurface.Read(doc)
                 from units in DocumentUnits.Read(doc)
                 from work in State.ValueIO
                 let entries = toSeq(doc.RenderMaterials).Map(MaterialEntry.Of).Strict()
@@ -114,10 +98,10 @@ internal sealed record MaterialCatalog {
                 }
                 from sample in work.Focus switch {
                     Focus.Draft draft => IO.pure(Some(draft.Sample)),
-                    Focus.Stored or Focus.Selection => edited.Match(Some: entry => entry.Read(doc), None: static () => IO.pure(Option<MaterialSample>.None)),
+                    Focus.Stored or Focus.Selection => edited.Match(Some: entry => entry.Read(doc), None: static () => IO.pure(Option<MaterialAppearance>.None)),
                 }
                 let catalog = new MaterialCatalog(doc, units, this, work, targets, entries, assigned) {
-                    Subject = edited, Loaded = sample, Sample = sample, Used = toHashSet(targets.Bind(static target => toSeq(target.Assignments.Values))),
+                    Subject = edited, Loaded = sample, Sample = sample, Used = toHashSet(targets.Bind(static target => toSeq(target.Materials.Values))),
                     Name = work.Focus switch {
                         Focus.Draft held => held.Name,
                         Focus.Stored or Focus.Selection => edited.Map(static entry => entry.Name),
@@ -126,21 +110,21 @@ internal sealed record MaterialCatalog {
                 select new Target<MaterialCatalog>(catalog.Identity, catalog)).OnMainThread;
 
         internal IO<Unit> Restore => Preview.WhileEditing(State.ValueIO.Bind(work => work.Options.Preview && !work.Options.Original
-            ? Placement.Selected(doc).Bind(targets => Preview.Show(work.Focus switch {
-                Focus.Draft draft => new PreviewRequest.Edited(draft.Sample, targets),
-                Focus.Stored stored => Optional(doc.RenderMaterials.Find(stored.Id)).Map(MaterialEntry.Of).Filter(static entry => entry.Editable)
-                    .Map<PreviewRequest>(entry => new PreviewRequest.Stored(entry, targets)),
+            ? SelectedSurface.Read(doc).Bind(targets => (work.Focus switch {
+                Focus.Draft draft => Some(draft.Sample),
+                Focus.Stored stored => Optional(doc.RenderMaterials.Find(stored.Id)).Filter(static material => MaterialEntry.Of(material).Editable)
+                    .Map<MaterialAppearance>(static material => new StoredMaterial(material)),
                 Focus.Selection => None,
-            })).OnMainThread
+            }).Map(appearance => Preview.Show(appearance, work.Options.Over(targets))).IfNone(() => Preview.Clear)).OnMainThread
             : Preview.Clear));
     }
 
-    private MaterialCatalog(RhinoDoc document, DocumentUnits units, Session session, Work work, Seq<SurfaceTarget> targets, Seq<MaterialEntry> entries, Option<MaterialEntry> assigned)
+    private MaterialCatalog(RhinoDoc document, DocumentUnits units, Session session, Work work, Seq<SelectedSurface> targets, Seq<MaterialEntry> entries, Option<MaterialEntry> assigned)
         => (Document, Units, Current, Setup, Targets, Entries, Assigned, Focused) = (document, units, session, work.Options, targets, entries, assigned, work.Focus);
 
     private Session Current { get; }
     private Focus Focused { get; }
-    private Option<MaterialSample> Loaded { get; init; }
+    private Option<MaterialAppearance> Loaded { get; init; }
     private Key Identity => Focused switch {
         Focus.Draft draft => Item.KeyOf(draft.Id),
         Focus.Stored stored => Item.KeyOf(stored.Id),
@@ -149,22 +133,23 @@ internal sealed record MaterialCatalog {
     internal RhinoDoc Document { get; }
     internal DocumentUnits Units { get; }
     public Options Setup { get; init; }
-    internal Seq<SurfaceTarget> Targets { get; }
+    internal Seq<SelectedSurface> Targets { get; }
+    internal MaterialTarget.Surfaces Target => Setup.Over(Targets);
     internal Seq<MaterialEntry> Entries { get; }
     internal Option<MaterialEntry> Assigned { get; }
     internal HashSet<Guid> Used { get; private init; }
     internal Option<MaterialEntry> Subject { get; private init; }
-    internal Option<MaterialSample> Sample { get; init; }
+    internal Option<MaterialAppearance> Sample { get; init; }
     internal Option<string> Name { get; init; }
     internal string Title => (Name || Sample.Map(static sample => sample.Title)).IfNone("Material Studio");
-    internal Option<MaterialFinish> Finish => Sample.Bind(static sample => sample is MaterialSample.Formed formed ? Some(formed.Finish) : None);
-    internal Option<PhysicalMaterial> Physical => Sample.Bind(static sample => sample is MaterialSample.Physical physical ? Some(physical.Material) : None);
+    internal Option<MaterialFinish> Finish => Sample.Bind(static sample => Optional(sample as MaterialFinish));
+    internal Option<PhysicalMaterial> Physical => Sample.Bind(static sample => Optional(sample as PhysicalMaterial));
     internal bool HasMaps => Finish.IsSome || Physical.Exists(static material => !material.Textures.IsEmpty);
-    internal MaterialPreview Preview => Current.Preview;
+    internal SelectionPreview Preview => Current.Preview;
     internal IO<Unit> Restore => Current.Restore;
     internal bool Following => Focused is Focus.Selection;
     internal bool OnSelection => Subject.IsSome && Subject == Assigned;
-    internal bool CanAssign => !Targets.IsEmpty && (!OnSelection || (!Setup.KeepFaces && Targets.Exists(static target => !target.Part.IsSet && target.Assignments.Count > 1)));
+    internal bool CanAssign => !Targets.IsEmpty && (!OnSelection || (!Setup.KeepFaces && Targets.Exists(static target => !target.Surface.Face.IsSet && target.Materials.Count > 1)));
 
     private static Session Mounted(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(MaterialCatalog), _ => new Session(doc));
 
@@ -186,10 +171,11 @@ internal sealed record MaterialCatalog {
             Some: held => held.Value.TryOn,
             None: () => Mounted(doc).Restore);
 
-    private IO<Unit> TryOn => Preview.WhileEditing(Preview.Show(Sample.Filter(_ => !Setup.Original && (Setup.Preview || (OnSelection && Sample != Loaded)))
-        .Map(sample => Shared(sample).Match<PreviewRequest>(
-            Some: entry => new PreviewRequest.Stored(entry, Targets),
-            None: () => new PreviewRequest.Edited(sample, Targets)))));
+    private IO<Unit> TryOn => Preview.WhileEditing(Sample.Filter(_ => !Setup.Original && (Setup.Preview || (OnSelection && Sample != Loaded)))
+        .Map(sample => Preview.Show(sample, Target)).IfNone(() => Preview.Clear));
+
+    internal IO<Unit> Try(MaterialEntry entry)
+        => MaterialEntry.Existing(Document, entry.Id).Bind(material => Preview.Show(new StoredMaterial(material), Target)).OnMainThread;
 
     internal static StateSource<MaterialCatalog> Source(RhinoDoc doc) {
         Session session = Mounted(doc);
@@ -230,15 +216,15 @@ internal sealed record MaterialCatalog {
     internal Fin<IO<Unit>> WithFinish(Func<MaterialFinish, IO<Unit>> run)
         => Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(Finish))).Map(run);
 
-    internal Fin<IO<Unit>> WithSample(Func<MaterialSample, IO<Unit>> run)
+    internal Fin<IO<Unit>> WithSample(Func<MaterialAppearance, IO<Unit>> run)
         => Sample.ToFin(Fault.Of(RhinoReason.Missing, nameof(Sample))).Map(run);
 
     internal IO<Unit> UpdateMaps(Func<PhysicalMaterial, PhysicalMaterial> update)
         => Source(Document).Apply(new Commit<MaterialCatalog>("Set texture maps", catalog =>
             catalog.Physical.ToFin(Fault.Of(RhinoReason.Missing, nameof(PhysicalMaterial))).Map(material =>
-                catalog with { Sample = new MaterialSample.Physical(update(material)) })), Some(HashSet(Identity)));
+                catalog with { Sample = Some<MaterialAppearance>(update(material)) })), Some(HashSet(Identity)));
 
-    internal IO<Unit> Draft(MaterialSample sample, Option<string> name = default)
+    internal IO<Unit> Draft(MaterialAppearance sample, Option<string> name = default)
         => IO.lift(Guid.NewGuid).Bind(id => Current.Set(new Focus.Draft(id, sample, name))) >> MaterialsPanel.Edit(Document) >> Current.Restore;
 
     internal IO<Unit> Follow => Current.Set(new Focus.Selection()) >> Assigned.Match(
@@ -263,8 +249,8 @@ internal sealed record MaterialCatalog {
     internal IO<Unit> Refresh
         => Current.State.SwapIO(work => work with { Options = work.Options with { Revision = work.Options.Revision + 1 } }).Map(unit)
            >> Subject.Match(
-               Some: entry => MaterialEntry.Existing(Document, entry.Id).Bind(material => IO.lift(Conversions.Cast<MetalMaterial>(material, entry.Id)))
-                   .Bind(static material => material.Prepare().Map(unit)),
+               Some: entry => MaterialEntry.Existing(Document, entry.Id).Bind(material => IO.lift(Conversions.Cast<DesignMaterial>(material, entry.Id)))
+                   .Bind(static material => material.Prepare()),
                None: static () => unitIO)
            >> Preview.Clear >> Current.Restore;
 
@@ -272,24 +258,27 @@ internal sealed record MaterialCatalog {
 
     internal IO<Unit> Stored(Guid id) => Current.Set(new Focus.Stored(id));
 
-    internal Option<MaterialEntry> Shared(MaterialSample sample) => Subject.Filter(_ => Loaded == Some(sample));
+    internal Option<MaterialEntry> Shared(MaterialAppearance sample) => Subject.Filter(_ => Loaded == Some(sample));
 
-    internal IO<RenderMaterial> Content(MaterialSample sample)
+    internal IO<RenderMaterial> Content(MaterialAppearance sample)
         => Shared(sample).Match(Some: entry => MaterialEntry.Existing(Document, entry.Id), None: () => sample.Create(Document, Name));
 
-    internal IO<Unit> Store(MaterialSample sample, Option<ContentTarget> destination = default)
-        => Contents.Pending(Content(sample))
-            .Bind(material => destination.Match(
-                Some: target => Contents.Assign(Document, material, target),
-                None: () => Contents.Attach(Document, material)).Map(_ => material.Id))
-            .Bracket().Bind(Stored).OnMainThread;
+    internal IO<Unit> Store(MaterialAppearance sample, Option<MaterialTarget> destination = default, Option<MaterialPlacement> placement = default)
+        => (from held in Shared(sample).Filter(_ => placement.ForAll(static place => place.Shape is TextureMappingType.None))
+                .Traverse(entry => MaterialEntry.Existing(Document, entry.Id)).As()
+            let appearance = held.Map<MaterialAppearance>(static material => new StoredMaterial(material)).IfNone(sample)
+            from material in destination.Match(
+                Some: target => target.Assign(Document, appearance, placement, Name),
+                None: () => Contents.Pending(appearance.Create(Document, Name)).Bind(created => Contents.Attach(Document, created).Map(_ => created)).Bracket())
+            from stored in Stored(material.Id)
+            select unit).OnMainThread;
 
-    internal IO<Unit> ApplyToLayer(MaterialSample sample)
+    internal IO<Unit> ApplyToLayer(MaterialAppearance sample)
         => Layers.Table.Current(Document).Bind(layer =>
-            Store(sample, Some<ContentTarget>(new ContentTarget.Layers([new ComponentRef<Rhino.DocObjects.Layer>.ById(layer.Id)]))));
+            Store(sample, Some<MaterialTarget>(new MaterialTarget.ByLayer(new ComponentRef<Rhino.DocObjects.Layer>.ById(layer.Id)))));
 
     internal IO<RenderMaterial> Baked(MaterialFinish finish)
-        => MaterialBake.Of(finish.Design, MaterialDetail.Resting, Some(Document)).Bind(bake => bake.Physical(Document, finish, Name));
+        => MaterialBake.Of(finish, MaterialDetail.Resting, Some(Document)).Bind(bake => bake.Physical(Document, finish, Name));
 
     internal IO<Unit> AsPhysical(MaterialEntry entry)
         => MaterialEntry.Existing(Document, entry.Id).Bind(AsPhysical);
@@ -298,7 +287,7 @@ internal sealed record MaterialCatalog {
         => (from copy in Scopes.Acquired(Contents.Create(Document, new ContentSource.Physical(original)))
             from material in IO.lift(() => Conversions.Cast<RenderMaterial>(copy, original.Id))
             from physical in PhysicalMaterial.Read(material)
-            from opened in Draft(new MaterialSample.Physical(physical), Conversions.Present(original.Name))
+            from opened in Draft(physical, Conversions.Present(original.Name))
             select unit).Bracket().OnMainThread;
 
     internal IO<Unit> Import(Seq<FilePath> files)

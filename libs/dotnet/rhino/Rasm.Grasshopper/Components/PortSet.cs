@@ -23,7 +23,7 @@ public sealed record PortSet {
     public Seq<Error> Unresolved => Issues + Conflicts;
     public bool IsWhole { get; private init; }
     public bool Timed { get; private init; }
-    public bool HasPreview { get; private init; }
+    public bool HasPreview { get; init; }
     public Seq<Guid> Pins { get; private init; }
     public Seq<Port> Parameters { get; private init; }
     public bool Variable { get; private init; }
@@ -96,9 +96,9 @@ public sealed record PortSet {
     // --- [DERIVATION]
 
     public static PortSet Of(Seq<Port> inputs, Seq<Port> outputs, Func<Solving, IO<LanguageExt.Unit>> solve,
-        Seq<Guid> pins = default, bool whole = false, bool timed = false, bool preview = false) {
+        Seq<Guid> pins = default, bool whole = false, bool timed = false) {
         PortSet declared = new(inputs, outputs, at => at.Finished(() => solve(at).RunSafe(at.Environment))) {
-            Pins = pins, IsWhole = whole, Timed = timed, HasPreview = preview,
+            Pins = pins, IsWhole = whole, Timed = timed,
         };
         return declared.BoundTo(declared);
     }

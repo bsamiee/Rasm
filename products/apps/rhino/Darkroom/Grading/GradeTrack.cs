@@ -48,17 +48,17 @@ internal static class GradeTrack {
     }
 
     private static StyleSheet TrackStyle(bool proof) => new([
-        (s_bed, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(PanelInterface.Inked(Fraction.Create(0.145f)))) }),
+        (s_bed, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.145f)))) }),
         (StyleRole.Grid, TrackLine(PanelInterface.Inked(Fraction.Create(proof ? 0.16f : 0.27f)))),
         (StyleRole.Needle, TrackLine(PanelInterface.Inked(Fraction.Create(proof ? 0.80f : 0.67f)))),
         (StyleRole.Handle, TrackLine(new ColorValue.Ground()) with {
-            Fills = Seq<Material>(new Material.Solid(PanelInterface.Inked(Fraction.MaxValue))),
+            Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.MaxValue))),
             States = [(StyleState.Hovered, ViewStyle.Unpainted with {
-                Fills = Seq<Material>(new Material.Solid(new ColorValue.Hue(PaletteHue.Mark))),
+                Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Hue(PaletteHue.Mark))),
             })],
         }),
         (StyleRole.Span, ViewStyle.Unpainted with {
-            Fills = Seq<Material>(new Material.Solid(PanelInterface.Inked(Fraction.Create(proof ? 0.15f : 0.55f)))),
+            Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(proof ? 0.15f : 0.55f)))),
         }),
     ]);
 

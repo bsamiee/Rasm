@@ -297,15 +297,6 @@ auto view_snapshot(std::uint32_t document, rhino_uuid viewport, const rhino_dept
 
 }
 
-extern "C" rhino_status rhino_depth_view_read(uint32_t document, rhino_uuid viewport, const rhino_region* _Nullable region, bool color, rhino_rows frames) noexcept {
-    const rhino_depth_view request{.region = region, .width = 0, .height = 0, .color = color, .crops_color = false, .reserved = {}};
-    return values::boundary(
-        [&request, viewport, document](const rhino_rows& receiver) {
-            return view_snapshot(document, viewport, request, [&](const rhino_depth_snapshot& frame) { values::deliver(receiver, std::views::single(frame.samples)); });
-        },
-        values::receiver_of(frames));
-}
-
 extern "C" rhino_status rhino_depth_view_sample(uint32_t document, rhino_uuid viewport, const rhino_depth_view* request, rhino_rows snapshots) noexcept {
     return values::boundary(
         [&](const rhino_depth_view& view, const rhino_rows& receiver) {

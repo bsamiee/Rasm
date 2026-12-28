@@ -144,19 +144,6 @@ extern "C" rhino_status rhino_render_window_channel_shown(rhino_uuid session, rh
         values::borrowed(channel), [session] { return window_of(session).transform([](const IRhRdkRenderWindow& window) static { return std::bit_cast<rhino_uuid>(window.ShowingChannel()); }); });
 }
 
-extern "C" rhino_status rhino_render_window_publish(rhino_uuid session, const rhino_region* _Nullable region) noexcept {
-    return values::boundary([=] {
-        return values::require_main_thread().and_then([&] { return window_of(session); }).and_then([&](IRhRdkRenderWindow& window) {
-            const auto publish = [&](const rhino_region& area) {
-                const auto [x, y, width, height] = area;
-                return values::require(fits(area, window.Size()), values::Rhino_error::out_of_range).transform([&] { window.InvalidateArea({x, y, x + width, y + height}); });
-            };
-            const auto area = values::borrowed(region);
-            return area ? publish(*area) : std::expected<void, values::Rhino_error>{}.transform([&] { window.Invalidate(); });
-        });
-    });
-}
-
 extern "C" rhino_status rhino_render_window_finish(rhino_uuid session, rhino_render_outcome outcome) noexcept {
     return values::boundary([=] {
         return session_of(session).and_then([outcome](IRhRdkRenderSession& held) -> std::expected<void, values::Rhino_error> {

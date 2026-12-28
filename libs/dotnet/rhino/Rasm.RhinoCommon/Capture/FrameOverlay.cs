@@ -79,7 +79,7 @@ public static class FrameOverlay {
                 return RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), bytes, seed, pixels => {
                     rhino_render_overlay overlay = new() {
                         view = RenderFrame.Viewed(view), mode = displayMode, document = doc.RuntimeSerialNumber,
-                        features = (rhino_overlay_features_flags)features, format = native,
+                        features = (rhino_overlay_features_flags)features, format = native, width = camera.Pixels.Width, height = camera.Pixels.Height,
                     };
                     return HostNative.rhino_render_overlay_read(&overlay, pixels);
                 }, view);

@@ -80,7 +80,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
             return inner with {
                 HasPreview = preview || inner.HasPreview,
                 Write = (at, value) => value switch {
-                    Previewed<T> shown => inner.Write(at, shown.Value).Map(_ => at.Preview(shown.Draw)),
+                    Previewed<T> shown => inner.Write(at, shown.Value).Map(_ => at.Shown(shown.Preview, inner.Ports.Head, Optional((shown.Value as IPear)?.Meta))),
                     IO<T> effect => effect.RunSafe(at.Environment).Bind(held => inner.Write(at, held)),
                     Fin<T> outcome => outcome.Bind(held => inner.Write(at, held)),
                     Reported<T> reported => at.Notify(reported.Notices).RunSafe(at.Environment).Bind(_ => inner.Write(at, reported.Value)),

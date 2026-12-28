@@ -9,39 +9,6 @@ namespace Rasm.RhinoCommon.Modeling.Booleans;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class SetOperation {
-    public static readonly SetOperation Union = new();
-    public static readonly SetOperation Intersection = new();
-    public static readonly SetOperation Difference = new();
-    public static readonly SetOperation Split = new();
-
-    internal IO<Shapes<T>> Combined<T>(IO<Shapes<T>> union, IO<Shapes<T>> intersection, IO<Shapes<T>> difference) where T : GeometryBase
-        => Map(
-            union: union,
-            intersection: intersection,
-            difference: difference,
-            split: (from outside in Scopes.Acquired(difference)
-                    from inside in Scopes.Acquired(intersection)
-                    select new Shapes<T>(outside.Values + inside.Values) {
-                        Sources = outside.Sources + inside.Sources, Findings = outside.Findings + inside.Findings,
-                    }).BracketFail());
-}
-
-public sealed record Operands<T>(Seq<T> First, Seq<T> Second = default) where T : GeometryBase {
-    internal Seq<T> All => First + Second;
-    internal Seq<GeometryBase> Held => [.. First, .. Second];
-
-    internal Seq<Finding> Findings(SetOperation operation, Shapes<T> made) => made.Findings + made.Unused(operation == SetOperation.Union ? All.Count : First.Count);
-
-    internal IO<Shapes<T>> PerFirst(Func<T, IO<Seq<T>>> step) => Scopes.Transfer(First.Map(step)).Map(static groups => Shapes<T>.Sourced(groups, static pieces => new Shapes<T>(pieces)));
-
-    internal IO<Shapes<T>> Meet(IO<Seq<T>> union, Func<T, T, IO<Seq<T>>> binary)
-        => (Second.Count > 1 ? Scopes.Acquired(union) : IO.pure(Second))
-            .Bind(regions => PerFirst(operand => Scopes.Transfer(regions.Map(region => binary(operand, region))).Map(static rows => rows.Flatten().Strict())))
-            .Bracket();
-}
-
 public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<Brep>, Shapes<Brep>> {
     public bool ManifoldOnly { get; init; } = true;
     public bool Prepare { get; init; }
@@ -60,22 +27,22 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
                     union: Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarUnion(inputs.All, plane, tolerance)))
                         .Bind(regions => IO.lift(Covered(tolerance, inputs.All, regions))).BracketFail(),
                     intersection: inputs.Meet(
-                        Calls.Many(() => Brep.CreatePlanarUnion(inputs.Second, plane, tolerance), minimum: 0),
+                        Calls.Many(() => Brep.CreatePlanarUnion(inputs.Others, plane, tolerance), minimum: 0),
                         (first, region) => Calls.Many(() => Brep.CreatePlanarIntersection(first, region, plane, tolerance), minimum: 0)),
-                    difference: inputs.PerFirst(first => inputs.Second.IsEmpty
+                    difference: inputs.PerFirst(first => inputs.Others.IsEmpty
                         ? Calls.Copied(first).Map(static copy => Seq(copy))
-                        : Shapes.Successive(Seq(first), inputs.Second, (pieces, cutter) =>
+                        : Shapes.Successive(Seq(first), inputs.Others, (pieces, cutter) =>
                             Scopes.Transfer(pieces.Map(piece => Calls.Many(() => Brep.CreatePlanarDifference(piece, cutter, plane, tolerance), minimum: 0)))
                                 .Map(static cut => cut.Flatten().Strict()), static prior => prior.AsEnumerable()))),
                 None: () => Operation.Map(
                     union: Shapes<Brep>.Mapped(() => (Brep.CreateBooleanUnionWithIndexMap(inputs.All, tolerance, ManifoldOnly, out int[][] map), map))
                         | @catch(static error => error.Only(RhinoReason.Missing),
                             _ => Diagnosed(tolerance, inputs.All)),
-                    intersection: inputs.PerFirst(first => Calls.Many(() => Brep.CreateBooleanIntersection([first], inputs.Second, tolerance, ManifoldOnly), minimum: 0)),
+                    intersection: inputs.PerFirst(first => Calls.Many(() => Brep.CreateBooleanIntersection([first], inputs.Others, tolerance, ManifoldOnly), minimum: 0)),
                     difference: Shapes<Brep>.Mapped(() => (
-                        Brep.CreateBooleanDifferenceWithIndexMap(inputs.First, inputs.Second, tolerance, ManifoldOnly, out int[]? owners),
+                        Brep.CreateBooleanDifferenceWithIndexMap(inputs.First, inputs.Others, tolerance, ManifoldOnly, out int[]? owners),
                         owners?.Select(static int[] (owner) => [owner]))),
-                    split: inputs.PerFirst(first => Calls.Many(() => Brep.CreateBooleanSplit([first], inputs.Second, tolerance)))))
+                    split: inputs.PerFirst(first => Calls.Many(() => Brep.CreateBooleanSplit([first], inputs.Others, tolerance)))))
             select made with { Findings = operands.Findings(Operation, made) }).Bracket());
 
     private static Fin<Shapes<Brep>> Covered(double tolerance, Seq<Brep> inputs, Seq<Brep> regions) {

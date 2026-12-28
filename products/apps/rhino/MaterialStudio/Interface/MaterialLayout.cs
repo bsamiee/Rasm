@@ -27,14 +27,14 @@ internal static class MaterialLayout {
     private static readonly Backdrop.Blur s_frost = new(new Metric.Points(20f)) { Saturation = 1.16d };
     private static readonly ColorValue.Ink s_ink = new(Ink.Strong);
     private static readonly ViewStyle s_primary = ViewStyle.Unpainted with {
-        Fills = Seq<Material>(new Material.Solid(s_ink)),
+        Fills = Seq<Paint>(new Paint.Solid(s_ink)),
         Text = new ColorValue.Contrasting(s_ink, [new ColorValue.Ground(), s_ink]),
     };
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
         Text = s_ink,
         Lengths = [(StyleLength.Radius, Gap.Inset), (StyleLength.Inset, Gap.Cell)],
         States = [
-            (StyleState.Hovered, new ViewStyle { Fills = Seq<Material>(new Material.Solid(s_ink with { Alpha = Fraction.Create(0.12f) })) }),
+            (StyleState.Hovered, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(s_ink with { Alpha = Fraction.Create(0.12f) })) }),
             (StyleState.Chosen, s_primary), (StyleState.Primary, s_primary),
             (StyleState.Pressed, s_primary), (StyleState.Focused, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
         ],
@@ -42,7 +42,7 @@ internal static class MaterialLayout {
     private static readonly StyleSheet s_rules = new([
         (s_context, ViewStyle.Unpainted with {
             Backdrop = s_frost,
-            Fills = Seq<Material>(new Material.Solid(new ColorValue.Ground())),
+            Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())),
             Text = s_ink,
             Lengths = [(StyleLength.Gap, Gap.Inner), (StyleLength.Inset, Gap.Cell), (StyleLength.Radius, Gap.Group)],
             Within = [
@@ -160,7 +160,7 @@ internal static class MaterialLayout {
         => catalog.Physical.Map<View>(static material => new View.Layers {
             BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Controls(1.25f)), new Sizing.Fixed(new Metric.Controls(1.25f))),
             Style = Look.Styled(s_swatch, ViewStyle.Unpainted with {
-                Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(material.BaseColor)))),
+                Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(material.BaseColor)))),
                 Strokes = Seq(new Stroke(s_ink with { Alpha = Fraction.Create(0.18f) })),
                 Lengths = [(StyleLength.Radius, Gap.Inset)],
             }),

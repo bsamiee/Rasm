@@ -145,7 +145,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
         => from author in WorkerId.Current
            from folder in Snapshots
            let copy = folder[NamePart.Create(Guid.CreateVersion7().ToString("N")), s_model]
-           from written in FilePublication.WritePath(copy, path => Copy(doc, path).Map(unit), FileWriteMode.CreateNew, suffix: Some(s_model))
+           from written in FilePublication.WritePath(copy, path => doc.Write(new DocumentFile(path, ModelFormat.Default)).Map(unit), FileWriteMode.CreateNew, suffix: Some(s_model))
            select this with { Model = Some(copy), Origin = Origin || Model, OwnedSnapshot = true, Author = Some(author) };
 
     public IO<Unit> ReleaseSnapshot
@@ -182,14 +182,12 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
            let packed = this with { Model = Some(paths.Model), Origin = Origin || Model, Output = delivery, Author = Some(author) }
            from staged in new FolderAddress(paths.Job.Folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store =>
                StagedSet.PublishFiles(store, paths.Job.Folder, Guid.CreateVersion7(), nameof(QueueJob), [
-                   (paths.Model, path => Copy(doc, path).Map(unit)),
+                   (paths.Model, path => doc.Write(new DocumentFile(path, ModelFormat.Default)).Map(unit)),
                    (paths.Schema, static path => FilePublication.Write(path, DictionaryCodec.Info<QueueJob>().GetJsonSchemaAsNode(),
                        StoreCodec.Json<JsonNode>(DictionaryCodec.Options))),
                    (paths.Job, path => FilePublication.Write(path, packed, Codec)),
                ], static _ => unitIO, condition: Some<Precondition>(new Precondition.Absent())))
            select (packed, paths.Job);
-
-    private static IO<FileWritten> Copy(RhinoDoc doc, FilePath path) => Exchange.Write(doc, new WriteTarget.Copy(path), ModelFormat.Default with { Bitmaps = true, RenderMeshes = true });
 
     public IO<Unit> Deliver(RhinoDoc doc, QueueProgress progress) {
         Seq<(QueuedRender First, TakeProgress Second)> finished = Entries.Zip(progress.Batch.Takes)

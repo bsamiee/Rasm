@@ -72,11 +72,11 @@ public enum StackingOrder { Forward, Reverse }
 public sealed record ViewStyle : Monoid<ViewStyle> {
     public static ViewStyle Empty { get; } = new();
 
-    public static ViewStyle Unpainted { get; } = new() { Fills = Seq<Material>(), Strokes = Seq<Stroke>() };
+    public static ViewStyle Unpainted { get; } = new() { Fills = Seq<Paint>(), Strokes = Seq<Stroke>() };
 
     public Option<Clipping> Clip { get; init; }
     public Option<StackingOrder> Order { get; init; }
-    public Option<Seq<Material>> Fills { get; init; }
+    public Option<Seq<Paint>> Fills { get; init; }
     public Option<Seq<Stroke>> Strokes { get; init; }
     public Option<ColorValue> Text { get; init; }
     public Option<TypeRole> Type { get; init; }
@@ -156,7 +156,7 @@ public sealed partial class StyleLength {
 
 [SmartEnum]
 public sealed partial class Channel {
-    public static readonly Channel Fill = new(static style => toSeq(style.Fills.IfNone([]).AsEnumerable().OfType<Material.Solid>().Select(static solid => solid.Color)));
+    public static readonly Channel Fill = new(static style => toSeq(style.Fills.IfNone([]).AsEnumerable().OfType<Paint.Solid>().Select(static solid => solid.Color)));
     public static readonly Channel Stroke = new(static style => style.Strokes.IfNone([]).Map(static stroke => stroke.Color));
     public static readonly Channel Text = new(static style => style.Text.ToSeq());
 

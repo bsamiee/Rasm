@@ -11,6 +11,7 @@
 #include "rhino/values/errors.h"
 #include "rhino/values/events.h"
 #include "rhino/values/identities.h"
+#include "rhino/viewport/modes.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
 #include "rhino/viewport/views.h"
@@ -69,7 +70,8 @@ TEST_CASE("Reset and display mode access refuse workers before consulting a docu
 
     unsigned deliveries{};
     CHECK(test::worker_then_caller(rhino_display_mode_rows_read, absent, false, test::counting_rows(deliveries)) == refused);
-    CHECK(test::worker_then_caller(rhino_display_mode_rows_write, absent, nullptr, 0UZ) == refused);
+    DisplayAttrsMgrListDesc draft;
+    CHECK(test::off_main_thread(rhino_display_mode_draft_rows_write, &draft, absent, nullptr, 0UZ) == rhino_status_declined);
     CHECK(deliveries == 0U);
 }
 
@@ -109,5 +111,6 @@ TEST_CASE("Display mode rows refuse an embedded NUL in a section, key, or value"
     REQUIRE(added->m_pAttrs != nullptr);
     const auto id = added->m_pAttrs->Id();
     const auto removed = boost::scope::make_scope_exit([id] { CRhinoDisplayAttrsMgr::RemoveEntry(id); });
-    CHECK(rhino_display_mode_rows_write(std::bit_cast<rhino_uuid>(id), &row, 1UZ) == rhino_status_invalid);
+    DisplayAttrsMgrListDesc draft{*added};
+    CHECK(rhino_display_mode_draft_rows_write(&draft, std::bit_cast<rhino_uuid>(id), &row, 1UZ) == rhino_status_invalid);
 }

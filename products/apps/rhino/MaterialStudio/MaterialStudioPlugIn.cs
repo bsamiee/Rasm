@@ -20,7 +20,7 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
         Views = [MaterialsPanel.Definition],
-        Registered = [MetalMaterial.Registered(TimeProvider.System)],
+        Registered = [DesignMaterial.Registered(TimeProvider.System)],
         Commands = [MaterialsPanel.Open],
     };
 }

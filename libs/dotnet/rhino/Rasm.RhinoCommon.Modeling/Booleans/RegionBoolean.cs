@@ -31,15 +31,15 @@ public closed record RegionBoolean : IOperation<Operands<Curve>, RegionShapes> {
         internal IO<RegionShapes> Combine(double tolerance, Operands<Curve> curves)
             => Operation.Combined(
                 union: Shapes<Curve>.Mapped(curves.All.Count, () => (Curve.CreateBooleanUnion(curves.All, tolerance, out int[] key), key)),
-                intersection: curves.PerFirst(first => Scopes.Transfer(curves.Second.Map(second =>
+                intersection: curves.PerFirst(first => Scopes.Transfer(curves.Others.Map(second =>
                         Calls.Many(() => Curve.CreateBooleanIntersection(first, second, tolerance), minimum: 0)))
                     .Map(static parts => parts.Filter(static rows => !rows.IsEmpty).Strict())
                     .Using(
                         parts => parts.Count > 1 ? Calls.Many(() => Curve.CreateBooleanUnion(parts.Flatten(), tolerance)) : IO.pure(parts.Flatten().Strict()),
                         static (parts, outcome) => when(parts.Count > 1 || outcome.IsFail, IO.lift(() => Calls.Disposed(parts.Flatten()))).As())),
-                difference: curves.PerFirst(first => curves.Second.IsEmpty
+                difference: curves.PerFirst(first => curves.Others.IsEmpty
                     ? Calls.Copied(first).Map(static copy => Seq(copy))
-                    : Calls.Many(() => Curve.CreateBooleanDifference(first, curves.Second, tolerance), minimum: 0)))
+                    : Calls.Many(() => Curve.CreateBooleanDifference(first, curves.Others, tolerance), minimum: 0)))
                 .Map(result => new RegionShapes(result.Values) { Sources = result.Sources, Findings = curves.Findings(Operation, result) });
     }
 

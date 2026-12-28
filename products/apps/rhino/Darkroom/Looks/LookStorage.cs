@@ -356,9 +356,8 @@ internal static class LookStorage {
     internal static IO<Unit> Follow
         => from channel in Scopes.Acquired(IO.lift(static () => Channel.CreateUnbounded<Publication>()),
                static saves => IO.lift(() => ignore(saves.Writer.TryComplete())))
-           from saved in DocumentEvents.Saved.Choose(static save => save is {
-               Automatic: false, Selected: false, State: var state, Destination: SaveDestination.Document document,
-           } && state == Some(WriteState.Succeeded) ? Some((save.Document, document.Path)) : None)
+           from saved in DocumentEvents.Saved.Choose(static save => save.Path.Filter(_ => save is { Automatic: false, Selected: false }
+                   && save.State == Some(WriteState.Succeeded) && save.Destination == Some(SaveDestination.Document)).Map(path => (save.Document, Path: path)))
                .Subscribe(save => Some(s_moving.Value.Filter((key, _) => key.Document == save.Document).Values.ToSeq().Strict())
                    .Filter(static moves => !moves.IsEmpty).Iter(moves => ignore(channel.Writer.TryWrite(new Publication.Saved(save.Document, save.Path, moves)))))
            from closed in DocumentEvents.Closing.WithHeadless().Marks().Subscribe(serial => ignore(channel.Writer.TryWrite(new Publication.Closed(serial))))

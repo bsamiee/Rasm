@@ -15,7 +15,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PhysicalMaterial {
+public sealed record PhysicalMaterial : MaterialAppearance {
     private sealed record Snapshot(Guid Id, uint? Document, LengthUnit Units, ContentSource.Xml Content, PhysicalMaterial Surface);
 
     private const string Multiplier = "emission-multiplier";
@@ -55,6 +55,12 @@ public sealed record PhysicalMaterial {
     }
     public Option<MaterialFinish> Original { get; init; }
     private Option<Snapshot> Source { get; init; }
+
+    public override string Title => Textures.Choose(static map => map.File).Head
+        .Map(static file => Path.GetFileNameWithoutExtension(file.To())).IfNone("Physically Based");
+
+    public override Option<UnitsNet.Length> Repeat => Textures.Choose(static map => map.Projection)
+        .Choose(static projection => projection is TextureProjection.Boxed box ? Some(box.Width) : None).Head;
 
     public double ReflectiveIOR {
         get {
@@ -133,7 +139,7 @@ public sealed record PhysicalMaterial {
         return (from native in IO.lift(() => Fault.Unless(material.TypeId == ContentUuids.PhysicallyBasedMaterialType, RhinoReason.Mismatched, material.TypeId))
                 from simulation in use(() => material.ToMaterial(RenderTexture.TextureGeneration.Skip))
                 from surface in Calls.Of(() => simulation.PhysicallyBased)
-                from original in IO.lift(() => MetalMaterial.Original(material))
+                from original in IO.lift(() => DesignMaterial.Original(material))
                 from textures in MaterialTexture.Read(material)
                 let fields = material.Fields
                 select Surface(surface, material.ModelUnits, Number(Multiplier, 1d), textures, original) with {
@@ -152,17 +158,24 @@ public sealed record PhysicalMaterial {
         => MaterialParameters.Read(surface, UnitsNet.Angle.FromRevolutions(Quantities.Exact(surface.AnisotropicRotation)),
             Quantities.From(surface.SubsurfaceScatteringRadius, units), multiplier, textures, original);
 
-    public IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default)
+    public override IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default)
         => Scopes.Transfer(IO.lift(() => Source.Map<ContentSource>(source =>
                 source.Document == doc.RuntimeSerialNumber && doc.RenderMaterials.Find(source.Id) is { } live && live.TypeId == ContentUuids.PhysicallyBasedMaterialType
                     ? new ContentSource.Copy(live) : source.Content).IfNone(static () => new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType)))
-            .Bind(source => Contents.Create(doc, source, name)), content =>
+            .Bind(source => Contents.Create(doc, source, name || Some(Title))), content =>
             IO.lift(() => Conversions.Cast<RenderMaterial>(content, content.TypeId)).Bind(material => Write(material, Source))).OnMainThread;
 
-    public IO<RenderMaterial> Apply(RenderMaterial material)
+    public override MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width)
+        => this with {
+            Textures = Textures.Map(texture => texture with {
+                Projection = Some(texture.Projection.IfNone(static () => new TextureProjection.Mapped(1, TextureWrapType.Repeating)).On(channel, width || Repeat)),
+            }).Strict(),
+        };
+
+    public override IO<Unit> Write(RenderMaterial material)
         => IO.lift(() => Source.Filter(source => source.Id == material.Id && source.Document == material.DocumentAssoc?.RuntimeSerialNumber
                 && material.TypeId == ContentUuids.PhysicallyBasedMaterialType))
-            .Bind(source => Write(material, source)).OnMainThread;
+            .Bind(source => Write(material, source)).Map(static _ => unit).OnMainThread;
 
     private IO<RenderMaterial> Write(RenderMaterial material, Option<Snapshot> source)
         => from current in source.Match(Some: static saved => IO.pure(saved.Surface), None: () => ReadSurface(material))
@@ -180,7 +193,7 @@ public sealed record PhysicalMaterial {
                return Conversions.Present(held != Some(next), next).Map(texture => texture.Edited(held));
            })
            let original = Conversions.Present(Original != current.Original, Original)
-               .Map(static finish => finish.Map(MetalMaterial.Remember).IfNone(() => MetalMaterial.Forget)).ToSeq()
+               .Map(static finish => finish.Map(DesignMaterial.Remember).IfNone(() => DesignMaterial.Forget)).ToSeq()
            from edited in Contents.Edit(material, (parameters + textures + removed + original).Strict())
            select material;
 

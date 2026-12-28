@@ -52,7 +52,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     // --- [STYLES]
 
-    private static readonly Material s_shimmer = Material.Drawn.Validated(
+    private static readonly Paint s_shimmer = Paint.Effect.Validated(
         """
         uniform float2 size;
         uniform float time;
@@ -78,8 +78,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly ViewStyle s_nested = Filled(s_fill);
     private static readonly ViewStyle s_quiet = ViewStyle.Unpainted with { Text = s_soft };
     private static readonly HashMap<StyleState, ViewStyle> s_tones = [(StyleState.Hovered, s_nested), (StyleState.Pressed, s_nested), (StyleState.Dragged, s_nested)];
-    private static readonly ViewStyle s_borderless = new() { Fills = Seq<Material>(), States = s_tones + s_unbounded };
-    private static readonly ViewStyle s_busy = new() { Fills = Seq(new Material.Solid(s_fill), s_shimmer), States = [(StyleState.LessMotion, Filled(s_pressed))] };
+    private static readonly ViewStyle s_borderless = new() { Fills = Seq<Paint>(), States = s_tones + s_unbounded };
+    private static readonly ViewStyle s_busy = new() { Fills = Seq(new Paint.Solid(s_fill), s_shimmer), States = [(StyleState.LessMotion, Filled(s_pressed))] };
     private static readonly HashMap<StyleState, ViewStyle> s_edits = [(StyleState.Changed, Texted(s_changed)), (StyleState.Pending, new ViewStyle { Face = s_italic })];
     private static readonly HashMap<StyleState, ViewStyle> s_signaled = Signals(Texted);
     private static readonly HashMap<StyleState, ViewStyle> s_picked = [(StyleState.Chosen, s_chosen),
@@ -101,7 +101,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Section, new ViewStyle { Fills = Solid(s_fill), Lengths = s_sectionLengths }),
         (StyleRole.TabList, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Inset, s_halfRow), (StyleLength.Gap, s_halfRow)] }),
         (StyleRole.Switcher, ViewStyle.Unpainted),
-        (StyleRole.Tab, new ViewStyle { Fills = Seq<Material>(), Text = s_soft, Lengths = s_sectionLengths.Add(StyleLength.Extent, s_tall), States = s_tones + s_picked }),
+        (StyleRole.Tab, new ViewStyle { Fills = Seq<Paint>(), Text = s_soft, Lengths = s_sectionLengths.Add(StyleLength.Extent, s_tall), States = s_tones + s_picked }),
         (StyleRole.Card, s_floating with { Clip = Clipping.Content, States = (s_floating.States + Emphasized(s_ringed) + s_reached).AddOrUpdate(StyleState.Refused, s_refused),
             Within = [(StyleRole.Card, s_nested)] }),
         (StyleRole.Body, new ViewStyle { States = s_unbounded }),
@@ -137,8 +137,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         }),
         (StyleRole.Segment, new ViewStyle {
             Fills = Solid(s_fill), Lengths = [(StyleLength.Inset, s_halfRow), (StyleLength.Gap, s_halfRow)], States = s_bounded,
-            Within = [(StyleRole.Button, new ViewStyle { Fills = Seq<Material>(),
-                States = s_tones + s_edits + s_unbounded + HashMap((StyleState.Chosen, new ViewStyle { Fills = Seq<Material>(), Text = s_onAccent })) })],
+            Within = [(StyleRole.Button, new ViewStyle { Fills = Seq<Paint>(),
+                States = s_tones + s_edits + s_unbounded + HashMap((StyleState.Chosen, new ViewStyle { Fills = Seq<Paint>(), Text = s_onAccent })) })],
         }),
         (StyleRole.ChosenFill, ViewStyle.Unpainted with { Fills = Solid(s_accent), States = [(StyleState.Inactive, Filled(s_pressed))] }),
         (StyleRole.Chip, new ViewStyle {
@@ -165,7 +165,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Spinner, ViewStyle.Unpainted with {
             Strokes = Seq(new Stroke(s_accent)), Shape = s_pill, Lengths = [(StyleLength.Extent, new Metric.Icons(1f)), (StyleLength.Stroke, new Metric.Stems(2f))],
             States = [(StyleState.Busy, ViewStyle.Unpainted with {
-                Fills = Seq<Material>(Material.Drawn.Validated(
+                Fills = Seq<Paint>(Paint.Effect.Validated(
                     """
                     uniform float2 size;
                     uniform float time;
@@ -203,7 +203,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
         (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextFace { Underline = UnderlineStyle.Gapped } }),
         (StyleRole.Stat, ViewStyle.Unpainted with { Type = TypeRole.Figure, States = s_signaled }),
-        (StyleRole.ListRow, new ViewStyle { Fills = Seq<Material>(), Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell), (StyleLength.Gap, Gap.Cell)],
+        (StyleRole.ListRow, new ViewStyle { Fills = Seq<Paint>(), Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell), (StyleLength.Gap, Gap.Cell)],
             States = (s_tones + s_picked + s_edits + s_signaled + s_reached).AddOrUpdate(StyleState.Refused, s_refused) }),
         (StyleRole.FieldRow, ViewStyle.Unpainted with {
             Within = [(StyleRole.Chevron, new ViewStyle { Opacity = Fraction.MinValue, States = [(StyleState.Changed, s_visible)] })],
@@ -217,7 +217,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
                 States = s_unbounded.Add(StyleState.Disabled, new ViewStyle { Face = new TextFace { Underline = UnderlineStyle.None } }),
             }))),
         }),
-        (StyleRole.Cell, new ViewStyle { Fills = Seq<Material>(), Type = TypeRole.Value, Lengths = s_controlLengths, States = s_tones + s_picked + s_edits + s_signaled }),
+        (StyleRole.Cell, new ViewStyle { Fills = Seq<Paint>(), Type = TypeRole.Value, Lengths = s_controlLengths, States = s_tones + s_picked + s_edits + s_signaled }),
         (StyleRole.Gutter, new ViewStyle { Fills = Solid(s_fill), Text = s_soft, Type = TypeRole.Note, Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Gap, Gap.Row)],
             States = [(StyleState.Chosen, Texted(s_strong))] }),
         (StyleRole.Line, new ViewStyle { Type = TypeRole.Value, Lengths = [(StyleLength.Extent, Gap.Inset), (StyleLength.Inset, Gap.Row)],
@@ -309,7 +309,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Badge, s_inked),
         (StyleRole.Field, new ViewStyle { Within = [(StyleRole.Span, Filled(s_pressed))] }),
         (StyleRole.Selection, Filled(s_pressed)),
-        (StyleRole.Divider, new ViewStyle { Fills = Seq<Material>() }),
+        (StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>() }),
         (StyleRole.FocusRing, Stroked(s_strong)),
         (StyleRole.Spinner, Stroked(s_strong)),
         (StyleRole.Link, Texted(s_strong)),
@@ -329,7 +329,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
                 HashMap<StyleState, ViewStyle> adjustments = s_iconAdjustments.Find(role).IfNone([]);
                 return (role.Is(StyleRole.Icon) ? ViewStyle.Empty : ViewStyle.Unpainted) with {
                     Shape = glyph.ShapeFor(available.Set),
-                    Fills = role == StyleRole.Checkmark ? Seq<Material>() : Solid(color),
+                    Fills = role == StyleRole.Checkmark ? Seq<Paint>() : Solid(color),
                     States = glyph.States.Map((state, _) => new ViewStyle {
                         Shape = glyph.ShapeFor(available.Set, state),
                         Fills = Solid(color),
@@ -349,7 +349,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     // --- [ROWS]
 
-    private static Seq<Material> Solid(ColorValue color) => [new Material.Solid(color)];
+    private static Seq<Paint> Solid(ColorValue color) => [new Paint.Solid(color)];
 
     private static ViewStyle Filled(ColorValue color) => new() { Fills = Solid(color) };
 
