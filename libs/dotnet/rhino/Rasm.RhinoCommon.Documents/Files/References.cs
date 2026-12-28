@@ -53,7 +53,7 @@ public static class References {
 
     public static IO<Seq<ExternalReference>> Read(RhinoDoc doc, bool checkWorksessionUpdates = false)
         => IO.lift(() => {
-            Search search = new(Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption()), Some<Func<string, string?>>(doc.FindFile));
+            Search search = new(doc.SavedFile, Some<Func<string, string?>>(doc.FindFile));
             return (search.Components(doc.InstanceDefinitions, doc.Materials, doc.Bitmaps)
                 + Conversions.Rows(doc.Worksession.GetModels(checkWorksessionUpdates)).Choose(model => search.Locate(Some<ReferenceOwner>(model), model.Path))
                 + Conversions.Rows(doc.GetEmbeddedFilesList(missingOnly: false)).Choose(path => search.Locate(None, path))

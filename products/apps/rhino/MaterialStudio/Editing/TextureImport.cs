@@ -6,6 +6,7 @@ using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
@@ -69,7 +70,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
 
     private static IO<Seq<FilePath>> Images(RhinoDoc doc, FilePath file)
         => file.Extension.Exists(static extension => string.Equals(extension.Name, "zip", StringComparison.OrdinalIgnoreCase))
-            ? from model in IO.lift(() => Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption())).OnMainThread
+            ? from model in IO.lift(() => doc.SavedFile).OnMainThread
               from folder in IO.lift(() => FolderPath.From(model.Match(
                   Some: static path => Path.Join(path.Folder.To(), $"{Path.GetFileNameWithoutExtension(path.To())} textures"),
                   None: static () => Path.Join(FileSettings.LocalProfileDataFolder, nameof(MaterialTexture))))).OnMainThread

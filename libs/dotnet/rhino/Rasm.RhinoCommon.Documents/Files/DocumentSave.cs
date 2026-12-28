@@ -51,7 +51,7 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
 
     private static DocumentSave Reported(RhinoDoc doc, DocumentSaveEventArgs args) {
         Option<FilePath> path = FilePath.From(args.FileName).ToOption();
-        Option<FilePath> own = Conversions.Present(doc.Path).Bind(static held => FilePath.From(held).ToOption());
+        Option<FilePath> own = doc.SavedFile;
         return new(doc.RuntimeSerialNumber, path) {
             Destination = Conversions.Present(!args.ExportSelected && path.IsSome && path == own, SaveDestination.Document),
             Selected = args.ExportSelected,
