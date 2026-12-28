@@ -60,7 +60,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     public static Fin<Option<MaterialFinish>> Of(RenderMaterial material)
         => material switch {
-            DesignMaterial held => held.Binding.Read().Map(static finish => Some(finish)),
+            DesignMaterial held => held.Finish.Map(static finish => Some(finish)),
             FormedMaterial held => held.Finish.Map(static finish => Some(finish)),
             _ => DesignMaterial.Source(material),
         };
@@ -68,7 +68,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     // --- [LAYING]
 
     [Description("Coordinates of the finish at the corners of flat triangles of an object, counted in repeats. Each is read inside its borders, as two that share an edge can lie in different places of the material")]
-    internal IO<Seq<Point3d>> Repeats(RhinoDoc doc, PlacedObject placed, Seq<Point3d> triangles) {
+    public IO<Seq<Point3d>> Repeats(RhinoDoc doc, PlacedObject placed, Seq<Point3d> triangles) {
         const double Inset = 0.1d;
         Seq<(Point3d, Vector3d)> samples = toSeq(triangles.Chunk(3)).Bind(static corners => {
             Vector3d sum = (Vector3d)corners[0] + (Vector3d)corners[1] + (Vector3d)corners[2];
@@ -117,7 +117,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     // --- [FORMING]
 
     public IO<FinishMaps> Maps(Option<RhinoDoc> document = default)
-        => from design in document.Match(Some: doc => DesignMaterial.Resolve(Design, doc), None: () => IO.pure(Design))
+        => from design in DesignMaterial.Resolve(Design, document)
            from forming in IO.lift(static () => DesignMaterial.Forming)
            from maps in forming.Maps(this with { Design = design })
            select maps;

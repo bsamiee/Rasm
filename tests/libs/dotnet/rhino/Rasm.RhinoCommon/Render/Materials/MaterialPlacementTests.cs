@@ -111,6 +111,21 @@ public sealed class MaterialPlacementTests(Fixtures fixtures) {
         Reads((0.0625, 3), read[1]);
     }
 
+    [Fact]
+    public async Task ADesignOnAnObjectWithAFrameOfItsOwnIsReadInThatFrameAtItsTrueSize() {
+        Seq<(double U, double V)> read = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
+            Guid id = doc.Objects.AddBox(new Box(new BoundingBox(0, 0, 0, 10, 1, 4)));
+            return from plain in Calls.Of(() => doc.Objects.FindId(id))
+                   from framed in TexturePlacement.Framed(plain, new Plane(new Point3d(2, 1, 0.5), Vector3d.YAxis, -Vector3d.XAxis))
+                   from owner in Calls.Of(() => doc.Objects.FindId(id))
+                   from laid in TexturePlacement.Of(owner, channel: 0)
+                   from rows in Read(Assert.Single(laid.ToSeq()), (new Point3d(2, 0, 0.5), -Vector3d.YAxis), (new Point3d(3, 0, 2.5), -Vector3d.YAxis))
+                   select rows;
+        }));
+        Reads((read[0].U, 0), read[0]);
+        Reads((read[0].U + 1, 2), read[1]);
+    }
+
     // --- [WHAT_LASTS]
 
     [Fact]
