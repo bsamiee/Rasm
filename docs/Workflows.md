@@ -37,10 +37,10 @@ Run `gh workflow run release.yml` to start [Release](../.github/workflows/releas
 Rerun a failed delivery job to keep its commit and versions. Before uploading any signed packages, the job saves them as an artifact of that run. A retry restores the original signatures and timestamps. GitHub and Sparkle receive the same disk images. Matching GitHub assets and published files are skipped. A different digest under an existing asset name stops attachment, so NuGet, CPack and Blender archives hold fixed dates. If `main` moves before Nx pushes, dispatch again from the new tip.
 
 Projects release independently, except packages that hold parts of one interface. Only `feat`, `fix` and breaking commits raise a version, so members released apart could meet with different headers. A fixed group of `.config/nx.json` therefore releases them together:
-- C++ packages install the headers they take from others, so two of them in one prefix write the same files. `@rasm/nx-cpp` tags release projects that link each other with the name of the package they all build on, and group `rasm-shading` selects that tag
+- C++ packages install the headers they take from others, so two of them in one prefix write the same files. `@rasm/nx-cpp` tags each release project with the names of the shared packages at the base of its dependencies. Group `rasm-shading` selects both `rasm-outcomes` and `rasm-parameters`
 - .NET packages that bind one native library refuse a library built from other headers. `@rasm/nx-dotnet` tags release projects with the name of a native library more than one of them binds, and their group selects that tag
 - Name a group after the package holding what its members share, so its tag keeps the form `<project>@<version>`
-- When `nx conformance:check` reports a library tag no group selects, add a group for it and exclude the tag from `independent`. Release reads members from the tag, so a group states no other pattern
+- When `nx conformance:check` reports a library tag no group selects, include it in the group of the projects that carry it, or start a group if they have none. Exclude the tag from `independent`. Release reads members from tags alone
 - Version jobs write one GitHub release per group from the commits of its members, and each member attaches its archives to it
 - Delivery jobs publish with `--projects`, which Nx takes for a group when it names every member
 - `updateDependents` of a group is `auto`, as Nx otherwise publishes each project depending on it in the same job
