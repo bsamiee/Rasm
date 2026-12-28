@@ -473,6 +473,7 @@ const plugin = Plugin({
                       ]
                     : [];
                 const { builds = [], pure = false, compiles = false } = manifests[member.id] ?? {};
+                const packs = Array.dedupe(builds.flatMap(Struct.get('projects')));
                 const packed = builds.filter(({ platform }) => platform === undefined || platform === `${process.platform}-${process.arch}`).map((build) => ({ ...Struct.pick(build, ['configuration']), projects: [...build.projects], target: context.targetName('build') }));
                 const build = packaged
                     ? [
@@ -554,8 +555,8 @@ const plugin = Plugin({
                     clean,
                     project: {
                         name: projectName,
-                        ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }),
-                        ...(dependencyProjects.length + builds.length > 0 && { implicitDependencies: Array.dedupe([...dependencyProjects, ...builds.flatMap(Struct.get('projects'))]) }),
+                        ...(versioned && { release: { version: { versionActionsOptions: { lock, ...(packs.length > 0 && { packs }) } } } }),
+                        ...(dependencyProjects.length + packs.length > 0 && { implicitDependencies: Array.dedupe([...dependencyProjects, ...packs]) }),
                         targets: [...checkTargets, ...upgrade, ...build, ...install, ...publish, ...test, ...bench],
                     },
                 };

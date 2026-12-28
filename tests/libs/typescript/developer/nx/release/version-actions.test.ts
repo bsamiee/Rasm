@@ -21,8 +21,9 @@ const test = Workspace.it.extend(
             { Actions = JsonActions, versionActionsOptions = {}, preserveMatchingDependencyRanges }: { readonly Actions?: typeof JsonActions; readonly versionActionsOptions?: Record<string, unknown>; readonly preserveMatchingDependencyRanges?: boolean | 'dependencies'[] } = {},
         ) => {
             const tree = new FsTree(workspace.write(files).root, false);
-            const nodes = { pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg', release: { version: { versionActionsOptions } } } }, ...Object.fromEntries(['stated', 'open', 'other'].map((name) => [name, { name, type: 'lib' as const, data: { root: name } }])) };
-            const graph = { nodes, dependencies: { pkg: ['stated', 'open', 'other'].map((target) => ({ source: 'pkg', target, type: 'static' })) } };
+            const edges = Object.entries({ static: ['stated', 'open'], implicit: ['open', 'packed', 'other'] }).flatMap(([type, targets]) => targets.map((target) => ({ source: 'pkg', target, type })));
+            const nodes = { pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg', release: { version: { versionActionsOptions } } } }, ...Object.fromEntries(edges.map(({ target }) => [target, { name: target, type: 'lib' as const, data: { root: target } }])) };
+            const graph = { nodes, dependencies: { pkg: edges } };
             const release = { projects: ['pkg'], projectsRelationship: 'independent' as const, version: { ...(preserveMatchingDependencyRanges !== undefined && { preserveMatchingDependencyRanges }) } };
             return { tree, graph, actions: await Workspace.versionActions(Actions, { tree, graph, project: 'pkg', release }) };
         },
@@ -133,6 +134,20 @@ describe('new version', () => {
 
 describe('dependencies', () => {
     const readDependency: Parameters<typeof manifestActions>[0]['readDependency'] = ({ read }, _graph, name) => Effect.map(read(), ({ manifest: { needs = {} } }) => Option.map(Option.fromUndefinedOr(needs[name]), (range) => ({ currentVersion: range, dependencyCollection: 'needs' })));
+
+    test.for([
+        { source: 'the graph', Actions: JsonActions },
+        { source: 'the manifest', Actions: manifestActions({ readDependency }) },
+    ])('include packed projects once alongside dependencies from $source', async ({ Actions }, { opened }) => {
+        const { tree, graph, actions } = await opened({ 'pkg/first.json': '{ "version": "1.0.0", "needs": { "stated": "^1.0.0", "open": null } }' }, { Actions, versionActionsOptions: { packs: ['open', 'packed'] } });
+
+        await expect(actions.readDependencies(tree, graph)).resolves.toStrictEqual([
+            { source: 'pkg', target: 'stated', type: 'static' },
+            { source: 'pkg', target: 'open', type: 'static' },
+            { source: 'pkg', target: 'packed', type: 'implicit' },
+        ]);
+        await expect(actions.readCurrentVersionOfDependency(tree, graph, 'packed')).resolves.toStrictEqual({ currentVersion: null, dependencyCollection: null });
+    });
 
     test('are the graph edges its manifest states, with the range of each', async ({ opened }) => {
         const { tree, graph, actions } = await opened({ 'pkg/first.json': '{ "version": "1.0.0", "needs": { "stated": "^1.0.0" } }' }, { Actions: manifestActions({ readDependency }) });

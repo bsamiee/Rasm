@@ -76,6 +76,7 @@ const plugin = Plugin({
             const owner = ownerOf(root);
             const ownerRef = NxWorkspace.projectSelector(root);
             const closure = owner === undefined ? [] : (workspaces.get(owner)?.localDependencies(root) ?? []);
+            const packs = closure.map((dir) => nameOf(dir, posix.basename(dir)));
             const lock = yield* BlenderManifest.readLock(workspaceRoot, owner);
             const supportedPlatforms = declared.requiredPlatforms(lock).platforms;
             const platforms = systems(supportedPlatforms);
@@ -125,7 +126,8 @@ const plugin = Plugin({
                         name: projectName,
                         ...hostMetadata(ownSuites),
                         clean: { patterns: [globIn(outputPath, `${escapeGlob(declared.id)}-*.zip`)], cachePatterns: Array.isReadonlyArrayNonEmpty(ownSuites) ? [escapeGlob(environments(root, projectName))] : [] },
-                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(Array.isReadonlyArrayNonEmpty(supportedPlatforms) && { platforms: supportedPlatforms }) } } } }),
+                        ...(packs.length > 0 && { implicitDependencies: packs }),
+                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, packs, ...(Array.isReadonlyArrayNonEmpty(supportedPlatforms) && { platforms: supportedPlatforms }) } } } }),
                         targets: [
                             {
                                 verb: 'pack',
