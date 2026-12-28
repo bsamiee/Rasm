@@ -214,8 +214,13 @@ internal sealed class ModelScene {
     // --- [READING]
 
     private IO<IO<Unit>> Read(SceneChanges changes) {
-        (Stated held, bool every) = (_stated.Value, changes.Workflow.IsSome);
-        Stated stated = Applied(held);
+        Stated held = _stated.Value;
+        bool every = changes.Workflow.IsSome;
+        Stated stated = held with {
+            Worn = changes.Materials.AsIterable().Fold(Edited(held.Worn, changes.Instances, static found => Some(found.MaterialId)), static (rows, row) => rows.TrySetItem(row.Key, row.Value)),
+            Floor = changes.Ground.Map(static ground => ground.MaterialId).IfNone(held.Floor),
+            Environments = Edited(held.Environments, changes.Environments, static sky => Some(sky)),
+        };
         return !every && stated == held ? IO.pure(unitIO)
             : from gamma in every ? Lights.PreProcessGamma(_start.Document) : IO.pure(held.Gamma)
               let known = every ? [] : held.Materials
@@ -226,22 +231,18 @@ internal sealed class ModelScene {
               let preceding = held.Skies
               from lent in toSeq(skies).Filter(sky => every || !preceding.Contains(sky)).Strict().MapM(sky =>
                   Scopes.Owned(Else(Lit(sky, gamma), static () => static () => Dark, nameof(RenderEnvironment))).Scoped(Some(_run)).Map(light => (sky, light)))
-              from kept in _stated.SwapIO(current => ReferenceEquals(current, held) ? stated with { Gamma = gamma }
-                  : Applied(current) with { Gamma = every ? gamma : current.Gamma })
-              select Installed(_read, kept.Materials, covers) >> Installed(_skies, kept.Skies, lent);
+              let next = stated with { Gamma = gamma }
+              from kept in _stated.SwapIO(current => ReferenceEquals(current, held) ? next : current)
+              from install in ReferenceEquals(kept, next)
+                  ? IO.pure(Installed(_read, materials, covers) >> Installed(_skies, skies, lent))
+                  : (covers.IterM(static pair => pair.cover.Release) >> lent.IterM(static pair => pair.light.Release)).Bind(_ => Read(changes))
+              select install;
 
         static IO<Unit> Installed<TKey, T>(LanguageExt.Ref<HashMap<TKey, Owned<T>>> slot, HashSet<TKey> needed, Seq<(TKey Key, Owned<T> Value)> fresh) where TKey : notnull {
-            HashMap<TKey, Owned<T>> added = toHashMap(fresh);
-            return slot.Exchange(rows => rows.AddOrUpdateRange(fresh).Filter((key, _) => needed.Contains(key))).Bind(prior =>
-                (toSeq(prior.AsIterable()).Filter(row => !needed.Contains(row.Key) || added.ContainsKey(row.Key)).Map(static row => row.Value)
-                + fresh.Filter(row => !needed.Contains(row.Key)).Map(static row => row.Value)).Strict().IterM(static owned => owned.Release));
+            HashSet<TKey> added = toHashSet(fresh.Map(static row => row.Key));
+            return slot.Exchange(rows => rows.Filter((key, _) => needed.Contains(key)).AddOrUpdateRange(fresh)).Bind(prior =>
+                toSeq(prior.AsIterable()).Filter(row => !needed.Contains(row.Key) || added.Contains(row.Key)).Strict().IterM(static row => row.Value.Release));
         }
-
-        Stated Applied(Stated current) => current with {
-            Worn = changes.Materials.AsIterable().Fold(Edited(current.Worn, changes.Instances, static found => Some(found.MaterialId)), static (rows, row) => rows.TrySetItem(row.Key, row.Value)),
-            Floor = changes.Ground.Map(static ground => ground.MaterialId).IfNone(current.Floor),
-            Environments = Edited(current.Environments, changes.Environments, static sky => Some(sky)),
-        };
     }
 
     private IO<Func<SceneSurroundings>> Lit(SceneEnvironment sky, float gamma)
