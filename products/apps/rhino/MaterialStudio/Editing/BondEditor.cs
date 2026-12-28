@@ -7,6 +7,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
@@ -208,6 +209,30 @@ internal static class BondEditor {
     };
 
     private static Seq<UnitLayout> Layouts(StudioState state) => state.Finish.ToSeq().Bind(static finish => UnitLayout.Of(finish.Design));
+
+    internal static IO<StudioState> Closed(StudioState before, StudioState after)
+        => (from prior in before.Finish
+            from finish in after.Finish
+            where prior.Design != finish.Design && prior.Width.Equals(finish.Width) && before.Identity == after.Identity
+            from old in UnitLayout.Of(prior.Design).Last
+            from current in UnitLayout.Of(finish.Design).Find(layout => layout.Units.Property.Key == old.Units.Property.Key)
+            where !old.Numbers.Equals(current.Numbers)
+            select Closed(after.Document, finish, (old.Numbers.Height, old.Numbers.Above).Equals((current.Numbers.Height, current.Numbers.Above))))
+            .Map(read => read.Map(held => after.With(held))).IfNone(() => IO.pure(after));
+
+    private static IO<MaterialFinish> Closed(Rhino.RhinoDoc document, MaterialFinish finish, bool across)
+        => (from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
+            from design in DesignMaterial.Resolve(finish.Design, Some(document))
+            from library in MaterialLibrary.For(design)
+            from program in use(library.Compile(design))
+            from spacings in program.Spacings
+            let tile = finish.Tile(extent) with { Stretch = Some(0f) }
+            let sizes = across ? spacings.Widths(tile) : spacings.Heights(tile)
+            let width = toSeq((sizes.Shorter.ToSeq() + sizes.Longer.ToSeq()).OrderBy(side => double.Abs((side - finish.Formed).Meters.ToDouble()))).Head
+            select width.Map(side => finish with {
+                Placed = Some(side * finish.Scale),
+                MappedScale = finish.IsMapped ? finish.MappedScale * (side / finish.Formed).ToDouble() : finish.MappedScale,
+            }).IfNone(finish)).Bracket().OffMainThread;
 
     private static Seq<Row<StudioState>> Rows(UnitLayout layout)
         => [layout.Pattern.Under(s_bonded), .. Drawing(layout).ToSeq(), .. layout.Sizes.Map(static Row<StudioState> (size) => size.Under(StudioState.Designed))];
