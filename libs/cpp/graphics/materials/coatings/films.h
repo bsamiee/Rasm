@@ -269,14 +269,14 @@ static inline auto mixture(const thread material_film& film, const Unit_fields& 
     });
 }
 
-static inline auto shade_film(const thread material_film& film, const Pigment layer, const Surface_state bare, const float thickness, const float clear, const float chalked, const float3 spread)
+static inline auto shade_film(const thread material_film& film, const Pigment layer, const Surface_state bare, const float thickness, const float clear, const float chalked)
     -> metal_surface_properties {
     const float bound = 1.0F - chalked;
     const float starved = film.hunger * metal::exp(-2.0F * safe_div(thickness, film.thickness));
     const float3 ground = metal::saturate(surface_color(bare.surface));
     const float surface = metal::mix(1.0F, film.ior, bound);
     const float3 body = layer.over(Band_spectrum::reflecting(ground)).mapped([&](const float4 within) { return saunderson_external(within, surface); }).color();
-    const auto face = roughened(dielectric_surface(body, 1.0F - (1.0F - film.roughness) * (1.0F - starved) * bound), spread, bare.site);
+    const auto face = dielectric_surface(body, 1.0F - (1.0F - film.roughness) * (1.0F - starved) * bound);
     const auto veil = hazed(with<&metal_surface_properties::diffuse_roughness,
         &metal_surface_properties::specular,
         &metal_surface_properties::ior,
@@ -472,7 +472,7 @@ inline auto material_coating::applied(const Surface_state bare, const Dual<2> le
         const float spread = film.roughness_spread;
         const float width = film.roughness * metal::exp(spread * (drying.field.standard().w - 2.0F * spread * drying.field.seen));
         const auto finish = with<&material_film::roughness>(film, metal::saturate(width));
-        return phase_mixed(bare.surface, shade_film(finish, layer.pigment, bare, remaining.thickness.value, clear.value, chalked, hand.spread / hand.cover.value), kept.value);
+        return phase_mixed(bare.surface, shade_film(finish, layer.pigment, bare, remaining.thickness.value, clear.value, chalked), kept.value);
     };
     const auto face = kept.value > 0.0F ? coated() : bare.surface;
     const Dual<2> open = 1.0F - kept;
