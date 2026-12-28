@@ -91,7 +91,9 @@ inline auto material_marking_pattern::shares(const Surface_location root, const 
         const auto near = [&]() -> Marking_shares {
             const Lattice_tiling tiling = lattice_tiling(metal::float2x2(sides[0] / pitch, sides[1] / pitch));
             const auto lattice = Lattice<2>::at(tiling.laid * (root.point.xy / pitch), tiling.period, tiling.slant);
-            const auto strayed = [&](const float amount, const uint lane) { return amount > 0.0F ? 1.0F + amount * rough<4U>(wide, narrow, brownian, branch(seed, lane)).value : 1.0F; };
+            const auto strayed = [&](const float amount, const uint lane) {
+                return amount > 0.0F ? 1.0F + amount * rough<4U>(wide, patch_wavelength * narrow, brownian, branch(seed, lane)).value : 1.0F;
+            };
             const float outline = strayed(0.5F * raggedness, 1U);
             const float depth = neighborhood<2>(-FLT_MAX, [&](const float deepest, const int2 corner) {
                 const float4 draw = unit_draws(lattice.neighbor<true>(corner), branch(seed, 2U));

@@ -146,7 +146,9 @@ inline auto material_anatomy::mapped(const Surface_location at, const uint seed)
         Dual<2> gathered;
     };
 
-    const auto strayed = [&](const uint lane) { return drift * region > 0.0F ? rough<octaves>(at, region, softness, branch(seed, lane)).without_unresolved_variance() * drift : Dual<2>(); };
+    const auto strayed = [&](const uint lane) {
+        return drift * region > 0.0F ? rough<octaves>(at, patch_wavelength * region, softness, branch(seed, lane)).without_unresolved_variance() * drift : Dual<2>();
+    };
     const float2 rearward = bearing(heading);
     const float2 drawn_out(1.0F / (1.0F + stretch), metal::sqrt(1.0F + stretch));
     const metal::float2x2 frame = metal::float2x2(float2(drawn_out.x, 0.0F), float2(0.0F, drawn_out.y)) * metal::transpose(rotation(rearward));

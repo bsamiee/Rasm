@@ -37,6 +37,7 @@ enum { material_follicle_kinds = 2, material_follicle_members = 8, material_grai
 typedef struct SUBJECT(relief) material_grain_pattern {
     material_rows rows MEANING("Rows the cells between creases stand in");
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the rows against the lie of the skin, as a board rolls them across it");
+    float crossing PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of each finer net against the one before, so that long creases of one cross those of the next") USUAL(0.0F, 1.2F);
     float bend PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Bow of a crease between two junctions, over the size of a cell") USUAL(0.0F, 0.3F);
     packed_float2 joined PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Cells that run together along the lie and across it because the creases between them stayed shut, up to 1 where every one opened")
         USUAL(1.0F, 6.0F);
@@ -181,7 +182,7 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
     const bool lengthwise = joined.x >= joined.y;
     const float falling = metal::exp2(3.0F - 2.0F * grain.rounding);
     const float2 moments = crease_moments(grain.fullness);
-    const auto patched = [&] { return rough<3U>(skin.at, grain.patch, brownian, branch(grain.seed, material_grain_pattern_sets)).without_unresolved_variance() * grain.patching; };
+    const auto patched = [&] { return rough<3U>(skin.at, patch_wavelength * grain.patch, brownian, branch(grain.seed, material_grain_pattern_sets)).without_unresolved_variance() * grain.patching; };
     const Dual<2> loosened = M_LN2_F * (grain.regions.belly * skin.belly + grain.regions.neck * skin.neck) + (grain.patch * grain.patching > 0.0F ? patched() : Dual<2>());
     return fold(Steps<material_grain_pattern_sets>(grain.sets), Crease_relief{}, [&](const uint order, const Crease_relief held) {
         const float scale = metal::powr(grain.ratio, float(order));
@@ -196,7 +197,7 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
             const auto bowed = [&](const Dual<2>& place, const uint axis) { return place + undulation(skin.at, float3(1.5F * narrow), branch(seed, 2U + axis)) * (grain.bend * narrow); };
             const Skin_place bent = grain.bend > 0.0F ? skin.drawn(bowed(skin.along, 0U), bowed(skin.across, 1U)) : skin;
             const Dual_vector<2, 2> place{{{bent.along, bent.counted}}};
-            const auto members = grain.rows.around(bent, seed, scale, grain.turn);
+            const auto members = grain.rows.around(bent, seed, scale, grain.turn + grain.crossing * float(order));
             const float2 metric(1.0F, skin.width.value * skin.width.value);
             const auto cells = collected<row_neighbors>([&](const uint index) {
                 const Row_member own = members[index];
@@ -256,7 +257,7 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
 
 static inline auto sample_follicles(const material_follicles& set, const Skin_place& skin, const Follicle_relief before, const uint seed) -> Follicle_relief {
     const auto thinned = [&] {
-        const Dual<2> grown = rough<3U>(skin.at, skin.body.region, skin.body.softness, branch(seed, 1U)).without_unresolved_variance();
+        const Dual<2> grown = rough<3U>(skin.at, patch_wavelength * skin.body.region, skin.body.softness, branch(seed, 1U)).without_unresolved_variance();
         return smoothstep(0.0F, metal::max(set.thinning, FLT_EPSILON), grown - normal_quantile(set.bald));
     };
     const Dual<2> living = (set.bald >= 1.0F ? Dual<2>() : set.bald > 0.0F ? thinned() : Dual<2>(1.0F)) * set.regions(skin);
@@ -383,7 +384,7 @@ inline auto material_currying::operator()(const Surface_state held) const -> Sur
 inline auto material_scuffing::operator()(const Surface_state held) const -> Surface_state {
     const auto torn = [&] {
         const Surface_location at = held.stock;
-        const Dual<2> loaded = rough(at, patch, brownian, branch(seed, 0U)) + bending * held.wear + crests * (1.0F - held.pores.without_unresolved_variance());
+        const Dual<2> loaded = rough(at, patch_wavelength * patch, brownian, branch(seed, 0U)) + bending * held.wear + crests * (1.0F - held.pores.without_unresolved_variance());
         const Dual<2> gone = patches(loaded, share, fraying);
         const auto frayed = [&] {
             const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(at, 0.0F, held.period));
