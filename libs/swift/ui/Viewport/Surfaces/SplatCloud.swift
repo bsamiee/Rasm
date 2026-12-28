@@ -65,8 +65,6 @@ extension SplatCloud: Equatable {
 
 @MemberwiseInit(.public) public struct ModelCloud: Equatable, Sendable {
     @Init(label: "_") public var cloud: SplatCloud
-    public var name: String = ""
-    public var group: ModelGroup.ID? = nil
     public var box: BoundingBox? = nil
     public var variance: Float = effect_splats.whole.variance
     public var sprites: effect_sprites = .standard

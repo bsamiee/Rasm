@@ -77,10 +77,6 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     (.package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.1"), ["Sparkle"]),
 
-    // --- [ENCODING]
-
-    (.package(url: "https://github.com/schwa/SwiftPLY", from: "0.0.2"), ["SwiftPLY"]),
-
     // --- [LANGUAGE]
 
     (.package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.11.1"), ["CasePaths", "CasePathsCore"]),
@@ -424,8 +420,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Viewport", "libs/swift/ui/Viewport",
             [
-                "Concurrency", "Effects", "EffectsLayout", "Encoding", "Imaging", "Interface", "Materials", "MaterialsLayout", "Meshes", "Pointer", "ReconstructionLayout", "Rendering", "ShadingLayout",
-                "Vector", "VectorLayout", "ViewportLayout", "Algorithms", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "SwiftPLY"
+                "Concurrency", "Effects", "EffectsLayout", "Imaging", "Interface", "Materials", "MaterialsLayout", "Meshes", "Pointer", "ReconstructionLayout", "Rendering", "ShadingLayout", "Vector",
+                "VectorLayout", "ViewportLayout", "Algorithms", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections"
             ], swift: resourceSwiftSettings), nil
     )
 ]

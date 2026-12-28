@@ -20,20 +20,6 @@ public enum MeshPositions: Sendable {
         }
     }
 
-    var areFinite: Bool {
-        switch self {
-        case .single(let places): places.allSatisfy { place in (place.x + place.y + place.z).isFinite }
-        case .double(let places): places.allSatisfy { place in (place.x + place.y + place.z).isFinite }
-        }
-    }
-
-    subscript(place: Int) -> SIMD3<Double> {
-        switch self {
-        case .single(let places): SIMD3<Double>(places[place])
-        case .double(let places): places[place]
-        }
-    }
-
     fileprivate func write(to storage: MeshStorage) -> SIMD3<Double> {
         switch self {
         case .single(let places):

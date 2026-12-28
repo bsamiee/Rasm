@@ -1,5 +1,5 @@
 {
-  "originHash" : "c3bc693b171d3902036c65e02a8af7dabd5285c0639cb69296d8e08666cd5765",
+  "originHash" : "3a973fefd3123d3caca4a5612de4f2cc7b48fc7fdba26fb6c1b79e1a658e6181",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -26,6 +26,15 @@
       "state" : {
         "revision" : "c2e1210df04b4fff47e53f2f9dad9cc45ae15d63",
         "version" : "0.2.0"
+      }
+    },
+    {
+      "identity" : "malloc-interposer",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ordo-one/malloc-interposer.git",
+      "state" : {
+        "revision" : "e68877b6863d5f43a8e231b8d4c7a2ea43ef466d",
+        "version" : "1.6.2"
       }
     },
     {
@@ -359,15 +368,6 @@
       "state" : {
         "revision" : "32ac5402972037710376c48cef91350b85dfd971",
         "version" : "1.0.0"
-      }
-    },
-    {
-      "identity" : "swiftply",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/schwa/SwiftPLY",
-      "state" : {
-        "revision" : "4b8558957e85f5e9d5c8ff7624ee1c7412ba74a8",
-        "version" : "0.0.2"
       }
     },
     {

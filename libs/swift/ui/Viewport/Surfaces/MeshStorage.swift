@@ -56,15 +56,8 @@ struct MeshStorage: Sendable {
 
     @unsafe func column<Row: BitwiseCopyable>(_ column: Column) -> UnsafePointer<Row>? { unsafe UnsafePointer(rows(column).baseAddress) }
 
-    func write<Rows: Collection>(_ rows: Rows, to column: Column, at first: Int = 0) where Rows.Element: BitwiseCopyable {
+    func write<Rows: Collection>(_ rows: Rows, to column: Column) where Rows.Element: BitwiseCopyable {
         let held: UnsafeMutableBufferPointer<Rows.Element> = unsafe self.rows(column)
-        _ = unsafe UnsafeMutableBufferPointer(rebasing: held[min(first, held.count)...]).initialize(fromContentsOf: rows)
-    }
-}
-
-extension MTLBuffer {
-    func write<Row: BitwiseCopyable>(_ rows: [Row], at first: Int) {
-        let held = unsafe UnsafeMutableBufferPointer(start: contents().assumingMemoryBound(to: Row.self), count: length / MemoryLayout<Row>.stride)
-        _ = unsafe UnsafeMutableBufferPointer(rebasing: held[first...]).initialize(fromContentsOf: rows)
+        _ = unsafe held.initialize(fromContentsOf: rows)
     }
 }
