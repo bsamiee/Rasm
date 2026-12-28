@@ -26,7 +26,7 @@ typedef struct SUBJECT(form) material_shell_growth {
     float breadth PARAMETER(parameter_unit_one, 0.05F, 8.0F, "Width of the growing edge over its reach") USUAL(0.6F, 1.6F);
     float winding PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the growing edge while the shell doubles, 0 for a cockle and more for a snail") USUAL(-1.5F, 1.5F);
 #ifdef __METAL_VERSION__
-    auto grown(const Surface_location at) const -> Surface_location;
+    auto grown(const Surface_location& at) const -> Surface_location;
 #endif
 } material_shell_growth;
 
@@ -71,7 +71,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_shell {
 
 // --- [GROWTH]
 
-inline auto material_shell_growth::grown(const Surface_location at) const -> Surface_location {
+inline auto material_shell_growth::grown(const Surface_location& at) const -> Surface_location {
     constexpr float smallest = 1.0e-6F;
     const auto place = metal::transpose(rotation(heading)) * (in_plane(at) - float2(umbo));
     const Dual<2> half_turns = log(max(length(place), smallest)) * (M_LOG2E_F * M_1_PI_F * winding);

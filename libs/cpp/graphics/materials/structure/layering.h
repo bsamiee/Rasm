@@ -361,7 +361,7 @@ struct Strata_point {
         return metal::any(bulge.slope != 0.0F) ? wave(placed(Dual_vector<3, 3>{{{flat.at[0], flat.at[1], bulge}}}, pixel)) : wave(flat);
     }
 
-    auto blur(const Dual<3> level) const -> Dual<3> {
+    auto blur(const Dual<3>& level) const -> Dual<3> {
         const float crossed = metal::dot(level.slope, passed);
         return max(place().blur(with<&Dual<3>::variance>(level, level.variance + crossed * crossed / 12.0F)), FLT_MIN);
     }

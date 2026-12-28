@@ -270,11 +270,11 @@ static inline auto clear_absent_parts([[maybe_unused]] thread Stage& own) -> voi
 
 MEANING("Runs a stage once by the record its fields state here, then once more for each field that changes here, with that field moved on by a step. Every round has a record of its own to "
         "change") template <typename Stage, typename State, typename Round, typename... Continue>
-static inline auto fold_followed(const Stage_controls<Stage> controls, const State start, const Round run, const Continue... continuing) -> State {
+static inline auto fold_followed(const Stage_controls<Stage>& controls, const thread State& start, const Round& run, const Continue... continuing) -> State {
     return fold(
         Steps<field_controls_limit + 1U>(controls.carried() + 1U),
         start,
-        [&](const uint round, const State held) {
+        [&](const uint round, const thread State& held) {
             const uint entry = round - 1U;
             const Dual<2> level = round > 0U ? controls.level(entry) : Dual<2>();
             const float step = controls.step(level);
@@ -290,7 +290,7 @@ static inline auto fold_followed(const Stage_controls<Stage> controls, const Sta
 
 MEANING("Forms a stage into its texel, and tells whether it states itself what lies on the ground after it") template <auto... Part, typename Stage, typename Form>
 static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> bool {
-    const auto formed = [&](thread Stage& own, const uint round, const Dual<2> level, const float step, const Followed_relief held) -> Followed_relief {
+    const auto formed = [&](thread Stage& own, const uint round, const Dual<2> level, const float step, const Followed_relief& held) -> Followed_relief {
         clear_absent_parts<Part...>(own);
         const Surface_state found = form(own);
         const auto settled = [&]() -> Followed_relief {

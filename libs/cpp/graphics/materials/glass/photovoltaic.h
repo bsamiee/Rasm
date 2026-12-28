@@ -174,13 +174,13 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const Dual<2> on_cell = present ? min(unit_coverage(bare.edge) + beside, 1.0F) : Dual<2>();
 
     const float2 draw = unit_draws(cell, wafer.seed, 3U).xy;
-    const auto broken = [&] {
+    const auto broken = [&]() __attribute__((always_inline)) {
         const uint key = branch(wear.seed, cell);
         const float2 strayed = 0.7F * extent * (unit_draws(key, 1U).xy - 0.5F);
         return wear.cracks.at(key, at.shifted(float3(-strayed, 0.0F)));
     };
     const bool cracked = present && wear.cracks.radials > 0U && wear.cracks.active() && draw.x < wear.cracked;
-    const Crack_place star = cracked ? broken() : Crack_place{};
+    const Crack_place star = cracked ? by_reference(broken) : Crack_place{};
     const Dual<2> crack = cracked ? star.nearest().distance : Dual<2>(INFINITY);
     const float sheltered = metal::min(-bare.edge.value, crack.value);
 

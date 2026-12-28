@@ -77,7 +77,7 @@ typedef struct SUBJECT(form) material_glass_forming {
     float rim_width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Breadth of that fold") USUAL(0.0005F, 0.004F);
     uint32_t seed SEED("Draw of the sheet or the disc");
 #ifdef __METAL_VERSION__
-    auto guide(const Surface_location at) const -> Strand_guide;
+    auto guide(const Surface_location& at) const -> Strand_guide;
     auto operator()(const Surface_location& at, const Pattern_period period) const -> Dual<2>;
 #endif
 } material_glass_forming;
@@ -189,7 +189,7 @@ inline auto material_glass_lines::operator()(const Dual<2> across, const Dual<2>
     return spread > 0.0F ? line * exp(drawn_at(across * (groups > 0 ? float(groups) / float(cells.x) : grouped), groups, 2U) * spread - 0.5F * spread * spread) : line;
 }
 
-inline auto material_glass_forming::guide(const Surface_location at) const -> Strand_guide {
+inline auto material_glass_forming::guide(const Surface_location& at) const -> Strand_guide {
     const auto spun = [&] {
         const Strand_guide polar = round_guide(at, float2(center));
         return wobble > 0.0F ? polar.steered(rough(at, 0.7F * radius, 1.0F, branch(seed, 1U)) * wobble) : polar;

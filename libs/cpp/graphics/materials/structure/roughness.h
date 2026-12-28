@@ -53,7 +53,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_patches {
     uint32_t seed SEED("Draw of the patches");
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location& at, const Dual<2> lean = 0.0F) const -> Dual<2>;
-    auto level(const Surface_location at) const -> Dual<2>;
+    auto level(const Surface_location& at) const -> Dual<2>;
     auto covered(const Dual<2> level) const -> Dual<2>;
 
     template <typename Read>
@@ -148,7 +148,7 @@ MEANING("Share of a face that ink or paint laid on it meets, missing hollows dee
 
 // --- [PATCHES]
 
-inline auto material_patches::level(const Surface_location at) const -> Dual<2> { return rough(lay_axes(direction, stretch) * at, size / patch_distance, hurst, seed, finest / patch_distance); }
+inline auto material_patches::level(const Surface_location& at) const -> Dual<2> { return rough(lay_axes(direction, stretch) * at, size / patch_distance, hurst, seed, finest / patch_distance); }
 
 inline auto material_patches::covered(const Dual<2> level) const -> Dual<2> { return patches(level, share, change_across(border, size / patch_distance, hurst)); }
 

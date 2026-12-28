@@ -95,7 +95,7 @@ typedef struct SUBJECT(pattern) material_zone {
 
     auto framed(const Surface_location wall) const -> Surface_location;
 
-    auto placed(const Surface_location at) const -> struct Curve_place;
+    auto placed(const Surface_location& at) const -> struct Curve_place;
 
     auto along_side(const uint side, const float share) const -> struct Curve_station;
 
@@ -273,7 +273,7 @@ inline auto material_zone::framed(const Surface_location wall) const -> Surface_
 
 // --- [CURVES]
 
-inline auto material_zone::placed(const Surface_location at) const -> Curve_place {
+inline auto material_zone::placed(const Surface_location& at) const -> Curve_place {
     struct Nearest {
         Curve_place place;
         float reach;

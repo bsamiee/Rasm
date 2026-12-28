@@ -1006,11 +1006,11 @@ inline auto material_units::fitted(const Pattern_period period) const -> materia
         const Bond_module set = ready       ? Bond_module{bond, joint, float3(fit.pitch), fit.joint, upright ? period.length : float2(0.0F), float2(fit.closed)}
                                 : coursed() ? bond.module(sides(), joint, upright ? period : Pattern_period())
                                             : Bond_module{};
-        const auto patterned = [&] {
+        const auto patterned = [&]() __attribute__((always_inline)) {
             const shading_pattern_steps repeat = steps();
             return repeating(bond.tiling.symmetry, metal::float2x2(float2(repeat.along), float2(repeat.up)), period, angle);
         };
-        const Repeating_pattern pattern = coursed() ? Repeating_pattern{} : patterned();
+        const Repeating_pattern pattern = coursed() ? Repeating_pattern{} : by_reference(patterned);
         const auto closed = [&]() -> Repeating_lattice { return {.stated = still, .laid = still, .period = metal::select(float2(0.0F), period.length, set.closed > 0.0F)}; };
         const float2 span = ready ? metal::max(set.pitch.xy, finest_relief) : pitch();
         return {span, float2(span.x, ready ? fit.course : course()), period.length, set, pattern, upright ? closed() : coursed() ? repeating(steps(), period) : pattern.lattice};

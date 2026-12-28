@@ -166,7 +166,7 @@ struct Strand_sample {
 
     auto area() const -> Dual<2> { return {coverage(), edge}; }
 
-    auto direction(const Surface_location at) const -> float2 {
+    auto direction(const Surface_location& at) const -> float2 {
         const float2 across = metric_relief(at, offset).slope;
         const float2 axis = safe_normalize(float2(across.y, -across.x));
         return metal::copysign(1.0F, metal::dot(axis, metric_relief(at, run).slope)) * axis;

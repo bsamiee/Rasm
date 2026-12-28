@@ -605,7 +605,7 @@ struct Tuft_search {
                 const Tuft own = tuft(index, grown);
                 return own.count > 0U && reaches(own, point) ? own : Tuft{};
             };
-            const auto offered = [&](const Tuft own, const uint item, const Tuft_layers<Kept>& held) -> Tuft_layers<Kept> {
+            const auto offered = [&](const Tuft& own, const uint item, const Tuft_layers<Kept>& held) -> Tuft_layers<Kept> {
                 const Tuft_strand whole = strand(own, item);
                 const float broadest = whole.radius * (1.0F + metal::max(whole.splay, 0.0F)) * metal::rsqrt(whole.flatness);
                 const float clearance = broadest + 0.5F * fringe(broadest) + metal::abs(whole.bow) + whole.swing + material_tufts::farthest * whole.stray;

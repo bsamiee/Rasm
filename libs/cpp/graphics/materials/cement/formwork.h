@@ -134,7 +134,7 @@ struct Lift {
 
     auto fraction() const -> Dual<2> { return saturate(safe_div(above, above + below)); }
 
-    auto visibility(const Surface_location at) const -> Dual<2> { return frequency_clamp(safe_div(at.footprint(), above + below)); }
+    auto visibility(const Surface_location& at) const -> Dual<2> { return frequency_clamp(safe_div(at.footprint(), above + below)); }
 
     auto gathered(const material_lifts& lifts, const Surface_location& at) const -> float {
         const float mean = safe_div(lifts.depth, lifts.height) * -expm1(-safe_div(lifts.height, lifts.depth, INFINITY));

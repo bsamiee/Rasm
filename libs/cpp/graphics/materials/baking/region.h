@@ -149,7 +149,7 @@ static inline auto continued_pixel(const constant material_region& region, const
 
 // --- [LOCATIONS]
 
-static inline auto within(const Surface_location at, const constant material_region& region) -> Surface_location {
+static inline auto within(const Surface_location& at, const constant material_region& region) -> Surface_location {
     return rotated(float4(region.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F), at.shifted(-float3(region.origin)));
 }
 
@@ -157,7 +157,7 @@ static inline auto raster_place(const uint2 pixel, const Surface_location site, 
     return region.moved != 0U ? Raster_place::of(within(site, region), region) : Raster_place{graphics::shading::sample_position(pixel)};
 }
 
-static inline auto placed(const Surface_location at, const constant material_region& region) -> Surface_location { return rotated(float4(region.turn), at).shifted(float3(region.origin)); }
+static inline auto placed(const Surface_location& at, const constant material_region& region) -> Surface_location { return rotated(float4(region.turn), at).shifted(float3(region.origin)); }
 
 static inline auto planar(const float3 point, const float2 step) -> Surface_location { return {point, float3(step.x, 0.0F, 0.0F), float3(0.0F, step.y, 0.0F)}; }
 

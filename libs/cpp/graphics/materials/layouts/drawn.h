@@ -47,7 +47,7 @@ struct Drawn_outlines {
     float2 corner;
     metal::float2x2 repeat;
 
-    auto at(const Surface_location place) const -> Drawn_edge {
+    auto at(const Surface_location& place) const -> Drawn_edge {
         struct Image {
             float2 copy;
             Path_place edge;

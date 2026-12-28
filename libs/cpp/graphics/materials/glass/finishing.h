@@ -238,7 +238,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
 }
 
 [[gnu::always_inline]] inline auto material_came::operator()(const Surface_state held) const -> Surface_state {
-    const auto leaded = [&] {
+    const auto leaded = [&]() __attribute__((always_inline)) {
         const float core = 0.5F * heart;
         const Dual<2> beside = core - held.edge;
         const Dual<2> crossing = length(core - held.corner.across.field(), core - held.corner.along.field());
@@ -247,7 +247,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const bool strapped = unit_draws(held.unit.own.element, seed, 1U).x < mended;
         const Dual<2> away = strapped ? min(beside, held.pieces.crack.distance.field()) : beside;
 
-        const auto bulged = [&](const Surface_location at) { return sag(at, branch(seed, 2U)); };
+        const auto bulged = [&](const Surface_location& at) { return sag(at, branch(seed, 2U)); };
         const Dual<2> bulge = sag.active() ? bulged(held.site) : Dual<2>();
         const Surface_piece piece = held.unit.piece(held.edge);
         const auto leaned = [&]() -> Dual<2> {
@@ -266,7 +266,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         return covered(cemented, leaf, shape_coverage(blob > 0.0F ? min(away - 0.5F * width, crossing - blob) : away - 0.5F * width))
             .with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, 0.0F);
     };
-    return width > 0.0F && metal::isfinite(held.bed.value) ? leaded() : held;
+    return width > 0.0F && metal::isfinite(held.bed.value) ? by_reference(leaded) : held;
 }
 
 [[gnu::always_inline]] inline auto material_spacer::operator()(const Surface_state held) const -> Surface_state {
