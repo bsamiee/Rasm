@@ -47,15 +47,15 @@
 
     <ItemGroup Label="Bindings">
         <InterfaceHeader Include="$(NativeSources)materials/**/*.h" />
-        <BindingHeader Include="@(MaterialInterface)" Exclude="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(ProcessorLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
-        <BindingHeader Include="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(ProcessorLibrary)" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
+        <BindingHeader Include="@(MaterialInterface)" Exclude="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(ProcessorLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
+        <BindingHeader Include="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(ProcessorLibrary)" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)materials/**/*.h" Exclude="@(MaterialInterface)" MethodClassName="MaterialTypes" Access="Public" Bodies="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging;Rasm.Imaging.Media;Rasm.Imaging.Relief;Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" />
     </ItemGroup>
 
     <ItemGroup Label="Listing">
         <_MaterialShader Include="$(NativeSources)materials/**/*.metal" />
         <_MaterialHeader Include="$(NativeSources)materials/**/*.h" />
-        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)geometry/meshes/*.h;$(NativeSources)scheduling/*.h;$(NativeSources)shading/**/*.h;$(NativeSources)shading/**/*.json;$(NativeSources)imaging/print/*.h;$(NativeSources)imaging/print/*.json;$(NativeSources)imaging/relief/*.h;$(NativeSources)shading/listing/*;$(NativeSources)materials/listing.jq;$(NativeSources)materials/**/*.json;presets.jq" />
+        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)geometry/meshes/*.h;$(NativeSources)scheduling/*.h;$(NativeSources)shading/**/*.h;$(NativeSources)shading/**/*.json;$(NativeSources)imaging/analysis/appearance.h;$(NativeSources)imaging/print/*.h;$(NativeSources)imaging/print/*.json;$(NativeSources)imaging/relief/*.h;$(NativeSources)shading/listing/*;$(NativeSources)vector/paths.h;$(NativeSources)materials/listing.jq;$(NativeSources)materials/**/*.json;presets.jq" />
         <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
         <Compile Include="$(IntermediateOutputPath)MaterialPresets.g.cs" />
         <FileWrites Include="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)materials.digest;$(IntermediateOutputPath)MaterialPresets.g.cs" />
