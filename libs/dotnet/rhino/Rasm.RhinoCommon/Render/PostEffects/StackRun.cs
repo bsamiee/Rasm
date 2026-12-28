@@ -147,7 +147,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            }, static (context, samples) => context with { Samples = samples })
            from entered in IO.lift(Position.Fold(Fin.Succ(started), static (held, position) => held.Bind(context => position.Entered(context))))
            from sequence in needs.Shot ? Shot : IO.pure(Option<FrameSequence>.None)
-           from shot in sequence.Traverse(frames => frames.Opened(window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, entered, source, needs, window, meters))).As()
+           from shot in sequence.Traverse(frames => SavedFrame.Opened(frames, window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, entered, source, needs, window, meters))).As()
            select entered with { Shot = shot };
 
     private Fin<(Picture Input, EffectContext Context)> Saved(
