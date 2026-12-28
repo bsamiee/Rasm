@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/analysis/structure_tensor.h"
@@ -319,8 +320,10 @@ auto workable(const imaging_paint_palette& below, const imaging_paint_palette& p
 auto carried(const imaging_paint_work& work, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto holds = [&](std::uint32_t role) { return includes(request.held, role); };
     const auto mixed = [&](const imaging_paint_medium& medium, std::uint32_t row) {
+        const auto ground = [&](const imaging_paint_pigment& pigment) { return entry_within_limits<&imaging_paint_palette::pigments>(pigment, row, pigment.grain, pigment.metal); };
         return every(within("media.palette.count", medium.palette.count, 1.0, imaging_paint_limit_pigments, row),
-            entry_within_limits<&imaging_paint_work::media>(medium, row, medium.water.viscosity, medium.water.drying));
+            entry_within_limits<&imaging_paint_work::media>(medium, row, medium.water.viscosity, medium.water.drying))
+            .and_then([&] { return data::outcomes::each(std::span{medium.palette.pigments}.first(medium.palette.count), ground); });
     };
     const auto done = [&](const imaging_paint_step& step, std::uint32_t row) {
         const bool paints = step.kind == imaging_paint_step_kind_brush;

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/sorting.hxx"
@@ -166,29 +167,31 @@ auto shown_whole(const Shop& shop, const Sheet_view& view) -> bool {
 
 // --- [JOB]
 
-auto mark_plates(std::span<const std::byte> chain) -> scheduling_constant {
-    struct Walk {
-        std::size_t offset = sizeof(field_chain_header);
-        std::uint32_t plates{};
-    };
-
-    const auto step = [&](Walk held, std::uint32_t) {
-        const auto row = loaded<field_step>(chain.subspan(held.offset));
-        const auto added = [&](std::uint32_t plates, std::size_t index) {
-            const auto follow = loaded<field_follower>(chain.subspan(held.offset + sizeof(field_step) + (row.own + index) * sizeof(field_follower)));
+auto mark_plates(std::span<const std::byte> chain) -> std::expected<scheduling_constant, scheduling_refusal> {
+    const auto header = loaded<field_chain_header>(chain);
+    const auto records = chain.first(std::max(sizeof(header), std::size_t{header.bytes})).subspan(sizeof(header));
+    const auto starts = step_starts(records, std::min(header.steps, std::uint32_t{field_steps_limit}));
+    const auto step = [&](std::uint32_t held, std::uint32_t index) {
+        const auto bytes = records.subspan(starts[index], starts[index + 1UZ] - starts[index]);
+        const auto row = loaded<field_step>(bytes);
+        const auto added = [&](std::uint32_t plates, std::size_t item) {
+            const auto follow = loaded<field_follower>(bytes.subspan(sizeof(row) + (row.own + item) * sizeof(field_follower)));
             const auto plate = follow.offset / sizeof(imaging_print_plate);
             const auto member = follow.offset % sizeof(imaging_print_plate) - offsetof(imaging_print_plate, screen.mark);
             const bool varies =
                 member == offsetof(imaging_screen_mark, outline) || member == offsetof(imaging_screen_mark, turn) || member - offsetof(imaging_screen_mark, size) < sizeof(packed_float2);
             return varies && plate < imaging_plate_limit_count ? plates | (1U << plate) : plates;
         };
-        return Walk{held.offset + row.stride, std::ranges::fold_left(std::views::indices(std::size_t{row.followers}), held.plates, added)};
+        return within("fields.followers", row.own + row.followers, 0U, (bytes.size() - sizeof(row)) / sizeof(field_follower), index + 1U).transform([&] {
+            return std::ranges::fold_left(std::views::indices(std::size_t{row.followers}), held, added);
+        });
     };
-    const auto seen = std::ranges::fold_left(std::views::indices(loaded<field_chain_header>(chain).steps), Walk{}, step);
-    return constant(imaging_plate_constant_marks, seen.plates);
+    return every(within("fields.steps", header.steps, starts.size() - 1UZ, starts.size() - 1UZ), within("fields.bytes", starts.back(), records.size(), records.size()))
+        .and_then([&] { return data::outcomes::fold(std::views::indices(header.steps), 0U, step); })
+        .transform([](std::uint32_t plates) static { return constant(imaging_plate_constant_marks, plates); });
 }
 
-auto shop_of(imaging_print_proof proof, const scheduling_request& request) -> Shop {
+auto shop_of(imaging_print_proof proof, const scheduling_request& request) -> std::expected<Shop, scheduling_refusal> {
     constexpr float wearing_sheets = 1000.0F;
     const auto after = [&](shading_random_seed seed) {
         seed.draw += proof.impression;
@@ -218,8 +221,9 @@ auto shop_of(imaging_print_proof proof, const scheduling_request& request) -> Sh
     process.stock.flecks = includes(request.held, imaging_print_role_stock) ? imaging_paper_marks{} : process.stock.flecks;
     proof.sheet.paper.seed = process.paper;
     auto fields = scheduling::chain_of(proof.fields);
-    const auto marks = mark_plates(fields.bytes);
-    return {.proof = proof, .plates = std::move(plates), .screens = std::move(screens), .fields = std::move(fields), .marks = marks, .groups = (process.count + 3U) / 4U};
+    return mark_plates(fields.bytes).transform([&](scheduling_constant marks) {
+        return Shop{.proof = proof, .plates = std::move(plates), .screens = std::move(screens), .fields = std::move(fields), .marks = marks, .groups = (process.count + 3U) / 4U};
+    });
 }
 
 auto job_of(const Shop& shop, imaging_print_process process, auto kept) -> Record {
@@ -837,13 +841,14 @@ auto laid_bare(const Shop& shop, const scheduling_request& request) -> Plan {
 }
 
 auto planned(const imaging_print_proof& proof, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto shop = shop_of(proof, request);
-    const auto bare = stays_bare(request);
-    const auto accepted = std::expected<void, scheduling_refusal>{};
-    return every(sized(request), within("process.texel_size", shop.proof.process.texel_size, least_normal, greatest_finite))
-        .and_then([&] { return handled(shop); })
-        .and_then([&] { return bare ? accepted : carried(shop, request); })
-        .transform([&] { return bare ? laid_bare(shop, request) : printed(shop, request); });
+    return shop_of(proof, request).and_then([&](const Shop& shop) {
+        const auto bare = stays_bare(request);
+        const auto accepted = std::expected<void, scheduling_refusal>{};
+        return every(sized(request), within("process.texel_size", shop.proof.process.texel_size, least_normal, greatest_finite))
+            .and_then([&] { return handled(shop); })
+            .and_then([&] { return bare ? accepted : carried(shop, request); })
+            .transform([&] { return bare ? laid_bare(shop, request) : printed(shop, request); });
+    });
 }
 
 }
