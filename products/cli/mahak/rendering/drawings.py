@@ -50,7 +50,7 @@ class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
     pictures: Mapping[str, tuple[int, int]] = {}
     samples: Mapping[str, float] = {}
-    refused: tuple[str, ...] = ()
+    refused: str = ""
     faults: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
     renderer: str = ""

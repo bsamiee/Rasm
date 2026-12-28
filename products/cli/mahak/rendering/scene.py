@@ -1,8 +1,7 @@
 """Draws one window: a surface formed or mapped, laid on a body, in the light and through the camera of each picture. Blender runs it as a script, a job's folder and that of its answer last in its arguments."""
 
 from collections import defaultdict
-from collections.abc import Generator, Iterable, Mapping
-from contextlib import contextmanager
+from collections.abc import Iterable, Mapping
 from functools import lru_cache
 import math
 from pathlib import Path
@@ -65,29 +64,15 @@ def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
 
 
 def fringed(window: Window, maps: MaterialMaps, inside: Inside, /) -> bool:
-    """Tells whether red and blue part by a pixel behind a body, as in a bead or cut glass, by the slant nine tenths of its face stay under. Where none do, dispersion adds the grain of rays of one color each and nothing else."""
+    """Tells whether red and blue part by a pixel behind a body, as in a bead or cut glass, by the slant nine tenths of its face stay under. Where they do not, dispersion adds the grain of rays of one color each and nothing else."""
     first, facing = window.frames[0], maps["geometry_coat_normal"]
-    index, slant = float(numpy.median(maps["specular_ior"])), float(numpy.quantile(numpy.hypot(facing[..., 0], facing[..., 1]) / facing[..., 2], 0.9))
-
-    def shift(camera: Camera, /) -> float:
-        lean = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2)
-        within, beyond = inside.depth * lean * (1.0 + lean**2) / index, (first.backdrop or camera.away) * slant
-        return inside.dispersion * (index - 1.0) * (within + beyond) * camera.size[0] / camera.width
-
-    return first.form is Form.OBJECT or any(shift(Camera.of(frame, window)) > 1.0 for frame in window.frames)
+    camera, index = Camera.of(first, window), float(numpy.median(maps["specular_ior"]))
+    lean, slant = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2), float(numpy.quantile(numpy.hypot(facing[..., 0], facing[..., 1]) / facing[..., 2], 0.9))
+    parted = inside.depth * lean * (1.0 + lean**2) / index + (first.backdrop or camera.away) * slant
+    return first.form is Form.OBJECT or inside.dispersion * (index - 1.0) * parted > window.pitch
 
 
 # --- [PICTURES]
-
-
-@contextmanager
-def timed(spent: defaultdict[str, float], step: str, /) -> Generator[None]:
-    """Adds the seconds a step takes to those it took before."""
-    start = perf_counter()
-    try:
-        yield
-    finally:
-        spent[step] += perf_counter() - start
 
 
 def dressed(body: Body, inside: Inside, layers: Mapping[str, SurfaceFields], /) -> None:
@@ -119,40 +104,42 @@ def divided(surface: Surface, body: Body, maps: MaterialMaps, heights: Plane, ca
 
 def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
     """Draws every lit picture of a window. A surface of more texels than fit lies at one a vertex, and each part of a picture lays the full ones it needs over it."""
-    spent, first, scene, every = defaultdict[str, float](float), window.frames[0], staged(NAMESPACE), ((0, CELLS), (0, CELLS))
-    body = laid(surface, window)
-    with timed(spent, "forming"):
-        maps, extent, *heights = surface.fine(every) if surface.tiled or math.prod(surface.shape) <= TEXELS else surface.rough()
-        thin = thinned(maps)
-        matter = Inside.of(thin, body.depth)
-        inside = msgspec.structs.replace(matter, dispersion=matter.dispersion * fringed(window, thin, matter))
-    with timed(spent, "building"):
-        unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
-        body.marked("back", numpy.zeros(1, numpy.bool), back=True)
-        if first.backdrop is not None:
-            ruled(scene, max(window.across), first.backdrop + (first.thickness or 0.0))
-        ground = layer(body, "ground", inside.under(maps), extent)
-        clean = msgspec.structs.replace(inside, depth=0.0).under(settled(thin))
-        back = msgspec.structs.replace(SurfaceFields.from_maps(clean, name="back"), mesh_height=0.0, bumped=False, coat_bumped=False)
-    backs, surveys = {"back": back} if body.depth else {}, [surveyed(maps)]
+    first, scene, body = window.frames[0], staged(NAMESPACE), laid(surface, window)
+    spent, marks = defaultdict[str, float](float), [perf_counter()]
+
+    def passed(step: str, /) -> None:
+        """Counts the seconds since the last step to this one."""
+        marks.append(perf_counter())
+        spent[step] += marks[-1] - marks[-2]
+
+    maps, extent, *heights = surface.fine(((0, CELLS), (0, CELLS))) if surface.tiled or math.prod(surface.shape) <= TEXELS else surface.rough()
+    thin = thinned(maps)
+    matter = Inside.of(thin, body.depth)
+    inside = msgspec.structs.replace(matter, dispersion=matter.dispersion * fringed(window, thin, matter))
+    passed("forming")
+    unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
+    body.marked("back", numpy.zeros(1, numpy.bool), back=True)
+    if first.backdrop is not None:
+        ruled(scene, max(window.across), first.backdrop + (first.thickness or 0.0))
+    clean = msgspec.structs.replace(inside, depth=0.0).under(settled(thin))
+    back = msgspec.structs.replace(SurfaceFields.from_maps(clean, name="back"), mesh_height=0.0, bumped=False, coat_bumped=False)
+    ground, backs, surveys = layer(body, "ground", inside.under(maps), extent), {"back": back} if body.depth else {}, [surveyed(maps)]
 
     def near(cells: Box, /) -> SurfaceFields:
         """Lays the surface at its own texels over some cells."""
-        with timed(spent, "forming"):
-            held, reach = surface.fine(cells)
+        held, reach = surface.fine(cells)
         surveys.append(surveyed(held))
-        with timed(spent, "building"):
-            body.marked("near", body.reading(cells))
-            return layer(body, "near", inside.under(held), reach)
+        passed("forming")
+        body.marked("near", body.reading(cells))
+        return layer(body, "near", inside.under(held), reach)
 
     @lru_cache(maxsize=1)
     def shaded(cells: Box | None, /) -> None:
         """Shades the body anew for a part that needs other cells at full texels than the last."""
         body.mesh.materials.clear()
         bpy.data.orphans_purge(do_recursive=True)
-        over = {} if cells is None else {"near": near(cells)}
-        with timed(spent, "building"):
-            dressed(body, inside, {"ground": ground, **over, **backs})
+        dressed(body, inside, {"ground": ground, **({} if cells is None else {"near": near(cells)}), **backs})
+        passed("building")
 
     taken, parts, samples = tuple(frame for frame in window.frames if frame.channel is None), list[int](), defaultdict[str, float](float)
     scene.render.use_persistent_data = len(taken) > 1
@@ -165,11 +152,11 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
             shaded(cells)
             (left, right), (top, bottom) = part
             for frame in frames:
-                with timed(spent, "drawing"):
-                    lit(scene, frame)
-                    light, counts = traced(scene, part)
+                lit(scene, frame)
+                light, counts = traced(scene, part)
                 canvases[frame.source][top:bottom, left:right] = coded(light)
                 samples[frame.source] += float(counts.sum()) / (frame.rows * frame.columns)
+                passed("drawing")
         for name, codes in canvases.items():
             unwrap(write_codes(out / f"{name}.png", codes))
     return msgspec.structs.replace(
@@ -217,7 +204,7 @@ def entered(folder: Path, out: Path, /) -> None:
     try:
         report = drawn(folder, out)
     except RuntimeError as refused:
-        report = Report(refused=(str(refused).strip() or "refused without a reason",))
+        report = Report(refused=str(refused).strip() or "refused without a reason")
     (out / "report.json").write_bytes(msgspec.json.encode(report))
 
 

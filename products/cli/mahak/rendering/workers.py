@@ -104,7 +104,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
             return lacking().bind(stated)
 
         def found() -> Outcome[Evidence]:
-            refused = {folder.parent: report for folder, report in arrived.items() if report.refused}
+            refused = {folder.parent: report.refused for folder, report in arrived.items()}
             return kept(place.parent for place, _, _ in pictures).map(lambda held: evidence(drawing, pictures, held, refused))
 
         pictures = tuple(chain.from_iterable(map(named, windows)))
@@ -175,7 +175,7 @@ def answered(folder: Path, program: str, /) -> Outcome[None]:
             target = out / job.name
             target.mkdir()
             said = ran(program, "--background", "--factory-startup", "--console-crash-handler", "--python-exit-code", "1", "--python-expr", add, "--python", SCENE, "--", job, target)
-            lost = Report(refused=(said.map(lambda printed: refusal(0, printed.decode(errors="replace"))).map_error(lambda faults: faults[0].message).merge(),))
+            lost = Report(refused=said.map(lambda printed: refusal(0, printed.decode(errors="replace"))).map_error(lambda faults: faults[0].message).merge())
             finished(job.name, RecordFile(path=target / REPORT, decoder=msgspec.json.Decoder(Report)).read().default_value(lost), target / REPORT)
 
     return combined(ran(program, "--version"), ran("bash", script, folder) if script.is_file() else Ok(b"")).map(drawn)
@@ -272,7 +272,7 @@ def kept(grounds: Iterable[Path], /) -> Outcome[Mapping[Path, tuple[Path, Report
     return completed(read(path) for ground in dict.fromkeys(grounds) for path in ground.glob(f"*/{REPORT}")).map(lambda rows: dict(chain.from_iterable(rows)))
 
 
-def evidence(drawing: Drawing, pictures: Iterable[tuple[Path, Window, Frame]], held: Mapping[Path, tuple[Path, Report]], refused: Mapping[Path, Report], /) -> Evidence:
+def evidence(drawing: Drawing, pictures: Iterable[tuple[Path, Window, Frame]], held: Mapping[Path, tuple[Path, Report]], refused: Mapping[Path, str], /) -> Evidence:
     """States the pictures of drawn windows with what drawing each found, and names those that are missing once for each reason."""
 
     def listed(values: Iterable[str], /) -> str:
@@ -281,7 +281,7 @@ def evidence(drawing: Drawing, pictures: Iterable[tuple[Path, Window, Frame]], h
     rows = tuple((place, window, frame, held.get(place)) for place, window, frame in pictures)
     drawn = tuple((window, frame, place.name, *found) for place, window, frame, found in rows if found is not None)
     reports = tuple(report for *_, report in drawn)
-    missing = grouped((" ".join(refused[place.parent].refused) if place.parent in refused else "", frame.match) for place, _, frame, found in rows if found is None)
+    missing = grouped((refused.get(place.parent, ""), frame.match) for place, _, frame, found in rows if found is None)
     origin, settings = drawing.provenance, grouped(chain.from_iterable(report.settings.items() for report in reports))
     earlier = {"source renderer": origin.renderer, "source transform": origin.output_transform}
     return Evidence(
