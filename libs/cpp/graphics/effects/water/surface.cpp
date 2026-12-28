@@ -110,7 +110,9 @@ auto over_bed(const effect_water_scene& scene, const shading_camera_view& whole,
     const auto initial = scale * std::max(lens.size.x, lens.size.y);
     const auto bounds = std::ranges::fold_left(std::views::indices(6U), window(initial), [&](Bounds held, auto) { return window(held.side() > 0.0F ? held.side() : initial); });
     auto net = scene.gathering;
-    net.size = bounds.side() > 0.0F ? bounds.side() : initial;
+    constexpr auto steps_per_octave = 4.0F;
+    const auto side = bounds.side() > 0.0F ? bounds.side() : initial;
+    net.size = std::exp2(std::ceil(steps_per_octave * std::log2(side)) / steps_per_octave);
     const auto cell = net.size / cells;
     const simd_float2 middle = eye.xz + (bounds.side() > 0.0F ? slope * depth + (bounds.low + bounds.high) * 0.5F : slope * std::clamp(scene.level - eye.y, 0.0F, depth));
     const auto snapped = [cell](float position) { return std::round(position / cell) * cell; };
