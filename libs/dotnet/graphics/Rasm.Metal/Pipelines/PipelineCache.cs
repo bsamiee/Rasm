@@ -10,7 +10,7 @@ using CoreFoundation;
 using Foundation;
 using Metal;
 using ObjCRuntime;
-using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;
 using Rasm.Storage.Digests;
@@ -75,7 +75,9 @@ internal readonly record struct RenderKey(PassAttachments Pass, string Vertex, P
 internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private const int PipelineCapacity = 256;
 
-    private readonly ConcurrentDictionary<(Assembly Library, string Entry), bool> _stitchable = new();
+    private readonly record struct Constant(uint Index, MTLDataType Type, bool Required);
+
+    private readonly ConcurrentDictionary<(Assembly Library, string Entry), Option<Seq<Constant>>> _stitchable = new();
     private readonly HeldResource<PipelineArchive> _archive = new(() => PipelineArchive.Open(device));
     private readonly IScopedCache<Assembly, IMTLLibrary> _libraries = Scoped<Assembly, IMTLLibrary>(32);
     private readonly IScopedCache<ProgramKey, ComputeProgram> _kernels = Scoped<ProgramKey, ComputeProgram>(PipelineCapacity);
@@ -161,23 +163,34 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
                 MTL4LibraryFunctionDescriptor described = new() { Library = library, Name = name };
                 return function.FunctionConstants.Count is 0
                     ? described
-                    : new MTL4SpecializedFunctionDescriptor { FunctionDescriptor = described, ConstantValues = Values(toSeq(function.FunctionConstants.Values), constants) };
+                    : new MTL4SpecializedFunctionDescriptor { FunctionDescriptor = described, ConstantValues = Values(function, constants) };
             }
         });
 
-    internal Fin<bool> Stitchable(PixelKernel kernel)
-        => _stitchable.TryGetValue((kernel.Library, kernel.Entry), out bool known)
+    internal Fin<Option<Seq<scheduling_constant>>> Stitchable(KernelRecord record) {
+        (Assembly Library, string Entry) key = (record.Library, record.Function);
+        Fin<Option<Seq<Constant>>> declared = _stitchable.TryGetValue(key, out Option<Seq<Constant>> known)
             ? known
-            : WithLibrary(kernel.Library, library => Optional(library.CreateFunction(kernel.Entry)).ToFin(Fault.Of(MetalReason.Missing, kernel.Entry)).Map(function => {
+            : WithLibrary(key.Library, library => Optional(library.CreateFunction(key.Entry)).ToFin(Fault.Of(MetalReason.Missing, key.Entry)).Map(function => {
                 using (function)
-                    return _stitchable.GetOrAdd((kernel.Library, kernel.Entry), function.FunctionType is MTLFunctionType.Visible);
+                    return _stitchable.GetOrAdd(key, function.FunctionType is MTLFunctionType.Visible ? Some(Declared(function)) : None);
             }));
+        return declared.Map(found => found.Map(constants => Supplied(constants, record.Constants)));
+    }
 
-    private static MTLFunctionConstantValues Values(Seq<MTLFunctionConstant> declared, Seq<(int Index, uint Value)> constants) {
+    private static Seq<Constant> Declared(IMTLFunction function)
+        => toSeq(function.FunctionConstants.Values).Map(static constant => new Constant((uint)constant.Index, constant.Type, constant.IsRequired)).Strict();
+
+    private static Seq<scheduling_constant> Supplied(Seq<Constant> declared, Seq<(int Index, uint Value)> constants)
+        => declared.Choose(constant => (constants.Rev().Find(stated => stated.Index == constant.Index).Map(static stated => stated.Value)
+            || (constant.Required ? Some(0u) : None))
+            .Map(value => new scheduling_constant { index = constant.Index, type = (scheduling_constant_type)constant.Type, value = value })).Strict();
+
+    private static unsafe MTLFunctionConstantValues Values(IMTLFunction function, Seq<(int Index, uint Value)> constants) {
         MTLFunctionConstantValues values = new();
-        declared.Filter(constant => constant.IsRequired || constants.Exists(stated => stated.Index == (int)constant.Index)).Iter(constant => {
-            uint value = constants.Find(stated => stated.Index == (int)constant.Index).Map(static stated => stated.Value).IfNone(0u);
-            values.SetConstantValue((nint)(&value), constant.Type, constant.Index);
+        Supplied(Declared(function), constants).Iter(constant => {
+            uint value = constant.value;
+            values.SetConstantValue((nint)(&value), (MTLDataType)constant.type, constant.index);
         });
         return values;
     }
@@ -214,7 +227,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private Fin<T> WithFunction<T>(ProgramKey program, Func<IMTLFunction, Fin<T>> compile)
         => WithLibrary(program.Library, library => Optional(library.CreateFunction(program.Entry)).ToFin(Fault.Of(MetalReason.Missing, program.Entry)).Bind(declared => {
             using (declared)
-            using (MTLFunctionConstantValues values = Values(toSeq(declared.FunctionConstants.Values), program.Constants))
+            using (MTLFunctionConstantValues values = Values(declared, program.Constants))
                 return Refused(library.CreateFunction(program.Entry, values, out NSError error), error, program.Entry).Bind(function => {
                     using (function)
                         return compile(function);

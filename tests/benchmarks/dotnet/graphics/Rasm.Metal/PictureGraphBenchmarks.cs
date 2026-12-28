@@ -9,6 +9,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Reconstruction;
 
@@ -57,7 +58,7 @@ public class PictureGraphBenchmarks {
     }
 
     private PictureGraph Lower(Picture root)
-        => PictureGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString()), static _ => false, DigestValidator.Required(_support)).ThrowIfFail();
+        => PictureGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString()), static _ => Option<Seq<scheduling_constant>>.None, DigestValidator.Required(_support)).ThrowIfFail();
 
     private Seq<Node> Compiled() {
         PictureGraph graph = Lower(DigestValidator.Required(_pass));

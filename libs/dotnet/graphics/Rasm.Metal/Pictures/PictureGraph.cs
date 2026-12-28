@@ -83,7 +83,7 @@ internal readonly union GraphItem(KernelResource, KernelRun) {
 
 internal sealed class PictureGraph {
     private readonly Func<PixelSource, Fin<UInt128>> _content;
-    private readonly Func<PixelKernel, Fin<bool>> _stitched;
+    private readonly Func<KernelRecord, Fin<Option<Seq<scheduling_constant>>>> _stitched;
     private readonly GpuSupport _support;
     private readonly Option<FramePixels> _supplied;
     private LanguageExt.HashSet<UInt128> _outputs;
@@ -99,13 +99,13 @@ internal sealed class PictureGraph {
     [Description("Pictures drawn in commands of their own, which the commands of a host take only where they are kept already")]
     internal ImmutableHashSet<UInt128> Apart { get; private set; } = [];
 
-    private PictureGraph(Func<PixelSource, Fin<UInt128>> content, Func<PixelKernel, Fin<bool>> stitched, GpuSupport support, Option<FramePixels> supplied)
+    private PictureGraph(Func<PixelSource, Fin<UInt128>> content, Func<KernelRecord, Fin<Option<Seq<scheduling_constant>>>> stitched, GpuSupport support, Option<FramePixels> supplied)
         => (_content, _stitched, _support, _supplied) = (content, stitched, support, supplied);
 
     // --- [DIGESTS]
 
     internal static Fin<PictureGraph> Lowered(
-        GraphItem root, Seq<KernelResource> readings, Func<PixelSource, Fin<UInt128>> content, Func<PixelKernel, Fin<bool>> stitched, GpuSupport support,
+        GraphItem root, Seq<KernelResource> readings, Func<PixelSource, Fin<UInt128>> content, Func<KernelRecord, Fin<Option<Seq<scheduling_constant>>>> stitched, GpuSupport support,
         Option<FramePixels> supplied = default) {
         PictureGraph graph = new(content, stitched, support, supplied);
         return root.Cons(readings.Map(static reading => new GraphItem(reading))).Traverse(graph.Walked).As().Map(outputs => {
@@ -244,7 +244,8 @@ internal sealed class PictureGraph {
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashStep((XxHash128 Digest, Seq<UInt128> Edges) held, ColorStep step)
         => HashBound((held.Digest.Integer((int)step.Code).Optional(step.Brought, static (written, brought) =>
-            written.Integer(PictureDigest.s_library(brought.Library)).Text(brought.Function).Integer((int)brought.Alpha)), held.Edges), step.Record);
+            written.Integer(PictureDigest.s_library(brought.Library)).Text(brought.Function).Integer((int)brought.Alpha)
+                .Rows(brought.Constants, static (digest, constant) => digest.Integer(constant.index).Integer((int)constant.type).Integer(constant.value))), held.Edges), step.Record);
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashRecord((XxHash128 Digest, Seq<UInt128> Edges) held, KernelRecord record)
         => record.Stated([]).FoldM(
@@ -386,10 +387,10 @@ internal sealed class PictureGraph {
     private Fin<UInt128> Ran(KernelRun run, PixelKernel kernel) {
         KernelRecord record = KernelRecord.Of(kernel) with { Grid = run.Grid, GroupBytes = run.GroupBytes };
         Work alone = new Work.Run(run, record);
-        return (run is { Outputs: [KernelOutput.Picture { Extent.IsNone: true, Channels: 4 }], Grid.IsNone: true, GroupBytes: 0 } && kernel is { Reads: [Picture input], Constants.IsEmpty: true }
-            ? _stitched(kernel).Map(joins => joins ? Chained(input, [new ColorStep(default, record.Record) {
-                Brought = Some((record.Library, record.Function, input.Content.Form())),
-            }], input.Content) : alone) : alone).Bind(work => Lower(run, work));
+        return (run is { Outputs: [KernelOutput.Picture { Extent.IsNone: true, Channels: 4 }], Grid.IsNone: true, GroupBytes: 0 } && kernel.Reads is [Picture input]
+            ? _stitched(record).Map(found => found.Map(constants => Chained(input, [new ColorStep(default, record.Record) {
+                Brought = Some((record.Library, record.Function, input.Content.Form(), constants)),
+            }], input.Content)).IfNone(alone)) : alone).Bind(work => Lower(run, work));
     }
 
     private Fin<UInt128> Lowering(Picture pass)

@@ -15,7 +15,7 @@ namespace Rasm.Metal.Pictures;
 [Description("A step of color at one pixel, by its code, or by a function another library brings")]
 internal sealed record ColorStep(imaging_color_step_code Code, BoundRecord Record) {
     [Description("Library and name of a function that is brought, with the form of the color it takes and leaves")]
-    internal Option<(Assembly Library, string Function, shading_color_alpha Alpha)> Brought { get; init; }
+    internal Option<(Assembly Library, string Function, shading_color_alpha Alpha, Seq<scheduling_constant> Constants)> Brought { get; init; }
 
     [Description("Its record behind a header, as a program holds one step after the other")]
     internal BoundRecord Row {
@@ -72,5 +72,8 @@ internal static unsafe class ColorSteps {
     }
 
     private static imaging_color_function Named(ColorStep step, PinnedMemory pins)
-        => step.Brought.Map(brought => new imaging_color_function { name = pins.Text(brought.Function), alpha = brought.Alpha }).IfNone(default(imaging_color_function));
+        => step.Brought.Map(brought => new imaging_color_function {
+            name = pins.Text(brought.Function), alpha = brought.Alpha,
+            constants = pins.Of<scheduling_constant>(brought.Constants.ToArray()), constant_count = (nuint)brought.Constants.Count,
+        }).IfNone(default(imaging_color_function));
 }
