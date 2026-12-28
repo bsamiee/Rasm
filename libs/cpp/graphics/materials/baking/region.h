@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/relief/domain.h"
+#include "graphics/materials/texel.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -17,7 +18,7 @@
 
 enum { material_cut_columns = 1024, material_cut_rows = 64, material_reduction_texels = 1024 };
 
-enum { material_surrounding_sky = 0, material_surrounding_heights = 5, material_surrounding_washed = 6 };
+enum { material_supplies_buffer = 13, material_supplies_constant = 5, material_supplies_most = 128 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,7 +43,7 @@ typedef struct Material_region {
     float finest MEANING("Smallest radius the shape of the relief is measured at, 0 for a flat surface");
     uint32_t whole;
     uint32_t lane MEANING("Lane of the property water carried off");
-    uint32_t windowed MEANING("Bit of each bound texture that such a map fills. The others cover the whole domain");
+    uint32_t windowed MEANING("1 where a map measured over a window is bound, 0 where it covers the whole domain");
     uint32_t slot MEANING("Material the bake forms among those a texture of slots names");
     uint32_t object;
     uint32_t instance;
@@ -52,9 +53,24 @@ typedef struct Material_region {
     float spanned MEANING("Meters of relief the surface is formed without, by steps as wide as half of it, 0 for the steps of a texel");
 } Material_region;
 
+typedef struct Material_supply {
+    metal_table_texture map;
+    uint32_t property MEANING("Rows of one property follow each other, the smallest radius first");
+    uint32_t finished MEANING("1 for the finished surface, 0 for the object alone");
+    float radius MEANING("Meters it was measured within, 0 for no size");
+    uint32_t channels MEANING("Channel each lane of the property is read from, a byte for each");
+    float scale MEANING("Value of a lane for each unit stored, 0 for a lane no channel holds")[4];
+    float bias[4];
+} Material_supply;
+
 static_assert(sizeof(Material_region) == 184U && __builtin_offsetof(Material_region, rows) == 96U);
+static_assert(sizeof(Material_supply) == 56U);
 
 #ifdef __METAL_VERSION__
+
+constant uint material_supplies_stated [[function_constant(material_supplies_constant)]];
+constant uint material_supply_count = metal::is_function_constant_defined(material_supplies_stated) ? material_supplies_stated : 0U;
+constant bool material_has_supplies = material_supply_count > 0U;
 
 static inline auto extent_of(const constant Material_region& region) -> uint2 { return uint2(region.extent.x, region.extent.y); }
 
@@ -151,12 +167,63 @@ template <typename Texture>
 
 static inline auto values_of(const metal::array<Dual<2>, 4> lanes) -> float4 { return float4(lanes[0].value, lanes[1].value, lanes[2].value, lanes[3].value); }
 
-// --- [CURVATURE]
+// --- [SUPPLIES]
 
-static inline auto combine_curvatures(const float2 relief, const float2 mesh) -> float2 {
-    const float2 spans(relief.x - relief.y, mesh.x - mesh.y);
+static inline auto combine_curvatures(const float2 relief, const float2 object) -> float2 {
+    const float2 spans(relief.x - relief.y, object.x - object.y);
     const float narrowing = safe_div(spans.x * spans.y, spans.x + spans.y + metal::length(spans));
-    return relief + mesh + float2(-narrowing, narrowing);
+    return relief + object + float2(-narrowing, narrowing);
+}
+
+struct Supplied {
+    float4 value;
+    bool finished;
+};
+
+template <typename Read>
+struct Supplies {
+    constant Material_supply* rows;
+    Read read MEANING("Four channels of a map at the place in view");
+
+    auto lanes(const uint index) const -> metal::array<Dual<2>, 4> {
+        constant Material_supply& row = rows[index];
+        const auto held = read(row.map);
+        return collected<4>([&](const uint lane) { return held[row.channels >> (8U * lane) & 3U] * row.scale[lane] + row.bias[lane]; });
+    }
+
+    auto opens(const uint index) const -> bool { return index == 0U || rows[index - 1U].property != rows[index].property; }
+
+    auto within(const uint property, const float radius, const float4 absent) const -> Supplied {
+        constexpr uint none = ~0U;
+        const uint found = fold(Steps<material_supplies_most>(material_supply_count), none, [&](const uint index, const uint held) {
+            return rows[index].property == property && (held == none || rows[held].radius < radius) ? index : held;
+        });
+        return found != none ? Supplied{values_of(lanes(found)), rows[found].finished != 0U} : Supplied{absent, false};
+    }
+
+    auto sky(const float4 relief) const -> float4 {
+        const float3 square(0.0F, 0.0F, 1.0F);
+        const Supplied way = within(material_property_sky, 0.0F, float4(square, 0.0F));
+        const Supplied open = within(material_property_visibility, 0.0F, float4(1.0F));
+        const float3 toward = way.finished ? way.value.xyz : relief.xyz + way.value.xyz - square;
+        return float4(safe_normalize(toward), open.finished ? open.value.x : relief.w * open.value.x);
+    }
+
+    auto convexity(const float2 relief, const float radius) const -> float2 {
+        const Supplied object = within(material_property_convexity, radius, float4(0.0F));
+        return object.finished ? object.value.xy : combine_curvatures(relief, object.value.xy);
+    }
+};
+
+template <typename Read>
+Supplies(constant Material_supply*, Read) -> Supplies<Read>;
+
+static inline auto held_lanes(const float4 lanes) -> metal::array<Dual<2>, 4> {
+    return collected<4>([&](const uint lane) { return Dual<2>(lanes[lane]); });
+}
+
+static inline auto supplied_over(constant Material_supply* const rows, const Raster_place seat, const constant Material_region& region) {
+    return Supplies{rows, [=, &region](const metal_table_texture map) { return spanning_duals(map, seat, region); }};
 }
 
 #endif

@@ -196,12 +196,6 @@ auto validate_sampling(const Program& program, const material_domain& domain, co
     });
 }
 
-auto maps_of(const Environment& environment) -> std::vector<id<MTLTexture>> {
-    return std::views::concat(environment.samples(), std::array{borrowed(environment.given.regions)})
-           | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; })
-           | std::ranges::to<std::vector<id<MTLTexture>>>();
-}
-
 }
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -215,7 +209,7 @@ struct material_sampler {
           queue_{recorder_, paced, {.settle = [this] { stages_.settle(); }, .stop = [this] { stop(); }, .forget = [this] { forget(); }}},
           pace_{paced},
           budget_{bytes},
-          supplied_{maps_of(environment_)} {
+          supplied_{environment_.maps()} {
         stages_.parts = closing_parts;
         relief_.levels.table.closing = {seams_.strip(0U), seams_.strip(1U)};
         open(surface.program);
@@ -340,15 +334,16 @@ auto material_sampler::edit(std::shared_ptr<const Program> stated, Host_object o
     const auto prior = stages_.program;
     const auto unchanged = prior->library == stated->library ? unchanged_stages(*prior, *stated) : 0U;
     const bool same = std::exchange(domain_.owner, owner) == owner;
-    const auto before = std::pair{environment_.given.relief, environment_.given.normals};
+    const auto risen = [this] { return std::pair{environment_.supplied(material_property_height), environment_.normals()}; };
+    const auto before = risen();
     release();
     stop();
     recorder_.queue = stated->library->queue;
     std::ranges::for_each(around, [this](Environment& next) {
         environment_ = std::move(next);
-        supplied_ = maps_of(environment_);
+        supplied_ = environment_.maps();
     });
-    const bool restarts = before != std::pair{environment_.given.relief, environment_.given.normals};
+    const bool restarts = before != risen();
     const auto earlier = surveys_.held;
     open(std::move(stated));
     const bool closes_alike = seams_.stays(*prior, unchanged);
@@ -441,8 +436,7 @@ auto material_sampler::fitting_slots(std::size_t objects) const -> std::size_t {
     const auto columns = std::size_t{relief_.levels.table.columns};
     const auto each = relief_.slot_bytes();
     const auto tile = static_cast<double>(stages_.tile_texels()) * static_cast<double>(stages_.tile_bytes() + sizeof(material_texel) + sizeof(Material_point));
-    const auto beside = static_cast<double>(largest_ * sizeof(std::uint32_t)) + (crosses() ? overview_share * budget_ : 0.0)
-                        + (environment_.given.relief == nullptr ? static_cast<double>(started_.width * started_.height * sizeof(float)) : 0.0);
+    const auto beside = static_cast<double>(largest_ * sizeof(std::uint32_t)) + (crosses() ? overview_share * budget_ : 0.0) + static_cast<double>(started_.width * started_.height * sizeof(float));
     const auto room = static_cast<std::size_t>(std::max(budget_ - tile - beside, 0.0)) / std::max(each, 1UZ);
     const auto highest = std::size_t{grid_longest_side} / material_page_slot * columns;
     return each > 0U ? std::min({pieces(relief_.levels.table.count * objects, columns) * columns, room / columns * columns, highest}) : 0U;
@@ -505,8 +499,7 @@ auto material_sampler::write(const material_points& points, std::span<const mate
 // --- [READING]
 
 auto material_sampler::preparing_tasks() -> std::vector<Forming_task> {
-    const auto normals = borrowed(environment_.given.normals);
-    started_ = environment_.given.relief != nullptr ? borrowed(environment_.given.relief) : started_;
+    const auto normals = environment_.normals();
     std::vector<Forming_task> made(stages_.evaluations.prepared() ? 0U : 1U, stages_.evaluations.preparing(queue_));
     made.insert(made.end(),
         normals != nil && started_ == nil ? 1U : 0U,
@@ -592,8 +585,7 @@ auto material_sampler::overview_tasks(std::uint32_t entry) -> std::vector<Formin
     const auto bake = std::make_shared<std::unique_ptr<material_bake>>();
     const auto open = [=, this] {
         auto around = environment_;
-        around.given.relief = (__bridge void*)started_;
-        around.given.normals = nullptr;
+        around.raised = started_;
         *bake = std::make_unique<material_bake>(stages_.program, over, std::move(around), overview_room(), pace_, surveyed);
     };
     const auto look = [=, this](Progress progress) -> std::expected<bool, Failure> {
@@ -622,7 +614,6 @@ auto material_sampler::overview_tasks(std::uint32_t entry) -> std::vector<Formin
 
 auto material_sampler::survey_tasks(std::size_t index) -> std::vector<Forming_task> {
     const auto source = surveys_.held[index].source;
-    const auto mesh = borrowed(environment_.given.mesh);
     std::vector<Forming_task> made{};
     const auto run_of = [this](const Page& page) { return std::pair{relief_.levels.closing(page), static_cast<std::uint32_t>(std::ranges::find(entries_, page.object) - entries_.begin())}; };
     const auto listed = [&](std::vector<Run> held, const Page& page) {
@@ -644,7 +635,7 @@ auto material_sampler::survey_tasks(std::size_t index) -> std::vector<Forming_ta
         const id<MTLBuffer> records = relief_.records(pages, entries_);
         const auto runs = map == 0U ? std::ranges::fold_left(pages, std::vector<Run>{}, listed) : std::vector<Run>{};
         made.append_range(batches_of(runs, stages_.side) | std::views::transform([&](const Batch& batch) { return raised(records, batch); }));
-        const auto measure = [=, this, count = pages.size()] { relief_.measure(index, map, records, count, mesh); };
+        const auto measure = [=, this, count = pages.size()] { relief_.measure(index, map, records, count, environment_); };
         made.insert(made.end(), map != 0U ? 1U : 0U, Forming_task{.run = measure, .work = static_cast<double>(pages.size() * page_texels)});
         made.push_back({.run = [] static {}, .settled = [=, this] { relief_.mark(relief_.surveys[index].maps[map], pages); }});
     };
@@ -659,29 +650,25 @@ auto material_sampler::survey_tasks(std::size_t index) -> std::vector<Forming_ta
 // --- [FORMING]
 
 auto material_sampler::surround(std::uint32_t entry) -> void {
-    const auto bit = [](std::uint32_t slot, bool holds) static { return static_cast<std::uint32_t>(holds) << slot; };
     const auto overview = overviews_.find(entries_[entry]);
     seams_.cuts = overview != overviews_.end() ? overview->second.cuts : std::array<graphics::materials::Tile_seam, 2U>{};
     std::ranges::for_each(std::views::zip(surveys_.held, relief_.surveys, std::views::iota(0UZ)), [&](const auto& pair) {
         const auto& [survey, pages, index] = pair;
         const auto requests = surveys_.requests_of(survey);
-        const auto& given = requests.supplied;
         const auto found = overview != overviews_.end() && index < overview->second.held.size() ? overview->second.held[index].value_or(Exposure_maps{}) : Exposure_maps{};
         const Exposure_maps around{
-            .sky = pages.sky != 0U ? pages.maps[pages.sky].texture : borrowed(given.sky),
-            .curvature = borrowed(given.curvature),
+            .sky = pages.sky != 0U ? pages.maps[pages.sky].texture : nil,
             .ground = found.ground,
-            .runoff = given.runoff != nullptr ? borrowed(given.runoff) : found.runoff,
-            .regions = given.regions != nullptr ? borrowed(given.regions) : found.regions,
+            .runoff = requests.runoff != nil ? requests.runoff : found.runoff,
+            .regions = found.regions,
             .heights = requests.finest > 0.0F ? pages.maps.front().texture : nil,
             .washed = found.washed,
             .soil = found.soil,
             .unworn = found.unworn != nil || found.ground == nil ? found.unworn : found.heights,
             .finest = requests.finest,
             .lane = found.lane,
-            .windowed = bit(material_surrounding_sky, pages.sky != 0U),
         };
-        const auto maps = std::array{around.sky, around.curvature, around.ground, around.runoff, around.regions, around.washed, around.soil};
+        const auto maps = std::array{around.sky, around.ground, around.runoff, around.regions, around.washed, around.soil};
         const bool stated = requests.finest > 0.0F || std::ranges::any_of(maps, [](id<MTLTexture> _Nullable map) static { return map != nil; });
         survey.around = stated ? std::optional{around} : std::nullopt;
         survey.covered = domain_.all();

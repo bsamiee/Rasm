@@ -27,10 +27,11 @@ auto blank(const Plane& plane, id<MTLTexture> texture) -> Plane {
 
 // --- [OUTPUTS]
 
+auto states_lane(const Library& library, const material_lane& lane) -> bool { return library.catalog->lanes(lane.property) > lane.lane && std::isfinite(lane.least) && std::isfinite(lane.most); }
+
 auto states_lanes(const Library& library, const material_plane& plane) -> bool {
-    const auto channels = std::span{plane.lanes}.first(std::clamp<std::size_t>(plane.lane_count, 1U, material_plane_lanes));
     return plane.texture != nullptr && plane.lane_count <= material_plane_lanes
-           && std::ranges::all_of(channels, [&](const material_lane& lane) { return library.catalog->lanes(lane.property) > lane.lane && std::isfinite(lane.least) && std::isfinite(lane.most); });
+           && std::ranges::all_of(lanes_of(plane.lanes, plane.lane_count, 1U), [&](const material_lane& lane) { return states_lane(library, lane); });
 }
 
 auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string {
@@ -40,15 +41,14 @@ auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string {
 
 Plane::Plane(const Library& library, const material_plane& stated)
     : texture{borrowed(stated.texture)} {
-    const std::span given{stated.lanes};
-    const auto& first = given.front();
-    const bool joined = material_property_is_split(first.property) && pixel_type(texture.pixelFormat) != MTLDataTypeFloat;
-    lanes.count = std::min<std::uint32_t>(material_plane_lanes, stated.lane_count > 0U ? stated.lane_count : joined ? 1U : library.catalog->lanes(first.property));
-    std::ranges::for_each(std::views::indices(lanes.count), [&](std::uint32_t channel) {
-        const auto lane = stated.lane_count > 0U ? given[channel] : material_lane{.property = first.property, .lane = channel, .least = first.least, .most = first.most};
+    const auto property = std::span{stated.lanes}.front().property;
+    const bool joined = material_property_is_split(property) && pixel_type(texture.pixelFormat) != MTLDataTypeFloat;
+    const auto held = lanes_of(stated.lanes, stated.lane_count, joined ? 1U : library.catalog->lanes(property));
+    lanes.count = static_cast<std::uint32_t>(held.size());
+    std::ranges::transform(held, std::span{lanes.each}.begin(), [](const material_lane& lane) static {
         const bool ranged = std::is_neq(lane.least <=> lane.most);
         const float scale = ranged ? 1.0F / (lane.most - lane.least) : 1.0F;
-        std::span{lanes.each}[channel] = {.property = lane.property, .lane = lane.lane, .scale = scale, .bias = ranged ? -lane.least * scale : 0.0F};
+        return Delivery_lane{.property = lane.property, .lane = lane.lane, .scale = scale, .bias = ranged ? -lane.least * scale : 0.0F};
     });
     const bool lit = stated.light != nullptr && stated.light->emitter.spectrum != lamp_spectrum_color;
     lanes.light = lit ? shading_lamp_viewed(*stated.light) : lamp_rendering{};

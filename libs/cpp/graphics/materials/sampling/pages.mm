@@ -287,19 +287,19 @@ auto Relief_pages::mark(Page_map& map, std::span<const Page> pages) const -> voi
     std::ranges::for_each(pages, [&](const Page& page) { map.done[places_.at(page)] = true; });
 }
 
-auto Relief_pages::measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages, id<MTLTexture> _Nullable mesh) const -> void {
+auto Relief_pages::measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages, const Environment& around) const -> void {
     const auto& maps = surveys[survey].maps;
     const auto& wanted = maps[map];
     auto stated = arguments(levels.table.bias);
     stated.push_back({.slot = 0U, .value = wanted.settings});
     stated.push_back({.slot = 1U, .value = Range{.buffer = records}});
-    recorder.enqueue({
+    recorder.enqueue(around.supply({
         .kernel = {.name = wanted.kernel},
         .grid = MTLSizeMake(material_page_slot, pages * material_page_slot, 1U),
-        .textures = {wanted.texture, maps.front().texture, mesh},
+        .textures = {wanted.texture, maps.front().texture},
         .arguments = std::move(stated),
         .weight = wanted.weight,
-    });
+    }));
 }
 
 }

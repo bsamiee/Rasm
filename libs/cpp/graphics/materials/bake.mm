@@ -151,13 +151,12 @@ auto graphics::materials::validate_program(const Program& program, const materia
 }
 
 auto graphics::materials::validate_domain(const Library& library, const material_domain& domain, const material_environment& environment) -> std::expected<void, Failure> {
-    const auto& [given, passes] = environment;
+    const auto& passes = environment.passes;
     const auto* const outline = passes.outline;
-    const auto mesh = borrowed(given.mesh);
-    const auto samples = Environment{environment}.samples();
+    const auto supplies = data::outcomes::borrowed(environment.supplies, environment.supply_count);
+    const std::array inputs{borrowed(passes.ground), borrowed(passes.runoff), borrowed(passes.rainfall), borrowed(passes.hardness)};
     const std::array surfaces{borrowed(domain.positions), borrowed(outline != nullptr ? outline->mask : nullptr)};
     const std::array labels{borrowed(domain.charts), borrowed(domain.slots)};
-    const std::array regions{borrowed(given.regions)};
     const auto absent = [](const auto& images) static { return std::ranges::all_of(images, [](id<MTLTexture> _Nullable image) static { return image == nil; }); };
     const auto readable = [&](const auto& images, MTLDataType kind) {
         return std::ranges::all_of(images, [&](id<MTLTexture> _Nullable image) { return image == nil || library.accepts(image, MTLTextureUsageShaderRead, kind); });
@@ -196,9 +195,12 @@ auto graphics::materials::validate_domain(const Library& library, const material
                       && (passes.grouping == nullptr || library.catalog->lanes(passes.grouping->property) > passes.grouping->lane),
                 .reason = "wash and grouping read a lane their property does not have"},
             {.holds = std::ranges::all_of(surfaces, whole) && std::ranges::all_of(labels, whole), .reason = "positions, charts, slots and the mask of an outline have the size of the domain"},
-            {.holds = readable(samples, MTLDataTypeFloat) && readable(surfaces, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt) && readable(regions, MTLDataTypeUInt)
-                      && (mesh == nil || mesh.pixelFormat == MTLPixelFormatRGBA32Float),
-                .reason = "the input maps must be readable on this device, with unsigned charts, slots and regions and RGBA32Float mesh surroundings"}});
+            {.holds = readable(inputs, MTLDataTypeFloat) && readable(surfaces, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt),
+                .reason = "the input maps must be readable on this device, with unsigned charts and slots"},
+            {.holds = supplies.size() <= std::size_t{material_supplies_most} / material_plane_lanes
+                      && std::ranges::all_of(supplies, std::bind_front(graphics::materials::states_supply, std::cref(library))),
+                .reason = "up to 32 supplies each give a texture readable on this device, a finite radius and lanes of properties a surface holds. Normals and regions are taken whole and as stored, "
+                          "regions from an unsigned texture"}});
 }
 
 // --- [LIFETIME]
@@ -210,14 +212,8 @@ material_bake::material_bake(std::shared_ptr<const Program> stated, const Domain
       pace_{paced},
       budget_{bytes},
       supplied_{
-          std::views::concat(environment.samples(),
-              std::array{
-                  borrowed(over.bounds.positions),
-                  borrowed(over.bounds.charts),
-                  borrowed(over.bounds.slots),
-                  borrowed(environment.given.regions),
-                  borrowed(environment.outline ? environment.outline->mask : nullptr)
-              })
+          std::views::concat(environment.maps(),
+              std::array{borrowed(over.bounds.positions), borrowed(over.bounds.charts), borrowed(over.bounds.slots), borrowed(environment.outline ? environment.outline->mask : nullptr)})
           | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; })
           | std::ranges::to<std::vector<id<MTLTexture>>>()
       },
@@ -310,11 +306,7 @@ auto material_bake::overview_step(bool returns) -> Forming_task {
     const auto cut = held.seams.pitch() < INFINITY && !held.seams.found ? held.seams.extents() : std::array<metal_grid_origin, 2U>{};
     const auto crossing = held.unsurveyed() | std::views::transform([&](std::size_t index) { return held.work_over(held.domain.all(), held.surveys.held[index].source); });
     const auto closing = cut | std::views::transform([&](metal_grid_origin strip) { return 2.0 * held.work_over({.size = {.x = strip.x, .y = strip.y}}, held.count()); });
-    const auto stands = [this, &held] {
-        const auto maps = stages.placement.value_or(graphics::materials::Placement_maps{});
-        held.environment.given.normals = nullptr;
-        held.environment.given.relief = (__bridge void*)maps.relief;
-    };
+    const auto stands = [this, &held] { held.environment.raised = stages.placement.value_or(graphics::materials::Placement_maps{}).relief; };
     const auto recorded = [=, this, &held] {
         stands();
         held.recorder.send = recorder.send;
@@ -685,6 +677,12 @@ auto material_program_domain_read(const material_program* program, float width, 
         .feather = feather_share * overlap,
         .stretch = 1.0F
     };
+}
+
+auto material_program_radii_read(const material_program* program, float* _Nullable radii, size_t capacity) noexcept -> size_t {
+    const auto found = graphics::materials::convexity_radii(*program->state);
+    std::ranges::copy(found | std::views::take(capacity), data::outcomes::borrowed(radii, capacity).begin());
+    return found.size();
 }
 
 auto material_bake_create(material_program* program,

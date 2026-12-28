@@ -31,7 +31,6 @@ namespace graphics::materials {
 
 struct Exposure_maps {
     id<MTLTexture> _Nullable sky;
-    id<MTLTexture> _Nullable curvature;
     id<MTLTexture> _Nullable ground;
     id<MTLTexture> _Nullable runoff;
     id<MTLTexture> _Nullable regions;
@@ -41,7 +40,6 @@ struct Exposure_maps {
     id<MTLTexture> _Nullable unworn;
     float finest;
     std::uint32_t lane;
-    std::uint32_t windowed;
 };
 
 struct Relief_field {
@@ -71,7 +69,8 @@ struct Relief_forming {
 // --- [REQUESTS]
 
 struct Relief_requests {
-    material_given supplied{};
+    id<MTLTexture> _Nullable ground{};
+    id<MTLTexture> _Nullable runoff{};
     Relief_sky_view search{};
     bool opens{};
     std::optional<Relief_erosion> weathering{};
@@ -179,7 +178,7 @@ struct Surveys {
 
     auto crosses(const Relief_survey& survey) const -> bool {
         const auto requests = requests_of(survey);
-        return requests.whole() || requests.wash || requests.supplied.ground != nullptr;
+        return requests.whole() || requests.wash || requests.ground != nil;
     }
 
     auto measured_before(std::size_t surface) const -> bool {
@@ -202,6 +201,8 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto search_weight(const Relief_sky_view& search, float texel) -> double;
+
+auto convexity_radii(const Program& program) -> std::vector<float>;
 
 }
 
