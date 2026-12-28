@@ -103,4 +103,30 @@ TEST_CASE("One transition looks alike at three times the size", "[gpu][effects][
     }
 }
 
+TEST_CASE("Every place shows the second picture from the moment its arrival states", "[gpu][effects][transitions]") {
+    const auto progress = GENERATE(0.2F, 0.5F, 0.8F);
+    CAPTURE(progress);
+    @autoreleasepool {
+        constexpr test::metal::Picture_size size{.width = 96U, .height = 54U};
+        constexpr float beside = 0.01F;
+        auto wipe = at_moment(effect_transition_linear_wipe, progress, 0.0F);
+        wipe.scene.wipe.angle = 0.6F;
+        wipe.scene.wipe.roughness = 0.3F;
+        wipe.scene.wipe.grain = 0.3F;
+        wipe.scene.fronts[0].duration = 0.0F;
+        const test::metal::Operation_stage stage{size.width, size.height};
+        const auto even = [&](float light) { return stage.plane([=](std::uint32_t, std::uint32_t) -> std::array<float, 4> { return {light, light, light, 1.0F}; }); };
+        const auto arrivals = stage.picture(effect_transition_plan, wipe, effect_transition_role_arrival);
+        const auto seen = stage.picture(effect_transition_plan, wipe, effect_transition_role_picture, {{effect_transition_role_first, even(0.0F)}, {effect_transition_role_second, even(1.0F)}});
+        const auto differs = [&](std::size_t at) {
+            const auto arrival = arrivals[at][0];
+            return (arrival < progress - beside && seen[at][0] < 1.0F) || (arrival > progress + beside && seen[at][0] > 0.0F);
+        };
+        const auto changed = std::ranges::count_if(arrivals, [&](const std::array<float, 4>& texel) { return texel[0] < progress; });
+        CHECK(changed > 0);
+        CHECK(changed < static_cast<std::ptrdiff_t>(arrivals.size()));
+        CHECK(std::ranges::count_if(std::views::indices(arrivals.size()), differs) == 0);
+    }
+}
+
 }

@@ -2,6 +2,7 @@
 #include "curtain.h"
 #include "exposure.h"
 #include "flat.h"
+#include "fronts.h"
 #include "genie.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -14,6 +15,7 @@
 #include "sand.h"
 #include "scene.h"
 #include "shatter.h"
+#include "wipe.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -63,6 +65,16 @@ static inline auto written(const Transition_textures textures, const effect_tran
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void effect_transition_flat(const Transition_textures textures, const device effect_transition_scene& scene [[buffer(0)]]) { written(textures, scene, scene); }
+
+[[kernel]] void effect_transition_arrival(const Transition_textures textures, const device effect_transition_scene& scene [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
+    const Transition_location at = textures.location(pixel, scene);
+    const Picture_pair pictures = textures.pictures(scene, software());
+    const Fronts fronts = fronts_at(scene, at, pictures);
+    const float2 share = scene.front_count > 0U ? float2(fronts.start, fronts.hold) / metal::max(fronts.whole, 1.0F) : float2(0.0F, scene.timing.stagger);
+    const float piece = Wipe_field<Picture_pair>::of(scene.wipe, scene.frame.seed, at, pictures).named(at);
+    textures.output.write(float4(share.x + share.y * metal::dot(fronts.arrivals, float4(1.0F / 4.0F)), fronts.slope * share.y / at.step().y, piece), pixel);
+}
 
 template <typename Geometry>
 [[kernel]] void effect_transition_sheet(const Transition_textures textures, const device effect_transition_scene& scene [[buffer(0)]], const device Geometry& geometry [[buffer(1)]]) {
