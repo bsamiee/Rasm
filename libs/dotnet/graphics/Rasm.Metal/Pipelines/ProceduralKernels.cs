@@ -286,7 +286,8 @@ internal static class ProceduralKernels {
                     frame = bolt.Frame, gain = Gain(bolt.Glow),
                     reach = bolt.GlowReach,
                 }, [new PixelPass.Kernel(new PixelKernel<Bolt_path>(bolt.Parameters()), [], paths)], taps: (long)paths.Width * paths.Height),
-            ProceduralField.DamagedSignal signal => Dispatch(bind => signal.Parameters(Scattering(signal.Blocks, bind)), [signal.Codes], taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear),
+            ProceduralField.DamagedSignal signal => new Work.Kernel(
+                Parameters.Of(bind => signal.Parameters(Scattering(signal.Blocks, plane => bind(plane)))).Called("imaging_glitch", taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear), [signal.Codes]),
             ProceduralField.VideoReception video => Received(video, generated.Extent),
             ProceduralField.DisplayResponse cells => Kernel(Media(cells.Response, "display_respond", 256L), [cells.Picture, .. cells.Prior.ToSeq()]),
             ProceduralField.DisplayFace display => Displayed(display, generated.Extent),

@@ -6,6 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/shading/motion.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/textures.h"
 #else
