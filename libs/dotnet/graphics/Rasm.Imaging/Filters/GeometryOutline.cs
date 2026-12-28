@@ -133,10 +133,10 @@ public sealed record ContourStroke {
 
 [Description("Lines that thin with their distance, as a share the profile gives for the near distance over their own")]
 public sealed record OutlineTaper(UnitsNet.Length Near) {
-    public static OutlineTaper Default { get; } = new(UnitsNet.Length.FromMeters(5));
-
     private const int Halvings = 10;
     private const int Steps = 4;
+
+    public static OutlineTaper Default { get; } = new(UnitsNet.Length.FromMeters(5));
 
     public ResponseCurve Profile { get; init; } = ResponseCurve.Identity;
 
