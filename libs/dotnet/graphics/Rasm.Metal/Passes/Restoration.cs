@@ -78,7 +78,7 @@ internal static class Restoration {
         => repair.Noise.Filter(_ => repair.Grain > 0f).Traverse(Row).As().Map(noise => PlannedOperation.Of(nameof(Planners.imaging_repair_plan), Settings(repair),
             repair.Result.Map(picture: imaging_repair_role.repaired, evidence: imaging_repair_role.evidence, places: imaging_repair_role.places), [
                 (imaging_repair_role.picture, input), (imaging_repair_role.holes, repair.Holes),
-                .. repair.Donors.Zip(Seq((Picture: imaging_repair_role.first, Motion: imaging_repair_role.first_motion), (imaging_repair_role.second, imaging_repair_role.second_motion)))
+                .. repair.Donors.Zip(Seq((Picture: imaging_repair_role.first, Motion: imaging_repair_role.first_motion), (Picture: imaging_repair_role.second, Motion: imaging_repair_role.second_motion)))
                     .Bind(static row => Seq((row.Second.Picture, new PlannedSource(row.First.Picture)), (row.Second.Motion, new PlannedSource(row.First.Motion.Map(static motion => motion.Vectors))))),
                 (imaging_repair_role.allowed, repair.Patches.Bind(static search => search.Within)), (imaging_repair_role.places, repair.Patches.Bind(static search => search.Places)),
                 (imaging_repair_role.noise, noise),
