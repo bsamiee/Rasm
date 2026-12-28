@@ -22,12 +22,13 @@ struct Sample {
 template <typename Event>
 [[gnu::always_inline]] static inline auto worn_by(const Surface_state held, const Event event) -> Surface_state {
     const Dual<2> taken = event.lost(held).depth;
-    const Surface_state left = lowered(held, taken);
-    if constexpr (Event::moves) {
-        return event(left, held);
-    } else {
-        return event(left, taken);
-    }
+    return event(lowered(held, taken), taken);
+}
+
+template <typename Event>
+    requires(Event::moves)
+[[gnu::always_inline]] static inline auto worn_by(const Surface_state held, const Event event) -> Surface_state {
+    return event(lowered(held, event.lost(held).depth), held);
 }
 
 #include "chain.h"
