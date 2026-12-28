@@ -140,25 +140,19 @@ public sealed record Driver(Key Key, string Name) {
     public Scale Scale { get; init; } = Scale.Free;
     public Option<string> Section { get; init; }
     public Option<string> Help { get; init; }
-    public Seq<double> Samples { get; init => field = toSeq(value.Filter(double.IsFinite).Order()).Strict(); }
+    public Option<IDistribution> Distribution { get; init; }
 
-    public (double Low, double High) Reach => Samples is [var low, .., var high] && low < high ? (low, high) : Scale.Over(Samples).Ends;
+    public (double Low, double High) Reach
+        => Distribution.Filter(static held => held.Least < held.Most).Map(static held => (held.Least, held.Most)).IfNone(() => Scale.Over([]).Ends);
 
     // --- [SHARES]
 
     public double ShareBelow(double value)
-        => Samples.Reached(value, identity) switch {
-            _ when Samples.Count < 2 => Reach is var (low, high) && low < high ? double.Clamp((value - low) / (high - low), 0d, 1d) : 0d,
-            0 => 0d,
-            var reached when reached == Samples.Count => 1d,
-            var reached => (reached - 1 + (value - Samples[reached - 1]) / (Samples[reached] - Samples[reached - 1])) / (Samples.Count - 1),
-        };
+        => Distribution.Map(held => held.ShareBelow(value))
+            .IfNone(() => Reach is var (low, high) && low < high ? double.Clamp((value - low) / (high - low), 0d, 1d) : 0d);
 
-    public double ValueAt(double share) {
-        double place = double.Clamp(share, 0d, 1d) * (Samples.Count - 1);
-        int below = int.Clamp((int)place, 0, int.Max(0, Samples.Count - 2));
-        return Samples.Count < 2 ? double.Lerp(Reach.Low, Reach.High, double.Clamp(share, 0d, 1d)) : double.Lerp(Samples[below], Samples[below + 1], place - below);
-    }
+    public double ValueAt(double share)
+        => Distribution.Map(held => held.ValueAt(share)).IfNone(() => double.Lerp(Reach.Low, Reach.High, double.Clamp(share, 0d, 1d)));
 
     // --- [RESPONSES]
 
