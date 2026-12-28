@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
-using GraphShape.Algorithms;
 using GraphShape.Algorithms.Layout;
 using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
@@ -15,6 +14,7 @@ using QuikGraph;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
+using Rasm.Traversals;
 using SkiaSharp;
 using SuperLinq;
 
@@ -27,10 +27,10 @@ public sealed record Arranged(Key Key, Vector2 At, float Weight, Figure Figure) 
 
     internal static Option<Arranged> Rectangle(PlotFrame frame, Key key, float weight, SKRect rect) {
         SKPoint center = new(rect.MidX, rect.MidY);
-        return frame.Plane.Separable && frame.Matrix is { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f }
+        return frame.Rectilinear
             ? from low in frame.Valued(new SKPoint(rect.Left, rect.Bottom))
               from high in frame.Valued(new SKPoint(rect.Right, rect.Top))
-              from region in Figure.Region.Spanning(low.X, high.X, low.Y, high.Y)
+              from region in Figure.Region.Spanning(new SKRect(low.X, low.Y, high.X, high.Y))
               from at in frame.Valued(center)
               select new Arranged(key, at, weight, region)
             : Outlined(frame, key, weight, center, new Figure.Path([rect.Location, new(rect.Right, rect.Top), new(rect.Right, rect.Bottom), new(rect.Left, rect.Bottom)]) {
@@ -269,19 +269,11 @@ public static class Flows {
             new TaggedEdge<Key, Flow>(flow.Source, flow.Target, flow)).ToBidirectionalGraph<Key, TaggedEdge<Key, Flow>>();
         return flows switch {
             { IsEmpty: true } => new Network([], []),
-            _ => (Ranks(), Fault.Unless(!flows.HasDuplicates(static flow => flow.Key), SkiaReason.Repeated, flows.Count))
-                .Apply(static (ranks, _) => ranks).As().Map(ranks => Ranked(frame, flows, graph, ranks, (float)width, (float)gap)),
+            _ => (graph.Layers(static cycle => Fault.Of(SkiaReason.Order, cycle)), Fault.Unless(!flows.HasDuplicates(static flow => flow.Key), SkiaReason.Repeated, flows.Count))
+                .Apply(static (layers, _) => toHashMap(layers.Map(static (layer, rank) => layer.Map(key => (key, rank))).Flatten())).As()
+                .Map(ranks => Ranked(frame, flows, graph, [.. graph.Vertices.GroupBy(key => ranks[key]).OrderBy(static rank => rank.Key).Select(static rank => rank.ToArray())],
+                    (float)width, (float)gap)),
         };
-
-        Fin<Key[][]> Ranks() {
-            LayeredTopologicalSortAlgorithm<Key, TaggedEdge<Key, Flow>> layers = new(graph);
-            try {
-                layers.Compute();
-                return Fin.Succ<Key[][]>([.. layers.Layers.Select(static rank => rank.ToArray())]);
-            } catch (NonAcyclicGraphException) {
-                return Fault.Of(SkiaReason.Order, flows.Count);
-            }
-        }
     }
 
     private static Network Ranked(PlotFrame frame, Seq<Flow> flows, BidirectionalGraph<Key, TaggedEdge<Key, Flow>> graph, Key[][] ranks, float width, float gap) {
@@ -375,7 +367,7 @@ public static class Flows {
             return new Network(
                 groups.Map((key, index) => (Key: key, Start: starts[index], Weight: totals[index])).Choose(layout => {
                     double end = layout.Start + layout.Weight * share;
-                    return Figure.Region.Spanning(plane.Value(PhysicalAxis.Horizontal, (float)layout.Start), plane.Value(PhysicalAxis.Horizontal, (float)end), low, high)
+                    return Figure.Region.Spanning(new SKRect(plane.Value(PhysicalAxis.Horizontal, (float)layout.Start), low, plane.Value(PhysicalAxis.Horizontal, (float)end), high))
                         .Map(region => new Arranged(layout.Key, new Vector2(plane.Value(PhysicalAxis.Horizontal, (float)((layout.Start + end) / 2d)), high),
                             (float)layout.Weight, region));
                 }).Strict(),

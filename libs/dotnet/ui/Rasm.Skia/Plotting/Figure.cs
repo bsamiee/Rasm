@@ -70,8 +70,8 @@ public closed partial record Figure : IInterpolated<Figure> {
         public Option<AxisRange> First { get; init; }
         public Option<AxisRange> Second { get; init; }
 
-        public static Option<Region> Spanning(float left, float right, float low, float high)
-            => (AxisRange.Validated(left, right), AxisRange.Validated(low, high))
+        public static Option<Region> Spanning(SKRect bounds)
+            => (AxisRange.Validated(bounds.Left, bounds.Right), AxisRange.Validated(bounds.Top, bounds.Bottom))
                 .Apply(static (across, up) => new Region { First = across, Second = up }).As().ToOption();
 
         internal override Reach Reached(PhysicalAxis along) => along.Map(horizontal: First, vertical: Second).Map(static range => Reach.Of(range.From, range.To)).IfNone(Reach.Empty);
@@ -168,7 +168,7 @@ public closed partial record Figure : IInterpolated<Figure> {
         }
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
-            => ColumnAt(frame, local).Choose(static bar => Region.Spanning(bar.Rect.Left, bar.Rect.Right, bar.Rect.Top, bar.Rect.Bottom))
+            => ColumnAt(frame, local).Choose(static bar => Region.Spanning(bar.Rect))
                 .Exists(region => region.Hits(frame, local, reach)) || (reach > 0f && base.Hits(frame, local, reach));
 
         private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted) {
@@ -177,8 +177,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
             Option<DataPoint> Dense() {
                 PhysicalAxis axis = along.IfNone(PhysicalAxis.Horizontal);
-                Option<(int Start, int End)> limits = axis == PhysicalAxis.Horizontal && float.IsFinite(reach)
-                    && frame.Matrix is { SkewX: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f }
+                Option<(int Start, int End)> limits = axis == PhysicalAxis.Horizontal && float.IsFinite(reach) && frame.Rectilinear
                         ? frame.Valued([new SKPoint(local.X - reach, local.Y), new SKPoint(local.X + reach, local.Y)])
                             .Filter(static points => points.ForAll(Placeable)).Map(points => {
                                 int left = Values.IndexAt(Domain, points[0].X) / stride;
@@ -248,7 +247,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) {
             float half = Half(frame);
-            Region.Spanning(At - half, At + half, Summary.Lower, Summary.Upper).Iter(body => body.Interior(path, frame, pen));
+            Region.Spanning(new SKRect(At - half, Summary.Lower, At + half, Summary.Upper)).Iter(body => body.Interior(path, frame, pen));
         }
 
         private float Half(PlotFrame frame) => (float)Width * frame.Plane.Bandwidth / 2f;
@@ -532,8 +531,7 @@ public closed partial record Figure : IInterpolated<Figure> {
     private protected virtual Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
         => Sampled.Filter(_ => !along.Exists(static axis => axis == PhysicalAxis.Vertical)).Match(
             Some: held => frame.Valued(local).Filter(Placeable).Bind(at => held.Values.Nearest(held.Domain, at.X, frame.Plane.Ruler(PhysicalAxis.Horizontal),
-                frame.Plane.Separable && frame.Matrix is { SkewX: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f } ? float.BitIncrement(reach / float.Abs(frame.Matrix.ScaleX))
-                    : float.PositiveInfinity, admitted)),
+                frame.Rectilinear ? float.BitIncrement(reach / float.Abs(frame.Matrix.ScaleX)) : float.PositiveInfinity, admitted)),
             None: () => {
                 Seq<DataPoint> data = Data.Strict();
                 return ClosestDisplayed(data.Map(static datum => datum.Value), frame, local, along, admitted).Map(index => data[index]);

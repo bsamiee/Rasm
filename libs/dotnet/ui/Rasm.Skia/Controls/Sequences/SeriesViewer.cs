@@ -363,7 +363,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             => plane is PlotPlane.Track track
                 ? AxisRange.Validated(track.Along.Map(horizontal: box.Left, vertical: box.Top), track.Along.Map(horizontal: box.Right, vertical: box.Bottom)).ToOption()
                     .Map<Figure>(span => SequenceProjection.Region(track.Along, span))
-                : Figure.Region.Spanning(box.Left, box.Right, box.Top, box.Bottom).Map<Figure>(static region => region)
+                : Figure.Region.Spanning(box).Map<Figure>(static region => region)
                     || Some<Figure>(new Figure.Path([new Vector2(box.Left, box.Top), new Vector2(box.Right, box.Bottom)]));
     }
 }

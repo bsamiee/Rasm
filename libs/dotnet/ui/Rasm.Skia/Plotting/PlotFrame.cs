@@ -20,14 +20,12 @@ public sealed record PlotFrame {
 
     internal PlotFrame(PlotPlane plane, SKMatrix matrix) => (Plane, Matrix) = (plane, matrix);
 
+    internal bool Rectilinear => Plane.Separable && Matrix is { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f };
+
     public bool IsIsotropicLinear
-        => (Plane, Matrix) switch {
-            (PlotPlane.Cartesian { X: Axis.Linear x, Y: Axis.Linear y }, { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f })
-                when x.Exponent == Factor.Unit && y.Exponent == Factor.Unit
-                    && (float.Abs(Matrix.ScaleX / x.Domain.Span), float.Abs(Matrix.ScaleY / y.Domain.Span)) is (var across, var up)
-                    && float.Max(across, up) is > 0f and < float.PositiveInfinity and var upper => float.Abs(across - up) <= 1e-4f * upper,
-            (PlotPlane.Cartesian or PlotPlane.Mapped or PlotPlane.Polar or PlotPlane.Track, _) => false,
-        };
+        => Rectilinear && Plane is PlotPlane.Cartesian { X: Axis.Linear x, Y: Axis.Linear y } && x.Exponent == Factor.Unit && y.Exponent == Factor.Unit
+            && (float.Abs(Matrix.ScaleX / x.Domain.Span), float.Abs(Matrix.ScaleY / y.Domain.Span)) is (var across, var up)
+            && float.Max(across, up) is > 0f and < float.PositiveInfinity and var upper && float.Abs(across - up) <= 1e-4f * upper;
 
     internal SKRect Box => Matrix.MapRect(SKRect.Create(1f, 1f));
 

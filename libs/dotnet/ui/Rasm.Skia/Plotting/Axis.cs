@@ -419,12 +419,7 @@ public closed partial record Axis : IInterpolated<Axis> {
     private protected virtual void Restored(Span<double> values, Span<double> room) { }
 
     internal void Wrapped(Span<float> fractions) {
-        if (Underlying is not Periodic) return;
-        using SpanOwner<float> rented = SpanOwner<float>.Allocate(fractions.Length > Pocket ? fractions.Length : 0);
-        Span<float> room = fractions.Length > Pocket ? rented.Span : stackalloc float[Pocket];
-        Span<float> floors = room[..fractions.Length];
-        TensorPrimitives.Floor(fractions, floors);
-        TensorPrimitives.Subtract(fractions, floors, fractions);
+        if (Underlying is Periodic) _ = fractions.Projected(1f, static (turn, share) => share - turn * float.Floor(share));
     }
 
     internal float Delta(float from, float to) => Underlying is Periodic ? (float)double.Ieee754Remainder((double)to - from, Domain.Span) : to - from;

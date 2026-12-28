@@ -174,7 +174,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
             new Flex(PhysicalAxis.Vertical,
                 Seq(new Flex(PhysicalAxis.Horizontal, navigation.Zooms) { Align = UnitPoint.TopTrailing }.Stretched(PhysicalAxis.Horizontal), new Layers().Grown())
                 + (Minimap ? Seq(new Flex(PhysicalAxis.Horizontal, navigation.Overview(solved.Shown
-                    .Choose(held => Figure.Region.Spanning(held.Box.Left, held.Box.Right, held.Box.Top, held.Box.Bottom)
+                    .Choose(held => Figure.Region.Spanning(held.Box)
                         .Map(region => (View)new Mark(region) { Style = new(StyleRole.Card) { States = Selected.Holds(held.Node.Key) ? [StyleState.Chosen] : [] } })))) {
                     Style = new(StyleRole.Hud),
                     Align = UnitPoint.BottomTrailing,
@@ -184,7 +184,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     private View Dragged(SolvedGraphLayout solved, HashMap<Key, View> faces, Seq<RoutedWire> visibleWires, CultureInfo culture, HashSet<Key> visible, GraphLod lod) {
         bool positiveUp = Plane.Dimension(PhysicalAxis.Vertical).Exists(static axis => axis.Domain.Span > 0f);
-        Seq<View> frameViews = solved.Frames.Choose(held => Figure.Region.Spanning(held.Box.Left, held.Box.Right, held.Box.Top, held.Box.Bottom).Map(region => {
+        Seq<View> frameViews = solved.Frames.Choose(held => Figure.Region.Spanning(held.Box).Map(region => {
             float top = positiveUp ? held.Box.Bottom : held.Box.Top;
             Seq<View> parts = [
                 new Mark(region) { Style = new(StyleRole.Group) { States = Focused == Some<GraphFocus>(new GraphFocus.Group(held.Frame.Key)) ? [StyleState.Highlighted] : [] } },
