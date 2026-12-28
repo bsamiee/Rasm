@@ -7,7 +7,7 @@ namespace {
 
 constant uint liquid_followed [[function_constant(simulation_constant_followed)]];
 
-static inline auto box(constant simulation_liquid_frame& frame) -> Grid { return grid_over(frame.domain, int3(frame.cells[0], frame.cells[1], frame.cells[2])); }
+static inline auto box(constant simulation_liquid_frame& frame) -> Grid { return grid_over(frame.domain, int3(int(frame.cells[0]), int(frame.cells[1]), int(frame.cells[2]))); }
 
 static inline auto bucket(const int3 cell, const int3 size) -> uint { return uint(cell.x) + uint(size.x) * (uint(cell.y) + uint(size.y) * uint(cell.z)); }
 
@@ -171,7 +171,7 @@ struct Pool {
     const device uint* const starts [[buffer(3)]],
     constant simulation_liquid_frame& frame [[buffer(4)]]) {
     const Grid grid = box(frame);
-    const int3 cell(grid_index());
+    const int3 cell = int3(grid_index());
     const float3 center = grid.center(cell);
     const auto add = [&](const uint place, const Feed held) {
         const uint index = order[place].y;
@@ -216,7 +216,7 @@ struct Pool {
     constant simulation_liquid_frame& frame [[buffer(0)]]) {
     const Grid grid = box(frame);
     const uint3 at = grid_index();
-    const int3 cell(at);
+    const int3 cell = int3(at);
     const Pool pool{grid, volume, walls, moving, container, frame.matter.onset};
     const float4 own = pool.fluid(cell);
     const bool liquid = own.w >= pool.onset && own.w > 0.0F;
@@ -254,7 +254,7 @@ struct Pool {
     constant simulation_liquid_frame& frame [[buffer(0)]]) {
     const Grid grid = box(frame);
     const uint3 at = grid_index();
-    const int3 cell(at);
+    const int3 cell = int3(at);
     const Pool pool{grid, volume, walls, moving, container, frame.matter.onset};
     const float4 own = pool.fluid(cell);
     const float2 here = pressure.read(at).xy;
@@ -315,7 +315,7 @@ struct Pool {
     const int3 base = int3(metal::floor(place));
     const float3 fraction = metal::fract(place);
     const Sample sum = fold(Steps<8U>(), Sample{}, [&](const uint corner, const Sample held) {
-        const int3 side(cell_of(corner, uint3(2U)));
+        const int3 side = int3(cell_of(corner, uint3(2U)));
         const int3 cell = metal::clamp(grid.around(base + side), int3(0), grid.cells - 1);
         const float4 value = projected.read(uint3(cell));
         const float3 factor = metal::select(1.0F - fraction, fraction, side > 0);
@@ -327,7 +327,7 @@ struct Pool {
     const float3 v = sum.velocity.xyz;
     const float3 speed = frame.matter.fastest > 0.0F ? v * metal::min(1.0F, frame.matter.fastest / metal::max(metal::length(v), FLT_MIN)) : v;
     const float3 proposed = grid.place(position + speed * frame.interval + sum.shift);
-    const float3 size(grid.cells);
+    const float3 size = float3(grid.cells);
     const float3 wrapped = metal::select(proposed, metal::fract(proposed / size) * size, grid.joined);
     const bool escaped = metal::any((wrapped < 0.0F && grid.open_below) || (wrapped >= size && grid.open_above));
     const float3 low = metal::select(float3(0.5F), float3(0.0F), grid.joined || grid.open_below);

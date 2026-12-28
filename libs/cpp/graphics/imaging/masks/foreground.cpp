@@ -180,7 +180,7 @@ auto fit_coverage(Plan& plan, const imaging_foreground& settings, float reaches,
         const auto window = std::max(reaches * reach, 1.0F);
         const auto stride = static_cast<std::uint32_t>(std::max(window / cells, 1.0F));
         const auto reduction = settings.halvings > 0U ? std::bit_floor(stride) : stride;
-        const auto step = settings.halvings > 0U ? reduction : std::clamp(static_cast<std::uint32_t>(reach), 1U, reduction);
+        const auto step = std::max(1U, settings.halvings > 0U ? reduction : std::min(static_cast<std::uint32_t>(reach), reduction));
         auto content = scheduling::plane(whole.format, 1U + (whole.extent[0] - 1U) / step, 1U + (whole.extent[1] - 1U) / step);
         content.step = step;
         const auto area = padded(whole, reduction);

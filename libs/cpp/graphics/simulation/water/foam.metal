@@ -150,7 +150,7 @@ struct Crest {
         const float chance = (birth.x + birth.y) * width * width / float(step.foam.capacity);
         const auto born = [&] {
             const bool drop = draw.z * (birth.x + birth.y) < birth.x;
-            const float radius = 0.5F * birth.z * metal::exp2(normal_draws(int4(index, 0, 0, 0), step.turn).x);
+            const float radius = 0.5F * birth.z * metal::exp2(normal_draws(int4(int(index), 0, 0, 0), step.turn).x);
             const float2 where = origin + (uv - 0.5F) * width;
             const float up = drop ? 1.0F : -1.0F;
             const float3 point(where.x, flow.w + up * 2.0F * radius, where.y);

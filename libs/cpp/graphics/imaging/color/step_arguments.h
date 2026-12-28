@@ -92,16 +92,8 @@ private:
     template <typename Parameters, typename = void>
     struct Record {
         template <typename Answers>
-        [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers& answers, const uint place) -> Parameters {
-            return answers.stated(parameters_of<Parameters>(step), place + sizeof(parameter_step));
-        }
-    };
-
-    template <typename Parameters>
-    struct Record<const Parameters&> {
-        template <typename Answers>
-        [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers& answers, const uint place) -> Parameters {
-            return Record<Parameters>::of(step, answers, place);
+        [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers& answers, const uint place) {
+            return answers.stated(parameters_of<metal::remove_cv_t<metal::remove_reference_t<Parameters>>>(step), place + sizeof(parameter_step));
         }
     };
 
