@@ -115,7 +115,7 @@ internal static class GradePanel {
             .. listed.IsEmpty ? [] : Seq(Tool("Layers", Wording.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())),
             (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
         ], listed.IsEmpty ? [] : [EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)).Button(form.State).Stretched(PhysicalAxis.Horizontal)],
-            summary: listed.Count.ToString(culture));
+            summary: culture.Figure(listed.Count));
         View Detail(Effect effect) {
             Option<DifferenceReach> reach = workspace.Picture.Reaches.Find(effect.Id);
             Key film = EffectRows.FilmKey(effect);

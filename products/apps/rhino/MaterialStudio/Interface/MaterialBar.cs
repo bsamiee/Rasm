@@ -108,7 +108,7 @@ internal static class MaterialBar {
             .. Hint(state).Map<View>(static hint => new View.Text(hint) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq(),
             .. ApplyTo.Shown(state) ? Seq<View>(
                 View.Divider(PhysicalAxis.Horizontal),
-                Cell(ApplyTo, [], state.Reach.Caption(state), state.Reach.Count(state).ToString(LocalText.Culture), s_extent,
+                Cell(ApplyTo, [], state.Reach.Caption(state), LocalText.Culture.Figure(state.Reach.Count(state)), s_extent,
                     () => new Menu<StudioState>(Offered(ApplyTo, snapshot), snapshot))) : [],
             .. Apply.Shown(state) ? Seq(Apply.Button(snapshot)) : [],
         ]) {

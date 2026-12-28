@@ -116,7 +116,7 @@ internal static class QueueSession {
         Option<string> figure = results ? Some(selected.IsEmpty ? Wording.Write(LocalText.Culture, "Results.None")
             : quoted.Count == selected.Count ? FileRows.SizeText(Monoid.combine(quoted))
             : Wording.Write(LocalText.Culture, "Results.Selected", ("count", selected.Count)))
-            : run.Share.Map(static share => share.ToString("P0", LocalText.Culture));
+            : run.Share.Map(static share => LocalText.Culture.Figure(share, "P0"));
         IO<Unit> Toggle(QueuedRender entry) => when(available.Contains(entry.Id), Workspace.Write(workspace.Document,
             view => view with { LeftOut = view.LeftOut.SymmetricExcept([entry.Id]) })).As();
         View list = ViewRows.Listed(form, results ? SheetEntries : RunEntries, entry => SessionRow(workspace, entry, sizes.Find(entry.Id), timeline.Due.Find(entry.Id)),

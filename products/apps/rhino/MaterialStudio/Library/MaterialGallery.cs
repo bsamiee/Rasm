@@ -391,7 +391,7 @@ internal static class MaterialGallery {
             weighed && colors.Count > 1
                 ? Form.Control(bound.Focused(mix => mix.At(index).Map(static held => (double)held.Share), (mix, share) => Weighed(mix, index, share), Some<Domain<double>>(new Domain<double>.Measured(Scale.Percent)))
                     with { Key = new Key.Ordinal((uint)index).Under(bound.Key), Name = "Share" }, Some(ControlKind.Scrub))
-                : new View.Text(color.Share.ToString("P0", LocalText.Culture)) { Role = TypeRole.Value },
+                : new View.Text(LocalText.Culture.Figure(color.Share, "P0")) { Role = TypeRole.Value },
         ], "Leave this color out", bound.Write(EditPhase.Commit, colors.Filter(held => held != color).Strict())))) { Wraps = true, Gap = Gap.Row };
     }
 

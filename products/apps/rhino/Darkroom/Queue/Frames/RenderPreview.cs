@@ -75,7 +75,7 @@ internal static class RenderPreview {
                from shown in ShowPrint(doc, merged, replaced: Some(source))
                let share = (double)region.Width * region.Height / ((double)prior.Extent.Width * prior.Extent.Height)
                from said in Notice.Tell(Wording.Write(LocalText.Culture, "Pill.Repaired",
-                   ("share", share.ToString("P0", LocalText.Culture))))
+                   ("share", LocalText.Culture.Figure(share, "P0"))))
                select unit)
            select unit;
 
