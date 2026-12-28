@@ -163,8 +163,8 @@ static inline auto accumulated(const reconstruction_accumulation settings, const
 // --- [HISTORY_REPROJECTION]
 
 template <typename Agreement>
-[[gnu::always_inline]] static inline auto reproject_history(
-    const metal::texture2d<float> mean, const metal::texture2d<float> state, const float2 at, const Agreement agreement, const float confidence, const bool sparse) -> Reprojected_history {
+static inline auto reproject_history(const metal::texture2d<float> mean, const metal::texture2d<float> state, const float2 at, const Agreement& agreement, const float confidence, const bool sparse)
+    -> Reprojected_history {
     struct History_taps {
         metal::float4x4 sums = metal::float4x4(0.0F);
         float4 low = float4(INFINITY);
@@ -236,11 +236,11 @@ template <typename Agreement>
 template <typename Window, typename Agreement>
 static inline auto accumulated(const reconstruction_accumulation settings,
     const float4 center,
-    const Window window,
+    const Window& window,
     const metal::texture2d<float> mean,
     const metal::texture2d<float> state,
     const float2 at,
-    const Agreement agreement,
+    const Agreement& agreement,
     const float confidence) -> History {
     const bool sampled = present(center);
     const bool reached = settings.half_life > 0.0F && confidence > 0.0F && !metal::is_null_texture(mean) && inside_extent(at, texture_extent(mean));
@@ -255,10 +255,10 @@ static inline auto accumulated(const reconstruction_accumulation settings,
     const metal::texture2d<float> state,
     const uint2 id,
     const float2 at,
-    const Agreement agreement,
+    const Agreement& agreement,
     const float confidence = 1.0F) -> History {
     const float4 center = current.read(id);
-    return accumulated(settings, center, [&] { return Neighborhood<9U>{clamped_window(current, int2(id), center)}; }, mean, state, at, agreement, confidence);
+    return accumulated(settings, center, [&]() __attribute__((always_inline)) { return Neighborhood<9U>{clamped_window(current, int2(id), center)}; }, mean, state, at, agreement, confidence);
 }
 
 }

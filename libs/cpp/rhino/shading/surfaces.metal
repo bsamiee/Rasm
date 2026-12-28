@@ -140,7 +140,7 @@ struct Viewport_lighting {
     }
 
     template <typename Response>
-    auto received(const float3 point, const Mirror_lobe& lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
+    auto received(const float3 point, const Mirror_lobe& lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
         return fold(Steps<rhino_shading_most_lights>(held->light_count), Received{float3(0.0F), float3(0.0F)}, [&](const uint index, const Received sum) {
             const Light source = light(index, point);
             const Lit lit = source.received(point, lobe, response);

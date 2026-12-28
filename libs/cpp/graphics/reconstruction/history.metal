@@ -130,7 +130,7 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     const auto here = [&](const metal::texture2d<float, metal::access::read> plane) { return read_or(plane, id, float4(0.0F)); };
     const auto around = [&](const metal::texture2d<float, metal::access::read> plane)
                             __attribute__((always_inline)) { return metal::is_null_texture(plane) ? metal::array<float4, 9>{} : clamped_window(plane, int2(id), plane.read(id)); };
-    const auto window = [&] {
+    const auto window = [&]() __attribute__((always_inline)) {
         const auto light = around(current);
         const auto apart = around(reflected);
         const auto scattered = around(diffuse);
