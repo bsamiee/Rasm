@@ -714,39 +714,39 @@ struct Over_lobes {
     [[gnu::always_inline]] static auto of(const Layer<Lobe> top, const metal::array<Below, Lobe::media> below, const float3 view, const float coverage) -> Over_lobes {
         const thread Below& exposed = below[Lobe::media - 1U];
         const auto covered = [&]() __attribute__((always_inline)) -> Over_lobes {
-            const float index = top.lobe.index();
+            const float bend = top.lobe.index();
             const Energy base = below[0].average();
             const float3 crossing = top.lobe.entered();
-            const float3 leaving = top.passed(index);
+            const float3 leaving = top.passed(bend);
             const float open = luminance(crossing);
-            const float escaping = metal::saturate(open / (index * index));
-            const float diffuse = open * (1.0F - escaping);
-            const float held = metal::saturate(safe_div(index < 1.0F ? diffuse : metal::mix(diffuse, top.lobe.trapped(base.alpha()), base.mirrored_share()), open));
+            const float freed = metal::saturate(open / (bend * bend));
+            const float diffuse = open * (1.0F - freed);
+            const float held = metal::saturate(safe_div(bend < 1.0F ? diffuse : metal::mix(diffuse, top.lobe.trapped(base.alpha()), base.mirrored_share()), open));
             const float3 bounced = top.underside * leaving * leaving * base.reflected();
-            const float3 settled = safe_div(bounced, 1.0F - (1.0F - escaping) * bounced);
-            const Sheet settling{base.reflected() * metal::mix(float3(1.0F), escaping * settled, top.darkening), base.transmitted() * settled * top.darkening};
+            const float3 settled = safe_div(bounced, 1.0F - (1.0F - freed) * bounced);
+            const Sheet settling{base.reflected() * metal::mix(float3(1.0F), freed * settled, top.darkening), base.transmitted() * settled * top.darkening};
             const auto exchanged = [&](const float3 entering, const float3 out) { return Energy{.upward = entering * out * settling.reflected, .downward = entering * settling.transmitted}; };
-            const Over_lobes stack{.top = top, .below = below, .view = view, .coverage = coverage, .index = index, .alpha = base.alpha(), .escaping = escaping};
+            const Over_lobes stack{.top = top, .below = below, .view = view, .coverage = coverage, .index = bend, .alpha = base.alpha(), .escaping = freed};
             const float3 local = view * top.frame;
-            const float3 through = coverage * stack.crossing(local);
+            const float3 entered = coverage * stack.crossing(local);
             const float3 inward = coverage * crossing * leaving;
-            const float3 outward = leaving * (1.0F - held);
+            const float3 sent = leaving * (1.0F - held);
             const Energy uncovered = coverage < 1.0F ? exposed.average() * (1.0F - coverage) : Energy{};
-            const Energy repeated = exchanged(through * stack.trapped(local, refracted(view, top.frame[2], index)), float3(1.0F));
-            const Energy own = top.own(coverage * (1.0F - top.lobe.entered(local)));
+            const Energy again = exchanged(entered * stack.trapped(local, refracted(view, top.frame[2], bend)), float3(1.0F));
+            const Energy mirrored = top.own(coverage * (1.0F - top.lobe.entered(local)));
             const auto emerging = [&](const uint medium, const Energy sum) {
                 const Energy leaves = below[medium].outgoing;
-                const float3 share = reaching(medium, through, coverage);
-                return sum + with<&Energy::upward>(leaves * Sheet{share, share}, leaves.upward * reaching(medium, through * outward, coverage));
+                const float3 share = reaching(medium, entered, coverage);
+                return sum + with<&Energy::upward>(leaves * Sheet{share, share}, leaves.upward * reaching(medium, entered * sent, coverage));
             };
             return with<&Over_lobes::own, &Over_lobes::upward, &Over_lobes::through, &Over_lobes::outward, &Over_lobes::repeated, &Over_lobes::mean, &Over_lobes::outgoing>(stack,
-                own,
-                repeated.upward * leaving,
-                through,
-                outward,
-                Sheet{safe_div(repeated.upward, float3(held * open)), repeated.downward},
-                uncovered + top.own(coverage * (1.0F - crossing)) + base * Sheet{inward * outward, inward} + exchanged(inward * held, leaving),
-                fold(Steps<uint(Lobe::media)>(), own + repeated, emerging));
+                mirrored,
+                again.upward * leaving,
+                entered,
+                sent,
+                Sheet{safe_div(again.upward, float3(held * open)), again.downward},
+                uncovered + top.own(coverage * (1.0F - crossing)) + base * Sheet{inward * sent, inward} + exchanged(inward * held, leaving),
+                fold(Steps<uint(Lobe::media)>(), mirrored + again, emerging));
         };
         return coverage > 0.0F ? covered() : Over_lobes{.top = top, .below = below, .view = view, .index = 1.0F, .outgoing = exposed.outgoing};
     }

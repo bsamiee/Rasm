@@ -101,7 +101,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
             };
         };
         const auto outline = [&] {
-            const auto side = [&](const float3 step) { return raster_up(rotated(region.turn, step)).xy; };
+            const auto side = [&](const float3 way) { return raster_up(rotated(region.turn, way)).xy; };
             const metal::float2x2 repeat(side(float3(period.length.x, 0.0F, 0.0F)), side(float3(0.0F, period.length.y, 0.0F)));
             return Drawn_outlines{outlines, raster_up(float3(region.origin)).xy, repeat}.at(own);
         };
