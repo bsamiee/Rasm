@@ -14,6 +14,8 @@
 #include "graphics/effects/effect.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/textures.h"
+#include "graphics/shading/vectors.h"
 
 namespace graphics::effects {
 

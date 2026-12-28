@@ -51,9 +51,9 @@ typedef struct SUBJECT(light) effect_light_net {
 
 typedef struct effect_light_net_scene {
     effect_light_net net;
+    shading_color_encoding encoding MEANING("How both pictures are stored");
     double seconds MEANING("Time of the picture");
     packed_float4 margin MEANING("Pixels the whole picture runs on past the part drawn: left, top, right and bottom, below 0");
-    shading_color_encoding encoding MEANING("How both pictures are stored");
 } effect_light_net_scene;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_light_net_role : uint32_t {
