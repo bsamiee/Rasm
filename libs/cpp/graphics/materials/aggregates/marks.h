@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -230,26 +231,6 @@ inline auto material_clustering::alike(const float own, const Surface_location m
 template <typename Rich>
 [[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay, const Rich rich, const float richest, const float through, const float beyond) const
     -> Impression {
-    struct Section {
-        float easing;
-
-        auto feature() const -> float { return 1.0F; }
-
-        auto integral(const float x) const -> float4 {
-            const float level = metal::max(x, 0.0F);
-            const float height = metal::powr(level, easing);
-            return float4(level * height / (easing + 1.0F), level * height * height / (2.0F * easing + 1.0F), height, safe_div(easing * height, level));
-        }
-
-        auto steepness(const float x) const -> float {
-            const float level = metal::max(x, 0.0F);
-            const float rise = easing * metal::powr(level, easing);
-            return safe_div(rise * rise, level * (2.0F * easing - 1.0F));
-        }
-
-        auto bend(const float x) const -> float { return x > 0.0F ? easing * (easing - 1.0F) * metal::powr(x, easing) / (x * x) : 0.0F; }
-    };
-
     constexpr float4 levels(0.00482078F, 0.10890626F, 0.44888730F, 0.86595709F);
     constexpr float4 weights(0.02415220F, 0.21521408F, 0.43693107F, 0.32370264F);
     constexpr float faintest = 1.0e-6F;
@@ -321,7 +302,7 @@ template <typename Rich>
             const auto sunk = [&] {
                 const float sharp = 1.0F - blunted;
                 const Place<2, 2, true> pixel{.pixel = metal::float2x2(metal::sqrt(sharp))};
-                const Dual<2> sunken = pixel.averaged(Profile<Section>{{easing}}, inside - sharp * fine * kept) * (steep * mark.radius * own * kept);
+                const Dual<2> sunken = (1.0F - pixel.averaged(crowned(easing, true), inside - sharp * fine * kept)) * (steep * mark.radius * own * kept);
                 const Dual<2> covered = shape_coverage(-inside, 2.0F * grading) * kept;
                 const Dual<2> hollow = sunken + slanted * (own * metal::sqrt((1.0F - kept * kept) * covered.value / (2.0F * easing - 1.0F)));
                 return before.joined({.rise = hollow, .pressed = covered, .tone = covered.value * mark.draw.x}, ridge);
