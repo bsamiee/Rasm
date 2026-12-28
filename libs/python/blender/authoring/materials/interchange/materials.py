@@ -94,7 +94,7 @@ class _Pictures(Struct, frozen=True):
         """Takes pixels as an EXR file and answers its path, or reports why there are none."""
         match image:
             case Ok(held):
-                return self.add(stem, ".exr", {"": lambda path: held.written(path, Storage(compression=Deflate()), {}, PyOpenColorIO.GetCurrentConfig())})
+                return self.add(bpy.path.clean_name(stem), ".exr", {"": lambda path: held.written(path, Storage(compression=Deflate()), {}, PyOpenColorIO.GetCurrentConfig())})
             case Error(faults):
                 lost(faults)
                 return None
@@ -148,7 +148,10 @@ def write_materialx(
         worn = _worn(context, receiver)
         frame = Frame(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, image=partial(_image, pictures, losses.extend))
         if receiver is not None and (drawn := next((name for name, held in worn.charts.items() if not held), None)) is not None:
-            frame = msgspec.structs.replace(frame, baked=partial(_baked, context, material, receiver, pictures, losses.extend, texels, drawn))
+            bake = partial(_baked, context, material, receiver, texels, drawn)
+            frame = msgspec.structs.replace(
+                frame, baked=lambda socket, kind: pictures.hold(f"{socket.node.label or socket.node.name}_{socket.name}" if socket.node is not None else socket.name, losses.extend, bake(socket, kind))
+            )
         try:
             return Ok(material_document(material.name, live_tree(tree, target), frame, losses.extend, method=material.displacement_method))
         except MaterialXError as cause:
@@ -233,18 +236,7 @@ def _filed(source: bytes | Path, path: Path, /) -> Outcome[object]:
     return bpy_call(source, copyfile, source, path) if isinstance(source, Path) else bpy_call(path, path.write_bytes, source)
 
 
-def _baked(
-    context: bpy.types.Context,
-    material: bpy.types.Material,
-    wearer: bpy.types.Object,
-    pictures: _Pictures,
-    lost: Callable[[Faults], None],
-    texels: int,
-    uv_map: str,
-    socket: bpy.types.NodeSocket,
-    kind: str,
-    /,
-) -> str | None:
+def _baked(context: bpy.types.Context, material: bpy.types.Material, wearer: bpy.types.Object, texels: int, uv_map: str, socket: bpy.types.NodeSocket, kind: str, /) -> Outcome[ImageFile]:
     """Samples a live output over the object, colors in linear Rec.709."""
     width, space = 1 if kind == "float" else 3, REC709_SCENE if kind == "color3" else PyOpenColorIO.ROLE_DATA
 
@@ -255,9 +247,7 @@ def _baked(
         plain = pixels if kind != "color3" else combined(space_processor(PyOpenColorIO.GetCurrentConfig(), working_space(), space), pixels).map(applied)
         return plain.map(lambda held: ImageFile(pixels=held, colorspace=space))
 
-    stem = bpy.path.clean_name(f"{socket.node.label or socket.node.name}_{socket.name}") if socket.node is not None else socket.name
-    bake = bake_maps(context, wearer, {socket.name: Bake(image=(texels, texels), source={material: socket}, displaced=False)}, uv_map=uv_map)
-    return pictures.hold(stem, lost, run_steps(bake).bind(read))
+    return run_steps(bake_maps(context, wearer, {socket.name: Bake(image=(texels, texels), source={material: socket}, displaced=False)}, uv_map=uv_map)).bind(read)
 
 
 # --- [READING]
