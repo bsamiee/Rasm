@@ -5,10 +5,12 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
@@ -285,6 +287,23 @@ public sealed class MetalRendererTests(TestHost host) {
         Expect.FailedReason(MetalRenderer.For(host.Device).Run().Encode(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunSafe(), MetalReason.Mismatch);
 
         Assert.Equal(sentinel, TextureSamples.Read(output));
+    }
+
+    // --- [EFFECTS]
+
+    [Fact]
+    public async Task APictureFormedForADisplayComesBackEncodedForItAndAnExposedOneStaysAsItWas() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        PixelContent.Colors light = new(AlphaConvention.Opaque, ColorEncoding.Linear(Gamut.StandardRgb));
+        PixelFrame scene = PixelFrame.Row([new(0.25f, 0.25f, 0.25f, 1f)], light).ThrowIfFail();
+
+        PixelFrame formed = await scene.With(new ImageFormation(new ToneMapping.PbrNeutral())).RunAsync(token);
+        PixelFrame exposed = await scene.With(new SceneExposure(1f)).RunAsync(token);
+
+        Assert.Equal(Some(ColorEncoding.Srgb), formed.Content.Encoding);
+        Assert.Equal(light.Encoding, exposed.Content.Encoding);
+        Expect.Close(new Vector4(0.4956f, 0.4956f, 0.4956f, 1f), formed.View.Span[0, 0], 2e-3);
+        Expect.Close(new Vector4(0.5f, 0.5f, 0.5f, 1f), exposed.View.Span[0, 0], 1e-3);
     }
 
     // --- [BAKING]

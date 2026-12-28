@@ -114,6 +114,15 @@ public sealed class PixelFrame {
         public Vector4 Invoke(Vector4 color) => convert(color);
     }
 
+    private readonly struct Encoding(ColorEncoding source, ColorEncoding target, bool associated) : IKernel<Vector4, Vector4> {
+        private readonly Func<Vector4, Vector4> _convert = source.Transform(target);
+
+        public Vector4 Invoke(Vector4 color) {
+            float coverage = associated && color.W is not 0f ? color.W : 1f;
+            return new(_convert(new Vector4(color.AsVector3() / coverage, color.W)).AsVector3() * coverage, color.W);
+        }
+    }
+
     private readonly struct Flattening((Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) curve) : IKernel<Vector4, Vector4> {
         public Vector4 Invoke(Vector4 source)
             => source.W is 0f or 1f
@@ -218,6 +227,11 @@ public sealed class PixelFrame {
         => new(Origin, Size, Extent, content,
             block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block), new Transforming(transform)));
 
+    public Fin<PixelFrame> Converted(ColorEncoding target)
+        => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => stated == target ? this
+            : new PixelFrame(Origin, Size, Extent, Content.Encoded(target), block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block),
+                new Encoding(stated, target, Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated))));
+
     // --- [COPIES]
 
     public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyCanvas(canvas, alpha);
@@ -245,15 +259,11 @@ public sealed class PixelFrame {
         });
     }
 
-    public Fin<Unit> CopyStraightTo(Memory<Vector4> canvas, ColorEncoding encoding)
-        => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => stated == encoding
-            ? CopyCanvas(canvas, AlphaConvention.Straight)
-            : Converted(stated, encoding, canvas));
-
-    private Unit Converted(ColorEncoding source, ColorEncoding encoding, Memory<Vector4> canvas) {
-        Transforming convert = new(source.Transform(encoding));
-        return CopyCanvas(canvas, AlphaConvention.Straight, colors => colors.Into(colors, convert));
-    }
+    public Fin<Unit> CopyTo(Memory<Vector4> canvas, AlphaConvention alpha, ColorEncoding encoding)
+        => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => {
+            Encoding convert = new(stated, encoding, alpha == AlphaConvention.Associated);
+            return CopyCanvas(canvas, alpha, stated == encoding ? null : colors => colors.Into(colors, convert));
+        });
 
     private Unit CopyCanvas(Memory<Vector4> canvas, AlphaConvention alpha, Action<Span<Vector4>>? convert = null)
         => ignore(Parallel.For(0, Extent.Height, y => {

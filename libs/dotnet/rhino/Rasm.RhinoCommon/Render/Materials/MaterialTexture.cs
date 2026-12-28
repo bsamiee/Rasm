@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 using System.Numerics;
-using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
@@ -289,17 +287,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         }
     }
 
-    public static PixelFrame Displayed(PixelFrame frame)
-        => frame.Content.Encoding.Map(encoding => {
-            PixelContent.Colors display = new(AlphaConvention.Straight, ColorEncoding.Srgb);
-            return frame.Content is PixelContent.Colors colors && colors.Alpha == AlphaConvention.Straight
-                ? frame.Map(display, encoding.Transform(ColorEncoding.Srgb))
-                : new PixelFrame(frame.Origin, frame.Size, frame.Extent, display, block => {
-                    using MemoryOwner<Vector4> pixels = MemoryOwner<Vector4>.Allocate(frame.Size.Width * frame.Size.Height);
-                    _ = frame.Rebased().CopyStraightTo(pixels.Memory, ColorEncoding.Srgb).ThrowIfFail();
-                    MemoryMarshal.Cast<Vector4, float>(pixels.Span).CopyTo(block);
-                });
-        }).IfNone(frame);
+    public static PixelFrame Displayed(PixelFrame frame) => frame.Straight.Converted(ColorEncoding.Srgb).IfFail(frame);
 
     public static bool Colored(TextureType role) => s_byRole.GetValueOrDefault(role) is { Color: true };
     internal static bool Floating(TextureType role) => s_byRole.GetValueOrDefault(role) is { Floating: true };

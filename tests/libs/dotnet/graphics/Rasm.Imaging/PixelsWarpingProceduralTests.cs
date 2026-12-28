@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CsCheck;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -67,6 +68,19 @@ public sealed class PixelsWarpingProceduralTests {
             new(2f, 0.5f, 0f, 0.25f), emission, Vector4.Zero, Vector4.Zero,
             Vector4.UnitW, new(0f, 1f, 0f, 0.5f), Vector4.Zero, Vector4.Zero,
         ], canvas);
+    }
+
+    [Fact]
+    public void AnEncodingChangeKeepsSoftEdgesAndLightThatCoversNothing() {
+        PixelExtent size = PixelExtent.Validated(3, 1).ThrowIfFail();
+        PixelContent.Colors light = new(AlphaConvention.Associated, ColorEncoding.Linear(Gamut.StandardRgb));
+        PixelFrame frame = new(default, size, size, light, PixelSamples.Fill([new(0.125f, 0.25f, 0.5f, 0.5f), new(0.5f, 0.5f, 0.5f, 1f), new(0.25f, 0f, 0f, 0f)]));
+
+        PixelFrame signal = frame.Converted(ColorEncoding.Srgb).ThrowIfFail();
+
+        Assert.Equal(light with { Stated = ColorEncoding.Srgb }, signal.Content);
+        Expect.Close([new(0.26855f, 0.36768f, 0.5f, 0.5f), new(0.73536f, 0.73536f, 0.73536f, 1f), new(0.5371f, 0f, 0f, 0f)],
+            MemoryMarshal.Cast<float, Vector4>(signal.Block), 1e-4f);
     }
 
     [Fact]
