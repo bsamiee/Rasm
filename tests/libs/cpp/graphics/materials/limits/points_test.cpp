@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "../rain.hxx"
 #include "graphics/materials/interface.h"
 #include "graphics/materials/limits/answers.hxx"
 #include "graphics/scheduling/pace.h"
@@ -98,4 +99,15 @@ TEST_CASE("A compiled field keeps its two texels after the caller reuses the pic
     const auto pixels = baked(*program, tile, {.lanes = {{.property = material_property_specular_roughness}}, .lane_count = 1U});
     CHECK(std::abs(pixels[2U * tile.width + 5U].x - 0.375F) < 1e-5F);
     CHECK(std::abs(pixels[13U * tile.width + 27U].x - 0.625F) < 1e-5F);
+}
+
+TEST_CASE("Rain on brick keeps the same light deposits across the finest flowing level", "[materials]") {
+    const auto program = program_of(material::pointed_wall);
+    material::rain_on_brick([&](std::uint32_t side, float pitch) {
+        const material_domain tile{.placement = {.texel = pitch}, .width = side, .height = side, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
+        return baked(*program,
+            tile,
+            {.lanes = {{.property = material_property_worn}, {.property = material_property_loose}, {.property = material_property_deposit}, {.property = material_property_moisture}},
+                .lane_count = 4U});
+    });
 }

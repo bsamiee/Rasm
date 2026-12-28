@@ -35,7 +35,7 @@ add_executable(
     "${native_include_root}/graphics/materials/baking/formings.cpp"
     "${cases}"
 )
-target_sources(rasm-stage-limits-tests PRIVATE FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/tests/libs/cpp" FILES answers.hxx stages.hxx)
+target_sources(rasm-stage-limits-tests PRIVATE FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/tests/libs/cpp" FILES ../rain.hxx answers.hxx stages.hxx)
 target_link_libraries(rasm-stage-limits-tests PRIVATE rasm-materials-processor rasm-meshes)
 discover_cases(rasm-stage-limits-tests TIMEOUT 1200)
 

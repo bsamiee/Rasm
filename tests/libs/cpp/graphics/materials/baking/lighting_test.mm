@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "../rain.hxx"
 #include "materials/library.hxx"
 #include "metal/compute_harness.hxx"
 
@@ -233,6 +234,21 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     CHECK_THAT(whole[1], WithinRel(1 + (flux * toward.z * std::numbers::inv_pi_v<float>), 0.03F));
     static constexpr float aeronet_sun_over_sky = 7.68F;
     CHECK_THAT(lit(60, 0)[0], WithinRel(std::numbers::pi_v<float> * aeronet_sun_over_sky, 0.05F));
+}
+
+TEST_CASE("Rain on brick keeps the same light deposits across the finest flowing level", "[gpu][materials][lighting]") {
+    const auto library = checked(test::material::Library::open());
+    const auto design =
+        checked(made<material_design, material_design_destroy>([&](auto into, auto error) { return material_design_read(&library.handle(), pointed_wall.data(), pointed_wall.size(), into, error); }));
+    const auto program = checked(made<material_program, material_program_destroy>([&](auto into, auto error) { return material_design_compile(design.get(), nullptr, 0U, nullptr, into, error); }));
+    rain_on_brick([&](std::uint32_t side, float pitch) {
+        constexpr auto mask = material_stored_rows(material_property_worn, material_property_loose, material_property_deposit, material_property_moisture);
+        const auto baked = checked(test::material::bake(*program, {.texel = pitch, .width = side, .height = side, .row_mask = mask}));
+        return std::views::indices(side * side) | std::views::transform([&](std::uint32_t index) {
+            const auto read = [&](material_property property) { return baked.at(property, index % side, index / side); };
+            return packed_float4{read(material_property_worn), read(material_property_loose), read(material_property_deposit), read(material_property_moisture)};
+        }) | std::ranges::to<std::vector>();
+    });
 }
 
 TEST_CASE("Frost leaves the same clay pattern in a camera view and in a whole tile bake", "[gpu][materials][lighting]") {
