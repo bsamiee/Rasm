@@ -16,7 +16,7 @@ from rasm.compositing.effects.inputs import captured, valued
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
 from rasm.compositing.effects.records import CompositorRecord
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
-from rasm.compositing.operations.emission import Gradient, Tint
+from rasm.compositing.operations.emission import Emission, Gradient, SpectrumKind, Tint
 from rasm.compositing.operations.filters import blurred, glare, Highlights, statistic
 from rasm.compositing.operations.motion import Clock, hashed
 from rasm.compositing.operations.optics import Iris, ProjectedPoint
@@ -37,8 +37,6 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.cameras.settings import camera_type
 from rasm.render.view_layers.passes import PassRequest
-
-from ..operations.emission import Emission, SpectrumKind
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

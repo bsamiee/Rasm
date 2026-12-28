@@ -19,9 +19,9 @@ from scipy.spatial import cKDTree
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
-from rasm.compositing.operations.emission import Gradient, Incandescence, Spectrum, spectrum, Tint
+from rasm.compositing.operations.emission import Coloring, Incandescence, OptionalEmission, Spectrum, spectrum, SpectrumKind
 from rasm.compositing.operations.motion import Clock, origin, rate, Shutter
-from rasm.compositing.operations.procedural import Basis, drawn, Perlin, TextureBasis, TextureKind, Voronoi
+from rasm.compositing.operations.procedural import drawn, Perlin, TextureBasis, Voronoi
 from rasm.image_data.color.management import working_space
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import Input
@@ -41,20 +41,16 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
 
-from ..operations.emission import OptionalEmission, SpectrumKind
 from ..planes import PLANES, sampled_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class ParticleCover(msgspec.Struct, frozen=True, kw_only=True):
+class ParticleCover(Coloring, frozen=True, kw_only=True):
     """Color of particles that hide what lies behind them, as rain, snow and dust do."""
 
     use: PanelToggle = True
     kind: Annotated[Input[SpectrumKind], msgspec.Meta(description="What colors each particle, from the first of them to the last")] = SpectrumKind.TINT
-    tint: Tint = Tint()
-    incandescence: Incandescence = Incandescence()
-    gradient: Gradient = Gradient()
 
 
 class Particles(StagedEffect, frozen=True, kw_only=True):
@@ -89,22 +85,16 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     @property
     def coating(self) -> Spectrum | None:
         """Color of the particles as cover, none while they hide nothing."""
-        return chosen_spectrum(self.cover) if self.cover.use is True else None
+        return self.cover.spectrum if self.cover.use is True else None
 
     @property
     def light(self) -> tuple[Spectrum, float] | None:
         """Color of the light they give off and its brightness in stops, none while they give off none."""
         match self.emission:
             case OptionalEmission(use=True, intensity=int() | float() as intensity):
-                return chosen_spectrum(self.emission), float(intensity)
+                return self.emission.spectrum, float(intensity)
             case _:
                 return None
-
-    @property
-    def gust(self) -> Basis:
-        """Texture chosen for the wind."""
-        wind = self.wind
-        return next(texture for kind, texture in zip(TextureKind, (wind.perlin, wind.voronoi, wind.wave, wind.gabor, wind.magic, wind.white), strict=True) if kind is wind.kind)
 
     # --- [POPULATION]
 
@@ -164,7 +154,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     @property
     def reach(self) -> Outcome[float]:
         """Largest wind displacement either side of the cut's middle as a share of the sway, zero without turbulence, cell color scaling the cut where it sets density."""
-        match self.turbulence, self.gust:
+        match self.turbulence, self.wind.texture:
             case 0.0, _:
                 return Ok(0.0)
             case _, Voronoi(cell_color=True) as wind:
@@ -300,7 +290,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             numpy.divide(flux * light * (1.0 - self.incandescence + self.incandescence * thermal), numpy.square(aperture[:, None] * channels), out=emitted, where=channels > 0.0)
 
         fade = self.fade * (opening != closing)
-        wind = tuple(drawn(self.gust, POSITION, named_attribute("w"), origin(float(self.seed), float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
+        wind = tuple(drawn(self.wind.texture, POSITION, named_attribute("w"), origin(float(self.seed), float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
         flicker = Noise(noise_dimensions="4D", scale=1.0, detail=0.0).node(POSITION, named_attribute("w")) if twinkle else None
 
         def moved(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
@@ -395,17 +385,6 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def chosen_spectrum(color: ParticleCover | OptionalEmission, /) -> Spectrum:
-    """Color of the kind a panel is set to."""
-    match color.kind:
-        case SpectrumKind.TINT:
-            return color.tint
-        case SpectrumKind.GRADIENT:
-            return color.gradient
-        case _:
-            return color.incandescence
 
 
 def with_column(values: NDArray[numpy.float64], last: float, /) -> NDArray[numpy.float64]:

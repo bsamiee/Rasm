@@ -13,7 +13,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import Border, folded, FrameSpace, shorter
-from rasm.compositing.operations.emission import Tint
+from rasm.compositing.operations.emission import OptionalEmission, SpectrumKind, Tint
 from rasm.compositing.operations.motion import Clock, hashed
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.operations.shapes import (
@@ -49,8 +49,6 @@ from rasm.nodes.settings.ramps import ColorRamp
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-
-from ..operations.emission import OptionalEmission, SpectrumKind
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

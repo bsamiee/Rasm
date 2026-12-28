@@ -8,7 +8,7 @@ import msgspec
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.operations.emission import Incandescence
+from rasm.compositing.operations.emission import Emission, Incandescence, OptionalEmission, SpectrumKind
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.operations.shapes import turned
@@ -19,8 +19,6 @@ from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
-
-from ..operations.emission import Emission, OptionalEmission, SpectrumKind
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

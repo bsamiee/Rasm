@@ -1,43 +1,31 @@
-"""Graph and sampled representations of emitted light spectra."""
+"""Light colored by tone, in a graph and sampled at values."""
 
-from collections.abc import Callable, Mapping
-from functools import partial
-from itertools import starmap
-from typing import Annotated, Final, get_args
+from collections.abc import Callable
+from enum import auto
+from typing import Annotated
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import chosen, path_key, Step
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
-from rasm.compositing.operations.procedural import cased
-from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.conditions import menu_switches
+from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
 from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.interfaces.controls import decode_controls, item_key
-from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
-from rasm.nodes.interfaces.sockets import NodeInput, Socket
+from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.nodes.settings.ramps import ColorRamp
 from rasm.rasters.color import colorimetry
 from rasm.rasters.color.processors import rgb, Stops, WorkingSpace
 from rasm.records.faults import Outcome
-from rasm.records.fields import Identifier
 from rasm.records.structs import Case
 from rasm.render.compositor_effects import COLOR_INPUT
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-SPECTRUM: Final[Identifier] = "spectrum"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -67,70 +55,69 @@ class Gradient(Case, frozen=True, kw_only=True):
     ramp: ColorRamp = ColorRamp()
 
 
-class Emission(msgspec.Struct, frozen=True, kw_only=True):
-    """Light a generator adds over its coverage, colored by tone, its luminance at full density in stops."""
+class SpectrumKind(DescribedEnum):
+    """What colors light by its tone."""
 
-    spectrum: Spectrum = Incandescence()
-    intensity: Annotated[Stops, msgspec.Meta(description="Luminance at full density in stops")] = 2.0
+    TINT = auto(), "Two colors and what lies between them"
+    INCANDESCENCE = auto(), "The glow of hot matter between two temperatures"
+    GRADIENT = auto(), "A color ramp"
 
 
-SPECTRUM_KINDS: Final = get_args(Spectrum.__value__)
-COLOR_MENU: Final = Socket(key="color", kind=bpy.types.NodeSocketMenu, description="Spectrum coloring each tone", items=MenuItems.of(Spectrum).items)
+class Coloring(msgspec.Struct, frozen=True, kw_only=True):
+    """Color of each tone, from two colors, a temperature or a ramp."""
+
+    kind: Annotated[Input[SpectrumKind], msgspec.Meta(description="What colors each tone")] = SpectrumKind.INCANDESCENCE
+    tint: Tint = Tint()
+    incandescence: Incandescence = Incandescence()
+    gradient: Gradient = Gradient()
+
+    @property
+    def spectrum(self) -> Spectrum:
+        """Colors of the chosen kind, from a record holding values."""
+        match self.kind:
+            case SpectrumKind.TINT:
+                return self.tint
+            case SpectrumKind.INCANDESCENCE:
+                return self.incandescence
+            case SpectrumKind.GRADIENT:
+                return self.gradient
+            case bound:
+                raise TypeError(f"kind reads {bound.kind.__name__}, not a value")
+
+
+class Emission(Coloring, frozen=True, kw_only=True):
+    """Brightness of the light and the color of each tone."""
+
+    intensity: Annotated[Input[Stops], msgspec.Meta(description="Brightness at full density in stops over white", extra={"usual": (-4.0, 6.0)})] = 2.0
+
+    def emitter(self, config: PyOpenColorIO.Config, /) -> Outcome[Callable[[Expr], Expr]]:
+        """Binds the light to a color configuration, giving the scene-linear light of any tone, one computed within a zone included."""
+        brightness = math("POWER", 2.0, self.intensity)
+
+        def emitting(luminance: NodeGroup) -> Callable[[Expr], Expr]:
+            def lit(tone: Expr) -> Expr:
+                temperature = mix(tone, self.incandescence.cool, self.incandescence.hot)
+                glowing = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor)
+                level = luminance.node({COLOR_INPUT.key: glowing}, LUMINANCE.key)
+                colors = {
+                    SpectrumKind.TINT: mix(tone, self.tint.start, self.tint.end),
+                    SpectrumKind.INCANDESCENCE: vector_math("DIVIDE", glowing, level),
+                    SpectrumKind.GRADIENT: self.gradient.ramp.node(tone),
+                }
+                return vector_math("SCALE", menu_switch(self.kind, colors), brightness)
+
+            return lit
+
+        return luminance_group(config).map(emitting)
+
+
+class OptionalEmission(Emission, frozen=True, kw_only=True):
+    """Light added while the panel's checkbox is on."""
+
+    use: PanelToggle = False
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def spectra(key: Identifier, chosen_spectrum: Spectrum, description: str, toggle: Option[bool] = NOTHING) -> InterfacePanel:
-    """Spectrum panel at `key`: color menu defaulting to the chosen case, then tint and blackbody panels, the ramp held by the record."""
-    cases = tuple(InterfacePanel.of(item_key(type(case)), case, name=MenuItem.of(type(case)).name) for case in cased(SPECTRUM_KINDS, chosen_spectrum) if not isinstance(case, Gradient))
-    color_menu = msgspec.structs.replace(COLOR_MENU, default_value=MenuItem.of(type(chosen_spectrum)).name)
-    return InterfacePanel.of(key, Interface(inputs=(color_menu,), panels=cases), description=description, toggle=toggle)
-
-
-def emission(key: Identifier, light: Emission, description: str, toggle: Option[bool] = NOTHING) -> InterfacePanel:
-    """Emission panel at `key`: luminance in stops, then the spectrum panel defaulting to the light's case."""
-    interface = msgspec.structs.replace(Interface.from_record(light), panels=(spectra(SPECTRUM, light.spectrum, "Color emitted at each tone"),))
-    return InterfacePanel.of(key, interface, description=description, toggle=toggle)
-
-
-def emitted(shell: GraphInputs, panel: InterfacePanel, light: Emission, tones: tuple[Input[float], *tuple[Input[float], ...]]) -> Outcome[tuple[Expr, ...]]:
-    """Returns scene-linear emitted light at each tone through the color menu of an emission panel."""
-    return emitter(shell, panel, light).map(lambda evaluate: evaluate(tones))
-
-
-def emitter(shell: GraphInputs, panel: InterfacePanel, light: Emission) -> Outcome[Callable[[tuple[Input[float], *tuple[Input[float], ...]]], tuple[Expr, ...]]]:
-    """Binds native emission controls and working luminance before receiving tone expressions, including tones defined inside a zone."""
-
-    def read(*path: object) -> Expr:
-        return shell.input(panel.socket(*path))
-
-    ramp = light.spectrum.ramp if isinstance(light.spectrum, Gradient) else Gradient().ramp
-    brightness = math("POWER", 2.0, read(Emission.intensity))
-
-    cool, hot = (read(SPECTRUM, Incandescence, field) for field in (Incandescence.cool, Incandescence.hot))
-    start, end = (read(SPECTRUM, Tint, field) for field in (Tint.start, Tint.end))
-
-    def lit(luminance: NodeGroup, tones: tuple[Input[float], *tuple[Input[float], ...]]) -> tuple[Expr, ...]:
-        def toned(index: int, tone: Input[float]) -> tuple[Expr, Expr, Expr]:
-            body = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", mix(tone, cool, hot)),), socket="Color", socket_type=bpy.types.NodeSocketColor)
-            level = luminance.node({COLOR_INPUT.key: body}, LUMINANCE.key)
-            gradient = Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", tone),), content=Some(ramp), socket="Color", socket_type=bpy.types.NodeSocketColor)
-            named = item_key(panel.key, SPECTRUM, Gradient, Gradient.ramp) if index == 0 else item_key(panel.key, index, Gradient.ramp)
-            return mix(tone, start, end), vector_math("DIVIDE", body, level), gradient.keyed(named)
-
-        columns = {MenuItem.of(kind): column for kind, column in zip(SPECTRUM_KINDS, zip(*starmap(toned, enumerate(tones)), strict=True), strict=True)}
-        return tuple(vector_math("SCALE", color, brightness) for color in menu_switches(shell.input(panel, SPECTRUM, COLOR_MENU), columns))
-
-    return luminance_group(shell.config).map(lambda group: partial(lit, group))
-
-
-def colored(values: Mapping[Identifier, Value], current: Spectrum, /, *path: Step) -> Outcome[Spectrum]:
-    """Returns the selected spectrum under a panel path, retaining its current ramp."""
-    return (
-        chosen(values, SPECTRUM_KINDS, *path, COLOR_MENU)
-        .map(lambda kind: current if isinstance(current, kind) else kind())
-        .bind(lambda case: decode_controls(case, values, item_key(path_key(*path), type(case))))
-    )
 
 
 def spectrum(
@@ -149,4 +136,4 @@ def spectrum(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SPECTRUM", "Emission", "Gradient", "Incandescence", "Spectrum", "Tint", "colored", "emission", "emitted", "emitter", "spectra", "spectrum"]
+__all__ = ["Coloring", "Emission", "Gradient", "Incandescence", "OptionalEmission", "Spectrum", "SpectrumKind", "Tint", "spectrum"]
