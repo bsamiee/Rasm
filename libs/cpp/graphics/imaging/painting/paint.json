@@ -21,7 +21,12 @@
         "cold_pressed": { "source": "Color chosen, as watercolor paper of cotton", "color": [0.9, 0.89, 0.85], "tooth": "cold_press", "sizing": 1.0 },
         "hot_pressed": { "base": "cold_pressed", "tooth": "hot_press" },
         "rough": { "base": "cold_pressed", "tooth": "rough" },
-        "canvas": { "source": "Chosen, as primed linen of 11 threads a centimeter", "color": [0.88, 0.87, 0.83], "tooth": { "height": 1.5e-5, "size": [0.0004, 0.0004], "crossings": 2, "detail": 2.0, "roughness": 0.5, "laid": 0.0009, "chain": 0.0009, "mark": 0.0001 }, "sizing": 1.0 }
+        "canvas": {
+            "source": "Linen of 17 threads a centimeter. 12 by 12 read on C\u00e9zanne (Cleveland 1936.19), 17 to 20 by 20 on Forain (2020.114), 20 and 27 by the Art Institute of Chicago on two Monets. Color and depth chosen",
+            "color": [0.88, 0.87, 0.83],
+            "tooth": { "height": 1.5e-5, "size": [0.0004, 0.0004], "crossings": 2, "detail": 2.0, "roughness": 0.5, "laid": 0.0006, "chain": 0.0006, "mark": 0.0001 },
+            "sizing": 1.0
+        }
     },
     "imaging_paint_water": {
         "watercolor": { "source": "Rim measured on scans of C\u00e9zanne and Demuth. The rest chosen", "viscosity": 0.001, "drying": 600.0, "rim": 0.5, "rim_width": 0.0002, "spreading": 0.001, "straying": 0.5 },
@@ -31,14 +36,17 @@
     "imaging_paint_wash": { "wash": { "source": "Chosen", "strength": 1.0, "water": 0.00015, "unevenness": 0.5, "pooling": 0.03, "ending": 0.25, "bare": 0.05 }, "drop": { "base": "wash", "strength": 0.0, "water": 0.0004, "unevenness": 0.0 }, "lift": { "base": "drop", "water": 5e-5, "stirring": 0.7, "blotting": 0.9 } },
     "imaging_paint_brush": {
         "hog_flat": {
-            "source": "Chosen",
+            "source": "Bristles, parting and lip read on Van Gogh (Cleveland 1958.32), C\u00e9zanne (1936.19) and Forain (2020.114). The rest chosen",
+            "second": 0.35,
+            "parting": 0.00036,
             "width": 0.012,
             "film": 0.0004,
             "pigment": 0.3,
             "spending": 0.15,
-            "bristle": 0.0005,
+            "bristle": 0.0004,
             "furrow": 0.5,
             "bead": 0.8,
+            "lip": 1.2,
             "streaking": 0.4,
             "rounding": 0.3,
             "lifting": 0.4,

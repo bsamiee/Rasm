@@ -15,12 +15,12 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/analysis/structure_tensor.hpp"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "region_mask.h"
 
 namespace graphics::imaging {
 
@@ -32,16 +32,19 @@ constexpr auto dried_film = 1.0e-4F;
 constexpr Imaging_pyramid averages{.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture};
 
 using data::outcomes::borrowed;
+using scheduling::any_size;
 using scheduling::as_role;
-using scheduling::constant;
+using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::halved;
+using scheduling::includes;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
 using scheduling::unlimited;
 using scheduling::within;
 
@@ -51,6 +54,12 @@ struct Painting {
     Resource paint;
     Resource ground;
     float depth;
+    std::uint32_t brushes;
+};
+
+struct Drawing {
+    Resource deposit{};
+    Resource contact{};
 };
 
 struct Scale {
@@ -66,9 +75,12 @@ struct Studio {
     scheduling_resource flat;
     Resource picture;
     Resource levels;
-    Resource regions;
+    Resource labels;
+    Resource numbers;
+    Resource outlines;
     Resource form;
     Resource air;
+    Resource motion;
     Resource optics;
     Resource mixtures;
 };
@@ -120,8 +132,9 @@ auto run(Plan& plan, const Studio& studio, const Resource wet, const Resource pa
         const auto& fine = levels[level];
         const auto& wider = levels[level + 1U];
         const auto cell = std::ldexp(pixel, static_cast<int>(level));
-        const auto rough =
-            plan.run({.function = "imaging_paint_refine"}, fine.content, {.resources = {fine.paint, fine.passages, wider.paint, coarse, wider.passages}, .records = {Record{water}, Record{cell}}});
+        const auto rough = plan.run({.function = "imaging_paint_refine"},
+            fine.content,
+            {.resources = {fine.paint, fine.passages, wider.paint, coarse, wider.passages, studio.optics}, .records = {Record{water}, Record{cell}}});
         const auto shares = plan.run({.function = "imaging_paint_weigh"}, wider.content, {.resources = {rough, coarse}});
         return plan.run({.function = "imaging_paint_balance"}, fine.content, {.resources = {rough, shares}});
     };
@@ -150,80 +163,92 @@ auto run(Plan& plan, const Studio& studio, const Resource wet, const Resource pa
 
 // --- [STEPS]
 
-auto washed(Plan& plan, const Studio& studio, const imaging_paint_step& step, const Resource drawing, const Painting& held) -> Painting {
+auto washed(Plan& plan, const Studio& studio, const imaging_paint_step& step, const Drawing& drawing, const Painting& held) -> Painting {
     const auto depth = held.depth + step.wash.water;
     const bool runs = scales(studio, depth, step.seconds) > 0U;
     const std::array outputs{studio.paint, runs ? studio.flat : scheduling_resource{}};
     const auto laid = plan.run({.function = "imaging_paint_lay"},
         outputs,
-        {.resources = {held.paint, drawing, studio.picture, studio.mixtures, studio.optics, studio.regions},
-            .records = {Record{step.wash}, Record{studio.work.sheet}},
-            .constants = {
-                constant(region_constant_numbers, studio.regions != Resource::none && studio.work.labeled == 0U ? 1U : 0U),
-                constant(region_constant_labels, studio.regions != Resource::none && studio.work.labeled != 0U ? 1U : 0U)
-            }});
+        {.resources = {held.paint, drawing.deposit, studio.picture, studio.mixtures, studio.optics, studio.labels, studio.numbers, studio.outlines},
+            .records = {Record{step.wash}, Record{studio.work.sheet}, Record{studio.work.water}}});
     const auto left = std::max(depth - (step.seconds / studio.work.water.drying * dried_film), 0.0F);
-    return {.paint = runs ? run(plan, studio, laid[0], laid[1], depth, step.seconds) : laid[0], .ground = held.ground, .depth = left};
+    return {.paint = runs ? run(plan, studio, laid[0], laid[1], depth, step.seconds) : laid[0], .ground = held.ground, .depth = left, .brushes = held.brushes};
 }
 
-auto brushed(Plan& plan, const Studio& studio, const imaging_paint_step& step, const Resource drawing, const Resource contact, const Painting& held) -> Painting {
-    const auto& brush = step.brush;
+auto placed(Plan& plan, const Studio& studio, const imaging_paint_brush& brush, float side, const Painting& held) -> Resource {
     const auto& sheet = studio.work.sheet;
-    const auto pitch = brush.width * std::max(brush.spacing, std::hypot(brush.length, 1.0F) / (2.0F * static_cast<float>(imaging_paint_limit_reach)));
     const auto measured = [&] {
         constexpr auto cells = 4.0F;
         const auto most = std::log2(std::min(studio.flat.extent[0], studio.flat.extent[1]));
         const auto halvings = static_cast<std::uint32_t>(std::clamp(std::log2(brush.width / (cells * sheet.pixel)), 0.0F, static_cast<float>(most)));
         const auto content = plane(studio.flat.format, pyramid_level_side(studio.flat.extent[0], halvings), pyramid_level_side(studio.flat.extent[1], halvings));
-        return form(plan, {{.picture = reduced(plan, studio.picture, studio.flat, halvings, averages)}}, content, std::ldexp(brush.width / sheet.pixel, -static_cast<int>(halvings)));
+        const imaging_structure structure{.deviation = std::ldexp(brush.width / sheet.pixel, -static_cast<int>(halvings)), .faint = imaging_structure_faint};
+        return form(plan, {{.picture = reduced(plan, studio.picture, studio.flat, halvings, averages)}}, content, structure, studio.outlines);
     };
-    const auto placed = [&] {
-        const auto across = [&](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::ceil(static_cast<float>(pixels) * sheet.pixel / pitch)) + (2U * imaging_paint_limit_margin); };
-        const auto films = (studio.paint.extent[2] - 1U) / 2U;
-        return plan.run({.function = "imaging_paint_place"},
-            planes(scheduling_format_rgba32_float, across(studio.paint.extent[0]), across(studio.paint.extent[1]), 2U + films),
-            {.resources = {studio.levels, studio.form != Resource::none ? studio.form : measured(), held.paint, held.ground, studio.mixtures, studio.optics},
-                .records = {Record{brush}, Record{sheet}, Record{studio.work.palette}, Record{pitch}}});
+    const auto across = [&](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::ceil(static_cast<float>(pixels) * sheet.pixel / side)) + (2U * imaging_paint_limit_margin); };
+    const auto films = (studio.paint.extent[2] - 1U) / 2U;
+    const auto content = planes(scheduling_format_rgba32_float, across(studio.paint.extent[0]), across(studio.paint.extent[1]), 2U + (2U * films));
+    const auto role = imaging_paint_role_drawings + (2U * imaging_paint_limit_drawings) + held.brushes;
+    const bool stays = held.brushes < imaging_paint_limit_brushes;
+    const auto laid = [&] {
+        const auto strokes = stays ? plan.kept(role, as_role(role, content)) : scheduling::Kept{.previous = Resource::none, .next = plan.scratch(content)};
+        const auto directions = studio.form != Resource::none ? studio.form : measured();
+        plan.update({.function = "imaging_paint_place", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all},
+            strokes.next,
+            {.resources = {studio.levels, directions, held.paint, held.ground, studio.mixtures, studio.optics, studio.outlines, studio.motion, strokes.previous},
+                .records = {Record{brush}, Record{sheet}, Record{studio.work.motion}, Record{side}, Record{studio.work.interval}}},
+            scheduling_access_written);
+        return strokes.next;
     };
-    const auto strokes = step.drawing == 0U ? placed() : Resource::none;
-    const auto depth = std::max(held.depth, brush.film);
+    return stays && plan.holds(role) ? plan.supplied(role, content) : laid();
+}
+
+auto brushed(Plan& plan, const Studio& studio, const imaging_paint_step& step, const Drawing& drawing, const Painting& held) -> Painting {
+    const auto& brush = step.brush;
+    const auto side = brush.width * std::max(0.5F * brush.spacing, std::hypot(brush.length, 1.0F) / (2.0F * static_cast<float>(imaging_paint_limit_reach)));
+    const bool follows = step.drawing != 0U;
     const std::array outputs{studio.paint, studio.ground};
-    const auto marked = plan.run(
-        {.function = "imaging_paint_mark"}, outputs, {.resources = {held.paint, held.ground, strokes, drawing, contact, studio.optics}, .records = {Record{brush}, Record{sheet}, Record{pitch}}});
-    const Painting painted{.paint = marked[0], .ground = marked[1], .depth = depth};
-    return step.seconds > 0.0F ? washed(plan, studio, {.seconds = step.seconds, .wash = {.ending = 1.0F}}, Resource::none, painted) : painted;
+    const auto marked = plan.run({.function = "imaging_paint_mark"},
+        outputs,
+        {.resources = {held.paint, held.ground, follows ? Resource::none : placed(plan, studio, brush, side, held), drawing.deposit, drawing.contact, studio.optics, studio.labels, studio.numbers},
+            .records = {Record{brush}, Record{studio.work.sheet}, Record{side}}});
+    const Painting painted{.paint = marked[0], .ground = marked[1], .depth = std::max(held.depth, brush.film), .brushes = held.brushes + (follows ? 0U : 1U)};
+    return step.seconds > 0.0F ? washed(plan, studio, {.seconds = step.seconds, .wash = {.ending = 1.0F}}, {}, painted) : painted;
 }
 
 auto glazed(Plan& plan, const Studio& studio, const Painting& held) -> Painting {
     const std::array outputs{studio.paint, studio.ground};
     const auto dry = plan.run({.function = "imaging_paint_glaze"}, outputs, {.resources = {held.paint, held.ground, studio.optics}});
-    return {.paint = dry[0], .ground = dry[1], .depth = 0.0F};
+    return {.paint = dry[0], .ground = dry[1], .depth = 0.0F, .brushes = held.brushes};
 }
 
 // --- [REFUSALS]
 
-auto carried(const imaging_paint_step& step, bool pictured) -> std::expected<void, scheduling_refusal> {
-    const bool paints = step.kind == imaging_paint_step_kind_brush;
-    return every(within("steps.drawing", step.drawing, paints && !pictured ? 1.0 : 0.0, imaging_paint_limit_drawings),
-        within("steps.seconds", step.seconds, 0.0, unlimited),
-        within("steps.brush.width", paints ? step.brush.width : 1.0F, least_normal, greatest_finite),
-        within("steps.brush.length", paints ? step.brush.length : 1.0F, 1.0, 16.0));
-}
-
-auto carried(const imaging_paint_work& work, std::span<const imaging_paint_step> steps, bool pictured) -> std::expected<void, scheduling_refusal> {
-    const auto opened = every(within("palette.count", work.palette.count, 1.0, imaging_paint_limit_pigments),
+auto carried(const imaging_paint_work& work, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+    const auto holds = [&](std::uint32_t role) { return includes(request.held, role); };
+    const auto done = [&](const imaging_paint_step& step, std::uint32_t row) {
+        const bool paints = step.kind == imaging_paint_step_kind_brush;
+        const auto role = imaging_paint_role_drawings + (2U * (std::clamp(step.drawing, 1U, std::uint32_t{imaging_paint_limit_drawings}) - 1U));
+        const bool drawn = step.drawing == 0U || holds(role) || holds(role + 1U);
+        return every(within("steps.drawing", step.drawing, paints && !holds(imaging_paint_role_picture) ? 1.0 : 0.0, drawn ? double{imaging_paint_limit_drawings} : 0.0, row),
+            within("steps.seconds", step.seconds, 0.0, unlimited, row),
+            within("steps.brush.width", paints ? step.brush.width : 1.0F, least_normal, greatest_finite, row),
+            within("steps.brush.length", paints ? step.brush.length : 1.0F, 1.0, 16.0, row));
+    };
+    return every(sized(request),
+        within("palette.count", work.palette.count, 1.0, imaging_paint_limit_pigments),
         within("sheet.pixel", work.sheet.pixel, least_normal, greatest_finite),
         within("water.viscosity", work.water.viscosity, least_normal, greatest_finite),
-        within("water.drying", work.water.drying, least_normal, greatest_finite));
-    return std::ranges::fold_left(steps, opened, [&](const auto& held, const imaging_paint_step& step) { return held.and_then([&] { return carried(step, pictured); }); });
+        within("water.drying", work.water.drying, least_normal, greatest_finite),
+        within("motion.span", holds(imaging_paint_role_motion) ? std::abs(double{work.motion.span}) : 1.0, least_normal, greatest_finite))
+        .and_then([&] { return each_row(borrowed(work.steps, work.step_count), done); });
 }
 
 // --- [PLAN]
 
 auto planned(const imaging_paint_work& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto steps = borrowed(work.steps, work.step_count);
     Plan plan{request, imaging_paint_role_shown};
-    return carried(work, steps, plan.holds(imaging_paint_role_picture)).transform([&] {
+    return carried(work, request).transform([&] {
         const auto films = (work.palette.count + 3U) / 4U;
         const auto state = planes(scheduling_format_rgba16_float, request.width, request.height, (2U * films) + 1U);
         const auto bands = planes(scheduling_format_rgba16_float, request.width, request.height, 2U);
@@ -246,29 +271,35 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
             .flat = plan.picture(scheduling_format_rgba16_float),
             .picture = picture,
             .levels = leveled(plan, picture, plan.picture(scheduling_format_rgba16_float), imaging_paint_limit_levels, averages),
-            .regions = plan.supplied(imaging_paint_role_regions),
+            .labels = plan.supplied(imaging_paint_role_labels),
+            .numbers = plan.supplied(imaging_paint_role_numbers),
+            .outlines = plan.supplied(imaging_paint_role_outlines),
             .form = plan.supplied(imaging_paint_role_form),
             .air = plan.supplied(imaging_paint_role_air),
+            .motion = plan.supplied(imaging_paint_role_motion),
             .optics = optics,
             .mixtures = picture == Resource::none ? Resource::none : mixed()
         };
 
         const auto bare = [&] {
             const std::array outputs{state, bands};
-            const auto sheet =
-                plan.run({.function = "imaging_paint_prepare"}, outputs, {.resources = {plan.supplied(imaging_paint_role_relief)}, .records = {Record{work.sheet}, Record{work.palette}}});
-            return Painting{.paint = sheet[0], .ground = sheet[1], .depth = 0.0F};
+            const auto sheet = plan.run({.function = "imaging_paint_prepare"}, outputs, {.resources = {plan.supplied(imaging_paint_role_relief), optics}, .records = {Record{work.sheet}}});
+            return Painting{.paint = sheet[0], .ground = sheet[1], .depth = 0.0F, .brushes = 0U};
         };
         const bool goes_on = plan.holds(imaging_paint_role_painted_before) && plan.holds(imaging_paint_role_ground_before);
-        const auto start =
-            goes_on ? Painting{.paint = plan.supplied(imaging_paint_role_painted_before, state), .ground = plan.supplied(imaging_paint_role_ground_before, bands), .depth = work.depth} : bare();
-        const auto finished = std::ranges::fold_left(steps, start, [&](const Painting& held, const imaging_paint_step& step) {
-            const auto drawn = [&](std::uint32_t place) { return step.drawing > 0U ? plan.supplied(imaging_paint_role_drawings + (2U * (step.drawing - 1U)) + place) : Resource::none; };
+        const auto before = [&] {
+            return Painting{
+                .paint = plan.supplied(imaging_paint_role_painted_before, any_size(state)), .ground = plan.supplied(imaging_paint_role_ground_before, bands), .depth = work.depth, .brushes = 0U
+            };
+        };
+        const auto finished = std::ranges::fold_left(borrowed(work.steps, work.step_count), goes_on ? before() : bare(), [&](const Painting& held, const imaging_paint_step& step) {
+            const auto role = imaging_paint_role_drawings + (2U * (std::max(step.drawing, 1U) - 1U));
+            const auto drawing = step.drawing != 0U ? Drawing{.deposit = plan.supplied(role), .contact = plan.supplied(role + 1U)} : Drawing{};
             switch (step.kind) {
             case imaging_paint_step_kind_wash:
-                return washed(plan, studio, step, drawn(0U), held);
+                return washed(plan, studio, step, drawing, held);
             case imaging_paint_step_kind_brush:
-                return brushed(plan, studio, step, drawn(0U), drawn(1U), held);
+                return brushed(plan, studio, step, drawing, held);
             case imaging_paint_step_kind_glaze:
                 return glazed(plan, studio, held);
             }
@@ -281,17 +312,17 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
         plan.output({.function = "imaging_paint_show"},
             pictures,
             {.resources = {plan.delivered(imaging_paint_role_painting, finished.paint), plan.delivered(imaging_paint_role_ground, finished.ground), optics, picture},
-                .records = {Record{imaging_paint_view{.light = work.light, .pixel = work.sheet.pixel, .binder = work.palette.binder, .roughness = work.palette.roughness}}}});
+                .records = {Record{work.light}, Record{work.sheet}}});
         return std::move(plan);
     });
 }
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_paint_plan(const imaging_paint_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*work, *request); }, storage, size, refusal);
+}
+
 }

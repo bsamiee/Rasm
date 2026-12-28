@@ -170,7 +170,7 @@ template <typename Layer, typename Read>
 [[gnu::always_inline]] static inline auto drawn(const imaging_kuwahara record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
     const Site site = at;
     const float side = site.side();
-    const Kuwahara_brush brush{side * mask.amount * record.radius, record.sharpness, record.eccentricity, side * record.uniformity};
+    const imaging_kuwahara brush = record.scaled(side, mask.amount);
     return filtered(at, brush.radius > 0.0F, [&](const float4, const auto around) __attribute__((always_inline)) { return kuwahara(brush, site.pixel, around); });
 }
 

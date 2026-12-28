@@ -429,7 +429,7 @@ let layouts: [Target] = [
             "color/matching.json", "color/matching.metal", "color/program.metal", "color/tone.json", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal",
             "film/frame.json", "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/blur.metal", "filters/convolution.metal", "filters/distance_transform.metal",
             "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal",
-            "filters/repair.metal", "filters/restoration.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal", "masks/sky_segmentation.metal", "painting/brush.metal",
+            "filters/repair.metal", "filters/restoration.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal", "masks/sky_segmentation.metal",
             "painting/glyphs.json", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.json", "painting/kuwahara.metal", "painting/mosaics.json", "painting/mosaics.metal",
             "painting/paint.json", "painting/paint.metal", "painting/stippling.json", "painting/stippling.metal", "patterns/density.metal", "patterns/noise.metal",
             "patterns/ramps.metal", "patterns/shapes.metal", "presentation.metal", "print/copying.json", "print/copying.metal", "print/halftones.json", "print/halftones.metal", "print/inks.json",
