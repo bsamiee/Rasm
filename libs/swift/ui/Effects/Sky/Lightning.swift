@@ -68,10 +68,11 @@ public import SwiftUI
         let turn = rate * time
         let clock = turn.isFinite ? turn : 0
         let event = floor(clock)
-        let thrown = zip([start, end], UInt32(0)...).map { place, parent in
-            field_branch_station(position: packed_float3(x: Float(place.x) * extent.x, y: Float(place.y) * extent.y, z: 0), radius: 0, distance: 0, arrival: 0, parent: parent, order: 0)
+        func station(_ place: UnitPoint, parent: UInt32) -> field_branch_station {
+            let point = packed_float3(x: Float(place.x) * extent.x, y: Float(place.y) * extent.y, z: 0)
+            return field_branch_station(position: point, radius: 0, distance: 0, arrival: 0, parent: parent, order: 0)
         }
-        let way = way.isEmpty ? thrown : way
+        let way = way.isEmpty ? [station(start, parent: 0), station(end, parent: 1)] : way
         let bends = field_branch_bends(
             displacement: jitter, roughness: roughness, depth: UInt32(clamping: depth), drift: 0, facing: packed_float3(x: 0, y: 0, z: 1),
             seed: .init(seed: seed, draw: UInt32(truncatingIfNeeded: Int64(exactly: event) ?? .max), stream: "lightning"))

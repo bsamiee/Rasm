@@ -22,7 +22,7 @@ internal import simd
         public var galaxy: FieldPicture? = nil
     }
 
-    @safe @DefaultedCodable public struct Fog: Sendable {
+    @safe public struct Fog: Codable, Sendable {
         private enum CodingKeys: String, CodingKey {
             case held = "form"
             case colors, glow, follows
@@ -39,6 +39,22 @@ internal import simd
         public var colors: FieldPicture
         public var glow: FieldPicture? = nil
         public var follows: Following? = nil
+
+        public init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            held = try unsafe fields.decode(forKey: .held)
+            colors = try fields.decode(forKey: .colors)
+            glow = try fields.decode(forKey: .glow, default: glow)
+            follows = try fields.decode(forKey: .follows, default: follows)
+        }
+
+        public func encode(to encoder: any Encoder) throws(any Error) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try unsafe fields.encode(held, forKey: .held)
+            try fields.encode(colors, forKey: .colors)
+            try fields.encode(glow, forKey: .glow)
+            try fields.encode(follows, forKey: .follows)
+        }
 
         @safe public var form: effect_sky_fog {
             get { unsafe held.record }

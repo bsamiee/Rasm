@@ -47,8 +47,8 @@ struct SkyTextures: Sendable {
     }
 }
 
-@safe @DefaultedCodable public struct Clouds: Sendable {
-    @safe @DefaultedCodable public struct Deck: Sendable {
+@safe public struct Clouds: Codable, Sendable {
+    @safe public struct Deck: Codable, Sendable {
         private enum CodingKeys: String, CodingKey {
             case held = "form"
             case path, inks, glow, members, cells, isGeographic
@@ -59,9 +59,20 @@ struct SkyTextures: Sendable {
         public var path: [effect_cloud_station] = []
         public var inks: [effect_cloud_ink] = []
         public var glow: [effect_cloud_ink] = []
-        public var members: [FieldMember<effect_cloud_deck>] = []
+        public var members: [FieldMember<effect_cloud_deck>] = unsafe []
         public var cells: Int = 512
         public var isGeographic: Bool = false
+
+        public init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            held = try unsafe fields.decode(forKey: .held)
+            path = try fields.decode(forKey: .path, default: path)
+            inks = try fields.decode(forKey: .inks, default: inks)
+            glow = try fields.decode(forKey: .glow, default: glow)
+            members = try unsafe fields.decode(forKey: .members, default: [])
+            cells = try fields.decode(forKey: .cells, default: cells)
+            isGeographic = try fields.decode(forKey: .isGeographic, default: isGeographic)
+        }
 
         @safe public var form: effect_cloud_deck {
             get { unsafe held.record }
@@ -83,6 +94,14 @@ struct SkyTextures: Sendable {
     public var decks: [Deck]
     public var textures: [FieldPicture] = []
     public var lamps: [shading_light] = []
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        decks = try fields.decode(forKey: .decks)
+        held = try unsafe fields.decode(forKey: .held, default: held)
+        textures = try fields.decode(forKey: .textures, default: textures)
+        lamps = try fields.decode(forKey: .lamps, default: lamps)
+    }
 
     @safe public var drawing: effect_cloud_drawing {
         get { unsafe held.record }
@@ -121,7 +140,7 @@ extension Clouds.Deck: @unsafe FieldFollower {
 
     fileprivate var drivers: EffectDriver {
         let deck = unsafe held.record
-        let followed = EffectDriver(members.map(\.part.drivers))
+        let followed = unsafe EffectDriver(members.map { member in unsafe member.part.drivers })
         let moves = unsafe deck.wind != .zero || deck.life.growing > 0 || deck.life.lasting > 0 || deck.edge.boiling > 0
         let movingNoise = unsafe deck.body == .noise && (imaging_noise_rate(deck.noise.density.noise) > 0 || (deck.noise.density.bend_reach > 0 && imaging_noise_rate(deck.noise.density.bend) > 0))
         return followed.union(moves || movingNoise ? .clock : [])
