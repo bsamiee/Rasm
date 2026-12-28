@@ -442,6 +442,7 @@
         "waal_brick": { "base": "brick", "source": "The Dutch waalformaat, 210 by 50 mm. Joints are an estimate", "size": [0.21, 0.05], "joint": [0.012, 0.012] }
     },
     "material_fired_clay": {
+        "hand_clamp": {"base": "reclaimed", "source": "studies/evidence/masonry/clay.md, firing_pores and kiln_position. A hand moulded wall of mixed red and calcareous clay. Lot shares and wear are estimates.", "units": {"bond": "wild", "lots": ["red", "salmon", "brown", "burnt"], "gathering": "packs"}, "kiln": {"temperature": 1273.0}},
         "handmade": { "units": { "base": "brick", "bond": "flemish" }, "clays": ["red"], "formings": ["handmade"], "kiln": "clamp" },
         "glazed_headers": {
             "base": "handmade",
@@ -506,12 +507,7 @@
             "units": { "bond": "running", "edge": { "width": 0.005, "depth": 0.0026, "corner": 0.006, "chips": { "share": 0.32, "size": 0.025, "slope": 0.27 } }, "crown": { "rise": [0.00034, 0.00068], "fullness": 2.0, "share": 1.0, "rolls": 1 }, "lots": { "burnt": { "share": 0.0 } } },
             "kiln": { "temperature": 1253.0 }
         },
-        "reclaimed": {
-            "base": "handmade",
-            "source": "Bricks of several demolished walls mixed in one lot. Shares are estimates",
-            "units": { "bond": "running", "tolerance": "salvaged", "edge": "worn", "lots": { "red": { "share": 0.4 }, "salmon": { "share": 0.35 }, "brown": { "share": 0.18 } }, "gathering": { "pack": [0.0, 0.0] } },
-            "kiln": { "lots": { "red": { "stray": 0.15 }, "salmon": { "stray": 0.12 } } }
-        },
+        "reclaimed": {"base": "handmade", "source": "Bricks of several demolished walls mixed in one lot. Shares are estimates", "units": {"bond": "running", "tolerance": "salvaged", "edge": "worn", "lots": {"red": {"share": 0.4}, "salmon": {"share": 0.35}, "brown": {"share": 0.18}}, "gathering": {"pack": [0.0, 0.0]}}, "kiln": {"lots": {"red": {"second": "limy", "mixture": 0.16, "stray": 0.08}, "salmon": {"second": "limy", "mixture": 0.25, "stray": 0.12}, "brown": {"second": "limy", "mixture": 0.08, "stray": 0.04}}}, "clays": ["red", "limy"]},
         "tumbled": { "base": "molded", "source": "New bricks turned in a drum until their edges broke. Estimates", "units": { "tolerance": "salvaged", "edge": "worn" }, "kiln": "clamp" },
         "waterstruck": { "base": "handmade", "units": "waal_brick", "formings": ["waterstruck"], "kiln": "flashed" },
         "clinker": { "base": "waterstruck", "units": { "bond": "english" }, "clays": [{ "base": "iron_rich", "body": { "matrix": { "skin": { "thickness": 0.0 } }, "aggregate": { "base": "clay_sand_and_slag", "packing": { "grading": "ashy_clay", "volume": 0.225 } } } }], "kiln": "vitrified" },
@@ -563,6 +559,8 @@
         "pantile": { "base": "plain_tile", "units": "pantiles", "clays": { "red": { "body": { "matrix": { "skin": "die" } } } }, "formings": ["extruded"], "kiln": "even" }
     },
     "chains": {
+        "medieval_wall": {"width": 2, "synonyms": ["medieval brickwork"], "source": "BS 3921 standard face and joint. Age is estimated time since the last pointing.", "fields": {"size": {"stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": 0.01, "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.285, 0.103, 0.067, 1]}, "years": {"stage": "field_value", "value": 150, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_fired_clay", "base": "hand_clamp", "units": {"size": "size", "joint": "joint"}, "clays": {"red": {"body": {"matrix": {"body": {"color": "clay"}}}}}}, {"stage": "material_pointing", "base": "by_hand"}, {"chain": "exposed_masonry", "fields": {"years": "years"}}]}, "old_brick": {"width": 2, "synonyms": ["old brick wall"], "source": "BS 3921 standard face and joint. Age is estimated time since the last pointing.", "fields": {"size": {"stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": 0.01, "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.285, 0.103, 0.067, 1]}, "years": {"stage": "field_value", "value": 65, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_fired_clay", "base": "soft_red", "units": {"size": "size", "joint": "joint"}, "clays": {"red": {"body": {"matrix": {"body": {"color": "clay"}}}}}}, {"stage": "material_pointing", "base": "by_hand"}, {"chain": "exposed_masonry", "fields": {"years": "years"}}]}, "eroded_brick": {"width": 2, "synonyms": ["eroded clay wall"], "source": "BS 3921 standard face and joint. Age is estimated time since the last pointing.", "fields": {"size": {"stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": 0.01, "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.285, 0.103, 0.067, 1]}, "years": {"stage": "field_value", "value": 120, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_fired_clay", "base": "soft_red", "units": {"size": "size", "joint": "joint"}, "clays": {"red": {"body": {"matrix": {"body": {"color": "clay"}}}}}}, {"stage": "material_pointing", "base": "by_hand"}, {"chain": "exposed_masonry", "fields": {"years": "years"}}]},
+        "exposed_masonry": {"width": 2, "source": "NPS Preservation Brief 2 pp. 2–6 and NRC Canada, Frost action on bricks, https://nrc-publications.canada.ca/eng/view/ft/?id=f6b6f073-c479-438d-b8b2-d6ab71cc4738#page=22. One driving storm and ten wet freezes a year are exposure assumptions. Wind and rain clear soot from exposed faces.", "fields": {"years": {"stage": "field_value", "value": 80, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_weathering", "base": "wall_rain", "weather": {"storm": {"storms": "years"}}}, {"stage": "material_rising_damp", "base": "old_wall", "years": "years"}, {"stage": "material_frost_damage", "base": "soft_brick", "years": "years", "frosts": 10}, {"stage": "material_dust", "base": "open_ledge", "matter": "lampblack", "fall": 3, "years": "years", "settling": 0.5, "preference": {"seam": 0.65, "pit": 1.2, "runoff": -1.0, "clustering": 0}}]},
         "handmade_brick": {
             "width": 2.0,
             "synonyms": ["hand-thrown brick", "clamp-fired brick"],
@@ -678,35 +676,7 @@
                 { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.32, 0.27, 0.207] } } }, "joint": { "recess": 0.0005, "hollow": 0.0004, "splay": 0.0004, "feather": 0.34 }, "missing": 0.045, "cavity": 0.004, "parting": 0.003, "smear": 0.32, "reach": 0.022, "tooling": 0.22 }
             ]
         },
-        "reclaimed_brick": {
-            "width": 2.0,
-            "synonyms": ["salvaged brick"],
-            "stages": [
-                { "stage": "material_fired_clay", "base": "reclaimed" },
-                {
-                    "stage": "material_pointing",
-                    "base": "lime",
-                    "mortar": {
-                        "matrix": { "body": { "color": [0.63, 0.54, 0.44] } },
-                        "aggregate": {
-                            "base": "mortar_sand_and_pebbles",
-                            "packing": {
-                                "grading": {
-                                    "sieves": [
-                                        { "opening": 0.0042, "passing": 1 },
-                                        { "opening": 0.0022, "passing": 0.625 },
-                                        { "opening": 0.000275, "passing": 0 }
-                                    ]
-                                },
-                                "volume": 0.72
-                            }
-                        }
-                    },
-                    "joint": { "recess": 0.0005, "feather": 0.5 },
-                    "smear": 0.08
-                }
-            ]
-        },
+        "reclaimed_brick": {"width": 2, "synonyms": ["salvaged brick"], "source": "BS 3921 standard face and joint. Age is estimated time since the last pointing.", "fields": {"size": {"stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": 0.01, "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.285, 0.103, 0.067, 1]}, "years": {"stage": "field_value", "value": 25, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_fired_clay", "base": "reclaimed", "units": {"size": "size", "joint": "joint"}, "clays": {"red": {"body": {"matrix": {"body": {"color": "clay"}}}}}}, {"stage": "material_pointing", "base": "by_hand"}, {"chain": "exposed_masonry", "fields": {"years": "years"}}]},
         "tumbled_brick": {
             "width": 2.0,
             "synonyms": ["rustic brick", "antiqued brick"],
