@@ -177,7 +177,11 @@ public closed record PictureFile {
             Dng dng => (ImageFormat.Dng, ImageFormat.Dng.Depths[0], [(dng.Pixels, ImageFacts.Alpha)]),
         };
 
-    private Option<int> Coded => this switch { Raster { Format.Lossy: true, Quality: var quality } => quality, GainMap map => map.Quality, _ => None };
+    private Option<int> Coded => this switch {
+        Raster { Format.Lossy: true, Quality: var quality } => quality,
+        GainMap map => map.Quality,
+        Exr or Raster or Separations or Document or Dng => None,
+    };
 
     [Description("What the picture and its metadata hold that this file cannot keep")]
     public ImageFacts Losses(FileMetadata metadata) {
