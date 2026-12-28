@@ -11,17 +11,17 @@ use pdf_oxide::signatures::{DocMdpPermission, DocumentSignatureVerdict, SignOpti
 use pdf_writer::types::{AnnotationFlags, AnnotationType, FieldType};
 use pdf_writer::{Finish as _, Name, Pdf, Ref, Str, TextStr};
 use rasm_drawing::Visibility;
-use rasm_pdf::{Document, PdfError, layers};
-use rasm_pdf::editing::{annotations, forms};
 use rasm_pdf::editing::forms::{DataFormat, Finish};
 use rasm_pdf::editing::signing::{Level, sign};
+use rasm_pdf::editing::{annotations, forms};
 use rasm_pdf::placement::{Boundary, Fit, Placement};
 use rasm_pdf::proofs::Renderer;
+use rasm_pdf::{Document, PdfError, layers};
 
 use crate::errors::Failure;
 use crate::fixtures::{optional_content, raster, raw_pages, raw_pdf, self_signed_credentials};
 
-// --- [FIXTURES] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn form() -> Result<Document, Failure> {
     let mut pdf = Pdf::new();
@@ -57,7 +57,7 @@ fn form() -> Result<Document, Failure> {
     Ok(Document::new(pdf.finish(), None)?)
 }
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn fields_locate_every_widget_from_page_membership_in_display_points() -> Result<(), Failure> {
@@ -67,10 +67,7 @@ fn fields_locate_every_widget_from_page_membership_in_display_points() -> Result
     assert_eq!(billing.source.full_name, "billing.city");
     assert_eq!(shipping.source.full_name, "shipping.city");
     assert_eq!(billing.source.default_value, Some(FieldValue::Text("London".to_owned())));
-    assert_eq!(
-        billing.widgets.iter().map(|widget| (widget.page, widget.area)).collect::<Vec<_>>(),
-        [(0, Some(Rect::new(34.0, 55.0, 74.0, 70.0))), (1, Some(Rect::new(20.0, 48.0, 50.0, 128.0)))]
-    );
+    assert_eq!(billing.widgets.iter().map(|widget| (widget.page, widget.area)).collect::<Vec<_>>(), [(0, Some(Rect::new(34.0, 55.0, 74.0, 70.0))), (1, Some(Rect::new(20.0, 48.0, 50.0, 128.0)))]);
     assert_eq!(shipping.widgets.iter().map(|widget| widget.page).collect::<Vec<_>>(), [1]);
     Ok(())
 }
@@ -87,10 +84,7 @@ fn form_data_round_trips_and_reset_selects_a_full_field_name() -> Result<(), Fai
         assert_eq!(report.unmatched.len(), 0);
         assert_eq!(forms::read(&imported)?[0].source.value, FieldValue::Text("Zürich".to_owned()));
         let reset = forms::reset(&imported, |field| field.full_name == "billing.city")?;
-        assert_eq!(
-            forms::read(&reset)?.into_iter().map(|entry| entry.source.value).collect::<Vec<_>>(),
-            [FieldValue::Text("London".to_owned()), FieldValue::Text("Rome".to_owned())]
-        );
+        assert_eq!(forms::read(&reset)?.into_iter().map(|entry| entry.source.value).collect::<Vec<_>>(), [FieldValue::Text("London".to_owned()), FieldValue::Text("Rome".to_owned())]);
         Ok::<_, Failure>(())
     })
 }
@@ -117,11 +111,7 @@ fn markup_round_trips_quads_in_display_points_on_a_cropped_rotated_page() -> Res
 #[test]
 fn flatten_bakes_the_right_value_into_every_widget_of_each_field() -> Result<(), Failure> {
     let document = form()?;
-    let flattened = forms::fill(
-        &document,
-        [("billing.city", FormFieldValue::Text("Billing".to_owned())), ("shipping.city", FormFieldValue::Text("Shipping".to_owned()))],
-        Finish::Flattened,
-    )?;
+    let flattened = forms::fill(&document, [("billing.city", FormFieldValue::Text("Billing".to_owned())), ("shipping.city", FormFieldValue::Text("Shipping".to_owned()))], Finish::Flattened)?;
     assert!(forms::read(&flattened)?.is_empty());
     let engine = flattened.engine()?;
     assert_eq!(engine.extract_text(0)?.trim(), "Billing");
@@ -132,11 +122,7 @@ fn flatten_bakes_the_right_value_into_every_widget_of_each_field() -> Result<(),
 
 #[test]
 fn selective_forms_flattening_keeps_other_widgets_and_prunes_only_empty_fields() -> Result<(), Failure> {
-    let document = forms::fill(
-        &form()?,
-        [("billing.city", FormFieldValue::Text("Billing".to_owned())), ("shipping.city", FormFieldValue::Text("Shipping".to_owned()))],
-        Finish::Interactive,
-    )?;
+    let document = forms::fill(&form()?, [("billing.city", FormFieldValue::Text("Billing".to_owned())), ("shipping.city", FormFieldValue::Text("Shipping".to_owned()))], Finish::Interactive)?;
     let (one, baked) = forms::flatten(&document, |field, widget| field.full_name == "billing.city" && widget.page == 0)?;
     assert_eq!(baked.len(), 1);
     assert_eq!(forms::read(&one)?[0].widgets.iter().map(|widget| widget.page).collect::<Vec<_>>(), [1]);
@@ -231,30 +217,17 @@ fn annotations_import_vector_appearances_and_preserve_the_original_revision() ->
         pdf.set_version(2, 0);
         let mut ids = Ref::new(1);
         let (properties, [hidden]) = optional_content(&mut pdf, &mut ids, [("Draft", Visibility::Hidden)]);
-        let (tree, _) = raw_pages(
-            &mut pdf,
-            &mut ids,
-            [200.0, 100.0],
-            [b"1 0 0 rg 20 25 40 25 re f /OC /Hidden BDC 0 1 0 rg 20 75 40 12 re f EMC"],
-            |_, page| {
-                page.crop_box(pdf_writer::Rect::new(10.0, 20.0, 190.0, 90.0)).rotate(90);
-                page.resources().insert(Name(b"Properties")).dict().pair(Name(b"Hidden"), hidden);
-            },
-        )?;
+        let (tree, _) = raw_pages(&mut pdf, &mut ids, [200.0, 100.0], [b"1 0 0 rg 20 25 40 25 re f /OC /Hidden BDC 0 1 0 rg 20 75 40 12 re f EMC"], |_, page| {
+            page.crop_box(pdf_writer::Rect::new(10.0, 20.0, 190.0, 90.0)).rotate(90);
+            page.resources().insert(Name(b"Properties")).dict().pair(Name(b"Hidden"), hidden);
+        })?;
         pdf.catalog(ids.bump()).pages(tree).pair(Name(b"OCProperties"), properties);
         Document::new(pdf.finish(), None)?
     };
     let area = Rect::new(16.0, 20.0, 112.0, 220.0);
     let placement = Placement { source: (&artwork, 0), .. }.centered(Boundary::Crop, area, Fit::Contain)?;
-    let (stamped, objects) = annotations::append(
-        &document,
-        [annotations::Appearance {
-            page: 1,
-            area,
-            artwork: placement,
-            attributes: lopdf::dictionary! { "Contents" => lopdf::text_string("Approved") },
-        }],
-    )?;
+    let (stamped, objects) =
+        annotations::append(&document, [annotations::Appearance { page: 1, area, artwork: placement, attributes: lopdf::dictionary! { "Contents" => lopdf::text_string("Approved") } }])?;
     assert!(stamped.bytes().starts_with(document.bytes()));
     assert_eq!(objects.len(), 1);
     assert_eq!(stamped.as_ref().version(), PdfVersion::Pdf20);
@@ -312,24 +285,24 @@ fn display_and_press_apply_annotation_flags_to_each_appearance_once() -> Result<
     let mut pdf = Pdf::new();
     let mut ids = Ref::new(1);
     let appearance = ids.bump();
-    pdf.form_xobject(appearance, b"0 g 0 0 10 10 re f").bbox(pdf_writer::Rect::new(0., 0., 10., 10.)).resources();
-    let print = AnnotationFlags::PRINT;
+    pdf.form_xobject(appearance, b"0 g 0 0 10 10 re f").bbox(pdf_writer::Rect::new(0.0, 0.0, 10.0, 10.0)).resources();
     let marks = [
-        (10., AnnotationFlags::empty()),
-        (30., print | AnnotationFlags::NO_VIEW),
-        (50., print | AnnotationFlags::HIDDEN),
-        (70., print | AnnotationFlags::NO_ZOOM),
-        (90., print | AnnotationFlags::NO_ROTATE),
-        (110., print | AnnotationFlags::TOGGLE_NO_VIEW),
-        (130., print | AnnotationFlags::INVISIBLE),
-    ].map(|(left, flags)| {
+        (10.0, AnnotationFlags::empty()),
+        (30.0, AnnotationFlags::PRINT | AnnotationFlags::NO_VIEW),
+        (50.0, AnnotationFlags::PRINT | AnnotationFlags::HIDDEN),
+        (70.0, AnnotationFlags::PRINT | AnnotationFlags::NO_ZOOM),
+        (90.0, AnnotationFlags::PRINT | AnnotationFlags::NO_ROTATE),
+        (110.0, AnnotationFlags::PRINT | AnnotationFlags::TOGGLE_NO_VIEW),
+        (130.0, AnnotationFlags::PRINT | AnnotationFlags::INVISIBLE),
+    ]
+    .map(|(left, flags)| {
         let id = ids.bump();
         let mut mark = pdf.annotation(id);
-        mark.subtype(AnnotationType::Square).flags(flags).rect(pdf_writer::Rect::new(left, 20., left + 10., 30.));
+        mark.subtype(AnnotationType::Square).flags(flags).rect(pdf_writer::Rect::new(left, 20.0, left + 10.0, 30.0));
         mark.appearance().normal().stream(appearance);
         id
     });
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [160., 50.], [b""], |_, page| {
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, [160.0, 50.0], [b""], |_, page| {
         page.annotations(core::iter::chain(marks, [marks[0]]));
     })?;
     pdf.catalog(ids.bump()).pages(tree);
@@ -339,7 +312,7 @@ fn display_and_press_apply_annotation_flags_to_each_appearance_once() -> Result<
     assert_eq!(baked, [objects[0], objects[6]]);
     let retained = annotations::read(&screen, [0])?;
     assert_eq!(retained[0].iter().filter_map(|annotation| annotation.object).collect::<Vec<_>>(), objects[1..6]);
-    let options = raster(72.)?;
+    let options = raster(72.0)?;
     let pixels = Renderer::new(&screen, &options)?.render(0, None)?.image;
     assert_eq!(pixels.get_pixel(15, 25).0, [0, 0, 0, 255]);
     [&document, &screen].into_iter().try_for_each(|version| {
@@ -356,10 +329,10 @@ fn a_shared_widget_stays_attached_until_its_last_page_is_flattened() -> Result<(
     let mut pdf = Pdf::new();
     let mut ids = Ref::new(1);
     let [field, appearance] = core::array::from_fn(|_| ids.bump());
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [200., 100.], [b"", b""], |_, page| {
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, [200.0, 100.0], [b"", b""], |_, page| {
         page.annotations([field, field]);
     })?;
-    let rect = pdf_writer::Rect::new(0., 0., 40., 20.);
+    let rect = pdf_writer::Rect::new(0.0, 0.0, 40.0, 20.0);
     pdf.form_xobject(appearance, b"0 g 0 0 40 20 re f").bbox(rect).resources();
     let mut city = pdf.form_field(field);
     city.field_type(FieldType::Text).partial_name(TextStr("city")).text_value(TextStr("Milan"));
@@ -385,12 +358,7 @@ fn certified_revisions_allow_field_filling_at_p2_and_vector_annotations_at_p3() 
     let certified = |permission| sign(&document, &credentials, SignOptions::default(), &Level::Target(SignTarget::new().certified(permission)));
     let artwork = raw_pdf([b"0 g 0 0 20 20 re f"])?;
     let area = Rect::new(12.0, 12.0, 52.0, 32.0);
-    let annotation = annotations::Appearance {
-        page: 0,
-        area,
-        artwork: Placement { source: (&artwork, 0), .. }.centered(Boundary::Crop, area, Fit::Stretch)?,
-        attributes: lopdf::Dictionary::new(),
-    };
+    let annotation = annotations::Appearance { page: 0, area, artwork: Placement { source: (&artwork, 0), .. }.centered(Boundary::Crop, area, Fit::Stretch)?, attributes: lopdf::Dictionary::new() };
 
     let form_fill = certified(DocMdpPermission::FormFill)?;
     assert_matches!(annotations::append(&form_fill, [annotation.clone()]), Err(PdfError::Engine(pdf_oxide::Error::InvalidOperation(_))));

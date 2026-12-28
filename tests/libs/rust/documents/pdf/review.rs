@@ -5,11 +5,11 @@ use color::OpaqueColor;
 use kurbo::{Affine, Rect};
 use pdf_writer::{Name, Pdf, Ref};
 use pixel_diff::DiffOptions;
-use rasm_pdf::{Document, PdfError};
 use rasm_pdf::proofs::Comparison;
 use rasm_pdf::proofs::overlay::{Overlay, Registration};
 use rasm_pdf::proofs::review::{Alignment, PageMatch, Review};
 use rasm_pdf::proofs::text::{Options, Passage};
+use rasm_pdf::{Document, PdfError};
 use rstest::rstest;
 use similar::DiffTag;
 use strict_num::NormalizedF64;
@@ -39,7 +39,7 @@ fn scanned<const N: usize>(placements: [Option<i32>; N]) -> Result<Document, Fai
 fn aligns_repeated_blank_and_image_only_pages_through_an_insert_and_delete() -> Result<(), Failure> {
     let before = scanned([Some(5), None, Some(5), Some(90), Some(150)])?;
     let after = scanned([Some(5), Some(55), None, Some(5), Some(150)])?;
-    let raster = raster(72.)?;
+    let raster = raster(72.0)?;
     let review = Review::new([&before, &after], &[], Alignment::default(), &raster)?;
     assert_eq!(review.pages(), [
         PageMatch::Paired(Registration { pages: [0, 0], .. }),
@@ -59,14 +59,10 @@ fn aligns_repeated_blank_and_image_only_pages_through_an_insert_and_delete() -> 
 #[rstest]
 #[case::duplicates([20; 3], [20; 3], Alignment { minimum_similarity: NormalizedF64::ONE, ..Alignment::default() })]
 #[case::shifted([5, 75, 145], [6, 76, 146], Alignment::default())]
-fn a_moved_blank_does_not_displace_three_scans(
-    #[case] previous: [i32; 3],
-    #[case] revised: [i32; 3],
-    #[case] alignment: Alignment,
-) -> Result<(), Failure> {
+fn a_moved_blank_does_not_displace_three_scans(#[case] previous: [i32; 3], #[case] revised: [i32; 3], #[case] alignment: Alignment) -> Result<(), Failure> {
     let before = scanned([None, Some(previous[0]), Some(previous[1]), Some(previous[2])])?;
     let after = scanned([Some(revised[0]), Some(revised[1]), Some(revised[2]), None])?;
-    let review = Review::new([&before, &after], &[], alignment, &raster(72.)?)?;
+    let review = Review::new([&before, &after], &[], alignment, &raster(72.0)?)?;
     assert_eq!(review.pages(), [
         PageMatch::Deleted(0),
         PageMatch::Paired(Registration { pages: [1, 0], .. }),
@@ -81,8 +77,8 @@ fn a_moved_blank_does_not_displace_three_scans(
 fn a_crossing_anchor_reports_the_conflicting_page_pair() -> Result<(), Failure> {
     let document = scanned([None, None])?;
     let anchors = [[0, 1], [1, 0]].map(|pages| Comparison { registration: Registration { pages, .. }, .. });
-    let result = Review::new([&document; 2], &anchors, Alignment::default(), &raster(72.)?);
-    assert!(matches!(result, Err(PdfError::AnchorOrder { pages: [1, 0] })));
+    let result = Review::new([&document; 2], &anchors, Alignment::default(), &raster(72.0)?);
+    core::assert_matches!(result, Err(PdfError::AnchorOrder { pages: [1, 0] }));
     Ok(())
 }
 
@@ -90,8 +86,8 @@ fn a_crossing_anchor_reports_the_conflicting_page_pair() -> Result<(), Failure> 
 fn a_mask_separates_replaced_cells_on_the_same_line() -> Result<(), Failure> {
     let before = raw_pdf([b"BT /F1 10 Tf 10 60 Td (old) Tj 60 0 Td (hidden) Tj 60 0 Td (red) Tj ET"])?;
     let after = raw_pdf([b"BT /F1 10 Tf 10 60 Td (new) Tj 60 0 Td (hidden) Tj 60 0 Td (blue) Tj ET"])?;
-    let anchor = Comparison { registration: Registration { pages: [0; 2], .. }, ignored: &[Rect::new(60., 0., 120., 100.)] };
-    let review = Review::new([&before, &after], &[anchor], Alignment::default(), &raster(72.)?)?;
+    let anchor = Comparison { registration: Registration { pages: [0; 2], .. }, ignored: &[Rect::new(60.0, 0.0, 120.0, 100.0)] };
+    let review = Review::new([&before, &after], &[anchor], Alignment::default(), &raster(72.0)?)?;
     let changes = review.text(Options::default()).collect::<Vec<_>>();
     let [(row, edit)] = changes.as_array::<1>().ok_or(Location::caller())?;
     assert_eq!((*row, edit.tag), (0, DiffTag::Replace));
@@ -103,28 +99,19 @@ fn a_mask_separates_replaced_cells_on_the_same_line() -> Result<(), Failure> {
 #[test]
 fn a_visual_patch_keeps_the_correct_schedule_when_another_swaps_the_values() -> Result<(), Failure> {
     let before = raw_pdf([b"BT /F1 10 Tf 10 60 Td (Panel A 11 Panel B 77) Tj ET"])?;
-    let after = raw_pdf([
-        b"BT /F1 10 Tf 10 60 Td (Panel A 77 Panel B 11) Tj ET",
-        b"BT /F1 10 Tf 10 60 Td (Panel A 11 Panel B 77) Tj ET 145 30 20 15 re f",
-    ])?;
-    let review = Review::new([&before, &after], &[], Alignment::default(), &raster(72.)?)?;
+    let after = raw_pdf([b"BT /F1 10 Tf 10 60 Td (Panel A 77 Panel B 11) Tj ET", b"BT /F1 10 Tf 10 60 Td (Panel A 11 Panel B 77) Tj ET 145 30 20 15 re f"])?;
+    let review = Review::new([&before, &after], &[], Alignment::default(), &raster(72.0)?)?;
     assert_eq!(review.pages(), [PageMatch::Inserted(0), PageMatch::Paired(Registration { pages: [0, 1], .. })]);
     Ok(())
 }
 
 #[test]
 fn edited_words_and_registered_pixels_return_independent_source_evidence() -> Result<(), Failure> {
-    let before = raw_pdf([
-        b"BT /F1 10 Tf 18 60 Td (Valve schedule) Tj ET",
-        b"BT /F1 10 Tf 18 25 Td (Pressure needs final review) Tj 53 35 Td (mask before) Tj ET 0 0 0 rg 100 20 20 20 re f",
-    ])?;
-    let after = raw_pdf([
-        b"BT /F1 10 Tf 18 60 Td (Valve schedule) Tj ET",
-        b"BT /F1 10 Tf 18 25 Td (Pressure needs second review) Tj 63 35 Td (mask after) Tj ET 0 0 0 rg 110 20 20 20 re f",
-    ])?;
-    let raster = raster(72.)?;
-    let registration = Registration { pages: [1, 1], transforms: [Affine::IDENTITY, Affine::translate((-10.0, 0.0))], area: Some(Rect::new(65., 35., 150., 90.)) };
-    let anchors = [Comparison { registration, ignored: &[Rect::new(65., 35., 150., 60.)] }];
+    let before = raw_pdf([b"BT /F1 10 Tf 18 60 Td (Valve schedule) Tj ET", b"BT /F1 10 Tf 18 25 Td (Pressure needs final review) Tj 53 35 Td (mask before) Tj ET 0 0 0 rg 100 20 20 20 re f"])?;
+    let after = raw_pdf([b"BT /F1 10 Tf 18 60 Td (Valve schedule) Tj ET", b"BT /F1 10 Tf 18 25 Td (Pressure needs second review) Tj 63 35 Td (mask after) Tj ET 0 0 0 rg 110 20 20 20 re f"])?;
+    let raster = raster(72.0)?;
+    let registration = Registration { pages: [1, 1], transforms: [Affine::IDENTITY, Affine::translate((-10.0, 0.0))], area: Some(Rect::new(65.0, 35.0, 150.0, 90.0)) };
+    let anchors = [Comparison { registration, ignored: &[Rect::new(65.0, 35.0, 150.0, 60.0)] }];
     let review = Review::new([&before, &after], &anchors, Alignment::default(), &raster)?;
     assert_eq!(review.pages(), [PageMatch::Paired(Registration { pages: [0, 0], .. }), PageMatch::Paired(registration)]);
     let changes = review.text(Options::default()).collect::<Vec<_>>();
@@ -144,18 +131,14 @@ fn edited_words_and_registered_pixels_return_independent_source_evidence() -> Re
 
 #[test]
 fn an_edited_native_text_page_aligns_between_stable_neighbors() -> Result<(), Failure> {
-    let before = raw_pdf([
-        b"BT /F1 12 Tf 10 60 Td (Drawing register) Tj ET",
-        b"BT /F1 12 Tf 10 60 Td (Valve seal orientation A) Tj ET",
-        b"BT /F1 12 Tf 10 60 Td (Quality acceptance) Tj ET",
-    ])?;
+    let before = raw_pdf([b"BT /F1 12 Tf 10 60 Td (Drawing register) Tj ET", b"BT /F1 12 Tf 10 60 Td (Valve seal orientation A) Tj ET", b"BT /F1 12 Tf 10 60 Td (Quality acceptance) Tj ET"])?;
     let after = raw_pdf([
         b"BT /F1 12 Tf 10 60 Td (Drawing register) Tj ET",
         b"BT /F1 12 Tf 10 60 Td (Training contacts) Tj ET",
         b"BT /F1 12 Tf 10 60 Td (Valve seal orientation B) Tj ET",
         b"BT /F1 12 Tf 10 60 Td (Quality acceptance) Tj ET",
     ])?;
-    let raster = raster(72.)?;
+    let raster = raster(72.0)?;
     let review = Review::new([&before, &after], &[], Alignment::default(), &raster)?;
     assert_eq!(review.pages(), [
         PageMatch::Paired(Registration { pages: [0, 0], .. }),
@@ -172,7 +155,7 @@ fn repeated_headings_do_not_align_text_across_review_rows() -> Result<(), Failur
     let before = raw_pdf([stable, b"BT /F1 12 Tf 10 60 Td (Maintenance notes bronze) Tj ET"])?;
     let after = raw_pdf([stable, b"BT /F1 12 Tf 10 60 Td (Maintenance notes bronze) Tj ET", b"BT /F1 12 Tf 10 60 Td (Maintenance notes chrome) Tj ET"])?;
     let anchor = Comparison { registration: Registration { pages: [1, 2], .. }, .. };
-    let raster = raster(72.)?;
+    let raster = raster(72.0)?;
     let review = Review::new([&before, &after], &[anchor], Alignment::default(), &raster)?;
     let changes = review.text(Options::default()).collect::<Vec<_>>();
     let [(inserted_row, inserted), (paired_row, paired)] = changes.as_array::<2>().ok_or(Location::caller())?;
@@ -189,14 +172,10 @@ fn repeated_headings_do_not_align_text_across_review_rows() -> Result<(), Failur
 fn a_shifted_scan_pairs_by_appearance_after_a_different_scan_is_inserted() -> Result<(), Failure> {
     let before = scanned([Some(5), Some(150)])?;
     let after = scanned([Some(75), Some(8), Some(150)])?;
-    let raster = raster(72.)?;
+    let raster = raster(72.0)?;
     let review = Review::new([&before, &after], &[], Alignment::default(), &raster)?;
-    assert_eq!(review.pages(), [
-        PageMatch::Inserted(0),
-        PageMatch::Paired(Registration { pages: [0, 1], .. }),
-        PageMatch::Paired(Registration { pages: [1, 2], .. }),
-    ]);
-    let visual = review.visual(&raster, &DiffOptions { threshold: 0., cluster_distance: Some(1), ..Default::default() })?.collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(review.pages(), [PageMatch::Inserted(0), PageMatch::Paired(Registration { pages: [0, 1], .. }), PageMatch::Paired(Registration { pages: [1, 2], .. }),]);
+    let visual = review.visual(&raster, &DiffOptions { threshold: 0.0, cluster_distance: Some(1), ..Default::default() })?.collect::<Result<Vec<_>, _>>()?;
     let [(row, shifted), (_, same)] = visual.as_array::<2>().ok_or(Location::caller())?;
     assert_eq!((*row, same.pixels.diff_pixels), (1, 0));
     assert!(shifted.pixels.diff_pixels > 0);

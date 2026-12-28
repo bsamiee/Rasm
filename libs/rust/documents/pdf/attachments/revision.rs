@@ -32,7 +32,9 @@ impl Revision<'_> {
         });
         match self.description {
             Some(Description::Set(text)) => specification.set(DESC, text_string(text)),
-            Some(Description::Remove) => { specification.remove(DESC); }
+            Some(Description::Remove) => {
+                specification.remove(DESC);
+            }
             None => (),
         }
         self.payload.map(|replacement| replace(structure, &mut specification, file, replacement)).transpose()?;
@@ -77,7 +79,9 @@ fn apply<'document, 'files>(
     files: &[Attachment<'document>],
     mut revisions: impl Iterator<Item = (&'files Attachment<'document>, Revision<'document>)>,
 ) -> Result<(), PdfError>
-where 'document: 'files {
+where
+    'document: 'files,
+{
     let prior = document.structure()?;
     let previous = structure.traverse_objects(|_| {});
     let directory = OnceCell::new();
@@ -93,21 +97,26 @@ where 'document: 'files {
             Ok::<_, lopdf::Error>(())
         })?;
         let mut available = file.locations.iter().collect::<HashSet<_>>();
-        let (private, existing): (Vec<_>, Vec<_>) = mem::take(&mut revision.bindings).into_iter().map(|(location, target)| {
-            available.remove(&location).ok_or(lopdf::Error::ObjectIdMismatch)?;
-            match target {
-                Binding::Revised => Ok(Either::Left(location)),
-                Binding::Existing(id) => retained.contains(&id).then_some(Either::Right((file.specification, location, id))).ok_or(lopdf::Error::ObjectNotFound(id)),
-            }
-        }).process_results(|entries| entries.partition_map(core::convert::identity))?;
+        let (private, existing): (Vec<_>, Vec<_>) = mem::take(&mut revision.bindings)
+            .into_iter()
+            .map(|(location, target)| {
+                available.remove(&location).ok_or(lopdf::Error::ObjectIdMismatch)?;
+                match target {
+                    Binding::Revised => Ok(Either::Left(location)),
+                    Binding::Existing(id) => retained.contains(&id).then_some(Either::Right((file.specification, location, id))).ok_or(lopdf::Error::ObjectNotFound(id)),
+                }
+            })
+            .process_results(|entries| entries.partition_map(core::convert::identity))?;
         bindings.extend(existing);
         let changed = !private.is_empty() || revision.filename.is_some() || revision.description.is_some() || revision.payload.is_some();
         let specification = changed.then(|| revision.specification(structure, file)).transpose()?;
         match (specification, &private, file.id) {
-            (None, _, _) => (),
+            (None, ..) => (),
             (Some(specification), [], Some(id)) => structure.set_object(id, specification),
-            (Some(specification), [], None) => { inline.insert(ptr::from_ref(file.specification), Object::Dictionary(specification)); }
-            (Some(specification), _, _) => {
+            (Some(specification), [], None) => {
+                inline.insert(ptr::from_ref(file.specification), Object::Dictionary(specification));
+            }
+            (Some(specification), ..) => {
                 let id = structure.try_add_object(specification)?;
                 bindings.extend(private.into_iter().map(|location| (file.specification, location, id)));
             }
@@ -115,8 +124,7 @@ where 'document: 'files {
         Ok::<_, lopdf::Error>(())
     })?;
     (!inline.is_empty()).then(|| {
-        structure.objects.iter_mut().filter_map(|(id, object)| prior.objects.get(id).map(|source| (source, object)))
-            .for_each(|(source, object)| rewrite_inline(source, object, &inline));
+        structure.objects.iter_mut().filter_map(|(id, object)| prior.objects.get(id).map(|source| (source, object))).for_each(|(source, object)| rewrite_inline(source, object, &inline));
     });
     let mut owners = BTreeMap::<_, HashMap<_, _>>::new();
     let mut markers = BTreeMap::<_, BTreeMap<_, _>>::new();
@@ -133,13 +141,13 @@ where 'document: 'files {
             Location::Associated { object, path, property } => {
                 owners.entry((object, path, property)).or_default().insert(ptr::from_ref(file), id);
             }
-            Location::Annotation { page, index } => { markers.entry(page).or_default().insert(index, id); }
+            Location::Annotation { page, index } => {
+                markers.entry(page).or_default().insert(index, id);
+            }
         }
         Ok::<_, lopdf::Error>(())
     })?;
-    association::edit(prior, structure, owners, |targets, file, entry| {
-        Some(targets.get(&ptr::from_ref(file)).copied().map_or_else(|| entry.clone(), Object::Reference))
-    })?;
+    association::edit(prior, structure, owners, |targets, file, entry| Some(targets.get(&ptr::from_ref(file)).copied().map_or_else(|| entry.clone(), Object::Reference)))?;
     markers.into_iter().try_for_each(|(page, edits)| {
         let page = page_id(document.page(page)?)?;
         let mut entries = array(structure, structure.get_dictionary(page)?, ANNOTS)?.to_vec();
@@ -148,7 +156,8 @@ where 'document: 'files {
             match entry {
                 Object::Reference(annotation) => structure.get_dictionary_mut(*annotation)?,
                 _ => entry.as_dict_mut()?,
-            }.set(FS, id);
+            }
+            .set(FS, id);
             Ok::<_, lopdf::Error>(())
         })?;
         Ok::<_, PdfError>(set_array(structure, page, ANNOTS, entries)?)
@@ -189,8 +198,7 @@ fn rewrite_inline(prior: &Object, structure: &mut Object, edits: &HashMap<*const
         (Some(edit), _, held) => *held = edit.clone(),
         (None, Object::Array(before), Object::Array(after)) => iter::zip(before, after).for_each(|(original, target)| rewrite_inline(original, target, edits)),
         (None, Object::Dictionary(before), Object::Dictionary(after)) | (None, Object::Stream(Stream { dict: before, .. }), Object::Stream(Stream { dict: after, .. })) => {
-            after.iter_mut().filter_map(|(key, value)| before.as_hashmap().get(key).map(|source| (source, value)))
-                .for_each(|(source, value)| rewrite_inline(source, value, edits));
+            after.iter_mut().filter_map(|(key, value)| before.as_hashmap().get(key).map(|source| (source, value))).for_each(|(source, value)| rewrite_inline(source, value, edits));
         }
         _ => (),
     }

@@ -3,16 +3,14 @@ use core::hash::Hash;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use hayro_syntax::object::dict::keys::{
-    AS, BASE_STATE, D, EXPORT, EXPORT_STATE, INTENT, NAME, OCGS, OCPROPERTIES, OFF, ON, PRINT, PRINT_STATE, ROOT, UNCHANGED, USAGE, VIEW, VIEW_STATE,
-};
+use hayro_syntax::object::dict::keys::{AS, BASE_STATE, D, EXPORT, EXPORT_STATE, INTENT, NAME, OCGS, OCPROPERTIES, OFF, ON, PRINT, PRINT_STATE, UNCHANGED, USAGE, VIEW, VIEW_STATE};
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use rasm_drawing::Visibility;
 use validated::Validated;
 
-use crate::objects::{entry, graph, nested, place, resolved};
+use crate::objects::{entry, nested, resolved};
 use crate::{Document, PdfError, Subject};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -60,7 +58,8 @@ impl Event {
 
 // --- [CONFIGURATION]
 
-fn initial<T: Eq + Hash>(id: &T, base: &[u8], on: &HashSet<T>, off: &HashSet<T>) -> Option<Visibility> {
+fn initial<T>(id: &T, base: &[u8], on: &HashSet<T>, off: &HashSet<T>) -> Option<Visibility>
+where T: Eq + Hash {
     match base {
         _ if off.contains(id) => Some(Visibility::Hidden),
         _ if on.contains(id) => Some(Visibility::Visible),
@@ -70,8 +69,8 @@ fn initial<T: Eq + Hash>(id: &T, base: &[u8], on: &HashSet<T>, off: &HashSet<T>)
     }
 }
 
-fn shares_intent(mut selected: impl Iterator<Item = impl AsRef<[u8]>>, group: impl Iterator<Item = impl AsRef<[u8]>> + Clone) -> bool {
-    selected.any(|intent| intent.as_ref() == ALL_INTENTS || group.clone().any(|candidate| candidate.as_ref() == ALL_INTENTS || candidate.as_ref() == intent.as_ref()))
+fn shares_intent(selected: &[impl AsRef<[u8]>], group: &[impl AsRef<[u8]>]) -> bool {
+    selected.iter().any(|intent| intent.as_ref() == ALL_INTENTS || group.iter().any(|candidate| candidate.as_ref() == ALL_INTENTS || candidate.as_ref() == intent.as_ref()))
 }
 
 fn intents<'structure>(structure: &'structure lopdf::Document, owner: &'structure Dictionary) -> Result<Vec<&'structure [u8]>, lopdf::Error> {
@@ -82,41 +81,13 @@ fn intents<'structure>(structure: &'structure lopdf::Document, owner: &'structur
     }
 }
 
-fn properties(structure: &lopdf::Document) -> Result<Option<&Dictionary>, lopdf::Error> {
-    nested(structure, structure.catalog()?, &[OCPROPERTIES])
-}
+fn properties(structure: &lopdf::Document) -> Result<Option<&Dictionary>, lopdf::Error> { nested(structure, structure.catalog()?, &[OCPROPERTIES]) }
 
 fn configuration<'structure>(structure: &'structure lopdf::Document, properties: &'structure Dictionary, index: usize) -> Result<Option<&'structure Dictionary>, lopdf::Error> {
     match index {
         0 => nested(structure, properties, &[D]),
         index => listed(structure, properties, CONFIGS)?.and_then(|entries| entries.get(index - 1)).map(|object| resolved(structure, object)?.as_dict()).transpose(),
     }
-}
-
-fn projected(document: &Document, index: usize, visibility: impl Fn(ObjectId) -> Option<Visibility>) -> Result<Document, PdfError> {
-    document.revise(|prior, delta| {
-        let root = prior.trailer.get(ROOT)?.as_reference()?;
-        let mut catalog = prior.get_dictionary(root)?.clone();
-        let mut properties = properties(prior)?.ok_or(lopdf::Error::ObjectIdMismatch)?.clone();
-        let selected = configuration(prior, &properties, index)?;
-        let mut active = configuration(prior, &properties, 0)?.cloned().unwrap_or_default();
-        place(&mut active, INTENT, selected.and_then(|config| config.as_hashmap().get(INTENT)).cloned());
-        let groups = identifiers(prior)?.collect::<Result<Vec<_>, _>>()?;
-        let anchor = groups.iter().copied().find(|&id| visibility(id).is_some());
-        catalog::states(&mut active, groups.iter().copied(), |id| visibility(id) == Some(Visibility::Hidden));
-        active.remove(AS);
-        let mut membership = membership::Membership::new(prior, visibility, anchor.or_else(|| groups.first().copied()));
-        let mut resolve = |fields: &Dictionary| membership.resolve(fields);
-        prior.objects.iter().filter(|(id, _)| **id != root).try_for_each(|(&id, object)| {
-            graph::changed(object, &mut resolve)?.into_iter().for_each(|object| delta.set_object(id, object));
-            Ok::<_, PdfError>(())
-        })?;
-        (anchor.is_none() && !delta.objects.is_empty()).then(|| active.set(INTENT, Object::Name(ALL_INTENTS.to_vec())));
-        properties.set(D, active);
-        catalog.set(OCPROPERTIES, properties);
-        delta.set_object(root, catalog);
-        Ok(())
-    }).map(|(projected, ())| projected)
 }
 
 // --- [READING]
@@ -144,14 +115,19 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
             let ocg = structure.get_dictionary(id).map_err(NEVec::new)?;
             let name = ocg.get_deref(NAME, structure).and_then(decode_text_string).map(Arc::from).map_err(NEVec::new)?;
             let group = intents(structure, ocg).map_err(NEVec::new)?;
-            let (view, print) = shares_intent(selected.iter(), group.iter()).then(|| {
-                let usage = |event| Validated::from(usage_visibility(structure, id, ocg, &governed, event));
-                usage(Event::View).map2(usage(Event::Print), |view, print| {
-                    let view = view.or(initial(&id, base, &on, &off)).unwrap_or(Visibility::Visible);
-                    (view, print.unwrap_or(view))
-                }).ok()
-            }).transpose()?.unwrap_or((Visibility::Visible, Visibility::Visible));
-            Ok((id, Group { name, view, print }))
+            let (view, print) = shares_intent(&selected, &group)
+                .then(|| {
+                    let usage = |event| Validated::from(usage_visibility(structure, id, ocg, &governed, event));
+                    usage(Event::View)
+                        .map2(usage(Event::Print), |view, print| {
+                            let view = view.or(initial(&id, base, &on, &off)).unwrap_or(Visibility::Visible);
+                            (view, print.unwrap_or(view))
+                        })
+                        .ok()
+                })
+                .transpose()?
+                .unwrap_or((Visibility::Visible, Visibility::Visible));
+            Ok((id, Group { name, print, view }))
         })
         .enumerate()
         .map(|(index, read)| read.map_err(Subject::Group(index).located()))
@@ -169,32 +145,32 @@ fn usage_groups(structure: &lopdf::Document, configuration: &Dictionary) -> Resu
         let event = application.get_deref(EVENT, structure)?.as_name()?;
         let categories = application.get_deref(CATEGORY, structure)?.as_array()?;
         let declared = categories.iter().map(|category| resolved(structure, category)?.as_name()).process_results(|mut categories| categories.any(|category| category == event))?;
-        [Event::View, Event::Print, Event::Export].into_iter().find(|category| category.keys()[0] == event && declared).map(|category| {
-            let targets = listed(structure, application, OCGS)?.map(|groups| groups.iter().map(Object::as_reference).collect::<Result<HashSet<_>, _>>()).transpose()?;
-            Ok((category, targets))
-        }).transpose()
+        [Event::View, Event::Print, Event::Export]
+            .into_iter()
+            .find(|category| category.keys()[0] == event && declared)
+            .map(|category| {
+                let targets = listed(structure, application, OCGS)?.map(|groups| groups.iter().map(Object::as_reference).collect::<Result<HashSet<_>, _>>()).transpose()?;
+                Ok((category, targets))
+            })
+            .transpose()
     };
     let mut governed = HashMap::<_, Option<HashSet<_>>>::new();
     let automatic = entry(structure, configuration, AS)?.is_some() && catalog::configuration_policy(structure, None)?.0;
-    automatic.then(|| applications(structure, configuration)).transpose()?.into_iter().flatten().map(|application| application.and_then(scope)).filter_map(Result::transpose).try_for_each(|selection| {
-        let (event, groups) = selection?;
-        let current = governed.entry(event).or_insert_with(|| Some(HashSet::new()));
-        *current = current.take().zip(groups).map(|(mut existing, added)| {
-            existing.extend(added);
-            existing
-        });
-        Ok::<_, lopdf::Error>(())
-    })?;
+    automatic.then(|| applications(structure, configuration)).transpose()?.into_iter().flatten().map(|application| application.and_then(scope)).filter_map(Result::transpose).try_for_each(
+        |selection| {
+            let (event, groups) = selection?;
+            let current = governed.entry(event).or_insert_with(|| Some(HashSet::new()));
+            *current = current.take().zip(groups).map(|(mut existing, added)| {
+                existing.extend(added);
+                existing
+            });
+            Ok::<_, lopdf::Error>(())
+        },
+    )?;
     Ok(governed)
 }
 
-fn usage_visibility(
-    structure: &lopdf::Document,
-    id: ObjectId,
-    group: &Dictionary,
-    governed: &HashMap<Event, Option<HashSet<ObjectId>>>,
-    event: Event,
-) -> Result<Option<Visibility>, lopdf::Error> {
+fn usage_visibility(structure: &lopdf::Document, id: ObjectId, group: &Dictionary, governed: &HashMap<Event, Option<HashSet<ObjectId>>>, event: Event) -> Result<Option<Visibility>, lopdf::Error> {
     let [category, state] = event.keys();
     let applies = governed.get(&event).is_some_and(|targets| targets.as_ref().is_none_or(|targets| targets.contains(&id)));
     let usage = applies.then(|| nested(structure, group, &[USAGE, category])).transpose()?.flatten();
@@ -212,6 +188,6 @@ fn applications<'structure>(structure: &'structure lopdf::Document, configuratio
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub(crate) use catalog::{bind, register};
 pub use catalog::{add, set};
+pub(crate) use catalog::{bind, register};
 pub use session::Session;

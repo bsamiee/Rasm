@@ -28,7 +28,7 @@ impl Selection<'_> {
                 Ok(Some(Object::Dictionary(projected)))
             }
             Object::Array(values) => {
-                let items = values.iter().map(|item| self.project(item, seen)).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
+                let items = values.iter().map(|child| self.project(child, seen)).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
                 Ok(Some(Object::Array(items)))
             }
             Object::Null | Object::Stream(_) => Ok(None),
@@ -39,9 +39,7 @@ impl Selection<'_> {
     }
 
     fn fields(&self, raw: &Dictionary, seen: &mut HashSet<ObjectId>) -> Result<Dictionary, lopdf::Error> {
-        raw.iter().map(|(key, field)| {
-            self.project(field, seen).map(|value| value.map(|value| (key.clone(), value)))
-        }).filter_map(Result::transpose).collect()
+        raw.iter().map(|(key, field)| self.project(field, seen).map(|value| value.map(|value| (key.clone(), value)))).filter_map(Result::transpose).collect()
     }
 
     fn configuration(&self, raw: &Dictionary, scoped: bool) -> Result<Dictionary, lopdf::Error> {
@@ -52,7 +50,12 @@ impl Selection<'_> {
         controls.get_mut(RADIO_GROUPS).map(Object::as_array_mut).transpose()?.into_iter().for_each(|radios| {
             radios.retain(|radio| !matches!(radio, Object::Array(deref!([]))));
         });
-        let applications = controls.get_mut(AS).map(Object::as_array_mut).transpose()?.into_iter().flat_map(|rules| rules.drain(..))
+        let applications = controls
+            .get_mut(AS)
+            .map(Object::as_array_mut)
+            .transpose()?
+            .into_iter()
+            .flat_map(|rules| rules.drain(..))
             .map(|mut rule| {
                 let usage = rule.as_dict_mut()?;
                 let targets = usage.as_hashmap_mut().get_mut(OCGS).map(Object::as_array_mut).transpose()?;
@@ -68,17 +71,24 @@ impl Selection<'_> {
                     (targets, None) => targets.is_none_or(|groups| !groups.is_empty()),
                 };
                 Ok::<_, lopdf::Error>(keep.then_some(rule))
-            }).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
+            })
+            .filter_map(Result::transpose)
+            .collect::<Result<Vec<_>, _>>()?;
         place(&mut result, AS, (!applications.is_empty()).then_some(Object::Array(applications)));
         Ok(result)
     }
 
     fn scope(&self, raw: &Dictionary, result: &mut Dictionary) -> Result<IndexSet<ObjectId>, lopdf::Error> {
         let selected = intents(self.source, raw)?;
-        let participants = self.groups.iter().map(|(&source, &target)| {
-            let group = intents(self.source, self.source.get_dictionary(source)?)?;
-            Ok::<_, lopdf::Error>(shares_intent(selected.iter(), group.iter()).then_some(target))
-        }).filter_map(Result::transpose).collect::<Result<IndexSet<_>, _>>()?;
+        let participants = self
+            .groups
+            .iter()
+            .map(|(&source, &target)| {
+                let group = intents(self.source, self.source.get_dictionary(source)?)?;
+                Ok::<_, lopdf::Error>(shares_intent(&selected, &group).then_some(target))
+            })
+            .filter_map(Result::transpose)
+            .collect::<Result<IndexSet<_>, _>>()?;
         let base = entry(self.source, raw, BASE_STATE)?.map(Object::as_name).transpose()?.unwrap_or(ON);
         let [on, off] = [ON, OFF].try_map(|key| result.as_hashmap().get(key).map(Object::as_array).transpose()?.into_iter().flatten().map(Object::as_reference).collect::<Result<HashSet<_>, _>>())?;
         let states = self.groups.values().filter_map(|id| {
@@ -104,17 +114,13 @@ fn prune(items: &mut Vec<Object>) {
     items.retain_mut(|item| match item {
         Object::Array(children) => {
             prune(children);
-            !matches!(children, deref!([]) | deref!([Object::String(..)]))
+            !matches!(children, deref!([] | [Object::String(..)]))
         }
         _ => true,
     });
 }
 
-pub(crate) fn combine<'source>(
-    sources: impl Iterator<Item = Selection<'source>>,
-    unlisted: impl IntoIterator<Item = ObjectId>,
-    application: Option<&str>,
-) -> Result<Option<Dictionary>, lopdf::Error> {
+pub(crate) fn combine<'source>(sources: impl Iterator<Item = Selection<'source>>, unlisted: impl IntoIterator<Item = ObjectId>, application: Option<&str>) -> Result<Option<Dictionary>, lopdf::Error> {
     let sources = sources.filter(|selection| !selection.groups.is_empty()).collect::<Vec<_>>();
     let groups = sources.iter().flat_map(|source| source.groups.values().copied()).chain(unlisted).collect::<IndexSet<_>>();
     let scoped = sources.len() > 1 || sources.first().is_some_and(|source| source.groups.len() != groups.len());
@@ -124,8 +130,7 @@ pub(crate) fn combine<'source>(
     sources.iter().enumerate().try_for_each(|(index, selection)| {
         let source = selection.source;
         let props = properties(source)?.ok_or(lopdf::Error::ObjectIdMismatch)?;
-        let raw = configuration(source, props, 0)?.unwrap_or(&absent);
-        let mut default = selection.configuration(raw, scoped)?;
+        let mut default = selection.configuration(configuration(source, props, 0)?.unwrap_or(&absent), scoped)?;
         (scoped && !default.has(ORDER)).then(|| default.set(ORDER, selection.groups.values().copied().map(Object::Reference).collect::<Vec<_>>()));
         defaults.push(default);
         listed(source, props, CONFIGS)?.into_iter().flatten().try_for_each(|item| {
@@ -149,12 +154,14 @@ pub(crate) fn combine<'source>(
     let mut props = dictionary! { OCGS => groups.iter().copied().map(Object::Reference).collect::<Vec<_>>() };
     application.filter(|_| !active.has(NAME)).into_iter().for_each(|name| active.set(NAME, text_string(name)));
     let reserved = active.as_hashmap().get(NAME).map(decode_text_string).transpose()?;
-    let alternatives = trees::aliases(reserved, alternatives, |name, n| format!("{name} ({n})")).map(|entry| {
-        let (name, (index, mut config)) = entry?;
-        scoped.then(|| concatenate(&mut config, &defaults, Some(index))).transpose()?;
-        config.set(NAME, text_string(&name));
-        Ok::<_, lopdf::Error>(Object::Dictionary(config))
-    }).collect::<Result<Vec<_>, _>>()?;
+    let alternatives = trees::aliases(reserved, alternatives, |name, ordinal| format!("{name} ({ordinal})"))
+        .map(|entry| {
+            let (name, (index, mut config)) = entry?;
+            scoped.then(|| concatenate(&mut config, &defaults, Some(index))).transpose()?;
+            config.set(NAME, text_string(&name));
+            Ok::<_, lopdf::Error>(Object::Dictionary(config))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     props.set(D, active);
     place(&mut props, CONFIGS, (!alternatives.is_empty()).then_some(Object::Array(alternatives)));
     Ok((!groups.is_empty()).then_some(props))
@@ -169,11 +176,13 @@ fn concatenate(target: &mut Dictionary, defaults: &[Dictionary], selected: Optio
             match selected {
                 Some(active) if active == index && (supplied.is_some() || !inherited) => supplied,
                 _ => default.as_hashmap().get(key),
-            }.map(Object::as_array).transpose()
+            }
+            .map(Object::as_array)
+            .transpose()
         });
         let values = match key {
-            INTENT => fields.process_results(|fields| fields.flatten().flatten().map(Object::as_name).collect::<Result<IndexSet<_>, _>>())??
-                .into_iter().map(|name| Object::Name(name.to_vec())).collect(),
+            INTENT =>
+                fields.process_results(|fields| fields.flatten().flatten().map(Object::as_name).collect::<Result<IndexSet<_>, _>>())??.into_iter().map(|name| Object::Name(name.to_vec())).collect(),
             _ => fields.process_results(|fields| fields.flatten().flatten().cloned().collect::<Vec<_>>())?,
         };
         place(target, key, (!values.is_empty() || inherited || key == INTENT).then_some(Object::Array(values)));

@@ -71,10 +71,11 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
     }
 
     (!document.is_encrypted()?).ok_or(PdfError::Encrypted)?;
-    let pades = |options: SignOptions, profile, authority: Option<&Authority>, material: &RevocationMaterial| {
-        let algorithm = options.digest_algorithm;
-        let stamp = authority.map(|service| move |message: &[u8]| token(service, algorithm, message).map_err(|error| pdf_oxide::Error::from(io::Error::other(error))));
-        sign_pdf_bytes_pades(document.bytes(), credentials, options, profile, stamp.as_ref().map(|request| request as &dyn Fn(&[u8]) -> pdf_oxide::Result<Vec<u8>>), material)
+    let algorithm = options.digest_algorithm;
+    let carry = |error: PdfError| pdf_oxide::Error::from(io::Error::other(error));
+    let pades = |settings, profile, authority: Option<&Authority>, material: &RevocationMaterial| {
+        let stamp = authority.map(|service| move |message: &[u8]| token(service, algorithm, message).map_err(carry));
+        sign_pdf_bytes_pades(document.bytes(), credentials, settings, profile, stamp.as_ref().map(|request| request as &dyn Fn(&[u8]) -> pdf_oxide::Result<Vec<u8>>), material)
     };
     let signed = match level {
         Level::Target(target) => sign_pdf_bytes_targeted(document.bytes(), credentials, options, target),

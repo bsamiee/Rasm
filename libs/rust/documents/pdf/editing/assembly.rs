@@ -1,18 +1,18 @@
-use core::{borrow::Borrow, iter, mem};
+use core::borrow::Borrow;
+use core::{iter, mem};
 use std::collections::{BTreeSet, HashSet};
 
-use hayro_syntax::object::dict::keys::{ACRO_FORM, ANNOTS, COUNT, KIDS, LANG, MARK_INFO, OCG, OCPROPERTIES, PAGES, PARENT, ROOT, STRUCT_TREE_ROOT, TYPE};
+use hayro_syntax::object::dict::keys::{ACRO_FORM, ANNOTS, COUNT, KIDS, LANG, MARK_INFO, OCG, OCPROPERTIES, PAGES, PARENT, ROOT, SE, STRUCT_TREE_ROOT, TYPE};
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary};
 use nonempty_collections::{IntoNonEmptyIterator, NEVec, NonEmptyIterator};
 use pdf_oxide::extractors::PageLabelRange;
 use validated::Validated;
 
-use crate::layers::{self, selection::Selection};
-use crate::navigation;
+use crate::layers::selection::Selection;
 use crate::objects::{PDF_2_0, entry, nested, place, references, version};
 use crate::prepress::parts::{self, Content, Parts};
-use crate::{Document, PdfError, Subject};
+use crate::{Document, PdfError, Subject, layers, navigation};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -122,17 +122,20 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
     let mut merged = lopdf::Document::with_version(required);
     let mut pages = Vec::new();
     let mut jobs = Vec::new();
-    let mut placed = parts.clone().map(|(source, chosen)| {
-        let first = jobs.len();
-        match &source.records {
-            Some(records) => jobs.extend(records.selected(chosen, pages.len())?),
-            None if structured && !chosen.is_empty() => jobs.push(Parts { root: parts::Part { content: Content::Pages(pages.len()..pages.len() + chosen.len()), .. }, .. }),
-            None => (),
-        }
-        let placement = placement::append(source, &mut merged, chosen, &mut jobs[first..])?;
-        pages.extend_from_slice(&placement.pages);
-        Ok::<_, PdfError>(placement)
-    }).collect::<Result<NEVec<_>, _>>()?;
+    let mut placed = parts
+        .clone()
+        .map(|(source, chosen)| {
+            let first = jobs.len();
+            match &source.records {
+                Some(records) => jobs.extend(records.selected(chosen, pages.len())?),
+                None if structured && !chosen.is_empty() => jobs.push(Parts { root: parts::Part { content: Content::Pages(pages.len()..pages.len() + chosen.len()), .. }, .. }),
+                None => (),
+            }
+            let placement = placement::append(source, &mut merged, chosen, &mut jobs[first..])?;
+            pages.extend_from_slice(&placement.pages);
+            Ok::<_, PdfError>(placement)
+        })
+        .collect::<Result<NEVec<_>, _>>()?;
     let roots = placed.nonempty_iter().map(|placement| placement.trailer.get(ROOT).and_then(Object::as_reference)).collect::<Result<NEVec<_>, _>>()?;
     let mut catalogs = roots.nonempty_iter().map(|&root| merged.get_dictionary_mut(root).map(mem::take)).collect::<Result<NEVec<_>, _>>()?;
     let mut assembly = Assembly { structure: merged, held: placed.iter().flat_map(|placement| placement.originals.iter().copied()).collect() };
@@ -147,19 +150,23 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
     let interactive = forms::merge(&mut assembly, catalogs.as_ref())?;
     let structure_root = assembly.structure.try_new_object_id()?;
     let tree = tagging::merge(&mut assembly, catalogs.as_ref(), placed.as_ref(), structure_root)?;
-    catalog::retain_structure(&mut assembly.structure, bookmarks, tree.as_ref().map(|(_, elements)| elements))?;
+    let tagged = tree.as_ref().map(|(_, elements)| elements);
+    bookmarks.into_iter().try_for_each(|id| {
+        let item = assembly.structure.get_dictionary(id)?;
+        let target = item.as_hashmap().get(SE).map(|value| assembly.structure.dereference(value)).transpose()?;
+        let keep = target.is_none_or(|(element, _)| element.zip(tagged).is_some_and(|(element, kept)| kept.contains(&element)));
+        (!keep).then(|| assembly.structure.get_dictionary_mut(id).map(|node| node.remove(SE))).transpose()?;
+        Ok::<_, lopdf::Error>(())
+    })?;
 
     let complete = tree.is_some() && placed.iter().all(|placement| placement.pages.len() == placement.originals.len());
     let marks = mark_info(&assembly.structure, catalogs.as_ref(), complete)?;
     let languages = catalogs.iter().map(|catalog| entry(&assembly.structure, catalog, LANG)?.map(decode_text_string).transpose()).collect::<Result<Vec<_>, _>>()?;
     let catalog = catalogs.first_mut();
     (!languages.iter().all_equal()).then(|| catalog.remove(LANG));
-    [
-        (PAGES, Some(Object::Reference(page_tree))),
-        (ACRO_FORM, interactive.map(Object::Dictionary)),
-        (STRUCT_TREE_ROOT, tree.as_ref().map(|_| Object::Reference(structure_root))),
-        (MARK_INFO, marks),
-    ].into_iter().for_each(|(key, value)| place(catalog, key, value));
+    [(PAGES, Some(Object::Reference(page_tree))), (ACRO_FORM, interactive.map(Object::Dictionary)), (STRUCT_TREE_ROOT, tree.as_ref().map(|_| Object::Reference(structure_root))), (MARK_INFO, marks)]
+        .into_iter()
+        .for_each(|(key, value)| place(catalog, key, value));
     iter::zip(roots, catalogs).for_each(|(root, fields)| assembly.structure.set_object(root, fields));
     tree.into_iter().for_each(|(tree, _)| assembly.structure.set_object(structure_root, tree));
     assembly.structure.trailer = mem::take(&mut placed.first_mut().trailer);
@@ -167,21 +174,33 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
     crate::conformance::clear_claims(&mut assembly.structure)?;
     assembly.structure.prune_objects();
 
-    let mut remaining = assembly.structure.objects.iter().filter_map(|(&id, object)| match object {
-        Object::Dictionary(fields) if fields.has_type(OCG) => Some(id),
-        _ => None,
-    }).collect::<BTreeSet<_>>();
-    let selections = iter::zip(parts.clone(), placed).map(|((source, _), placement)| {
-        let groups = placement.groups.into_iter().filter(|(_, id)| remaining.remove(id)).collect();
-        Selection { source: source.structure, groups }
-    }).collect::<Vec<_>>();
+    let mut remaining = assembly
+        .structure
+        .objects
+        .iter()
+        .filter_map(|(&id, object)| match object {
+            Object::Dictionary(fields) if fields.has_type(OCG) => Some(id),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    let selections = iter::zip(parts.clone(), placed)
+        .map(|((source, _), placement)| {
+            let groups = placement.groups.into_iter().filter(|(_, id)| remaining.remove(id)).collect();
+            Selection { source: source.structure, groups }
+        })
+        .collect::<Vec<_>>();
     let properties = layers::selection::combine(selections.into_iter(), remaining, Some(application))?;
     place(assembly.structure.catalog_mut()?, OCPROPERTIES, properties.map(Object::Dictionary));
 
-    parts.clone().into_iter().any(|(source, _)| !source.labels.is_empty()).then(|| {
-        let labels = navigation::assembled_labels(parts.into_iter().map(|(source, chosen)| (source.labels.as_slice(), chosen.iter().map(|&(index, _)| index))));
-        navigation::write_labels(&mut assembly.structure, pages.len(), &labels)
-    }).transpose()?;
+    parts
+        .clone()
+        .into_iter()
+        .any(|(source, _)| !source.labels.is_empty())
+        .then(|| {
+            let labels = navigation::assembled_labels(parts.into_iter().map(|(source, chosen)| (source.labels.as_slice(), chosen.iter().map(|&(index, _)| index))));
+            navigation::write_labels(&mut assembly.structure, pages.len(), &labels)
+        })
+        .transpose()?;
     Document::from_structure(assembly.structure)
 }
 
@@ -209,10 +228,12 @@ fn annotations(structure: &lopdf::Document, page: ObjectId) -> Result<impl Itera
 fn mark_info(structure: &lopdf::Document, catalogs: &[Dictionary], complete: bool) -> Result<Option<Object>, lopdf::Error> {
     const MARKED: &[u8] = b"Marked";
     let sources = catalogs.iter().map(|catalog| nested(structure, catalog, &[MARK_INFO])).collect::<Result<Vec<_>, _>>()?;
-    let claims = |key| sources.iter().map(move |source| {
-        let flag = source.map(|marks| entry(structure, marks, key)).transpose()?.flatten();
-        Ok::<_, lopdf::Error>(flag.map(Object::as_bool).transpose()?.unwrap_or_default())
-    });
+    let claims = |key| {
+        sources.iter().map(move |source| {
+            let flag = source.map(|marks| entry(structure, marks, key)).transpose()?.flatten();
+            Ok::<_, lopdf::Error>(flag.map(Object::as_bool).transpose()?.unwrap_or_default())
+        })
+    };
     let mut marks = sources.first().copied().flatten().cloned().unwrap_or_default();
     let marked = claims(MARKED).try_fold(complete, |all, claim| claim.map(|flag| all && flag))?;
     place(&mut marks, MARKED, marked.then_some(Object::Boolean(true)));
@@ -223,4 +244,3 @@ fn mark_info(structure: &lopdf::Document, catalogs: &[Dictionary], complete: boo
     })?;
     Ok((!marks.is_empty()).then(|| Object::Dictionary(marks)))
 }
-

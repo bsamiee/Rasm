@@ -9,8 +9,7 @@ use nonempty_collections::NEVec;
 use super::{Intent, Sheet};
 use crate::conformance::{OutputIntent, output_intents};
 use crate::objects::graph::import;
-use crate::objects::streams;
-use crate::objects::{entry, page_id, resolved};
+use crate::objects::{entry, page_id, resolved, streams};
 use crate::{Document, PdfError, measurement};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,9 +36,7 @@ impl Intents {
             (_, Some(&id)) => Ok(Some(id)),
             (_, None) => {
                 let key = identity(structure, intents)?;
-                self.intern(output, source, key, |target| {
-                    Ok(import(target, structure, intents.iter().cloned(), |_, object| Ok(object.is_some()))?.0)
-                }).map(Some)
+                self.intern(output, source, key, |target| Ok(import(target, structure, intents.iter().cloned(), |_, object| Ok(object.is_some()))?.0)).map(Some)
             }
         }
     }
@@ -104,9 +101,9 @@ pub(super) fn write(output: &mut lopdf::Document, sheets: &NEVec<Sheet<'_>>, pag
         selected => {
             (output.version.as_str() < crate::objects::PDF_2_0).then(|| measurement::promote(output, ..)).transpose()?;
             output.version = output.version.as_str().max(crate::objects::PDF_2_0).to_owned();
-            iter::zip(pages, selected).filter_map(|(&page, &intent)| Some((page, intent?))).try_for_each(|(page, intent)| {
-                output.get_dictionary_mut(page).map(|sheet| sheet.set(OUTPUT_INTENTS, intent))
-            })?;
+            iter::zip(pages, selected)
+                .filter_map(|(&page, &intent)| Some((page, intent?)))
+                .try_for_each(|(page, intent)| output.get_dictionary_mut(page).map(|sheet| sheet.set(OUTPUT_INTENTS, intent)))?;
         }
     }
     Ok(())
@@ -120,20 +117,26 @@ fn identity(structure: &lopdf::Document, intents: &[Object]) -> Result<Vec<Dicti
 
 fn condition(structure: &lopdf::Document, dictionary: &Dictionary) -> Result<Dictionary, lopdf::Error> {
     let embedded = entry(structure, dictionary, DEST_OUTPUT_PROFILE)?;
-    let describes = |key: &[u8]| ![TYPE, INFO, OUTPUT_CONDITION, DEST_OUTPUT_PROFILE].contains(&key)
-        && (embedded.is_none() || ![OUTPUT_CONDITION_IDENTIFIER, REGISTRY_NAME].contains(&key));
-    let mut identity = dictionary.iter().filter(|(key, _)| describes(key)).map(|(key, value)| {
-        let canonical = match key.as_slice() {
-            OUTPUT_CONDITION_IDENTIFIER | REGISTRY_NAME => resolved(structure, value).and_then(decode_text_string).map(|text| text_string(&text)),
-            _ => normalized(structure, value, &mut HashSet::new()),
-        };
-        canonical.map(|field| (key.clone(), field))
-    }).filter_ok(|(_, value)| !value.is_null()).collect::<Result<Dictionary, _>>()?;
-    embedded.map(|profile| {
-        let bytes = streams::content(structure, profile.as_stream()?)?;
-        identity.set(DEST_OUTPUT_PROFILE, Object::string_literal(bytes.into_owned()));
-        Ok::<_, lopdf::Error>(())
-    }).transpose()?;
+    let describes = |key: &[u8]| ![TYPE, INFO, OUTPUT_CONDITION, DEST_OUTPUT_PROFILE].contains(&key) && (embedded.is_none() || ![OUTPUT_CONDITION_IDENTIFIER, REGISTRY_NAME].contains(&key));
+    let mut identity = dictionary
+        .iter()
+        .filter(|(key, _)| describes(key))
+        .map(|(key, value)| {
+            let canonical = match key.as_slice() {
+                OUTPUT_CONDITION_IDENTIFIER | REGISTRY_NAME => resolved(structure, value).and_then(decode_text_string).map(|text| text_string(&text)),
+                _ => normalized(structure, value, &mut HashSet::new()),
+            };
+            canonical.map(|field| (key.clone(), field))
+        })
+        .filter_ok(|(_, value)| !value.is_null())
+        .collect::<Result<Dictionary, _>>()?;
+    embedded
+        .map(|profile| {
+            let bytes = streams::content(structure, profile.as_stream()?)?;
+            identity.set(DEST_OUTPUT_PROFILE, Object::string_literal(bytes.into_owned()));
+            Ok::<_, lopdf::Error>(())
+        })
+        .transpose()?;
     Ok(identity)
 }
 
@@ -142,9 +145,11 @@ fn normalized(structure: &lopdf::Document, value: &Object, ancestors: &mut HashS
     let (id, target) = structure.dereference(value)?;
     id.map(|id| ancestors.insert(id).ok_or(lopdf::Error::ReferenceCycle(id))).transpose()?;
     let mut fields = |dictionary: &Dictionary, stream: bool| {
-        dictionary.iter().filter(|(key, _)| !(stream && [LENGTH, FILTER, DECODE_PARMS].contains(&key.as_slice()))).map(|(key, field)| {
-            normalized(structure, field, ancestors).map(|canonical| (key.clone(), canonical))
-        }).collect::<Result<Dictionary, _>>()
+        dictionary
+            .iter()
+            .filter(|(key, _)| !(stream && [LENGTH, FILTER, DECODE_PARMS].contains(&key.as_slice())))
+            .map(|(key, field)| normalized(structure, field, ancestors).map(|canonical| (key.clone(), canonical)))
+            .collect::<Result<Dictionary, _>>()
     };
     let result = match target {
         Object::Array(items) => items.iter().map(|item| normalized(structure, item, ancestors)).collect::<Result<Vec<_>, _>>().map(Object::Array),

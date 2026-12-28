@@ -6,15 +6,63 @@ use nonempty_collections::nev;
 use pdf_oxide::optional_content::OcOrderItem;
 use pdf_writer::{Name, Pdf, Ref};
 use rasm_drawing::Visibility;
-use rasm_pdf::{Document, PdfError};
 use rasm_pdf::editing::assembly::{Part, assemble, split};
 use rasm_pdf::layers::{Event, Session};
 use rasm_pdf::proofs::Renderer;
+use rasm_pdf::{Document, PdfError};
 
 use crate::errors::Failure;
 use crate::fixtures::{RAW_SIZE, optional_content, raster, raw_pages};
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn configured() -> Result<Document, Failure> {
+    let mut pdf = Pdf::new();
+    pdf.set_version(2, 0);
+    let mut ids = Ref::new(1);
+    let (oc, [unused, primary, secondary]) = optional_content(&mut pdf, &mut ids, [("Omitted", Visibility::Hidden), ("Variant", Visibility::Visible), ("Variant", Visibility::Hidden)]);
+    let (tree, _) = raw_pages(
+        &mut pdf,
+        &mut ids,
+        RAW_SIZE,
+        [b"/OC /Omitted BDC 0 0 1 rg 10 50 40 40 re f EMC".as_slice(), b"/OC /Primary BDC 1 0 0 rg 10 50 40 40 re f EMC /OC /Alternate BDC 0 1 0 rg 70 50 40 40 re f EMC".as_slice()],
+        |index, page| {
+            let mut resources = page.resources();
+            let mut properties = resources.insert(Name(b"Properties")).dict();
+            match index {
+                0 => {
+                    properties.pair(Name(b"Omitted"), unused);
+                }
+                _ => {
+                    properties.pair(Name(b"Primary"), primary).pair(Name(b"Alternate"), secondary);
+                }
+            }
+        },
+    )?;
+    pdf.catalog(ids.bump()).pages(tree).pair(Name(b"OCProperties"), oc);
+    let document = Document::new(pdf.finish(), None)?;
+    let (configured, ()) = document.rewrite(|structure| {
+        let catalogue = structure.get_dictionary_mut((u32::try_from(oc.get()).map_err(lopdf::Error::from)?, 0))?;
+        let [omitted, show, alternate] = catalogue.get(b"OCGs")?.as_array()?.as_array::<3>().ok_or(lopdf::Error::ObjectIdMismatch)?.clone();
+        let default = catalogue.get_mut(b"D")?.as_dict_mut()?;
+        default.set(b"Order", vec![omitted.clone(), show.clone(), alternate.clone()]);
+        default.set(b"RBGroups", vec![Object::Array(vec![show.clone(), alternate.clone()])]);
+        let config = dictionary! {
+            "Name" => lopdf::text_string("Cutover"),
+            "ON" => vec![alternate.clone()],
+            "OFF" => vec![show.clone(), omitted.clone()],
+            "Locked" => vec![alternate.clone(), omitted.clone()],
+            "RBGroups" => vec![Object::Array(vec![show.clone(), alternate.clone(), omitted.clone()])],
+            "Order" => vec![Object::Array(vec![lopdf::text_string("Compare"), show, alternate, omitted])],
+        };
+        let inherited = dictionary! { "Name" => lopdf::text_string("Inherited") };
+        catalogue.set(b"Configs", vec![Object::Dictionary(config), Object::Dictionary(inherited)]);
+        Ok(())
+    })?;
+    Ok(configured)
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn a_nested_visibility_expression_uses_reference_identity_and_leaves_the_source_intact() -> Result<(), Failure> {
@@ -137,8 +185,8 @@ fn merged_controls_distinguish_cleared_lists_from_inheritance_and_scope_automati
     let mut session = Session::new(&packet)?.ok_or(Location::caller())?;
     let ids @ [left, right, _, _] = session.inventory.groups.as_array::<4>().ok_or(Location::caller())?.each_ref().map(|group| group.id);
     let [cleared, inherited, ..] = session.inventory.configs.as_array::<4>().ok_or(Location::caller())?;
-    assert!(cleared.order.is_empty());
-    assert!(cleared.rb_groups.is_empty());
+    assert_eq!(cleared.order.len(), 0);
+    assert_eq!(cleared.rb_groups.len(), 0);
     assert_eq!(inherited.order, [OcOrderItem::Group(left), OcOrderItem::Group(right)]);
     assert_eq!(inherited.rb_groups, [vec![left, right]]);
     assert_eq!(ids.map(|id| session.visibility(id)), [Visibility::Visible, Visibility::Hidden, Visibility::Hidden, Visibility::Visible].map(Some));
@@ -195,49 +243,4 @@ fn scoped_export_usage_turns_off_only_its_group_and_keeps_view_state() -> Result
     assert_eq!(sample(&export)?, [[255; 4], [0, 255, 0, 255]]);
     assert_eq!(sample(&view)?, [[255, 0, 0, 255], [0, 255, 0, 255]]);
     Ok(())
-}
-
-// --- [FIXTURES] -------------------------------------------------------------------------
-
-fn configured() -> Result<Document, Failure> {
-    let mut pdf = Pdf::new();
-    pdf.set_version(2, 0);
-    let mut ids = Ref::new(1);
-    let (oc, [unused, primary, secondary]) = optional_content(&mut pdf, &mut ids, [
-        ("Omitted", Visibility::Hidden),
-        ("Variant", Visibility::Visible),
-        ("Variant", Visibility::Hidden),
-    ]);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [
-        b"/OC /Omitted BDC 0 0 1 rg 10 50 40 40 re f EMC".as_slice(),
-        b"/OC /Primary BDC 1 0 0 rg 10 50 40 40 re f EMC /OC /Alternate BDC 0 1 0 rg 70 50 40 40 re f EMC".as_slice(),
-    ], |index, page| {
-        let mut resources = page.resources();
-        let mut properties = resources.insert(Name(b"Properties")).dict();
-        match index {
-            0 => { properties.pair(Name(b"Omitted"), unused); }
-            _ => { properties.pair(Name(b"Primary"), primary).pair(Name(b"Alternate"), secondary); }
-        }
-    })?;
-    pdf.catalog(ids.bump()).pages(tree).pair(Name(b"OCProperties"), oc);
-    let document = Document::new(pdf.finish(), None)?;
-    let (configured, ()) = document.rewrite(|structure| {
-        let catalogue = structure.get_dictionary_mut((u32::try_from(oc.get()).map_err(lopdf::Error::from)?, 0))?;
-        let [omitted, show, alternate] = catalogue.get(b"OCGs")?.as_array()?.as_array::<3>().ok_or(lopdf::Error::ObjectIdMismatch)?.clone();
-        let default = catalogue.get_mut(b"D")?.as_dict_mut()?;
-        default.set(b"Order", vec![omitted.clone(), show.clone(), alternate.clone()]);
-        default.set(b"RBGroups", vec![Object::Array(vec![show.clone(), alternate.clone()])]);
-        let config = dictionary! {
-            "Name" => lopdf::text_string("Cutover"),
-            "ON" => vec![alternate.clone()],
-            "OFF" => vec![show.clone(), omitted.clone()],
-            "Locked" => vec![alternate.clone(), omitted.clone()],
-            "RBGroups" => vec![Object::Array(vec![show.clone(), alternate.clone(), omitted.clone()])],
-            "Order" => vec![Object::Array(vec![lopdf::text_string("Compare"), show, alternate, omitted])],
-        };
-        let inherited = dictionary! { "Name" => lopdf::text_string("Inherited") };
-        catalogue.set(b"Configs", vec![Object::Dictionary(config), Object::Dictionary(inherited)]);
-        Ok(())
-    })?;
-    Ok(configured)
 }

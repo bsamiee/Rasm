@@ -97,32 +97,31 @@ fn survey(along: f64, across: f64) -> Result<Calibration<'static>, Failure> {
 
 #[test]
 fn repeated_sections_preserve_tag_owners_source_drawings_and_calibrated_layer_previews() -> Result<(), Failure> {
-    let packet = assemble(nev![
-        Part { document: drawing("section_A", 40, survey(10.0, 20.0)?)?, pages: Some(nev![0, 0]) },
-        Part { document: drawing("section_2", 16, survey(20.0, 40.0)?)?, pages: None },
-    ], "Survey")?;
+    let packet = assemble(
+        nev![Part { document: drawing("section_A", 40, survey(10.0, 20.0)?)?, pages: Some(nev![0, 0]) }, Part { document: drawing("section_2", 16, survey(20.0, 40.0)?)?, pages: None },],
+        "Survey",
+    )?;
     let structure = packet.structure()?;
     let sheets = structure.page_iter().collect::<Vec<_>>();
     let &[front, repeated, back] = sheets.as_array::<3>().ok_or(Location::caller())?;
-    let [section, duplicate, detail] = [front, repeated, back].try_map(|page| {
-        structure.get_dictionary(page)?.get_deref(b"Resources", structure)?.as_dict()?.get_deref(b"XObject", structure)?.as_dict()?.get(b"Detail")?.as_reference()
-    })?;
+    let [section, duplicate, detail] = [front, repeated, back]
+        .try_map(|page| structure.get_dictionary(page)?.get_deref(b"Resources", structure)?.as_dict()?.get_deref(b"XObject", structure)?.as_dict()?.get(b"Detail")?.as_reference())?;
     assert_eq!(section, duplicate);
     assert_ne!(section, detail);
 
     let tags = tree(&packet)?.ok_or(Location::caller())?;
-    let content = tags.reading_order().filter_map(|(parent, &child)| match child {
-        marked @ Child::Marked { .. } => Some((parent?, marked)),
-        Child::Element(_) | Child::Inline(_) | Child::Object { .. } => None,
-    }).collect::<Vec<_>>();
+    let content = tags
+        .reading_order()
+        .filter_map(|(parent, &child)| match child {
+            marked @ Child::Marked { .. } => Some((parent?, marked)),
+            Child::Element(_) | Child::Inline(_) | Child::Object { .. } => None,
+        })
+        .collect::<Vec<_>>();
     let &[(title, heading), (figure, linework), (caption, label), (profile, outline)] = content.as_array::<4>().ok_or(Location::caller())?;
     assert_eq!(tags.get(profile).ok_or(Location::caller())?.properties.get(b"ID")?.as_str()?, b"section_2");
     let marked = |page, stream| Child::Marked { page: Some(page), stream, stream_owner: None, mcid: 0 };
     assert_eq!([heading, linework, label, outline], [marked(front, None), marked(front, Some(section)), marked(back, None), marked(back, Some(detail))]);
-    let edited = tags.revise([
-        Change::Transfer { from: (figure, 0), to: (title, 1) },
-        Change::Transfer { from: (caption, 0), to: (profile, 0) },
-    ])?;
+    let edited = tags.revise([Change::Transfer { from: (figure, 0), to: (title, 1) }, Change::Transfer { from: (caption, 0), to: (profile, 0) }])?;
     let revised = tree(&edited)?.ok_or(Location::caller())?;
     assert_eq!(revised.get(title).ok_or(Location::caller())?.children, [heading, linework]);
     assert_eq!(revised.get(profile).ok_or(Location::caller())?.children, [label, outline]);
@@ -135,9 +134,8 @@ fn repeated_sections_preserve_tag_owners_source_drawings_and_calibrated_layer_pr
     let tolerance = PositiveFinite::new(2.0)?;
     let distances = [(last, 52.0), (copy, 100.0), (first, 100.0)].try_map(|(page, end)| {
         let index = page.snap_index()?;
-        let [start, finish] = [Point::new(21.0, 19.0), Point::new(end - 1.0, 141.0)].try_map(|cursor| {
-            index.nearest(cursor, tolerance, SnapTarget::Vertex).map(Snap::point).ok_or(Location::caller())
-        })?;
+        let [start, finish] =
+            [Point::new(21.0, 19.0), Point::new(end - 1.0, 141.0)].try_map(|cursor| index.nearest(cursor, tolerance, SnapTarget::Vertex).map(Snap::point).ok_or(Location::caller()))?;
         let viewports = measures(document, page.index)?;
         let viewport = locate(&viewports, start).ok_or(Location::caller())?;
         Ok::<_, Failure>(viewport.distance(Line::new(start, finish)).get::<meter>())
@@ -154,9 +152,7 @@ fn repeated_sections_preserve_tag_owners_source_drawings_and_calibrated_layer_pr
         let form = resources.get_deref(b"XObject", pdf)?.as_dict()?.get(b"Detail")?.as_reference()?;
         let (id, generation) = resources.get_deref(b"Properties", pdf)?.as_dict()?.get(b"Profile")?.as_reference()?;
         let belongs = |object| attachments::Location::Associated { object, path: Vec::new(), property: b"AF" };
-        let source = files.iter().find(|file| {
-            file.relationship == Some(b"Source") && file.locations.contains(&belongs(page)) && file.locations.contains(&belongs(form))
-        }).ok_or(Location::caller())?;
+        let source = files.iter().find(|file| file.relationship == Some(b"Source") && file.locations.contains(&belongs(page)) && file.locations.contains(&belongs(form))).ok_or(Location::caller())?;
         let original = Document::new(source.files.first().bytes()?.into_owned(), None)?;
         let drawing = Renderer::new(&original, &raster)?.render(0, None)?.image;
         let current = renderer.render(sheet.index, None)?.image;

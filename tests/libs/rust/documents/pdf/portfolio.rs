@@ -105,12 +105,10 @@ fn assembly_keeps_conflicting_field_types_on_inline_and_shared_items() -> Result
     settings.initial_document = Some("schedule".to_owned());
     settings.sort = vec![("When".to_owned(), true)];
     let text = CollectionValue::Text("pending".to_owned());
-    let first = portfolio::write(
-        &first,
-        &settings,
-        [Column { key: "When", label: "Status", field: Field::Text, .. }, Column { key: "Team", label: "Team", field: Field::Text, .. }],
-        [("schedule", [("When", text.clone(), None)])],
-    )?;
+    let first = portfolio::write(&first, &settings, [Column { key: "When", label: "Status", field: Field::Text, .. }, Column { key: "Team", label: "Team", field: Field::Text, .. }], [(
+        "schedule",
+        [("When", text.clone(), None)],
+    )])?;
     let date = "D:20261228080000Z";
     let (second, ()) = raw_pdf([b""])?.rewrite(|structure| {
         let stream = structure.try_add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, b"published".to_vec()))?;
@@ -156,9 +154,8 @@ fn nested_collection_keeps_independent_row_edits_and_appends_column_order() -> R
         let values = structure.try_add_object(dictionary! { "Existing" => text_string("Retained") })?;
         let file = dictionary! { "Type" => "Filespec", "F" => text_string("entries.csv"), "EF" => dictionary! { "F" => stream }, "CI" => values };
         let shared = structure.try_add_object(file.clone())?;
-        let list = structure.try_add_object(vec![
-            text_string("inline"), Object::Dictionary(file), text_string("mirror"), Object::Reference(shared), text_string("original"), Object::Reference(shared),
-        ])?;
+        let list =
+            structure.try_add_object(vec![text_string("inline"), Object::Dictionary(file), text_string("mirror"), Object::Reference(shared), text_string("original"), Object::Reference(shared)])?;
         let leaf = structure.try_add_object(dictionary! { "Names" => list, "Limits" => vec![text_string("inline"), text_string("original")] })?;
         let root = structure.try_add_object(dictionary! { "Kids" => vec![Object::Reference(leaf)] })?;
         let schema = structure.try_add_object(dictionary! { "Existing" => dictionary! { "N" => text_string("Existing column"), "Subtype" => "S", "O" => 5_i64 } })?;
@@ -173,17 +170,12 @@ fn nested_collection_keeps_independent_row_edits_and_appends_column_order() -> R
     })?;
     let mut settings = Collection::default();
     settings.initial_document = Some("inline".to_owned());
-    let updated = portfolio::write(
-        &document,
-        &settings,
-        [Column { key: "Label", label: "Label", field: Field::Text, .. }, Column { key: "Mass", label: "Mass", field: Field::Number, .. }],
-        [
-            ("inline", [("Label", CollectionValue::Text("Inline".to_owned()), None)]),
-            ("inline", [("Mass", CollectionValue::Number(5.0), Some("kg "))]),
-            ("original", [("Label", CollectionValue::Text("Shared".to_owned()), None)]),
-            ("mirror", [("Mass", CollectionValue::Number(8.0), Some("kg "))]),
-        ],
-    )?;
+    let updated = portfolio::write(&document, &settings, [Column { key: "Label", label: "Label", field: Field::Text, .. }, Column { key: "Mass", label: "Mass", field: Field::Number, .. }], [
+        ("inline", [("Label", CollectionValue::Text("Inline".to_owned()), None)]),
+        ("inline", [("Mass", CollectionValue::Number(5.0), Some("kg "))]),
+        ("original", [("Label", CollectionValue::Text("Shared".to_owned()), None)]),
+        ("mirror", [("Mass", CollectionValue::Number(8.0), Some("kg "))]),
+    ])?;
     let engine = updated.engine()?;
     let opened = engine.viewer_settings()?.collection.ok_or(Location::caller())?;
     assert_eq!(opened.initial_document.as_deref(), Some("inline"));
@@ -214,7 +206,7 @@ fn collection_text_selection_refuses_distinct_raw_keys_that_decode_to_the_same_n
         };
         let first = file(b"first")?;
         let second = file(b"second")?;
-        let values = vec![text_string("A"), first.into(), Object::string_literal([0xfe, 0xff, 0, b'A'].as_slice()), second.into()];
+        let values = vec![text_string("A"), first.into(), Object::string_literal([0xFE, 0xFF, 0, b'A'].as_slice()), second.into()];
         structure.catalog_mut()?.set(b"Names", dictionary! { "EmbeddedFiles" => dictionary! { "Names" => values } });
         Ok(())
     })?;
@@ -256,7 +248,8 @@ fn detaching_one_scope_identity_preserves_other_specs_that_share_a_payload() -> 
 #[test]
 fn replacement_moves_only_the_selected_stream_variant_and_its_aliases() -> Result<(), Failure> {
     let (document, [main, other, standard, legacy]) = raw_pdf([b""])?.rewrite(|structure| {
-        let params = dictionary! { "Size" => 8_i64, "ModDate" => text_string("D:20260101000000Z"), "CheckSum" => Object::string_literal(b"\xc0\x0f\x0c\x46\x75\xb9\x1f\xb8\xb9\x18\xe4\x07\x9a\x0b\x1b\xac") };
+        let params =
+            dictionary! { "Size" => 8_i64, "ModDate" => text_string("D:20260101000000Z"), "CheckSum" => Object::string_literal(b"\xc0\x0f\x0c\x46\x75\xb9\x1f\xb8\xb9\x18\xe4\x07\x9a\x0b\x1b\xac") };
         let standard = structure.try_add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile", "Subtype" => "text/plain", "Params" => params }, b"standard".to_vec()))?;
         let legacy = structure.try_add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, b"legacy".to_vec()))?;
         let main = structure.try_add_object(dictionary! {
@@ -276,12 +269,14 @@ fn replacement_moves_only_the_selected_stream_variant_and_its_aliases() -> Resul
     assert_eq!(second.files.first().bytes()?.as_ref(), b"standard");
     let revised_content = br#"{"material":"6061"}"#;
     let modified: Timestamp = "2026-12-28T00:10:00Z".parse()?;
-    let rewritten = attachments::revise(&document, |file| (file.id == Some(main)).then(|| Revision {
-        filename: Some("改訂.json"),
-        description: Some(Description::Set("Edited")),
-        payload: Some(Replacement { bytes: revised_content.to_vec(), media_type: Some(b"application/json"), modified: Some(modified), .. }),
-        ..
-    }))?;
+    let rewritten = attachments::revise(&document, |file| {
+        (file.id == Some(main)).then(|| Revision {
+            filename: Some("改訂.json"),
+            description: Some(Description::Set("Edited")),
+            payload: Some(Replacement { bytes: revised_content.to_vec(), media_type: Some(b"application/json"), modified: Some(modified), .. }),
+            ..
+        })
+    })?;
     let updated = attachments::read(&rewritten)?;
     let [edited, shared] = updated.as_array::<2>().ok_or(Location::caller())?;
     assert_eq!(edited.description.as_deref(), Some("Edited"));
@@ -357,16 +352,19 @@ fn removing_the_initial_attachment_prunes_only_its_local_embedded_action(#[case]
     let (document, [local, external, shared]) = embedded_navigation(alias)?;
     let document = match chain_length {
         0 => document,
-        count => document.rewrite(|structure| {
-            let mut action = structure.get_dictionary(local)?.get(b"A")?.as_dict()?.clone();
-            let fallback = action.remove(b"Next").ok_or_else(|| lopdf::Error::DictKey("Next".to_owned()))?;
-            let removed = structure.try_add_object(action.clone())?;
-            let mut sequence = vec![Object::Reference(removed); count];
-            sequence.push(fallback);
-            action.set(b"Next", sequence);
-            structure.get_dictionary_mut(local)?.set(b"A", action);
-            Ok(())
-        })?.0,
+        count =>
+            document
+                .rewrite(|structure| {
+                    let mut action = structure.get_dictionary(local)?.get(b"A")?.as_dict()?.clone();
+                    let fallback = action.remove(b"Next").ok_or_else(|| lopdf::Error::DictKey("Next".to_owned()))?;
+                    let removed = structure.try_add_object(action.clone())?;
+                    let mut sequence = vec![Object::Reference(removed); count];
+                    sequence.push(fallback);
+                    action.set(b"Next", sequence);
+                    structure.get_dictionary_mut(local)?.set(b"A", action);
+                    Ok(())
+                })?
+                .0,
     };
     let removed = attachments::remove(&document, |_| true)?;
     assert!(attachments::read(&removed)?.is_empty());

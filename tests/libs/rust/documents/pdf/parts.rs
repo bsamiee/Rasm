@@ -1,7 +1,6 @@
-use core::assert_matches;
-use core::iter;
 use core::ops::Range;
 use core::panic::Location;
+use core::{assert_matches, iter};
 
 use lopdf::{Object, decode_text_string, dictionary, text_string};
 use nonempty_collections::{NEVec, nev};
@@ -13,7 +12,7 @@ use rstest::rstest;
 use crate::errors::Failure;
 use crate::fixtures::raw_pdf;
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn associates_print_jobs_and_finishing_with_actual_page_ranges() -> Result<(), Failure> {
@@ -23,10 +22,11 @@ fn associates_print_jobs_and_finishing_with_actual_page_ranges() -> Result<(), F
             root: Part {
                 content: Content::Children(nev![
                     Part {
-                        content: Content::Children(nev![
-                            Part { content: Content::Pages(0..1), metadata: Some(dictionary! { "Stock" => Object::Name(b"Coated".to_vec()) }), .. },
-                            Part { content: Content::Pages(1..3), metadata: Some(dictionary! { "Stock" => Object::Name(b"Text".to_vec()) }), .. },
-                        ]),
+                        content: Content::Children(nev![Part { content: Content::Pages(0..1), metadata: Some(dictionary! { "Stock" => Object::Name(b"Coated".to_vec()) }), .. }, Part {
+                            content: Content::Pages(1..3),
+                            metadata: Some(dictionary! { "Stock" => Object::Name(b"Text".to_vec()) }),
+                            ..
+                        },]),
                         metadata: Some(dictionary! { "Recipient" => text_string("Élodie"), "Reprint" => true }),
                         ..
                     },
@@ -60,9 +60,11 @@ fn associates_print_jobs_and_finishing_with_actual_page_ranges() -> Result<(), F
     assert_eq!(raw.get_dictionary(page_ids[2])?.get(b"DPart")?.as_reference()?, pages);
 
     let parts = read(&document)?.ok_or(Location::caller())?;
-    let selected = parts.records().filter(|part| {
-        part.metadata.as_ref().and_then(|metadata| metadata.as_hashmap().get(b"Reprint".as_slice())) == Some(&Object::Boolean(true))
-    }).flat_map(Part::pages).collect::<Vec<_>>();
+    let selected = parts
+        .records()
+        .filter(|part| part.metadata.as_ref().and_then(|metadata| metadata.as_hashmap().get(b"Reprint".as_slice())) == Some(&Object::Boolean(true)))
+        .flat_map(Part::pages)
+        .collect::<Vec<_>>();
     assert_eq!(selected, [0, 1, 2]);
     let extracted = split(&document, [NEVec::try_from_vec(selected).ok_or(Location::caller())?], "Document parts test")?;
     let [reprint] = extracted.as_array::<1>().ok_or(Location::caller())?;
@@ -90,7 +92,9 @@ fn preserves_indirect_metadata_attachments_and_unrelated_document_state() -> Res
         let last = updates.try_new_object_id()?;
         let stock = updates.try_add_object(dictionary! { "Type" => Object::Name(b"CIP4_MediaIntent".to_vec()), "Grammage" => 90 })?;
         let metadata = updates.try_add_object(dictionary! { "Stock" => stock })?;
-        let files = updates.try_add_object(vec![Object::Dictionary(dictionary! { "Type" => Object::Name(b"Filespec".to_vec()), "F" => text_string("setup.xml"), "AFRelationship" => Object::Name(b"Data".to_vec()) })])?;
+        let files = updates.try_add_object(vec![Object::Dictionary(
+            dictionary! { "Type" => Object::Name(b"Filespec".to_vec()), "F" => text_string("setup.xml"), "AFRelationship" => Object::Name(b"Data".to_vec()) },
+        )])?;
         let pages = prior.page_iter().collect::<Vec<_>>();
         let children = updates.try_add_object(vec![Object::Array(vec![first.into()]), Object::Array(vec![last.into()])])?;
         updates.set_object(root, dictionary! { "DPartRootNode" => parent, "RecordLevel" => 1 });

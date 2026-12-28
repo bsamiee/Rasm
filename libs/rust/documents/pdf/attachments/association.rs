@@ -33,9 +33,8 @@ pub fn associate<'data>(document: &Document, associations: impl IntoIterator<Ite
 
 pub(super) fn gather<'document>(structure: &'document lopdf::Document, bind: &mut impl FnMut(&'document Object, Location<'document>) -> Result<(), lopdf::Error>) -> Result<(), lopdf::Error> {
     let mut ancestry = Vec::new();
-    reachable(structure)?.try_for_each(|(object, root)| visit(structure, root, &mut ancestry, &mut |path, property, specification| {
-        bind(specification, Location::Associated { object, path: path.to_vec(), property })
-    }))
+    reachable(structure)?
+        .try_for_each(|(object, root)| visit(structure, root, &mut ancestry, &mut |path, property, specification| bind(specification, Location::Associated { object, path: path.to_vec(), property })))
 }
 
 pub(super) fn edit<'document, 'location, T>(
@@ -47,8 +46,8 @@ pub(super) fn edit<'document, 'location, T>(
     owners.into_iter().sorted_by_key(|((_, path, _), _)| Reverse(path.len())).try_for_each(|((id, owner, key), edits)| {
         let original = array(previous, at(previous, id, &owner)?, key)?;
         let edited = array(structure, at(structure, id, &owner)?, key)?;
-        let kept = iter::zip(original, edited).map(|(before, after)| resolved(previous, before).map(|file| change(&edits, file, after)))
-            .filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
+        let kept =
+            iter::zip(original, edited).map(|(before, after)| resolved(previous, before).map(|file| change(&edits, file, after))).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
         let revised = owner.iter().try_fold(structure.get_object_mut(id)?, |object, step| match step {
             Step::Key(field) => dictionary_mut(object)?.get_mut(field),
             Step::Index(index) => object.as_array_mut()?.get_mut(*index).ok_or(lopdf::Error::InvalidOffset(*index)),
@@ -60,9 +59,7 @@ pub(super) fn edit<'document, 'location, T>(
 
 // --- [LINKING]
 
-fn associate_files(
-    previous: &lopdf::Document, structure: &mut lopdf::Document, owners: &BTreeMap<ObjectId, Option<&[u8]>>, files: &[Attachment<'_>],
-) -> Result<(), lopdf::Error> {
+fn associate_files(previous: &lopdf::Document, structure: &mut lopdf::Document, owners: &BTreeMap<ObjectId, Option<&[u8]>>, files: &[Attachment<'_>]) -> Result<(), lopdf::Error> {
     let reachable = structure.traverse_objects(|_| {});
     let mut mapped = HashMap::new();
     let mut variant = |target: &mut lopdf::Document, file: &Attachment<'_>, relationship| {
@@ -73,15 +70,22 @@ fn associate_files(
         Ok::<_, lopdf::Error>(Object::Reference(id))
     };
     owners.iter().try_for_each(|(&owner, &relationship)| {
-        let mut revised = files.iter().map(|file| {
-            let specification = ptr::from_ref(file.specification);
-            let replacement = relationship.map(|role| variant(structure, file, role)).transpose()?;
-            Ok::<_, lopdf::Error>((specification, replacement))
-        }).collect::<Result<IndexMap<_, _>, _>>()?;
-        let mut items = array(previous, dictionary(previous.get_object(owner)?)?, AF)?.iter().map(|item| {
-            let pointer = ptr::from_ref(resolved(previous, item)?);
-            Ok::<_, lopdf::Error>(revised.get_mut(&pointer).map_or_else(|| Some(item.clone()), Option::take))
-        }).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
+        let mut revised = files
+            .iter()
+            .map(|file| {
+                let specification = ptr::from_ref(file.specification);
+                let replacement = relationship.map(|role| variant(structure, file, role)).transpose()?;
+                Ok::<_, lopdf::Error>((specification, replacement))
+            })
+            .collect::<Result<IndexMap<_, _>, _>>()?;
+        let mut items = array(previous, dictionary(previous.get_object(owner)?)?, AF)?
+            .iter()
+            .map(|item| {
+                let pointer = ptr::from_ref(resolved(previous, item)?);
+                Ok::<_, lopdf::Error>(revised.get_mut(&pointer).map_or_else(|| Some(item.clone()), Option::take))
+            })
+            .filter_map(Result::transpose)
+            .collect::<Result<Vec<_>, _>>()?;
         items.extend(revised.into_values().flatten());
         set_array(structure, owner, AF, items)
     })?;
@@ -103,11 +107,19 @@ fn register_variant(structure: &mut lopdf::Document, file: &Attachment<'_>, rela
 }
 
 fn embed_media_type(structure: &mut lopdf::Document, source: &Dictionary) -> Result<(), lopdf::Error> {
-    let embedded = nested(structure, source, &[EF])?.into_iter().flat_map(Dictionary::iter).map(|(_, object)| structure.dereference(object))
-        .filter_map(|result| result.map(|(id, object)| match object {
-            Object::Stream(stream) if !stream.dict.has(SUBTYPE) => id,
-            _ => None,
-        }).transpose()).collect::<Result<BTreeSet<_>, _>>()?;
+    let embedded = nested(structure, source, &[EF])?
+        .into_iter()
+        .flat_map(Dictionary::iter)
+        .map(|(_, object)| structure.dereference(object))
+        .filter_map(|result| {
+            result
+                .map(|(id, object)| match object {
+                    Object::Stream(stream) if !stream.dict.has(SUBTYPE) => id,
+                    _ => None,
+                })
+                .transpose()
+        })
+        .collect::<Result<BTreeSet<_>, _>>()?;
     embedded.into_iter().try_for_each(|id| {
         structure.get_object_mut(id)?.as_stream_mut()?.dict.set(SUBTYPE, Object::Name(BINARY_MEDIA_TYPE.to_vec()));
         Ok(())
@@ -136,8 +148,10 @@ where F: FnMut(&[Step<'document>], &'document [u8], &'document Object) -> Result
 }
 
 fn at<'document>(structure: &'document lopdf::Document, object: ObjectId, path: &[Step<'_>]) -> Result<&'document Dictionary, lopdf::Error> {
-    path.iter().try_fold(structure.get_object(object)?, |object, step| match step {
-        Step::Key(key) => dictionary(object)?.get(key),
-        Step::Index(index) => object.as_array()?.get(*index).ok_or(lopdf::Error::InvalidOffset(*index)),
-    }).and_then(dictionary)
+    path.iter()
+        .try_fold(structure.get_object(object)?, |object, step| match step {
+            Step::Key(key) => dictionary(object)?.get(key),
+            Step::Index(index) => object.as_array()?.get(*index).ok_or(lopdf::Error::InvalidOffset(*index)),
+        })
+        .and_then(dictionary)
 }

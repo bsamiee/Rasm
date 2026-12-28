@@ -24,13 +24,10 @@ fn composites_around_the_original_content_without_inheriting_its_graphics_state(
     let original = raw_pdf([b"1 0 0 1 25 0 cm 0 0 1 rg 0 0 70 100 re f BT /F1 14 Tf 0 40 Td (Original) Tj ET % original"])?;
     let red = raw_pdf([b"1 0 0 rg 0 0 200 100 re f"])?;
     let source = Placement { source: (&red, 0), .. };
-    let output = compose(
-        &original,
-        [
-            (0, Addition { stacking: Stacking::Background, artwork: source, .. }),
-            (0, Addition { artwork: Placement { clip: Some(Rect::new(75.0, 0.0, 90.0, 100.0)), ..source }, .. }),
-        ],
-    )?;
+    let output = compose(&original, [
+        (0, Addition { stacking: Stacking::Background, artwork: source, .. }),
+        (0, Addition { artwork: Placement { clip: Some(Rect::new(75.0, 0.0, 90.0, 100.0)), ..source }, .. }),
+    ])?;
 
     assert!(output.bytes().starts_with(original.bytes()));
     assert_eq!(extract(&output, [0], PdfDocument::extract_text)?[0].trim(), "Original");
@@ -87,7 +84,9 @@ fn places_in_physical_display_space_without_changing_sibling_resources() -> Resu
     let output = compose(&original, [(0, Addition { artwork, .. })])?;
     let images = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
     assert_eq!(images.dimensions(), (160, 280));
-    assert_eq!([(32, 50), (35, 50), (82, 50), (84, 50), (50, 66)].map(|(x, y)| images.get_pixel(x, y).0), [[255, 255, 255, 255], [0, 255, 0, 255], [0, 255, 0, 255], [255, 255, 255, 255], [255, 255, 255, 255]]);
+    assert_eq!([(32, 50), (35, 50), (82, 50), (84, 50), (50, 66)].map(|(x, y)| images.get_pixel(x, y).0), [[255, 255, 255, 255], [0, 255, 0, 255], [0, 255, 0, 255], [255, 255, 255, 255], [
+        255, 255, 255, 255
+    ]]);
     let before = original.structure()?;
     let after = output.structure()?;
     let sibling = after.page_iter().nth(1).ok_or(Location::caller())?;
@@ -106,13 +105,10 @@ fn retains_imported_hidden_groups_and_can_bind_the_placement_to_a_target_group()
     let target_groups = groups(&target)?;
     let (target_group, original) = target_groups.first().ok_or(Location::caller())?;
     let green = raw_pdf([b"0 1 0 rg 0 0 200 100 re f"])?;
-    let output = compose(
-        &target,
-        [
-            (0, Addition { artwork: Placement { source: (&green, 0), clip: Some(Rect::new(50.0, 0.0, 100.0, 100.0)), .. }, group: Some(*target_group), .. }),
-            (0, Addition { artwork: Placement { source: (&source, 0), .. }, .. }),
-        ],
-    )?;
+    let output = compose(&target, [
+        (0, Addition { artwork: Placement { source: (&green, 0), clip: Some(Rect::new(50.0, 0.0, 100.0, 100.0)), .. }, group: Some(*target_group), .. }),
+        (0, Addition { artwork: Placement { source: (&source, 0), .. }, .. }),
+    ])?;
     let all = groups(&output)?;
     assert_eq!(all.first(), target_groups.first());
     assert_eq!(all.get(1).map(|(_, group)| (group.name.as_ref(), group.view, group.print)), Some(("Inspection", Visibility::Hidden, Visibility::Visible)));
@@ -140,7 +136,8 @@ fn resource_names_are_allocated_without_shadowing_existing_form_names() -> Resul
     let original = raw_pdf([b""])?;
     let (original, (name, form)) = original.rewrite(|structure| {
         let page = structure.page_iter().next().ok_or(lopdf::Error::ObjectIdMismatch)?;
-        let mut stream = lopdf::Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 200.into(), 100.into()] }, b"0 0 1 rg 0 0 200 100 re f".to_vec());
+        let mut stream =
+            lopdf::Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 200.into(), 100.into()] }, b"0 0 1 rg 0 0 200 100 re f".to_vec());
         stream.dict.set(b"Resources", lopdf::Dictionary::new());
         let form = structure.try_add_object(stream)?;
         let name = format!("R{}g0", structure.max_id + 1);

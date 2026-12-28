@@ -43,38 +43,42 @@ impl Separations {
     pub fn ink_areas(&self, region: Rect) -> impl Iterator<Item = (&str, Area)> {
         let area = self.pixels_to_page.inverse().transform_rect_bbox(region.abs().intersect(self.size.to_rect()));
         let pixels = area.intersect(Size::new(f64::from(self.grid.width), f64::from(self.grid.height)).to_rect());
-        let samples = |start: f64, end: f64, limit: u32| {
-            start.to_int_saturating::<u32>().min(limit)..end.ceil().to_int_saturating::<u32>().min(limit)
-        };
+        let samples = |start: f64, end: f64, limit: u32| start.to_int_saturating::<u32>().min(limit)..end.ceil().to_int_saturating::<u32>().min(limit);
         let columns = samples(pixels.x0, pixels.x1, self.grid.width);
         let rows = samples(pixels.y0, pixels.y1, self.grid.height);
         let unit = self.pixels_to_page.determinant() / (POINTS_PER_INCH.powi(2) * f64::from(u8::MAX));
         self.plates.iter().map(move |plate| {
-            let coverage = rows.clone().map(|y| {
-                let row = y as usize * plate.width as usize;
-                let inks = &plate.data[row + columns.start as usize..row + columns.end as usize];
-                let ink = match inks {
-                    [] => 0.,
-                    [single] => f64::from(*single) * pixels.width(),
-                    [first, full @ .., last] => {
-                        let left = f64::from(columns.start) + 1. - pixels.x0;
-                        let right = pixels.x1 - f64::from(columns.end - 1);
-                        let middle = full.iter().copied().map(u64::from).sum::<u64>() as f64;
-                        left.mul_add(f64::from(*first), right.mul_add(f64::from(*last), middle))
-                    }
-                };
-                ink * (pixels.y1.min(f64::from(y) + 1.) - pixels.y0.max(f64::from(y)))
-            }).sum::<f64>();
+            let coverage = rows
+                .clone()
+                .map(|y| {
+                    let row = y as usize * plate.width as usize;
+                    let inks = &plate.data[row + columns.start as usize..row + columns.end as usize];
+                    let ink = match inks {
+                        [] => 0.0,
+                        [single] => f64::from(*single) * pixels.width(),
+                        [first, full @ .., last] => {
+                            let left = f64::from(columns.start) + 1.0 - pixels.x0;
+                            let right = pixels.x1 - f64::from(columns.end - 1);
+                            let middle = full.iter().copied().map(u64::from).sum::<u64>() as f64;
+                            left.mul_add(f64::from(*first), right.mul_add(f64::from(*last), middle))
+                        }
+                    };
+                    ink * (pixels.y1.min(f64::from(y) + 1.0) - pixels.y0.max(f64::from(y)))
+                })
+                .sum::<f64>();
             (plate.ink_name.as_str(), Area::new::<square_inch>(coverage * unit))
         })
     }
 
     pub fn limit(&mut self, percent: f32) -> Result<[TacReport; 2], PdfError> {
         let before = tac_report(&self.plates, percent, false)?;
-        let after = before.exceeds_limit().then(|| {
-            limit_total_area_coverage(&mut self.plates, percent)?;
-            tac_report(&self.plates, percent, false)
-        }).transpose()?;
+        let after = before
+            .exceeds_limit()
+            .then(|| {
+                limit_total_area_coverage(&mut self.plates, percent)?;
+                tac_report(&self.plates, percent, false)
+            })
+            .transpose()?;
         self.before_limit = Some(before);
         Ok([before, after.unwrap_or(before)])
     }

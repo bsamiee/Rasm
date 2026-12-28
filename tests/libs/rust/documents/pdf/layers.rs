@@ -10,8 +10,8 @@ use nonempty_collections::nev;
 use pdf_oxide::annotations::LinkAction;
 use pdf_oxide::compliance::PdfXLevel;
 use pdf_oxide::optional_content::OcOrderItem;
-use rasm_drawing::pages::Layer;
 use rasm_drawing::Visibility;
+use rasm_drawing::pages::Layer;
 use rasm_pdf::authoring::author;
 use rasm_pdf::authoring::standards::{Press, Standards};
 use rasm_pdf::extraction::paths;
@@ -39,11 +39,15 @@ fn empty_layer_does_not_shift_content_associations(#[case] insertion: usize) -> 
 
     let extracted = paths(&pdf, [0], None, TOLERANCE)?;
     let page = extracted.first().ok_or(Location::caller())?;
-    let actual = page.marks.iter().map(|mark| {
-        let layer = mark.layer.ok_or(Location::caller())?;
-        let group = groups.iter().find(|&&((id, generation), _)| id == layer.obj_number && i32::from(generation) == layer.gen_number).ok_or(Location::caller())?;
-        Ok::<_, Failure>((group.1.name.as_ref(), mark.display_path().bounding_box()))
-    }).collect::<Result<Vec<_>, _>>()?;
+    let actual = page
+        .marks
+        .iter()
+        .map(|mark| {
+            let layer = mark.layer.ok_or(Location::caller())?;
+            let group = groups.iter().find(|&&((id, generation), _)| id == layer.obj_number && i32::from(generation) == layer.gen_number).ok_or(Location::caller())?;
+            Ok::<_, Failure>((group.1.name.as_ref(), mark.display_path().bounding_box()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(actual, vec![("Walls", Rect::new(10.0, 12.0, 50.0, 39.0)), ("Doors", Rect::new(70.0, 60.0, 92.0, 87.0))]);
     Ok(())
 }
@@ -126,9 +130,7 @@ fn adding_equal_names_allocates_independent_groups_in_one_revision() -> Result<(
 
 #[test]
 fn editing_default_visibility_keeps_other_usage_and_alternate_controls() -> Result<(), Failure> {
-    let layers = [("Frame", 0.0), ("Labels", 60.0)].into_iter()
-        .map(|(name, x)| filled_layer(name.into(), [(Rect::new(x, 0.0, x + 40.0, 40.0), [0.1; 3])]))
-        .collect::<Result<_, _>>()?;
+    let layers = [("Frame", 0.0), ("Labels", 60.0)].into_iter().map(|(name, x)| filled_layer(name.into(), [(Rect::new(x, 0.0, x + 40.0, 40.0), [0.1; 3])])).collect::<Result<_, _>>()?;
     let source = author([simple_page(Size::new(100.0, 100.0), layers)?], base_options()?)?;
     let [first, second] = groups(&source)?.try_into().map_err(|_| Location::caller())?;
     let (source, ()) = source.rewrite(|structure| {
@@ -163,10 +165,7 @@ fn editing_default_visibility_keeps_other_usage_and_alternate_controls() -> Resu
 
 #[test]
 fn distinct_equal_labels_follow_their_own_order_and_visibility() -> Result<(), Failure> {
-    let layers = [
-        filled_layer("Variant".into(), [(Rect::new(0., 0., 40., 40.), [1.0, 0.0, 0.0])])?,
-        filled_layer("Variant".into(), [(Rect::new(50., 0., 90., 40.), [0.0, 1.0, 0.0])])?,
-    ];
+    let layers = [filled_layer("Variant".into(), [(Rect::new(0.0, 0.0, 40.0, 40.0), [1.0, 0.0, 0.0])])?, filled_layer("Variant".into(), [(Rect::new(50.0, 0.0, 90.0, 40.0), [0.0, 1.0, 0.0])])?];
     let page = || simple_page(Size::new(100.0, 100.0), layers.to_vec());
     let document = author([page()?, page()?], base_options()?)?;
     let mut session = Session::new(&document)?.ok_or(Location::caller())?;
@@ -187,7 +186,7 @@ fn distinct_equal_labels_follow_their_own_order_and_visibility() -> Result<(), F
 fn alternate_config_inherits_only_missing_lists_and_keeps_radio_and_locked_state() -> Result<(), Failure> {
     let layers = [("First", 0.0), ("Second", 25.0), ("Fixed", 50.0), ("Other", 75.0)]
         .into_iter()
-        .map(|(name, x)| filled_layer(name.into(), [(Rect::new(x, 0., x + 24., 40.), [0.1; 3])]))
+        .map(|(name, x)| filled_layer(name.into(), [(Rect::new(x, 0.0, x + 24.0, 40.0), [0.1; 3])]))
         .collect::<Result<_, _>>()?;
     let target = author([simple_page(Size::new(100.0, 100.0), layers)?], base_options()?)?;
     let (document, ()) = target.rewrite(|structure| {
@@ -261,7 +260,7 @@ fn alternate_config_inherits_only_missing_lists_and_keeps_radio_and_locked_state
 
 #[test]
 fn print_preview_applies_usage_without_changing_live_layer_choices() -> Result<(), Failure> {
-    let layer = Layer { print: Visibility::Hidden, ..filled_layer("Screen registration".into(), [(Rect::new(0., 0., 40., 40.), [1.0, 0.0, 0.0])])? };
+    let layer = Layer { print: Visibility::Hidden, ..filled_layer("Screen registration".into(), [(Rect::new(0.0, 0.0, 40.0, 40.0), [1.0, 0.0, 0.0])])? };
     let document = author([simple_page(Size::new(100.0, 100.0), vec![layer])?], base_options()?)?;
     let session = Session::new(&document)?.ok_or(Location::caller())?;
     let id = session.inventory.groups.first().ok_or(Location::caller())?.id;
@@ -276,17 +275,14 @@ fn print_preview_applies_usage_without_changing_live_layer_choices() -> Result<(
 #[case::x4(PdfXLevel::X4)]
 #[case::x6(PdfXLevel::X6)]
 fn press_variants_have_named_configurations_without_automatic_usage(#[case] level: PdfXLevel) -> Result<(), Failure> {
-    let options = rasm_pdf::authoring::Options {
-        standards: Standards { press: Some(Press::new(level, cmyk_intent()?)?), .. },
-        ..base_options()?.clone()
-    };
+    let options = rasm_pdf::authoring::Options { standards: Standards { press: Some(Press::new(level, cmyk_intent()?)?), .. }, ..base_options()?.clone() };
     let layer = filled_layer("Packaging".into(), [(Rect::new(5.0, 5.0, 20.0, 20.0), [0.0; 3])])?;
     let page = || simple_page(Size::new(100.0, 100.0), vec![layer.clone()]);
     let result = author([page()?], &options)?;
     let graph = result.structure()?;
     let configuration: &Dictionary = graph.catalog()?.get_deref(b"OCProperties", graph)?.as_dict()?.get_deref(b"D", graph)?.as_dict()?;
     assert!(!configuration.has(b"AS"));
-    assert!(!configuration.get(b"Name")?.as_str()?.is_empty());
+    assert_ne!(configuration.get(b"Name")?.as_str()?, b"");
     let source = groups(&result)?.into_iter().next().ok_or(Location::caller())?;
     let split = (source.0, Group { print: Visibility::Hidden, ..source.1 });
     assert_matches!(set(&result, "proof", [split]), Err(PdfError::Named { refusal: Refusal::Usage, .. }));

@@ -16,7 +16,7 @@ use uom::si::area::square_inch;
 use crate::errors::Failure;
 use crate::fixtures::{raster, raw_pages};
 
-// --- [FIXTURES] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn sheet(print_only_variants: bool) -> Result<Document, Failure> {
     let mut pdf = Pdf::new();
@@ -29,15 +29,7 @@ fn sheet(print_only_variants: bool) -> Result<Document, Failure> {
     let mut painted = Content::new();
     let entries = spots.map(|(ink, label, print, tint, [left, bottom, width, height])| {
         let [group, color] = [ids.bump(), ids.bump()];
-        pdf.indirect(group)
-            .dict()
-            .pair(Name(b"Type"), Name(b"OCG"))
-            .pair(Name(b"Name"), TextStr(label))
-            .insert(Name(b"Usage"))
-            .dict()
-            .insert(Name(b"Print"))
-            .dict()
-            .pair(Name(b"PrintState"), print);
+        pdf.indirect(group).dict().pair(Name(b"Type"), Name(b"OCG")).pair(Name(b"Name"), TextStr(label)).insert(Name(b"Usage")).dict().insert(Name(b"Print")).dict().pair(Name(b"PrintState"), print);
         let mut separation = pdf.color_space(color).separation(ink);
         separation.alternate_color_space().device_rgb();
         separation.tint_exponential().domain([0.0, 1.0]).c0([1.0; 3]).c1([1.0, 0.0, 0.0]).n(1.0);
@@ -48,9 +40,7 @@ fn sheet(print_only_variants: bool) -> Result<Document, Failure> {
     let [(_, foil, _), (_, varnish, _), (_, cut, _)] = entries;
     let contents = painted.finish();
     let (tree, _) = raw_pages(&mut pdf, &mut ids, [72.0, 50.0], [contents.as_slice()], |_, page| {
-        page.crop_box(pdf_writer::Rect::new(14.0, 23.0, 64.25, 45.5))
-            .rotate(270)
-            .pair(Name(b"UserUnit"), 2.0);
+        page.crop_box(pdf_writer::Rect::new(14.0, 23.0, 64.25, 45.5)).rotate(270).pair(Name(b"UserUnit"), 2.0);
         let mut resources = page.resources();
         resources.insert(Name(b"Properties")).dict().pairs(entries.map(|(ink, group, _)| (ink, group)));
         resources.color_spaces().pairs(entries.map(|(ink, _, color)| (ink, color)));
@@ -73,11 +63,9 @@ fn sheet(print_only_variants: bool) -> Result<Document, Failure> {
     Document::new(pdf.finish(), None).map_err(Failure::from)
 }
 
-fn ink(page: &Separations, point: Point, name: &str) -> u8 {
-    page.sample(point).into_iter().flatten().find_map(|(found, tint)| (name == found).then_some(tint)).unwrap_or_default()
-}
+fn ink(page: &Separations, point: Point, name: &str) -> u8 { page.sample(point).into_iter().flatten().find_map(|(found, tint)| (name == found).then_some(tint)).unwrap_or_default() }
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::all_groups(false, 0)]
@@ -110,9 +98,7 @@ fn printing_uses_spot_identity_for_equal_layer_names_and_preserves_the_session(#
     assert_eq!(tint, u8::MAX.div_ceil(2));
     assert_eq!(ink(&Output::Ink("Varnish").page(preview.as_ref(), 0, dpi)?, varnish_center, "Varnish"), tint);
     assert_eq!(ink(&plates, Point::new(32.25, 98.25), "Cut"), cut_tint);
-    let cropped = plates.ink_areas(Rect::new(29.0, 100.25, 37.0, 101.25))
-        .find(|(name, _)| *name == "Cut")
-        .map_or(0.0, |(_, area)| area.get::<square_inch>() * 72.0_f64.powi(2));
+    let cropped = plates.ink_areas(Rect::new(29.0, 100.25, 37.0, 101.25)).find(|(name, _)| *name == "Cut").map_or(0.0, |(_, area)| area.get::<square_inch>() * 72.0_f64.powi(2));
     assert_abs_diff_eq!(cropped, 8.0 * 0.25 * f64::from(cut_tint) / f64::from(u8::MAX), epsilon = 1.0e-9);
     assert_eq!(groups.map(|id| session.visibility(id)), [Some(Visibility::Visible), Some(Visibility::Hidden), Some(Visibility::Visible)]);
     Ok(())

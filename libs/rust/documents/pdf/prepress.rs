@@ -3,7 +3,8 @@ use core::ops::Range;
 use core::{array, iter};
 
 use hayro_syntax::object::dict::keys::{
-    ARTIFACT, BLEED_BOX, C0, C1, CATALOG, COLORSPACE, CONTENTS, COUNT, DEVICE_CMYK, DOMAIN, EXTENSIONS, FUNCTION_TYPE, KIDS, MEDIA_BOX, N, OCPROPERTIES, PAGE, PAGES, PARENT, RESOURCES, ROOT, SEPARATION, TRIM_BOX, TYPE, XOBJECT,
+    ARTIFACT, BLEED_BOX, C0, C1, CATALOG, COLORSPACE, CONTENTS, COUNT, DEVICE_CMYK, DOMAIN, EXTENSIONS, FUNCTION_TYPE, KIDS, MEDIA_BOX, N, OCPROPERTIES, PAGE, PAGES, PARENT, RESOURCES, ROOT,
+    SEPARATION, TRIM_BOX, TYPE, XOBJECT,
 };
 use itertools::Itertools as _;
 use kurbo::{Affine, Axis, Line, Point, Rect, Size, Vec2};
@@ -17,7 +18,7 @@ use crate::objects::place;
 use crate::placement::{Boundary, Fit, Imported, Placement, area, import_pages, register};
 use crate::{Document, PdfError};
 
-// --- [MODULES] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod intent;
 pub mod parts;
@@ -27,7 +28,7 @@ pub mod processing;
 #[cfg(feature = "separations")]
 pub mod separations;
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Grid {
@@ -43,9 +44,7 @@ impl Grid {
         let bounds = area(bounds)?;
         let side = |available: f64, count: NonZero<usize>, gap: f64| ((count.get() - 1) as f64).mul_add(-gap, available) / count.get() as f64;
         let cell = area(Size::new(side(bounds.width(), columns, gutter.x), side(bounds.height(), rows, gutter.y)).to_rect())?.size();
-        (columns.checked_mul(rows).is_some() && gutter.is_finite() && gutter.x >= 0.0 && gutter.y >= 0.0)
-            .then_some(Self { area: bounds, columns, rows, cell, gutter })
-            .ok_or(PdfError::Area(bounds))
+        (columns.checked_mul(rows).is_some() && gutter.is_finite() && gutter.x >= 0.0 && gutter.y >= 0.0).then_some(Self { area: bounds, columns, rows, cell, gutter }).ok_or(PdfError::Area(bounds))
     }
 
     pub fn fit(available: Rect, cell: Size, gutter: Vec2) -> Result<Self, PdfError> {
@@ -74,11 +73,7 @@ impl Grid {
         })
     }
 
-    pub fn arrange<'document>(
-        self,
-        pages: impl IntoIterator<Item = Option<Placement<'document>>>,
-        fit: Fit,
-    ) -> Result<Vec<Vec<Placement<'document>>>, PdfError> {
+    pub fn arrange<'document>(self, pages: impl IntoIterator<Item = Option<Placement<'document>>>, fit: Fit) -> Result<Vec<Vec<Placement<'document>>>, PdfError> {
         let cells = self.cells();
         let sheets = pages.into_iter().chunks(cells.len());
         sheets
@@ -111,10 +106,7 @@ impl Grid {
             (0..panels).map(move |index| {
                 let position = [(index % columns).abs_diff(flip_x * (columns - 1)), (index / columns).abs_diff(flip_y * (rows - 1))];
                 let (depth, [horizontal, vertical]) = folded_panel(dimensions, position, folds);
-                Panel {
-                    page: 2 * (panels - 1 - depth) + (usize::from(horizontal ^ vertical) ^ face),
-                    transform: [Affine::IDENTITY, Affine::scale(-1.)][usize::from(vertical ^ (flip_y != 0))],
-                }
+                Panel { page: 2 * (panels - 1 - depth) + (usize::from(horizontal ^ vertical) ^ face), transform: [Affine::IDENTITY, Affine::scale(-1.0)][usize::from(vertical ^ (flip_y != 0))] }
             })
         }))
     }
@@ -225,9 +217,7 @@ pub fn crop_marks(trim: Rect, offset: PositiveFinite, length: StrictlyPositiveFi
 
 // --- [WRITING]
 
-pub fn impose(sheets: &NEVec<Sheet<'_>>) -> Result<Document, PdfError> {
-    Document::from_structure(imposed(sheets)?.0)
-}
+pub fn impose(sheets: &NEVec<Sheet<'_>>) -> Result<Document, PdfError> { Document::from_structure(imposed(sheets)?.0) }
 
 pub(crate) fn imposed(sheets: &NEVec<Sheet<'_>>) -> Result<(lopdf::Document, Vec<ObjectId>), PdfError> {
     let mut output = lopdf::Document::new();
@@ -247,12 +237,7 @@ pub(crate) fn imposed(sheets: &NEVec<Sheet<'_>>) -> Result<(lopdf::Document, Vec
     Ok((output, kids))
 }
 
-fn write_sheet(
-    output: &mut lopdf::Document,
-    sheet: &Sheet<'_>,
-    parent: ObjectId,
-    artwork: &Imported,
-) -> Result<ObjectId, PdfError> {
+fn write_sheet(output: &mut lopdf::Document, sheet: &Sheet<'_>, parent: ObjectId, artwork: &Imported) -> Result<ObjectId, PdfError> {
     let media = area(sheet.size.to_rect())?;
     let pdf = Affine::FLIP_Y.then_translate(Vec2::new(0.0, sheet.size.height));
     let to_user = |bounds: Rect| area(bounds).map(|bounds| pdf.transform_rect_bbox(bounds));
@@ -270,21 +255,14 @@ fn write_sheet(
     let contents = output.try_add_object(stream)?;
     let mut page = dictionary! { TYPE => Object::Name(PAGE.to_vec()), PARENT => parent, MEDIA_BOX => edges(media), RESOURCES => resources, CONTENTS => contents };
     [(TRIM_BOX, sheet.trim), (BLEED_BOX, sheet.bleed)].into_iter().try_for_each(|(boundary, bounds)| {
-        let bounds = bounds.map(|bounds| {
-            media.contains_rect(bounds).then(|| to_user(bounds)).ok_or(PdfError::Area(bounds))?
-        }).transpose()?;
+        let bounds = bounds.map(|bounds| media.contains_rect(bounds).then(|| to_user(bounds)).ok_or(PdfError::Area(bounds))?).transpose()?;
         place(&mut page, boundary, bounds.map(|bounds| Object::Array(edges(bounds))));
         Ok::<_, PdfError>(())
     })?;
     output.try_add_object(page).map_err(PdfError::from)
 }
 
-fn registration(
-    resources: &mut Dictionary,
-    operations: &mut Vec<Operation>,
-    stroke: StrictlyPositiveFinite,
-    lines: impl IntoIterator<Item = Line>,
-) -> Result<(), PdfError> {
+fn registration(resources: &mut Dictionary, operations: &mut Vec<Operation>, stroke: StrictlyPositiveFinite, lines: impl IntoIterator<Item = Line>) -> Result<(), PdfError> {
     let process = vec![
         Object::Name(SEPARATION.to_vec()),
         Object::from("All"),
@@ -308,7 +286,4 @@ fn registration(
     Ok(())
 }
 
-fn edges(Rect { x0, y0, x1, y1 }: Rect) -> Vec<Object> {
-    [x0, y0, x1, y1].map(Object::from).into()
-}
-
+fn edges(Rect { x0, y0, x1, y1 }: Rect) -> Vec<Object> { [x0, y0, x1, y1].map(Object::from).into() }

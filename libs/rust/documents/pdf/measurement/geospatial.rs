@@ -39,6 +39,8 @@ pub enum RegistrationError {
     #[error(transparent)]
     Encoding(#[from] serde_json::Error),
     #[error(transparent)]
+    Definition(#[from] serde_path_to_error::Error<serde_json::Error>),
+    #[error(transparent)]
     Text(#[from] Utf8Error),
     #[error(transparent)]
     Epsg(#[from] ParseIntError),
@@ -90,9 +92,8 @@ impl Georeference {
                 let mut measure = GeospatialMeasure::default();
                 measure.gcs = system(source, fields, b"GCS")?;
                 measure.dcs = system(source, fields, b"DCS")?;
-                measure.display_units = array(source, fields, b"PDU")?.iter().map(|value| {
-                    Ok::<_, RegistrationError>(str::from_utf8(resolved(source, value)?.as_name()?)?.to_owned())
-                }).collect::<Result<_, _>>()?;
+                measure.display_units =
+                    array(source, fields, b"PDU")?.iter().map(|value| Ok::<_, RegistrationError>(str::from_utf8(resolved(source, value)?.as_name()?)?.to_owned())).collect::<Result<_, _>>()?;
                 [measure.local_points, measure.geo_points] = controls(source, fields)?;
                 measure.bounds = match entry(source, fields, BOUNDS)? {
                     Some(boundary) => values(source, boundary.as_array()?)?,
@@ -100,10 +101,14 @@ impl Georeference {
                 };
                 let neatline = unit_to_display * polygon(pairs(&measure.bounds).ok_or(RegistrationError::Bounds)?)?;
                 let projected_matrix = match measure.gcs.as_ref() {
-                    Some(system) if iso && system.kind == PROJECTED => entry(source, fields, b"PCSM")?.map(|matrix| {
+                    Some(system)
+                        if iso
+                            && system.kind == PROJECTED
+                            && let Some(matrix) = entry(source, fields, b"PCSM")? =>
+                    {
                         let [xx, xy, _, yx, yy, _, _, _, _, tx, ty, _] = numbers(source, matrix, || RegistrationError::Matrix)?;
-                        invertible(Affine::new([xx, xy, yx, yy, tx, ty])).ok_or(RegistrationError::Matrix)
-                    }).transpose()?,
+                        Some(invertible(Affine::new([xx, xy, yx, yy, tx, ty])).ok_or(RegistrationError::Matrix)?)
+                    }
                     _ => None,
                 };
                 Ok(Some(Self { name, measure, neatline, unit_to_display, clip, iso, projected_matrix }))
@@ -121,8 +126,12 @@ impl Georeference {
             None => {
                 let controls = coordinates.decode(&crs, &self.measure.local_points, &self.measure.geo_points)?.collect::<Result<Vec<_>, _>>()?;
                 coordinates.longitude_extent(controls.iter().map(|(_, point)| point.x))?;
-                let transform = fit(controls.iter().copied())?;
-                let observed = controls.iter().map(|&(local, projected)| (transform * local).distance(projected)).try_fold(0.0_f64, |max, next| next.is_finite().then(|| max.max(next))).ok_or(RegistrationError::Controls)?;
+                let transform = fit(&controls.iter().copied())?;
+                let observed = controls
+                    .iter()
+                    .map(|&(local, projected)| (transform * local).distance(projected))
+                    .try_fold(0.0_f64, |max, next| next.is_finite().then(|| max.max(next)))
+                    .ok_or(RegistrationError::Controls)?;
                 (observed <= tolerance.get()).ok_or(RegistrationError::Residual { observed, tolerance })?;
                 (transform, Some(observed))
             }
@@ -130,7 +139,7 @@ impl Georeference {
         let display_to_crs = invertible(unit_to_crs * self.unit_to_display.inverse()).ok_or(RegistrationError::Controls)?;
         let crs = match coordinates {
             Grid::Geographic(Some(degrees)) => degrees,
-            _ => crs,
+            Grid::Geographic(None) | Grid::Legacy(_) | Grid::Projected => crs,
         };
         Ok(Map { crs, display_to_crs, max_control_error, reference: self })
     }
@@ -213,9 +222,7 @@ fn read_object(document: &Document, id: ObjectId, to_display: Affine, clip: Rect
     match source.get_object(id)? {
         Object::Stream(stream) => match entry(source, &stream.dict, SUBTYPE)?.map(Object::as_name).transpose()? {
             Some(IMAGE) => Georeference::read(source, &stream.dict, clip, version(source)? >= PDF_2_0, || Ok((None, to_display))),
-            Some(FORM) => Georeference::read(source, &stream.dict, clip, version(source)? >= PDF_2_0, || {
-                Ok((None, to_display * Affine::map_unit_square(bounds(source, &stream.dict)?.abs())))
-            }),
+            Some(FORM) => Georeference::read(source, &stream.dict, clip, version(source)? >= PDF_2_0, || Ok((None, to_display * Affine::map_unit_square(bounds(source, &stream.dict)?.abs())))),
             _ => Ok(None),
         },
         _ => Ok(None),
@@ -237,30 +244,30 @@ fn numbers<const N: usize>(source: &lopdf::Document, data: &Object, error: fn() 
     values.into_iter().all(f64::is_finite).then_some(values).ok_or_else(error)
 }
 
-fn values(source: &lopdf::Document, data: &[Object]) -> Result<Vec<f64>, lopdf::Error> {
-    data.iter().map(|value| resolved(source, value)?.as_float_f64()).collect()
-}
+fn values(source: &lopdf::Document, data: &[Object]) -> Result<Vec<f64>, lopdf::Error> { data.iter().map(|value| resolved(source, value)?.as_float_f64()).collect() }
 
-fn controls(source: &lopdf::Document, fields: &Dictionary) -> Result<[Vec<f64>; 2], lopdf::Error> {
-    [b"LPTS", b"GPTS"].try_map(|key| values(source, array(source, fields, key)?))
-}
+fn controls(source: &lopdf::Document, fields: &Dictionary) -> Result<[Vec<f64>; 2], lopdf::Error> { [b"LPTS", b"GPTS"].try_map(|key| values(source, array(source, fields, key)?)) }
 
 fn system(source: &lopdf::Document, fields: &Dictionary, key: &[u8]) -> Result<Option<CoordinateSystem>, RegistrationError> {
-    nested(source, fields, &[key])?.map(|definition| {
-        let mut system = CoordinateSystem::default();
-        system.kind = str::from_utf8(entry(source, definition, TYPE)?.ok_or(RegistrationError::MissingCrs)?.as_name()?)?.to_owned();
-        system.epsg = entry(source, definition, b"EPSG")?.map(Object::as_i64).transpose()?;
-        system.wkt = entry(source, definition, b"WKT")?.map(|value| match value.as_str()? {
-            [0xfe, 0xff, ..] => Ok::<_, RegistrationError>(decode_text_string(value)?),
-            utf8 => Ok(str::from_utf8(utf8)?.trim_start_matches('\u{feff}').to_owned()),
-        }).transpose()?;
-        Ok(system)
-    }).transpose()
+    nested(source, fields, &[key])?
+        .map(|definition| {
+            let mut system = CoordinateSystem::default();
+            system.kind = str::from_utf8(entry(source, definition, TYPE)?.ok_or(RegistrationError::MissingCrs)?.as_name()?)?.to_owned();
+            system.epsg = entry(source, definition, b"EPSG")?.map(Object::as_i64).transpose()?;
+            system.wkt = entry(source, definition, b"WKT")?
+                .map(|value| match value.as_str()? {
+                    [0xFE, 0xFF, ..] => Ok::<_, RegistrationError>(decode_text_string(value)?),
+                    utf8 => Ok(str::from_utf8(utf8)?.trim_start_matches('\u{feff}').to_owned()),
+                })
+                .transpose()?;
+            Ok(system)
+        })
+        .transpose()
 }
 
 fn crs(system: &CoordinateSystem) -> Result<Crs, RegistrationError> {
-    let declared = system.wkt.as_deref().map(str::trim).filter(|wkt| !wkt.is_empty()).map(str::to_owned)
-        .or_else(|| system.epsg.map(|code| format!("EPSG:{code}"))).ok_or(RegistrationError::MissingCrs)?;
+    let declared =
+        system.wkt.as_deref().map(str::trim).filter(|wkt| !wkt.is_empty()).map(str::to_owned).or_else(|| system.epsg.map(|code| format!("EPSG:{code}"))).ok_or(RegistrationError::MissingCrs)?;
     Ok(Crs::try_from(Cow::Owned(declared))?)
 }
 
@@ -268,26 +275,31 @@ fn crs(system: &CoordinateSystem) -> Result<Crs, RegistrationError> {
 
 pub fn register<'source>(document: &Document, calibrations: impl IntoIterator<Item = (usize, Calibration<'source>)>) -> Result<Document, RegistrationError> {
     let iso = version(document.structure()?)? >= PDF_2_0;
-    let additions = calibrations.into_iter().map(|(index, calibration)| {
-        let page = document.page(index)?;
-        let (to_display, _) = frame(page);
-        let area = crate::placement::area(calibration.area)?;
-        let bounds = crate::placement::area(to_display.inverse().transform_rect_bbox(area))?;
-        let to_unit = (to_display * Affine::map_unit_square(bounds)).inverse();
-        Ok::<_, RegistrationError>((page_id(page)?, viewport(calibration, bounds, to_unit, iso)?))
-    }).collect::<Result<Vec<_>, _>>()?;
+    let additions = calibrations
+        .into_iter()
+        .map(|(index, calibration)| {
+            let page = document.page(index)?;
+            let (to_display, _) = frame(page);
+            let area = crate::placement::area(calibration.area)?;
+            let bounds = crate::placement::area(to_display.inverse().transform_rect_bbox(area))?;
+            let to_unit = (to_display * Affine::map_unit_square(bounds)).inverse();
+            Ok::<_, RegistrationError>((page_id(page)?, viewport(calibration, bounds, to_unit, iso)?))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(append_viewports(document, additions, |prior| (!iso).then(|| adobe_extension(prior)).transpose())?)
 }
 
 fn viewport(Calibration { area, crs, controls, neatline, name }: Calibration<'_>, bounds: Rect, to_unit: Affine, iso: bool) -> Result<Dictionary, RegistrationError> {
     let coordinates = Grid::new(crs, iso)?;
-    let normalized = |point| includes(area, point).then(|| {
-        let point = to_unit * point;
-        Point::new(point.x.clamp(0.0, 1.0), point.y.clamp(0.0, 1.0))
-    });
+    let normalized = |point| {
+        includes(area, point).then(|| {
+            let point = to_unit * point;
+            Point::new(point.x.clamp(0.0, 1.0), point.y.clamp(0.0, 1.0))
+        })
+    };
     let pairs = coordinates.encode(crs, controls, normalized)?;
     coordinates.longitude_extent(pairs.iter().map(|(_, point)| point.y))?;
-    fit(iter::zip(&pairs, controls).map(|(&(local, _), &(_, Coord { x, y }))| (local, Point::new(x, y))))?;
+    fit(&iter::zip(&pairs, controls).map(|(&(local, _), &(_, Coord { x, y }))| (local, Point::new(x, y))))?;
     let mut system = dictionary! {
         TYPE => coordinates.name(),
         b"WKT" => Object::string_literal(crs.encode(Encoding::Wkt(None))?),
@@ -299,12 +311,14 @@ fn viewport(Calibration { area, crs, controls, neatline, name }: Calibration<'_>
         b"GPTS" => points(pairs.iter().map(|(_, point)| *point)),
         b"LPTS" => points(pairs.iter().map(|(point, _)| *point)),
     };
-    (!neatline.is_empty()).then(|| {
-        let boundary = neatline.iter().map(|&point| normalized(point).ok_or(RegistrationError::Bounds)).collect::<Result<Vec<_>, _>>()?;
-        polygon(boundary.iter().copied())?;
-        measure.set(BOUNDS, points(boundary.into_iter()));
-        Ok::<_, RegistrationError>(())
-    }).transpose()?;
+    (!neatline.is_empty())
+        .then(|| {
+            let boundary = neatline.iter().map(|&point| normalized(point).ok_or(RegistrationError::Bounds)).collect::<Result<Vec<_>, _>>()?;
+            polygon(boundary.iter().copied())?;
+            measure.set(BOUNDS, points(boundary.into_iter()));
+            Ok::<_, RegistrationError>(())
+        })
+        .transpose()?;
     let mut viewport = dictionary! {
         BBOX => [bounds.x0, bounds.y0, bounds.x1, bounds.y1].map(Object::from).to_vec(),
         MEASURE => measure,
@@ -368,7 +382,7 @@ fn pairs(values: &[f64]) -> Option<impl ExactSizeIterator<Item = Point>> {
     trailing.is_empty().then(|| pairs.iter().map(|&[x, y]| Point::new(x, y)))
 }
 
-fn fit(points: impl ExactSizeIterator<Item = (Point, Point)> + Clone) -> Result<Affine, RegistrationError> {
+fn fit(points: &(impl ExactSizeIterator<Item = (Point, Point)> + Clone)) -> Result<Affine, RegistrationError> {
     (points.len() >= 3).ok_or(RegistrationError::Controls)?;
     let count = points.len() as f64;
     let first = points.clone().next().ok_or(RegistrationError::Controls)?;
@@ -376,10 +390,13 @@ fn fit(points: impl ExactSizeIterator<Item = (Point, Point)> + Clone) -> Result<
         let origin = axis(first);
         let offsets = points.clone().map(|pair| axis(pair) - origin);
         let mean = offsets.clone().map(|offset| offset / count).sum::<Vec2>();
-        let matrix = MatrixXx2::from_row_iterator(points.len(), offsets.flat_map(|offset| {
-            let Vec2 { x, y } = offset - mean;
-            [x, y]
-        }));
+        let matrix = MatrixXx2::from_row_iterator(
+            points.len(),
+            offsets.flat_map(|offset| {
+                let Vec2 { x, y } = offset - mean;
+                [x, y]
+            }),
+        );
         (origin.to_vec2() + mean, matrix)
     };
     let (source_center, source) = center(|pair| pair.0);

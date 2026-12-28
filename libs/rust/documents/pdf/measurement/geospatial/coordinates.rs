@@ -6,8 +6,8 @@ use itertools::Itertools;
 use kurbo::Point;
 use pdf_oxide::measure::CoordinateSystem;
 use rasm_site::crs::{Context, Crs, Encoding, Transformation};
-use serde::{Deserialize, Serialize};
 use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
@@ -40,15 +40,17 @@ impl Grid {
 
     pub(super) fn new(crs: &Crs, iso: bool) -> Result<Self, RegistrationError> {
         let json = crs.encode(Encoding::Projjson)?;
-        let definition = serde_json::from_str::<Definition<'_>>(&json)?;
-        match (definition.kind, definition.coordinate_system.axis.len()) {
-            (Kind::Projected, 2) if iso => Ok(Self::Projected),
-            (Kind::Projected, 2) => {
+        let definition = Definition::parse(&json)?;
+        (definition.coordinate_system.axis.len() == 2).ok_or_else(|| RegistrationError::CrsKind(crs.clone()))?;
+        match definition.kind {
+            Kind::Projected if iso => Ok(Self::Projected),
+            Kind::Projected => {
                 let base = definition.base_crs.ok_or(RegistrationError::GeographicBase)?;
-                Ok(Self::Legacy(serde_json::from_str::<Definition<'_>>(base.get())?.degrees()?))
+                Ok(Self::Legacy(Definition::parse(base.get())?.degrees()?))
             }
-            (Kind::Geographic, 2) => Ok(Self::Geographic((!definition.is_degrees()).then(|| definition.degrees()).transpose()?)),
-            _ => Err(RegistrationError::CrsKind(crs.clone())),
+            Kind::Geographic if definition.coordinate_system.axis.iter().all(|axis| matches!(axis.unit, Unit::Degree)) => Ok(Self::Geographic(None)),
+            Kind::Geographic => Ok(Self::Geographic(Some(definition.degrees()?))),
+            Kind::Other => Err(RegistrationError::CrsKind(crs.clone())),
         }
     }
 
@@ -64,12 +66,12 @@ impl Grid {
         let [positions, targets] = [local, world].try_map(|data| pairs(data).ok_or(RegistrationError::Controls))?;
         let transform = match self {
             Self::Legacy(base) => Some(Transformation::new(base.clone(), crs.clone(), Context::default())?),
-            _ => None,
+            Self::Geographic(_) | Self::Projected => None,
         };
         Ok(iter::zip(positions, targets).map(move |(position, target)| {
             let target = match self {
                 Self::Projected => target,
-                _ => {
+                Self::Geographic(_) | Self::Legacy(_) => {
                     let coordinate = geographic(target.y, target.x)?;
                     let Coord { x, y } = transform.as_ref().map_or(Ok(coordinate), |project| project.coordinate(coordinate))?;
                     Point::new(x, y)
@@ -82,31 +84,35 @@ impl Grid {
     pub(super) fn encode(&self, crs: &Crs, controls: &[(Point, Coord<f64>)], normalized: impl Fn(Point) -> Option<Point>) -> Result<Vec<(Point, Point)>, RegistrationError> {
         let transform = match self {
             Self::Geographic(Some(base)) | Self::Legacy(base) => Some(Transformation::new(crs.clone(), base.clone(), Context::default())?),
-            _ => None,
+            Self::Geographic(None) | Self::Projected => None,
         };
-        controls.iter().map(|&(local, coordinate)| {
-            let local = normalized(local).ok_or(RegistrationError::Controls)?;
-            let position = transform.as_ref().map_or(Ok(coordinate), |project| project.coordinate(coordinate))?;
-            let target = match self {
-                Self::Projected => Point::new(position.x, position.y),
-                _ => {
-                    let Coord { x, y } = geographic(position.x, position.y)?;
-                    Point::new(y, x)
-                }
-            };
-            target.is_finite().then_some((local, target)).ok_or(RegistrationError::Controls)
-        }).collect()
+        controls
+            .iter()
+            .map(|&(local, coordinate)| {
+                let local = normalized(local).ok_or(RegistrationError::Controls)?;
+                let position = transform.as_ref().map_or(Ok(coordinate), |project| project.coordinate(coordinate))?;
+                let target = match self {
+                    Self::Projected => Point::new(position.x, position.y),
+                    Self::Geographic(_) | Self::Legacy(_) => {
+                        let Coord { x, y } = geographic(position.x, position.y)?;
+                        Point::new(y, x)
+                    }
+                };
+                target.is_finite().then_some((local, target)).ok_or(RegistrationError::Controls)
+            })
+            .collect()
     }
 
     pub(super) fn longitude_extent(&self, values: impl Iterator<Item = f64>) -> Result<(), RegistrationError> {
         match self {
-            Self::Geographic(_) if let Some((west, east)) = Itertools::minmax(values).into_option() && east - west > Angle::HALF_TURN.get::<degree>() => Err(RegistrationError::Longitude),
-            _ => Ok(()),
+            Self::Geographic(_)
+                if let Some((west, east)) = Itertools::minmax(values).into_option()
+                    && east - west > Angle::HALF_TURN.get::<degree>() =>
+                Err(RegistrationError::Longitude),
+            Self::Geographic(_) | Self::Legacy(_) | Self::Projected => Ok(()),
         }
     }
 }
-
-// --- [PROJJSON]
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 enum Kind {
@@ -135,8 +141,8 @@ struct Definition<'json> {
     deformation_models: Option<&'json RawValue>,
 }
 
-impl Definition<'_> {
-    fn is_degrees(&self) -> bool { self.coordinate_system.axis.iter().all(|axis| matches!(axis.unit, Unit::Degree)) }
+impl<'json> Definition<'json> {
+    fn parse(json: &'json str) -> Result<Self, serde_path_to_error::Error<serde_json::Error>> { serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(json)) }
 
     fn degrees(mut self) -> Result<Crs, RegistrationError> {
         (matches!(self.kind, Kind::Geographic) && self.coordinate_system.axis.len() == 2).ok_or(RegistrationError::GeographicBase)?;
@@ -169,6 +175,4 @@ enum Unit {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn geographic(x: f64, y: f64) -> Result<Coord<f64>, RegistrationError> {
-    (y.abs() <= Angle::HALF_TURN.get::<degree>() * 0.5).then_some(Coord { x, y }).ok_or(RegistrationError::Latitude(y))
-}
+fn geographic(x: f64, y: f64) -> Result<Coord<f64>, RegistrationError> { (y.abs() <= Angle::HALF_TURN.get::<degree>() * 0.5).then_some(Coord { x, y }).ok_or(RegistrationError::Latitude(y)) }

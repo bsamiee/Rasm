@@ -4,8 +4,8 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use hayro_interpret::{Image, ImageDrawProps, InterpreterCache, InterpreterSettings};
 use hayro_syntax::object::dict::keys::{
-    BASE_FONT, BITS_PER_COMPONENT, BPC, CHAR_PROCS, COLORSPACE, COMPONENTS, DCT_DECODE, DCT_DECODE_ABBREVIATION, DESCENDANT_FONTS, DEVICE_N, FILTER, FONT_DESC, FONT_FILE,
-    FONT_FILE2, FONT_FILE3, G, IMAGE, INDEXED, JPX_DECODE, NONE, PATTERN, PROCESS, RESOURCES, SEPARATION, SHADING, SMASK, SUBTYPE, TO_UNICODE, TYPE3,
+    BASE_FONT, BITS_PER_COMPONENT, BPC, CHAR_PROCS, COLORSPACE, COMPONENTS, DCT_DECODE, DCT_DECODE_ABBREVIATION, DESCENDANT_FONTS, DEVICE_N, FILTER, FONT_DESC, FONT_FILE, FONT_FILE2, FONT_FILE3, G,
+    IMAGE, INDEXED, JPX_DECODE, NONE, PATTERN, PROCESS, RESOURCES, SEPARATION, SHADING, SMASK, SUBTYPE, TO_UNICODE, TYPE3,
 };
 use hayro_syntax::object::{Array, Dict, Name, Object, ObjectIdentifier, Stream, dict_or_stream};
 use hayro_syntax::page::{Page, Resources};
@@ -17,10 +17,9 @@ use rasm_drawing::Resolution;
 use uom::si::f64::LinearNumberDensity;
 use uom::si::linear_number_density::per_inch;
 
+use super::geometry::{Capture, capture};
 use crate::document::POINTS_PER_INCH;
 use crate::{Document, PdfError};
-
-use super::geometry::{Capture, capture};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,9 +55,10 @@ pub struct ImagePlacement<'pdf> {
 
 impl<'pdf> Inventory<'pdf> {
     pub fn fonts(&self) -> impl Iterator<Item = Font<'pdf>> {
-        self.declarations.iter().enumerate().flat_map(|(scope, Scope { resources, .. })| {
-            names(&resources.fonts).filter_map(move |name| resources.get_font(&name).map(|dictionary| Font { scope, name, dictionary }))
-        })
+        self.declarations
+            .iter()
+            .enumerate()
+            .flat_map(|(scope, Scope { resources, .. })| names(&resources.fonts).filter_map(move |name| resources.get_font(&name).map(|dictionary| Font { scope, name, dictionary })))
     }
 
     #[must_use]
@@ -68,13 +68,9 @@ impl<'pdf> Inventory<'pdf> {
             .flat_map(|Scope { resources, .. }| {
                 iter::chain(
                     names(&resources.color_spaces).filter_map(move |name| resources.get_color_space(&name)),
-                    [
-                        declared_colors(&resources.x_objects, &[COLORSPACE]),
-                        declared_colors(&resources.shadings, &[COLORSPACE]),
-                        declared_colors(&resources.patterns, &[SHADING, COLORSPACE]),
-                    ]
-                    .into_iter()
-                    .flatten(),
+                    [declared_colors(&resources.x_objects, &[COLORSPACE]), declared_colors(&resources.shadings, &[COLORSPACE]), declared_colors(&resources.patterns, &[SHADING, COLORSPACE])]
+                        .into_iter()
+                        .flatten(),
                 )
             })
             .flat_map(colorants)
@@ -151,8 +147,6 @@ impl<'pdf> ImagePlacement<'pdf> {
     }
 }
 
-// --- [IMAGES]
-
 struct Images<'pdf> {
     xref: &'pdf XRef,
     sources: HashMap<ObjectIdentifier, Option<Stream<'pdf>>>,
@@ -193,9 +187,7 @@ pub fn inventory<'pdf>(document: &'pdf Document, index: usize, settings: &Interp
 fn names<'pdf>(dictionary: &Dict<'pdf>) -> impl Iterator<Item = Name<'pdf>> + use<'pdf> { dictionary.keys().sorted().dedup() }
 
 fn declared_colors<'pdf>(category: &Dict<'pdf>, path: &'static [&'static [u8]]) -> impl Iterator<Item = Object<'pdf>> {
-    names(category)
-        .filter_map(move |name| category.get::<Object<'_>>(name))
-        .filter_map(move |object| path.iter().try_fold(object, |owner, key| dict_or_stream(&owner)?.0.get::<Object<'_>>(key)))
+    names(category).filter_map(move |name| category.get::<Object<'_>>(name)).filter_map(move |object| path.iter().try_fold(object, |owner, key| dict_or_stream(&owner)?.0.get::<Object<'_>>(key)))
 }
 
 fn scopes<'pdf>(page: &Page<'pdf>) -> Vec<Scope<'pdf>> {
@@ -204,14 +196,14 @@ fn scopes<'pdf>(page: &Page<'pdf>) -> Vec<Scope<'pdf>> {
     iter::from_fn(|| {
         let scope = pending.pop_front()?;
         let resources = &scope.resources;
-        let state_forms = names(&resources.ext_g_states)
-            .filter_map(|name| resources.get_ext_g_state(&name)?.get::<Dict<'_>>(SMASK)?.get::<Stream<'_>>(G).map(|stream| stream.dict().clone()));
-        let font_programs = names(&resources.fonts).filter_map(|name| resources.get_font(&name)?.get::<Dict<'_>>(CHAR_PROCS)).flat_map(|programs| {
-            names(&programs).filter_map(move |name| programs.get::<Stream<'_>>(name).map(|stream| stream.dict().clone()))
-        });
-        let owners = [&resources.x_objects, &resources.patterns, &resources.fonts]
-            .into_iter()
-            .flat_map(|dictionary| names(dictionary).filter_map(|name| dict_or_stream(&dictionary.get::<Object<'_>>(name)?).map(|(owner, _)| owner.clone())));
+        let state_forms = names(&resources.ext_g_states).filter_map(|name| resources.get_ext_g_state(&name)?.get::<Dict<'_>>(SMASK)?.get::<Stream<'_>>(G).map(|stream| stream.dict().clone()));
+        let font_programs = names(&resources.fonts)
+            .filter_map(|name| resources.get_font(&name)?.get::<Dict<'_>>(CHAR_PROCS))
+            .flat_map(|programs| names(&programs).filter_map(move |name| programs.get::<Stream<'_>>(name)))
+            .map(|stream| stream.dict().clone());
+        let direct_owners =
+            [&resources.x_objects, &resources.patterns, &resources.fonts].into_iter().flat_map(|dictionary| names(dictionary).filter_map(move |name| dictionary.get::<Object<'_>>(name)));
+        let owners = direct_owners.filter_map(|object| dict_or_stream(&object).map(|(owner, _)| owner.clone()));
         pending.extend(
             owners
                 .chain(state_forms)
@@ -243,8 +235,7 @@ fn colorants(space: Object<'_>) -> Vec<Name<'_>> {
                 .nth(2)
                 .and_then(Object::into_dict)
                 .and_then(|attributes| attributes.get::<Dict<'_>>(PROCESS)?.get::<Array<'_>>(COMPONENTS))
-                .map(|components| components.filter_iter::<Name<'_>>().collect::<BTreeSet<_>>())
-                .unwrap_or_default();
+                .map_or_else(BTreeSet::new, |components| components.filter_iter::<Name<'_>>().collect());
             channels.iter().flat_map(Array::filter_iter::<Name<'_>>).filter(|name| !process.contains(name)).collect()
         }
         _ => Vec::new(),

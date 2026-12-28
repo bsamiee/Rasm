@@ -59,7 +59,7 @@ impl Subject {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display, derive_more::Error)]
 pub enum Refusal {
     #[display("raster fails to decode")]
     Decode,
@@ -128,7 +128,9 @@ pub enum PdfError {
     #[error(transparent)]
     Miter(#[from] rasm_drawing::strokes::MiterLimitError),
     #[error(transparent)]
-    Width(#[from] InvalidNumber),
+    Number(#[from] InvalidNumber),
+    #[error(transparent)]
+    Dashes(#[from] rasm_drawing::strokes::DashesError),
     #[error(transparent)]
     Svg(#[from] usvg::Error),
     #[error(transparent)]
@@ -187,12 +189,12 @@ pub enum PdfError {
     ViewportVersion(krilla::configure::PdfVersion),
     #[error("rectilinear measurement cannot represent transform {0:?}")]
     MeasureGeometry(Affine),
-    #[error("rectilinear measurement requires a rectangular viewport, found a boundary within {0:?}")]
-    MeasureBoundary(Rect),
+    #[error("viewport {bounds:?} is not orthogonal at segment {segment:?}")]
+    MeasureBoundary { bounds: Rect, segment: Option<usize> },
     #[error("dimension annotation {annotation:?} has {operands} coordinate operands")]
     MeasurePath { annotation: ObjectId, operands: usize },
-    #[error("invalid number format or conversion factor on the {0} axis")]
-    MeasureAxis(&'static str),
+    #[error("invalid number format or measurement factor {0:?}")]
+    MeasureFactor(crate::measurement::rectilinear::Factor),
     #[cfg(feature = "geospatial")]
     #[error("cannot project map control coordinates for PDF 2.0")]
     Projection(#[source] Box<crate::measurement::geospatial::RegistrationError>),

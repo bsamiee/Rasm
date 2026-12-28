@@ -8,7 +8,7 @@ use crate::layers::{self, Group};
 use crate::objects::{entry, nested, place};
 use crate::{Document, PdfError};
 
-// --- [VALUES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const METADATA: &[u8] = b"GTS_Metadata";
 const GROUP: &[u8] = b"GTS_ProcStepsGroup";
@@ -16,7 +16,7 @@ const KIND: &[u8] = b"GTS_ProcStepsType";
 const COLORANT: &[u8] = b"GTS_ProcStepsColorant";
 const DEFAULT: &[u8] = b"Default";
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, strum::AsRefStr)]
 pub enum Step {
@@ -45,19 +45,27 @@ impl Step {
         }
     }
 
-    fn from_names(group: &[u8], subtype: Option<&[u8]>, colorant: Option<Colorant>) -> Self {
-        match (group, subtype.map(str::from_utf8), colorant) {
-            (b"Structural", Some(Ok(text)), None) if let Ok(kind) = text.parse() => Self::Structural(kind),
-            (b"Positions", Some(Ok(text)), None) if let Ok(kind) = text.parse() => Self::Positions(kind),
-            (b"PlateMaking", Some(Ok(text)), Some(ink)) if let Ok(kind) = text.parse() => Self::PlateMaking { kind, colorant: ink },
-            (b"Dimensions", None, None) => Self::Dimensions,
-            (b"Braille", None, None) => Self::Braille,
-            (b"Legend", None, None) => Self::Legend,
-            (b"White", None, None) => Self::White,
-            (b"Varnish", None, None) => Self::Varnish,
-            (b"Primer", None, None) => Self::Primer,
-            (_, _, ink) => Self::Extension { group: group.to_vec(), kind: subtype.map(<[u8]>::to_vec), colorant: ink },
-        }
+    fn read(structure: &lopdf::Document, id: ObjectId) -> Result<Option<Self>, PdfError> {
+        let metadata = nested(structure, structure.get_dictionary(id)?, &[METADATA])?;
+        let name = |key| metadata.map(|fields| entry(structure, fields, key)).transpose()?.flatten().map(Object::as_name).transpose();
+        name(GROUP)?
+            .map(|group| {
+                let subtype = name(KIND)?;
+                let colorant = name(COLORANT)?.map(Colorant::try_from).transpose()?;
+                Ok(match (group, subtype.map(str::from_utf8), colorant) {
+                    (b"Structural", Some(Ok(text)), None) if let Ok(kind) = text.parse() => Self::Structural(kind),
+                    (b"Positions", Some(Ok(text)), None) if let Ok(kind) = text.parse() => Self::Positions(kind),
+                    (b"PlateMaking", Some(Ok(text)), Some(ink)) if let Ok(kind) = text.parse() => Self::PlateMaking { kind, colorant: ink },
+                    (b"Dimensions", None, None) => Self::Dimensions,
+                    (b"Braille", None, None) => Self::Braille,
+                    (b"Legend", None, None) => Self::Legend,
+                    (b"White", None, None) => Self::White,
+                    (b"Varnish", None, None) => Self::Varnish,
+                    (b"Primer", None, None) => Self::Primer,
+                    (_, _, ink) => Self::Extension { group: group.to_vec(), kind: subtype.map(<[u8]>::to_vec), colorant: ink },
+                })
+            })
+            .transpose()
     }
 }
 
@@ -120,23 +128,11 @@ pub struct Layer {
     pub step: Step,
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn layers(document: &Document) -> Result<Vec<Layer>, PdfError> {
     let structure = document.structure()?;
-    layers::entries(structure)?.into_iter().filter_map(|(id, group)| {
-        read(structure, id).map(|step| step.map(|step| Layer { id, group, step })).transpose()
-    }).collect()
-}
-
-fn read(structure: &lopdf::Document, id: ObjectId) -> Result<Option<Step>, PdfError> {
-    match nested(structure, structure.get_dictionary(id)?, &[METADATA])? {
-        None => Ok(None),
-        Some(metadata) => {
-            let name = |key| entry(structure, metadata, key)?.map(Object::as_name).transpose();
-            name(GROUP)?.map(|group| Ok(Step::from_names(group, name(KIND)?, name(COLORANT)?.map(Colorant::try_from).transpose()?))).transpose()
-        }
-    }
+    layers::entries(structure)?.into_iter().filter_map(|(id, group)| Step::read(structure, id).map(|step| step.map(|step| Layer { id, group, step })).transpose()).collect()
 }
 
 pub fn set(document: &Document, changes: impl IntoIterator<Item = (ObjectId, Option<Step>)>) -> Result<Document, PdfError> {
@@ -160,7 +156,7 @@ fn edit(structure: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, 
     let (actual, layer) = structure.dereference(&reference)?;
     let layer = layer.as_dict()?;
     let metadata = nested(structure, layer, &[METADATA])?;
-    let names = step.map(Step::names).map(|(group, kind, ink)| [Some(group), kind, ink]).unwrap_or_default();
+    let names = step.map(Step::names).map_or_default(|(group, kind, ink)| [Some(group), kind, ink]);
     let mut edited = None;
     iter::zip([GROUP, KIND, COLORANT], names).try_for_each(|(key, name)| {
         let previous = metadata.map(|fields| entry(structure, fields, key)).transpose()?.flatten().map(Object::as_name).transpose()?;
@@ -176,10 +172,13 @@ fn edit(structure: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, 
 }
 
 pub fn for_colorant(layers: &[Layer], colorant: impl AsRef<[u8]>) -> impl Iterator<Item = &Layer> {
-    let named = layers.iter().filter_map(|layer| {
-        let (group, kind, ink) = layer.step.names();
-        ink.filter(|&ink| ink != DEFAULT && ink == colorant.as_ref()).map(|_| (group, kind))
-    }).collect::<HashSet<_>>();
+    let named = layers
+        .iter()
+        .filter_map(|layer| {
+            let (group, kind, ink) = layer.step.names();
+            ink.filter(|&ink| ink != DEFAULT && ink == colorant.as_ref()).map(|_| (group, kind))
+        })
+        .collect::<HashSet<_>>();
     layers.iter().filter(move |layer| match layer.step.names() {
         (_, _, None) => true,
         (group, kind, Some(DEFAULT)) => !named.contains(&(group, kind)),

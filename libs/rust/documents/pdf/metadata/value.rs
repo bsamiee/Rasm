@@ -56,13 +56,9 @@ impl<'xml> Value<'xml> {
             let own = property.attributes().filter(move |&(name, _)| {
                 !qualified.is_some_and(|(container, _)| container.node == property.node)
                     && !syntax(name)
-                    && (name.0 == property.tree.namespace_str(property.tree.xml_namespace())
-                        || property.attribute("resource").is_some()
-                        || name == (Namespace::Rdf.url(), "datatype"))
+                    && (name.0 == property.tree.namespace_str(property.tree.xml_namespace()) || property.attribute("resource").is_some() || name == (Namespace::Rdf.url(), "datatype"))
             });
-            own.chain(qualified.into_iter().flat_map(|(container, value)| {
-                container.named().filter(move |&(name, qualifier)| !syntax(name) && qualifier.node != value.node)
-            }))
+            own.chain(qualified.into_iter().flat_map(|(container, value)| container.named().filter(move |&(name, qualifier)| !syntax(name) && qualifier.node != value.node)))
         })
     }
 
@@ -78,32 +74,21 @@ impl<'xml> Value<'xml> {
         }
     }
 
-    pub(super) fn translations(self, language: &str) -> impl Iterator<Item = Self> {
-        self.alternatives().filter(move |item| item.language().is_some_and(|label| label.eq_ignore_ascii_case(language)))
-    }
+    pub(super) fn translations(self, language: &str) -> impl Iterator<Item = Self> { self.alternatives().filter(move |item| item.language().is_some_and(|label| label.eq_ignore_ascii_case(language))) }
 
-    pub(super) fn alternatives(self) -> impl Iterator<Item = Self> {
-        self.array().into_iter().filter_map(|(kind, items)| matches!(kind, RdfCollectionType::Alt).then_some(items)).flatten()
-    }
+    pub(super) fn alternatives(self) -> impl Iterator<Item = Self> { self.array().into_iter().filter_map(|(kind, items)| matches!(kind, RdfCollectionType::Alt).then_some(items)).flatten() }
 
     pub(super) fn array_node(self) -> Option<(RdfCollectionType, Node)> {
         let child = self.base().elements().exactly_one().ok()?;
         let name = child.name()?;
-        [RdfCollectionType::Seq, RdfCollectionType::Bag, RdfCollectionType::Alt]
-            .into_iter()
-            .find(|kind| name == (Namespace::Rdf.url(), kind.rdf_type()))
-            .map(|kind| (kind, child.node))
+        [RdfCollectionType::Seq, RdfCollectionType::Bag, RdfCollectionType::Alt].into_iter().find(|kind| name == (Namespace::Rdf.url(), kind.rdf_type())).map(|kind| (kind, child.node))
     }
 
-    pub(super) fn items(self, node: Node) -> impl Iterator<Item = Self> {
-        Self { node, ..self }.elements().filter(|item| item.name() == Some((Namespace::Rdf.url(), "li")))
-    }
+    pub(super) fn items(self, node: Node) -> impl Iterator<Item = Self> { Self { node, ..self }.elements().filter(|item| item.name() == Some((Namespace::Rdf.url(), "li"))) }
 
     pub(super) fn base(self) -> Self { self.chain().last().map_or(self, |(value, _)| value) }
 
-    fn chain(self) -> impl Iterator<Item = (Self, Option<(Self, Self)>)> {
-        iter::successors(Some((self, self.qualified())), |&(_, target)| target.map(|(_, value)| (value, value.qualified())))
-    }
+    fn chain(self) -> impl Iterator<Item = (Self, Option<(Self, Self)>)> { iter::successors(Some((self, self.qualified())), |&(_, target)| target.map(|(_, value)| (value, value.qualified()))) }
 
     fn qualified(self) -> Option<(Self, Self)> {
         let container = self.description().unwrap_or(self);
@@ -112,26 +97,27 @@ impl<'xml> Value<'xml> {
     }
 
     fn structure(self) -> Option<Self> {
-        self.description().or_else(|| (self.attribute("parseType") == Some("Resource")
-            || (self.attribute("resource").is_none() && self.tree.text_content_str(self.node) == Some("")
-                && self.attributes().any(|(name, _)| {
-                    !syntax(name) && name.0 != self.tree.namespace_str(self.tree.xml_namespace()) && name != (Namespace::Rdf.url(), "datatype")
-                }))).then_some(self))
+        self.description().or_else(|| {
+            (self.attribute("parseType") == Some("Resource")
+                || (self.attribute("resource").is_none()
+                    && self.tree.text_content_str(self.node) == Some("")
+                    && self.attributes().any(|(name, _)| !syntax(name) && name.0 != self.tree.namespace_str(self.tree.xml_namespace()) && name != (Namespace::Rdf.url(), "datatype"))))
+            .then_some(self)
+        })
     }
 
     fn description(self) -> Option<Self> {
-        self.elements().exactly_one().ok().filter(|_| self.attribute("parseType").is_none()).filter(|child| {
-            child.name().is_some_and(|(namespace, local)| namespace != Namespace::Rdf.url() || local == "Description")
-        }).filter(|_| self.tree.children(self.node).filter_map(|node| self.tree.text_str(node)).all(|text| text.trim().is_empty()))
+        self.elements()
+            .exactly_one()
+            .ok()
+            .filter(|_| self.attribute("parseType").is_none())
+            .filter(|child| child.name().is_some_and(|(namespace, local)| namespace != Namespace::Rdf.url() || local == "Description"))
+            .filter(|_| self.tree.children(self.node).filter_map(|node| self.tree.text_str(node)).all(|text| text.trim().is_empty()))
     }
 
-    fn elements(self) -> impl Iterator<Item = Self> {
-        self.tree.children(self.node).filter(move |&node| self.tree.is_element(node)).map(move |node| Self { node, ..self })
-    }
+    fn elements(self) -> impl Iterator<Item = Self> { self.tree.children(self.node).filter(move |&node| self.tree.is_element(node)).map(move |node| Self { node, ..self }) }
 
-    fn named(self) -> impl Iterator<Item = ((&'xml str, &'xml str), Self)> {
-        self.attributes().chain(self.elements().filter_map(|value| Some((value.name()?, value))))
-    }
+    fn named(self) -> impl Iterator<Item = ((&'xml str, &'xml str), Self)> { self.attributes().chain(self.elements().filter_map(|value| Some((value.name()?, value)))) }
 
     fn attributes(self) -> impl Iterator<Item = ((&'xml str, &'xml str), Self)> {
         self.tree.attribute_nodes(self.node).filter_map(move |node| {
@@ -153,6 +139,4 @@ impl<'xml> Value<'xml> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn syntax((namespace, local): (&str, &str)) -> bool {
-    namespace == Namespace::Rdf.url() && matches!(local, "about" | "nodeID" | "ID" | "parseType" | "resource" | "value")
-}
+fn syntax((namespace, local): (&str, &str)) -> bool { namespace == Namespace::Rdf.url() && matches!(local, "about" | "nodeID" | "ID" | "parseType" | "resource" | "value") }

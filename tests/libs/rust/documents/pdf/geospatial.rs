@@ -89,10 +89,13 @@ fn survey(version: PdfVersion) -> Result<Document, Failure> {
         let grid = measure(mercator.into(), projected);
         let shared = pdf.try_add_object(grid.clone())?;
         let degrees = measure(dictionary! { keys::TYPE => "GEOGCS", "EPSG" => 4326 }.into(), geographic);
-        let image = pdf.try_add_object(Stream::new(dictionary! {
-            keys::TYPE => "XObject", keys::SUBTYPE => "Image", keys::WIDTH => 2, keys::HEIGHT => 1,
-            keys::COLORSPACE => "DeviceGray", keys::BITS_PER_COMPONENT => 8, keys::MEASURE => shared,
-        }, vec![0, 255]))?;
+        let image = pdf.try_add_object(Stream::new(
+            dictionary! {
+                keys::TYPE => "XObject", keys::SUBTYPE => "Image", keys::WIDTH => 2, keys::HEIGHT => 1,
+                keys::COLORSPACE => "DeviceGray", keys::BITS_PER_COMPONENT => 8, keys::MEASURE => shared,
+            },
+            vec![0, 255],
+        ))?;
         let viewport = |bounds: [i32; 4], fields: Object| Object::Dictionary(dictionary! { keys::BBOX => bounds.map(Object::from).to_vec(), keys::MEASURE => fields });
         let sheet = pdf.get_dictionary_mut(page)?;
         sheet.set(keys::CROP_BOX, [20, 10, 180, 90].map(Object::from).to_vec());
@@ -139,10 +142,7 @@ fn per_sheet_intents_preserve_the_image_map_through_imposition(#[case] version: 
     let profile = cmyk_intent()?;
     let size = Size::new(260.0, 360.0);
     let placement = Placement { source: (&source, 0), transform: Affine::translate((50.0, 20.0)), .. };
-    let document = impose(&nev![
-        Sheet { size, placements: vec![placement], intent: Intent::Assign(&profile), .. },
-        Sheet { size, placements: vec![placement], intent: Intent::Omit, .. },
-    ])?;
+    let document = impose(&nev![Sheet { size, placements: vec![placement], intent: Intent::Assign(&profile), .. }, Sheet { size, placements: vec![placement], intent: Intent::Omit, .. },])?;
     assert_eq!(document.as_ref().version(), PdfVersion::Pdf20);
     assert_image(&document, 0, placement.transform * SAMPLE)?;
     assert_image(&document, 1, placement.transform * SAMPLE)
@@ -190,12 +190,14 @@ fn geographic_controls_ignore_projected_matrices_and_preserve_each_pair() -> Res
         let unit = pdf.try_add_object(1)?;
         let local = pdf.try_add_object(vec![0.into(), 0.into(), Object::from(unit), 0.into(), 1.into(), 1.into(), 0.into(), 1.into()])?;
         let degrees = pdf.try_add_object(dictionary! { keys::TYPE => "GEOGCS", "EPSG" => 4326 })?;
-        let viewport = |points: Vec<Object>| Object::Dictionary(dictionary! {
-            keys::BBOX => [0, 0, 200, 100].map(Object::from).to_vec(),
-            keys::MEASURE => dictionary! {
-                keys::SUBTYPE => "GEO", "GCS" => degrees, "DCS" => degrees, "LPTS" => local, "GPTS" => points, "PCSM" => "Unused",
-            },
-        });
+        let viewport = |points: Vec<Object>| {
+            Object::Dictionary(dictionary! {
+                keys::BBOX => [0, 0, 200, 100].map(Object::from).to_vec(),
+                keys::MEASURE => dictionary! {
+                    keys::SUBTYPE => "GEO", "GCS" => degrees, "DCS" => degrees, "LPTS" => local, "GPTS" => points, "PCSM" => "Unused",
+                },
+            })
+        };
         let points = GEOGRAPHIC.map(Object::from);
         let mut broken = points.to_vec();
         broken.insert(2, Object::Null);
@@ -220,11 +222,7 @@ fn registration_rejects_controls_collinear_in_the_map_grid(#[case] definition: &
     let source = raw_pdf([b""])?;
     let crs = Crs::try_from(Cow::Borrowed(definition)).map_err(RegistrationError::from)?;
     let [origin, east, south] = world.map(|[x, y]| Coord { x, y });
-    let controls = [
-        (Point::new(0.0, 0.0), origin),
-        (Point::new(100.0, 0.0), east),
-        (Point::new(0.0, 100.0), south),
-    ];
+    let controls = [(Point::new(0.0, 0.0), origin), (Point::new(100.0, 0.0), east), (Point::new(0.0, 100.0), south)];
     let calibration = Calibration { area: Rect::new(0.0, 0.0, 100.0, 100.0), crs: &crs, controls: &controls, .. };
     assert_matches!(geospatial::register(&source, [(0, calibration)]), Err(RegistrationError::Controls));
     Ok(())

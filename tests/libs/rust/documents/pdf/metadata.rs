@@ -11,13 +11,13 @@ use xmp_writer::{LangId, Namespace, RdfCollectionType, ResourceEventAction, XmpW
 use crate::errors::Failure;
 use crate::fixtures::{RAW_SIZE, raw_pages};
 
-// --- [VALUES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn document_metadata_changes_share_one_revision() -> Result<(), Failure> {
@@ -165,9 +165,7 @@ fn scoped_packets_preserve_shared_owners_and_store_supplied_bytes_exactly() -> R
 
     assert_eq!(replace_packets(&revised, [(Scope::Page(0), Some(changed.as_bytes()))])?.bytes(), revised.bytes());
     assert_eq!(edit_packet(&revised, Scope::Page(0), |_| Ok(()))?.0.bytes(), revised.bytes());
-    let (edited, ()) = edit_packet(&revised, Scope::Page(0), |packet| {
-        packet.as_mut().ok_or_else(|| lopdf::Error::DictKey("Metadata".to_owned()))?.set_text((DC, "identifier"), "sheet-001")
-    })?;
+    let (edited, ()) = edit_packet(&revised, Scope::Page(0), |packet| packet.as_mut().ok_or_else(|| lopdf::Error::DictKey("Metadata".to_owned()))?.set_text((DC, "identifier"), "sheet-001"))?;
     let bytes = packet_bytes(&edited, Scope::Page(0))?.ok_or(Location::caller())?;
     assert_eq!(Xmp::parse(&bytes)?.text((DC, "identifier")).next(), Some(Some("sheet-001")));
     assert_eq!(packet_bytes(&edited, Scope::Page(1))?.as_deref(), Some(baseline.as_bytes()));
@@ -179,7 +177,9 @@ fn raw_packet_access_can_repair_malformed_xml_and_refuses_invalid_installations(
     let mut pdf = Pdf::new();
     let mut ids = Ref::new(1);
     let broken = ids.bump();
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| { page.metadata(broken); })?;
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| {
+        page.metadata(broken);
+    })?;
     pdf.metadata(broken, b"<bad");
     pdf.catalog(ids.bump()).pages(tree);
     let original = Document::new(pdf.finish(), None)?;
@@ -225,16 +225,11 @@ fn rdf_shapes_preserve_lexical_forms_through_targeted_edits() -> Result<(), Fail
     xmp.write(review, &[Step::Field(edition), Step::Qualifier(agency)], |value| value.uri("urn:reviewers:two"))?;
     xmp.write(review, &[Step::Field(summary), Step::Field(pages)], |value| value.value(143_i32))?;
     let before = xmp.serialize()?;
-    assert_matches!(
-        xmp.write(review, &[Step::Field(compact), Step::Qualifier(registry)], |value| value.uri("urn:incompatible")),
-        Err(PdfError::Named { refusal: Refusal::MetadataProperty, .. })
-    );
+    assert_matches!(xmp.write(review, &[Step::Field(compact), Step::Qualifier(registry)], |value| value.uri("urn:incompatible")), Err(PdfError::Named { refusal: Refusal::MetadataProperty, .. }));
     assert_eq!(xmp.serialize()?, before);
     let parsed = roxmltree::Document::parse(&before)?;
     assert!(parsed.descendants().any(|node| node.has_tag_name((RDF, "value")) && node.text() == Some("Second") && node.attribute((XML, "lang")) == Some("en")));
-    assert!(parsed.descendants().any(|node| {
-        node.has_tag_name(agency) && node.attribute((RDF, "resource")) == Some("urn:reviewers:two") && node.attribute((NS, "authority")) == Some("central")
-    }));
+    assert!(parsed.descendants().any(|node| { node.has_tag_name(agency) && node.attribute((RDF, "resource")) == Some("urn:reviewers:two") && node.attribute((NS, "authority")) == Some("central") }));
     assert!(parsed.descendants().any(|node| node.attribute(pages) == Some("143") && node.attribute((NS, "medium")) == Some("screen")));
     assert!(parsed.descendants().any(|node| node.has_tag_name((RDF, "Description")) && node.attribute((NS, "proof")) == Some("accepted")));
     assert_eq!(xmp.text((NS, "other")).next(), Some(Some("opaque")));
@@ -299,14 +294,16 @@ fn part_metadata_is_readable_for_removal_but_cannot_be_added_to_a_typeless_part(
 
 #[test]
 fn localized_merges_retain_qualifiers_and_unmentioned_languages() -> Result<(), Failure> {
-    let mut packet = Xmp::parse(br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:q="urn:review">
+    let mut packet = Xmp::parse(
+        br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:q="urn:review">
 <rdf:Description rdf:about="">
   <dc:title><rdf:Alt>
     <rdf:li xml:lang="de">Kapitel</rdf:li>
     <rdf:li rdf:parseType="Resource"><rdf:value xml:lang="fr-CA">Avant</rdf:value><q:source>proof</q:source></rdf:li>
   </rdf:Alt></dc:title>
   <dc:description xml:lang="it">Indice</dc:description>
-</rdf:Description></rdf:RDF>"#)?;
+</rdf:Description></rdf:RDF>"#,
+    )?;
     let title = (DC, "title");
     let summary = (DC, "description");
     let mut writer = XmpWriter::new();
@@ -340,8 +337,7 @@ fn scoped_private_fields_edit_one_owner_without_flattening_shared_native_data() 
         page.pair(Name(b"PieceInfo"), shared);
         page.resources().x_objects().pair(Name(b"Pixel"), image);
     })?;
-    pdf.indirect(shared).dict().insert(Name(b"Review")).dict().pair(Name(b"Series"), 8)
-        .insert(Name(b"Private")).dict().pair(Name(b"Scale"), 5).pair(Name(b"Checked"), true);
+    pdf.indirect(shared).dict().insert(Name(b"Review")).dict().pair(Name(b"Series"), 8).insert(Name(b"Private")).dict().pair(Name(b"Scale"), 5).pair(Name(b"Checked"), true);
     pdf.image_xobject(image, &[88]).width(1).height(1).bits_per_component(8).color_space_name(Name(b"DeviceGray")).pair(Name(b"PieceInfo"), shared);
     pdf.catalog(ids.bump()).pages(tree).pair(Name(b"PieceInfo"), shared);
     let original = Document::new(pdf.finish(), None)?;

@@ -46,20 +46,11 @@ enum Key<'text> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn differences(pages: [&[Text]; 2], options: Options) -> impl Iterator<Item = Change<'_>> {
-    selected(pages, options, |_, _| true)
-}
+pub fn differences(pages: [&[Text]; 2], options: Options) -> impl Iterator<Item = Change<'_>> { selected(pages, options, |_, _| true) }
 
-pub(super) fn selected<'text>(
-    pages: [&'text [Text]; 2],
-    options: Options,
-    includes: impl Fn(usize, &Passage<'text>) -> bool,
-) -> impl Iterator<Item = Change<'text>> {
-    let [(old, old_keys), (new, new_keys)] = [0_usize, 1].map(|side| {
-        tokens(pages[side], options).enumerate()
-            .filter_map(|(index, (passage, key))| includes(side, &passage).then_some(((index, passage), key)))
-            .unzip::<_, _, Vec<_>, Vec<_>>()
-    });
+pub(super) fn selected<'text>(pages: [&'text [Text]; 2], options: Options, includes: impl Fn(usize, &Passage<'text>) -> bool) -> impl Iterator<Item = Change<'text>> {
+    let [(old, old_keys), (new, new_keys)] = [0_usize, 1]
+        .map(|side| tokens(pages[side], options).enumerate().filter_map(|(index, (passage, key))| includes(side, &passage).then_some(((index, passage), key))).unzip::<_, _, Vec<_>, Vec<_>>());
     capture_diff_slices(options.algorithm, &old_keys, &new_keys).into_iter().filter_map(move |operation| match operation.as_tag_tuple() {
         (DiffTag::Equal, ..) => None,
         (tag, removed, added) => Some(Change { tag, before: located(pages[0], &old, removed), after: located(pages[1], &new, added) }),

@@ -31,12 +31,14 @@ pub fn edit_fields<T>(
         let previous = nested(prior, dictionary(owner)?, &[PIECE_INFO, application, PRIVATE])?;
         let mut fields = previous.cloned();
         let result = edit(&mut fields)?;
-        (fields.as_ref() != previous).then(|| {
-            let mut updated = owner.clone();
-            write_fields(prior, dictionary_mut(&mut updated)?, application, fields, modified)?;
-            delta.set_object(id, updated);
-            Ok::<_, lopdf::Error>(())
-        }).transpose()?;
+        (fields.as_ref() != previous)
+            .then(|| {
+                let mut updated = owner.clone();
+                write_fields(prior, dictionary_mut(&mut updated)?, application, fields, modified)?;
+                delta.set_object(id, updated);
+                Ok::<_, lopdf::Error>(())
+            })
+            .transpose()?;
         Ok(result)
     })
 }
@@ -68,12 +70,14 @@ where
         .map(|(index, fields)| Scope::Page(index).resolve(document).map(|id| (id, fields)).map_err(|error| (Subject::Page(index), error)))
         .collect::<Validated<BTreeMap<_, _>, _>>()
         .ok()?;
-    document.revise(|prior, delta| {
-        placed.into_iter().try_for_each(|(id, fields)| {
-            edited_fields(prior, prior.get_dictionary(id)?, application, fields.borrow(), modified)?.into_iter().for_each(|sheet| delta.set_object(id, sheet));
-            Ok(())
+    document
+        .revise(|prior, delta| {
+            placed.into_iter().try_for_each(|(id, fields)| {
+                edited_fields(prior, prior.get_dictionary(id)?, application, fields.borrow(), modified)?.into_iter().for_each(|sheet| delta.set_object(id, sheet));
+                Ok(())
+            })
         })
-    }).map(|(document, ())| document)
+        .map(|(document, ())| document)
 }
 
 pub(crate) fn edited_fields(
@@ -86,11 +90,13 @@ pub(crate) fn edited_fields(
     let application = application.as_bytes();
     let entries = (!fields.is_empty()).then(|| fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>());
     let previous = nested(structure, sheet, &[PIECE_INFO, application, PRIVATE])?;
-    (entries.as_ref() != previous).then(|| {
-        let mut updated = sheet.clone();
-        write_fields(structure, &mut updated, application, entries, modified)?;
-        Ok(updated)
-    }).transpose()
+    (entries.as_ref() != previous)
+        .then(|| {
+            let mut updated = sheet.clone();
+            write_fields(structure, &mut updated, application, entries, modified)?;
+            Ok(updated)
+        })
+        .transpose()
 }
 
 fn write_fields(structure: &lopdf::Document, owner: &mut Dictionary, application: &[u8], fields: Option<Dictionary>, modified: Timestamp) -> Result<(), lopdf::Error> {
@@ -99,10 +105,14 @@ fn write_fields(structure: &lopdf::Document, owner: &mut Dictionary, application
     let stamp = Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string());
     place(&mut piece, PRIVATE, fields.map(Object::Dictionary));
     place(&mut piece, LAST_MODIFIED, None);
-    place(&mut pieces, application, (!piece.is_empty()).then(|| {
-        piece.set(LAST_MODIFIED, stamp.clone());
-        Object::Dictionary(piece)
-    }));
+    place(
+        &mut pieces,
+        application,
+        (!piece.is_empty()).then(|| {
+            piece.set(LAST_MODIFIED, stamp.clone());
+            Object::Dictionary(piece)
+        }),
+    );
     place(owner, PIECE_INFO, (!pieces.is_empty()).then_some(Object::Dictionary(pieces)));
     owner.set(LAST_MODIFIED, stamp);
     Ok(())

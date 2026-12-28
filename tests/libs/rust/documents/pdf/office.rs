@@ -11,6 +11,7 @@ use pdf_oxide::PdfDocument;
 use pdf_oxide::document::ReadingOrder;
 use rasm_drafting::text::{Lettering, Typesetter};
 use rasm_drawing::Color;
+use rasm_pdf::authoring::office;
 use rasm_pdf::extraction::text::pages;
 use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{Document, frame};
@@ -27,7 +28,7 @@ fn transcribed(source: DocumentIR) -> Result<Document, Failure> {
     let fonts = typst_kit::fonts::embedded().filter_map(|(font, info)| (info.family == family).then(|| Blob::new(Arc::new(font.data().clone()))));
     let mut typesetter = Typesetter::new(fonts, [], []).map_err(|_| Location::caller())?;
     let lettering = Lettering { family: family.into(), size: StrictlyPositiveFinite::new(8.0)?, color: Color::Srgb(OpaqueColor::new([0.0; 3])), .. };
-    Ok(Document::from_office_text(&mut typesetter, &lettering, base_options()?, source)?)
+    Ok(office::text(&mut typesetter, &lettering, base_options()?, source)?)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -36,10 +37,7 @@ fn transcribed(source: DocumentIR) -> Result<Document, Failure> {
 #[case::document(DocumentFormat::Docx, PdfDocument::to_docx_bytes_flow)]
 #[case::presentation(DocumentFormat::Pptx, PdfDocument::to_pptx_bytes_flow)]
 #[case::workbook(DocumentFormat::Xlsx, PdfDocument::to_xlsx_bytes_flow)]
-fn edited_text_returns_from_office_without_temporary_files(
-    #[case] format: DocumentFormat,
-    #[case] export: fn(&PdfDocument) -> pdf_oxide::Result<Vec<u8>>,
-) -> Result<(), Failure> {
+fn edited_text_returns_from_office_without_temporary_files(#[case] format: DocumentFormat, #[case] export: fn(&PdfDocument) -> pdf_oxide::Result<Vec<u8>>) -> Result<(), Failure> {
     let document = raw_pdf([b"BT /F1 12 Tf 10 65 Td (Original) Tj ET"])?;
     let (document, count) = document.edit(|editor| editor.replace_page_text(0, "Original", "Estimate"))?;
     assert_eq!(count, 1);

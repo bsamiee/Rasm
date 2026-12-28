@@ -1,6 +1,5 @@
-use core::assert_matches;
-use core::iter;
 use core::panic::Location;
+use core::{assert_matches, iter};
 use std::sync::Arc;
 
 use kurbo::{Affine, Line, Rect, Shape as _, Size};
@@ -21,7 +20,15 @@ use typed_floats::as_const;
 use crate::errors::Failure;
 use crate::fixtures::{TOLERANCE, base_options, filled_layer, raster, simple_page};
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn artwork<const N: usize>(names: [&str; N]) -> Result<Document, Failure> {
+    let bounds = Rect::new(5.0, 5.0, 70.0, 70.0);
+    let layers = names.into_iter().map(|name| filled_layer(Arc::from(name), [(bounds, [0.1, 0.3, 0.2])])).collect::<Result<Vec<_>, _>>()?;
+    Ok(author([simple_page(Size::new(80.0, 80.0), layers)?], base_options()?)?)
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn authored_cutting_art_survives_sheet_placement_with_independent_visibility() -> Result<(), Failure> {
@@ -50,10 +57,7 @@ fn authored_cutting_art_survives_sheet_placement_with_independent_visibility() -
 
     let output = impose(&nev![Sheet {
         size: Size::new(2.0 * size.width, size.height),
-        placements: vec![
-            Placement { source: (&classified, 0), .. },
-            Placement { source: (&classified, 0), transform: Affine::translate((size.width, 0.0)), .. },
-        ],
+        placements: vec![Placement { source: (&classified, 0), .. }, Placement { source: (&classified, 0), transform: Affine::translate((size.width, 0.0)), .. },],
         ..
     }])?;
     let reread = processing::layers(&output)?;
@@ -99,11 +103,7 @@ fn native_metadata_edit_preserves_private_fields_and_other_layer_state() -> Resu
     })?;
     let entries = processing::layers(&source)?;
     let [known] = entries.as_array::<1>().ok_or(Location::caller())?;
-    assert_eq!(&known.step, &Step::Extension {
-        group: b"Example_Finish".to_vec(),
-        kind: Some(b"Example_Film\x80".to_vec()),
-        colorant: Some(Colorant::default())
-    });
+    assert_eq!(&known.step, &Step::Extension { group: b"Example_Finish".to_vec(), kind: Some(b"Example_Film\x80".to_vec()), colorant: Some(Colorant::default()) });
     assert_eq!(processing::set(&source, [(*window, Some(known.step.clone()))])?.bytes(), source.bytes());
 
     let reclassified = processing::set(&source, [(*window, Some(Step::Primer))])?;
@@ -146,12 +146,4 @@ fn named_plate_replaces_only_the_matching_kind_of_default() -> Result<(), Failur
     assert_eq!(selected("Varnish"), [varnish.0, bleed.0, ink.0]);
     assert_matches!(Colorant::try_from(b"All".as_slice()), Err(PdfError::ProcessingColorant(name)) if name == b"All");
     Ok(())
-}
-
-// --- [FIXTURES] -------------------------------------------------------------------------
-
-fn artwork<const N: usize>(names: [&str; N]) -> Result<Document, Failure> {
-    let bounds = Rect::new(5.0, 5.0, 70.0, 70.0);
-    let layers = names.into_iter().map(|name| filled_layer(Arc::from(name), [(bounds, [0.1, 0.3, 0.2])])).collect::<Result<Vec<_>, _>>()?;
-    Ok(author([simple_page(Size::new(80.0, 80.0), layers)?], base_options()?)?)
 }

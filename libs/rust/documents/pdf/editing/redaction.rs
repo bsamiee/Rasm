@@ -60,13 +60,21 @@ pub fn image_only(document: &Document, redactions: impl IntoIterator<Item: Borro
 }
 
 fn regions(document: &Document, redactions: impl IntoIterator<Item: Borrow<Redaction>>) -> Result<Vec<(usize, RedactionRegion)>, PdfError> {
-    redactions.into_iter().map(|redaction| {
-        let &Redaction { page, area: bounds, fill } = redaction.borrow();
-        document.page(page).and_then(|sheet| {
-            let placed = frame(sheet).0.inverse().transform_rect_bbox(area(bounds)?);
-            Ok((page, region(placed, fill)?))
-        }).map_err(|error| (Subject::Page(page), error))
-    }).collect::<Validated<Vec<_>, _>>().ok().map_err(PdfError::Refused)
+    redactions
+        .into_iter()
+        .map(|redaction| {
+            let &Redaction { page, area: bounds, fill } = redaction.borrow();
+            document
+                .page(page)
+                .and_then(|sheet| {
+                    let placed = frame(sheet).0.inverse().transform_rect_bbox(area(bounds)?);
+                    Ok((page, region(placed, fill)?))
+                })
+                .map_err(|error| (Subject::Page(page), error))
+        })
+        .collect::<Validated<Vec<_>, _>>()
+        .ok()
+        .map_err(PdfError::Refused)
 }
 
 fn region(area: Rect, fill: Option<OpaqueColor<Srgb>>) -> Result<RedactionRegion, PdfError> {
@@ -77,7 +85,7 @@ fn region(area: Rect, fill: Option<OpaqueColor<Srgb>>) -> Result<RedactionRegion
 fn erase(rasterized: &mut Rasterized, transform: Affine, region: RedactionRegion) -> Result<(), PdfError> {
     let image = &mut rasterized.image;
     let padded = region.padded_rect(DEFAULT_EDGE_PADDING);
-    let bounds = Rect::new(0., 0., f64::from(image.width()), f64::from(image.height()));
+    let bounds = Rect::new(0.0, 0.0, f64::from(image.width()), f64::from(image.height()));
     let placed = Rect::new(padded.left().into(), padded.y_min().into(), padded.right().into(), padded.y_max().into());
     let clipped = area(transform.transform_rect_bbox(area(placed)?).expand().intersect(bounds))?;
     let [x0, y0, x1, y1] = [clipped.x0, clipped.y0, clipped.x1, clipped.y1].map(f64::to_int_saturating::<usize>);

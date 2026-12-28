@@ -11,9 +11,9 @@ use pdf_oxide::annotation_types::AnnotationSubtype;
 use pdf_oxide::annotations::SubtypeEntries;
 use pdf_oxide::measure::{self, RectilinearMeasure};
 use pdf_oxide::object::ObjectRef;
-use rasm_drawing::{LineworkError, Placement, PositiveLength};
 use rasm_drawing::pages::{self, Page, Scale, Viewport};
 use rasm_drawing::regions::Region;
+use rasm_drawing::{LineworkError, Placement, PositiveLength};
 use typed_floats::tf64::NonNaNFinite;
 use uom::si::f64::{Area, Length};
 use uom::si::length::{Units, point_computer};
@@ -32,6 +32,13 @@ use crate::{Document, PdfError, Refusal, Subject};
 const VIEWPORT_VERSION: &[u8] = b"1.6";
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Factor {
+    Horizontal,
+    Vertical,
+    VerticalToHorizontal,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Measure {
@@ -71,12 +78,15 @@ impl Measure {
             (Some(line), _) => self.distance(line),
             (_, Some(circle)) => self.unit * (linear * circle).perimeter(accuracy),
             _ => {
-                let path = shape.as_path_slice().map_or_else(|| {
-                    let stretch = linear.as_coeffs().into_iter().fold(0.0_f64, f64::hypot);
-                    let bounds = shape.bounding_box().size();
-                    let tolerance = (accuracy / stretch).max(bounds.width.max(bounds.height) * f64::EPSILON).max(f64::MIN_POSITIVE);
-                    Cow::Owned(shape.to_path(tolerance).into_elements())
-                }, Cow::Borrowed);
+                let path = shape.as_path_slice().map_or_else(
+                    || {
+                        let stretch = linear.as_coeffs().into_iter().fold(0.0_f64, f64::hypot);
+                        let bounds = shape.bounding_box().size();
+                        let tolerance = (accuracy / stretch).max(bounds.width.max(bounds.height) * f64::EPSILON).max(f64::MIN_POSITIVE);
+                        Cow::Owned(shape.to_path(tolerance).into_elements())
+                    },
+                    Cow::Borrowed,
+                );
                 let precision = accuracy / path.len().max(1) as f64;
                 self.unit * segments(path.iter().copied()).map(|segment| (linear * segment).perimeter(precision)).sum::<f64>()
             }
@@ -84,9 +94,7 @@ impl Measure {
     }
 
     #[must_use]
-    pub fn area(&self, shape: &impl Shape) -> Area {
-        self.unit * self.unit * (shape.area() * self.model.determinant()).abs()
-    }
+    pub fn area(&self, shape: &impl Shape) -> Area { self.unit * self.unit * (shape.area() * self.model.determinant()).abs() }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -105,11 +113,13 @@ pub struct Calibration<'source> {
 
 pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfError> {
     let (to_display, size) = frame(document.page(index)?);
-    document.reader()?.page_viewports(index)?.into_iter()
+    document
+        .reader()?
+        .page_viewports(index)?
+        .into_iter()
         .filter_map(|viewport| match viewport.measure? {
-            measure::Measure::Rectilinear(scale) => Some(read(scale, viewport.bbox, viewport.name.as_deref(), to_display).map(|metric| Measure {
-                area: metric.area.intersect(size.to_rect()), ..metric
-            })),
+            measure::Measure::Rectilinear(scale) =>
+                Some(read(scale, viewport.bbox, viewport.name.as_deref(), to_display).map(|metric| Measure { area: metric.area.intersect(size.to_rect()), ..metric })),
             _ => None,
         })
         .collect::<Validated<Vec<_>, _>>()
@@ -129,8 +139,7 @@ pub fn annotation(document: &Document, annotation: &Annotation) -> Result<Option
                 Some(measure::Measure::Rectilinear(scale)) => {
                     let metric = read(scale, bounds, source.name.as_deref(), *transform)?;
                     let geometry = match (kind, &source.subtype_entries) {
-                        (AnnotationSubtype::Line, Some(SubtypeEntries::Line { points: Some([x, y, end_x, end_y]), .. })) =>
-                            Ok(Line::new((*x, *y), (*end_x, *end_y)).into_path(0.0)),
+                        (AnnotationSubtype::Line, Some(SubtypeEntries::Line { points: Some([x, y, end_x, end_y]), .. })) => Ok(Line::new((*x, *y), (*end_x, *end_y)).into_path(0.0)),
                         (AnnotationSubtype::Line, _) => {
                             let structure = document.structure()?;
                             let operands = entry(structure, structure.get_dictionary(id)?, keys::L)?.map(Object::as_array).transpose()?.map_or(0, Vec::len);
@@ -166,10 +175,16 @@ fn polygon(structure: &lopdf::Document, annotation: ObjectId, closed: bool) -> R
             let vertices = shape.get_deref(keys::VERTICES, structure)?.as_array()?;
             let (pairs, tail) = vertices.as_chunks::<2>();
             (tail.is_empty() && pairs.len() >= 2 + usize::from(closed)).ok_or_else(|| invalid(vertices.len()))?;
-            pairs.iter().enumerate().map(|(index, [x, y])| Ok::<_, lopdf::Error>(match index {
-                0 => PathEl::MoveTo(point(x, y)?),
-                _ => PathEl::LineTo(point(x, y)?),
-            })).collect::<Result<BezPath, _>>()?
+            pairs
+                .iter()
+                .enumerate()
+                .map(|(index, [x, y])| {
+                    Ok::<_, lopdf::Error>(match index {
+                        0 => PathEl::MoveTo(point(x, y)?),
+                        _ => PathEl::LineTo(point(x, y)?),
+                    })
+                })
+                .collect::<Result<BezPath, _>>()?
         }
     };
     closed.then(|| geometry.close_path());
@@ -177,16 +192,16 @@ fn polygon(structure: &lopdf::Document, annotation: ObjectId, closed: bool) -> R
 }
 
 fn read(measure: RectilinearMeasure, [x0, y0, x1, y1]: [f64; 4], name: Option<&str>, to_display: Affine) -> Result<Measure, PdfError> {
-    let x = measure.x.first().filter(|format| format.conversion.is_normal() && !format.unit.is_empty()).ok_or(PdfError::MeasureAxis("X"))?;
+    let x = measure.x.first().filter(|format| format.conversion.is_normal() && !format.unit.is_empty()).ok_or(PdfError::MeasureFactor(Factor::Horizontal))?;
     let unit = unit_length(&x.unit)?;
     let vertical = match (measure.y.first(), measure.cyx) {
         (None, _) => Ok(x.conversion),
         (Some(y), Some(factor)) if factor.is_normal() && factor.is_sign_positive() => Ok(y.conversion * factor),
         (Some(y), None) if y.unit == x.unit => Ok(y.conversion),
         (Some(y), None) => Ok(y.conversion * (unit_length(&y.unit)? / unit).get::<ratio>()),
-        (Some(_), Some(_)) => Err(PdfError::MeasureAxis("CYX")),
+        (Some(_), Some(_)) => Err(PdfError::MeasureFactor(Factor::VerticalToHorizontal)),
     }?;
-    vertical.is_normal().ok_or(PdfError::MeasureAxis("Y"))?;
+    vertical.is_normal().ok_or(PdfError::MeasureFactor(Factor::Vertical))?;
     let [origin_x, origin_y] = measure.origin.unwrap_or([x0, y0]);
     let axes = Affine::scale_non_uniform((x1 - x0).signum() * x.conversion, (y1 - y0).signum() * vertical);
     Ok(Measure {
@@ -201,25 +216,30 @@ fn read(measure: RectilinearMeasure, [x0, y0, x1, y1]: [f64; 4], name: Option<&s
 // --- [WRITING]
 
 pub fn calibrate<'source>(document: &Document, calibrations: impl IntoIterator<Item = (usize, Calibration<'source>)>) -> Result<Document, PdfError> {
-    let additions = calibrations.into_iter().map(|(index, calibration)| {
-        let page = document.page(index)?;
-        let (display, size) = frame(page);
-        let to_user = display.inverse();
-        let visible = crate::placement::area(calibration.area)?.intersect(size.to_rect());
-        let bounds = crate::placement::area(to_user.transform_rect_bbox(visible))?;
-        let (unit, length) = named_unit(calibration.unit)?;
-        let origin = to_user * calibration.reference.p0;
-        let factors = calibration.factors(to_user.with_translation(Vec2::ZERO), length)?;
-        let mut view = viewport(bounds, origin, factors, unit, &scale_ratio(length, factors, display, None));
-        calibration.name.into_iter().for_each(|name| view.set(keys::NAME, text_string(name)));
-        Ok::<_, PdfError>((page_id(page)?, view))
-    }).collect::<Result<Vec<_>, _>>()?;
+    let additions = calibrations
+        .into_iter()
+        .map(|(index, calibration)| {
+            let page = document.page(index)?;
+            let (display, size) = frame(page);
+            let to_user = display.inverse();
+            let visible = crate::placement::area(calibration.area)?.intersect(size.to_rect());
+            let bounds = crate::placement::area(to_user.transform_rect_bbox(visible))?;
+            let (unit, length) = named_unit(calibration.unit)?;
+            let origin = to_user * calibration.reference.p0;
+            let factors = calibration.factors(to_user.with_translation(Vec2::ZERO), length)?;
+            let mut view = viewport(bounds, origin, factors, unit, &scale_ratio(length, factors, display, None));
+            calibration.name.into_iter().for_each(|name| view.set(keys::NAME, text_string(name)));
+            Ok::<_, PdfError>((page_id(page)?, view))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     append_viewports(document, additions, |prior| {
-        (version(prior)?.as_bytes() < VIEWPORT_VERSION).then(|| {
-            let mut catalog = prior.catalog()?.clone();
-            catalog.set(keys::VERSION, Object::Name(VIEWPORT_VERSION.to_vec()));
-            Ok(catalog)
-        }).transpose()
+        (version(prior)?.as_bytes() < VIEWPORT_VERSION)
+            .then(|| {
+                let mut catalog = prior.catalog()?.clone();
+                catalog.set(keys::VERSION, Object::Name(VIEWPORT_VERSION.to_vec()));
+                Ok(catalog)
+            })
+            .transpose()
     })
 }
 
@@ -291,29 +311,29 @@ fn rectangles(clip: &Region, to_user: Affine) -> Result<Vec<Rect>, PdfError> {
 }
 
 fn rectangulate(clip: &Region, to_user: Affine) -> Result<Vec<Rect>, PdfError> {
-    let unsupported = || PdfError::MeasureBoundary(to_user.transform_rect_bbox(clip.bounding_box()));
-    let endpoints = |segment: PathSeg| match to_user * segment {
+    let unsupported = |segment| PdfError::MeasureBoundary { bounds: to_user.transform_rect_bbox(clip.bounding_box()), segment };
+    let endpoints = |(index, segment): (_, PathSeg)| match to_user * segment {
         PathSeg::Line(Line { p0, p1 }) => match p1 - p0 {
             Vec2 { y: 0.0, .. } => Ok(None),
             Vec2 { x: 0.0, .. } => {
                 let x = NonNaNFinite::new(p0.x)?;
                 Ok(Some([(NonNaNFinite::new(p0.y)?, x), (NonNaNFinite::new(p1.y)?, x)]))
             }
-            _ => Err(unsupported()),
+            _ => Err(unsupported(Some(index))),
         },
-        _ => Err(unsupported()),
+        _ => Err(unsupported(Some(index))),
     };
-    let events = process_results(clip.path_segments(0.0).map(endpoints), |edges| edges.flatten().flatten().sorted_unstable().collect::<Vec<_>>())?;
-    let levels = events.chunk_by(|a, b| a.0 == b.0);
+    let events = process_results(clip.path_segments(0.0).enumerate().map(endpoints), |edges| edges.flatten().flatten().sorted_unstable().collect::<Vec<_>>())?;
+    let levels = events.chunk_by(|first, second| first.0 == second.0);
     let mut active = BTreeSet::new();
     let mut regions = Vec::new();
     Itertools::array_windows(levels).try_for_each(|[lower, upper]| {
         lower.iter().for_each(|&(_, x)| {
             (!active.remove(&x)).then(|| active.insert(x));
         });
-        active.len().is_multiple_of(2).ok_or_else(&unsupported)?;
+        active.len().is_multiple_of(2).ok_or_else(|| unsupported(None))?;
         let (bottom, top) = (lower[0].0.get(), upper[0].0.get());
-        regions.extend(active.iter().map(|x| x.get()).tuples().map(|(left, right)| Rect::new(left, bottom, right, top)));
+        regions.extend(active.iter().map(NonNaNFinite::get).tuples().map(|(left, right)| Rect::new(left, bottom, right, top)));
         Ok::<_, PdfError>(())
     })?;
     Ok(regions)

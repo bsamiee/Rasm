@@ -28,10 +28,7 @@ pub(crate) fn upgrade(source: &lopdf::Document, delta: &mut lopdf::Document) -> 
     Ok(())
 }
 
-fn projected<'object>(
-    source: &lopdf::Document,
-    objects: impl Iterator<Item = (&'object ObjectId, &'object Object)>,
-) -> Result<Vec<(ObjectId, Object)>, PdfError> {
+fn projected<'object>(source: &lopdf::Document, objects: impl Iterator<Item = (&'object ObjectId, &'object Object)>) -> Result<Vec<(ObjectId, Object)>, PdfError> {
     let mut convert = |fields: &Dictionary| match fields {
         measure if (measure.has(b"GPTS") || measure.has(b"PCSM")) && matches!(entry(source, measure, keys::SUBTYPE)?.map(Object::as_name).transpose()?, Some(b"GEO")) => cfg_select! {
             feature = "geospatial" => geospatial::promote(measure, source).map_err(|error| PdfError::Projection(Box::new(error))),
@@ -46,22 +43,22 @@ fn projected<'object>(
     objects.filter_map(|(&id, value)| graph::changed(value, &mut convert).transpose().map(|result| result.map(|updated| (id, updated)))).collect()
 }
 
-fn append_viewports(
-    document: &Document,
-    additions: Vec<(ObjectId, Dictionary)>,
-    configure: impl FnOnce(&lopdf::Document) -> Result<Option<Dictionary>, PdfError>,
-) -> Result<Document, PdfError> {
+fn append_viewports(document: &Document, additions: Vec<(ObjectId, Dictionary)>, configure: impl FnOnce(&lopdf::Document) -> Result<Option<Dictionary>, PdfError>) -> Result<Document, PdfError> {
     match additions {
         [] => Ok(document.clone()),
-        additions => document.revise(|prior, delta| {
-            additions.into_iter().try_for_each(|(id, viewport)| append(prior, delta, id, viewport))?;
-            configure(prior)?.map(|catalog| {
-                let root = prior.trailer.get(keys::ROOT)?.as_reference()?;
-                delta.set_object(root, catalog);
-                Ok::<_, lopdf::Error>(())
-            }).transpose()?;
-            Ok(())
-        }).map(|(document, ())| document),
+        additions => document
+            .revise(|prior, delta| {
+                additions.into_iter().try_for_each(|(id, viewport)| append(prior, delta, id, viewport))?;
+                configure(prior)?
+                    .map(|catalog| {
+                        let root = prior.trailer.get(keys::ROOT)?.as_reference()?;
+                        delta.set_object(root, catalog);
+                        Ok::<_, lopdf::Error>(())
+                    })
+                    .transpose()?;
+                Ok(())
+            })
+            .map(|(document, ())| document),
     }
 }
 
@@ -69,7 +66,8 @@ fn append(prior: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, vi
     let page = match delta.objects.entry(id) {
         Entry::Occupied(page) => page.into_mut(),
         Entry::Vacant(slot) => slot.insert(Object::Dictionary(prior.get_dictionary(id)?.clone())),
-    }.as_dict_mut()?;
+    }
+    .as_dict_mut()?;
     match page.as_hashmap_mut().get_mut(keys::VP) {
         Some(Object::Array(views)) => views.push(viewport.into()),
         _ => {
@@ -80,4 +78,3 @@ fn append(prior: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, vi
     }
     Ok(())
 }
-

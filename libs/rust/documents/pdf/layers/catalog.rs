@@ -1,4 +1,5 @@
-use core::{borrow::Borrow, iter};
+use core::borrow::Borrow;
+use core::iter;
 use std::collections::HashMap;
 
 use hayro_syntax::object::dict::keys::{
@@ -14,8 +15,7 @@ use rasm_drawing::Visibility;
 
 use super::{CATEGORY, CONFIGS, EVENT, Group, applications, configuration, entries, identifiers, listed, properties};
 use crate::conformance::{self, Standard};
-use crate::objects::streams;
-use crate::objects::{entry, nested, place, resolved, resources, version};
+use crate::objects::{entry, nested, place, resolved, resources, streams, version};
 use crate::{Document, PdfError, Refusal};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -41,11 +41,13 @@ pub(crate) fn register(prior: &lopdf::Document, delta: &mut lopdf::Document, cat
                 Standard::Archival(_) | Standard::Press(_) | Standard::Accessibility(_) => Ok::<_, PdfError>(()),
             })?;
             (version(prior)? < "1.5").then(|| catalog.set(VERSION, "1.5"));
-            let added = requested.map(|group| {
-                let original = dictionary! { TYPE => Object::Name(OCG.to_vec()) };
-                let id = delta.try_add_object(definition(prior, original, &group)?)?;
-                Ok::<_, lopdf::Error>((id, group))
-            }).collect::<Result<Vec<_>, _>>()?;
+            let added = requested
+                .map(|group| {
+                    let original = dictionary! { TYPE => Object::Name(OCG.to_vec()) };
+                    let id = delta.try_add_object(definition(prior, original, &group)?)?;
+                    Ok::<_, lopdf::Error>((id, group))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             configure(prior, catalog, &added, None)?;
             Ok(added.into_iter().map(|(id, _)| id).collect())
         }
@@ -60,10 +62,12 @@ where I: IntoIterator<Item: Borrow<(ObjectId, Group)>> {
         Some(_) => {
             let prior = document.structure()?;
             let held = entries(prior)?.into_iter().collect::<IndexMap<_, _>>();
-            let choices = requested.map(|requested| {
-                let (id, group) = requested.borrow();
-                held.contains_key(id).then(|| (*id, group.clone())).ok_or(PdfError::Group(*id))
-            }).collect::<Result<IndexMap<_, _>, _>>()?;
+            let choices = requested
+                .map(|requested| {
+                    let (id, group) = requested.borrow();
+                    held.contains_key(id).then(|| (*id, group.clone())).ok_or(PdfError::Group(*id))
+                })
+                .collect::<Result<IndexMap<_, _>, _>>()?;
             let changed = choices.into_iter().filter(|(id, group)| held.get(id) != Some(group)).collect::<Vec<_>>();
             match changed.as_slice() {
                 [] => Ok(document.clone()),
@@ -86,18 +90,24 @@ pub(super) fn save(document: &Document, selected: usize, name: &str, hidden: imp
     let mut active = configuration(prior, &properties, selected)?.cloned().unwrap_or_default();
     active.set(NAME, text_string(name));
     identifiers(prior)?.process_results(|groups| states(&mut active, groups, hidden))?;
-    let preserved = applications(prior, &active)?.map(|rule| {
-        let rule = rule?;
-        Ok::<_, lopdf::Error>((rule.get_deref(EVENT, prior)?.as_name()? != VIEW).then(|| Object::Dictionary(rule.clone())))
-    }).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
+    let preserved = applications(prior, &active)?
+        .map(|rule| {
+            let rule = rule?;
+            Ok::<_, lopdf::Error>((rule.get_deref(EVENT, prior)?.as_name()? != VIEW).then(|| Object::Dictionary(rule.clone())))
+        })
+        .filter_map(Result::transpose)
+        .collect::<Result<Vec<_>, _>>()?;
     place(&mut active, AS, (!preserved.is_empty()).then_some(Object::Array(preserved)));
     let mut alternatives = listed(prior, &properties, CONFIGS)?.unwrap_or_default().to_vec();
-    let matching = alternatives.iter().enumerate().map(|(index, item)| {
-        let existing = name_of(resolved(prior, item)?.as_dict()?)?;
-        Ok::<_, lopdf::Error>((existing.as_deref() == Some(name)).then_some(index))
-    }).filter_map(Result::transpose).process_results(|indices| {
-        indices.at_most_one().map_err(|_| pdf_oxide::Error::InvalidOperation(format!("more than one optional content configuration uses {name:?}")))
-    })??;
+    let matching = alternatives
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let existing = name_of(resolved(prior, item)?.as_dict()?)?;
+            Ok::<_, lopdf::Error>((existing.as_deref() == Some(name)).then_some(index))
+        })
+        .filter_map(Result::transpose)
+        .process_results(|indices| indices.at_most_one().map_err(|matches| pdf_oxide::Error::InvalidOperation(format!("{} optional content configurations use {name:?}", matches.count()))))??;
     match matching {
         None => alternatives.push(Object::Dictionary(active)),
         Some(index) => alternatives[index] = Object::Dictionary(active),
@@ -121,22 +131,27 @@ pub(crate) fn bind(structure: &mut lopdf::Document, sheets: &[ObjectId], pages: 
     structure.objects.extend(updates);
 
     iter::zip(sheets, pages).filter(|(_, layers)| layers.iter().any(|(_, forms)| *forms > 0)).try_for_each(|(&page, layers)| {
-        let bound = occurrences(layers).filter(|(_, forms)| *forms > 0).map(|(key, forms)| {
-            let id = ocgs[registered.get_index_of(&key).ok_or(lopdf::Error::ObjectIdMismatch)?].0;
-            Ok::<_, lopdf::Error>((format!("oc{}", id.0).into_bytes(), id, forms))
-        }).collect::<Result<Vec<_>, _>>()?;
+        let bound = occurrences(layers)
+            .filter(|(_, forms)| *forms > 0)
+            .map(|(key, forms)| {
+                let id = ocgs[registered.get_index_of(&key).ok_or(lopdf::Error::ObjectIdMismatch)?].0;
+                Ok::<_, lopdf::Error>((format!("oc{}", id.0).into_bytes(), id, forms))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let mut pending = bound.iter().flat_map(|(name, _, count)| iter::repeat_n(name, *count));
         let content = streams::joined(structure, page)?.unwrap_or_default();
         let figures = resources(structure, page)?.map(|resources| nested(structure, resources, &[XOBJECT])).transpose()?.flatten();
         let mismatch = || pdf_oxide::Error::InvalidOperation(format!("form placements on page {} {} R disagree with its drawing layers", page.0, page.1));
-        let operations = Content::decode_iter(&content).map(|operation| {
-            let operation = operation?;
-            let label = form_invocation(structure, figures, &operation)?.then(|| pending.next().ok_or_else(mismatch)).transpose()?;
-            Ok::<_, PdfError>(match label {
-                Some(name) => Either::Left([Operation::new("BDC", vec![Object::Name(OC.to_vec()), Object::Name(name.clone())]), operation, Operation::new("EMC", Vec::new())].into_iter()),
-                None => Either::Right(iter::once(operation)),
+        let operations = Content::decode_iter(&content)
+            .map(|operation| {
+                let operation = operation?;
+                let label = form_invocation(structure, figures, &operation)?.then(|| pending.next().ok_or_else(mismatch)).transpose()?;
+                Ok::<_, PdfError>(match label {
+                    Some(name) => Either::Left([Operation::new("BDC", vec![Object::Name(OC.to_vec()), Object::Name(name.clone())]), operation, Operation::new("EMC", Vec::new())].into_iter()),
+                    None => Either::Right(iter::once(operation)),
+                })
             })
-        }).process_results(|operations| operations.flatten().collect::<Vec<_>>())?;
+            .process_results(|operations| operations.flatten().collect::<Vec<_>>())?;
         pending.next().is_none().ok_or_else(mismatch)?;
         structure.change_page_content(page, Content { operations }.encode()?)?;
         let properties = structure.get_or_create_resources(page)?.as_dict_mut()?.as_hashmap_mut().entry(PROPERTIES.to_vec()).or_insert_with(|| Object::Dictionary(Dictionary::new())).as_dict_mut()?;
@@ -165,11 +180,13 @@ fn occurrences(groups: &[(Group, usize)]) -> impl Iterator<Item = ((&Group, usiz
 }
 
 pub(super) fn configuration_policy(structure: &lopdf::Document, split: Option<&Group>) -> Result<(bool, bool), PdfError> {
-    let (permitted, named) = conformance::declared(structure)?.try_fold((true, false), |(permitted, named), standard| Ok::<_, PdfError>(match standard? {
-        Standard::Archival(level) => (permitted && level.max() >= PdfVersion::Pdf20, true),
-        Standard::Accessibility(PdfUaLevel::Ua1 | PdfUaLevel::Ua2) => (false, named),
-        Standard::Press(_) => (false, true),
-    }))?;
+    let (permitted, named) = conformance::declared(structure)?.try_fold((true, false), |(permitted, named), standard| {
+        Ok::<_, PdfError>(match standard? {
+            Standard::Archival(level) => (permitted && level.max() >= PdfVersion::Pdf20, true),
+            Standard::Accessibility(PdfUaLevel::Ua1 | PdfUaLevel::Ua2) => (false, named),
+            Standard::Press(_) => (false, true),
+        })
+    })?;
     split.filter(|_| !permitted).map_or(Ok((permitted, named)), |group| Err(PdfError::Named { name: group.name.clone(), refusal: Refusal::Usage }))
 }
 
@@ -222,7 +239,11 @@ fn configure(structure: &lopdf::Document, catalog: &mut Dictionary, ocgs: &[(Obj
         let groups = split.iter().map(|(id, _)| Object::Reference(*id)).collect::<Vec<_>>();
         Object::from(dictionary! { EVENT => Object::Name(event.to_vec()), CATEGORY => vec![Object::Name(event.to_vec())], OCGS => groups })
     });
-    let usage = permitted.then(|| applications(structure, &configuration)).transpose()?.into_iter().flatten()
+    let usage = permitted
+        .then(|| applications(structure, &configuration))
+        .transpose()?
+        .into_iter()
+        .flatten()
         .map(|usage| unaffected(structure, usage?, &existing, &changed))
         .process_results(|rules| rules.flatten().chain(automatic).collect::<Vec<_>>())?;
 
@@ -249,14 +270,17 @@ fn unaffected(structure: &lopdf::Document, usage: &Dictionary, registered: &Inde
     (entry(structure, &usage, OCGS)?.is_none() && !changed.is_subset(registered)).then(|| usage.set(OCGS, registered.iter().copied().map(Object::Reference).collect::<Vec<_>>()));
     let event = usage.get_deref(EVENT, structure)?.as_name()?;
     let categories = usage.get_deref(CATEGORY, structure)?.as_array()?;
-    let others = categories.iter().map(|category| {
-        let name = resolved(structure, category)?.as_name()?;
-        Ok::<_, lopdf::Error>((name != event).then(|| category.clone()))
-    }).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
+    let others = categories
+        .iter()
+        .map(|category| {
+            let name = resolved(structure, category)?.as_name()?;
+            Ok::<_, lopdf::Error>((name != event).then(|| category.clone()))
+        })
+        .filter_map(Result::transpose)
+        .collect::<Result<Vec<_>, _>>()?;
     match event {
         VIEW | PRINT if others.len() < categories.len() => {
-            let visible = listed(structure, &usage, OCGS)?
-                .map_or_else(|| Ok(registered.clone()), |targets| targets.iter().map(Object::as_reference).collect::<Result<IndexSet<_>, _>>())?;
+            let visible = listed(structure, &usage, OCGS)?.map_or_else(|| Ok(registered.clone()), |targets| targets.iter().map(Object::as_reference).collect::<Result<IndexSet<_>, _>>())?;
             let retained = visible.difference(changed).copied().map(Object::Reference).collect::<Vec<_>>();
             let unmodified = (!others.is_empty()).then(|| {
                 let mut kept = usage.clone();

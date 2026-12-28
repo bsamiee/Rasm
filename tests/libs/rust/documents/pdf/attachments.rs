@@ -22,23 +22,20 @@ fn aliases_and_associations_share_the_unicode_file_specification() -> Result<(),
     let page = structure.page_iter().next().ok_or_else(|| Failure::Missing(core::panic::Location::caller()))?;
     let stamp: Timestamp = "2026-10-09T10:11:12Z".parse()?;
     let payload = b"payload\0".repeat(42);
-    let document = add(
-        &document,
-        [
-            Embedding {
-                filename: "資料.pdf",
-                bytes: payload.clone(),
-                names: &["b", "étude"],
-                associated_with: &[Scope::Document, Scope::Page(0)],
-                relationship: Some(b"CustomSource"),
-                media_type: Some(b"application/pdf"),
-                description: Some("原稿"),
-                modified: Some(stamp),
-                ..
-            },
-            Embedding { filename: "資料.pdf", bytes: b"another attachment".to_vec(), associated_with: &[Scope::Page(0)], .. },
-        ],
-    )?;
+    let document = add(&document, [
+        Embedding {
+            filename: "資料.pdf",
+            bytes: payload.clone(),
+            names: &["b", "étude"],
+            associated_with: &[Scope::Document, Scope::Page(0)],
+            relationship: Some(b"CustomSource"),
+            media_type: Some(b"application/pdf"),
+            description: Some("原稿"),
+            modified: Some(stamp),
+            ..
+        },
+        Embedding { filename: "資料.pdf", bytes: b"another attachment".to_vec(), associated_with: &[Scope::Page(0)], .. },
+    ])?;
     let document = Document::new(document.bytes().to_vec(), None)?;
     let files = read(&document)?;
     assert_eq!(files.len(), 2);
@@ -116,10 +113,11 @@ fn existing_payload_has_distinct_association_roles_without_losing_its_name() -> 
 #[test]
 fn a_portfolio_round_trips_custom_columns_typed_cells_and_sort_order() -> Result<(), Failure> {
     let document = raw_pdf([b""])?;
-    let document = add(&document, [
-        Embedding { filename: "surface.pdf", bytes: document.bytes().to_vec(), names: &["面"], .. },
-        Embedding { filename: "material.csv", bytes: b"alloy,mass\n6061,42".to_vec(), .. },
-    ])?;
+    let document = add(&document, [Embedding { filename: "surface.pdf", bytes: document.bytes().to_vec(), names: &["面"], .. }, Embedding {
+        filename: "material.csv",
+        bytes: b"alloy,mass\n6061,42".to_vec(),
+        ..
+    }])?;
     let mut settings = Collection::default();
     settings.initial_document = Some("面".to_owned());
     settings.view = "T".to_owned();
@@ -144,7 +142,10 @@ fn a_portfolio_round_trips_custom_columns_typed_cells_and_sort_order() -> Result
     assert_eq!(collection.initial_document, settings.initial_document);
     assert_eq!(collection.sort, settings.sort);
     assert_eq!(collection.schema.iter().map(|field| (field.key.as_str(), field.subtype.as_str(), field.order, field.editable)).collect::<Vec<_>>(), [
-        ("Name", "F", Some(0), false), ("Mass", "N", Some(1), false), ("Subject", "S", Some(2), true), ("Reviewed", "D", Some(3), false),
+        ("Name", "F", Some(0), false),
+        ("Mass", "N", Some(1), false),
+        ("Subject", "S", Some(2), true),
+        ("Reviewed", "D", Some(3), false),
     ]);
     let stored = engine.collection_items()?;
     assert_eq!(stored[0].name, "material.csv");
@@ -164,7 +165,9 @@ fn an_association_in_a_direct_property_dictionary_is_discovered_and_removed() ->
     let page = structure.page_iter().next().ok_or_else(|| Failure::Missing(core::panic::Location::caller()))?;
     let stream = structure.try_add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, b"source metadata".to_vec()))?;
     let specification = dictionary! { "Type" => "Filespec", "F" => text_string("source.txt"), "AFRelationship" => "Source", "EF" => dictionary! { "F" => stream } };
-    structure.get_dictionary_mut(page)?.set("Resources", dictionary! { "Properties" => dictionary! { "Asset" => dictionary! { "MCAF" => vec![Object::Dictionary(specification)], "Auxiliary" => "Preserved" } } });
+    structure
+        .get_dictionary_mut(page)?
+        .set("Resources", dictionary! { "Properties" => dictionary! { "Asset" => dictionary! { "MCAF" => vec![Object::Dictionary(specification)], "Auxiliary" => "Preserved" } } });
     let mut bytes = Vec::new();
     structure.save_to(&mut bytes)?;
     let document = Document::new(bytes, None)?;
@@ -185,16 +188,13 @@ fn an_association_in_a_direct_property_dictionary_is_discovered_and_removed() ->
 fn authored_attachment_annotation_places_the_same_file_on_a_page() -> Result<(), Failure> {
     let document = raw_pdf([b""])?;
     let page = document.structure()?.page_iter().next().ok_or_else(|| Failure::Missing(core::panic::Location::caller()))?;
-    let added = add(
-        &document,
-        [Embedding {
-            filename: "physical-sample.txt",
-            bytes: b"notes".to_vec(),
-            names: &["notes"],
-            annotations: &[Marker { page: 0, area: Rect::new(10.0, 20.0, 30.0, 40.0), icon: Some(b"Paperclip"), .. }],
-            ..
-        }],
-    )?;
+    let added = add(&document, [Embedding {
+        filename: "physical-sample.txt",
+        bytes: b"notes".to_vec(),
+        names: &["notes"],
+        annotations: &[Marker { page: 0, area: Rect::new(10.0, 20.0, 30.0, 40.0), icon: Some(b"Paperclip"), .. }],
+        ..
+    }])?;
     let files = read(&added)?;
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].locations, [Location::Name("notes".to_owned()), Location::Annotation { page: 0, index: 0 }]);

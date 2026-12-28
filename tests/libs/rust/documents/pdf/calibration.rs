@@ -12,9 +12,9 @@ use kurbo::{Affine, Line, Point, Rect, Shape, Size};
 use linesweeper::FillRule;
 use nonempty_collections::nev;
 use pdf_writer::{Name, Pdf, Ref};
-use rasm_drawing::{Placement, PositiveLength};
 use rasm_drawing::pages::{Page, Scale, Viewport};
 use rasm_drawing::regions::Region;
+use rasm_drawing::{Placement, PositiveLength};
 use rasm_pdf::authoring::{Options, Paper, author};
 use rasm_pdf::editing::assembly::{Part, assemble};
 use rasm_pdf::extraction::paths;
@@ -50,11 +50,8 @@ fn drawing(placement: Affine) -> Result<Page, Failure> {
 
 fn projected_survey(document: &Document) -> Result<Document, Failure> {
     let crs = Crs::try_from(Cow::Borrowed("EPSG:27700")).map_err(RegistrationError::from)?;
-    let controls = [
-        (Point::new(0.0, 0.0), Coord { x: 525_000.0, y: 180_000.0 }),
-        (Point::new(100.0, 0.0), Coord { x: 527_000.0, y: 180_000.0 }),
-        (Point::new(0.0, 100.0), Coord { x: 525_000.0, y: 178_000.0 }),
-    ];
+    let controls =
+        [(Point::new(0.0, 0.0), Coord { x: 525_000.0, y: 180_000.0 }), (Point::new(100.0, 0.0), Coord { x: 527_000.0, y: 180_000.0 }), (Point::new(0.0, 100.0), Coord { x: 525_000.0, y: 178_000.0 })];
     Ok(geospatial::register(document, [(0, geospatial::Calibration { area: Rect::new(0.0, 0.0, 100.0, 100.0), crs: &crs, controls: &controls, .. })])?)
 }
 
@@ -159,11 +156,7 @@ fn invalid_latitude_is_reported_on_registration_and_reading() -> Result<(), Fail
     let bounds = Rect::new(0.0, 0.0, 100.0, 100.0);
     let source = raw_pdf([b""])?;
     let crs = Crs::try_from(Cow::Borrowed("EPSG:4326")).map_err(RegistrationError::from)?;
-    let controls = [
-        (Point::new(0.0, 100.0), Coord { x: -30.0, y: 70.0 }),
-        (Point::new(100.0, 100.0), Coord { x: -10.0, y: 70.0 }),
-        (Point::new(0.0, 0.0), Coord { x: -30.0, y: 95.0 }),
-    ];
+    let controls = [(Point::new(0.0, 100.0), Coord { x: -30.0, y: 70.0 }), (Point::new(100.0, 100.0), Coord { x: -10.0, y: 70.0 }), (Point::new(0.0, 0.0), Coord { x: -30.0, y: 95.0 })];
     let calibration = geospatial::Calibration { area: bounds, crs: &crs, controls: &controls, .. };
     assert_matches!(geospatial::register(&source, [(0, calibration)]), Err(RegistrationError::Latitude(95.0)));
 

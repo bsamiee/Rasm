@@ -8,8 +8,7 @@ use lopdf::{Dictionary, Object, ObjectId, Stream};
 use pdf_oxide::signatures::certification_permission;
 
 use crate::document::frame;
-use crate::objects::streams;
-use crate::objects::{page_id, resolved, resources};
+use crate::objects::{page_id, resolved, resources, streams};
 use crate::placement::{Placement, import_pages, register};
 use crate::{Document, PdfError, layers};
 
@@ -61,7 +60,8 @@ impl<'source> Graphics<'source> {
         match stacking {
             Stacking::Background => &mut self.background,
             Stacking::Foreground => &mut self.foreground,
-        }.extend(operations);
+        }
+        .extend(operations);
     }
 
     pub(super) fn layered<const N: usize>(&mut self, stacking: Stacking, groups: [Option<ObjectId>; N], operations: impl IntoIterator<Item = Operation>) -> Result<(), lopdf::Error> {
@@ -78,24 +78,28 @@ impl<'source> Graphics<'source> {
         match (background.is_empty(), foreground.is_empty()) {
             (true, true) => Ok(sheet),
             _ => {
-                let original = streams::page(prior, page)?.map(|stream| {
-                    let (id, stream) = stream?;
-                    id.map_or_else(|| updated.try_add_object(stream.clone()), Ok)
-                }).collect::<Result<Vec<_>, lopdf::Error>>()?;
+                let original = streams::page(prior, page)?
+                    .map(|stream| {
+                        let (id, stream) = stream?;
+                        id.map_or_else(|| updated.try_add_object(stream.clone()), Ok)
+                    })
+                    .collect::<Result<Vec<_>, lopdf::Error>>()?;
                 (!original.is_empty() && !foreground.is_empty()).then(|| {
                     background.push(Operation::new("q", Vec::new()));
                     drop(foreground.splice(..0, [Operation::new("Q", Vec::new()), Operation::new("n", Vec::new())]));
                 });
 
                 let mut write = |operations: Vec<Operation>| {
-                    (!operations.is_empty()).then(|| {
-                        let mut bytes = Content { operations }.encode()?;
-                        bytes.insert(0, b'\n');
-                        bytes.push(b'\n');
-                        let mut stream = Stream::new(Dictionary::new(), bytes);
-                        stream.compress()?;
-                        updated.try_add_object(stream)
-                    }).transpose()
+                    (!operations.is_empty())
+                        .then(|| {
+                            let mut bytes = Content { operations }.encode()?;
+                            bytes.insert(0, b'\n');
+                            bytes.push(b'\n');
+                            let mut stream = Stream::new(Dictionary::new(), bytes);
+                            stream.compress()?;
+                            updated.try_add_object(stream)
+                        })
+                        .transpose()
                 };
                 let before = write(background)?;
                 let after = write(foreground)?;
@@ -123,30 +127,31 @@ pub fn compose<'source>(document: &Document, additions: impl IntoIterator<Item =
 }
 
 fn revision(document: &Document, selected: &IndexMap<usize, Vec<Addition<'_>>>) -> Result<Document, PdfError> {
-    certification_permission(document.reader()?)?.map_or(Ok(()), |permission| {
-        Err(pdf_oxide::Error::InvalidOperation(format!("DocMDP certification P {} does not permit page artwork composition", permission.p())))
-    })?;
-    document.revise(|prior, updated| {
-        let mut groups = selected.values().flatten().filter_map(|addition| addition.group).peekable();
-        let registered = groups.peek().map(|_| layers::identifiers(prior)).transpose()?.into_iter().flatten().collect::<Result<HashSet<_>, _>>()?;
-        groups.try_for_each(|group| registered.contains(&group).ok_or(PdfError::Group(group)))?;
-        let artwork = import_pages(updated, Some(document), selected.values().flatten().map(|addition| &addition.artwork))?;
-        selected.iter().try_for_each(|(&index, additions)| {
-            let page = document.page(index)?;
-            let id = page_id(page)?;
-            let to_user = frame(page).0.inverse();
-            let mut graphics = Graphics::new(prior, id)?;
-            additions.iter().try_for_each(|&Addition { artwork: placement, stacking, group }| {
-                let name = graphics.register(XOBJECT, artwork.form(&placement)?)?;
-                let artifact = Operation::new("BMC", vec![Object::Name(ARTIFACT.to_vec())]);
-                let operations = iter::once(artifact).chain(placement.paint(to_user, name)?).chain([Operation::new("EMC", Vec::new())]);
-                graphics.layered(stacking, [group], operations).map_err(PdfError::from)
+    certification_permission(document.reader()?)?
+        .map_or(Ok(()), |permission| Err(pdf_oxide::Error::InvalidOperation(format!("DocMDP certification P {} does not permit page artwork composition", permission.p()))))?;
+    document
+        .revise(|prior, updated| {
+            let mut groups = selected.values().flatten().filter_map(|addition| addition.group).peekable();
+            let registered = groups.peek().map(|_| layers::identifiers(prior)).transpose()?.into_iter().flatten().collect::<Result<HashSet<_>, _>>()?;
+            groups.try_for_each(|group| registered.contains(&group).ok_or(PdfError::Group(group)))?;
+            let artwork = import_pages(updated, Some(document), selected.values().flatten().map(|addition| &addition.artwork))?;
+            selected.iter().try_for_each(|(&index, additions)| {
+                let page = document.page(index)?;
+                let id = page_id(page)?;
+                let to_user = frame(page).0.inverse();
+                let mut graphics = Graphics::new(prior, id)?;
+                additions.iter().try_for_each(|&Addition { artwork: placement, stacking, group }| {
+                    let name = graphics.register(XOBJECT, artwork.form(&placement)?)?;
+                    let artifact = Operation::new("BMC", vec![Object::Name(ARTIFACT.to_vec())]);
+                    let operations = iter::once(artifact).chain(placement.paint(to_user, name)?).chain([Operation::new("EMC", Vec::new())]);
+                    graphics.layered(stacking, [group], operations).map_err(PdfError::from)
+                })?;
+                let sheet = graphics.finish(updated)?;
+                updated.set_object(id, sheet);
+                Ok::<_, PdfError>(())
             })?;
-            let sheet = graphics.finish(updated)?;
-            updated.set_object(id, sheet);
-            Ok::<_, PdfError>(())
-        })?;
-        artwork.catalog(prior)?.into_iter().for_each(|(root, catalog)| updated.set_object(root, catalog));
-        Ok(())
-    }).map(|(document, ())| document)
+            artwork.catalog(prior)?.into_iter().for_each(|(root, catalog)| updated.set_object(root, catalog));
+            Ok(())
+        })
+        .map(|(document, ())| document)
 }

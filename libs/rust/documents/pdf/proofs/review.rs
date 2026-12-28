@@ -4,7 +4,6 @@ use core::ops::Range;
 use core::{iter, ptr, slice};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use color::palette;
 use derive_where::derive_where;
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use image::RgbaImage;
@@ -90,7 +89,7 @@ impl<'document> Review<'document> {
             Err(error) => (Vec::new(), vec![(Subject::Part(side), error)]),
         });
         let text = [before, after];
-        let raster = Raster { appearance: Appearance::Screen { background: palette::css::WHITE }, ..raster.clone() };
+        let raster = Raster { appearance: Appearance::default(), ..raster.clone() };
         let mut renderers = documents.try_map(|document| Renderer::new(document, &raster))?;
         let mut correspondence = Vec::with_capacity(page_counts[0].max(page_counts[1]));
         let identical = ptr::eq(documents[0].as_ref(), documents[1].as_ref());
@@ -105,9 +104,8 @@ impl<'document> Review<'document> {
                 }
             };
             let matches = paired.into_iter().map(|pages| Registration { pages, .. });
-            correspondence.extend(gaps(span, matches).flat_map(|([deleted, inserted], pair)| {
-                deleted.map(PageMatch::Deleted).chain(inserted.map(PageMatch::Inserted)).chain(pair.map(PageMatch::Paired))
-            }));
+            correspondence
+                .extend(gaps(span, matches).flat_map(|([deleted, inserted], pair)| deleted.map(PageMatch::Deleted).chain(inserted.map(PageMatch::Inserted)).chain(pair.map(PageMatch::Paired))));
             correspondence.extend(anchor.map(PageMatch::Paired));
             Ok::<_, PdfError>(())
         })?;
@@ -119,9 +117,7 @@ impl<'document> Review<'document> {
     #[must_use]
     pub fn pages(&self) -> &[PageMatch] { &self.pages }
 
-    fn comparison(&self, registration: Registration) -> Comparison<'_> {
-        Comparison { registration, ignored: self.ignored.get(&registration.pages).map_or(&[], Vec::as_slice) }
-    }
+    fn comparison(&self, registration: Registration) -> Comparison<'_> { Comparison { registration, ignored: self.ignored.get(&registration.pages).map_or(&[], Vec::as_slice) } }
 
     pub fn text(&self, options: text::Options) -> impl Iterator<Item = (usize, text::Change<'_>)> {
         let mut content = self.text.each_ref().map(|pages| pages.iter().peekable());
@@ -129,17 +125,20 @@ impl<'document> Review<'document> {
             Some(index) => content[side].next_if(|item| item.index == index).map(slice::from_ref),
             None => Some(&[][..]),
         };
-        self.pages.iter().copied().enumerate().filter_map(move |(row, entry)| {
-            let (indices, scope) = match entry {
-                PageMatch::Paired(pair) => (pair.pages.map(Some), Some(self.comparison(pair))),
-                PageMatch::Deleted(page) => ([Some(page), None], None),
-                PageMatch::Inserted(page) => ([None, Some(page)], None),
-            };
-            let [before, after] = [0_usize, 1].map(|side| select(side, indices[side]));
-            Some(text::selected([before?, after?], options, move |side, passage| {
-                scope.is_none_or(|pair| pair.includes(side, passage))
-            }).map(move |change| (row, change)))
-        }).flatten()
+        self.pages
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(move |(row, entry)| {
+                let (indices, scope) = match entry {
+                    PageMatch::Paired(pair) => (pair.pages.map(Some), Some(self.comparison(pair))),
+                    PageMatch::Deleted(page) => ([Some(page), None], None),
+                    PageMatch::Inserted(page) => ([None, Some(page)], None),
+                };
+                let [before, after] = [0_usize, 1].map(|side| select(side, indices[side]));
+                Some(text::selected([before?, after?], options, move |side, passage| scope.is_none_or(|pair| pair.includes(side, passage))).map(move |change| (row, change)))
+            })
+            .flatten()
     }
 
     #[must_use]
@@ -169,15 +168,19 @@ impl<'document> Review<'document> {
             Some(paired) if paired.page_count() == self.pages.len() => Ok(paired),
             paired => {
                 let mut pair_index = 0..;
-                let sheets = self.pages.iter().map(|&entry| {
-                    let source = match entry {
-                        PageMatch::Paired(_) => paired.as_ref().zip(pair_index.next()).ok_or(PdfError::NoPagePairs)?,
-                        PageMatch::Deleted(index) => (self.documents[0], index),
-                        PageMatch::Inserted(index) => (self.documents[1], index),
-                    };
-                    let size = frame(source.0.page(source.1)?).1;
-                    Ok(Sheet { size, placements: vec![Placement { source, .. }], intent: Intent::Omit, .. })
-                }).collect::<Result<Vec<_>, PdfError>>()?;
+                let sheets = self
+                    .pages
+                    .iter()
+                    .map(|&entry| {
+                        let source = match entry {
+                            PageMatch::Paired(_) => paired.as_ref().zip(pair_index.next()).ok_or(PdfError::NoPagePairs)?,
+                            PageMatch::Deleted(index) => (self.documents[0], index),
+                            PageMatch::Inserted(index) => (self.documents[1], index),
+                        };
+                        let size = frame(source.0.page(source.1)?).1;
+                        Ok(Sheet { size, placements: vec![Placement { source, .. }], intent: Intent::Omit, .. })
+                    })
+                    .collect::<Result<Vec<_>, PdfError>>()?;
                 impose(&NEVec::try_from_vec(sheets).ok_or(PdfError::NoPagePairs)?)
             }
         }
@@ -187,10 +190,11 @@ impl<'document> Review<'document> {
 impl Comparison<'_> {
     fn includes(self, side: usize, passage: &text::Passage<'_>) -> bool {
         let crop = self.registration.area;
-        (crop.is_none() && self.ignored.is_empty()) || passage.regions().any(|[start, _, end, _]| {
-            let center = self.registration.transforms[side] * start.midpoint(end);
-            crop.is_none_or(|rect| rect.abs().contains(center)) && !self.ignored.iter().any(|rect| rect.abs().contains(center))
-        })
+        (crop.is_none() && self.ignored.is_empty())
+            || passage.regions().any(|[start, _, end, _]| {
+                let center = self.registration.transforms[side] * start.midpoint(end);
+                crop.is_none_or(|rect| rect.abs().contains(center)) && !self.ignored.iter().any(|rect| rect.abs().contains(center))
+            })
     }
 }
 
@@ -207,9 +211,7 @@ impl Profile {
             upper if upper <= minimum => 0.0,
             _ => {
                 let (difference, signal) = iter::zip(self.ink.as_flattened(), other.ink.as_flattened())
-                    .fold((0_u32, 0_u32), |(difference, signal), (&left, &right)| {
-                        (difference + u32::from(left.abs_diff(right)), signal + u32::from(left.max(right)))
-                    });
+                    .fold((0_u32, 0_u32), |(difference, signal), (&left, &right)| (difference + u32::from(left.abs_diff(right)), signal + u32::from(left.max(right))));
                 let similarity = match signal {
                     0 => 0.0,
                     _ => 1.0 - f64::from(difference) / f64::from(signal),
@@ -249,7 +251,8 @@ fn signatures(renderer: &mut Renderer<'_>, text: &[Text], span: Range<usize>, al
         let phrases = words.array_windows::<3>().map(|phrase| Xxh3DefaultBuilder::new().hash_one(phrase));
         let terms = iter::chain(words.iter().copied(), phrases).unique().k_smallest_relaxed((GRID * GRID) as usize).collect();
         Ok(Profile { index, signature: digest.digest128(), terms, ink, size })
-    }).collect()
+    })
+    .collect()
 }
 
 fn align([before, after]: [&[Profile]; 2], minimum: NormalizedF64) -> Vec<[usize; 2]> {
@@ -257,11 +260,10 @@ fn align([before, after]: [&[Profile]; 2], minimum: NormalizedF64) -> Vec<[usize
     let runs = matches.iter().filter(|op| op.tag() == DiffTag::Equal);
     let exact = runs.clone().map(|op| op.old_range().len()).sum::<usize>();
     match [before.len() - exact, after.len() - exact] {
-        limits if limits.contains(&0) || minimum == NormalizedF64::ONE => runs.flat_map(|op| iter::zip(op.old_range(), op.new_range()))
-            .map(|(old, new)| [before[old].index, after[new].index]).collect(),
+        limits if limits.contains(&0) || minimum == NormalizedF64::ONE =>
+            runs.flat_map(|op| iter::zip(op.old_range(), op.new_range())).map(|(old, new)| [before[old].index, after[new].index]).collect(),
         _ => {
-            let weights = iter::chain(before, after).flat_map(|page| &page.terms).copied().counts()
-                .into_iter().map(|(word, count)| (word, (count as f64).sqrt().recip())).collect();
+            let weights = iter::chain(before, after).flat_map(|page| &page.terms).copied().counts().into_iter().map(|(word, count)| (word, (count as f64).sqrt().recip())).collect();
             let weighted = [before, after].map(|pages| totals(pages, &weights));
             let gain = |&(left, first): &(&Profile, f64), &(right, second): &(&Profile, f64)| match left.signature {
                 signature if signature == right.signature => 1.0 - minimum.get(),
@@ -277,21 +279,13 @@ fn align([before, after]: [&[Profile]; 2], minimum: NormalizedF64) -> Vec<[usize
     }
 }
 
-fn totals<'page>(pages: &'page [Profile], weights: &HashMap<u64, f64>) -> Vec<(&'page Profile, f64)> {
-    pages.iter().map(|page| (page, page.terms.iter().map(|term| weights[term]).sum())).collect()
-}
+fn totals<'page>(pages: &'page [Profile], weights: &HashMap<u64, f64>) -> Vec<(&'page Profile, f64)> { pages.iter().map(|page| (page, page.terms.iter().map(|term| weights[term]).sum())).collect() }
 
-fn best(
-    [before, after]: [&[(&Profile, f64)]; 2],
-    limits: [usize; 2],
-    gain: impl Fn(&(&Profile, f64), &(&Profile, f64)) -> f64 + Copy,
-    paired: &mut Vec<[usize; 2]>,
-) {
+fn best([before, after]: [&[(&Profile, f64)]; 2], limits: [usize; 2], gain: impl Fn(&(&Profile, f64), &(&Profile, f64)) -> f64 + Copy, paired: &mut Vec<[usize; 2]>) {
     match (before, after) {
         ([], _) | (_, []) => {}
         ([only], candidates) => {
-            let nearest = candidates.iter().rev().map(|page| (page.0.index, gain(only, page)))
-                .filter(|&(_, benefit)| benefit > 0.0).max_by(|(_, left), (_, right)| left.total_cmp(right));
+            let nearest = candidates.iter().rev().map(|page| (page.0.index, gain(only, page))).filter(|&(_, benefit)| benefit > 0.0).max_by(|(_, left), (_, right)| left.total_cmp(right));
             paired.extend(nearest.map(|(index, _)| [only.0.index, index]));
         }
         _ => {
@@ -299,7 +293,9 @@ fn best(
             let forward = scores(before[..pivot].iter(), &after.iter(), limits, gain);
             let reverse = scores(before[pivot..].iter().rev(), &after.iter().rev(), limits, gain);
             let center = pivot.saturating_mul(after.len()) / before.len();
-            let cut = iter::zip(forward, reverse.into_iter().rev()).map(|(left, right)| left + right).enumerate()
+            let cut = iter::zip(forward, reverse.into_iter().rev())
+                .map(|(left, right)| left + right)
+                .enumerate()
                 .max_by(|(first, left), (second, right)| left.total_cmp(right).then_with(|| second.abs_diff(center).cmp(&first.abs_diff(center))))
                 .map_or(0, |(index, _)| index);
             best([&before[..pivot], &after[..cut]], limits, gain, paired);
@@ -308,12 +304,8 @@ fn best(
     }
 }
 
-fn scores<'page, T: 'page>(
-    before: impl Iterator<Item = &'page T>,
-    after: &(impl ExactSizeIterator<Item = &'page T> + Clone),
-    [removed, inserted]: [usize; 2],
-    gain: impl Fn(&T, &T) -> f64,
-) -> Vec<f64> {
+fn scores<'page, T>(before: impl Iterator<Item = &'page T>, after: &(impl ExactSizeIterator<Item = &'page T> + Clone), [removed, inserted]: [usize; 2], gain: impl Fn(&T, &T) -> f64) -> Vec<f64>
+where T: 'page {
     let mut row = vec![0.0_f64; after.len() + 1];
     before.enumerate().for_each(|(index, old)| {
         let start = index.saturating_sub(removed).min(after.len());
@@ -328,10 +320,7 @@ fn scores<'page, T: 'page>(
     row
 }
 
-fn gaps(
-    [old, new]: [Range<usize>; 2],
-    anchors: impl Iterator<Item = Registration>,
-) -> impl Iterator<Item = ([Range<usize>; 2], Option<Registration>)> {
+fn gaps([old, new]: [Range<usize>; 2], anchors: impl Iterator<Item = Registration>) -> impl Iterator<Item = ([Range<usize>; 2], Option<Registration>)> {
     let boundaries = anchors.map(Some).chain(iter::once(None));
     boundaries.scan([old.start, new.start], move |next, anchor| {
         let end = anchor.map_or([old.end, new.end], |pair| pair.pages);
