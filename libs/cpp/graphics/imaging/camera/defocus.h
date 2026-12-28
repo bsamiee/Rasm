@@ -58,6 +58,17 @@ typedef struct Defocus_view {
     float scale MEANING("Points in one unit of length, 0 where lengths are shares of the short side");
 } Defocus_view;
 
+typedef struct Defocus_shapes {
+    Lens_pupil pupil;
+    Lens_glass glass;
+    packed_float4 channel_scale PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Factors on the blur of red, green, blue and alpha");
+    packed_float2 radii MEANING("Blur in pixels in the first row and in the last, below 0 in front of the focus");
+    packed_float2 first MEANING("Place in the picture of the first column, 0 where the axis of the glass meets it and 1 half a diagonal away");
+    packed_float2 last MEANING("Place in the picture of the last column");
+    uint32_t columns;
+    uint32_t rows;
+} Defocus_shapes;
+
 typedef struct Defocus_radius {
     metal_varying_parameters scale MEANING("Factor on the blur of the lens");
     Lens lens;
@@ -83,6 +94,7 @@ typedef struct Defocus_gather {
 static_assert(sizeof(Defocus) == 268U && alignof(Defocus) == 4U);
 static_assert(sizeof(Defocus_level) == 32U && alignof(Defocus_level) == 4U);
 static_assert(sizeof(Defocus_view) == 64U && alignof(Defocus_view) == 4U);
+static_assert(sizeof(Defocus_shapes) == 132U && alignof(Defocus_shapes) == 4U && __builtin_offsetof(Defocus_shapes, channel_scale) == 84U && __builtin_offsetof(Defocus_shapes, columns) == 124U);
 static_assert(__builtin_offsetof(Defocus, glass) == 176U && __builtin_offsetof(Defocus, zone) == 212U && __builtin_offsetof(Defocus, radius) == 244U);
 static_assert(sizeof(Defocus_radius) == 216U && alignof(Defocus_radius) == 8U);
 static_assert(sizeof(Defocus_gather) == 88U && alignof(Defocus_gather) == 8U);
@@ -216,6 +228,11 @@ typedef struct Defocus_shot {
 
 [[gnu::nothrow]] MEANING("Passes that blur a scene as its lens would. They start from a depth, from radii, from fields, or from one radius for the whole picture") size_t
     imaging_defocus_plan(const Defocus_shot* shot, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING(
+    "Passes that draw the shape a point takes for each depth down the picture and each place across it. The light of a shape adds up to 1, and one alone is the spread of a convolution. "
+    "Reads the aperture and gives the picture among the roles of a defocus") size_t
+    imaging_defocus_shapes_plan(const Defocus_shapes* shapes, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

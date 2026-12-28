@@ -148,8 +148,6 @@ auto gathered(Plan& plan, const Scene& scene, float side) -> Gathered {
 
 // --- [OPENING]
 
-auto passes_all(const Lens_glass& glass) -> bool { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closing >= 1.0F && glass.dust == 0.0F; }
-
 auto prepared_opening(Plan& plan, const Lens_pupil& pupil, const Lens_glass& glass) -> Resource {
     const auto content = plane(scheduling_format_rgba16_float, lens_opening_side, lens_opening_side);
     const auto picture = plan.supplied(defocus_role_aperture, plane(scheduling_format_any, 0U, 0U));
@@ -165,7 +163,7 @@ auto prepared_opening(Plan& plan, const Lens_pupil& pupil, const Lens_glass& gla
         return opening;
     };
     return picture != Resource::none ? drawn(plan, picture)
-           : passes_all(glass)       ? plan.supplied(defocus_role_opening, content)
+           : lens_glass_clear(glass) ? plan.supplied(defocus_role_opening, content)
                                      : plan.prepared(defocus_role_opening, content, [&](Plan& made) { return drawn(made, Resource::none); });
 }
 
@@ -270,6 +268,6 @@ extern "C" auto imaging_defocus_plan(const Defocus_shot* shot, const scheduling_
     return graphics::scheduling::stated([&] { return graphics::imaging::accepted(*shot, *request).transform([&] { return graphics::imaging::defocused(*shot, *request); }); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_defocus_shapes_plan(const Defocus_shapes* shapes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_defocus_shapes_plan(const Defocus_shapes* shapes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::shaped(*shapes, *request); }, storage, size, refusal);
 }

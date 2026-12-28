@@ -160,6 +160,8 @@ static inline float lens_exposed(const Lens_focus focus, const Lens_exposure exp
     return 0.0141371669F * opening * opening * exposure.transmission * exposure.seconds * exposure.sensitivity;
 }
 
+static inline bool lens_glass_clear(const Lens_glass glass) { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closing >= 1.0F && glass.dust == 0.0F; }
+
 static inline float lens_reach(const Lens_pupil pupil) {
     const float bent = 1.0F + 3.0F * __builtin_fabsf(pupil.coma) + __builtin_fabsf(pupil.astigmatism);
     return bent * pupil.iris.circumradius / (pupil.iris.squeeze < 1.0F ? pupil.iris.squeeze : 1.0F);
