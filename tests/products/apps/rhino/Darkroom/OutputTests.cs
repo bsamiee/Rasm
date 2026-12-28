@@ -1,5 +1,7 @@
 using CsCheck;
 using Darkroom.Looks;
+using Darkroom.Output.Delivery;
+using Darkroom.Output.Formats;
 using Darkroom.Output;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
