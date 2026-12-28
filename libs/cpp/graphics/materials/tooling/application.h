@@ -139,7 +139,8 @@ static inline auto leveling_response(const float leveling, const float wavelengt
             const auto flowed = [&]() -> Dual<2> {
                 const Dual<2> laid_down = lumps_over(1.0F);
                 const Dual<2> lost = lumps_over(level);
-                return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(laid_down, metal::max(laid_down.variance - lost.variance, 0.0F), laid_down.slope_covariance - lost.slope_covariance);
+                return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(
+                    laid_down, metal::max(laid_down.variance - lost.variance, 0.0F), remaining_slopes(laid_down.slope_covariance - lost.slope_covariance));
             };
             const Dual<2> lumps = leveling <= 0.0F ? lumps_over(1.0F) : level > 1.0F ? lumps_over(level).without_unresolved_variance() : flowed();
             const float swell = metal::exp(peaking * lumps.value);

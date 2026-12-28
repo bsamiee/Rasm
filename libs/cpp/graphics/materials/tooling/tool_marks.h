@@ -456,16 +456,8 @@ MEANING("Frame a face is worked in, that of its board or block where one is laid
 
 MEANING("Surface as an event met it, from the one that is left without what it took. What earlier events took from it stays counted") [[gnu::always_inline]] static inline auto restored(
     const Surface_state held, const Dual<2> taken) -> Surface_state {
-    const auto met = [&](const Dual<2> left, const float shown) -> Dual<2> {
-        return {
-            left.value + taken.value,
-            left.slope + taken.slope,
-            left.curvature + taken.curvature,
-            metal::fdim(left.variance, taken.variance * shown),
-            left.slope_covariance - taken.slope_covariance * shown
-        };
-    };
-    return held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::taken>(met(held.height, 1.0F - held.surface.coat.a), met(held.coat, 1.0F), held.taken.field() - taken);
+    return held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::taken>(
+        filled_up(held.height, taken, 1.0F - held.surface.coat.a), filled_up(held.coat, taken, 1.0F), held.taken.field() - taken);
 }
 
 MEANING("How much more matter gives way than matter of the stated hardness, alike where none is stated") static inline auto yielding(const Dual<2> hardness, const float reference, const float power)

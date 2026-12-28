@@ -685,15 +685,25 @@ static inline auto number_of(const float held) -> float {
     return held > FLT_MAX ? FLT_MAX : held;
 }
 
-MEANING("Relief once its openings rise by that much, which takes that many times what the rise hides off what the relief does, as far as it hides any") static inline auto filled_up(
+MEANING("What remains of the slope variance in each principal direction after filling the relief") static inline auto remaining_slopes(const metal::float2x2 difference) -> metal::float2x2 {
+    const float mean = 0.5F * (difference[0].x + difference[1].y);
+    const float2 split = 0.5F * float2(difference[0].x - difference[1].y, difference[0].y + difference[1].x);
+    const float radius = metal::length(split);
+    const auto greater = [&] {
+        const float2 axis = split / radius;
+        return metal::float2x2(1.0F + axis.x, axis.y, axis.y, 1.0F - axis.x) * (0.5F * (mean + radius));
+    };
+    return mean >= radius ? difference : mean <= -radius ? metal::float2x2(0.0F) : greater();
+}
+
+MEANING("Relief once its openings rise by that much, removing the hidden variation of the rise from the height and the slopes independently") static inline auto filled_up(
     const Dual<2> relief, const Dual<2> rise, const float times) -> Dual<2> {
-    const float taken = metal::min(times, safe_div(relief.slope_variance(), rise.slope_variance()));
     return {
         relief.value + rise.value,
         relief.slope + rise.slope,
         relief.curvature + rise.curvature,
-        metal::fdim(relief.variance, rise.variance * taken),
-        relief.slope_covariance - rise.slope_covariance * taken
+        metal::fdim(relief.variance, rise.variance * times),
+        remaining_slopes(relief.slope_covariance - rise.slope_covariance * times)
     };
 }
 
