@@ -50,7 +50,7 @@ internal import ShadingLayout
             "kuwahara_sectors",
             bindings: Pass.bindings(
                 [paint, picture, tensor] + [regions].compactMap(\.self), buffers: [.value(settings, accesses: reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) })]),
-            library: .rendering, constants: [Int(region_constant_numbers): .uint32(regions == nil || isLabeled ? 0 : 1), Int(region_constant_labels): .uint32(isLabeled ? 1 : 0)])
+            library: .imaging, constants: [Int(region_constant_numbers): .uint32(regions == nil || isLabeled ? 0 : 1), Int(region_constant_labels): .uint32(isLabeled ? 1 : 0)])
         let strokes = Brush_resolve_parameters(finish: finish, impasto: impasto, length: 2 * peak, bristle: max(1, peak / 4))
         let resolved = isDirect ? [] : [ImageGPU.kernel("brush_resolve", into: target, reading: [source, paint, tensor], buffers: [.value(strokes)])]
         return reduced.passes + structure + [painted] + resolved

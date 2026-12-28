@@ -145,7 +145,7 @@ public enum ImageExtremum: Equatable, Sendable {
         let reductions = levels.adjacentPairs().map { finer, coarse in ImageGPU.kernel("imaging_spread_reduced", into: coarse, reading: [finer]) }
         let joins = zip(levels.dropLast().reversed(), joined.adjacentPairs().reversed()).map { level, pair in ImageGPU.kernel("imaging_spread_joined", into: pair.0, reading: [level, pair.1]) }
         return [ImageGPU.kernel("imaging_repair_differences", into: levels[0], reading: [source, holes] + pictures, buffers: [settings])] + reductions + joins + [
-            Pass("imaging_repaired", bindings: Pass.bindings([target, evidence, source, holes] + pictures + [joined.first, before], buffers: [settings]), library: .rendering)
+            Pass("imaging_repaired", bindings: Pass.bindings([target, evidence, source, holes] + pictures + [joined.first, before], buffers: [settings]), library: .imaging)
         ]
     }
 }

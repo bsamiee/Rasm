@@ -360,9 +360,9 @@ public enum OpticsEffect: Sendable {
                         block: Spread_block(width: Int32(psfSide), height: Int32(psfSide), left: 0, top: 0), iris: aperture.record, radius: Float(core), dispersion: Float(spectralSpread), gamut: gamut
                     )
                     let spread = [
-                        Pass("diffraction_spread", bindings: Pass.bindings([spatial], buffers: [.value(star)]), library: .rendering),
-                        Pass("fourier_spread_rows", bindings: Pass.bindings([rows, spatial]), library: .rendering, grid: grid(rows: tile, slices: rows.arrayLength)),
-                        Pass("fourier_spread_columns", bindings: Pass.bindings([spectrum.texture, rows]), library: .rendering, grid: grid(rows: tile, slices: spectrum.texture.arrayLength))
+                        Pass("diffraction_spread", bindings: Pass.bindings([spatial], buffers: [.value(star)]), library: .imaging),
+                        Pass("fourier_spread_rows", bindings: Pass.bindings([rows, spatial]), library: .imaging, grid: grid(rows: tile, slices: rows.arrayLength)),
+                        Pass("fourier_spread_columns", bindings: Pass.bindings([spectrum.texture, rows]), library: .imaging, grid: grid(rows: tile, slices: spectrum.texture.arrayLength))
                     ]
                     try EffectLibrary.encode(spread, into: &graph)
                 }
@@ -382,13 +382,12 @@ public enum OpticsEffect: Sendable {
                 let columns = MTLSize(width: width * (tile / lines), height: 1, depth: atlas.inverse.arrayLength)
                 let output = MTLSize(width: width, height: 1 + (step - 1) / lines, depth: 1)
                 return [
+                    Pass("fourier_tile_rows", bindings: Pass.bindings([atlas.forward, source], buffers: [.value(layout)]), library: .imaging, grid: .threadgroups(rows, threadsPerThreadgroup: group)),
                     Pass(
-                        "fourier_tile_rows", bindings: Pass.bindings([atlas.forward, source], buffers: [.value(layout)]), library: .rendering, grid: .threadgroups(rows, threadsPerThreadgroup: group)),
+                        "fourier_tile_columns", bindings: Pass.bindings([atlas.inverse, atlas.forward, spectrum.texture]), library: .imaging, grid: .threadgroups(columns, threadsPerThreadgroup: group)
+                    ),
                     Pass(
-                        "fourier_tile_columns", bindings: Pass.bindings([atlas.inverse, atlas.forward, spectrum.texture]), library: .rendering,
-                        grid: .threadgroups(columns, threadsPerThreadgroup: group)),
-                    Pass(
-                        "fourier_tile_resolve", bindings: Pass.bindings([destination, source, atlas.inverse], buffers: [.value(layout)]), library: .rendering,
+                        "fourier_tile_resolve", bindings: Pass.bindings([destination, source, atlas.inverse], buffers: [.value(layout)]), library: .imaging,
                         grid: .threadgroups(output, threadsPerThreadgroup: group))
                 ]
             }

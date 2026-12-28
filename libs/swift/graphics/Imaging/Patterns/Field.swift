@@ -18,7 +18,7 @@ public enum ImageField: Sendable {
         try RenderingError.require(
             [texelSizeInMeters.x, texelSizeInMeters.y].allSatisfy { $0.isNormal && $0 > 0 } && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
         let domain = Relief_domain(texel_size: texelSizeInMeters, across: across, down: down)
-        return [Pass("height_normals", bindings: Pass.bindings([target, heights, slopeVariance], buffers: [nil, .value(domain)]), library: .rendering)]
+        return [Pass("height_normals", bindings: Pass.bindings([target, heights, slopeVariance], buffers: [nil, .value(domain)]), library: .imaging)]
     }
 
     public static func normals(
@@ -106,7 +106,10 @@ public struct ImageDistanceProgram: Sendable {
                 default: (2, 1)
                 }
             let depth = state.depth + left - required
-            return (depth, max(state.peak, depth), state.valid && state.depth >= required && depth <= limit && instruction.operation != .picture && instruction.operation.rawValue <= metal_distance_field_code.morph.rawValue)
+            return (
+                depth, max(state.peak, depth),
+                state.valid && state.depth >= required && depth <= limit && instruction.operation != .picture && instruction.operation.rawValue <= metal_distance_field_code.morph.rawValue
+            )
         }
         try RenderingError.require(depths.peak <= limit, .capacity(depths.peak, limit: limit))
         try RenderingError.require(depths.valid && depths.depth == 1 && UInt32(exactly: instructions.count) != nil, .parameters)
@@ -209,10 +212,7 @@ extension imaging_density_picture {
         try RenderingError.require(
             colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && sources.allSatisfy { $0.isFinite && $0 > 0 } && parameters.allSatisfy(\.isFinite) && matter.contrast >= 0
                 && [paint.absorbed, paint.lit, paint.risen].allSatisfy((0...1).contains) && matter.bank >= 0, .parameters)
-        return [
-            try ImageGPU.pass(
-                self, function: "imaging_density", into: target, attaching: [(\.paint.colors, colors.texture), (\.paint.glow, glow?.texture), (\.cover.coverage, cover)])
-        ]
+        return [try ImageGPU.pass(self, function: "imaging_density", into: target, attaching: [(\.paint.colors, colors.texture), (\.paint.glow, glow?.texture), (\.cover.coverage, cover)])]
     }
 }
 

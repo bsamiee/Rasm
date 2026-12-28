@@ -9,8 +9,10 @@ public import ShadingLayout
 
 package enum ImageSorting: Sendable {
     package static func prepare(on device: any MTLDevice) async throws(RenderingError) {
-        let library = try Renderer.shared(for: device).pipelineLibrary()
-        _ = try await ["imaging_radix_count", "imaging_radix_offsets", "imaging_radix_scatter"].concurrentMap { name async throws(RenderingError) in try await library.pipeline(for: ComputeRequest(name)) }
+        let library = try Renderer.shared(for: device).pipelineLibrary(bundle: .imaging)
+        _ = try await ["imaging_radix_count", "imaging_radix_offsets", "imaging_radix_scatter"].concurrentMap { name async throws(RenderingError) in
+            try await library.pipeline(for: ComputeRequest(name))
+        }
     }
 
     package static func pairs(in keys: any MTLBuffer, at starts: [Int] = [0], count: Int, descending: Bool = false) throws(RenderingError) -> [Pass] {
@@ -44,7 +46,7 @@ package enum ImageSorting: Sendable {
             bound
         }
         let group = MTLSize(width: min(size / 2, 256), height: 1, depth: 1)
-        return [Pass("imaging_sort_rows", bindings: bindings, library: .rendering, grid: .threadgroups(MTLSize(width: 1, height: height, depth: 1), threadsPerThreadgroup: group))]
+        return [Pass("imaging_sort_rows", bindings: bindings, library: .imaging, grid: .threadgroups(MTLSize(width: 1, height: height, depth: 1), threadsPerThreadgroup: group))]
     }
 
     private static func rankedRows(_ input: any MTLTexture, _ keys: any MTLTexture, _ output: any MTLTexture, _ channel: Int32) throws(RenderingError) -> [Pass] {
@@ -53,14 +55,14 @@ package enum ImageSorting: Sendable {
         let pairs = try output.device.buffer(of: SIMD2<UInt32>.self, count: count, label: "Rendering.Sort.Rows")
         let runs = try output.device.buffer(of: UInt32.self, count: count, label: "Rendering.Sort.Runs")
         let sorted = try Self.pairs(in: pairs, count: count)
-        return [pass("imaging_row_ranks", textures: [keys], buffers: [.buffer(pairs), .buffer(runs), .value(channel)], grid: .cooperative(MTLSize(width: height, height: 1, depth: 1), simdgroups: 1))] + sorted
-            + [pass("imaging_row_runs", buffers: [.buffer(pairs), .buffer(runs)], grid: .threads(MTLSize(width: count, height: 1, depth: 1)))] + sorted + [
+        return [pass("imaging_row_ranks", textures: [keys], buffers: [.buffer(pairs), .buffer(runs), .value(channel)], grid: .cooperative(MTLSize(width: height, height: 1, depth: 1), simdgroups: 1))]
+            + sorted + [pass("imaging_row_runs", buffers: [.buffer(pairs), .buffer(runs)], grid: .threads(MTLSize(width: count, height: 1, depth: 1)))] + sorted + [
                 pass("imaging_row_texels", textures: [output, input], buffers: [.buffer(pairs)])
             ]
     }
 
     private static func pass(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument?], grid: Pass.Grid? = nil) -> Pass {
-        Pass(function, bindings: Pass.bindings(textures, buffers: buffers), library: .rendering, grid: grid)
+        Pass(function, bindings: Pass.bindings(textures, buffers: buffers), library: .imaging, grid: grid)
     }
 }
 
@@ -82,9 +84,9 @@ extension Spans_parameters: ImageKernel {
         ]
     }
 
-    public func moves(of source: any MTLTexture, along motion: (picture: any MTLTexture, field: motion_field), within mask: (any MTLTexture)? = nil, into moves: any MTLTexture) throws(RenderingError)
-        -> [Pass]
-    {
+    public func moves(
+        of source: any MTLTexture, along motion: (picture: any MTLTexture, field: motion_field), within mask: (any MTLTexture)? = nil, into moves: any MTLTexture
+    ) throws(RenderingError) -> [Pass] {
         try validate(into: moves)
         try ImageGPU.match([source], moves, sampling: [mask, motion.picture].compactMap(\.self))
         return [ImageGPU.kernel("imaging_sort_walk", into: moves, reading: [source, mask, motion.picture], buffers: [.value(self), .value(motion.field)])]
@@ -92,9 +94,9 @@ extension Spans_parameters: ImageKernel {
 }
 
 extension ImageSorting {
-    package static func moved(_ source: any MTLTexture, by moves: any MTLTexture, share: metal_varying_parameters = .init(coverage: .init(handle: 0), value: 1, least: 1), into target: any MTLTexture)
-        throws(RenderingError) -> [Pass]
-    {
+    package static func moved(
+        _ source: any MTLTexture, by moves: any MTLTexture, share: metal_varying_parameters = .init(coverage: .init(handle: 0), value: 1, least: 1), into target: any MTLTexture
+    ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source, moves], target)
         return [ImageGPU.kernel("imaging_sorted", into: target, reading: [source, moves], buffers: [.value(share)])]
     }

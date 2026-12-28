@@ -25,9 +25,9 @@ public struct ImageRows: Sendable {
         sizes = steps.map { step in SIMD2((grid.x + (1 << step.level) - 1) >> step.level, (grid.y + (1 << step.level) - 1) >> step.level) }
     }
 
-    public func passes(into textures: [any MTLTexture], following form: (any MTLTexture)?, tone: (any MTLTexture)? = nil) throws(RenderingError) -> (
-        stripes: any MTLTexture, waves: any MTLTexture, passes: [Pass]
-    ) {
+    public func passes(
+        into textures: [any MTLTexture], following form: (any MTLTexture)?, tone: (any MTLTexture)? = nil
+    ) throws(RenderingError) -> (stripes: any MTLTexture, waves: any MTLTexture, passes: [Pass]) {
         try RenderingError.require(textures.map { SIMD2($0.width, $0.height) } == sizes, .matchingExtent)
         let passes = steps.enumerated().map { index, step in
             var leveled = record
@@ -39,7 +39,7 @@ public struct ImageRows: Sendable {
                 default: [textures[0], textures[index - 1]]
                 }
             return Pass(
-                "imaging_stripes", bindings: Pass.bindings([textures[index]] + read, buffers: [.value(leveled)]), library: .rendering,
+                "imaging_stripes", bindings: Pass.bindings([textures[index]] + read, buffers: [.value(leveled)]), library: .imaging,
                 constants: [Int(stripes_constant_stage): .uint32(step.stage.rawValue)])
         }
         return (textures[textures.endIndex - 1], textures[0], passes)
