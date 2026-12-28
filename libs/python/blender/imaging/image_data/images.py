@@ -21,7 +21,6 @@ from rasm.datablocks.rna.writes import assigned, written
 from rasm.image_data.color.management import working_space
 from rasm.image_data.pixels import read_pixels, straight_alpha
 from rasm.image_data.settings import has_colorspace, ImageSettings, is_tiled, path_key
-from rasm.rasters.analysis.lighting import Lighting, LightingReading
 from rasm.rasters.color.processors import color_space, space_processor, WorkingSpace
 from rasm.rasters.files import images
 from rasm.rasters.files.buffers import premultiplied
@@ -261,11 +260,6 @@ def decoded_file(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Confi
     return images.opened(path, decoded, options=Some(options))
 
 
-def measure_lighting(image: bpy.types.Image | None, config: PyOpenColorIO.Config, /, *, working: WorkingSpace | str | None = None) -> Outcome[Option[LightingReading]]:
-    """Measures the light in a picture, `NOTHING` without one."""
-    return Ok(NOTHING) if image is None else read_image(image, config, working=working).bind(lambda file: Lighting().read(config, file.rgba(), working=file.colorspace))
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["image_colorspace", "load_image", "measure_lighting", "read_image", "source_file", "udim_path"]
+__all__ = ["image_colorspace", "load_image", "read_image", "source_file", "udim_path"]
