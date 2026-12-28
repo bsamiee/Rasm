@@ -48,13 +48,13 @@ private:
 };
 
 struct Handle {
-    std::uint32_t slot;
+    std::size_t record;
     std::size_t offset;
     Resource texture;
 };
 
 struct Reads {
-    std::vector<Resource> textures{};
+    std::vector<Resource> resources{};
     std::vector<Record> records{};
     std::vector<Handle> handles{};
 };
@@ -125,9 +125,9 @@ public:
         std::ranges::for_each(outputs, [&](const scheduling_resource& output) {
             const auto [written, read] = placed(output);
             results.push_back(read);
-            arguments.push_back(texture(arguments.size(), written, scheduling_access_written));
+            arguments.push_back(bound(arguments, written, scheduling_access_written));
         });
-        std::ranges::for_each(reads.textures, [&](Resource read) { arguments.push_back(texture(arguments.size(), read, scheduling_access_read)); });
+        std::ranges::for_each(reads.resources, [&](Resource read) { arguments.push_back(bound(arguments, read, scheduling_access_read)); });
         pass.grid[0] = pass.grid[0] != 0U || outputs.empty() ? pass.grid[0] : spread_over(pass, outputs.front());
         add(pass, std::move(arguments), reads);
         return results;
@@ -136,13 +136,14 @@ public:
     auto run(const scheduling_pass& pass, const scheduling_resource& output, const Reads& reads = {}) -> Resource { return run(pass, std::span{&output, 1UZ}, reads).front(); }
 
     auto add(const scheduling_pass& pass, std::vector<scheduling_argument> arguments, const Reads& reads = {}) -> void {
-        std::uint32_t slot{};
+        const auto first = taken(arguments, scheduling_argument_kind_buffer);
         std::ranges::for_each(reads.records, [&](const Record& record) {
-            arguments.push_back({.kind = scheduling_argument_kind_record, .slot = slot, .size = record.bytes.size()});
-            ++slot;
+            arguments.push_back({.kind = scheduling_argument_kind_record, .slot = first + taken(arguments, scheduling_argument_kind_record), .size = record.bytes.size()});
         });
-        std::ranges::transform(reads.handles, std::back_inserter(arguments), [](const Handle& handle) static {
-            return scheduling_argument{.kind = scheduling_argument_kind_handle, .slot = handle.slot, .resource = std::to_underlying(handle.texture), .offset = handle.offset};
+        std::ranges::transform(reads.handles, std::back_inserter(arguments), [first](const Handle& handle) {
+            return scheduling_argument{
+                .kind = scheduling_argument_kind_handle, .slot = first + static_cast<std::uint32_t>(handle.record), .resource = std::to_underlying(handle.texture), .offset = handle.offset
+            };
         });
         steps_.push_back(
             {.pass = pass,
@@ -151,6 +152,12 @@ public:
                 .arguments = std::move(arguments),
                 .records = reads.records,
                 .draw = pass.draw != nullptr ? std::optional{Drawn{*pass.draw}} : std::nullopt});
+    }
+
+    auto bound(std::span<const scheduling_argument> before, Resource resource, scheduling_access access) const -> scheduling_argument {
+        const auto place = std::to_underlying(resource);
+        const auto kind = place != 0U && resources_[place - 1U].kind == scheduling_resource_kind_buffer ? scheduling_argument_kind_buffer : scheduling_argument_kind_texture;
+        return {.kind = kind, .slot = taken(before, kind), .resource = place, .access = access};
     }
 
     // --- [STORAGE]
@@ -226,8 +233,8 @@ private:
         return {items.begin(), items.end()};
     }
 
-    static auto texture(std::size_t slot, Resource resource, scheduling_access access) -> scheduling_argument {
-        return {.kind = scheduling_argument_kind_texture, .slot = static_cast<std::uint32_t>(slot), .resource = std::to_underlying(resource), .access = access};
+    static auto taken(std::span<const scheduling_argument> arguments, scheduling_argument_kind kind) -> std::uint32_t {
+        return static_cast<std::uint32_t>(std::ranges::count(arguments, kind, &scheduling_argument::kind));
     }
 
     static auto spread_over(scheduling_pass& pass, const scheduling_resource& output) -> std::uint32_t {
@@ -311,9 +318,11 @@ private:
     static auto laid_out(Arena& arena, const Step& step, const std::vector<std::uint32_t>& places) -> scheduling_pass {
         auto pass = step.pass;
         auto arguments = step.arguments;
-        std::ranges::for_each(arguments, [&](scheduling_argument& argument) {
-            argument.resource = places[argument.resource];
-            argument.bytes = argument.kind == scheduling_argument_kind_record ? arena.store(step.records[argument.slot].bytes, record_alignment) : nullptr;
+        std::ranges::for_each(arguments, [&](scheduling_argument& argument) { argument.resource = places[argument.resource]; });
+        const auto is_record = [](const scheduling_argument& argument) static { return argument.kind == scheduling_argument_kind_record; };
+        std::ranges::for_each(std::views::zip(arguments | std::views::filter(is_record), step.records), [&](const auto& pair) {
+            const auto& [argument, record] = pair;
+            argument.bytes = arena.store(record.bytes, record_alignment);
         });
         const auto targets = [&](std::vector<scheduling_target> drawn_into) {
             std::ranges::for_each(drawn_into, [&](scheduling_target& target) { target.resource = places[target.resource]; });
