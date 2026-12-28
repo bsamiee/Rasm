@@ -35,14 +35,14 @@ private struct PackedPicture {
 
     init(_ file: TextureProfile.File, reading properties: [material_property], in ranges: [ClosedRange<Float>], white: Float?, width: Int, height: Int) {
         (self.file, self.ranges, self.white, size) = (file, ranges, white, (width, height))
-        sources = file.lanes.indices.map { index in
+        sources = (Array(file.lanes.indices) + (file.lanes.count == 2 ? [1] : [])).map { index in
             let (lane, range) = (file.lanes[index], ranges[index])
             let span = range.upperBound - range.lowerBound
             let gain = span > 0 ? (lane.isInverted ? -1 : 1) / span : 0
             return Source(
                 property: properties[index], index: lane.index, gain: gain, offset: (lane.isInverted ? 1 : 0) - range.lowerBound * gain, isEncoded: file.isColor && index < 3)
         }
-        samples = Array(repeating: 0, count: width * height * file.lanes.count)
+        samples = Array(repeating: 0, count: width * height * sources.count)
     }
 
     mutating func take(_ band: PropertyBand) {
