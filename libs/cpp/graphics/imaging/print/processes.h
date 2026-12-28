@@ -123,7 +123,7 @@ typedef struct Plate_marks {
 
 typedef struct Plate_setter {
     float resolution PARAMETER(parameter_unit_one, 1.0F, 25400.0F, "Dots the setter exposes along an inch") USUAL(1200.0F, 4000.0F);
-    packed_float2 trim MEANING("Width and height the sheet is cut to, meters, in the middle of the plate");
+    packed_float2 trim PARAMETER(parameter_unit_meter, 0.0F, 20.0F, "Width and height the sheet is cut to, in the middle of the plate") LANES("width", "height") USUAL(0.05F, 1.2F);
     float margin PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width of plate around the trimmed sheet, which holds the bleed and the marks") USUAL(0.005F, 0.02F);
     uint32_t first_column MEANING("Dot of the whole plate at the left of this image, in eights");
     uint32_t first_row;
@@ -170,7 +170,7 @@ typedef struct Halftone {
     metal_table_texture films MEANING("Tones of the plates over every color, 33 rows for each four plates, as `imaging_separation_table` solves them");
     metal_table_texture inks MEANING("Solved inks, as `imaging_ink_table` writes them");
     metal_table_texture thresholds MEANING("Screens of all plates one below another, as `imaging_screen_thresholds` writes them");
-    packed_float2 corner MEANING("Place on the sheet of the picture's first corner, meters");
+    packed_float2 corner PARAMETER(parameter_unit_meter, -20.0F, 20.0F, "Place on the sheet of the picture's first corner") LANES("right", "down");
     Print_process process MEANING("The plates follow it");
 } Halftone;
 

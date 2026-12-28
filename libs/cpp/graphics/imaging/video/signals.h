@@ -55,7 +55,7 @@ typedef struct Video_carrier {
 
 typedef struct Video_band {
     float luma PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Luma bandwidth at half amplitude, 0 without limit");
-    packed_float2 chroma MEANING("Bandwidth of the wide and the narrow color axis in Hz at half amplitude, 0 without limit");
+    packed_float2 chroma PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Bandwidth of the wide and the narrow color axis at half amplitude, 0 without limit") LANES("wide", "narrow") USUAL(3e5F, 1.5e6F);
     float axis PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the wide color axis from V, 33 degrees for I and Q");
     float lobes PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Half cycles of ringing kept on each side of an edge, up to 1 none and more a sharper cutoff");
     float delay PARAMETER(parameter_unit_second, -1e-5F, 1e-5F, "Time color lags behind luma") USUAL(0.0F, 6e-7F);
@@ -86,8 +86,8 @@ typedef struct Video_camera {
     float detail_time PARAMETER(parameter_unit_second, 0.0F, 1e-5F, "Width of those outlines along a line") USUAL(1e-7F, 6e-7F);
     float lag PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time a pickup tube takes to let go of 1 - 1/e of the last picture, 0 for a chip") USUAL(0.0F, 0.2F);
     float noise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Noise of the camera over picture white") USUAL(0.0F, 0.05F);
-    packed_float2 red MEANING("Shift of the red tube against the green one, right and down in picture heights");
-    packed_float2 blue MEANING("Shift of the blue tube against the green one");
+    packed_float2 red PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of the red tube against the green one in picture heights") LANES("right", "down") USUAL(-0.01F, 0.01F);
+    packed_float2 blue PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of the blue tube against the green one in picture heights") LANES("right", "down") USUAL(-0.01F, 0.01F);
 } Video_camera;
 
 // --- [PATCH]
