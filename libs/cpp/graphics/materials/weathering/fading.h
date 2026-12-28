@@ -39,9 +39,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_fading {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline float material_fading_dose(const float lightfastness, const float filtered) {
-    return __builtin_expf(0.310F * filtered - 1.514F + (0.900F + 0.259F * filtered) * (lightfastness - 1.0F));
-}
+static inline float material_fading_dose(const float lightfastness, const float filtered) { return __builtin_expf(0.310F * filtered - 1.514F + (0.900F + 0.259F * filtered) * (lightfastness - 1.0F)); }
 
 #ifdef __METAL_VERSION__
 
@@ -56,7 +54,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto daylight(const Surface_state held, const float sun, const float lean, const float heading) -> float {
+[[gnu::always_inline]] static inline auto incident_daylight(const Surface_state held, const float sun, const float lean, const float heading) -> float {
     constexpr float path = 0.4F;
     const Surface_surroundings around = held.surroundings;
     const float3 toward = held.toward(lean, heading);
@@ -71,7 +69,8 @@ static inline float material_fading_dose(const float lightfastness, const float 
     constexpr float noticed = 0.04F;
     constexpr float behind_glass = 1.585F;
     constexpr float absorption_tail = 0.05F;
-    const float light = metal::min(years, held.age) * brightness * (1.0F - hidden) * metal::mix(daylight(held, sun, lean, heading), 1.0F, even) * uneven(held.stock, patch, unevenness, seed).value;
+    const float light =
+        metal::min(years, held.age) * brightness * (1.0F - hidden) * metal::mix(incident_daylight(held, sun, lean, heading), 1.0F, even) * uneven(held.stock, patch, unevenness, seed).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
     const auto kept = [&](const float lasting) {
         const float dose = lasting > 0.0F ? light * daylight_year * noticed / material_fading_dose(lasting, filtered) : 0.0F;
