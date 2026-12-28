@@ -170,8 +170,10 @@ public closed record MaterialTarget {
             }),
             ByLayer { Rows: var rows } => rows.MapM(row => Layers.Table.Find(doc, row)).Map(static layers => new Change { Layers = layers.Map(static layer => layer.Index).ToFrozenSet() }),
             Ground => IO.pure(new Change { Grounded = true }),
-            Uses { Material: var material } => from rows in IO.lift(() => toSeq(doc.Materials)
-                                                   .Filter(row => !row.IsDeleted && !row.IsReference && row.RenderMaterialInstanceId == material).Map(static row => row.Index).ToFrozenSet())
+            Uses { Material: var material } => from worn in IO.lift(() => Contents.Listed<FormedMaterial>(doc)
+                                                   .Filter(held => held.Binding.Read().ToOption().Exists(surface => surface.Design == material)).Map(static held => held.Id).Add(material).ToFrozenSet())
+                                               from rows in IO.lift(() => toSeq(doc.Materials)
+                                                   .Filter(row => !row.IsDeleted && !row.IsReference && worn.Contains(row.RenderMaterialInstanceId)).Map(static row => row.Index).ToFrozenSet())
                                                from grounded in RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(ground => ground.MaterialInstanceId == material).Bracket())
                                                select new Change {
                                                    Materials = rows, Grounded = grounded,

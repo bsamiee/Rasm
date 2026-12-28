@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
+using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
 
@@ -97,6 +99,13 @@ public closed record TextureProjection(TextureWrapType Wrap) {
             void Set<T>(T current, T value, Action<T, RenderContent.ChangeContexts> write)
                 => _ = Conversions.Present(!Conversions.Same(current, value), value).Iter(next => write(next, context));
         })));
+
+    [Description("Takes coordinates of a mapping, or points of the model, to repeats of the picture")]
+    internal Transform Local(RhinoDoc doc) {
+        using SimulatedTexture placement = new(doc);
+        Place(placement, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters));
+        return placement.LocalMappingTransform;
+    }
 
     public void Place(SimulatedTexture texture, double metersPerUnit) {
         (TextureProjectionMode mode, Vector3d repeat, _) = Placement;

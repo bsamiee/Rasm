@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.Versioning;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Maps;
@@ -9,7 +10,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record FinishMaps(UInt128 Identity, Func<int, Seq<material_property>, IO<MaterialMaps>> Read);
+public sealed record FinishMaps(UInt128 Identity, Func<PixelExtent, Seq<material_property>, IO<MaterialMaps>> Read);
 
 [Description("A flat sample of a design seen straight on, which fills the picture at a real width")]
 public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
@@ -29,6 +30,10 @@ public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
 [Description("What a graphics processor adds to designs: their maps, pictures and a preview. Everything else about a design works without it")]
 public interface IDesignForming {
     IO<FinishMaps> Maps(MaterialFinish finish);
+
+    [Description("The finish on one object, with what stands around it. Read answers a picture of the whole object at the sizes its Extent gives")]
+    [SupportedOSPlatform("macos")]
+    IO<FinishMaps> Maps(MaterialFinish finish, LaidObject surface);
 
     [Description("Linear light with coverage in alpha")]
     IO<Option<PixelFrame>> Picture(MaterialDesign design, DesignPicture asked);
