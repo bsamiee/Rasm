@@ -63,7 +63,6 @@ struct Evaluations {
 private:
     struct Chain {
         std::vector<std::byte> bytes{};
-        std::size_t handles{};
         std::vector<id<MTLTexture>> pictures{};
     };
 

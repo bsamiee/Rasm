@@ -83,10 +83,10 @@ extension Pass {
             try RenderingError.require(texture.textureType == picture.form.textureType, .textureType(picture.form.textureType))
             return texture
         }
-        let handles = pictures.isEmpty ? [MTLResourceID()] : pictures.map(\.gpuResourceID)
+        let handles = pictures.map(\.gpuResourceID).withUnsafeBytes { bytes in unsafe Array(bytes) }
         let bindings = Self.bindings(buffers: [
-            .bytes(Array(lowered.chain)), .value(box.grid(of: shape.cells, extent: conditions.extent, time: conditions.time, shutter: conditions.shutter)),
-            .array(handles, accesses: pictures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) }),
+            .bytes(Array(lowered.chain) + handles, accesses: pictures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) }),
+            .value(box.grid(of: shape.cells, extent: conditions.extent, time: conditions.time, shutter: conditions.shutter)),
             .array(targets.map(\.output), accesses: targets.map { target in PassResourceUsage(resource: target.texture, access: .write(stages: .dispatch)) })
         ])
         let pass = Self(

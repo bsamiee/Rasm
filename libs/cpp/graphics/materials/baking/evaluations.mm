@@ -113,9 +113,7 @@ auto Evaluations::chain_of(std::span<const std::uint32_t> results, const std::ma
     const field_storage room{.bytes = made.bytes.data(), .capacity = made.bytes.size(), .pictures = slots.data(), .picture_capacity = slots.size()};
     const auto answer = length.refusal == field_refusal_none ? field_graph_lower(&asked, &room) : length;
     made.pictures.assign_range(slots | std::views::transform([](const field_picture_slot& slot) static { return borrowed(slot.texture); }));
-    made.handles = made.bytes.size();
-    std::vector<std::uint64_t> handles(std::from_range, made.pictures | std::views::transform([](id<MTLTexture> texture) static { return std::bit_cast<std::uint64_t>(texture.gpuResourceID); }));
-    handles.resize(std::max(handles.size(), 1UZ));
+    const std::vector<std::uint64_t> handles(std::from_range, made.pictures | std::views::transform([](id<MTLTexture> texture) static { return std::bit_cast<std::uint64_t>(texture.gpuResourceID); }));
     made.bytes.append_range(std::as_bytes(std::span{handles}));
     return answer.refusal == field_refusal_none ? std::expected<Chain, field_lowered>{std::move(made)} : std::unexpected{answer};
 }
@@ -189,17 +187,12 @@ auto Evaluations::plane_over(packed_float2 extent, bool reduced) -> std::expecte
 
 auto Evaluations::draw(const Plane& plane, std::uint32_t field, field_lane lane) -> void {
     const auto made = chained(std::span{&field, 1UZ}, {});
-    const auto chain = recorder.storing.copy(made.bytes);
     const std::array output{field_output{.texture = std::bit_cast<std::uint64_t>(plane.texture.gpuResourceID), .holds = field_texel_moments, .lane = lane}};
     const auto grid = [&](std::size_t level) { return MTLSizeMake(std::max(plane.texture.width >> level, 1UZ), std::max(plane.texture.height >> level, 1UZ), 1U); };
     scheduling::Pass pass{
         .kernel = {.name = "material_fields_plane"},
         .grid = grid(0U),
-        .arguments =
-            {{.slot = 0U, .value = Range{.buffer = chain}},
-                {.slot = 1U, .value = bytes(plane.grid)},
-                {.slot = 2U, .value = Range{.buffer = chain, .offset = made.handles}},
-                {.slot = 3U, .value = bytes(output)}},
+        .arguments = {{.slot = 0U, .value = Range{.buffer = recorder.storing.copy(made.bytes)}}, {.slot = 1U, .value = bytes(plane.grid)}, {.slot = 2U, .value = bytes(output)}},
         .written = {plane.texture},
     };
     pass.reached.append_range(made.pictures);

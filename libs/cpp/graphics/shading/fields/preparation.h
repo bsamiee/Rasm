@@ -116,11 +116,10 @@ template <typename Host, typename Take, typename... Type>
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Host, typename... Type>
-[[kernel]] void fields_plane(
-    const device uchar* chain [[buffer(0)]], const constant field_grid& grid [[buffer(1)]], const device Texture_picture* pictures [[buffer(2)]], const device field_output* outputs [[buffer(3)]]) {
+[[kernel]] void fields_plane(const device uchar* chain [[buffer(0)]], const constant field_grid& grid [[buffer(1)]], const device field_output* outputs [[buffer(2)]]) {
     const uint2 cell = grid_position();
     const Field_site at = grid_site(grid, uint3(cell, 0U));
-    const Field_textures textures{pictures, float2(grid.extent)};
+    const Field_textures textures = Field_textures::behind(chain, float2(grid.extent));
     const auto host = [&]() -> Host {
         if constexpr (metal::is_same_v<Host, Field_textures>) {
             return textures;
@@ -137,16 +136,15 @@ template <typename Host, typename... Type>
 template <typename None, typename... Type>
 [[kernel]] void fields_box(const device uchar* chain [[buffer(0)]],
     const constant field_grid& grid [[buffer(1)]],
-    const device Texture_picture* pictures [[buffer(2)]],
-    const device Field_volume_output* outputs [[buffer(3)]],
-    const device metal::packed_uint3* blocks [[buffer(4), function_constant(fields_are_sparse)]]) {
+    const device Field_volume_output* outputs [[buffer(2)]],
+    const device metal::packed_uint3* blocks [[buffer(3), function_constant(fields_are_sparse)]]) {
     const uint3 thread_there = grid_index();
     const auto listed = [&] {
         const uint row = thread_there.x / grid.block;
         return uint3(blocks[thread_there.y]) * grid.block + uint3(thread_there.x % grid.block, row % grid.block, row / grid.block);
     };
     const uint3 cell = fields_are_sparse ? listed() : thread_there;
-    fields_taken(chain, Field_types<None, Type...>{}, grid_site(grid, cell), Field_textures{pictures, float2(grid.extent)}, [&](const uint index, const Field_sample found) {
+    fields_taken(chain, Field_types<None, Type...>{}, grid_site(grid, cell), Field_textures::behind(chain, float2(grid.extent)), [&](const uint index, const Field_sample found) {
         const Field_volume_output output = outputs[index];
         output.texture.write(prepared_texel(output.holds, output.lane, found), cell);
     });
@@ -155,15 +153,14 @@ template <typename None, typename... Type>
 template <typename None, typename... Type>
 [[kernel]] void fields_points(const device uchar* chain [[buffer(0)]],
     const constant field_grid& grid [[buffer(1)]],
-    const device Texture_picture* pictures [[buffer(2)]],
-    const device field_output* outputs [[buffer(3)]],
-    const device field_point* points [[buffer(4)]],
-    const constant uint& results [[buffer(5)]],
-    device packed_float4* values [[buffer(6)]]) {
+    const device field_output* outputs [[buffer(2)]],
+    const device field_point* points [[buffer(3)]],
+    const constant uint& results [[buffer(4)]],
+    device packed_float4* values [[buffer(5)]]) {
     const uint row = grid_position().x;
     const field_point there = points[row];
     const Field_site at(Surface_location{float3(there.point), float3(there.across), float3(there.down)}, there.time, there.shutter);
-    fields_taken(chain, Field_types<None, Type...>{}, at, Field_textures{pictures, float2(grid.extent)}, [&](const uint index, const Field_sample found) {
+    fields_taken(chain, Field_types<None, Type...>{}, at, Field_textures::behind(chain, float2(grid.extent)), [&](const uint index, const Field_sample found) {
         values[row * results + index] = packed_float4(prepared_texel(outputs[index].holds, outputs[index].lane, found));
     });
 }
