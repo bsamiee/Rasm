@@ -51,6 +51,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
 
     public static Seq<DomainRule<Defocus>> Domains { get; } = [
         DomainRule.Of(static (Defocus state) => state.Radius.Value, static _ => Scale.Free.Within(0d, 0.25d) with { Usual = Some((0d, 0.05d)) }),
+        DomainRule.Of(static (Defocus state) => state.Opening, static _ => EffectFiles.Picture),
     ];
 
     public static Defocus Default { get; } = new Uniform { Radius = ShortSideLength.Create(0.006f) };
@@ -65,30 +66,41 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     public LensGlass Glass { get; init; } = LensGlass.Default;
     [Description("Stops by which clipped white was brighter than the picture holds")]
     [Range(0d, 12d), Usual(0d, 4d)] public float Highlights { get; init; }
+    [Description("Picture hung in the opening, by which light passes, so that every blur takes its shape")]
+    public Option<string> Opening { get; init; }
+    [Description("Leaves the grain of a scan as it is and blurs the light without it, as grain lies on the film and not in the scene")]
+    public bool GrainKept { get; init; }
 
     public bool Idle => (float)Radius.Value is 0f || Pupil.Iris.Obstruction is 1f;
 
-    public EffectNeeds Needs => this is Depth ? new EffectNeeds { Guides = [PlaneRole.Depth] } + Radius.Needs : Radius.Needs;
+    public EffectNeeds Needs => new EffectNeeds { Guides = this is Depth ? [PlaneRole.Depth] : [], Images = Opening.ToSeq() } + Radius.Needs;
 
-    public Option<EffectReach> Reach(EffectContext context) => Bokeh.Reach(context, Radius, Blurred);
+    public Option<EffectReach> Reach(EffectContext context) => GrainKept ? None : Bokeh.Reach(context, Radius, Blurred);
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Bokeh.Drawn(input, context, Blurred);
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        Picture quiet = new Picture.Filtered(input, new ImageFilter.NoiseReduction(1f, 1f, 5));
+        return !GrainKept ? Bokeh.Drawn(input, context, Blurred) : Bokeh.Drawn(quiet, context, Blurred).Map(drawn => drawn.Map(result => result switch {
+            EffectResult.Replacement { Pass: var blurred } => (EffectResult)new Picture.Filtered(input, new ImageFilter.Residual(quiet, blurred)),
+            _ => result,
+        }));
+    }
 
     private Fin<Option<ImageFilter.Defocused>> Blurred(Picture input, EffectContext context) {
-        ImageFilter.Defocused lens = new(Pupil, 0d) { Glass = Glass, Highlights = Highlights };
-        return from radius in context.Varied(input, Radius)
+        return from opening in Opening.Traverse(context.Image).As()
+               let lens = new ImageFilter.Defocused(Pupil, 0d) { Glass = Glass, Highlights = Highlights, Opening = opening.Map(static frame => Picture.Of(frame)) }
+               from radius in context.Varied(input, Radius)
                from blurred in this switch {
                    Uniform => Fin.Succ(lens.Blurring(radius)),
                    Depth depth => from guide in context.Required(PlaneRole.Depth)
                                   from camera in context.WholeView
                                   from gathered in Bokeh.Depth(guide, lens, camera, radius, depth.FocusDistance, depth.Lens, depth.FocusNormal)
                                   select gathered,
-                   Curvature curvature => Focal(radius, curvature.Placement, curvature.Extent, curvature.Feather, curvature.Aspect, 2),
-                   Tilt tilt => Focal(radius, tilt.Placement, tilt.Extent, tilt.Feather, 0f, 1),
+                   Curvature curvature => Focal(lens, radius, curvature.Placement, curvature.Extent, curvature.Feather, curvature.Aspect, 2),
+                   Tilt tilt => Focal(lens, radius, tilt.Placement, tilt.Extent, tilt.Feather, 0f, 1),
                }
                select blurred;
 
-        Fin<Option<ImageFilter.Defocused>> Focal(VaryingNumber radius, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
+        Fin<Option<ImageFilter.Defocused>> Focal(ImageFilter.Defocused lens, VaryingNumber radius, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
             => from valid in Fault.Unless(aspect is >= 0f and < float.PositiveInfinity && (float)feather is > 0f and < float.PositiveInfinity, ImagingReason.Range, (aspect, feather))
                from region in aspect switch {
                    > 0f => ShapePrimitive.Default.Sized(new Vector2(extent * aspect, extent)),
@@ -97,7 +109,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
                from distance in region.Drawn(placement, context.Canvas)
                let blurred = context.Drawn(distance.Through(FieldAnswer.Curved(share => float.Pow(share, power), feather)))
                select lens.Blurring(radius, share => share.Match(
-                   Some: held => blurred.Times(new Picture.Filtered(held, new ImageFilter.Scale(context.Extent, Sampling.Linear))), None: () => blurred));
+                   Some: held => blurred.Times(new Picture.Filtered(held, new ImageFilter.Scale(context.Extent, Resampling.Linear))), None: () => blurred));
     }
 }
 

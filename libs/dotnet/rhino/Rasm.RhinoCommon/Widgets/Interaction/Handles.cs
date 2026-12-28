@@ -325,14 +325,14 @@ public static class Handles {
 
     public static Handle Moving(Bound<Plane> placement, params Seq<Guid> objects)
         => Of(new Drag(new PartMotion.Translate(placement, Plane.WorldXY, Axes.XYZ)) { Previews = objects })
-            .Gripped(static grip => grip with { Readout = Some(new Readout(new ReadoutRun.Displacement())) });
+            .Gripped(static grip => grip with { Readout = Some(Readout.Displacement) });
 
     public static Widget Turning(Bound<Plane> frame, Bound<Point3d> corner, double reach) {
         Plane held = frame.Value.IfNone(Plane.WorldXY);
         Point3d pivot = corner.Value.IfNone(held.Origin);
         return Of(new PartMotion.Rotate(frame, held) { Origin = Some<ScalarPoint>(corner) }).Gripped(grip => grip with {
             Frame = new PartFrame.Model(held with { Origin = pivot + reach * held.XAxis }),
-            Readout = Some(new Readout(new ReadoutRun.Displacement())),
+            Readout = Some(Readout.Displacement),
         }) + Point(corner, Some(held));
     }
 
@@ -500,7 +500,7 @@ public static class Handles {
             Role = WidgetRole.Handle,
             Frame = new PartFrame.Model(frame.Value.IfNone(Plane.WorldXY)),
             Enabled = frame.Settable && frame.Value.IsSome,
-            Readout = Some(new Readout(new ReadoutRun.Displacement())),
+            Readout = Some(Readout.Displacement),
             Input = new PartInput.Press(StateEdit.Gumball(doc, frame, request, static (_, moved) => moved.Frame.Plane)) { Key = Some(frame.Key) },
         });
 

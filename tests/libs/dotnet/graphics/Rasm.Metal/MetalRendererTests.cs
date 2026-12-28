@@ -249,7 +249,7 @@ public sealed class MetalRendererTests(TestHost host) {
     public static TheoryData<Picture, PixelExtent, MetalReason> RefusedPictures { get; } = new() {
         {
             new Picture.Filtered(new Picture.Filtered(new Picture.Filtered(new Picture.Frame(), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp)),
-                new ImageFilter.Scale(PixelExtent.Validated(TexturePool.MaximumExtent + 1, 4).ThrowIfFail(), Sampling.Linear)), new ImageFilter.Crop(new(0, 0, 8, 4))),
+                new ImageFilter.Scale(PixelExtent.Validated(TexturePool.MaximumExtent + 1, 4).ThrowIfFail(), Resampling.Linear)), new ImageFilter.Crop(new(0, 0, 8, 4))),
             PixelExtent.Validated(8, 4).ThrowIfFail(), MetalReason.Oversize
         },
         { new Picture.Frame().Exposed(1f), PixelExtent.Validated(4, 8).ThrowIfFail(), MetalReason.Mismatch },

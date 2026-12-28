@@ -21,7 +21,7 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
     private HashMap<string, CacheRegion> _regions;
     private Task? _closing;
 
-    protected internal override StoreCapabilities Capabilities => StoreCapabilities.Cache | StoreCapabilities.LocalCache;
+    protected internal override StoreCapabilities Capabilities => StoreCapabilities.Cache;
 
     public override async ValueTask DisposeAsync() {
         Task closing;

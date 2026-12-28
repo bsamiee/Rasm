@@ -136,7 +136,7 @@ public sealed class FrameArchive : IRenderedFrame {
            from saved in files.IterM(file =>
                from target in IO.lift(file.LongSide.Match(Some: side => Fitted(extent, side), None: () => extent))
                from picture in IO.lift(light.Reduced(target))
-               from layers in IO.lift(planes.Traverse(row => row.Plane.Reduced(target, averaged: StackRun.Sampled(row.Role.Plane) == Sampling.Linear)
+               from layers in IO.lift(planes.Traverse(row => row.Plane.Reduced(target, averaged: StackRun.Sampled(row.Role.Plane) == Resampling.Linear)
                    .Map(plane => new ExrLayer<PixelStream>(row.Role.Channel.Channel.ToString(), plane, ChannelNaming.Layout(row.Role.Plane)))).As())
                let fields = toMap(Seq(
                    Encoded(nameof(CameraView), Some(view.Camera with { Pixels = new Size(target.Width, target.Height) })), Encoded(nameof(RenderGuide), Some(guides)),

@@ -41,7 +41,7 @@ internal static class Patterns {
                mixing = effect_background_mixing.oklab, falloff = layer.Falloff, points = (uint)layer.Points.Count,
            }, new FieldGraph(), DrawnEffect.Inks([.. layer.Points.Map(static point => point.Light)]), layer.Window.Map(held => (extent, held.Extent, held.Origin)),
                [BoundRecord.Stacked(layer.Points.Map(static point => BoundRecord.Of<effect_background_point, KernelSource>(new effect_background_point { position = point.At })))])
-           select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear.Opaque, new ImageFilter.Scale(extent, Sampling.Linear))]);
+           select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear.Opaque, new ImageFilter.Scale(extent, Resampling.Linear))]);
 
     internal static Work Encode(ProceduralField.NoiseMask mask, PixelExtent extent)
         => Work.Draw(mask, extent, static (scope, held, destination) => scope.Record(nameof(Planners.imaging_noise_mask_plan), _ => new imaging_noise_mask {

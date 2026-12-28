@@ -95,7 +95,7 @@ public closed record DisplayMapping {
         bool same = frame.Extent == extent && image.Exposure is 0f && image.Formation.IsNone;
         Picture pixels = Picture.Of(frame);
         return same ? pixels.Converted(source, ColorEncoding.Srgb)
-            : (frame.Extent == extent ? pixels.Converted(source, linear) : new Picture.Filtered(pixels.Converted(source, linear), new ImageFilter.Scale(extent, Sampling.Lanczos)))
+            : (frame.Extent == extent ? pixels.Converted(source, linear) : new Picture.Filtered(pixels.Converted(source, linear), new ImageFilter.Scale(extent, Resampling.Lanczos)))
                 .Exposed(image.Exposure).Graded(image.Formation
                 .Map(view => view.Formed(linear, ColorEncoding.Srgb)).IfNone(() => linear.To(ColorEncoding.Srgb)));
     }

@@ -220,7 +220,7 @@ public closed record CoverageSource {
                 select Some(context.Field(new ProceduralField.PopulationLayer(new PointPopulation(placed), white) { Softness = softness, Window = context.Window })),
             Soil { Reach: var reach, Share: var share, Seed: var seed } => Some(context.Drawn(new Patches(reach, share).Drawn(context.Seeded(seed)))),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(
-                new Picture.Filtered(Picture.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Sampling.Linear)),
+                new Picture.Filtered(Picture.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Resampling.Linear)),
                 context.Working.Luminance, 0f, 1f))),
             Light { LuminanceRamp: true, Channel: var channel, Levels: var stops } =>
                 Fault.Unless(channel == EdgeChannel.Luma && stops.Low is > 0f && float.IsFinite(stops.High) && float.Log2(stops.High) > float.Log2(stops.Low),
@@ -300,7 +300,7 @@ public closed record CoverageSource {
     private static Picture.Generated Peaked(Picture input, double sigma, float stops, float within, EffectContext context) {
         int step = int.Clamp(int.CreateSaturating(double.Round(sigma, MidpointRounding.AwayFromZero)), 1, context.Extent.ShortSide);
         PixelExtent extent = step is 1 ? context.Extent : PixelExtent.Validated(context.Extent.Width / step, context.Extent.Height / step).ThrowIfFail();
-        Picture scaled = step is 1 ? input : new Picture.Filtered(input, new ImageFilter.Scale(extent, Sampling.Linear));
+        Picture scaled = step is 1 ? input : new Picture.Filtered(input, new ImageFilter.Scale(extent, Resampling.Linear));
         Picture light = context.Decoded(scaled.Straight);
         double scale = sigma * extent.ShortSide / context.Extent.ShortSide;
         Picture Blurred(double width) => new Picture.Filtered(light, new ImageFilter.Gaussian(width, WrapMode.Clamp));
@@ -386,7 +386,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
             [] => Option<Picture>.None,
             [{ Inverted: false, Matte: var matte } only] when only.Operation != MaskOperation.Subtract => matte,
             _ => Picture.Table([Vector4.One])
-                .Map(texel => new Picture.Filtered(texel, new ImageFilter.Scale(extent, Sampling.Nearest)))
+                .Map(texel => new Picture.Filtered(texel, new ImageFilter.Scale(extent, Resampling.Nearest)))
                 .Map(full => Some<Picture>(new Picture.Masked(full, masks))),
         };
 }

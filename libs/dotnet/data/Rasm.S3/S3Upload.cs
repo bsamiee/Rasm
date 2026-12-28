@@ -439,13 +439,9 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
             BlobSource.Bytes { Data: var data } => IO
                 .lift(() => ContentDigest.Compute(digest, data.Span))
                 .Bind(computed => sent(UploadBody.Of(data), headers, HashMap((digest, computed)))),
-            BlobSource.File { Path: var path } => Encoded(path, output => IO.lift(() => new FileStream(path, new FileStreamOptions {
-                Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
-            })).Using(input => (
-                from before in Stamp(input, path)
-                from _ in IO.liftAsync(env => input.CopyToAsync(output, env.Token).ToUnit())
-                from after in Stamp(input, path)
-                select before == after && output.Position == before.Length).Bind(stable => IO.lift(Fault.Unless(stable, StorageReason.Corrupt, path)))),
+            BlobSource.File { Path: var path } => Encoded(path, output => FileStamp.Of(path).Bind(stamp => stamp.Held(path,
+                    IO.lift(() => new FileStream(path, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }))
+                        .Using(input => IO.liftAsync(env => input.CopyToAsync(output, env.Token).ToUnit())))),
                 headers with {
                     ContentType = headers.ContentType
                         || Some(AmazonS3Util.MimeTypeFromExtension(Path.GetExtension(path.To()))).Filter(static type => type is not MediaTypeNames.Application.Octet),
@@ -467,13 +463,6 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         IO<WriteOutcome<FileReceipt>> Encoded(object subject, Func<Stream, IO<Unit>> encode, BlobHeaders effective)
             => store.Answered(subject, UploadBody.Encode(store.WriterSpillBytes, digest, encode, (body, written) => sent(body, effective, HashMap((digest, written)))));
     }
-
-    private static IO<(long Length, DateTime Written, Option<(ulong VolumeId, ulong FileId)> Identity)> Stamp(FileStream file, FilePath path)
-        => from handle in FilePublication.Identity(file.SafeFileHandle, path)
-           from linked in FilePublication.Identity(path, follow: true)
-           from matched in guard<Error>(handle.IsSome && handle == linked, () => Fault.Of(StorageReason.Corrupt, path))
-           from stamp in IO.lift(() => (file.Length, File.GetLastWriteTimeUtc(file.SafeFileHandle), handle))
-           select stamp;
 }
 
 internal sealed record MultipartSession(string UploadId, Option<ChecksumAlgorithm> Algorithm, Option<ChecksumType> ChecksumType, bool Owned,

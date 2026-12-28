@@ -496,7 +496,7 @@ internal sealed class PictureGraph {
             ? Generated(pass).Bind(work => Lower(pass, work))
             : PixelExtent.Validated(extent.Width / step, extent.Height / step).Bind(size => {
                 Vector2 scale = extent.Point(Vector2.One) / size.Point(Vector2.One);
-                return Walked(KernelRecord.Kernel(ShaderFunction.ImagingCubicUpsample).Drawn(extent, new Picture.Generated(size, field(Matrix3x2.CreateScale(scale)))));
+                return Walked(new Picture.Filtered(new Picture.Generated(size, field(Matrix3x2.CreateScale(scale))), new ImageFilter.Scale(extent, Resampling.BSpline) { Apart = true }));
             });
     }
 }

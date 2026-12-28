@@ -91,7 +91,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         Option<EffectNeeds> additional = default, Option<Rectangle> window = default, Option<Picture> input = default) {
         EffectNeeds needs = additional.Fold(chain.Needs, static (needs, more) => needs + more);
         return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window, loaded: false).Bind(context =>
-            chain.Graph(Windowed(input.IfNone(static () => new Picture.Frame()), source, size, Sampling.Lanczos, window), context, Files));
+            chain.Graph(Windowed(input.IfNone(static () => new Picture.Frame()), source, size, Resampling.Lanczos, window), context, Files));
     }
 
     private IO<EffectContext> Scene(
@@ -105,7 +105,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from foreground in subject.Traverse(static read => read).As()
            from shown in IO.lift(foreground.Traverse(mask => window.Filter(_ => mask.Size != source && mask.Size.ShortSide > 1).Match(
                Some: area => Enlarged(Picture.Of(mask), mask.Size, source, area),
-               None: () => Fin.Succ(Windowed(Picture.Of(mask), mask.Size, size, Sampling.Linear, window.Filter(_ => mask.Size == source))))).As())
+               None: () => Fin.Succ(Windowed(Picture.Of(mask), mask.Size, size, Resampling.Linear, window.Filter(_ => mask.Size == source))))).As())
            let started = Samples.Fold(new EffectContext(size, Working, Display) {
                Window = window.Map(area => (source, area.Location)),
                Depth = Depth,
@@ -152,19 +152,19 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         return from camera in Windowed(Some(frame.Camera), whole, size, part)
                from previous in Windowed(frame.PreviousCamera, whole, size, part)
                from clean in Cleaning.Traverse(denoise => Cleaned(denoise, light, read, Working, held, Plane)).As()
-               select (Placed(clean.Flatten().IfNone(light), Sampling.Lanczos), context with {
+               select (Placed(clean.Flatten().IfNone(light), Resampling.Lanczos), context with {
                    Extent = size,
                    Window = part.Bind(_ => context.Window),
                    Camera = camera,
                    PreviousCamera = previous,
                    Owners = RenderOwnerId.Unique(frame.Owners).Filter((owner, _) => needs.Owners.Exists(wanted => wanted == owner)),
-                   Subject = context.Subject.Map(_ => Windowed(new Picture.Filtered(frame.Subject, new ImageFilter.Scale(whole, Sampling.Linear)), whole, size, Sampling.Linear, part)),
+                   Subject = context.Subject.Map(_ => Windowed(new Picture.Filtered(frame.Subject, new ImageFilter.Scale(whole, Resampling.Linear)), whole, size, Resampling.Linear, part)),
                    Guides = Measured(needs.RequestedGuides, held, Plane, read, meters).Map((role, plane) => Placed(plane, Sampled(role))),
                });
 
         Picture Plane(PlaneRole role) => RenderGuide.For(role).Map(guide => frame.Deferred(guide.Channel, new PixelContent.Values(), near)).IfNone(new Picture.Guide(role));
 
-        Picture Placed(Picture picture, Sampling sampling) => near.IsSome ? picture : Windowed(Scaled(picture, frame.Extent, whole, sampling), whole, size, sampling, part);
+        Picture Placed(Picture picture, Resampling sampling) => near.IsSome ? picture : Windowed(Scaled(picture, frame.Extent, whole, sampling), whole, size, sampling, part);
     }
 
     private static HashMap<PlaneRole, Picture> Measured(Seq<PlaneRole> wanted, Seq<PlaneRole> held, Func<PlaneRole, Picture> plane, PixelExtent extent, Option<float> meters)
@@ -188,10 +188,10 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         Rectangle part = Rectangle.FromLTRB(int.Max(0, (int)(window.Left / across) - 1), int.Max(0, (int)(window.Top / down) - 1),
             int.Min(extent.Width, (int)double.Ceiling(window.Right / across) + 1), int.Min(extent.Height, (int)double.Ceiling(window.Bottom / down) + 1));
         Rectangle covered = Rectangle.FromLTRB((int)double.Round(part.Left * across), (int)double.Round(part.Top * down), (int)double.Round(part.Right * across), (int)double.Round(part.Bottom * down));
-        return PixelExtent.Validated(covered.Width, covered.Height).Map(size => Cut(new Picture.Filtered(Cut(whole, part), new ImageFilter.Scale(size, Sampling.Linear)), window with { X = window.X - covered.X, Y = window.Y - covered.Y }));
+        return PixelExtent.Validated(covered.Width, covered.Height).Map(size => Cut(new Picture.Filtered(Cut(whole, part), new ImageFilter.Scale(size, Resampling.Linear)), window with { X = window.X - covered.X, Y = window.Y - covered.Y }));
     }
 
-    private static Picture Windowed(Picture input, PixelExtent source, PixelExtent size, Sampling sampling, Option<Rectangle> window, bool loaded = false)
+    private static Picture Windowed(Picture input, PixelExtent source, PixelExtent size, Resampling sampling, Option<Rectangle> window, bool loaded = false)
         => loaded ? input : window.Match(
             Some: Picture (crop) => new Picture.Filtered(input, new ImageFilter.Crop(crop)),
             None: () => Scaled(input, source, size, sampling));
@@ -226,10 +226,10 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => Fault.Unless(vector.IsValid && vector.MaximumCoordinate <= float.MaxValue, RhinoReason.OutOfRange, vector)
             .Map(_ => new Vector4((float)vector.X, (float)vector.Y, (float)vector.Z, weight));
 
-    internal static Picture Scaled(Picture pass, PixelExtent source, PixelExtent size, Sampling sampling)
+    internal static Picture Scaled(Picture pass, PixelExtent source, PixelExtent size, Resampling sampling)
         => source.Equals(size) ? pass : new Picture.Filtered(pass, new ImageFilter.Scale(size, sampling));
 
-    internal static Sampling Sampled(PlaneRole role) => role.IsColor || role == PlaneRole.Normal ? Sampling.Linear : Sampling.Nearest;
+    internal static Resampling Sampled(PlaneRole role) => role.IsColor || role == PlaneRole.Normal ? Resampling.Linear : Resampling.Nearest;
 
     // --- [PASSES]
 
@@ -437,19 +437,19 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 internal sealed record FrameOverview(PixelExtent Extent, Picture Light, IO<PixelFrame> Subject, HashMap<PlaneRole, Picture> Guides) {
     internal static FrameOverview Of(IRenderedFrame frame, PixelExtent size, Gamut working, Seq<RenderGuide> guides) {
         byte[] key = Guid.NewGuid().ToByteArray();
-        IO<PixelFrame> light = Read(RenderChannel.Rgba, FrameImaging.Light(working), Sampling.Linear);
+        IO<PixelFrame> light = Read(RenderChannel.Rgba, FrameImaging.Light(working), Resampling.Linear);
         return new(size, Plane(RenderChannel.Rgba, FrameImaging.Light(working), light), light.Bind(static pixels => ForegroundMask.Read(pixels)),
             toHashMap(guides.Map(guide => (guide.Plane, Plane(guide.Channel, new PixelContent.Values(), Read(guide.Channel, new PixelContent.Values(), StackRun.Sampled(guide.Plane)))))));
 
         Picture Plane(RenderChannel.Standard channel, PixelContent content, IO<PixelFrame> read)
             => new Picture.Image(new ImageSource.Deferred(new XxHash128().Bytes(key).Text(channel.Channel.ToString()).GetCurrentHashAsUInt128(), content, read.Map(static pixels => (PixelStream)pixels)));
 
-        IO<PixelFrame> Read(RenderChannel.Standard channel, PixelContent content, Sampling sampling) {
+        IO<PixelFrame> Read(RenderChannel.Standard channel, PixelContent content, Resampling sampling) {
             Atom<Option<PixelFrame>> held = Atom(Option<PixelFrame>.None);
             return held.ValueIO.Bind(known => known.Match(
                 Some: IO.pure,
                 None: () => from all in frame.Stream(channel, content)
-                            from smaller in IO.lift(all.Reduced(size, averaged: sampling == Sampling.Linear))
+                            from smaller in IO.lift(all.Reduced(size, averaged: sampling == Resampling.Linear))
                             from read in smaller.Cut()
                             from kept in held.SwapIO(_ => Some(read))
                             select read));

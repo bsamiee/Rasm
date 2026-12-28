@@ -203,7 +203,9 @@ public abstract class StageBackend {
 
         IO<Seq<StagedSet>> Sweep(Option<Instant> cutoff)
             => asked.Stage.Map(static id => IO.pure(Seq(id))).IfNone(() => DiscoverStale(asked.Prefix, cutoff))
-                .Bind(found => found.Map<K<IO, Seq<StagedSet>>>(id => Recovering(id, asked.Prefix, cutoff, Recovered(id))).PartitionFallible().As())
+                .Bind(found => found.Map<K<IO, Seq<StagedSet>>>(id => cutoff.IsNone && asked.Stage.IsSome
+                    ? Gate(id, asked.Prefix, StageGate.Release, Recovered(id))
+                    : Recovering(id, asked.Prefix, cutoff, Recovered(id))).PartitionFallible().As())
                 .Bind(static outcome => {
                     Seq<StagedSet> recovered = outcome.Succs.Flatten().Strict();
                     return outcome.Fails.IsEmpty ? IO.pure(recovered) : IO.fail<Seq<StagedSet>>(

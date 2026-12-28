@@ -137,24 +137,22 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior, Option<NodaTime.D
     internal NodaTime.Duration Now => time.IfNone(NodaTime.Duration.Zero);
     internal bool Keyframed { get; } = keyframed;
 
-    internal MotionSample<T> Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at, Func<T, bool>? accepts) where T : notnull, IInterpolated<T>
+    internal (T Value, NodaTime.Duration Elapsed, double Velocity) Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at, Func<T, bool>? accepts) where T : notnull, IInterpolated<T>
         => (Keyframed ? None : at | time).Match(
             Some: now => Retargeted(key, target, now, curve, at.IsNone, accepts),
-            None: () => new MotionSample<T>(key, target, NodaTime.Duration.Zero, 0d));
-
-    internal static MotionSample<T> Sample<T>(Key key, Animation<T> motion, NodaTime.Duration at) where T : notnull, IInterpolated<T>
-        => at < motion.Start ? new(key, motion.From, NodaTime.Duration.Zero, 0d)
-            : new(key, motion.At(at), motion.Elapsed(at), motion.Velocity(at));
+            None: () => (target, NodaTime.Duration.Zero, 0d));
 
     internal Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T>
         => Previous<Transition<T>>(key).Map(static held => held.Motion.To);
 
-    private MotionSample<T> Retargeted<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve, bool followClock, Func<T, bool>? accepts) where T : notnull, IInterpolated<T> {
+    private (T Value, NodaTime.Duration Elapsed, double Velocity) Retargeted<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve, bool followClock, Func<T, bool>? accepts) where T : notnull, IInterpolated<T> {
         Animation<T> motion = Previous<Transition<T>>(key).Map(held => held.Motion.Retargeted(target, now, curve, retime: held.Curve != curve))
-            .Filter(moved => accepts?.Invoke(Sample(key, moved, now).Value) is not false).IfNone(() => new Animation<T>(target, target, now, curve));
+            .Filter(moved => accepts?.Invoke(At(moved)) is not false).IfNone(() => new Animation<T>(target, target, now, curve));
         if (followClock)
             Keep(key, new Transition<T>(curve, motion), !motion.Settled(now));
-        return Sample(key, motion, now);
+        return (At(motion), motion.Elapsed(now), motion.Velocity(now));
+
+        T At(Animation<T> moving) => now < moving.Start ? moving.From : moving.At(now);
     }
 
     internal Option<Fraction> Sample(Key key, MotionCycle cycle, Option<NodaTime.Duration> at = default)
@@ -246,9 +244,6 @@ public sealed record WidgetState<TState> where TState : notnull {
             TransitionScope = Some<Key>(new Key.Named(viewport.ToString())),
         };
 
-    public double Width(string text, double size, Font.FontWeight weight)
-        => Width(text, size, new WidgetStyle { Weight = weight });
-
     public double Width(string text, double size, WidgetStyle style) {
         CultureInfo culture = Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture);
         return Fonts.Layout([text], style.Typeface(WidgetStyle.DefaultFace(Theme)) with { Size = (float)size }, culture).Size.Width;
@@ -264,7 +259,7 @@ public sealed record WidgetState<TState> where TState : notnull {
     public T Sampled<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at = default, bool fades = false) where T : notnull, IInterpolated<T>
         => Sample(key, target, curve, at, fades: fades).Value;
 
-    public MotionSample<T> Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at = default, Func<T, bool>? accepts = null, bool fades = false)
+    public (T Value, NodaTime.Duration Elapsed, double Velocity) Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at = default, Func<T, bool>? accepts = null, bool fades = false)
         where T : notnull, IInterpolated<T>
         => Transitions.Sample(TransitionKey(key), target, Theme.Map(theme => theme.Motion.Map(
             full: curve,
@@ -274,9 +269,6 @@ public sealed record WidgetState<TState> where TState : notnull {
                 (true, _) => curve,
             },
             none: TimingCurve.Instant)).IfNone(curve), at, accepts);
-
-    public MotionSample<T> Sample<T>(Key key, Animation<T> track, NodaTime.Duration at) where T : notnull, IInterpolated<T>
-        => WidgetMotion.Sample(TransitionKey(key), track, at);
 
     public Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T> => Transitions.Destination<T>(TransitionKey(key));
 
