@@ -118,14 +118,14 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public IO<FinishMaps> Maps(Option<RhinoDoc> document = default)
         => from design in DesignMaterial.Resolve(Design, document)
            from forming in IO.lift(static () => DesignMaterial.Forming)
-           from maps in new DesignMaps(forming.Library).Maps(this with { Design = design })
+           from maps in forming.Maps(this with { Design = design })
            select maps;
 
     [Description("Writes one repeat to an EXR while it forms, for repeats too large to hold")]
     public IO<Unit> Write(Stream stream, int texels, Option<RhinoDoc> document = default)
         => from design in DesignMaterial.Resolve(Design, document)
            from forming in IO.lift(static () => DesignMaterial.Forming)
-           from written in new DesignMaps(forming.Library).Write(this with { Design = design }, texels, stream)
+           from written in forming.Write(this with { Design = design }, texels, stream)
            select written;
 
     public override Seq<IO<Material>> Simulated(RhinoDoc doc)
@@ -154,7 +154,8 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     private IO<MaterialFinish> Filed
         => Design.Images.Exists(static image => image.Picture.IsSome)
             ? MaterialBake.InBackground(from folder in IO.lift(MaterialBake.Store)
-                                        from saved in Design.Save(Path.Join(folder, string.Create(CultureInfo.InvariantCulture, $"{MaterialBake.Stated(this):x32}.json")))
+                                        from identity in Design.Identity
+                                        from saved in Design.Save(Path.Join(folder, string.Create(CultureInfo.InvariantCulture, $"{identity:x32}.json")))
                                         select this with { Design = saved })
             : IO.pure(this);
 

@@ -287,7 +287,7 @@ internal sealed record StudioState {
 
     internal static IO<Unit> Observe(RhinoDoc doc, StateReading<Option<SessionView>> view) {
         Session session = Mounted(doc);
-        Option<Func<RhinoDoc, IO<ISurfacePainter>>> painter = DesignMaterial.Forming.ToOption().Map<Func<RhinoDoc, IO<ISurfacePainter>>>(static forming => forming.Painter);
+        Option<Func<RhinoDoc, IO<ISurfacePainter>>> painter = DesignMaterial.Forming.ToOption().Bind(static forming => forming.Painter);
         return from watched in session.Watched
                from shownFirst in MaterialPreview.Open(doc, painter)
                from shownBeside in MaterialPreview.Open(doc, painter)

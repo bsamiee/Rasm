@@ -11,7 +11,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
-using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -43,8 +42,12 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
     private static readonly IAsyncCache<UInt128, MaterialBake> s_bakes
         = new ConcurrentLruBuilder<UInt128, MaterialBake>().WithCapacity(256).WithAtomicGetOrAdd().AsAsyncCache().Build();
 
+    [Description("Stands for the design with its pictures, its width, its size in texels and, on a wall, what it is laid and measured from. Equal on every machine and in every version")]
     public UInt128 Identity { get; init; }
-    public UInt128 Design { get; init; }
+
+    [Description("Digest of the library it was formed by, which a newer version changes")]
+    public UInt128 Build { get; init; }
+
     public double Width { get; init; }
     public float Gamma { get; init; } = 1f;
     public double Emission { get; init; } = 1d;
@@ -64,12 +67,15 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
         .Id(typeof(MaterialBake).Assembly.ManifestModule.ModuleVersionId)
         .Id(typeof(MaterialMaps).Assembly.ManifestModule.ModuleVersionId);
 
-    internal static UInt128 Stated(MaterialFinish finish) => new XxHash128().Text(finish.Design.To()).Number(finish.Formed.Meters.ToDouble()).GetCurrentHashAsUInt128();
+    private static UInt128 Key(UInt128 maps, PixelExtent extent) => ContentKeys.Of(nameof(MaterialBake), hash => hash.Integer(maps).Integer(extent.Width).Integer(extent.Height));
 
-    internal static UInt128 Key(FinishMaps maps, PixelExtent extent) => Digest().Integer(maps.Identity).Integer(extent.Width).Integer(extent.Height).GetCurrentHashAsUInt128();
+    [Description("This bake where it holds the maps asked for in this size, whichever machine and version formed them")]
+    internal Option<MaterialBake> As(FinishMaps maps, PixelExtent extent)
+        => Conversions.Present(IsAvailable && maps.Identity.Cons(maps.Earlier).Exists(identity => Identity == Key(identity, extent)), this with { Identity = Key(maps.Identity, extent) });
 
     internal static Seq<int> Stages(MaterialFinish finish) => Seq(int.Min(Coarse, finish.Texels), finish.Texels).Distinct().Strict();
 
+    [Description("Forms a finish by the version of the library in hand. DesignMaterial.Baked answers the maps a material of the model shows")]
     public static IO<MaterialBake> Of(MaterialFinish finish, Option<RhinoDoc> document = default)
         => from gamma in Decoding(document)
            from maps in finish.Maps(document)
@@ -78,8 +84,9 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
            select bake;
 
     internal static IO<MaterialBake> Of(FinishMaps maps, MaterialFinish finish, PixelExtent extent, float gamma)
-        => Kept(new MaterialBake([], 0d) { Identity = Key(maps, extent), Design = Stated(finish), Width = finish.Formed.Meters.ToDouble(), Gamma = gamma },
-            maps.Read(extent, MaterialSampling.Properties));
+        => Kept(new MaterialBake([], 0d) {
+            Identity = Key(maps.Identity, extent), Build = finish.Design.Library.Map(static library => library.Digest).IfFail(default(UInt128)), Width = finish.Formed.Meters.ToDouble(), Gamma = gamma,
+        }, maps.Read(extent, MaterialSampling.Properties));
 
     public static IO<PhysicalMaterial> Import(MaterialMaps maps, Option<RhinoDoc> document = default)
         => from gamma in Decoding(document)
@@ -96,7 +103,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
             None: () => use(static () => new LinearWorkflow()).Map(static flow => flow.PreProcessGammaOn ? flow.PreProcessGamma : 1f).Bracket().OnMainThread);
 
     private static IO<MaterialBake> Kept(MaterialBake asked, IO<MaterialMaps> maps) {
-        UInt128 key = new XxHash128().Integer(asked.Identity).Single(asked.Gamma).GetCurrentHashAsUInt128();
+        UInt128 key = Digest().Integer(asked.Identity).Integer(asked.Build).Single(asked.Gamma).GetCurrentHashAsUInt128();
         IO<MaterialBake> source = Stored(asked, key, maps);
         IO<MaterialBake> read = IO.liftAsync(env => s_bakes.GetOrAddAsync(key, static (_, producer) =>
             producer.Source.RunAsync(producer.Token).AsTask(), (Source: source, env.Token)).AsTask().WaitAsync(env.Token));
@@ -131,37 +138,17 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
                select formed)
            select bake;
 
-    [Description("Maps formed under this key before, else formed now into a file beside the pictures. They are read from that file where they are looked at, so a wall takes the memory of what is worked on")]
-    internal static IO<MaterialMaps> Reused(UInt128 key, Func<Stream, IO<Unit>> form)
-        => from folder in IO.lift(Store)
-           from file in IO.lift(FilePath.From(Path.Join(folder, $"{key.ToString("x32", CultureInfo.InvariantCulture)}{ImageFormat.Exr.Extension}")))
-           let read = new MaterialExr().Read(file.To()).Bind(static found => IO.lift(found.Head.Map(static import => import.Maps).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialMaps)))))
-           from held in File.Exists(file.To())
-               ? +(read.Map(static maps => Some(maps)) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<MaterialMaps>.None)))
-               : IO.pure(Option<MaterialMaps>.None)
-           from maps in held.Match(Some: IO.pure, None: () => from written in FilePublication.Write(file, form, durability: Durability.Atomic)
-                                                              from formed in read
-                                                              from swept in IO.lift(() => Swept(folder))
-                                                              select formed)
-           select maps;
-
-    [Description("Drops the oldest files of formed maps once all take over an eighth of the free room. One that is still looked at can be read until it is let go")]
-    private static Unit Swept(string folder) {
-        Seq<FileInfo> kept = toSeq(new DirectoryInfo(folder).EnumerateFiles($"{new string('?', 32)}{ImageFormat.Exr.Extension}").OrderByDescending(static file => file.LastWriteTimeUtc)).Strict();
-        long room = new DriveInfo(folder).AvailableFreeSpace / 8L;
-        return kept.Zip(kept.Scan(0L, static (sum, file) => sum + file.Length).Tail, static (file, through) => (File: file, Through: through)).Filter(row => row.Through > room).Iter(static row => row.File.Delete());
-    }
-
     private bool IsPictured(MaterialSlot slot) => slot.Textured && File.Exists(Path.Join(Folder, slot.Picture));
 
     internal bool IsAvailable => Slots.All(slot => !slot.Textured || IsPictured(slot));
 
-    internal IO<int> Unpack(RhinoDoc doc)
-        => toSeq(Slots).Filter(slot => slot.Textured && !IsPictured(slot)).Strict().MapM(slot =>
+    [Description("Brings the pictures a model holds packed to this machine, and answers how many")]
+    internal IO<int> Unpack(Option<RhinoDoc> document)
+        => document.Match(None: static () => IO.pure(0), Some: doc => toSeq(Slots).Filter(slot => slot.Textured && !IsPictured(slot)).Strict().MapM(slot =>
             from file in IO.lift(FilePath.From(Path.Join(Folder, slot.Picture)))
             from found in IO.lift(() => Conversions.Present(Utilities.FindFile(doc, file.To(), unpackFromBitmapTableIfNecessary: true)).Filter(File.Exists)).OnMainThread
             from copied in found.Traverse(path => InBackground(FilePublication.WritePath(file, staged => IO.lift(() => File.Copy(path, staged.To(), overwrite: true))))).As()
-            select copied).Map(static rows => rows.Somes().Count);
+            select copied).Map(static rows => rows.Somes().Count));
 
     [JsonIgnore] public Seq<FilePath> Files => toSeq(Slots).Filter(IsPictured).Choose(slot => FilePath.From(Path.Join(Folder, slot.Picture)).ToOption()).Strict();
 

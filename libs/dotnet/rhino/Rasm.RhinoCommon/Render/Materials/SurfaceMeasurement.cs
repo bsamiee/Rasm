@@ -21,9 +21,19 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("What was measured on an object. Two numbers stand for what it was measured from, itself alone and among its neighbors. They hold what the model stores and nothing computed of it, so every machine that opens the model has the same ones")]
 public sealed record MeasuredObject(
     Seq<Guid> Path, Transform Placement, Seq<ComponentIndex> Faces, Mesh Mesh, MeasuredSurface Surface, UInt128 Alone, UInt128 Among) : IDisposable {
     public Guid Owner => Path[0];
+
+    [Description("What it stood among before, with the values it has now. An edit that moves none of them adds one, and any other leaves none")]
+    public Seq<UInt128> Earlier { get; private init; }
+
+    internal MeasuredObject After(MeasuredObject earlier, Func<material_property, float> error) {
+        MeasuredSurface surface = Surface.After(earlier.Surface, error);
+        bool stands = surface.Planes.ForAll(plane => earlier.Surface.Plane(plane.Property, plane.Radius).Exists(values => values.Digest == plane.Values.Digest));
+        return this with { Surface = surface, Earlier = stands ? earlier.Among.Cons(earlier.Earlier).Distinct().Strict() : [] };
+    }
 
     public void Dispose() => Mesh.Dispose();
 }
@@ -85,13 +95,13 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                    .Rows(wanted.Faces, static (rows, face) => rows.Integer((int)face.ComponentIndexType).Integer(face.Index)));
                Seq<UInt128> others = toSeq(keys.Filter(other => other.Path != row.Path && neighbors.Roles(tolerances, row.Body.Bounds, other.Body.Bounds) is not NeighborRoles.None)
                    .Map(static other => other.Key).Order()).Strict();
-               return new Wall(row.Body, wanted.Faces, texel, alone, ContentKeys.Of(nameof(Neighbors), hash => hash.Integer(alone).Rows(ground.ToSeq(), static (rows, altitude) => rows.Number(altitude)).Rows(others, static (rows, key) => rows.Integer(key))));
+               return new Wall(row.Body, wanted.Faces, texel, alone, ContentKeys.Of(nameof(Neighbors), hash => hash.Integer(alone).Rows(ground.ToSeq(), (rows, altitude) => rows.Number(double.Round(altitude / tolerances.Absolute))).Rows(others, static (rows, key) => rows.Integer(key))));
            })).Strict());
 
     private static UInt128 Key(BoundedObject body)
         => ContentKeys.Of(nameof(BoundedObject), hash => body.Object.Path.Fold(hash, static (rows, id) => rows.Id(id))
             .Integer(body.Object.Object.Geometry.DataCRC(0u))
-            .Rows(toSeq(Range(0, 12)), (rows, entry) => rows.Number(body.Object.Placement[entry / 4, entry % 4])));
+            .Rows(toSeq(Range(0, 12)), (rows, entry) => rows.Number(double.Round(body.Object.Placement[entry / 4, entry % 4], 9))));
 
     // --- [MEASURES]
 
@@ -111,9 +121,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                     .RunAsync(environment).AsTask(), environment.Token))
             from complete in IO.lift(open.Map((plan, index) => (plan.Properties.IsEmpty
                     ? plan.Earlier
-                    : fresh.Find(made => made.Path == plan.Path && made.Faces == plan.Wall.Faces).Map(made => made with {
-                        Surface = plan.Earlier.Map(held => made.Surface.After(held.Surface, Measures.Error)).IfNone(made.Surface),
-                    }))
+                    : fresh.Find(made => made.Path == plan.Path && made.Faces == plan.Wall.Faces).Map(made => plan.Earlier.Map(held => made.After(held, Measures.Error)).IfNone(made)))
                 .ToFin(Fault.Of(RhinoReason.Missing, plan.Path, index))).Traverse(identity).As())
             select complete).Bracket();
 

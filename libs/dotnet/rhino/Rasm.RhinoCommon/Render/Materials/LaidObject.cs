@@ -1,17 +1,14 @@
 using System.ComponentModel;
 using System.Drawing;
-using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Meshes;
-using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
 using Rasm.Materials;
-using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
