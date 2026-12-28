@@ -8,8 +8,8 @@
 
 #include "coverage.h"
 #include "graphics/effects/particles/populations.h"
+#include "graphics/imaging/patterns/shapes.h"
 #include "graphics/imaging/procedural/atmosphere.h"
-#include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

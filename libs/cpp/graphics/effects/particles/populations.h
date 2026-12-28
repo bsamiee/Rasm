@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/camera/aperture.h"
-#include "graphics/imaging/procedural/shapes.h"
+#include "graphics/imaging/patterns/shapes.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/signed_distance.h"
