@@ -30,7 +30,7 @@ internal sealed record MarkKey(Figure Figure, PlotFrame Frame, Pen Pen) {
         };
     }
 
-    internal Outline.Traced Traced(PaintPass pass, bool interior = false)
+    internal Outline Traced(PaintPass pass, bool interior = false)
         => pass.Cache.Traces.GetOrAdd(pass.Resources, (this, interior), () => Outline.Of(path => {
             if (interior) Figure.Interior(path, Frame, Pen);
             else Figure.Edges(path, Frame, Pen);
@@ -123,7 +123,7 @@ internal static class Marks {
             layout.Style.Fills.Map((source, index) => (Source: source, Paint: Fills.Painted(new FillContext(pass, layout, context, frame, index), source)))
                 .Iter(fill => fill.Paint.Iter(paint => Fills.Draw(canvas, interior, frame, fill.Source, paint)));
         });
-        Outline.Traced edge = geometry.Traced(pass);
+        Outline edge = geometry.Traced(pass);
         float weight = key.Figure.Weight(key.Frame, key.Pen);
         uint ordinal = layout.View.Style.Series.Map(static held => held.Ordinal).IfNone(0u);
         SKRect inked = SKRect.Inflate(edge.Path.Bounds, layout.Style.HalfStroke, layout.Style.HalfStroke);
@@ -137,7 +137,7 @@ internal static class Marks {
     internal static Unit Label(SKCanvas canvas, PaintPass pass, LayoutNode.Text layout, PaintContext context, Figure.Label label, SKColorF color)
         => context.Plot.Iter(frame => {
             MarkKey geometry = MarkKey.Of(label.Along, frame, context.Pen(layout.Style)).Geometry();
-            Outline.Traced along = geometry.Traced(pass);
+            Outline along = geometry.Traced(pass);
             pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => layout.Typeset.Along(along.Path, label.Offset))
                 .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(pass.Resources, color)));
         });
@@ -230,7 +230,7 @@ internal static class Marks {
 
     // --- [FIELDS]
 
-    private static Option<SKPicture> Gridded(SKShader ramp, Figure.Field field, PlotFrame frame, Outline.Traced interior) {
+    private static Option<SKPicture> Gridded(SKShader ramp, Figure.Field field, PlotFrame frame, Outline interior) {
         float[] fractions = field.Fractions();
         using SpanOwner<Half> cells = SpanOwner<Half>.Allocate(fractions.Length);
         TensorPrimitives.ConvertToHalf(fractions, cells.Span);
@@ -240,7 +240,7 @@ internal static class Marks {
             .Map(paint => paint.Using(owned => PaintCache.Recorded(interior.Path.Bounds, recording => interior.Draw(recording, owned))));
     }
 
-    private static Option<SKPicture> Levelled(PaintPass pass, Seq<Option<SKColorF>> stops, Seq<(int Step, Outline.Traced Cells)> levels)
+    private static Option<SKPicture> Levelled(PaintPass pass, Seq<Option<SKColorF>> stops, Seq<(int Step, Outline Cells)> levels)
         => levels.Head.Filter(_ => stops.Exists(static stop => stop.IsSome)).Map(first => PaintCache.Recorded(
             levels.Tail.Fold(first.Cells.Path.Bounds, static (held, level) => SKRect.Union(held, level.Cells.Path.Bounds)),
             recording => levels.Iter(level => stops[level.Step].Iter(color => level.Cells.Draw(recording, pass.Cache.Solid(pass.Resources, color))))));
@@ -270,7 +270,7 @@ internal static class Marks {
 
     private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) => fraction => scale.At(fraction).Map(color => color.Mapped(layout.Cascade.Theme.Theme.ColorScheme.Gamut));
 
-    private static Seq<(int Step, Outline.Traced Cells)> Levels(Figure.Field field, PlotFrame frame) {
+    private static Seq<(int Step, Outline Cells)> Levels(Figure.Field field, PlotFrame frame) {
         float[] fractions = field.Fractions();
         Vector2 grid = new(field.Columns, field.Rows);
         return toSeq(from cell in Enumerable.Range(0, fractions.Length)

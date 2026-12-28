@@ -71,12 +71,8 @@ public sealed record ViewRenderer {
     // --- [FORMATS]
 
     internal static SKSizeI Pixels(SKSize size, float scale)
-        => size is { Width: > 0f and < float.PositiveInfinity, Height: > 0f and < float.PositiveInfinity }
-            && scale is > 0f and < float.PositiveInfinity
-            && size.Width * scale is < int.MaxValue and var width
-            && size.Height * scale is < int.MaxValue and var height
-            ? SKRectI.Ceiling(SKRect.Create(width, height), outwards: true).Size
-            : SKSizeI.Empty;
+        => ImageRules.FinitePositive(size) && scale > 0f && size.Width * scale is < int.MaxValue and var width && size.Height * scale is < int.MaxValue and var height
+            ? SKRectI.Ceiling(SKRect.Create(width, height), outwards: true).Size : SKSizeI.Empty;
 
     private SKImageInfo Format(SKImageInfo format, SKSizeI pixels) {
         Option<PresentedPane> extendedPane = Panes.Find(static pane => pane.Painting.Extended);

@@ -49,7 +49,7 @@ public closed record ComparisonMode {
 
         internal ElementStyle Reading
             => ElementStyle.Styled(s_measured, ImageRegistration.IsolatedGroup with {
-                Filters = (Gain == Factor.Unit ? [] : Seq<Filter>(Filter.Css.Validated(FilterFunction.Brightness, (float)Gain).ThrowIfFail()))
+                Filters = (Gain == Factor.Unit ? [] : Seq<FilterEffect>(FilterEffect.Css.Validated(FilterFunction.Brightness, (float)Gain).ThrowIfFail()))
                     + Scale.Map(s_scaled).ToSeq(),
             });
     }
@@ -74,7 +74,7 @@ public closed record ComparisonMode {
 
     private static readonly StyleRole s_measured = new();
     private static readonly SKBlender s_difference = SKBlender.CreateBlendMode(SKBlendMode.Difference);
-    private static readonly Func<ColorRamp, Filter> s_scaled = memo<ColorRamp, Filter>(static ramp => Filter.Effect.Validated(
+    private static readonly Func<ColorRamp, FilterEffect> s_scaled = memo<ColorRamp, FilterEffect>(static ramp => FilterEffect.Runtime.Validated(
         """
         uniform shader ramp;
         uniform float2 size;

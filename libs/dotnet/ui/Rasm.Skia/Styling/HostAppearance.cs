@@ -45,15 +45,17 @@ public sealed record HostAppearance(ColorScheme ColorScheme, TextStyle TextStyle
 [Description("What a person asks of every display, as the system states it")]
 [SmartEnum]
 public sealed partial class DisplayChoice {
-    public static readonly DisplayChoice MoreContrast = new();
-    public static readonly DisplayChoice LessTransparency = new();
-    public static readonly DisplayChoice LessMotion = new();
-    public static readonly DisplayChoice WithoutColor = new();
+    public static readonly DisplayChoice MoreContrast = new(StyleState.MoreContrast);
+    public static readonly DisplayChoice LessTransparency = new(StyleState.LessTransparency);
+    public static readonly DisplayChoice LessMotion = new(StyleState.LessMotion);
+    public static readonly DisplayChoice WithoutColor = new(StyleState.WithoutColor);
 
     private static readonly Atom<HashSet<DisplayChoice>> s_raised = Atom(HashSet<DisplayChoice>());
     private static readonly Lazy<Unit> s_watched = new(Watched);
 
     private static event EventHandler? Raised;
+
+    internal StyleState State { get; }
 
     public static event EventHandler? Changed {
         add {

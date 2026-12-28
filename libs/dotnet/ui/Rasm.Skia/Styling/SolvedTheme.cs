@@ -26,7 +26,7 @@ public sealed record SolvedTheme {
     public bool Dark => Theme.ColorScheme.Dark;
     public MotionLevel Motion { get; }
     public Timing Timing { get; }
-    internal StyleSheet Sheet { get; }
+    internal StyleSheet Sheet => StyleSheet.Base.Combine(Theme.Rules);
 
     private (double Strong, double Soft, double Mark) Floors { get; }
     private (Unicolour Ground, HashMap<Ink, Unicolour> Inks) Surface { get; }
@@ -44,9 +44,6 @@ public sealed record SolvedTheme {
         Control = theme.Metrics.Control;
         Motion = theme.Motion.Lower(host.Choices.Contains(DisplayChoice.LessMotion) ? MotionLevel.Less : MotionLevel.Full);
         Timing = theme.Timing.At(Motion);
-        Sheet = StyleSheet.For(theme.Icons)
-            .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(LengthProperty.Inset, Tiered(held).Inset)] })))))
-            .Combine(theme.Rules);
 
         (Unicolour, HashMap<Ink, Unicolour>) SurfaceOver(Unicolour color, Unicolour ink) {
             Unicolour mapped = color.ConvertToConfiguration(theme.ColorScheme.Gamut).MapToRgbGamut().WithAlpha(1d);

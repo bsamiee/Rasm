@@ -136,7 +136,8 @@ internal sealed record PaintPass(PaintCache Cache, ResourceLease Resources, Pain
 
     internal NodaTime.Duration Time(LayoutNode layout) => layout.Style.Motion == MotionLevel.Full ? Painting.Now : NodaTime.Duration.Zero;
 
-    internal Option<(ArtKey Key, LoadedArtwork Media)> Art(LayoutNode layout, Icon.Art icon) => Assets.Art.Find((layout, icon));
+    internal Option<(ArtKey Key, LoadedArtwork Media)> Art(LayoutNode layout, Icon.Art icon)
+        => Assets.Scene.Art.Find((layout, icon)).Bind(key => Assets.Art.Find(key).Map(media => (key, media)));
 
     internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art icon)
         => Art(layout, icon).Bind(entry => Cache.ArtFrame(Resources, Painting.Fonts, entry.Key, entry.Media, Time(layout)));
