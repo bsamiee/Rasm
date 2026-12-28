@@ -220,8 +220,8 @@ static inline auto row_drawn(const Rows rows, const Rank rank) -> uint {
 }
 
 template <typename Rows>
-static inline auto row_at(const Rows rows, const uint entry) {
-    const auto found = [&] { return rows.first[entry - 1U]; };
+[[gnu::always_inline]] static inline auto row_at(const Rows rows, const uint entry) {
+    const auto found = [&]() __attribute__((always_inline)) { return rows.first[entry - 1U]; };
     return entry - 1U < rows.count ? found() : decltype(found()){};
 }
 

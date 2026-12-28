@@ -208,7 +208,7 @@ struct Crystal_growth {
         const uint count = fold(Steps<Phases>(), 0U, [&](const uint index, const uint last) { return phases(index).population.share > 0.0F ? index + 1U : last; });
         const auto stream_of = [&](const Generation& generation) { return branch(crystals.seed, outline_stream + generation.first); };
 
-        const auto nucleating = [&](const uint first, const Progress before) {
+        const auto nucleating = [&](const uint first, const Progress& before) __attribute__((always_inline)) {
             const Generation next = generation(first, count, before.left);
             const auto strayed = Dual_vector<3, 3>::made([&](const int axis) __attribute__((always_inline)) {
                 return next.apart * next.raggedness > 0.0F
@@ -218,7 +218,7 @@ struct Crystal_growth {
             return with<&Progress::generation, &Progress::strayed, &Progress::arrivals>(before, next, strayed, Ranking<4U>{});
         };
 
-        const auto shaded = [&](const Progress before) {
+        const auto shaded = [&](const Progress& before) __attribute__((always_inline)) {
             const Generation generation = before.generation;
             const float inverse = 1.0F / metal::max(1.0F - generation.apart, FLT_EPSILON);
             const bool arrived = before.arrivals.order(0U) < INFINITY;
@@ -256,26 +256,26 @@ struct Crystal_growth {
             const Dual<2> bared =
                 generation.confluent || generation.last < count || before.open.value < 1.0F ? Dual<2>() : max((1.0F - parts[0] - parts[1]) * ((1.0F - generation.covering) * inverse), 0.0F);
 
-            const auto laid = [&](const Progress held, const Crystallite& crystal, const Dual<2> share) __attribute__((always_inline)) -> Progress {
+            const auto laid = [&](const Progress& held, const Crystallite& crystal, const Dual<2> share) __attribute__((always_inline)) -> Progress {
                 return by_reference([&]() __attribute__((always_inline)) -> Progress {
                     const Dual<2> weight = min(share, held.open);
                     const Dual<2> kept = 1.0F - held.open + bared;
-                    const auto visited = [&] {
+                    const auto visited = [&]() __attribute__((always_inline)) {
                         return with<&Progress::state, &Progress::open>(held, visit(held.state, crystal, kept.value > 0.0F ? weight / (kept + weight) : Dual<2>(1.0F)), held.open - weight);
                     };
                     return weight.value > 0.0F ? visited() : held;
                 });
             };
 
-            const auto distinct = [&](const uint place, const Progress held) {
+            const auto distinct = [&](const uint place, const Progress& held) __attribute__((always_inline)) {
                 const bool leading = place == 0U;
                 const Dual<2> part = parts[place];
-                const auto entered = [&] {
+                const auto entered = [&]() __attribute__((always_inline)) {
                     const Dual<3> outward = max(outline, leading ? meeting : -meeting);
                     const Crystallite whole = with<&Crystallite::edge>(leading ? first : second, outward);
                     const material_crystal_phase phase = phases(whole.phase);
                     const float mantle = 2.0F * phase.habit.mantle * whole.draw.w;
-                    const auto mantled = [&] {
+                    const auto mantled = [&]() __attribute__((always_inline)) {
                         const Dual<3> rim = distance(whole.arrival - (1.0F - mantle));
                         const Dual<2> core = shape_coverage(along(rim, at));
                         const uint grown_as = metal::min(phase.overgrowth, Phases - 1U);
@@ -289,7 +289,7 @@ struct Crystal_growth {
             };
 
             const Progress apart = fold(Steps<2U>(generation.apart > 0.0F ? 2U : 0U), before, distinct);
-            const auto crowded = [&](const uint offset, const Progress held) {
+            const auto crowded = [&](const uint offset, const Progress& held) __attribute__((always_inline)) {
                 const uint index = generation.first + offset;
                 const material_crystal_phase phase = phases(index);
                 const float block = metal::exp2(metal::ceil(metal::log2(pixel)));
@@ -314,12 +314,12 @@ struct Crystal_growth {
         return fold(
             Steps<Phases>(count),
             Progress{.state = ground},
-            [&](const uint index, const Progress held) {
+            [&](const uint index, const Progress& held) __attribute__((always_inline)) {
                 const Progress grouped = index == held.generation.last ? nucleating(index, held) : held;
                 const Progress met = drawn(phases(index)) > 0.0F ? with<&Progress::arrivals>(grouped, searched(grouped.generation, index, grouped.strayed, grouped.arrivals)) : grouped;
                 return index + 1U == met.generation.last && met.generation.covering > 0.0F ? shaded(met) : met;
             },
-            [&](const Progress held) { return held.open.value > least_share; })
+            [&](const Progress& held) { return held.open.value > least_share; })
             .state;
     }
 
@@ -584,7 +584,7 @@ private:
 
 // --- [GROWTH]
 
-inline auto material_crystals::setting() const -> Crystal_setting { return {attitude()[0]}; }
+[[gnu::always_inline]] inline auto material_crystals::setting() const -> Crystal_setting { return {attitude()[0]}; }
 
 template <int Rank, uint Phases, typename Source, typename State, typename Visit>
 [[gnu::always_inline]] static inline auto grown(const material_crystals& crystals, const Source phases, const Surface_location at, const Crystal_setting setting, const State ground, const Visit visit)

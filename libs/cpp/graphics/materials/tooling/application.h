@@ -36,7 +36,7 @@ struct Application_ground {
 
     static auto under(const Surface_state& held) -> Application_ground { return {held.coat, metal::isfinite(held.bed.value) ? held.bed : Dual<2>(), held.corner_distance}; }
 
-    auto climbed(const Strand_guide path, const float way) const -> Dual<2> {
+    auto climbed(const Strand_guide& path, const float way) const -> Dual<2> {
         const auto run = path.metric();
         const float2 ahead = float2(run[1].y, -run[1].x) * safe_div(way, wedge(run[0], run[1]));
         const Dual<2> steep = dot(gradient(height.without_unresolved_variance()), ahead);
@@ -284,7 +284,7 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
         const float deep = (circling ? M_PI_4_F : 1.0F) * size.x * size.y / (fitted.x * fitted.y);
         const float heaped = build < 1.0F ? (1.0F - metal::powr(build, deep)) / (1.0F - build) : deep;
         const float thinned = push > 0.0F && !circling ? pressed * push / size.x * -expm1(-size.x / push) : 0.0F;
-        const auto run_at = [&](const Patch& patch) -> Lane {
+        const auto run_at = [&](const Patch& patch) __attribute__((always_inline)) -> Lane {
             const Dual<2> from = circling ? patch.path.across : patch.path.across * ((patch.key & 1U) == 0U ? 1.0F : -1.0F) + half_size.y;
             const float lane = metal::clamp(metal::floor(from.value / step), 0.0F, lanes - 1.0F);
             const auto drawn = [&](const float index) { return unit_draws(patch.key, 2U, uint(index)).xyz; };

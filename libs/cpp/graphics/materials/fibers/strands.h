@@ -61,7 +61,7 @@ typedef struct SUBJECT(pattern) material_strands {
     auto active() const -> bool { return metal::min3(density, width, length) > 0.0F; }
 
     template <uint Visits = material_strand_visits>
-    auto relief(const Strand_guide guide) const -> Dual<2> {
+    auto relief(const Strand_guide& guide) const -> Dual<2> {
         return sampled<Visits>(guide).height;
     }
 

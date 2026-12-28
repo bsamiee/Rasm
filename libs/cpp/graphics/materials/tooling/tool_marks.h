@@ -115,7 +115,7 @@ typedef struct SUBJECT(relief) material_scratch_pattern {
     }
 
 private:
-    auto strips(const Strand_guide guide) const -> Dual<2>;
+    auto strips(const Strand_guide& guide) const -> Dual<2>;
 #endif
 } material_scratch_pattern;
 
@@ -656,10 +656,10 @@ inline auto material_cut::marks(const Tool_path& path, const Dual<2> stock) cons
 
     const uint sets = crossing > 0.0F ? 2U : 1U;
     const uint edges = metal::min(teeth, uint(material_cutter_teeth));
-    const auto guide_of = [&](const uint set) -> Strand_guide {
+    const auto guide_of = [&](const uint set) __attribute__((always_inline)) -> Strand_guide {
         const auto turned = rotation(float(sets - 1U) * (float(set) - 0.5F) * crossing);
         const Strand_guide lead = path.guide;
-        const auto own = [&] {
+        const auto own = [&]() __attribute__((always_inline)) {
             return with<&Strand_guide::along, &Strand_guide::across, &Strand_guide::tile>(
                 lead, lead.along * turned[0].x + lead.across * turned[0].y, lead.along * turned[1].x + lead.across * turned[1].y, metal::transpose(turned) * lead.tile);
         };
@@ -669,7 +669,7 @@ inline auto material_cut::marks(const Tool_path& path, const Dual<2> stock) cons
     const bool toothing = !stroking && edges > 0U;
     const uint runs = stroking ? 2U : 1U;
     const float2 step(stroke, feed);
-    const auto strokes_of = [&](const Strand_guide guide) { return metal::float2x2(guide.tile[0] / step, guide.tile[1] / step); };
+    const auto strokes_of = [&](const Strand_guide& guide) { return metal::float2x2(guide.tile[0] / step, guide.tile[1] / step); };
     const auto closing = [&](const uint set) { return stroking ? lattice_tiling(strokes_of(guide_of(set))).laid : metal::float2x2(1.0F); };
     const metal::float2x2 first_laid = closing(0U);
     const metal::float2x2 second_laid = sets > 1U ? closing(1U) : first_laid;
@@ -778,7 +778,7 @@ inline auto material_cut::marks(const Tool_path& path, const Dual<2> stock) cons
 
 // --- [GRIT]
 
-inline auto material_scratch_pattern::strips(const Strand_guide guide) const -> Dual<2> {
+inline auto material_scratch_pattern::strips(const Strand_guide& guide) const -> Dual<2> {
     const float2 normal = rotation(grooves.orientation)[1];
     return (guide.closed ? guide.across : guide.along * normal.x + guide.across * normal.y) * safe_div(1.0F, pad) + 0.5F * lap;
 }

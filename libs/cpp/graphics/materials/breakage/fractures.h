@@ -256,10 +256,10 @@ struct Fracture_ground {
     Fracture_ground(const Surface_state& held)
         : Fracture_ground(held, held.stock) {}
 
-    Fracture_ground(const Surface_state& held, const Surface_location at, const Surface_unit laid = {})
+    Fracture_ground(const Surface_state& held, const Surface_location at, const Surface_unit& laid = {})
         : stock(at), pieces(held.pieces), worn(held.surroundings.worn.value), edge(held.edge), gap(held.gap), unit(laid) {}
 
-    [[gnu::always_inline]] static auto on(const Surface_state& held, const Surface_unit laid, const float worn) -> Fracture_ground {
+    [[gnu::always_inline]] static auto on(const Surface_state& held, const Surface_unit& laid, const float worn) -> Fracture_ground {
         const bool apart = held.unit.own.element != 0U && held.gap_depth != 0.0F && !held.unit.parts();
         return with<&Fracture_ground::pieces, &Fracture_ground::worn>(Fracture_ground{held, held.site, laid}, apart ? held.pieces.parted(held.unit.piece(held.edge)) : held.pieces, worn);
     }
@@ -546,7 +546,7 @@ struct Fracture_frame {
         return uneven(set.zone > 0.0F ? M_SQRT1_2_F * (texture + draw) : draw, set.aperture_spread);
     }
 
-    MEANING("Matter no crack reaches") auto sound(const Surface_location place, const Surface_wall nearest = {}) const -> Fractured {
+    MEANING("Matter no crack reaches") [[gnu::always_inline]] auto sound(const Surface_location place, const Surface_wall nearest = {}) const -> Fractured {
         return {.edge = INFINITY, .stock = place, .gathering = gathering, .gap = gap, .worn = worn, .nearest = nearest};
     }
 
@@ -701,7 +701,7 @@ struct Filled {
     Dual<2> taken MEANING("Meters the crack and its chips took off the face");
     float struck MEANING("Share of the area either opened");
 
-    auto loss(const Surface_location stood) const -> Surface_loss { return {taken, struck, stood}; }
+    [[gnu::always_inline]] auto loss(const Surface_location stood) const -> Surface_loss { return {taken, struck, stood}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
