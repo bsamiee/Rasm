@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
@@ -23,9 +25,12 @@ public sealed record Panorama : IEffect<Panorama> {
             from rendering in camera.Rectilinear
             where Output is not PanoramaProjection.Rectilinear || (Heading, Elevation, Roll) != (Angle.Zero, Angle.Zero, Angle.Zero)
             select (Camera: camera, Rendering: rendering))
-            .Traverse(view => Output.Of(view.Rendering).Map(EffectResult (projection) => new EffectResult.Movement(CoordinateMap.Reprojection.Panorama(
-                view.Camera, projection, new PanoramaView(Heading, Elevation, Roll), Sampler))))
-            .As();
+            .Traverse(view => Output.Of(view.Rendering).Map(shown => {
+                Vector3 up = Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(view.Camera.Orientation));
+                Quaternion turn = new PanoramaView(Heading, Elevation, Roll).Rotation;
+                Quaternion level = Quaternion.CreateFromYawPitchRoll(0f, float.Atan2(-up.Z, float.Hypot(up.X, up.Y)), float.Atan2(up.X, up.Y));
+                return new Warp(new WarpMap.Lens(shown, view.Rendering, Quaternion.Conjugate(shown.Upright ? turn * level : turn))) { Sampler = Sampler }.Result;
+            })).As().Map(static found => found.Flatten());
 }
 
 public closed record PanoramaProjection {
@@ -55,18 +60,18 @@ public closed record PanoramaProjection {
         [Range(0d, double.Tau)] public Angle Field { get; init; } = Angle.FromDegrees(60);
     }
 
-    public Fin<Projection> Of(Projection.Rectilinear rendering)
-        => this switch {
+    public Fin<Projection> Of(Projection.Rectilinear rendering) {
+        PixelExtent extent = rendering.Extent;
+        return this switch {
             Rectilinear => rendering,
-            Equirectangular => new Projection.Equirectangular(rendering.Extent),
-            Cylindrical cylindrical => ViewWindow.Centered((float)cylindrical.Sweep.Radians, rendering.Extent)
-                .Bind(window => window.Raised(cylindrical.Height))
-                .Map(Projection (window) => new Projection.Cylindrical(rendering.Extent, window)),
-            Equidistant equidistant => Projection.Equidistant.Validated(rendering.Extent, equidistant.Sweep).Map(static Projection (projection) => projection),
-            Equisolid equisolid => Projection.Equisolid.Validated(
-                    rendering.Extent, equisolid.Sweep, equisolid.FullTurn * Projection.Equisolid.MirrorBall(rendering.Extent).FocalRatio)
+            Equirectangular => new Projection.Equirectangular(extent),
+            Cylindrical cylindrical => ViewWindow.Centered((float)cylindrical.Sweep.Radians, extent).Bind(window => window.Raised(cylindrical.Height))
+                .Map(Projection (window) => new Projection.Cylindrical(extent, window)),
+            Equidistant equidistant => Projection.Equidistant.Validated(extent, equidistant.Sweep).Map(static Projection (projection) => projection),
+            Equisolid equisolid => Projection.Equisolid.Validated(extent, equisolid.Sweep, equisolid.FullTurn * Projection.Equisolid.MirrorBall(extent).FocalRatio)
                 .Map(static Projection (projection) => projection),
-            Stereographic stereographic => Projection.Stereographic.Validated(rendering.Extent, stereographic.Sweep).Map(static Projection (projection) => projection),
-            Panini panini => Projection.Panini.Validated(rendering.Extent, panini.Field, panini.Distance, panini.Compression).Map(static Projection (projection) => projection),
+            Stereographic stereographic => Projection.Stereographic.Validated(extent, stereographic.Sweep).Map(static Projection (projection) => projection),
+            Panini panini => Projection.Panini.Validated(extent, panini.Field, panini.Distance, panini.Compression).Map(static Projection (projection) => projection),
         };
+    }
 }

@@ -385,12 +385,9 @@ internal sealed class PictureGraph {
                 var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step]))),
             },
             Picture.Filtered filtered => Lower(filtered, Filtering.Plan(filtered)),
-            Picture.Warped warped => WarpMaps.Groups(warped.Samples) switch {
-                [] or [_] => WarpMaps.Encode(warped).Bind(dispatch => Lower(warped, new Work.Kernel(dispatch, [warped.Input, .. warped.Before.ToSeq()]))),
-                var groups => Digest(groups.Fold(warped.Before, (before, samples) =>
-                    Some<Picture>(new Picture.Warped(warped.Input, samples) { Share = warped.Share, Weight = warped.Weight, Before = before })).IfNone(warped)),
-            },
-            Picture.Placed placed => WarpMaps.Encode(placed).Bind(dispatch => Lower(placed, new Work.Kernel(dispatch, [placed.Input]))),
+            Picture.Warped warped => WarpMaps.Moved(warped.Input, warped.Warp, warped.Role).Bind(moved => Digest(moved)),
+            Picture.Generated { Field: ProceduralField.STMap map } generated =>
+                WarpMaps.Places(map.Warp, new Picture.Frame(), Some(map), Some(generated.Extent)).Bind(places => Digest(places)),
             Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
                 Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),

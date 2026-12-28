@@ -72,8 +72,7 @@ public closed record EffectResult {
         [Description("Adds its light to the picture in place of covering it")] public bool AddsLight { get; init; }
     }
 
-    public sealed record Movement(Seq<WarpSample> Samples) : EffectResult {
-        public Movement(CoordinateMap map) : this([new WarpSample(map, Vector4.One)]) { }
+    public sealed record Movement(Warp Warp) : EffectResult {
         public Option<Func<Picture, Fin<Picture>>> Finish { get; init; }
     }
 
@@ -90,14 +89,23 @@ public closed record EffectResult {
             Layer { Pass: var pass, Backdrop: var backdrop, AddsLight: var lit } => effect.Blend.Layered(
                 backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input),
                 pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending, lit),
-            Movement { Samples: var samples, Finish: var finish } =>
-                from plane in Coverage.Plane(masks, context.Extent)
-                let warped = new Picture.Warped(input, samples) { Share = new VaryingNumber(effect.Mixed, Coverage: plane) }
+            Movement { Warp: var warp, Finish: var finish } =>
+                from placed in effect.Blend == BlendingMode.Normal || finish.IsSome ? Placed(warp, masks, effect, context) : warp
+                let warped = input.Through(placed with { Taps = context.Rendering ? int.Max(warp.Taps, 256) : warp.Taps })
                 from combined in finish.Match(
                     Some: step => step(warped).Map(finished => effect.Blend.Mixed(warped, finished.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(warped)),
                     None: () => effect.Blend == BlendingMode.Normal ? warped : effect.Blend.Mixed(input, warped, effect.Mixed, masks, context.Blending).IfNone(input))
                 select combined,
         });
+
+    [Description("Way the planes of the scene follow the picture. None where it still shows them in place")]
+    internal Fin<Option<Warp>> Followed(Picture input, Effect effect, EffectContext context)
+        => this is Movement { Warp: var warp, Finish: var finish } && (effect.Blend == BlendingMode.Normal || finish.IsSome)
+            ? effect.Where.Masks(input, context, effect.Modulation).Bind(masks => Placed(warp, masks, effect, context)).Map(Some)
+            : Option<Warp>.None;
+
+    private static Fin<Warp> Placed(Warp warp, Seq<Mask> masks, Effect effect, EffectContext context)
+        => Coverage.Plane(masks, context.Extent).Map(plane => warp.Shared(new VaryingNumber(effect.Mixed, Coverage: plane)));
 }
 
 [SmartEnum<string>]
@@ -309,11 +317,11 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                    .Map(moved => (State: (IEffect)moved, held.Input, Context: held.Context with { Stream = Of.Stream }))),
            }
            from found in state.Idle ? Option<EffectResult>.None : state.Pass(input, drawing)
-           from step in found.Traverse(result => result.Joined(input, this, drawing).Map(mixed => new EffectStep(
+           from step in found.Traverse(result => (result.Joined(input, this, drawing), result.Followed(input, this, drawing)).Apply((mixed, moved) => new EffectStep(
                this, input, result,
                ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is Picture.Point { Transform.Statistics.IsEmpty: true })
                    ? mixed : new Picture.Retained(mixed),
-               Spatial ? context : state.After(Mixed, context)) {
+               moved.Fold(Spatial ? context : state.After(Mixed, context), static (after, warp) => after.Moved(warp))) {
                Reach = Spatial ? None
                    : result is EffectResult.Replacement { Pass: Picture.Point { Transform.Statistics.IsEmpty: true } point } && ReferenceEquals(point.Input, input) ? new EffectReach(0)
                    : state.Reach(context),

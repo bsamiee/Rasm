@@ -11,6 +11,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
@@ -110,6 +111,12 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time)).Map(static held => (held.Input, held.Context));
 
     public Fin<Vector4> Light(Guid light) => Lights.Bind(held => held.Lights.Find(light)).ToFin(Fault.Of(ImagingReason.Missing, light));
+
+    [Description("This context once the picture has moved. Planes of the scene lie where the picture shows them, for the effects that read them next")]
+    internal EffectContext Moved(Warp warp) {
+        Warp plain = warp with { Softened = None, Fringe = None, Dispersion = 0f, Earlier = [] };
+        return this with { Guides = Guides.Map((role, plane) => plane.Through(plain, role)), Subject = Subject.Map(plane => plane.Through(plain, PlaneRole.Mask)) };
+    }
 
     // --- [VARIATION]
 

@@ -56,9 +56,10 @@ public sealed class EffectLimitsTests {
         { Lit(1000d), Lit(0d) },
         { Growing(1.5f), Growing(1.6f) },
         { Grid.Default with { Cell = ShortSideLength.Create(1e-9f) }, Grid.Default with { Cell = ShortSideLength.Create(1e-10f) } },
-        { Kaleidoscope.Default with { Mirrors = 1 }, Kaleidoscope.Default with { Mirrors = 0 } },
-        { Kaleidoscope.Default with { Zoom = float.Epsilon }, Kaleidoscope.Default with { Zoom = 0f } },
-        { Kaleidoscope.Default, Kaleidoscope.Default with { Zoom = float.NaN } },
+        { RadialWarp.Kaleidoscope with { Mirrors = 1 }, RadialWarp.Kaleidoscope with { Mirrors = -1 } },
+        { RadialWarp.Kaleidoscope with { Mirrors = 1000 }, RadialWarp.Kaleidoscope with { Mirrors = 1001 } },
+        { RadialWarp.Kaleidoscope with { Zoom = -24f }, RadialWarp.Kaleidoscope with { Zoom = -25f } },
+        { RadialWarp.Kaleidoscope with { Zoom = 24f }, RadialWarp.Kaleidoscope with { Zoom = float.NaN } },
     };
 
     [Theory]

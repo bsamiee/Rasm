@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
@@ -11,8 +12,6 @@ using Rasm.Imaging.Warping;
 namespace Rasm.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed record WarpSample(CoordinateMap Map, Vector4 Gains);
 
 public closed class Picture : KernelResource {
     public sealed class Frame : Picture;
@@ -44,17 +43,11 @@ public closed class Picture : KernelResource {
         public ImageFilter Filter { get; } = filter;
     }
 
-    public sealed class Warped(Picture input, Seq<WarpSample> samples) : InputPass(input) {
-        public Seq<WarpSample> Samples { get; } = samples;
-        public VaryingNumber Share { get; init; } = new(1f);
-        public Vector4 Weight { get; init; } = samples.Fold(Vector4.Zero, static (sum, sample) => sum + sample.Gains);
-        public Option<Picture> Before { get; init; }
-    }
+    public sealed class Warped(Picture input, Warp warp) : InputPass(input) {
+        public Warp Warp { get; } = warp;
 
-    public sealed class Placed(Picture frame, CoordinateMap map) : InputPass(frame) {
-        public CoordinateMap Map { get; } = map;
-        public Option<Vector2> Probe { get; init; }
-        public bool Open { get; init; } = true;
+        [Description("Plane of the scene the picture holds, which says whether its numbers mix")]
+        public Option<PlaneRole> Role { get; init; }
     }
 
     public sealed class Generated(PixelExtent extent, ProceduralField procedure) : Picture {
@@ -162,7 +155,6 @@ public closed class Picture : KernelResource {
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints))
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
-            Placed => s_values,
             Filtered { Filter: ImageFilter.Film film } => new PixelContent.Colors(AlphaConvention.Associated, Some(film.Output)),
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
@@ -203,5 +195,12 @@ public closed class Picture : KernelResource {
 
     public Picture Drawn(PixelKernel kernel) => new KernelRun(kernel with { Reads = ((KernelResource)this).Cons(kernel.Reads) }, new KernelOutput.Picture()).Picture();
 
-    public Picture Through(CoordinateMap map) => new Warped(this, [new WarpSample(map, Vector4.One)]);
+    public Picture Through(Warp warp, Option<PlaneRole> role = default)
+        => warp.Still ? this
+            : (this switch {
+                Retained { Input: Warped held } => Some(held),
+                Warped held => Some(held),
+                _ => Option<Warped>.None,
+            }).Bind(held => warp.After(held.Warp).Map(Picture (joined) => new Warped(held.Input, joined) { Role = held.Role || role }))
+                .IfNone(() => new Warped(this, warp) { Role = role });
 }

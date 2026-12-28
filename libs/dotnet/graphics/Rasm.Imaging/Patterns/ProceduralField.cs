@@ -25,6 +25,8 @@ namespace Rasm.Imaging.Patterns;
 public sealed record VaryingNumber(float Value, float Least = 0f, Option<Picture> Coverage = default) {
     public bool IsVarying => Coverage.IsSome && Value is not 0f && Least is not 1f;
 
+    internal bool Whole => Value is 1f && !IsVarying;
+
     public float Magnitude => float.Abs(IsVarying ? float.MaxMagnitude(Value, Value * Least) : Value);
 }
 
@@ -106,10 +108,7 @@ public closed record ProceduralField {
 
     public sealed record Surface(GlassSurface Glass, float Scale, HashSeed Seed, Option<PointScatter> Drops) : ProceduralField;
 
-    public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField {
-        public bool Open { get; init; }
-        public bool Normalized { get; init; } = true;
-    }
+    public sealed record STMap(Warp Warp, PixelExtent Source) : ProceduralField;
 
     // --- [ATMOSPHERE]
 

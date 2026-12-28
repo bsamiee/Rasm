@@ -13,7 +13,6 @@ using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
-using Rasm.Imaging.Warping;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
 using UnitsNet;
@@ -352,15 +351,6 @@ public static partial class ShaderTypes {
         };
 
     private static imaging_gel Parameters(this Gel source) => new() { color = source.Color };
-
-    internal static partial Pose_shake_parameters Parameters(this Shake source, metal_seed_parameters seed);
-
-    internal static partial Twirl_parameters Parameters(this Twirl source);
-
-    internal static partial Bulge_parameters Parameters(this Bulge source);
-
-    [MapProperty(nameof(Kaleidoscope.Mirrors), nameof(Kaleidoscope_parameters.count))]
-    internal static partial Kaleidoscope_parameters Parameters(this Kaleidoscope source);
 
     internal static partial Lines_parameters Parameters(this ImageFilter.Lines source, metal_varying_parameters width);
 

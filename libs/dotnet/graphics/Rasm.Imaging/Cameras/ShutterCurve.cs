@@ -30,9 +30,4 @@ public sealed record ShutterCurve([property: Description("Time from the first li
         && float.IsFinite(Phase) && float.IsFinite(Readout.X) && float.IsFinite(Readout.Y);
 
     public imaging_shutter Parameters => new() { seconds = (float)Exposure.TotalSeconds, opening = Opening, closing = Closing, phase = Phase, readout = Readout };
-
-    internal float Opened(float moment) {
-        Vector2 blades = new Vector2(Opening, Closing) / float.Max(Opening + Closing, 1f);
-        return float.Min(1f, float.Min(moment / blades.X, (1f - moment) / blades.Y));
-    }
 }
