@@ -360,7 +360,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                         known = tuple(key for held in content for key in held.to_list())
                         key = (
                             content_hash(EffectTiles, plan.offered, plan.stack, tuple(held.identity for held in (*plan.pictures, *plan.blocks)), environment, routed, known)
-                            if len(known) == len(content)
+                            if len(known) == len(content) and all(block.content is not None for block in plan.blocks)
                             else token
                         )
                         icon = PreviewKey.read(key, ask.side) if place[1] is PreviewPriority.SHOWN else None
