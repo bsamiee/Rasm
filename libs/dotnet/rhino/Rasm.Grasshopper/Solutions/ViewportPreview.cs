@@ -14,7 +14,6 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Editing;
 using Rasm.Traversals;
@@ -60,24 +59,33 @@ public static class ViewportPreview {
 
     private sealed record PreviewFrame(Guises Guises, DisplayRules Rules, bool Wires, bool Faces, bool OnlySelected, Seq<PreviewOwner> Owners);
 
+    // --- [PREVIEWS]
+
+    extension(Document document) {
+        public IO<Option<BoundingBox>> PreviewBounds(RhinoDoc model, Guid viewport, bool selectedOnly = false)
+            => IO.lift(() => Fault.Unless(Visible(document, model), RhinoReason.Unavailable, viewport)).OnMainThread
+                >> BoundsOf(document, model, viewport, selectedOnly).Map(Conversions.Present);
+
+        public IO<Seq<Guid>> FramePreview(RhinoDoc model, ViewportSet targets, bool selectedOnly = false)
+            => IO.lift(() => Fault.Unless(Visible(document, model), RhinoReason.Unavailable, document.Identity)).OnMainThread
+                >> Viewports.Edit(model, targets, viewport =>
+                    from space in IO.lift(() => Fault.Unless(Viewports.SpaceIn(Some(viewport)) == Space.Model, RhinoReason.Unsupported, viewport.Id))
+                    from box in BoundsOf(document, model, viewport.Id, selectedOnly)
+                    from valid in IO.lift(Fault.Unless(box.IsValid, RhinoReason.Nothing, viewport.Id))
+                    from framed in box.Diagonal.IsTiny()
+                        ? IO.lift(() => viewport.SetCameraTarget(box.Center, updateCameraLocation: true))
+                        : Calls.Accepted(() => viewport.ZoomBoundingBox(box))
+                    select unit, new Redraw.AllViews(Deferred: true));
+
+        public IO<ViewportRef> Present(SolutionReport solution, RhinoDoc model, ViewportTarget target, TimeProvider clock, NodaTime.Duration timeout)
+            => from valid in IO.lift(() => Fault.Unless(timeout > NodaTime.Duration.Zero, RhinoReason.OutOfRange, timeout))
+               from accepted in IO.lift(solution.Valid)
+               from view in Viewports.Resolve(model, target)
+               from drawn in Drawn(clock, document, accepted.Id, model, view, timeout.ToTimeSpan())
+               select view;
+    }
+
     // --- [FRAMING]
-
-    public static IO<Option<BoundingBox>> Bounds(Document document, RhinoDoc model, Guid viewport, bool selectedOnly = false)
-        => IO.lift(() => Fault.Unless(Visible(document, model), RhinoReason.Unavailable, viewport)).OnMainThread
-            >> BoundsOf(document, model, viewport, selectedOnly).Map(Conversions.Present);
-
-    public static IO<Seq<Guid>> Frame(Document document, RhinoDoc model, ViewportSet targets, bool selectedOnly = false)
-        => IO.lift(() => Fault.Unless(Visible(document, model), RhinoReason.Unavailable, document.Identity)).OnMainThread
-            >> Viewports.Edit(model, targets, row => Framed(document, model, row.Viewport, selectedOnly), new Redraw.AllViews(Deferred: true));
-
-    private static IO<Unit> Framed(Document document, RhinoDoc model, RhinoViewport viewport, bool selectedOnly)
-        => from space in IO.lift(() => Fault.Unless(Viewports.SpaceIn(Some(viewport)) == Space.Model, RhinoReason.Unsupported, viewport.Id))
-           from box in BoundsOf(document, model, viewport.Id, selectedOnly)
-           from valid in IO.lift(Fault.Unless(box.IsValid, RhinoReason.Nothing, viewport.Id))
-           from framed in box.Diagonal.IsTiny()
-               ? IO.lift(() => viewport.SetCameraTarget(box.Center, updateCameraLocation: true))
-               : Calls.Accepted(() => viewport.ZoomBoundingBox(box))
-           select unit;
 
     private static IO<BoundingBox> BoundsOf(Document document, RhinoDoc model, Guid viewport, bool selectedOnly)
         => IO.lift(() => document.Objects.DisplayableObjects()
@@ -89,35 +97,7 @@ public static class ViewportPreview {
                     (current, widget) => widget.BoundsIn(model, viewport).Map(next => BoundingBox.Union(current, next)))
                 : IO.pure(owner.DisplayBounds())).Map(next => BoundingBox.Union(bounds, next)))).Flatten().OnMainThread;
 
-    // --- [PRESENTATION]
-
-    public static IO<ViewportRef> Present(
-        TimeProvider clock, Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, TimeSpan timeout)
-        => from valid in IO.lift(() => Fault.Unless(timeout > TimeSpan.Zero, RhinoReason.OutOfRange, timeout))
-           from accepted in IO.lift(solution.Valid)
-           from view in Viewports.Resolve(model, target)
-           from drawn in Drawn(clock, document, accepted.Id, model, view, timeout)
-           select view;
-
-    public static IO<ViewportRef> Present(
-        TimeProvider clock, Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, NodaTime.Duration timeout)
-        => Present(clock, document, solution, model, target, timeout.ToTimeSpan());
-
-    public static IO<ViewportRef> Present(
-        TimeProvider clock, Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, CameraView camera, TimeSpan timeout, bool record = false)
-        => CameraPlayer.Show(model, target, camera, record) >> Present(clock, document, solution, model, target, timeout);
-
-    public static IO<ViewportRef> Present(
-        TimeProvider clock, Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, CameraView camera, NodaTime.Duration timeout, bool record = false)
-        => Present(clock, document, solution, model, target, camera, timeout.ToTimeSpan(), record);
-
-    public static IO<ViewportRef> Present(
-        TimeProvider clock, Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, AnimationFrame frame, CameraTrack track, TimeSpan timeout, bool record = false)
-        => IO.lift(() => frame.Camera(track)).Bind(camera => Present(clock, document, solution, model, target, camera, timeout, record));
-
-    public static IO<ViewportRef> Present(
-        TimeProvider clock, Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, AnimationFrame frame, CameraTrack track, NodaTime.Duration timeout, bool record = false)
-        => Present(clock, document, solution, model, target, frame, track, timeout.ToTimeSpan(), record);
+    // --- [DRAWING]
 
     private static IO<Unit> Drawn(TimeProvider clock, Document document, SolutionId solution, RhinoDoc model, ViewportRef view, TimeSpan timeout)
         => (from visible in IO.lift(() => Active(document, solution, model)).OnMainThread
