@@ -182,7 +182,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Imaging", "libs/swift/graphics/Imaging",
-            ["Color", "Concurrency", "Containers", "Host", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"],
+            ["Color", "Concurrency", "Containers", "Host", "ImagingLayout", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"],
             swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), Suite(["Host", "Rendering", "PropertyBased"], metal: ["Host", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout"])
     ),
     (
@@ -406,13 +406,13 @@ let layouts: [Target] = [
     .target(
         name: "ImagingLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/imaging",
         exclude: [
-            "analysis", "camera/bloom.metal", "camera/defocus.metal", "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.metal", "camera/lens.metal",
+            "analysis/differences.cpp", "analysis/differences.metal", "analysis/light_rigs.json", "analysis/lighting.cpp", "analysis/lighting.json", "analysis/lighting.metal", "analysis/measurement.metal", "analysis/motion_layers.cpp", "analysis/motion_layers.metal", "analysis/optical_flow.cpp", "analysis/optical_flow.metal", "analysis/overlays.metal", "analysis/pyramids.metal", "analysis/reference_lighting.json", "analysis/reference_lighting.metal", "analysis/sorting.metal", "analysis/stripes.metal", "analysis/structure_tensor.metal", "camera/bloom.metal", "camera/defocus.metal", "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.metal", "camera/lens.metal",
             "camera/motion_blur.cpp", "camera/motion_blur.metal", "camera/point_spread.cpp", "camera/point_spread.metal", "camera/sensors.json", "camera/sensors.metal", "camera/vignetting.metal",
-            "color/blue_noise.cpp", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.cpp", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal", "color/matching.cpp", "color/matching.metal", "color/program.metal", "depth", "film", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal", "masks/sky_segmentation.cpp", "masks/sky_segmentation.metal", "painting", "patterns", "print", "procedural", "relief", "video", "warping/coordinate_maps.metal", "warping/pixel_sort.cpp", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal", "filters/antialiasing.metal",
+            "color/blue_noise.cpp", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.cpp", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal", "color/matching.cpp", "color/matching.metal", "color/program.metal", "depth", "film", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal", "masks/sky_segmentation.cpp", "masks/sky_segmentation.metal", "painting", "patterns", "print", "procedural", "relief", "video", "warping/coordinate_maps.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal", "filters/antialiasing.metal",
             "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal", "filters/distance_transform.metal", "filters/downsampling.metal",
             "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal", "filters/repair.metal",
             "filters/restoration.metal", "filters/sharpening.metal", "presentation.metal", "relighting.cpp", "relighting.metal"
-        ], sources: ["pixel_format.m", "camera/defocus.cpp", "camera/flares.cpp", "camera/glare.cpp", "camera/sensors.cpp", "color/layers.cpp", "filters/blur.cpp", "filters/convolution.cpp", "filters/deconvolution.cpp", "filters/guided.cpp", "filters/repair.cpp", "filters/restoration.cpp", "masks/foreground.cpp", "masks/selection.cpp", "warping/meshes.cpp", "warping/resampling.cpp", "warping/strokes.cpp"], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
+        ], sources: ["pixel_format.m", "analysis/measurement.cpp", "analysis/sorting.cpp", "analysis/stripes.cpp", "analysis/structure_tensor.cpp", "camera/defocus.cpp", "camera/flares.cpp", "camera/glare.cpp", "camera/sensors.cpp", "color/layers.cpp", "filters/blur.cpp", "filters/convolution.cpp", "filters/deconvolution.cpp", "filters/guided.cpp", "filters/repair.cpp", "filters/restoration.cpp", "masks/foreground.cpp", "masks/selection.cpp", "warping/meshes.cpp", "warping/pixel_sort.cpp", "warping/resampling.cpp", "warping/strokes.cpp"], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
     .target(

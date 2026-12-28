@@ -99,22 +99,3 @@ public enum BlendingSpace: Hashable, Sendable {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ImageWarp {
-    public static func refraction(
-        of source: any MTLTexture, through relief: (any MTLTexture) throws(RenderingError) -> [Pass], depth: SIMD2<Float>, refractiveIndex: Float = 1.5, dispersion: Float = 0,
-        light: (any MTLTexture)? = nil, sampling: metal_sampling_code = .linear, share: Float = 1, coverage: (any MTLTexture)? = nil, into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source] + (light.map { [$0] } ?? []), target)
-        try RenderingError.require(refractiveIndex.isFinite && refractiveIndex > 0, .parameters)
-        let surface = try ImageGPU.surface(target, format: .rgba16Float)
-        let gain = metal_packed_float3x2(rows: (SIMD2(depth.x, 0), SIMD2(0, depth.y), .zero))
-        let slopes = try Self.slopes(of: surface)
-        let map = Map(
-            .gradient(slopes: slopes.texture, offsets: surface, gain: gain, light: light ?? source, refraction: 1 - 1 / refractiveIndex, dispersion: dispersion), sampling: sampling, across: .mirror,
-            down: .mirror)
-        return try relief(surface) + slopes.passes + Self([map], share: share, shareCoverage: coverage).passes(from: source, into: target)
-    }
-}
