@@ -198,7 +198,10 @@ struct Impression {
 
 // --- [CLUSTERING]
 
-inline auto material_clustering::ceiling() const -> float { return richest() / average(); }
+inline auto material_clustering::ceiling() const -> float {
+    const float peak = richest();
+    return peak > 0.0F ? peak / average() : 1.0F;
+}
 
 inline auto material_clustering::accepted(const Surface_location& middle, const float breadth, const uint seed) const -> float {
     const auto crowded = [&] { return metal::exp(contrast * metal::min(wave(middle, seed).value - 1.0F, 0.0F)); };
@@ -359,7 +362,7 @@ template <typename Rich>
             const Impression all = boolean_fold<2, visits>(law, place, seed, Impression{}, one, settled);
             return with<&Impression::rise>(all, depth > 0.0F ? -all.rise : all.rise);
         };
-        return active() ? pressed() : Impression{};
+        return active() && richest > 0.0F ? pressed() : Impression{};
     });
 }
 

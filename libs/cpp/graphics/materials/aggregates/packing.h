@@ -1067,7 +1067,7 @@ template <bool Clear, typename Rich, typename... Around>
             return fold(
                 grading.steps(),
                 start,
-                [&](const uint index, const auto& held) __attribute__((always_inline)) { return grades[index].sizes.share > 0.0F ? step(grades[index], held) : held; },
+                [&](const uint index, const auto& held) __attribute__((always_inline)) { return grades[index].pitch > 0.0F && bed.volume > 0.0F ? step(grades[index], held) : held; },
                 continuing...);
         };
 
@@ -1105,8 +1105,8 @@ template <bool Clear, typename Rich, typename... Around>
         const float3 bias = sorted ? metal::clamp(neighboring(sorting(cut)), -1.0F, 1.0F) : float3(0.0F);
         const float3 amount = neighboring(content) * (sorted ? enrichment(bias, float3(0.0F)) : float3(1.0F));
         const float3 under = neighboring(removed);
-        const float3 drop = neighboring(opened);
-        const float3 bare = neighboring(max(wash.depth, 0.0F));
+        const float3 drop = metal::max(neighboring(depth), 0.0F);
+        const float3 bare = metal::max(neighboring(wash.depth), 0.0F);
 
         const float3 usual = shape.proportions(0.5F);
         const float lying = metal::mix(bed.alignment, bed.rolled.alignment, bed.rolled.fading(removed.value, 0.0F));
@@ -1146,9 +1146,9 @@ template <bool Clear, typename Rich, typename... Around>
             const float3 first = metal::clamp(lower, 0.0F, 0.5F);
             const float3 last = metal::clamp(upper, 0.0F, 0.5F);
             const float3 mean = 2.0F * (first + last) - (4.0F / 3.0F) * (first * first + first * last + last * last);
-            const float3 width = span / slowness;
-            const float3 tail = metal::clamp(upper - 0.5F, float3(0.0F), width);
-            return safe_div(mean * (last - first) + tail, width, mean);
+            const float3 inside = metal::saturate(safe_div(middle, span) + 0.5F);
+            const float3 tail = metal::saturate(safe_div(middle - 0.5F * slowness, span) + 0.5F);
+            return metal::select(mean, mean * (inside - tail) + tail, span > 0.0F);
         };
         const auto number = [&](const material_grading::Sizes& sizes, const float3 below) {
             const float inverse = 1.0F / sizes.diameter();
@@ -1175,7 +1175,7 @@ template <bool Clear, typename Rich, typename... Around>
             const float3 left = metal::exp(-run);
             const float3 mean = exprel(-run, left);
             Sightline next = held;
-            next.depths[index] = thickness * (float(index) + metal::select((mean - left) / (run * mean), float3(0.5F), run < 0.001F));
+            next.depths[index] = thickness * (float(index) + metal::select(safe_div(mean - left, run * mean), float3(0.5F), run < 0.001F));
             next.ended[index] = held.clear * thickness * mean;
             next.clear = held.clear * left;
             return next;
@@ -1212,7 +1212,7 @@ template <bool Clear, typename Rich, typename... Around>
             };
         };
         const Revealed revealed = blurred ? each_grade(Revealed{}, unseen) : Revealed{};
-        const float3 available = line.clear + revealed.area;
+        const float3 available = metal::max(line.clear + revealed.area, FLT_MIN);
         const auto porosity = [&] {
             const float section = (M_PI_F / 5.0F) * revealed.section;
             const float scatter = (1.0F - bed.volume) * section / (bed.volume * (section + metal::length(metal::cross(at.dx, at.dy))));
@@ -1586,7 +1586,7 @@ template <bool Clear, typename Rich, typename... Around>
 
 template <typename Finish, typename... Around>
 [[gnu::always_inline]] inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure& exposure, const Finish finish, const Around... around) const -> Surface_state {
-    const thread Surface_state& binder = bed.state;
+    const Surface_state& binder = bed.state;
     const Dual<2> worn = max(binder.surroundings.worn, 0.0F);
     const float open = metal::min(safe_div(packing.air(), 1.0F - packing.laid().volume), 0.98F);
     const auto pockets = [&] {

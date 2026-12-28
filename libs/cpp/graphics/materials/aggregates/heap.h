@@ -62,8 +62,6 @@ typedef struct SUBJECT(pattern) material_heap {
     material_clustering clustering MEANING("Crowded places where wind, a kerb or the crown of a tree gathered them");
     uint32_t seed SEED("Draw of the pieces");
 #ifdef __METAL_VERSION__
-    auto model(const struct Heap_reach reach) const -> Boolean_model;
-
     MEANING("Area pieces too small to tell apart would take side by side were they strewn evenly, to leave as much bare as crowded ones do") auto unseen(
         const Surface_location& at, const struct Heap_reach reach, float retained = 1.0F) const -> float;
 
@@ -73,6 +71,7 @@ typedef struct SUBJECT(pattern) material_heap {
     auto laid(const struct Heap heap, const Surface_location at, const struct Heap_reach reach, const uint kind, const Section section) const -> struct Heap;
 
 private:
+    auto model(const struct Heap_reach reach) const -> Boolean_model;
     auto area(const Surface_location at) const -> float;
 #endif
 } material_heap;
@@ -86,7 +85,7 @@ struct Heap_reach {
     float stray;
     float beyond;
 
-    auto seen(const Surface_location at) const -> float { return frequency_clamp(at.footprint() / width); }
+    auto seen(const Surface_location at) const -> float { return width > 0.0F ? frequency_clamp(at.footprint() / width) : 0.0F; }
 };
 
 struct Heaped_section {
@@ -110,9 +109,9 @@ struct Heaped {
 
     auto drawn(const uint stream) const -> float4 { return unit_draws(name, stream); }
 
-    auto along(const Surface_location at) const -> Dual<2> { return {point.x, at.differential(float3(heading, 0.0F))}; }
+    auto along(const Surface_location at) const -> Dual<2> { return with<&Dual<2>::value>(at.along(float3(heading, 0.0F)), point.x); }
 
-    auto across(const Surface_location at) const -> Dual<2> { return {point.y, at.differential(float3(-heading.y, heading.x, 0.0F))}; }
+    auto across(const Surface_location at) const -> Dual<2> { return with<&Dual<2>::value>(at.along(float3(-heading.y, heading.x, 0.0F)), point.y); }
 
     auto over(
         const Surface_state beneath, const Surface_state top, const material_heap heap, const Heaped_section lying, const Dual<2> area, const float limpness = 0.0F, const float body = 0.0F) const
@@ -221,10 +220,10 @@ inline auto material_heap::area(const Surface_location at) const -> float {
 }
 
 inline auto material_heap::unseen(const Surface_location& at, const Heap_reach reach, const float retained) const -> float {
-    const Crowd around = clustering.crowd(at, branch(seed, 1U));
-    const Boolean_model wanted = with<&Boolean_model::kept>(model(reach), around.content.value / clustering.ceiling());
-    const Boolean_model drawn = wanted.within(material_heap_visits, at);
     const auto bare = [&] {
+        const Crowd around = clustering.crowd(at, branch(seed, 1U));
+        const Boolean_model wanted = with<&Boolean_model::kept>(model(reach), around.content.value / clustering.ceiling());
+        const Boolean_model drawn = wanted.within(material_heap_visits, at);
         const float2 one = wanted.element();
         const float seen = reach.seen(at);
         const float kept = safe_div(drawn.share, wanted.share);
@@ -234,7 +233,7 @@ inline auto material_heap::unseen(const Surface_location& at, const Heap_reach r
         const Shot_noise number = shot_noise(at.point.xy, metal::float2x2(at.dx.xy, at.dy.xy), at.tile(), float2(wanted.size * one.x), variance, branch(seed, 2U));
         return around.missed(lying * number.share * (1.0F + 0.5F * lying * around.content.value * number.variance)).none;
     };
-    return share * retained > 0.0F ? -metal::log(metal::max(bare(), FLT_MIN)) : 0.0F;
+    return share * retained > 0.0F && reach.area > 0.0F ? -metal::log(metal::max(bare(), FLT_MIN)) : 0.0F;
 }
 
 inline auto material_heap::typical(const Surface_location& at, const Heap_reach reach, const uint kind) const -> Heaped {
@@ -324,7 +323,9 @@ template <typename Section>
             return plant.draw.y < clustering.accepted(at.shifted(float3(-offset, 0.0F)).widened(0.0F), breadth, branch(seed, 1U)) ? standing() : held;
         };
         const auto joined = [](const Heap& held, const Heap& drawn, const Boolean_level) __attribute__((always_inline)) { return held.joined(drawn); };
-        return share > 0.0F && reach.seen(at) > 0.0F ? heap.joined(boolean_fold<2, material_heap_visits>(model(reach).within(material_heap_visits, at), at, seed, Heap{}, placed, joined)) : heap;
+        return share > 0.0F && reach.area > 0.0F && reach.seen(at) > 0.0F
+                   ? heap.joined(boolean_fold<2, material_heap_visits>(model(reach).within(material_heap_visits, at), at, seed, Heap{}, placed, joined))
+                   : heap;
     });
 }
 

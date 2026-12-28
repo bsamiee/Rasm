@@ -28,27 +28,32 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_embedded_fibers {
 #ifdef __METAL_VERSION__
     auto grip() const -> float { return strands.active() ? 0.5F * strands.length * -expm1(-tie) : 0.0F; }
 
-    auto shown(const Surface_state held, const Strand_sample fiber, const Dual<2> open, const Dual<2> level = 0.0F) const -> Surface_state;
     auto bared(const Surface_state held, const Strand_guide path, const Dual<2> depth) const -> Surface_state;
     auto spanning(const Surface_state held, const Strand_guide path, const Dual<2> inside, const Dual<2> level) const -> Surface_state;
 #endif
     STAGE
+#ifdef __METAL_VERSION__
+
+private:
+    auto shown(const Surface_state& held, const Strand_sample& fiber, const Dual<2> open, const Dual<2> level, const bool hanging) const -> Surface_state;
+#endif
 } material_embedded_fibers;
 
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto material_embedded_fibers::shown(const Surface_state held, const Strand_sample fiber, const Dual<2> open, const Dual<2> level) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_embedded_fibers::shown(const Surface_state& held, const Strand_sample& fiber, const Dual<2> open, const Dual<2> level, const bool hanging) const
+    -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const bool resolved = fiber.element != 0U;
         const float4 draw = resolved ? unit_draws(fiber.element, strands.seed) : float4(0.5F);
         const float lost = resolved ? float(draw.y < shed) : shed;
         const Dual<2> share = saturate(fiber.area()) * open * (1.0F - lost);
-        const float turned = metal::saturate(2.0F * aging * draw.z);
+        const float turned = aging + metal::min(aging, 1.0F - aging) * (2.0F * draw.z - 1.0F);
         const float tone = resolved ? lognormal(variety, normal_quantile(draw.w)) : 1.0F;
         const auto surface = dielectric_surface(metal::saturate(metal::mix(float3(color), float3(aged), turned) * tone), roughness);
-        return held.replaced(surface, share, held.constituent + 1U).raised(fiber.height * (open * (1.0F - 2.0F * lost)) + level * share);
+        return held.replaced(surface, share, held.constituent + 1U).raised(fiber.height * (open * (1.0F - (hanging ? lost : 2.0F * lost))) + level * share);
     });
 }
 
@@ -60,7 +65,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_embedded_fibers {
             const auto opened = [&]() __attribute__((always_inline)) {
                 const Dual<2> hidden = cover * exp(max(depth, 0.0F) * safe_div(-1.0F, strands.width));
                 const Dual<2> open = fiber.element != 0U ? saturate(0.5F + sharpness * (unit_draws(fiber.element, strands.seed).x - hidden)) : 1.0F - hidden;
-                return shown(held, fiber, open);
+                return shown(held, fiber, open, Dual<2>(), false);
             };
             return fiber.coverage() > 0.0F ? opened() : held;
         };
@@ -76,8 +81,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_embedded_fibers {
             const float climb = metal::dot(metric_relief(held.site, inside).slope, safe_normalize(ahead));
             const Dual<2> middle = inside - fiber.run * climb;
             const Dual<2> anchored = fiber.element != 0U ? shape_coverage(-middle) : 0.5F * saturate(1.0F + inside * (2.0F / strands.length));
-            const float gone = fiber.element != 0U ? float(unit_draws(fiber.element, strands.seed).y < shed) : 0.0F;
-            return shown(held, fiber, anchored * (1.0F - gone), level);
+            return shown(held, fiber, anchored, level, true);
         };
         return fiber.coverage() > 0.0F ? held_fast() : held;
     };
