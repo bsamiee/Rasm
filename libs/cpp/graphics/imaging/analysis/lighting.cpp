@@ -558,9 +558,8 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
     const auto rows = scene_rows(lighting.light, width, height);
     const auto readings = [&](const scheduling_resource& content) {
         const auto pixels = plane(scheduling_format_rgba32_float, width, height);
-        const auto levels = plan.run({.function = "imaging_quantities"}, pixels, {.resources = {scene, Resource::none, subject}, .records = {Record{light_alone(rows.front())}}});
         const imaging_ranks wanted{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_first, .lanes = 0U};
-        const auto ranks = ranked(plan, levels, pixels, wanted, rank_table(wanted));
+        const auto ranks = ranked(plan, {.picture = scene, .selection = subject}, light_alone(rows.front()), pixels, wanted, rank_table(wanted));
         const auto slopes = plan.run({.function = "imaging_light_slopes"}, plane(scheduling_format_rgba16_float, width, height), {.resources = {present}, .records = {record}});
         const std::span all{rows};
         const auto table = measured_rows(plan, {.picture = scene, .selection = subject, .ranks = ranks}, all.first(imaging_light_row_present), content);

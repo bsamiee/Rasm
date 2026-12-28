@@ -80,7 +80,9 @@ auto measured_rows(scheduling::Plan& plan, const Measured_pictures& pictures, st
 
 auto followed(scheduling::Plan& plan, scheduling::Resource table, const scheduling_resource& content, std::uint32_t pair, const Imaging_followed& settings) -> scheduling::Resource;
 
-auto ranked(scheduling::Plan& plan, scheduling::Resource quantities, const scheduling_resource& content, const imaging_ranks& ranks, const scheduling_resource& table) -> scheduling::Resource;
+auto ranked(
+    scheduling::Plan& plan, const Measured_pictures& pictures, const Imaging_measured& reading, const scheduling_resource& content, const imaging_ranks& ranks, const scheduling_resource& table)
+    -> scheduling::Resource;
 
 }
 
