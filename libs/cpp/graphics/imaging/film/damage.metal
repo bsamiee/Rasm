@@ -42,12 +42,6 @@ static inline auto rolled(const imaging_film_damage& damage) -> float { return w
 
 static inline auto rolled(const imaging_film_gate&) -> float { return 0.0F; }
 
-template <typename Source, typename Marks>
-[[gnu::always_inline]] static inline auto drawn_film(const imaging_film_damage& damage, const float2 at, const Source film, const thread Marks& marks) -> float4 {
-    const float4 held = film.read(uint2(at));
-    return damage.pictured != 0U ? damaged_picture(held, at, damage, marks) : damaged(held, at, damage, marks);
-}
-
 static inline auto kept_grain(const metal::texture2d<float, metal::access::sample> film, const float2 place) -> float4 {
     constexpr uint side = 4U;
     const float4 sharp = sampled(film, place, Texture_filter{shading_texture_filter_lanczos, imaging_film_gate_lobes, shading_texture_wrap_clamp, shading_texture_wrap_clamp});
@@ -60,14 +54,21 @@ static inline auto kept_grain(const metal::texture2d<float, metal::access::sampl
 }
 
 template <typename Source, typename Marks>
-[[gnu::always_inline]] static inline auto drawn_film(const imaging_film_gate& gate, const float2 at, const Source picture, const thread Marks& marks) -> float4 {
+[[gnu::always_inline]] static inline auto drawn_film(const imaging_film_damage& damage, const float2 at, const Source film, const Film_rows rows, const thread Marks& marks) -> float4 {
+    const float2 shift = rows.shift(damage.marking.frame, damage.marking.marks, at);
+    const float4 held = metal::any(shift != 0.0F) ? kept_grain(film, at - shift) : film.read(uint2(at));
+    return damage.pictured != 0U ? damaged_picture(held, at, damage, marks) : damaged(held, at, damage, marks);
+}
+
+template <typename Source, typename Marks>
+[[gnu::always_inline]] static inline auto drawn_film(const imaging_film_gate& gate, const float2 at, const Source picture, const Film_rows, const thread Marks& marks) -> float4 {
     const bool gate_drawn = is_function_constant_defined(gate_drawn_stated) && gate_drawn_stated;
     return projected([&](const float2 place, const bool softened) { return gate_drawn && !softened ? kept_grain(picture, place) : picture.sample(edge_linear, place); },
         at,
         gate,
         marks,
         1.0F,
-        [](const float4 passed, const float2, const float) { return passed; });
+        [](const auto& light, const float2, const float) { return light(float2(0.0F)); });
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -90,7 +91,7 @@ template <typename Record, imaging_film_place Place>
     const float2 half_box = 0.5F * float2(group);
     const float2 middle = float2(at - within) + half_box;
     const auto marks = listed_marks(marked, Place == imaging_film_place_gate ? frame.passing(middle) : frame.point(middle), half_box * frame.pixel, {lane, group.x * group.y}, count, found);
-    output.write(drawn_film(record, graphics::shading::sample_position(at), film, marks), at);
+    output.write(drawn_film(record, graphics::shading::sample_position(at), film, marked.rows, marks), at);
 }
 
 INSTANTIATE("imaging_film_damage", kernel, marked_film, imaging_film_damage, imaging_film_place_strip);

@@ -69,7 +69,7 @@ public sealed record FilmWear : INamedValues<FilmWear> {
         new("projected", "Projected", Default), new("vintage", "Vintage", Vintage), new("gate_hair", "Gate hair", GateHair), new("dusty", "Dusty", Dusty), new("damaged", "Damaged", Damaged),
         .. FilmDamage.Presets.Filter(static preset => preset.Value.Contact.Fades)
             .Map(static preset => preset.Map(static damage => new FilmWear { Damage = damage, Marks = [FilmMarks.Dust, FilmMarks.ShortFibers] })),
-        .. FilmMarks.Presets.Filter(static preset => preset.Value.Seepage.Reach > UnitsNet.Length.Zero)
+        .. FilmMarks.Presets.Filter(static preset => preset.Value.Seepage.Reach > UnitsNet.Length.Zero || preset.Value.Misalignment != UnitsNet.Length.Zero)
             .Map(static preset => preset.Map(static marks => new FilmWear { Marks = [marks] })),
     ];
 
@@ -90,7 +90,7 @@ public sealed record FilmWear : INamedValues<FilmWear> {
     [Description("Whether the strip itself shows age or marks")]
     public bool Wears
         => Damage is not { FadingCyan: 0f, FadingMagenta: 0f, FadingYellow: 0f, Stain: 0f, Unevenness: 0f, Contact.Fades: false }
-            || Marks.Exists(marks => marks.Place is FilmPlace.Strip && (marks is { Density: 0f, Gained: 0f }
+            || Marks.Exists(marks => marks.Place is FilmPlace.Strip && (marks.Misalignment != UnitsNet.Length.Zero || marks is { Density: 0f, Gained: 0f }
                 || (Damage.Marking.Amount > 0f && (marks.Density > 0f || Damage.Marking.Runs > 0))));
 }
 

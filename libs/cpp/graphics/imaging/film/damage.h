@@ -82,6 +82,8 @@ typedef struct SUBJECT(age) imaging_film_marks {
     uint32_t points SUPPLIED("Points of a path");
     uint32_t seed SEED("Draw of these marks alone, so they can be dealt again while the others stay");
     imaging_film_seepage seepage MEANING("Liquid that ran into the film from the mark, as cement from a splice or water from a drop");
+    float misalignment PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Shift across the strip from this joint onward. Each strip mark adds its shift at its first frame and along position")
+        USUAL(-1000.0F, 1000.0F);
 } imaging_film_marks;
 
 typedef struct SUBJECT(pattern) imaging_film_event {
@@ -160,7 +162,7 @@ typedef struct SUBJECT(motion) imaging_film_gate {
     int32_t stood SUPPLIED("Frames the shutter showed while the film stood still, through which the lamp flickers on");
 } imaging_film_gate;
 
-static_assert(sizeof(imaging_film_seepage) == 56U && sizeof(imaging_film_marks) == 196U && alignof(imaging_film_marks) == 4U && sizeof(imaging_film_contact) == 32U);
+static_assert(sizeof(imaging_film_seepage) == 56U && sizeof(imaging_film_marks) == 200U && alignof(imaging_film_marks) == 4U && sizeof(imaging_film_contact) == 32U);
 static_assert(sizeof(imaging_film_event) == 16U && sizeof(imaging_film_point) == 16U && sizeof(imaging_film_marking) == 88U && sizeof(imaging_film_slip) == 12U);
 static_assert(sizeof(imaging_film_damage) == 160U && alignof(imaging_film_damage) == 4U && sizeof(imaging_film_gate) == 156U && alignof(imaging_film_gate) == 4U);
 
@@ -192,6 +194,13 @@ MEANING("Where the gate holds the film of this frame") [[gnu::always_inline]] st
         .shift = {cosine * across + sine * along, cosine * along - sine * across}, .reduction = gate.focal_length > 0.0F ? imaging_film_gate_lifted(gate) / gate.focal_length : 0.0F
     };
     return motion;
+}
+
+MEANING("Pixels across and down the picture by which a joint moves the following strip") MEMBER(imaging_film_frame, spliceShift(self:misalignment:)) static inline packed_float2
+imaging_film_splice_shift(const imaging_film_frame frame, const float misalignment) {
+    const float pixels = misalignment == 0.0F ? 0.0F : misalignment / (frame.pixel * (1.0F + frame.motion.reduction));
+    const packed_float2 shift = {pixels * __builtin_cosf(frame.gauge.travel), -pixels * __builtin_sinf(frame.gauge.travel)};
+    return shift;
 }
 
 #ifndef __METAL_VERSION__
@@ -253,6 +262,17 @@ struct Film_rows {
         const device imaging_film_marks* const marks = static_cast<const device imaging_film_marks*>(first);
         const device imaging_film_event* const events = reinterpret_cast<const device imaging_film_event*>(marks + marking.marks);
         return {marks, events, reinterpret_cast<const device imaging_film_point*>(events + marking.events)};
+    }
+
+    auto shift(const imaging_film_frame frame, const uint count, const float2 place) const -> float2 {
+        const metal::float2x2 axes = rotation(frame.gauge.travel);
+        const float along = (axes * frame.point(place)).y;
+        const float distance = fold(Steps<imaging_film_damage_limit_populations>(count), 0.0F, [&](const uint index, const float held) {
+            const device imaging_film_marks& mark = marks[index];
+            const float joint = (float(long(mark.span.first) - long(frame.index)) + mark.along) * frame.gauge.pitch;
+            return mark.place == imaging_film_place_strip && along >= joint ? held + mark.misalignment : held;
+        });
+        return float2(imaging_film_splice_shift(frame, distance));
     }
 };
 
@@ -908,10 +928,14 @@ template <typename Picture, typename Marks, typename Strip>
     const float radius = blur / frame.pixel;
     const uint taps = radius > 0.5F ? metal::clamp(uint(metal::ceil(M_PI_F * radius * radius)), least, most) : 1U;
     const float turn = golden_sequence(uint(frame.index), metal::fract(52.9829189F * metal::fract(metal::dot(metal::floor(at), float2(0.06711056F, 0.00583715F)))));
-    const float4 seen = fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
-        return sum + (taps > 1U ? picture(under.texel + radius * fibonacci_point(tap, taps, float2(turn, 0.5F)).disc(), true) : picture(under.texel, false));
-    }) / float(taps);
-    const float4 passed = strip(float4(seen.rgb * metal::mix(1.0F, under.share, share), seen.a), straight.texel(film), blur);
+    const auto light = [&](const float2 shift) {
+        const float2 source = under.texel - shift;
+        const float4 seen = fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
+            return sum + (taps > 1U ? picture(source + radius * fibonacci_point(tap, taps, float2(turn, 0.5F)).disc(), true) : picture(source, false));
+        }) / float(taps);
+        return float4(seen.rgb * metal::mix(1.0F, under.share, share), seen.a);
+    };
+    const float4 passed = strip(light, straight.texel(film), blur);
     const float4 change = share * marks(point, Film_layers::of(float3(0.0F), float3(1.0F)));
     const float2 half_opening = 0.5F * gate.opening * float2(frame.gauge.picture);
     const float opened = shape_coverage(rounded_box(half_opening, metal::min(gate.corner, metal::min(half_opening.x, half_opening.y)))(point.x, point.y).distance, metal::max(gate.edge, frame.pixel));

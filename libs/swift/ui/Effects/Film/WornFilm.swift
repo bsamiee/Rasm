@@ -135,16 +135,19 @@ internal import simd
             gate: gate.map { gate in gate.record(on: shown, stoppedBy: stop, at: time) } ?? still, corner: SIMD2(Float(-placed.minX), Float(-placed.minY)), gate_rows: UInt32(starts[3]),
             gate_marked: gate?.marks.strength ?? 0, gated: gate == nil ? 0 : 1, leaks: UInt32(exposed.count))
         let reach = effect_worn_film_reach(record.held)
+        let splice = shown.spliceShift(misalignment: (camera?.marks.misalignment ?? 0) + (print?.marks.misalignment ?? 0))
         let moves = members.contains { member in Self.gateMembers.contains(member.part.offset) }
-        let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x), frame.bounds.width), height: min(CGFloat(reach.y), frame.bounds.height))
+        let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x + abs(splice.x)), frame.bounds.width), height: min(CGFloat(reach.y + abs(splice.y)), frame.bounds.height))
         return EffectDraw(
             record, members: members, payload: lists.compactMap(\.self).reduce(RecordRows(), +), colors: exposed.map { leak in leak.tint.displayP3(in: frame.context) },
-            reach: gate == nil ? .zero : farthest, spread: .zero, time: sceneTime(at: time))
+            reach: farthest, spread: .zero, time: sceneTime(at: time))
     }
 }
 
 extension WornFilm.Marks: ExpressibleByArrayLiteral {
     public init(arrayLiteral kinds: imaging_film_marks...) { self.init(kinds: kinds) }
+
+    fileprivate var misalignment: Float { held.reduce(0) { total, mark in total + abs(mark.misalignment) } }
 
     private var held: ArraySlice<imaging_film_marks> { kinds.prefix(Int(imaging_film_damage_limit.populations.rawValue)) }
     private var risen: ArraySlice<imaging_film_event> { events.prefix(Int(imaging_film_damage_limit.events.rawValue)) }
@@ -190,4 +193,3 @@ extension WornFilm.Gate {
         return held
     }
 }
-

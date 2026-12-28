@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <numeric>
@@ -236,9 +237,13 @@ auto marked(auto record, const imaging_film_wear& wear, const imaging_film_frame
 
 auto worn(Plan& plan, const imaging_film_damage& damage, const imaging_film_wear& wear, const imaging_film_frame& frame, const Supplied_marks& marks, const scheduling_resource& output, Resource film)
     -> Resource {
+    const auto shift = [](const imaging_film_marks& mark) static { return mark.place == imaging_film_place_strip ? std::abs(mark.misalignment) : 0.0F; };
+    const auto total = std::ranges::fold_left(borrowed(wear.marks, wear.mark_count) | std::views::transform(shift), 0.0F, std::plus{});
+    const auto reach = imaging_film_splice_shift(frame, total);
+    const auto extent = [total](float pixels) { return texels(total > 0.0F ? std::abs(pixels) + static_cast<float>(imaging_film_gate_lobes) : 0.0F); };
     return plan.run({.function = "imaging_film_damage", .weight = 1.0F + static_cast<float>(wear.mark_count)},
         output,
-        {.resources = {film, marks.drawings, marks.guide}, .records = {marked(damage, wear, frame)}, .reach = {Reach{}}});
+        {.resources = {film, marks.drawings, marks.guide}, .records = {marked(damage, wear, frame)}, .reach = {Reach{.across = extent(reach.x), .down = extent(reach.y)}}});
 }
 
 auto strip_image(Plan& plan, const Exposed_strip& film, imaging_film_role role, Resource light) -> Resource {

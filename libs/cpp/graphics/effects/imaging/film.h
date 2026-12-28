@@ -97,7 +97,18 @@ struct Film_run {
         return marked || aged ? damaged_here() : developed;
     }
 
-    auto shown(const float4 light, const float2 place, const float blur) const -> float4 { return worn(worn(fogged(light, place), place, blur, film.camera), place, blur, film.print); }
+    auto shift(const thread effect_film_strip& strip, const float2 place) const -> float2 {
+        const imaging_film_marking marking = strip.wear.marking;
+        return marking.marks > 0U && strip.marked > 0.0F ? strip.marked * Film_rows::after(at.payload + strip.rows, marking).shift(scaled(marking.frame), marking.marks, place) : float2(0.0F);
+    }
+
+    template <typename Light>
+    auto shown(const thread Light& light, const float2 place, const float blur) const -> float4 {
+        const float2 print = shift(film.print, place);
+        const float2 camera = print + shift(film.camera, place - print);
+        const float4 source = light(camera);
+        return source.a > 0.0F ? worn(worn(fogged(source, place - camera), place - print, blur, film.camera), place, blur, film.print) : source;
+    }
 };
 
 // --- [PROJECTION]
@@ -108,14 +119,18 @@ template <typename Layer, typename Read, typename Element>
     const imaging_film_frame frame = Film_run{record, site}.scaled(record.gate.marking.frame);
     const float2 corner = float2(record.corner) / site.pixel;
     const auto position = [&](const float2 texel) { return site.bounds.xy + site.pixel * (texel - corner); };
-    const auto strip = [&](const float4 light, const float2 place, const float blur) {
+    const auto strip = [&](const auto& light, const float2 place, const float blur) {
         const float2 scene = position(frame.picture(rotation(frame.gauge.travel) * frame.point(place)).texel);
         const float share = mask(scene);
         const auto worn = [&]() __attribute__((always_inline)) {
             const effect_worn_film film = elements(scene);
             return Film_run{film, site}.shown(light, place, blur);
         };
-        return share > 0.0F && light.a > 0.0F ? metal::mix(light, worn(), share) : light;
+        const auto partial = [&] {
+            const float4 original = light(float2(0.0F));
+            return share > 0.0F ? metal::mix(original, worn(), share) : original;
+        };
+        return share >= 1.0F ? worn() : partial();
     };
     const float2 place = site.texel() + corner;
     const auto run = [&]() __attribute__((always_inline)) {
@@ -124,7 +139,8 @@ template <typename Layer, typename Read, typename Element>
         const auto content = [&](const float2 texel, const bool) { return site.linear(at.clamped(position(texel))); };
         return projected(content, place, gate, Film_run::marks(site.payload + record.gate_rows, gate.marking, imaging_film_place_gate, record.gate_marked), mask(site.position), strip);
     };
-    return site.shown(record.gated != 0U ? run() : strip(site.linear(site.color), place, 0.0F));
+    const auto still = [&](const float2 shift) { return site.linear(metal::any(shift != 0.0F) ? at.clamped(position(place - shift)) : site.color); };
+    return site.shown(record.gated != 0U ? run() : strip(still, place, 0.0F));
 }
 
 #endif
