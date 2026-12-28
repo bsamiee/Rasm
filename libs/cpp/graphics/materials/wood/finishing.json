@@ -117,7 +117,7 @@
         "north": { "synonyms": ["shaded side"], "base": "south", "brightness": 0.48, "rain": 0.07, "mildew_share": 0.36 },
         "sheltered": { "synonyms": ["under an eave"], "base": "silver", "years": 10.0, "brightness": 0.32, "rain": 0.0 },
         "of_its_place": {
-            "source": "Mildew by how fast a side dries, from the walls in Portugal and the rack in Prague. Checks open with every wetting that dries: Ratu and Evans, CWPA Proceedings 2008. How far is assumed",
+            "source": "Mildew by how fast a side dries, from the walls in Portugal and the rack in Prague. Checks open with every wetting that dries, 0.1 mm wide after half a year near Vancouver: JMMP 2(4) 67 2018. Those of old faces are assumed",
             "base": "silver",
             "checks": {
                 "width": {
@@ -125,7 +125,7 @@
                     "lane": "z",
                     "knots": [
                         [0.0, 0.0],
-                        [28.0, 0.0005],
+                        [84.0, 0.0001],
                         [900.0, 0.0009]
                     ]
                 }
@@ -143,7 +143,17 @@
             "rain": { "field": { "stage": "material_setting", "base": "rain" } },
             "wet": { "field": { "stage": "material_setting", "base": "air" }, "lane": "z" }
         },
-        "fresh": { "source": "Some months on resinous wood, which reddens before the rain bleaches it. Time estimated", "base": "silver", "checks": { "pitch": 0.1, "height": 0.018, "width": 0.0005, "spread": 1.0 }, "roughness": 0.7, "patch": 0.12, "unevenness": 0.4, "years": 0.25, "lifetime": 0.8, "washing": 0.11 },
+        "fresh": {
+            "source": "Some months on resinous wood, which reddens before the rain bleaches it. Time estimated. Checks of fir, hemlock and spruce after six months near Vancouver: JMMP 2(4) 67 2018",
+            "base": "silver",
+            "checks": { "pitch": 0.04, "height": 0.02, "width": 0.0001 },
+            "roughness": 0.7,
+            "patch": 0.12,
+            "unevenness": 0.4,
+            "years": 0.25,
+            "lifetime": 0.8,
+            "washing": 0.11
+        },
         "seasoned": { "source": "Fresh color, split along the rays by drying", "checks": { "pitch": 0.045, "height": 0.16, "width": 0.0011, "spread": 1.4 }, "mildew": [0.05, 0.035, 0.025], "opening": 6.0 }
     },
     "material_nailing": {
