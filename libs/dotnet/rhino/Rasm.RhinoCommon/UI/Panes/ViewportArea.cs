@@ -257,7 +257,7 @@ internal sealed partial class ViewportArea : IDisposable {
 
     private IO<Unit> Owning(RasterPaneHost host, HashMap<Key, Seat> views)
         => from main in IO.lift(() => RhinoEtoApp.MainWindowForDocument(_doc))
-           let regions = views.Map(seat => (Owner: OperatingSystem.IsWindows() && seat.View.Floating ? Root(main, seat.View) : main, Frame: Logical(seat.View.ScreenRectangle)))
+           let regions = views.Map(seat => (Owner: OperatingSystem.IsWindows() && seat.View.Floating ? Root(main, seat.View) : main, Frame: RhinoAppearance.Logical(seat.View.ScreenRectangle)))
            from watched in when(OperatingSystem.IsWindows(), Windowed(toSeq(regions.Values).Map(static region => region.Owner).Add(main))).As()
            from covered in host.Cover(main, regions)
            select unit;
@@ -279,11 +279,6 @@ internal sealed partial class ViewportArea : IDisposable {
     [LibraryImport("user32")]
     [SupportedOSPlatform("windows")]
     private static partial nint GetAncestor(nint hwnd, GET_ANCESTOR_FLAGS gaFlags);
-
-    internal static RectangleF Logical(System.Drawing.Rectangle device) {
-        RectangleF screened = new(device.X, device.Y, device.Width, device.Height);
-        return screened / Screen.FromRectangle(screened).LogicalPixelSize;
-    }
 
     private IO<Unit> Windowed(Seq<Window> owners) {
         Seq<Window> windows = toSeq(owners.DistinctBy(static owner => owner.NativeHandle)).Strict();

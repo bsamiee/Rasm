@@ -23,7 +23,7 @@ public sealed record EntryKey(string Owner, Seq<string> Path, Option<Guid> Targe
 
     internal EntryKey Field => this with { Target = None };
 
-    internal bool Includes(EntryKey key) => this == key || (Target.IsNone && this == key.Field);
+    public bool Includes(EntryKey key) => this == key || (Target.IsNone && this == key.Field);
 
     internal bool Locked(HashSet<EntryKey> locks) => locks.Contains(this) || (Target.IsSome && locks.Contains(Field));
 }

@@ -54,7 +54,7 @@ public sealed record FileDefinition<TOptions> : IPlugInDefinition where TOptions
     public required IterableNE<FileFormat<TOptions>> Formats { get; init; }
 }
 
-file sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptions>> formats) where TOptions : class {
+internal sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptions>> formats) where TOptions : class {
     internal PlugInBody PlugIn { get; } = body;
 
     internal bool HasDialogs { get; } = formats.Exists(static format => format.HasOptions);
@@ -115,25 +115,4 @@ file sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptions>>
              select unit).OnMainThread
                 | @catch(static error => error.IsCancellation, static _ => unitIO),
             $"{nameof(HostView.Dialog)}.{nameof(HostView.Dialog.Ask)}"));
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public static partial class PlugInShell {
-    public static (PlugInBody PlugIn, Func<FileReadOptions, FileTypeList> AddFileTypes, Action<nint, string, string> DisplayOptionsDialog,
-        Func<string, int, RhinoDoc, FileReadOptions, bool> ReadFile) Import<TDefinition>(
-        FileImportPlugIn host, HostMembers members, Func<RhinoDoc, string, string> makeReferenceTableName, Seq<Registration> registered)
-        where TDefinition : IDefined<FileDefinition<FileReadOptions>> {
-        FileTypes<FileReadOptions> types = FileTypes<FileReadOptions>.Bind<TDefinition>(host, members, registered);
-        return (types.PlugIn, types.AddFileTypes, types.DisplayOptionsDialog,
-            (filename, index, doc, options) => types.Run(filename, index, doc, options, name => makeReferenceTableName(doc, name)) is WriteFileResult.Success);
-    }
-
-    public static (PlugInBody PlugIn, Func<FileWriteOptions, FileTypeList> AddFileTypes, Action<nint, string, string> DisplayOptionsDialog,
-        bool ShouldDisplayOptionsDialog, Func<string, int, RhinoDoc, FileWriteOptions, WriteFileResult> WriteFile) Export<TDefinition>(
-        FileExportPlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<FileDefinition<FileWriteOptions>> {
-        FileTypes<FileWriteOptions> types = FileTypes<FileWriteOptions>.Bind<TDefinition>(host, members, registered);
-        return (types.PlugIn, types.AddFileTypes, types.DisplayOptionsDialog, types.HasDialogs,
-            (filename, index, doc, options) => types.Run(filename, index, doc, options, identity));
-    }
 }

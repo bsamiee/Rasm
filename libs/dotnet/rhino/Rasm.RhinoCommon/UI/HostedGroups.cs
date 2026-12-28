@@ -16,6 +16,9 @@ namespace Rasm.RhinoCommon.UI;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HostedGroups {
+    private static readonly IconResource s_presets = new IconResource.Embedded(typeof(HostedGroups).Assembly, "presets.svg");
+    private static readonly IconResource s_options = new IconResource.Embedded(typeof(HostedGroups).Assembly, "options.svg");
+
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
         public Func<RowScope, IO<Mounted>> In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<IO<Seq<Command<TState>>>> actions)
             => scope => Mount(scope, groups.IsEmpty ? Group.Derived<TState>() : groups, clock, state(scope), actions);
@@ -23,15 +26,15 @@ public static class HostedGroups {
 
     public static IO<Seq<Command<TState>>> History<TState>(HistoryBinding history) where TState : notnull
         => IO.pure(Seq(
-            Command<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(unit), IconResource.Options),
-            Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), IconResource.Options),
-            Command<TState>(nameof(HistoryBinding.Clear), history.Clear, IconResource.Options)));
+            Command<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(unit), s_options),
+            Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), s_options),
+            Command<TState>(nameof(HistoryBinding.Clear), history.Clear, s_options)));
 
     public static IO<Seq<Command<TState>>> Presets<TState, T>(StateReading<Seq<Preset<T>>> presets, IO<Func<T, bool>> shown, Func<T, IO<Unit>> apply)
         where TState : notnull where T : notnull {
         return presets.Read.Map(listed =>
-            Seq(Command<TState>("Back", Stepped(-1), IconResource.Presets), Command<TState>("Next", Stepped(1), IconResource.Presets))
-            + listed.Map(preset => Command<TState>((string)preset.Name, Applied(preset), IconResource.Presets)));
+            Seq(Command<TState>("Back", Stepped(-1), s_presets), Command<TState>("Next", Stepped(1), s_presets))
+            + listed.Map(preset => Command<TState>((string)preset.Name, Applied(preset), s_presets)));
 
         IO<Unit> Stepped(int steps)
             => from listed in presets.Read

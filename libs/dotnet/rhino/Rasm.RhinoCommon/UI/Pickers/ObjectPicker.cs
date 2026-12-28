@@ -15,10 +15,6 @@ namespace Rasm.RhinoCommon.UI.Pickers;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Picked<T>(T Value, string Name) where T : notnull {
-    public override string ToString() => Name;
-}
-
 public sealed record ObjectPicker<T>(Bound<Picked<T>> Value, Func<RhinoDoc, IO<Picked<T>>> Pick) : View.Component where T : notnull {
     public override View Drawn(Context context)
         => Picker.Drawn(Value, static picked => picked.Name, doc =>

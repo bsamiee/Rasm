@@ -23,7 +23,7 @@ public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
     public Option<LinearWorkflow> Workflow { get; init; }
 
     public IO<Option<ImageSource.Still>> Image(RenderContent content)
-        => Scopes.Acquired(Of(content)).Bind(static image => image.Traverse(static bitmap => Icons.Pixels(bitmap).Map(static pixels => new ImageSource.Still(pixels))).As())
+        => Scopes.Acquired(Of(content)).Bind(static image => image.Traverse(static bitmap => DrawnIcons.Pixels(bitmap).Map(static pixels => new ImageSource.Still(pixels))).As())
             .Bracket().OnMainThread;
 
     public IO<Option<Bitmap>> Of(RenderContent content)

@@ -3,6 +3,7 @@ using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Skia;
 using Rasm.Skia.Interfaces;
@@ -43,6 +44,6 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Bro
             from bitmap in use(IO.lift(() => Conversions.Present(
                 content.DynamicIcon(new System.Drawing.Size(size.Width, size.Height), out System.Drawing.Bitmap drawn, DynamicIconUsage.General), drawn)
                 .ToFin(Fault.Of(RhinoReason.Declined, id))))
-            from picture in Icons.Pixels(bitmap)
+            from picture in DrawnIcons.Pixels(bitmap)
             select picture).Bracket();
 }

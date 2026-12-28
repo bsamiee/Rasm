@@ -5,10 +5,7 @@ using AppKit;
 using Eto.Drawing;
 using Eto.Forms;
 using Foundation;
-using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
-using Rasm.Eto;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
@@ -16,13 +13,6 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Skia;
-using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Interfaces;
-using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
-using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -51,14 +41,7 @@ public closed record SkinLoad {
 
     public Option<int> Percent => Work.Map(static work => (int)(work.Done * 100 / work.Total));
 
-    internal Progress Progress
-        => this switch {
-            Starting => new Progress.Waiting(),
-            Loading => new Progress.Running(Work),
-            Ready => new Progress.Done(),
-        };
-
-    internal string Status
+    public string Status
         => (this switch {
             Starting => LocalText.Of("Starting"),
             Loading { Current: var current } => current.Match(Some: static plugIn => LocalText.Of("Loading {0}", plugIn), None: static () => LocalText.Of("Loading plug-ins")),
@@ -68,15 +51,25 @@ public closed record SkinLoad {
 
 public sealed record SkinMembers(Func<bool> HasBootSplash, Action DismissBootSplash, Action<int> SetBootSplashProgress, Func<string, RhinoDoc?> OpenNewDocument);
 
+public sealed record SkinSplash(Control Content, Func<SkinLoad, IO<Unit>> Advanced) {
+    public static IO<SkinSplash> Progress { get; }
+        = from status in use(static () => new Label { TextAlignment = TextAlignment.Center })
+          from bar in use(static () => new ProgressBar { MinValue = 0, MaxValue = 100, Indeterminate = true })
+          from content in use(() => new StackLayout(status, bar) { HorizontalContentAlignment = HorizontalAlignment.Stretch, Spacing = 8 })
+          select new SkinSplash(content, load => IO.lift(() => {
+              status.Text = load.Status;
+              bar.Indeterminate = load.Percent.IsNone && load is not SkinLoad.Ready;
+              bar.Value = load is SkinLoad.Ready ? bar.MaxValue : load.Percent.IfNone(bar.MinValue);
+          }));
+}
+
 public sealed record SkinDefinition {
-    public required TimeProvider Clock { get; init; }
     public Func<Either<Skin, PlugIn>, Assembly, IO<ILogger>> Logger { get; init; } = static (_, assembly) => CommandWindowLoggerProvider.Logger(assembly);
     public Seq<PlugInReference> PlugIns { get; init; }
     public Option<string> ApplicationName { get; init; }
     public bool ReplaceBootSplash { get; init; }
-    public Func<SkinLoad, View> Splash { get; init; }
-        = static load => new View.Flex(PhysicalAxis.Vertical, new View.Text(new Span(load.Status)), new ProgressIndicator(load.Progress));
-    public Option<View> About { get; init; }
+    public IO<SkinSplash> Splash { get; init; } = SkinSplash.Progress;
+    public Option<IO<Control>> About { get; init; }
     public Option<FolderPath> TemplateFolder { get; init; }
     public IO<Seq<FilePath>> Recent { get; init; } = IO.lift(static () => toSeq(FileSettings.RecentlyOpenedFiles()).Choose(static path => FilePath.From(path).ToOption()).Strict()).OnMainThread;
     public IO<Unit> MainFrameCreated { get; init; } = unitIO;
@@ -89,8 +82,8 @@ public sealed record SkinDefinition {
 }
 
 public sealed class SkinBody {
-    private readonly StateSource<SkinLoad> _load = StateSource.Held<SkinLoad>(new SkinLoad.Starting());
-    private readonly Ref<Option<Owned<(Form Window, InterfaceControl Content)>>> _splash = Ref(Option<Owned<(Form Window, InterfaceControl Content)>>.None);
+    private readonly Atom<SkinLoad> _load = Atom<SkinLoad>(new SkinLoad.Starting());
+    private readonly Ref<Option<Owned<(Form Window, SkinSplash Splash)>>> _splash = Ref(Option<Owned<(Form Window, SkinSplash Splash)>>.None);
     private readonly Assembly _assembly;
     private readonly SkinDefinition _definition;
     private readonly SkinMembers _members;
@@ -139,15 +132,14 @@ public sealed class SkinBody {
     public void OnEndLoadAtStartPlugIns() => ignore(Run(Advanced(static _ => new SkinLoad.Ready())));
 
     private IO<Unit> Advanced(Func<SkinLoad, SkinLoad> transition)
-        => (from rows in _load.Read
-            from current in IO.lift(Conversions.Required(rows.Head, subject: typeof(SkinLoad)))
+        => (from current in _load.ValueIO
             let next = transition(current)
             from advanced in when(current != next,
-                from written in _load.Write(new Commit<SkinLoad>(nameof(SkinLoad), _ => next))
+                from written in _load.SwapIO(_ => next)
                 from loading in _definition.Loading(next)
                 from progress in when(_members.HasBootSplash(),
                     IO.lift(() => next.Percent.Filter(percent => current.Percent != Some(percent)).Iter(_members.SetBootSplashProgress))).As()
-                from placed in _splash.Value.Traverse(static owned => Placed(owned.Value.Window, owned.Value.Content)).As()
+                from shown in _splash.Value.Traverse(owned => owned.Value.Splash.Advanced(next) >> Placed(owned.Value.Window)).As()
                 select unit).As()
             select unit).OnMainThread;
 
@@ -169,16 +161,18 @@ public sealed class SkinBody {
 
     public void HideSplash() => ignore(Run(Scopes.Clear(_splash).Scoped().OnMainThread));
 
-    private IO<(Form Window, InterfaceControl Content)> Splashed
-        => from content in Shown(load => Framed(_definition.Splash(load)))
+    private IO<(Form Window, SkinSplash Splash)> Splashed
+        => from splash in _definition.Splash
+           from started in _load.ValueIO.Bind(splash.Advanced)
+           from content in Framed(splash.Content)
            from window in use(() => new Form {
                Title = ApplicationName, WindowStyle = WindowStyle.None, Resizable = false, Minimizable = false, Maximizable = false, ShowInTaskbar = false, Topmost = true,
                Content = content,
            }, static form => IO.lift(form.Close).Ensuring(Detached(form)).OnMainThread)
            from styled in IO.lift(window.UseRhinoStyle)
-           from placed in Placed(window, content)
+           from placed in Placed(window)
            from shown in IO.lift(window.Show)
-           select (window, content);
+           select (window, splash);
 
     private static IO<Unit> Detached(Window window) => IO.lift(() => ignore(window.Content = null)).Ensuring(IO.lift(window.Dispose)).OnMainThread;
 
@@ -187,7 +181,8 @@ public sealed class SkinBody {
     public void ShowHelp()
         => ignore(Run(_definition.Help.Match(
             Some: static topic => topic.Show,
-            None: () => (from content in Shown(_ => Framed(_definition.About.IfNone(() => new View.Text(new Span(LocalText.Of("Rhino {0}", RhinoApp.Version).Local)))))
+            None: () => (from about in _definition.About.IfNone(static () => use(static Control () => new Label { Text = LocalText.Of("Rhino {0}", RhinoApp.Version).Local }))
+                         from content in Framed(about)
                          from dialog in use(() => new Dialog { Title = ApplicationName, Resizable = false, Content = content }, static dialog => Detached(dialog))
                          from styled in IO.lift(dialog.UseRhinoStyle)
                          from shown in IO.lift(() => dialog.ShowModal(RhinoEtoApp.MainWindow))
@@ -216,38 +211,21 @@ public sealed class SkinBody {
 
     // --- [LAYOUT]
 
-    private View.Flex Framed(View detail)
-        => new(
-            PhysicalAxis.Vertical,
-            [
-                .. Skia.Media.Icon.Embedded(_assembly, IconResource.Mark).ToOption().Map(static mark => (View)new View.Glyph(mark)).ToSeq(),
-                new View.Text(new Span(ApplicationName)) { Role = TypeRole.Heading },
-                detail,
-            ]) { Align = UnitPoint.Center };
+    private IO<Control> Framed(Control detail)
+        => from mark in IconResource.PlugIn(_assembly).Traverse(static art => Icons.Frames(art, IconSlot.Splash)
+               .Bind(static frames => use(() => new ImageView { Image = frames }))).As()
+           from heading in use(() => new Label { Text = ApplicationName, Font = SystemFonts.Bold(1.5f * SystemFonts.Default().Size), TextAlignment = TextAlignment.Center })
+           from content in use(() => new StackLayout([.. mark.Map(static image => new StackLayoutItem(image)).ToSeq(), new StackLayoutItem(heading), new StackLayoutItem(detail, HorizontalAlignment.Stretch)]) {
+               HorizontalContentAlignment = HorizontalAlignment.Center, Padding = 24, Spacing = 16,
+           })
+           select (Control)content;
 
-    private IO<InterfaceControl> Shown(Func<SkinLoad, View> view)
-        => from control in use(() => new InterfaceControl(_definition.Clock))
-           let name = nameof(SkinBody)
-           from appearance in control.Host.Hosted.Appearance
-           from store in use(Editing.Store.Open(_load, appearance.Format))
-           from session in control.Show(
-               store,
-               StateSource.Held(new SessionLayout(new Key.Named(name))),
-               new Interface<SkinLoad>(new Tool<SkinLoad>(name, new Group<SkinLoad>(Row.Show(name, view)))))
-           select control;
-
-    private static IO<Unit> Placed(Window window, Control content)
+    private static IO<Unit> Placed(Window window)
         => IO.lift(() => {
-            Size size = Size.Max(window.ClientSize, Size.Ceiling(content.GetPreferredSize()));
+            Size size = Size.Max(window.ClientSize, Size.Ceiling(window.Content.GetPreferredSize()));
             if (window.ClientSize != size || !window.Visible) {
                 window.ClientSize = size;
                 window.Location = Round((window.Screen ?? Screen.PrimaryScreen).WorkingArea.Center - (SizeF)window.Size / 2f);
             }
         });
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public static partial class PlugInShell {
-    public static SkinBody Skin<TDefinition>(Skin host, SkinMembers members) where TDefinition : IDefined<SkinDefinition> => new(host, typeof(TDefinition).Assembly, TDefinition.Definition, members);
 }

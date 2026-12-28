@@ -99,7 +99,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from scope in IO.env
            let shownInterface = new ShownInterface<TState>(session, model, control, area, dock, scope)
            from registered in when(panel.IsSome, declared.Register(doc)
-               >> DocumentEvents.Closing.WithHeadless().In(doc).Within(_ => IO.lift(shownInterface.Dispose))).As()
+               >> DocumentEvents.Closing.In(doc).Within(_ => IO.lift(shownInterface.Dispose))).As()
            from observed in when(panel.IsSome, declared.Observe(doc, new(view.ValueIO, HostEvent.Of(view).Signal().Feed))).As()
            select shownInterface;
 
@@ -110,7 +110,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
             from seat in IO.lift(() => Optional(settings.GetViewport()).Bind(static viewport => Optional(viewport.ParentView)).Bind(_area.Region)
                 .Filter(static held => held.Frame.Width > 0f)
                 .ToFin(Fault.Of(RhinoReason.Missing, settings)))
-            from behind in use(Icons.Pixels(captured))
+            from behind in use(DrawnIcons.Pixels(captured))
             from picture in Session.Picture(Some(seat.Key), captured.Width / seat.Frame.Width, Some(behind))
             select picture).Bracket().OnMainThread;
 

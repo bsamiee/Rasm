@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Storage.Files;
@@ -49,7 +48,7 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
 
     internal static IO<ModeRegistry> Current
         => from id in IO.lift(static () => Session.Product)
-           from folder in IO.lift(HostLifecycle.PackageFolder)
+           from folder in IO.lift(PlugInFolders.Package)
            select new ModeRegistry(id, folder);
 
     internal static IO<ModeRegistry> For(Guid owner)
