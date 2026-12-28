@@ -87,7 +87,8 @@ internal static unsafe class Impressions {
     private static Seq<Slot> Ground(PrintedSheet sheet) {
         Option<SheetSurface> beneath = sheet.Ground.Map(ground => ground.Under(sheet.View));
         return [Slot.Of(print_role.beneath, beneath.Map(static surface => surface.Reflectance).ToSeq()), Slot.Of(print_role.beneath_relief, beneath.Bind(static surface => surface.Relief).ToSeq()),
-            Slot.Of(print_role.back, sheet.Back.Map(back => back.Behind(sheet.View)).ToSeq())];
+            Slot.Of(print_role.back, sheet.Back.Map(back => back.Behind(sheet.View)).ToSeq()), Slot.Of(print_role.stock, sheet.Formed.Map(static formed => formed.Face).ToSeq()),
+            Slot.Of(print_role.stock_light, sheet.Formed.Map(static formed => formed.Within).ToSeq())];
     }
 
     // --- [ROWS]
@@ -133,10 +134,8 @@ internal static unsafe class Impressions {
                 working: Gamut.StandardRgb, scan_texel_size: capture.Size.X / extent.Width, scan_size: capture.Size, scan_key_count: 0u,
                 scan_seed: Seeded(glass.Scan.Seed, capture.Page, nameof(ScannedPicture.Scan)), pins: pins, columns: columns, rows: rows)), extent, None, Imaging_scan_role.picture),
             SheetCapture.Photographed { Camera: var camera } => camera.Projected(extent).Map(lens => Drawn(Job.Of(Stepped(nameof(Planners.imaging_page_photograph_plan),
-                laid + Seq(Slot.Of(Imaging_scan_role.specular, sheet.Specular.ToSeq()), Slot.Of(Imaging_scan_role.transmission, sheet.Transmission.ToSeq()))), _ => new Photographed_page {
-                    photograph = camera.Parameters(size: capture.Size, projection: lens.Parameters(), working: Gamut.StandardRgb),
-                    columns = columns, rows = rows,
-                }), extent, None, Imaging_scan_role.picture)),
+                laid + Seq(Slot.Of(Imaging_scan_role.specular, sheet.Specular.ToSeq()), Slot.Of(Imaging_scan_role.transmission, sheet.Transmission.ToSeq()))),
+                _ => camera.Parameters(size: capture.Size, columns: columns, rows: rows, projection: lens.Parameters(), working: Gamut.StandardRgb)), extent, None, Imaging_scan_role.picture)),
         };
 
         Step Stepped(string planner, Seq<Slot> read) => new(planner, extent, (capture.Capture, capture.Size, capture.Page), read);
@@ -203,8 +202,7 @@ internal static unsafe class Impressions {
                 process_registration: Seeded(print.Process.Registration, 0u, nameof(PrintProcess.Registration)), process_screen: Seeded(print.Process.Screen, 0u, nameof(PrintProcess.Screen)),
                 process_press: Seeded(print.Process.Press, 0u, nameof(PrintProcess.Press)), pins: pins, working: Gamut.StandardRgb, impression: sheet.Impression,
                 columns: (uint)sheet.Pixels.Width, rows: (uint)sheet.Pixels.Height, exposed_rows: exposed.Map(static held => (uint)held.Rows).IfNone(0u),
-                head_diffusion_first_column: 0, head_diffusion_first_row: 0, sheet_paper_fold_count: 0u, sheet_paper_curl_count: 0u, sheet_paper_rip_count: 0u, sheet_paper_point_count: 0u,
-                sheet_paper_fastener_count: 0u, sheet_paper_wave_count: 0u, sheet_paper_mark_count: 0u, sheet_paper_seed: Seeded(print.Sheet.Paper.Seed, 0u, nameof(WholeSheet.Paper)),
+                head_diffusion_first_column: 0, head_diffusion_first_row: 0, sheet_paper_seed: Seeded(print.Sheet.Paper.Seed, 0u, nameof(WholeSheet.Paper)),
                 interval: seconds, motion: field) with { setter = setters is [] ? null : pins.Of<Plate_setter>(setters) };
         });
     }
