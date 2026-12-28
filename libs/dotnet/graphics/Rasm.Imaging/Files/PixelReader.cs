@@ -188,18 +188,25 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
 
     [Description("The same picture, and what its file states once each row has been read, with the light levels of those rows where PQ or HLG leaves them out")]
     internal (PixelReader Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated) {
-        Atom<(float Most, double Sum)> light = Atom((Most: 0f, Sum: 0d));
         return Content.Encoding.Map(static encoding => encoding.Transfer)
             .Filter(transfer => transfer is Transfer.Pq or Transfer.Hlg && (stated.Peak.IsNone || stated.Average.IsNone))
             .Map(static transfer => transfer.Range.WhiteLuminance).Match(
-                Some: white => (this with {
-                    Read = region => Read(region).Bind(frame => {
-                        (float most, double sum) = frame.Light(region.Top, region.Bottom);
-                        return light.SwapIO(held => (Most: float.Max(held.Most, most), Sum: held.Sum + sum)).Map(_ => frame);
-                    }),
-                }, light.ValueIO.Map(level => stated.Levelled(
-                    UnitsNet.Luminance.FromNits(level.Most * white), UnitsNet.Luminance.FromNits(level.Sum * white / ((double)Extent.Width * Extent.Height))))),
+                Some: white => {
+                    LightMeter light = new();
+                    return (this with { Read = region => Read(region).Bind(frame => light.Measured(frame, region)) },
+                        light.Levels.ValueIO.Map(level => stated.Levelled(
+                            UnitsNet.Luminance.FromNits(level.Most * white), UnitsNet.Luminance.FromNits(level.Sum * white / ((double)Extent.Width * Extent.Height)))));
+                },
                 None: () => (this, IO.pure(stated)));
+    }
+
+    private sealed class LightMeter {
+        internal Atom<(float Most, double Sum)> Levels { get; } = Atom((Most: 0f, Sum: 0d));
+
+        internal IO<PixelFrame> Measured(PixelFrame frame, Rectangle region) {
+            (float most, double sum) = frame.Light(region.Top, region.Bottom);
+            return Levels.SwapIO(held => (Most: float.Max(held.Most, most), Sum: held.Sum + sum)).Map(_ => frame);
+        }
     }
 
     // --- [BANDS]
