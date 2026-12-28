@@ -25,7 +25,7 @@ def look($record): .name | pascal | if test("^\\d") then ($record | bare | [scan
 
 def typed: $types[.] // "\($spaces[.] // error("\(.) stands in a header no RecordHeader row names")).\(bare)";
 
-def bound: if $spaces[.] == $namespace then "\($namespace).\(.)" else "Rasm.Imaging.Shading.\(.)" end;
+def bound: . as $name | if $types[$name] // "" | endswith(".\($name)") then $types[$name] elif $spaces[$name] == $namespace then "\($namespace).\($name)" else "Rasm.Imaging.Shading.\($name)" end;
 
 def escaped: if IN("as", "base", "checked", "event", "fixed", "in", "is", "lock", "new", "object", "operator", "out", "params", "ref", "string") then "@\(.)" else . end;
 
@@ -47,7 +47,7 @@ def quantities: def held($type; $unit): {type: "UnitsNet.\($type)", from: "Units
         "s": {type: "NodaTime.Duration", from: "NodaTime.Duration.FromSeconds", to: "TotalSeconds", power: "", factor: ""}
     };
 
-def plain_units: {"J.m-2": "J/m²", "kg.m-4": "kg/m⁴", "kg.m-3.s-1": "kg/(m³·s)", "m2.kg-1": "m²/kg", "W.m-2.sr-1": "W/(m²·sr)", "W.m-3.sr-1": "W/(m³·sr)"};
+def plain_units: {"J.m-2": "J/m²", "kg.m-4": "kg/m⁴", "kg.m-3.s-1": "kg/(m³·s)", "m2.kg-1": "m²/kg", "mg.m-2.d-1": "mg/(m²·d)", "W.m-2.sr-1": "W/(m²·sr)", "W.m-3.sr-1": "W/(m³·sr)"};
 
 def stored_units: {"a": "UnitsNet.Units.DurationUnit.JulianYear"};
 
@@ -269,10 +269,10 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
   def declared: (reduce $listed[].name as $name ({}; settled($name))) as $firsts | ($listed[] | . as $record | choices as $choices | .parameters[] | select(IN(.path; $choices[])) | union($record)),
       ([($listed[] | choices as $choices | .parameters[] | select((IN(.path; $choices[]) or given) | not) | .enumeration // empty), ($types | keys[])] | unique[] | select(typed | startswith("\($space).") and (ltrimstr("\($space).") | contains(".") | not)) | $enumerations[.] // empty | enumeration),
       ($listed[] | record($firsts));
-  def chosen: ($named[] | select(.[2] == "true") | $records[.[0]] // empty | select($spaces[.name] == $space) | looks);
+  def chosen: ($named[] | select(.[2] == "true" and (.[1] | startswith("\($references | split(";")[-1])."))) | $records[.[0]] // empty | select($spaces[.name] == $space) | looks);
   def filled(fill): "internal static unsafe class \($space | split(".") | last)Parameters {", ($listed[] | fill), "}";
-  ($form | split(";")) as $forms | ($forms != ["Parameters"]) as $declares | ($forms != ["Records"]) as $fills | ($declares or $space == $namespace) as $chooses
+  ($form | split(";")) as $forms | ($forms != ["Parameters"]) as $declares | ($forms != ["Records"]) as $fills | ([chosen] != []) as $chooses
 | ([(select($declares) | "System.ComponentModel", "System.ComponentModel.DataAnnotations", (select(references("Rasm.Editing")) | "Rasm.Editing.Properties")),
       (select($chooses and references("Rasm.Imaging")) | "Rasm.Imaging"),
       (select($fills) | "System.Numerics", "Rasm.ClangSharp", ($usings | split(";")[] | select(. != "")))] | unique[] | "using \(.);"),
-  "", "namespace \(if $declares then $space else $namespace end);", "", (select($declares) | declared), (select($chooses) | chosen), (select($fills and $listed != []) | filled(if [properties | select(.follows)] == [] then filling else stated end))
+  "", "namespace \(if $declares then $space else $namespace end);", "", (select($declares) | declared), chosen, (select($fills and $listed != []) | filled(if [properties | select(.follows)] == [] then filling else stated end))

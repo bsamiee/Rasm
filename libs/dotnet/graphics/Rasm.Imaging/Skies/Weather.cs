@@ -39,6 +39,20 @@ public sealed partial record WeatherWind {
     }
 }
 
+public sealed partial record WeatherSpell {
+    [Description("The spell a native record states")]
+    public static WeatherSpell Of(shading_weather_spell stated)
+        => new() {
+            Wind = WeatherWind.Of(stated.wind),
+            Fall = new WeatherPrecipitation {
+                Rate = UnitsNet.Speed.FromMillimetersPerHour(stated.fall.rate), Frozen = stated.fall.frozen, Temperature = UnitsNet.Temperature.FromKelvins(stated.fall.temperature),
+                Mist = UnitsNet.ReciprocalLength.FromInverseMeters(stated.fall.mist), Seed = stated.fall.seed,
+            },
+            Seconds = NodaTime.Duration.FromSeconds(stated.seconds), Onset = NodaTime.Duration.FromSeconds(stated.onset), Drying = UnitsNet.Speed.FromMillimetersPerHour(stated.drying),
+            Air = UnitsNet.Temperature.FromKelvins(stated.air), Sunshine = UnitsNet.Irradiance.FromWattsPerSquareMeter(stated.sunshine),
+        };
+}
+
 [Description("Rain, sleet or snow of a storm between the camera and a scene in meters. Its wind runs along x, y and z, y up and z against the second axis of the world")]
 public sealed record Weather : IEffect<Weather> {
     private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
