@@ -1,8 +1,8 @@
 using System.Numerics;
 using System.Numerics.Tensors;
 using MathNet.Numerics.Interpolation;
-using nietras.SeparatedValues;
 using Wacton.Unicolour;
+using nietras.SeparatedValues;
 
 namespace Rasm.Imaging.Color;
 
