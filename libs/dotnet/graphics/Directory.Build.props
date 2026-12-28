@@ -84,6 +84,11 @@
         <RecordEnumeration Include="Rasm.Imaging.VectorDriver" Declaration="vector_driver" />
         <RecordEnumeration Include="Rasm.Imaging.VectorFillRule" Declaration="vector_fill_rule" />
         <RecordEnumeration Include="Rasm.Imaging.VectorJoin" Declaration="vector_join" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorMarkCrossing" Declaration="vector_mark_crossing" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorMarkFit" Declaration="vector_mark_fit" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorMarkForm" Declaration="vector_mark_form" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorMarkOrigin" Declaration="vector_mark_origin" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorMarkSite" Declaration="vector_mark_site" />
         <RecordEnumeration Include="Rasm.Imaging.VectorProcess" Declaration="vector_process" />
         <RecordEnumeration Include="Rasm.Imaging.VectorTarget" Declaration="vector_target" />
         <RecordEnumeration Include="Rasm.Imaging.VectorUnit" Declaration="vector_unit" />

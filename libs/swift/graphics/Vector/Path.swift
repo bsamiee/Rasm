@@ -61,15 +61,37 @@ public struct VectorPath: Hashable, Sendable {
     }
 
     public func placements(every spacing: Float) -> [vector_mark] {
+        var pattern = vector_pattern()
+        pattern.spacing = spacing
+        return placements(pattern)
+    }
+
+    public func placements(_ pattern: vector_pattern, stations: [vector_pattern_station] = []) -> [vector_mark] {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
         let paths = unsafe Self.lent([self], by: arena)
-        var pattern = vector_pattern()
-        pattern.spacing = spacing
-        let count = unsafe vector_marks(paths, pattern, nil)
+        let readings = unsafe arena.list(stations)
+        let count = unsafe vector_marks(paths, pattern, readings, stations.count, nil)
         return unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in
-            filled = unsafe vector_marks(paths, pattern, buffer.baseAddress)
+            filled = unsafe vector_marks(paths, pattern, readings, stations.count, buffer.baseAddress)
         }
+    }
+
+    public func marked(with figures: [Self], by pattern: vector_pattern, stations: [vector_pattern_station] = []) throws(RenderingError) -> [Self] {
+        let arena = RecordArena()
+        defer { withExtendedLifetime(arena) {} }
+        let path = unsafe Self.lent([self], by: arena)
+        let artwork = unsafe Self.lent(figures, by: arena)
+        let readings = unsafe arena.list(stations)
+        return try VectorPenLine.made { storage, size, refusal in
+            unsafe withUnsafePointer(to: path) { path in
+                unsafe withUnsafePointer(to: artwork) { artwork in
+                    withUnsafePointer(to: pattern) { pattern in
+                        unsafe vector_paths_pattern(path, artwork, pattern, readings, stations.count, storage, size, refusal)
+                    }
+                }
+            }
+        }.map(\.path)
     }
 
     // --- [DRAWING]

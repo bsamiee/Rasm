@@ -60,6 +60,25 @@ public import VectorLayout
     public var rowShift: Float = 0
 }
 
+@MemberwiseInit(.public) public struct VectorPattern: Sendable {
+    public var figures: [VectorPath]
+    public var pattern: vector_pattern
+    public var stations: [vector_pattern_station] = []
+    public var paint: VectorPaint
+    public var stroke: VectorStroke? = nil
+
+    public func drawn(on path: VectorPath) throws(RenderingError) -> VectorNode {
+        let marks = try path.marked(with: figures, by: pattern, stations: stations)
+        let mode: shading_blend_mode = switch pattern.crossing {
+        case .higher: pattern.separate == 0 ? .normal : .lighten
+        case .sum: .add
+        case .top: .normal
+        }
+        let nodes = marks.map { mark in VectorNode(.shape(VectorShape(mark, stroke: stroke, paint: paint)), blendMode: mode) }
+        return VectorNode(.group(VectorGroup(isIsolated: true), nodes))
+    }
+}
+
 extension VectorNode {
     public static func fill(
         _ path: VectorPath, with paint: VectorPaint, rule: vector_fill_rule = .nonzero, opacity: Float = 1, blendMode: shading_blend_mode = .normal, id: UInt32 = 0

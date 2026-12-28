@@ -284,12 +284,73 @@ typedef struct vector_mark {
     uint32_t contour;
 } vector_mark;
 
+typedef enum __attribute__((enum_extensibility(closed))) vector_mark_site : uint32_t {
+    vector_mark_site_side,
+    vector_mark_site_start,
+    vector_mark_site_end,
+    vector_mark_site_outer,
+    vector_mark_site_inner,
+    vector_mark_site_branch,
+    vector_mark_site_turning
+} vector_mark_site;
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_mark_form : uint32_t { vector_mark_form_aligned, vector_mark_form_upright, vector_mark_form_bent } vector_mark_form;
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_mark_fit : uint32_t {
+    vector_mark_fit_spaced,
+    vector_mark_fit_stretch,
+    vector_mark_fit_distribute,
+    vector_mark_fit_once
+} vector_mark_fit;
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_mark_origin : uint32_t { vector_mark_origin_start, vector_mark_origin_middle, vector_mark_origin_end } vector_mark_origin;
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_mark_crossing : uint32_t { vector_mark_crossing_higher, vector_mark_crossing_sum, vector_mark_crossing_top } vector_mark_crossing;
+
+typedef struct vector_pattern_station {
+    float position MEANING("Fraction of contour length in increasing order");
+    float size MEANING("Factor on the width, also the width an end piece inherits");
+    float spacing MEANING("Factor on the spacing");
+    float scatter MEANING("Displacement to the right in drawing units");
+    float turn MEANING("Added rotation in radians");
+    uint32_t branch MEANING("A strand leaves the contour at this station");
+} vector_pattern_station;
+
 typedef struct vector_pattern {
     float spacing MEANING("Distance between marks in path units");
+    float width MEANING("Size of one artwork unit in path units");
+    float scatter MEANING("Distance to the right in path units");
+    float turn MEANING("Rotation in radians");
+    float angle MEANING("Accumulated turn per mark in radians for the turning site");
+    packed_float2 stretch MEANING("Interval of the artwork that takes changes of length, in fractions from left to right. An empty interval stretches all");
+    packed_float2 up MEANING("Up on the page for rigid marks. Zero allows either way up");
+    float flatness MEANING("Deviation in drawing units for fitting the artwork to the path");
+    vector_mark_site site;
+    vector_mark_form form MEANING("Along the tangent, fixed to the page or bent around the path");
+    vector_mark_fit fit;
+    vector_mark_origin origin;
+    vector_join join;
+    uint16_t restart MEANING("Start a new run at every corner. Angles under 45 degrees always start a new run");
+    uint32_t alternate MEANING("Change the side of the scatter on alternate marks");
+    uint32_t mirror MEANING("Reflect alternate marks about their length");
+    uint32_t whole MEANING("Omit any mark a run would cut");
+    uint32_t separate MEANING("Give each mark its own path, otherwise draw all in one ink");
+    vector_mark_crossing crossing MEANING("At a crossing take the higher contribution, add them or lay the later mark on top");
 } vector_pattern;
 
 [[gnu::nothrow]] MEANING("Places the marks of a pattern along each contour in drawing order, with a single mark at a closed seam. A null destination asks for the count") size_t vector_marks(
-    vector_paths paths, vector_pattern pattern, vector_mark* _Nullable marks);
+    vector_paths paths, vector_pattern pattern, const vector_pattern_station* _Nullable stations, size_t count, vector_mark* _Nullable marks);
+
+[[gnu::nothrow]] MEANING("Draws a row of artwork on each contour. One path per alternative figure, one unit across the strand, increasing x along the strand and y to the right. The origin anchors a "
+                         "rigid mark, the left and right bounds a stretched one. Returns the storage for vector_paths") size_t
+vector_paths_pattern(const vector_paths* paths,
+    const vector_paths* figures,
+    const vector_pattern* pattern,
+    const vector_pattern_station* _Nullable stations,
+    size_t count,
+    void* _Nullable storage,
+    size_t size,
+    scheduling_refusal* _Nullable refusal);
 
 // --- [HATCHES]
 

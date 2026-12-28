@@ -5,6 +5,7 @@ using Rasm.ClangSharp;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
@@ -57,6 +58,59 @@ public readonly record struct VectorMark(Vector2 Place, Vector2 Tangent, float D
     public Vector2 Normal => new(Tangent.Y, -Tangent.X);
 }
 
+[Description("Field readings by fraction of contour length. Scatter is to the right, turn is clockwise")]
+public readonly record struct VectorPatternStation(Fraction Position) {
+    public float Size { get; init; } = 1f;
+    public float Spacing { get; init; } = 1f;
+    public float Scatter { get; init; }
+    public Angle Turn { get; init; }
+    public bool Branch { get; init; }
+
+    internal vector_pattern_station Parameters() => new() {
+        position = Position, size = Size, spacing = Spacing, scatter = Scatter, turn = (float)Turn.Radians, branch = Branch ? 1u : 0u,
+    };
+}
+
+[Description("A row of artwork in units of the strand width, x along it and y to the right. Alternatives differ in length over width")]
+public sealed record VectorPattern(float Width, float Spacing) {
+    public VectorMarkSite Site { get; init; }
+    public VectorMarkForm Form { get; init; }
+    public VectorMarkFit Fit { get; init; }
+    public VectorMarkOrigin Origin { get; init; }
+    public VectorMarkCrossing Crossing { get; init; }
+    public VectorJoin Join { get; init; }
+    public float Scatter { get; init; }
+    public Angle Turn { get; init; }
+    public Angle AngleStep { get; init; }
+    public Vector2 Stretch { get; init; }
+    public Vector2 Up { get; init; }
+    public float Flatness { get; init; }
+    public bool Restart { get; init; }
+    public bool Alternate { get; init; }
+    public bool Mirror { get; init; }
+    public bool Whole { get; init; }
+    public bool Separate { get; init; }
+    public Seq<VectorPatternStation> Stations { get; init; }
+
+    internal vector_pattern Parameters() => new() {
+        width = Width, spacing = Spacing, site = Site, form = Form, fit = Fit, origin = Origin, crossing = Crossing, join = Join,
+        scatter = Scatter, turn = (float)Turn.Radians, angle = (float)AngleStep.Radians, stretch = Stretch, up = Up, flatness = Flatness,
+        restart = Restart ? (ushort)1 : (ushort)0, alternate = Alternate ? 1u : 0u, mirror = Mirror ? 1u : 0u, whole = Whole ? 1u : 0u, separate = Separate ? 1u : 0u,
+    };
+
+    internal vector_pattern_station[] Readings() => Stations.Map(static station => station.Parameters()).ToArray();
+
+    public Fin<VectorDrawing> Drawn(VectorPath path, Seq<VectorPath> figures, params Seq<VectorInk> inks) {
+        BlendingMode blend = Crossing switch {
+            VectorMarkCrossing.Higher => Separate ? BlendingMode.Lighten : BlendingMode.Normal,
+            VectorMarkCrossing.Sum => BlendingMode.Add,
+            VectorMarkCrossing.Top => BlendingMode.Normal,
+        };
+        return path.Marked(figures, this).Map<VectorDrawing>(paths => new VectorDrawing.Group(
+            paths.Map<VectorDrawing>(mark => new VectorDrawing.Shape(mark, inks) { Blend = blend })) { Isolated = true });
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class VectorStrokes {
@@ -84,13 +138,28 @@ public static class VectorStrokes {
             });
         }
 
-        public unsafe Seq<VectorMark> Placements(float spacing) {
+        public unsafe Fin<Seq<VectorPath>> Marked(Seq<VectorPath> figures, VectorPattern pattern) {
             using PinnedMemory pins = new();
             vector_paths source = Outlines([path], pins);
-            vector_pattern pattern = new() { spacing = spacing };
-            vector_mark[] marks = new vector_mark[(int)NativeMethods.vector_marks(source, pattern, null)];
+            vector_paths art = Outlines(figures, pins);
+            vector_pattern_station* stations = pins.Of<vector_pattern_station>(pattern.Readings());
+            return Made((storage, size, refusal) => {
+                (vector_paths held, vector_paths artwork) = (source, art);
+                vector_pattern row = pattern.Parameters();
+                return NativeMethods.vector_paths_pattern(&held, &artwork, &row, stations, (nuint)pattern.Stations.Count, storage, size, refusal);
+            });
+        }
+
+        public Seq<VectorMark> Placements(float spacing) => path.Placements(new VectorPattern(1f, spacing));
+
+        public unsafe Seq<VectorMark> Placements(VectorPattern brush) {
+            using PinnedMemory pins = new();
+            vector_paths source = Outlines([path], pins);
+            vector_pattern pattern = brush.Parameters();
+            vector_pattern_station* stations = pins.Of<vector_pattern_station>(brush.Readings());
+            vector_mark[] marks = new vector_mark[(int)NativeMethods.vector_marks(source, pattern, stations, (nuint)brush.Stations.Count, null)];
             fixed (vector_mark* first = marks) {
-                int count = (int)NativeMethods.vector_marks(source, pattern, first);
+                int count = (int)NativeMethods.vector_marks(source, pattern, stations, (nuint)brush.Stations.Count, first);
                 return toSeq(marks).Take(count).Map(static row => new VectorMark(row.place, row.tangent, row.distance, row.contour));
             }
         }
