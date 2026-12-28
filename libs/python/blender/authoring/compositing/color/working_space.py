@@ -61,7 +61,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             def converted(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor) -> Outcome[bool]:
                 entries = ((entry, entry.node_group) for entry in scene.compositor_effects if entry.node_group is not None)
                 holders = (
-                    partial(runtime_properties, entry, "inputs", socket.identifier)
+                    partial(runtime_properties, entry, f"inputs.{socket.identifier}")
                     for entry, group in chain(entries, sequencer_compositor_groups(scene))
                     for socket in interface_sockets(group)
                     if isinstance(socket, bpy.types.NodeTreeInterfaceSocketColor)
@@ -73,7 +73,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 with ExitStack() as rollback:
                     writes = completed(
                         Descriptor
-                        .resolve(owner, ("value",), bpy.types.Property)
+                        .resolve(owner, "value", bpy.types.Property)
                         .map(lambda descriptor, owner=owner: descriptor.read(owner))
                         .bind(lambda value: converted_value(tuple[float, float, float, float], owner, value))
                         .bind(recolor)

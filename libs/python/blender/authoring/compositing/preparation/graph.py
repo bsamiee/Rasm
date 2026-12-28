@@ -214,7 +214,7 @@ class StagedScene:
                     match endpoints(links[0]):
                         case bpy.types.NodeGroupInput(), outlet, _, _:
                             return (
-                                runtime_properties(reading, "inputs", outlet.identifier).bind(
+                                runtime_properties(reading, f"inputs.{outlet.identifier}").bind(
                                     lambda held: Descriptor.resolve(held, "value", bpy.types.Property).map(lambda descriptor: descriptor.read(held))
                                 )
                                 if isinstance(owner, bpy.types.SceneCompositorEffect)
