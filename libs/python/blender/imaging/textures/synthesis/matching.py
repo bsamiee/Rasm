@@ -55,7 +55,8 @@ class Features(msgspec.Struct, frozen=True, eq=False):
         shares = [1.0 / math.sqrt(colors) if channel.color else 0.7 if relief and not index else 0.5 / math.sqrt(len(channels) - colors - relief) for index, channel in enumerate(channels)]
         rows, spreads = numpy.concatenate(parts, axis=1), [float(numpy.linalg.norm(part.std(axis=0, dtype=numpy.float64))) for part in parts]
         scales = numpy.concatenate([
-            numpy.full(part.shape[1], weights.get(channel.exchange, 1.0) * share / spread if spread > 1e-6 else 0.0) for channel, part, share, spread in zip(channels, parts, shares, spreads, strict=True)
+            numpy.full(part.shape[1], weights.get(channel.exchange, 1.0) * share / spread if spread > 1e-6 else 0.0)
+            for channel, part, share, spread in zip(channels, parts, shares, spreads, strict=True)
         ])
         mean = rows.mean(axis=0, dtype=numpy.float64)
         _, strength, axes = numpy.linalg.svd((rows[:: max(1, len(rows) // 2**15), relief:] - mean[relief:]) * scales[relief:], full_matrices=False)
@@ -81,7 +82,7 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
     A texel of any raster is one number, so its neighbors are 1 and one row away, and -1 is blank.
 
     - `ways`: How each lies on its raster, middle on middle, the `searched` ones first
-    - `extents`: Rows and columns each takes of its raster
+    - `extents`: Rows and columns each takes of its raster, and `sizes` those of each exemplar
     - `texels`: Texel of the exemplars, counted through all of them, under each texel of all rasters
     - `values`, `guided`: Features of each texel of the exemplars, and what a guide of some `strength` reads of it, the last one blank
     - `moments`: What each way does to a moment in the first two guided lanes, where a guide paints a direction
@@ -90,6 +91,7 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
     ways: tuple[Placement, ...]
     searched: int
     extents: tuple[tuple[int, int], ...]
+    sizes: tuple[tuple[int, int], ...]
     shape: tuple[int, int]
     texels: NDArray[numpy.int32]
     values: Plane
@@ -120,10 +122,11 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
         rows, columns = (next_fast_len(1 + max(raster.shape[axis] for raster in rasters), real=True) for axis in (0, 1))
         texels = numpy.stack([numpy.pad(raster, ((0, rows - raster.shape[0]), (0, columns - raster.shape[1])), constant_values=starts[-1]) for raster in rasters]).ravel()
         flat, shown = (
-            numpy.concatenate([*(plane.reshape(math.prod(plane.shape[:2]), plane.shape[2]) for plane in planes), numpy.zeros((1, planes[0].shape[2]))], dtype=numpy.float32) for planes in (values, guided)
+            numpy.concatenate([*(plane.reshape(math.prod(plane.shape[:2]), plane.shape[2]) for plane in planes), numpy.zeros((1, planes[0].shape[2]))], dtype=numpy.float32)
+            for planes in (values, guided)
         )
         moments = numpy.stack([way.carried(Transform.MOMENT, numpy.eye(2)) for way in laid]).astype(numpy.float32) if turned else None
-        return cls(laid, searched, tuple(raster.shape for raster in rasters), (rows, columns), texels, flat, shown, moments, relief, strength, pitch)
+        return cls(laid, searched, tuple(raster.shape for raster in rasters), tuple(scan.usable.shape for scan in scans), (rows, columns), texels, flat, shown, moments, relief, strength, pitch)
 
     def look(self, index: NDArray[numpy.intp], /) -> tuple[Plane, NDArray[numpy.bool]]:
         """Features of oriented texels, and which of them a patch may show."""

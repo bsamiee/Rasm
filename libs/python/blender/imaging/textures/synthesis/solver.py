@@ -2,7 +2,7 @@
 
 from collections.abc import Generator, Mapping, Sequence
 from functools import cache
-from itertools import accumulate, chain, cycle, pairwise, product, starmap
+from itertools import chain, cycle, product, starmap
 import math
 from types import MappingProxyType
 from typing import Final
@@ -35,7 +35,6 @@ _SIDES: Final = ((numpy.s_[:-1, :], numpy.s_[1:, :]), (numpy.s_[:, :-1], numpy.s
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Costs = NDArray[numpy.float32 | numpy.float64]
-type Place = tuple[NDArray[numpy.intp], NDArray[numpy.intp]]
 
 
 class Guide(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -59,7 +58,7 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
     - `owners`: Patch of each texel, -1 where bare
     - `shown`: Oriented texel it shows, and `raised` what its height is raised by
     - `free`: Texels a patch may take
-    - `uses`: Times the target shows each texel of the exemplars, `shares` the same by exemplar over its rows and columns
+    - `uses`: Times the target shows each texel of the exemplars
     - `bias`: What it costs to take a patch from each exemplar, and `reuse` to show a place of it again
     - `datum`: Meters for one unit of raised height, 0 where patches keep their own
     """
@@ -73,16 +72,14 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
     wanted: Plane
     painted: Plane
     uses: Plane
-    shares: tuple[Plane, ...]
     bias: tuple[float, ...]
     reuse: float
     datum: float
     generator: numpy.random.Generator
 
-    def texels(self, origin: tuple[int, int], shape: tuple[int, int], /) -> Place:
+    def texels(self, origin: tuple[int, int], shape: tuple[int, int], /) -> tuple[NDArray[numpy.intp], ...]:
         """Rows and columns of a window on a target that repeats."""
-        rows, columns = numpy.ix_(*((first + numpy.arange(count)) % size for first, count, size in zip(origin, shape, self.owners.shape, strict=True)))
-        return rows, columns
+        return numpy.ix_(*((first + numpy.arange(count)) % size for first, count, size in zip(origin, shape, self.owners.shape, strict=True)))
 
     def seen(self, shown: NDArray[numpy.intp], raised: "Plane | float", /) -> tuple[Plane, NDArray[numpy.bool]]:
         """Features of oriented texels as raised, and which of them a patch may show."""
@@ -90,11 +87,11 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
         values[..., 0] += raised
         return values, usable
 
-    def aside(self, place: Place, index: NDArray[numpy.intp], /) -> Plane:
+    def aside(self, place: tuple[NDArray[numpy.intp], ...], index: NDArray[numpy.intp], /) -> Plane:
         """What it costs that oriented texels are not what a guide asks there, a bare one nothing."""
         return self.candidates.strength * (self.painted[place] * numpy.square(self.wanted[place] - self.candidates.guides(index))).sum(axis=2) * (index >= 0)
 
-    def joints(self, place: Place, old: Plane, new: Plane, /) -> tuple[Costs, Costs, Costs]:
+    def joints(self, place: tuple[NDArray[numpy.intp], ...], old: Plane, new: Plane, /) -> tuple[Costs, Costs, Costs]:
         """Cost between neighbors of a window: as they are, with the second one new, and with the first one new. A bare side costs nothing."""
         shown, raised, laid = self.shown[place], self.raised[place], self.owners[place] >= 0
 
@@ -121,16 +118,18 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
 
         return numpy.concatenate(by_rows(found, rows, 4 * columns * self.candidates.values.shape[1]))
 
-    def fits(self, place: Place, shape: tuple[int, int], known: Plane, shared: NDArray[numpy.bool], count: int, /) -> list[tuple[int, int, int]]:
+    def fits(self, place: tuple[NDArray[numpy.intp], ...], shape: tuple[int, int], known: Plane, shared: NDArray[numpy.bool], count: int, /) -> list[tuple[int, int, int]]:
         """Finds places near the best for a window, chosen by chance among those almost as good."""
         costs = self.candidates.costs(known, shared[..., None].astype(numpy.float32), self.wanted[place], self.painted[place], self.free[place][..., None].astype(numpy.float32))
         if not costs:
             return []
-        near = shape[0] // 2, shape[1] // 2
-        crowded = numpy.concatenate([*((self.reuse * uniform_filter(share, near, mode="nearest") + bias).ravel() for share, bias in zip(self.shares, self.bias, strict=True)), (0.0,)])
+        near, sizes = (shape[0] // 2, shape[1] // 2), self.candidates.sizes
+        shares = numpy.split(self.uses[:-1], numpy.cumsum([math.prod(size) for size in sizes])[:-1])
+        crowded = [(self.reuse * uniform_filter(share.reshape(size), near, mode="nearest") + bias).ravel() for share, size, bias in zip(shares, sizes, self.bias, strict=True)]
+        dear = numpy.append(numpy.concatenate(crowded), 0.0)
 
         def told(number: int, cost: Plane, /) -> tuple[Plane, NDArray[numpy.intp]]:
-            total = (cost + crowded[self.candidates.texels[self.candidates.window(number, *near, (cost.shape[0], cost.shape[1]))]]).ravel()
+            total = (cost + dear[self.candidates.texels[self.candidates.window(number, *near, (cost.shape[0], cost.shape[1]))]]).ravel()
             good = numpy.argpartition(total, min(4000, total.size - 1))[:4000]
             return total[good], numpy.column_stack((numpy.full(len(good), number), *numpy.divmod(good, cost.shape[1])))
 
@@ -176,7 +175,7 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
         self.lay(tuple(numpy.broadcast_to(part, shape)[taken] for part in place), index[taken], len(self.placements) - 1, raised)
         return True
 
-    def lay(self, place: Place, index: NDArray[numpy.intp], patch: int, raised: float, /) -> None:
+    def lay(self, place: tuple[NDArray[numpy.intp], ...], index: NDArray[numpy.intp], patch: int, raised: float, /) -> None:
         """Puts a patch on texels of the target."""
         before = self.shown[place]
         numpy.subtract.at(self.uses, self.candidates.texels[before[before >= 0]], 1.0)
@@ -312,7 +311,6 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
         blank = [(0, extent - used) for extent, used in zip(shape, inner, strict=True)]
         active = numpy.pad(numpy.ones(inner, numpy.bool) if covered is None else stretched(covered, (inner[0], inner[1])), blank)
         heaviest, unit = max(1e-9, *(item.weight for item in sources)), float(features.basis[0, 0]) if features.relief else 0.0
-        uses = numpy.zeros(len(candidates.values), numpy.float32)
         canvas = _Canvas(
             candidates=candidates,
             placements=placements,
@@ -323,8 +321,7 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
             free=active & (stays < 0),
             wanted=numpy.pad(wanted, (*blank, (0, 0))),
             painted=numpy.pad(painted, (*blank, (0, 0))),
-            uses=uses,
-            shares=tuple(uses[first:last].reshape(scan.usable.shape) for (first, last), scan in zip(pairwise(accumulate((scan.usable.size for scan in scans), initial=0)), scans, strict=True)),
+            uses=numpy.zeros(len(candidates.values), numpy.float32),
             bias=tuple(-0.2 * math.log(max(item.weight, 1e-9) / heaviest) for item in sources),
             reuse=self.reuse,
             generator=rng(content_hash(Synthesis), self.seed),
@@ -336,6 +333,12 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
                 return Error(Fault.of(Reason.UNMET, Synthesis, placement, member="usable texels under a held patch"))
             canvas.lay(texels, index, patch, placement.datum * unit)
         owners, work = canvas.owners, Patchwork(scans, placements, coarse, period)
+
+        def plan() -> Outcome[PatchPlan]:
+            limits = (extent if wraps else round(length / work.pitch) for extent, wraps, length in zip(owners.shape, self.periodic, self.size[::-1], strict=True))
+            reach = max(height, width) * coarse / 2.0 if self.leveled else 0.0
+            shown = owners[tuple(slice(limit) for limit in limits)]
+            return Ok(PatchPlan(exemplars=sources, placements=tuple(work.placements), owners=shown, pitch=work.pitch, period=period, reach=reach, feather=self.feather, held=exact))
 
         try:
             yield from portion(canvas.fill((height, width), self.overlap, self.effort), start=0.0, share=0.7)
@@ -356,20 +359,8 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
                 work = yield from portion(_aligned(work, features, met, frozenset(numpy.unique(stays).tolist()), canvas.generator), start=start, share=share)
                 yield from portion(_trace(work, features, owners, met, stays < 0), start=start + share, share=share)
         except GeneratorExit:
-            pass
-        limits = (extent if wraps else round(length / work.pitch) for extent, wraps, length in zip(owners.shape, self.periodic, self.size[::-1], strict=True))
-        return Ok(
-            PatchPlan(
-                exemplars=sources,
-                placements=tuple(work.placements),
-                owners=owners[tuple(slice(limit) for limit in limits)],
-                pitch=work.pitch,
-                period=period,
-                reach=max(height, width) * coarse / 2.0 if self.leveled else 0.0,
-                feather=self.feather,
-                held=exact,
-            )
-        )
+            return plan()
+        return plan()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
