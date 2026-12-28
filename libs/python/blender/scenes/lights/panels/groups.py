@@ -1,10 +1,10 @@
 """Light groups in panels: membership by rule, the selection of a group, and lights split into a group for each kind of ray."""
 
 from contextlib import ExitStack
-from enum import StrEnum
+from enum import auto
 from functools import partial
 from itertools import chain
-from typing import Annotated, ClassVar, Final
+from typing import Annotated, ClassVar
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -27,7 +27,7 @@ from rasm.datablocks.objects.creation import create_object
 from rasm.datablocks.objects.state import ObjectState
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.enums import DescribedEnum, enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
@@ -38,7 +38,6 @@ from rasm.lights.panels.lists import active_item, select_only
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Name
 from rasm.records.iterables import grouped
-from rasm.records.names import label
 from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -59,13 +58,13 @@ class Split(bpy.types.PropertyGroup):
     ]
 
 
-class Grouping(StrEnum):
-    """Native assignment modes for world, lamp and mesh emitters."""
+class Grouping(DescribedEnum):
+    """Light group that lamps, emissive objects or worlds join."""
 
-    KEPT = "Kept"
-    PER_EMITTER = "PerEmitter"
-    SHARED = "Shared"
-    UNGROUPED = "Ungrouped"
+    KEPT = auto(), "The group each is in"
+    PER_EMITTER = auto(), "One for each, by its name"
+    SHARED = auto(), "The shared group"
+    UNGROUPED = auto(), "None"
 
     def name_for(self, holder: bpy.types.Object | bpy.types.World, shared: Name, /) -> Option[str]:
         """Returns the group this rule writes or Nothing to preserve membership."""
@@ -80,16 +79,13 @@ class Grouping(StrEnum):
                 return Some("")
 
 
-GROUPINGS: Final = enum_items((kind.value, label(kind.name.lower()), "") for kind in Grouping)
-
-
 class Assignment(ScopeForm):
     """Light group rule per emitter kind and world with the owners it writes to."""
 
     scope: Annotated[str, ScopeForm.choice(Scenes)]
-    lights: Annotated[str, bpy.props.EnumProperty(name="Lights", description="Group of each light object", items=GROUPINGS, default=Grouping.PER_EMITTER.value)]
-    emissive: Annotated[str, bpy.props.EnumProperty(name="Emissive", description="Group of each emissive object", items=GROUPINGS, default=Grouping.SHARED.value)]
-    world: Annotated[str, bpy.props.EnumProperty(name="World", description="World light group", items=GROUPINGS, default=Grouping.PER_EMITTER.value)]
+    lights: Annotated[str, bpy.props.EnumProperty(name="Lights", description="Group of each light object", items=enum_items(Grouping), default=Grouping.PER_EMITTER)]
+    emissive: Annotated[str, bpy.props.EnumProperty(name="Emissive", description="Group of each emissive object", items=enum_items(Grouping), default=Grouping.SHARED)]
+    world: Annotated[str, bpy.props.EnumProperty(name="World", description="World light group", items=enum_items(Grouping), default=Grouping.PER_EMITTER)]
     shared: Annotated[str, bpy.props.StringProperty(name="Shared Group", description="Group every holder of a shared rule joins", default="Emission")]
 
 
@@ -139,31 +135,24 @@ def selected_splits(view_layer: bpy.types.ViewLayer, addon: Addon) -> dict[bpy.t
 def light_groups_assign(call: Call[Assignment]) -> Outcome[OperatorResult]:
     """Writes rule light groups to the emitters and worlds in scope."""
     properties = call.properties
+    lights, emissive, world = map(Grouping, (properties.lights, properties.emissive, properties.world))
+    shared = converted_value(Name, "Shared Group", properties.shared) if Grouping.SHARED in {lights, emissive, world} else Ok(properties.shared)
 
-    def applied(lights: Grouping, emissive: Grouping, world: Grouping, scope: tuple[bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object, ...]) -> Outcome[OperatorResult]:
+    def assign(name: Name, scope: tuple[bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object, ...]) -> Outcome[OperatorResult]:
         worlds = dict.fromkeys(item for owner in scope if isinstance(owner, bpy.types.Scene | bpy.types.ViewLayer) for item in effective_worlds(owner))
         rules = chain(((lights if isinstance(item.data, bpy.types.Light) else emissive, item) for item in objects_in(scope) if emitting(item)), ((world, item) for item in worlds))
-        shared = converted_value(Name, "Shared Group", properties.shared) if Grouping.SHARED in {lights, emissive, world} else Ok(properties.shared)
-
-        def assign(name: Name) -> Outcome[OperatorResult]:
-            return accumulated(
-                write(holder, {"lightgroup": group}).map(lambda prior, group=group: (group,) if prior else ()) for rule, holder in rules for group in rule.name_for(holder, name).to_list()
-            ).map(
-                lambda changes: (
-                    Finished(reports=(("INFO", f"Light groups {', '.join(sorted(names - {''}))}"),))
-                    if (names := {group for change in changes for group in change})
-                    else Cancelled(reason="Every emitter and world in scope holds its light group")
-                )
+        changes = accumulated(
+            write(holder, {"lightgroup": group}).map(lambda prior, group=group: (group,) if prior else ()) for rule, holder in rules for group in rule.name_for(holder, name).to_list()
+        )
+        return changes.map(
+            lambda rows: (
+                Finished(reports=(("INFO", f"Light groups {', '.join(sorted(names - {''}))}"),))
+                if (names := {group for row in rows for group in row})
+                else Cancelled(reason="Every emitter and world in scope holds its light group")
             )
+        )
 
-        return shared.bind(assign)
-
-    return combined(
-        converted_value(Grouping, "Light group assignment", properties.lights),
-        converted_value(Grouping, "Light group assignment", properties.emissive),
-        converted_value(Grouping, "Light group assignment", properties.world),
-        ScopeForm.chosen(properties).bind(lambda scope: scope.owners(call.context)),
-    ).bind(applied)
+    return combined(shared, ScopeForm.chosen(properties).bind(lambda scope: scope.owners(call.context))).bind(assign)
 
 
 @Operator.of(condition=LightGroups.cycles)

@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 import datetime
-from enum import Enum
+from enum import auto
 from functools import lru_cache, partial
 from itertools import chain
 import math
@@ -31,7 +31,7 @@ from rasm.addons.settings.definitions import reconciling
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.enums import DescribedEnum, enum_items
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write
 from rasm.lighting_design.solar import Daylight, Polar, Site, SolarDay, Study, SunPosition
@@ -55,12 +55,12 @@ ENVIRONMENT_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Timing(Enum):
-    """Sun placement timing, valued by its label and description."""
+class Timing(DescribedEnum):
+    """Sun placement timing."""
 
-    MOMENT = ("Moment", "Single sun moment")
-    DAY = ("Day", "Moments stepped by elapsed minutes")
-    SEASON = ("Season", "Moments stepped by days at one clock time")
+    MOMENT = auto(), "Single sun moment"
+    DAY = auto(), "Moments stepped by elapsed minutes"
+    SEASON = auto(), "Moments stepped by days at one clock time"
 
 
 class SunSetup(bpy.types.PropertyGroup):
@@ -81,12 +81,7 @@ class SunSetup(bpy.types.PropertyGroup):
             search_options={"SORT"},
         ),
     ]
-    timing: Annotated[
-        str,
-        bpy.props.EnumProperty(
-            name="Timing", description="Moment, or study keying one moment per frame", items=enum_items((timing.name, *timing.value) for timing in Timing), default=Timing.MOMENT.name
-        ),
-    ]
+    timing: Annotated[str, bpy.props.EnumProperty(name="Timing", description="Moment, or study keying one moment per frame", items=enum_items(Timing), default=Timing.MOMENT)]
     year: Annotated[int, bpy.props.IntProperty(name="Year", min=datetime.MINYEAR, max=datetime.MAXYEAR, default=2000)]
     month: Annotated[int, bpy.props.IntProperty(name="Month", min=1, max=12, default=1)]
     day: Annotated[int, bpy.props.IntProperty(name="Day", description="Day of month, rolling into next month", min=1, max=31, default=1)]
@@ -173,7 +168,7 @@ def stated_study(setup: SunSetup) -> Outcome[SolarStudy]:
         Timing.MOMENT: (datetime.timedelta(), 1),
         Timing.DAY: (datetime.timedelta(minutes=setup.minutes), setup.frames),
         Timing.SEASON: (datetime.timedelta(days=setup.days), setup.frames),
-    }[Timing[setup.timing]]
+    }[Timing(setup.timing)]
     try:
         return Ok(
             SolarStudy(

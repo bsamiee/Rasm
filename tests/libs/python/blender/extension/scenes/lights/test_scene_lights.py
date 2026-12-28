@@ -76,7 +76,7 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, sce
     assert l1_data.use_temperature
     assert l1_data.temperature == pytest.approx(5500.0)
 
-    settled(call_operator(active.name(bpy.types.Operator, light_groups_assign.key), {"lights": "PerEmitter"}))
+    settled(call_operator(active.name(bpy.types.Operator, light_groups_assign.key), {"lights": "PER_EMITTER"}))
     assert l1.lightgroup == l1.name
 
     settled(call_operator(active.name(bpy.types.Operator, light_split.key), {"lobes": {"visible_diffuse", "visible_glossy"}}))
