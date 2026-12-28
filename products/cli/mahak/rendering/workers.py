@@ -46,17 +46,10 @@ OUT: Final = "out"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Worker(msgspec.Struct, frozen=True, kw_only=True):
-    """What draws somewhere: the drawing code by its content, and the build of Blender it starts."""
-
-    code: str
-    blender: str
-
-
 class Renderer(msgspec.Struct, frozen=True, kw_only=True):
     """A place to draw, with the folder pictures are kept in by all they follow from.
 
-    `program` draws the request of the folder it starts in, up to `most` windows in one, by the `words` that run a shell line on another machine (`ssh studio`) or on this one without any.
+    `program` draws the request of the folder it starts in, up to `most` windows in one, by the `words` that run a shell line on another machine (`ssh studio`) or on this one without any. `blender` is the build it answered with.
     """
 
     program: tuple[str, ...]
@@ -64,7 +57,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
     most: int
     limiter: CapacityLimiter
     folder: Path
-    worker: Worker | None = None
+    blender: str = ""
 
     @classmethod
     async def open(cls, words: tuple[str, ...], workers: int, folder: Path, blender: Path | None = None, /) -> Outcome[Self]:
@@ -72,7 +65,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
         here = str(Path(sys.executable).with_name("mahak")), "draw", *(() if blender is None else ("--blender", str(blender)))
         program, most, side = (("mahak", "draw"), 6, workers) if words else (here, 1024, 1)
         asked = cls(program=program, words=words, most=most, limiter=CapacityLimiter(side), folder=folder)
-        return (await make_folder(folder).abind(lambda _: asked.sent({}, {}, {}))).map(lambda worker: msgspec.structs.replace(asked, worker=worker))
+        return (await make_folder(folder).abind(lambda _: asked.sent({}, {}, {}))).map(lambda build: msgspec.structs.replace(asked, blender=build))
 
     async def drawn(self, drawing: Drawing, windows: tuple[Window, ...], /) -> Outcome[Evidence]:
         """Draws the pictures no earlier run drew, asking again for the windows that are left while each try brings one and once more after one that brings none.
@@ -84,7 +77,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
 
         def named(window: Window, /) -> Iterator[tuple[Path, Window, Frame]]:
             """Names each picture by the ground it lies on and by all else its pixels follow from, whatever is drawn or said with it."""
-            ground = self.folder / "views" / content_hash(Window, drawing.name, copy.replace(window, frames=()), self.worker).hex()
+            ground = self.folder / "views" / content_hash(Window, drawing.name, copy.replace(window, frames=()), drawing_code(), self.blender).hex()
             for frame in window.frames:
                 yield ground / content_hash(Frame, shown(frame)).hex(), window, frame
 
@@ -97,7 +90,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
 
             return kept(place.parent for place, _, _ in pictures).map(asked)
 
-        async def tried(files: Files, work: Mapping[Path, Files], /, *, spare: bool = True) -> Outcome[tuple[Worker, ...]]:
+        async def tried(files: Files, work: Mapping[Path, Files], /, *, spare: bool = True) -> Outcome[tuple[str, ...]]:
             sent = accumulated(await gathered(*(self.sent(files, dict(batch), arrived) for batch in batched(work.items(), self.most))))
             left = {folder: held for folder, held in work.items() if folder not in arrived}
             brought = len(left) < len(work)
@@ -120,15 +113,15 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
             done = await work.abind(lambda held: tried(*held))
         return await to_thread.run_sync(lambda: done.bind(lambda _: found()))
 
-    async def sent(self, files: Files, work: Mapping[Path, Files], arrived: dict[Path, Report], /) -> Outcome[Worker]:
-        """Draws windows that share the files of their surface, and keeps each with its report as it is done, a refused one out of the way of the next run. A drawing given up ends its machine with it."""
+    async def sent(self, files: Files, work: Mapping[Path, Files], arrived: dict[Path, Report], /) -> Outcome[str]:
+        """Draws windows that share the files of their surface, keeps each as it is done, and answers with the build of Blender that drew them. A drawing given up ends its machine with it."""
         asked = {f"jobs/{folder.name}/{name}": content for folder, held in work.items() for name, content in held.items()}
         request, stopped = {REQUEST: msgspec.json.encode(drawing_code()), **files, **asked}, threading.Event()
-        workers, folders = list[Worker](), {folder.name: folder for folder in work}
+        builds, folders = list[str](), {folder.name: folder for folder in work}
 
         def received(_name: str, path: Path, /) -> Outcome[object]:
             if path.name == WORKER:
-                return RecordFile(path=path, decoder=msgspec.json.Decoder(Worker)).read().map(workers.append)
+                return RecordFile(path=path, decoder=msgspec.json.Decoder(str)).read().map(builds.append)
             return present("the request", path.name, folders.get(path.name)).bind(lambda target: stored(path, target).map(lambda report: arrived.update({target: report})))
 
         def told(faults: Faults, /) -> Faults:
@@ -149,7 +142,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
             done = await to_thread.run_sync(exchanged, abandon_on_cancel=True, limiter=self.limiter)
         finally:
             stopped.set()
-        return done.map_error(told).bind(lambda _: present("the drawing machine", "answer", next(iter(workers), None)))
+        return done.map_error(told).bind(lambda _: present("the drawing machine", "answer", next(iter(builds), None)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -170,14 +163,14 @@ def answered(folder: Path, program: str, /) -> Outcome[None]:
     script, out = folder / "build.sh", folder / OUT
     add = f"import site; site.addsitedir({sysconfig.get_path('purelib')!r})"
 
-    def finished(name: str, content: msgspec.Struct, place: Path, /) -> None:
+    def finished(name: str, content: Report | str, place: Path, /) -> None:
         place.write_bytes(msgspec.json.encode(content))
         sys.stdout.write(f"\n{OUT}/{name}\n")
         sys.stdout.flush()
 
     def drawn(build: bytes, _: bytes, /) -> None:
         out.mkdir()
-        finished(WORKER, Worker(code=drawing_code(), blender=build.decode().strip()), out / WORKER)
+        finished(WORKER, build.decode().strip(), out / WORKER)
         for job in sorted((folder / "jobs").glob("*")):
             target = out / job.name
             target.mkdir()
@@ -245,7 +238,7 @@ def drawing_code() -> str:
                 node.body = [held for held in node.body if not (isinstance(held, ast.Expr) and isinstance(held.value, ast.Constant))]
         return ast.dump(tree)
 
-    return content_hash(Worker, *sorted(map(told, reachable((SCENE,), imported)))).hex()
+    return content_hash(Renderer, *sorted(map(told, reachable((SCENE,), imported)))).hex()
 
 
 # --- [EVIDENCE]
