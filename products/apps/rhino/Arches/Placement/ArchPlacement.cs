@@ -284,7 +284,7 @@ internal static class ArchPlacement {
                    ? Conversions.Present<Property<PlacementSession>>(stage.Wall.IsSome, s_opening).ToSeq()
                    : s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value),
                Rewind = static (current, previous) => current with { Site = previous.Site },
-               Undoable = Some<Func<PlacementSession, PlacementSession, bool>>(static (from, next) => from.Site.Map(static site => site.GetType()) != next.Site.Map(static site => site.GetType())),
+               Undoable = Some<Func<PlacementSession, PlacementSession, bool>>(static (prior, next) => prior.Site.Map(static site => site.GetType()) != next.Site.Map(static site => site.GetType())),
                Changed = (stage, change) => Changed(run, stage, change).Map(Step),
            }.Ask(run.Document)
            from done in placed.Site.Bind(static site => site is PlacementSite.Placed held ? Some(held) : None).Match(

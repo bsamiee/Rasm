@@ -281,11 +281,11 @@ internal static class ArchParameters {
         LocalText.Culture.WithDigits(string.Join(", ", (state.Arch.Row.Piers.IsEmpty ? [state.Pier] : state.Arch.Row.Piers).Map(static pier => pier.ToString("0.######", CultureInfo.InvariantCulture))))) {
         Help = "Widths of the piers in order, repeated along the row. A number is in the units of the document, any other length names its own",
         Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "0.6, 60cm, 2'6\"" }),
-        Write = Some<Func<ArchState, string, Fin<ArchState>>>(static (state, text) => Widths(state, text, [',', ';', '،', '؛']).BindFail(_ => Widths(state, text, null))
+        Write = Some<Func<ArchState, string, Fin<ArchState>>>(static (state, text) => Widths(state, text, [',', ';', '،', '؛']).BindFail(_ => Widths(state, text, []))
             .Bind(piers => state.Arch.Rowed(state.Arch.Row with { Piers = piers })).Map(state.With)),
     };
 
-    private static Fin<Seq<double>> Widths(ArchState state, string text, char[]? marks)
+    private static Fin<Seq<double>> Widths(ArchState state, string text, char[] marks)
         => toSeq(text.Split(marks, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Traverse(width =>
             UnitText.ParseNumber(width).RunSafe().BindFail(_ => UnitText.ParseLength(width, LengthUnit.Meters).Map(length => Quantities.As(length, LengthUnit.Meters) / state.Metres).RunSafe())).As();
 
