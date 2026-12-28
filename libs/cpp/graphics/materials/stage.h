@@ -583,7 +583,10 @@ static inline auto number_of(const metal::vec<float, N> held) -> metal::vec<floa
     return held;
 }
 
-static inline auto number_of(const float held) -> float { return metal::min(held, FLT_MAX); }
+static inline auto number_of(const float held) -> float {
+#pragma METAL fp math_mode(safe)
+    return held > FLT_MAX ? FLT_MAX : held;
+}
 
 #define HELD_TEXEL(name, number, lanes, start, weight, type, member, ...) .name = number_of(held.member),
 #define AROUND_TEXEL(name, ...) .name = number_of(around.name),
