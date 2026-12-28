@@ -26,6 +26,10 @@ public static class HostedGroups {
             => scope => Mount(scope, groups.IsEmpty ? Group.Derived<TState>() : groups, clock, state(scope), actions);
     }
 
+    public static HostView.Page Page<TState>(Preference<TState> settings, CommandPresentation presentation, TimeProvider clock, params Seq<Group<TState>> groups)
+        where TState : notnull
+        => new() { Identity = typeof(TState), Presentation = presentation, Kind = PageDialog.Options, Children = [groups.In(clock, _ => settings.State)] };
+
     public static IO<Seq<Command<TState>>> History<TState>(HistoryBinding history) where TState : notnull
         => IO.pure(Seq(
             Command<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(unit), s_options),

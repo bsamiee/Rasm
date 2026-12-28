@@ -316,7 +316,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
 
     public override bool Hidden => Excluded || Built.ForAll(static built => built.Hosted.Hidden);
 
-    private Guid Identity => Conversions.Unset(Built.Map(static built => built.View.Identity.GUID));
+    private Guid Identity => Conversions.Unset(Built.Map(static built => built.View.Id));
 
     private bool Excluded => !GetPostEffects(_stage).Any(listed => listed.Id == PostEffectId && listed.IsSelected && (_stage is PostEffectType.ToneMapping || listed.Shown));
 

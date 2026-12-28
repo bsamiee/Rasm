@@ -27,7 +27,7 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
 
     internal static IO<Unit> Load(ViewCatalog catalog)
         => IO.lift(static () => Session.Current).Bind(session => Scopes.Replace(Registration(session),
-            from identified in IO.lift(catalog.Rows.Bind(Tree).Traverse(static view => Conversions.Identified(view.Identity)).As())
+            from identified in IO.lift(toSeq(catalog.Rows.OfType<HostView.Panel>()).Traverse(static panel => Conversions.Identified(panel.Identity)).As())
             from registered in unless(RhinoApp.IsRunningHeadless, catalog.Registered).As()
             select catalog)).Map(unit).Scoped().OnMainThread;
 
@@ -37,8 +37,6 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
     private Seq<T> Listed<T>() where T : HostView => toSeq(Rows.OfType<T>()).Filter(static view => view.Presentation.Platforms.IsCurrent).Strict();
 
     private static IO<Seq<T>> Loaded<T>() where T : HostView => IO.lift(static () => Current.Map(static catalog => catalog.Listed<T>()));
-
-    private static Seq<HostView> Tree(HostView view) => view is HostView.Page page ? Seq(view) + page.SubPages.Bind(Tree) : [view];
 
     private IO<Unit> Registered
         => from panels in IO.lift(() => Conversions.Unique(Listed<HostView.Panel>(), static panel => panel.Identity.GUID))

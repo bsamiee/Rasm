@@ -67,8 +67,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
                state.Read.Map(targets => targets.Bind(declared.Subjects).Filter(static box => box.IsValid).Strict()), model.Pictures,
                signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(value: false)))))
            from host in use(() => new ViewportPaneHost(control.Host, doc, area) { PointerDepth = declared.PointerDepth })
-           from preference in declared.Layout
-           from dock in DockedPane.Joined(doc, panel, preference)
+           from dock in DockedPane.Joined(doc, panel, declared.Layout)
            from session in use(declared.Interface.Open(host, store, dock.Layout, declared.Clock))
            from seated in opened.SwapIO(_ => Some(host))
            let refresh =

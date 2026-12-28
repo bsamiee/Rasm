@@ -31,9 +31,9 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
     // --- [IDENTITY]
 
-    Guid ICollapsibleSection.Id => _section.View.Identity.GUID;
+    Guid ICollapsibleSection.Id => _section.View.Id;
 
-    public override string SettingsTag => _section.View.Identity.GUID.ToString("D", CultureInfo.InvariantCulture);
+    public override string SettingsTag => _section.View.Id.ToString("D", CultureInfo.InvariantCulture);
 
     public override LocalizeStringPair Caption => _section.View.Title;
 

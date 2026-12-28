@@ -67,9 +67,8 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
 
     private string Named => Interface.Tools.Head.Map(static tool => tool.Name).IfNone(Identity.Name);
 
-    internal IO<Preference<SessionLayout>> Layout
-        => IO.lift(() => Preference.Current(
-            new Key.Named(Identity.FullName ?? Identity.Name), new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name)))));
+    internal Preference<SessionLayout> Layout
+        => Preference.Current(new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))), Some<Key>(new Key.Named(Identity.FullName ?? Identity.Name)));
 
     // --- [SESSIONS]
 

@@ -20,6 +20,7 @@ using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.UI;
 using Rhino.UI.Forms;
+using UUIDNext;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
@@ -118,6 +119,8 @@ public closed record HostView {
     public Option<Condition<RowScope>> Visible { get; init; }
     public Seq<Func<RowScope, IO<Mounted>>> Children { get; init; }
 
+    public Guid Id => IdOf(Identity);
+
     public LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
 
     public string HelpUrl => Conversions.Unset(HelpTopic.Of(Help).Map(static string (topic) => topic));
@@ -125,8 +128,7 @@ public closed record HostView {
     public IO<Unit> ShowHelp => HelpTopic.Of(Help).Traverse(static topic => topic.Show).As().Map(static _ => unit);
 
     public IO<Mounted> Open(RowScope scope)
-        => from identified in IO.lift(Conversions.Identified(Identity))
-           from stacked in HostedView.Stacked(Children, scope)
+        => from stacked in HostedView.Stacked(Children, scope)
            let rules = Visible.ToSeq() + Enabled.ToSeq()
            let evaluated = Evaluated(scope, stacked.Content)
            from applied in rules.IsEmpty ? unitIO : evaluated
@@ -134,6 +136,9 @@ public closed record HostView {
                Listen = stacked.Listen >> Monoid.combine(rules.Map(rule => rule.Changed(scope))).Within(_ => evaluated),
                Reread = stacked.Reread >> evaluated,
            };
+
+    internal static Guid IdOf(Type identity)
+        => Conversions.Identified(identity).IfFail(_ => Uuid.NewNameBased(Session.Product.IfFail(static _ => Guid.Empty), identity.FullName ?? identity.Name));
 
     private IO<Unit> Evaluated(RowScope scope, Control content)
         => from shows in Condition.Applies(Visible, scope)
@@ -180,7 +185,7 @@ public sealed record Mounted(Control Content) {
 public sealed record RowScope(Type Identity, Option<RhinoDoc> Document, CommitMode Mode) {
     public IO<RhinoDoc> DocumentIO => IO.lift(() => Conversions.Required(Document, subject: Identity));
 
-    public Fin<SettingsNode> Settings => SettingsNode.Current.Map(node => node.Child(Identity.GUID.ToString("D", CultureInfo.InvariantCulture)));
+    public Fin<SettingsNode> Settings => SettingsNode.Current.Map(node => node.Child(HostView.IdOf(Identity).ToString("D", CultureInfo.InvariantCulture)));
 }
 
 public closed record CommitMode {

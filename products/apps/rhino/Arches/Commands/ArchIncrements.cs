@@ -14,13 +14,13 @@ namespace Arches.Commands;
 
 internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = false) {
     private static readonly Atom<ArchIncrements> s_current = Atom(new ArchIncrements());
+    private static readonly Preference<ArchIncrements> s_stored = Preference.Current(new ArchIncrements());
     private static readonly int s_binaryPrecision = double.ILogB(1d / (double.BitIncrement(1d) - 1d));
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_current).Signal();
 
     internal static CommandDefinition Definition { get; } = new(nameof(ArchIncrements), static run =>
-        from store in Store
-        from current in store.Read
+        from current in s_stored.Read
         from next in Prompt.Choose("Arch increments", IO.pure(current with { Enabled = !current.Enabled }), PromptOptions.Choose([
             ("Units", static _ => IO.pure(new ArchIncrements())),
             ("Span", static _ => IO.pure(new ArchIncrements(PartsOfSpan: true))),
@@ -28,7 +28,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
             ("Toggle", _ => IO.pure(current with { Enabled = !current.Enabled })),
             ("ChangeUnits", _ => IO.pure(new ArchIncrements(PartsOfSpan: !current.PartsOfSpan))),
         ])).Ask(run.Document)
-        from saved in store.Write(next)
+        from saved in s_stored.Write(next)
         from changed in Applied(next)
         from told in CommandRun.Tell((next.Enabled, next.PartsOfSpan) switch {
             (true, true) => "Arch increments in parts of the span",
@@ -43,7 +43,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
 
     internal static ArchIncrements Current => s_current.Value;
 
-    internal static IO<Unit> Load => Store.Bind(static store => store.Read.Bind(Applied));
+    internal static IO<Unit> Load => s_stored.Read.Bind(Applied);
 
     internal static CommandItem<Macro>.Run Item => Definition.Item with {
         Action = Macro.Of(Definition, ScriptWord.Enter),
@@ -54,8 +54,6 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
         Alternate = new CommandItem<Macro>.Run(Definition.Presentation with { Caption = "Change increment units" },
             Macro.Of(Definition, ScriptWord.Create("ChangeUnits"))),
     };
-
-    private static IO<Preference<ArchIncrements>> Store => IO.lift(static () => Preference.Current(new Key.Named(nameof(ArchIncrements)), new ArchIncrements()));
 
     private static IO<Unit> Applied(ArchIncrements next) => s_current.SwapMaybeIO(prior => prior == next ? None : Some(next)).Map(unit);
 

@@ -60,13 +60,15 @@ public closed record PreferenceSource {
 }
 
 public sealed class Preference<T> where T : notnull {
-    private sealed record Layer(T Value);
+    private sealed record Layer(Atom<T> Shown, T Applied, T Prior);
 
+    private readonly Func<T, T, bool> _same;
     private readonly Ref<Seq<Layer>> _layers = Ref(Seq<Layer>());
     private readonly Option<IO<Unit>> _reset;
 
-    internal Preference(IO<T> read, Func<T, IO<Unit>> write, HostEvent<Unit> signal, Option<T> fallback = default, Option<IO<Unit>> reset = default) {
-        (Read, Store, Signal) = (read, write, signal);
+    internal Preference(IO<T> read, Func<T, IO<Unit>> write, HostEvent<Unit> signal, Option<T> fallback = default, Option<IO<Unit>> reset = default,
+        Option<Func<T, T, bool>> same = default) {
+        (Read, Store, Signal, _same) = (read, write, signal, same.IfNone(static () => Preference.Same));
         _reset = reset || fallback.Map(value => Write(value));
     }
 
@@ -91,20 +93,40 @@ public sealed class Preference<T> where T : notnull {
     public IO<IO<Unit>> Swap(T value) => Read.Bind(prior => Swap(prior, value));
 
     private IO<IO<Unit>> Swap(T prior, T value)
-        => Preference.Same(prior, value)
+        => _same(prior, value)
             ? IO.pure(unitIO)
-            : Preference.Exchange(Store(value), Read.Bind(current => Preference.Same(current, prior) ? unitIO : Store(prior)));
+            : Preference.Exchange(Store(value), Read.Bind(current => _same(current, prior) ? unitIO : Store(prior)));
 
-    public IO<Unit> Held(T value)
-        => Scopes.Acquired(
-            (from prior in Read
-             from written in Swap(prior, value)
-             let layer = new Layer(value)
-             from added in _layers.Exchange(layers => layers.IsEmpty ? [new Layer(prior), layer] : layers.Add(layer))
-             select layer).OnMainThread,
-            layer => _layers.Exchange(layers => layers.Count <= 2 ? [] : layers.Filter(held => !ReferenceEquals(held, layer)).Strict())
-                .Bind(layers => layers.Last.Exists(top => ReferenceEquals(top, layer)) ? Write(layers[^2].Value) : unitIO).OnMainThread)
-            .Map(unit);
+    // --- [HOLDS]
+
+    public IO<Unit> Held(T value) => Held(Atom(value));
+
+    public IO<Unit> Held(Atom<T> shown)
+        => Scopes.Acquired(Written(shown, shown.Value, claim: true).Map(_ => shown), Released)
+            .Bind(held => HostEvent.Of(held).Within(value => Written(held, value, claim: false)));
+
+    private IO<Unit> Written(Atom<T> shown, T value, bool claim)
+        => Read.Bind(live => {
+            Seq<Layer> held = _layers.Value;
+            Seq<Layer> active = held.Last.Exists(layer => _same(live, layer.Applied)) ? held : [];
+            bool top = active.Last.Exists(layer => ReferenceEquals(layer.Shown, shown));
+            return when(top || claim, (_same(live, value) ? IO.pure(live) : Write(value) >> Read)
+                .Bind(applied => _layers.Exchange(_ => top
+                    ? active.Init.Add(active[^1] with { Applied = applied })
+                    : Without(active, shown).Add(new Layer(shown, applied, live))).Map(unit))).As();
+        }).OnMainThread;
+
+    private IO<Unit> Released(Atom<T> shown)
+        => _layers.Exchange(held => Without(held, shown)).Bind(prior => prior.Last.Filter(top => ReferenceEquals(top.Shown, shown)).Traverse(top =>
+            Read.Bind(live => _same(live, top.Applied)
+                ? _same(live, top.Prior) ? unitIO : Write(top.Prior)
+                : _layers.Exchange(static _ => []).Map(unit))).As().Map(unit)).OnMainThread.Uninterrupted;
+
+    private static Seq<Layer> Without(Seq<Layer> layers, Atom<T> shown)
+        => layers.Map(static (layer, index) => (Layer: layer, Index: index)).Filter(row => ReferenceEquals(row.Layer.Shown, shown)).Head.Match(
+            Some: row => layers.Take(row.Index).Concat(layers.Skip(row.Index + 1)
+                .Map((layer, position) => position is 0 ? layer with { Prior = row.Layer.Prior } : layer)).Strict(),
+            None: () => layers);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -117,12 +139,20 @@ public static class Preference {
         internal static readonly ConditionalWeakTable<HostSession, AtomHashMap<string, Lazy<Preference<T>>>> s_entries = [];
     }
 
-    public static Fin<Preference<T>> Current<T>(
-        Key key, T fallback, Option<Func<T, bool>> rule = default, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
-        => from owner in Session.Current
-           from node in SettingsNode.For(owner)
-           let entries = CurrentValues<T>.s_entries.GetValue(owner, static _ => AtomHashMap<string, Lazy<Preference<T>>>())
-           select entries.FindOrAdd(key.Identifier, () => new Lazy<Preference<T>>(() => Of(node, key, fallback, rule, migrations))).Value;
+    public static Preference<T> Current<T>(
+        T fallback, Option<Key> key = default, Option<Func<T, bool>> rule = default, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
+        Key named = key.IfNone(static () => new Key.Named(typeof(T).Name));
+        IO<Preference<T>> opened = IO.lift(() =>
+            from owner in Session.Current
+            from node in SettingsNode.For(owner)
+            let entries = CurrentValues<T>.s_entries.GetValue(owner, static _ => AtomHashMap<string, Lazy<Preference<T>>>())
+            select entries.FindOrAdd(named.Identifier, () => new Lazy<Preference<T>>(() => Of(node, named, fallback, rule, migrations))).Value);
+        return new(
+            opened.Bind(static held => held.Read),
+            value => opened.Bind(held => held.Store(value)),
+            new HostEvent<Unit>(named.Identifier, deliver => opened.Bind(held => held.Signal.Subscribe(deliver))),
+            reset: Some(opened.Bind(static held => held.Reset)));
+    }
 
     public static Preference<T> Of<T>(
         PreferenceSource source, Key key, T fallback, Option<Func<T, bool>> rule = default, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
@@ -148,12 +178,12 @@ public static class Preference {
             fallback: Some(fallback));
     }
 
-    public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> changed = default) where T : notnull
+    public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> changed = default, Option<Func<T, T, bool>> same = default) where T : notnull
         => changed.Match(
-            Some: signal => new Preference<T>(read, write, signal),
+            Some: signal => new Preference<T>(read, write, signal, same: same),
             None: () => {
                 Atom<uint> writes = Atom(0u);
-                return new Preference<T>(read, value => write(value) >> writes.SwapIO(static count => unchecked(count + 1)).Map(unit), HostEvent.Of(writes).Signal());
+                return new Preference<T>(read, value => write(value) >> writes.SwapIO(static count => unchecked(count + 1)).Map(unit), HostEvent.Of(writes).Signal(), same: same);
             });
 
     public static Preference<T> Shared<T>(RhinoDoc doc, object key, Preference<T> target) where T : notnull => doc.RuntimeData.GetValue((typeof(Preference<T>), key), _ => target);
