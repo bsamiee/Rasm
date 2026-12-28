@@ -137,7 +137,7 @@ internal static class QueuePlanning {
                                from ready in RenderFinding.Accepted(run.Findings.Filter(static finding => finding.Jobs.IsEmpty))
                                select QueueRun.Start(workspace.Document, workspace.Queue.Target);
         return PanelLayout.Stage(layout, title, [
-            .. run.Other.Map(other => Other(other, form)).ToSeq(),
+            .. run.Other.Map(Other).ToSeq(),
             overview, views,
             .. workspace.Chosen.Map(entry => CameraRows.Section(workspace, entry)).ToSeq(),
             .. run.Findings.IsEmpty && workspace.View.Region.IsNone ? Seq<View>() : Seq<View>(form with { Groups = [Checks, Region] }),
@@ -148,7 +148,7 @@ internal static class QueuePlanning {
                 PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Review"), QueueSession.Review(workspace.Document))).ToSeq()], hint);
     }
 
-    private static CollectionView<OtherRun> Other(OtherRun other, Form<Workspace> form) {
+    private static CollectionView<OtherRun> Other(OtherRun other) {
         Key key = new Key.Named(nameof(RunReading.Other));
         Option<ItemPicture> picture = from serial in other.DocumentSerial
                                       from entry in other.Entry

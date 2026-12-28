@@ -90,7 +90,7 @@ public sealed class AssistantTests {
     [Fact]
     public Task RotatedBoundsExcludeTheMissingCornerAndLengthIncludesBothLegs()
         => RhinoHost.RunAsync(IO.lift(static () => {
-            ITypeAssistant<Elbow> assistant = Assert.IsAssignableFrom<ITypeAssistant<Elbow>>(TypeAssistantServer.Find<Elbow>());
+            ITypeAssistant<Elbow> assistant = Assert.IsType<ITypeAssistant<Elbow>>(TypeAssistantServer.Find<Elbow>(), exactMatch: false);
             Transform turn = Transform.Rotation(double.Pi / 4, Vector3d.ZAxis, Point3d.Origin);
             ModelGrid.Size.Select(ModelGrid.Size).Sample((width, height) => {
                 using Elbow elbow = Elbow.Of(width, height);

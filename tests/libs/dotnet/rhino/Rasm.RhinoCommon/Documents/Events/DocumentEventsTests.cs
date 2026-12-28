@@ -19,9 +19,9 @@ public sealed class DocumentEventsTests {
              from additions in DocumentEvents.ObjectAdded.WithHeadless().Subscribe(change => added.Swap(held => held.Add(change)))
              from replacements in DocumentEvents.ObjectReplacing.WithHeadless().Subscribe(change => replaced.Swap(held => held.Add(change)))
              from point in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-             let first = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(point)).RuntimeSerialNumber
+             let first = Assert.IsType<RhinoObject>(doc.Objects.FindId(point), exactMatch: false).RuntimeSerialNumber
              from moved in Calls.Accepted(() => doc.Objects.Replace(point, new Point3d(1, 0, 0)))
-             let second = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(point)).RuntimeSerialNumber
+             let second = Assert.IsType<RhinoObject>(doc.Objects.FindId(point), exactMatch: false).RuntimeSerialNumber
              from purged in Calls.Accepted(() => doc.Objects.Purge(second) && doc.Objects.Purge(first))
              from observed in IO.lift(() => {
                  Assert.Contains(new ObjectRevision(point, first), added.Value.Map(static change => change.Revision));
@@ -89,7 +89,7 @@ public sealed class DocumentEventsTests {
             from cancelled in IO.lift(() => work.Scope.Source.Cancel())
             from result in doc.WhileOpen(IO.liftAsync(static environment => Task.Delay(Timeout.InfiniteTimeSpan, TimeProvider.System, environment.Token).ToUnit()))
                 .Scoped(Some(work.Scope)).Try().Run().As()
-            select result));
+            select result)).WaitAsync(TestContext.Current.CancellationToken);
         Assert.True(outcome.RequireFailure().Is(Errors.Cancelled));
     }
 }

@@ -152,7 +152,7 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
             from attributes in use(() => new ObjectAttributes { LayerIndex = doc.Layers.Add(layer) })
             let locked = doc.Objects.AddPoint(Point3d.Origin, attributes)
             let ordinary = doc.Objects.AddPoint(new Point3d(3, 2, 1))
-            let serial = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(ordinary)).RuntimeSerialNumber
+            let serial = Assert.IsType<RhinoObject>(doc.Objects.FindId(ordinary), exactMatch: false).RuntimeSerialNumber
             from unknown in ObjectEdits.Remove(doc, new ObjectTarget.Ids([ordinary, missing]), Prune.Purge, ObjectModes.Ignored).Try().Run().As()
             let standing = doc.Objects.Find(serial) is not null
             from partial in ObjectEdits.Remove(doc, new ObjectTarget.Ids([locked, ordinary]), Prune.Purge).Try().Run().As()

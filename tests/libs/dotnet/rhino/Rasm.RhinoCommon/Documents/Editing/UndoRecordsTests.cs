@@ -82,7 +82,7 @@ public sealed class UndoRecordsTests {
                 Some<IDisposable>(new Payload(() => ignore(ended.Swap(static rows => rows.Add(nameof(Payload)))))))
             from back in UndoRecords.Move(doc, -1)
             from running in Session.Waited(token => entered.Task.WaitAsync(token).ToUnit())
-            select unit)));
+            select unit))).WaitAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(Seq(nameof(Replay), nameof(Payload)), ended.Value);
 

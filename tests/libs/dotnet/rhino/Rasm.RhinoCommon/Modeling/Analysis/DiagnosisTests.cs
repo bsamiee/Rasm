@@ -14,7 +14,7 @@ public sealed class DiagnosisTests {
             using PolylineCurve open = new([Point3d.Origin, new(width, 0, 0), new(width, depth, 0), new(0, depth, 0), new(0, 0, gap)]);
             Diagnosis diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, open));
             using GeometryBase copy = await RhinoHost.RunAsync(diagnosis.Repair.Run(ModelGrid.Model, open));
-            Curve repaired = Assert.IsAssignableFrom<Curve>(copy);
+            Curve repaired = Assert.IsType<Curve>(copy, exactMatch: false);
             Assert.Equal(!beyond, diagnosis.Defects.Exists(static defect => defect.Kind == DefectKind.OpenCurve));
             Assert.Equal((!beyond, false), (repaired.IsClosed, open.IsClosed));
             Assert.Equal(2d * (width + depth), repaired.GetLength(), 2d * ModelGrid.Model.Absolute);

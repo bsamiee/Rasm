@@ -69,12 +69,12 @@ internal static class LightingSetups {
                    select kept),
         ("Import", from file in Setup(run.Document, FileChoice.Open, "Reference.Import")
                    from place in Placed(run.Document)
-                   from kept in Kept(run.Document, Path.GetFileNameWithoutExtension(file.To()), said => Saved.Import(Some(run.Document), file, place, Some(said)))
+                   from kept in Kept(Path.GetFileNameWithoutExtension(file.To()), said => Saved.Import(Some(run.Document), file, place, Some(said)))
                    select kept),
         ("Export", Standing(run, static (command, _, lighting) =>
             Setup(command.Document, FileChoice.Save, "Reference.Save").Bind(file => FilePublication.Write(file, lighting, LightingSetup.Json)))),
         ("Rename", Choosing(run, static (command, setup) => GradeCommands.Named(command.Document, Some(setup.Name), "Reference.Name")
-            .Bind(name => Kept(command.Document, name, said => Saved.Save(Some(command.Document), setup with { Name = name }, Some(said)))))),
+            .Bind(name => Kept(name, said => Saved.Save(Some(command.Document), setup with { Name = name }, Some(said)))))),
         ("Delete", Choosing(run, static (command, setup) => {
             string said = Said("Undo.Reference.Deleted", setup.Name);
             return Saved.Delete(Some(command.Document), setup, Some(said)) >> Notice.Tell(said);
@@ -85,10 +85,10 @@ internal static class LightingSetups {
     internal static IO<Unit> Added(RhinoDoc doc, string suggested, LightingSetup lighting)
         => from name in GradeCommands.Named(doc, Some(suggested), "Reference.Name")
            from place in Placed(doc)
-           from kept in Kept(doc, name, said => Saved.Add(Some(doc), name, place, lighting, Some(said)))
+           from kept in Kept(name, said => Saved.Add(Some(doc), name, place, lighting, Some(said)))
            select kept;
 
-    private static IO<Unit> Kept(RhinoDoc doc, string name, Func<string, IO<PresetEntry<LightingSetup>>> save) {
+    private static IO<Unit> Kept(string name, Func<string, IO<PresetEntry<LightingSetup>>> save) {
         string said = Said("Undo.Reference.Kept", name);
         return save(said).Bind(_ => Notice.Tell(said));
     }

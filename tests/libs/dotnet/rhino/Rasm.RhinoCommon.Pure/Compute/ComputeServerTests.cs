@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Rasm.RhinoCommon.Compute;
 using Rasm.RhinoCommon.Units;
 using Rasm.Testing;
 using Rasm.Traversals;

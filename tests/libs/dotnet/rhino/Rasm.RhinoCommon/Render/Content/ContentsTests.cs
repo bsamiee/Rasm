@@ -54,7 +54,7 @@ public sealed class ContentsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ARefusedCommitPutsBackTheDataAMaterialHeldAndLeavesNoneWhereItHeldNone() {
-        ContentData<string> finish = new(Guid.NewGuid(), Assert.IsAssignableFrom<JsonTypeInfo<string>>(JsonSerializerOptions.Default.GetTypeInfo(typeof(string))));
+        ContentData<string> finish = new(Guid.NewGuid(), Assert.IsType<JsonTypeInfo<string>>(JsonSerializerOptions.Default.GetTypeInfo(typeof(string)), exactMatch: false));
         Error refusal = Error.New(nameof(Commits));
         Seq<Option<string>> held = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(doc =>
             from registered in finish.Register

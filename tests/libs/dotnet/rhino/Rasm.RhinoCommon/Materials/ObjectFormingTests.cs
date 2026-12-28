@@ -43,6 +43,6 @@ public sealed class ObjectFormingTests(Fixtures fixtures) {
         Assert.Equal<Seq<Guid>>([[shared, shared], [own, shared]], worn);
 
         static IO<Seq<Guid>> Worn(RhinoDoc doc, Seq<Guid> walls)
-            => IO.lift(() => walls.Map(id => Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(id)).GetRenderMaterial(frontMaterial: true)?.Id ?? Guid.Empty).Strict());
+            => IO.lift(() => walls.Map(id => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).GetRenderMaterial(frontMaterial: true)?.Id ?? Guid.Empty).Strict());
     }
 }

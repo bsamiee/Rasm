@@ -11,7 +11,7 @@ public sealed class SelectionSetTests {
     [Fact]
     public async Task ARefusedReplacementKeepsTheSelectionAndARemovalKeepsThePersistentStateOfTheRest() {
         (Guid owner, Fin<Unit> refused, Seq<int> held, Seq<int> left) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
-            Seq<int> States(params Seq<Guid> ids) => ids.Map(id => Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(id)).IsSelected(false)).Strict();
+            Seq<int> States(params Seq<Guid> ids) => ids.Map(id => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).IsSelected(false)).Strict();
             return from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
                    let other = doc.Objects.AddPoint(new Point3d(2, 3, 5))
                    let owner = doc.Objects.AddLine(Point3d.Origin, new Point3d(2, 3, 5))

@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using Rasm.RhinoCommon.Compute;
 using Rasm.Testing;
 using Rhino.Geometry;
 using Xunit;
