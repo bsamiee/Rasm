@@ -1146,11 +1146,11 @@ auto look_json(const Catalog& catalog, const Definition& definition, const glz::
     const auto stated = [&](std::string_view group, const std::string& at) {
         return member(row, group).and_then([&](const glz::generic& held) { return member(held, at).transform([](const glz::generic& found) static { return found; }); });
     };
+    const auto number = [](const glz::generic& held) static {
+        const auto* const lanes = held.get_if<glz::generic::array_t>();
+        return lanes != nullptr && lanes->size() == 1U ? lanes->front() : held;
+    };
     const auto leaf = [&](const material_parameter& parameter, const std::string& at) {
-        const auto number = [](const glz::generic& held) static {
-            const auto* const lanes = held.get_if<glz::generic::array_t>();
-            return lanes != nullptr && lanes->size() == 1U ? lanes->front() : held;
-        };
         const auto driven = [&](glz::generic held) {
             const auto field = member(held, "field").transform([&](const glz::generic& driver) {
                 const auto stage = text_in(driver, "stage");
@@ -1161,9 +1161,21 @@ auto look_json(const Catalog& catalog, const Definition& definition, const glz::
             set(held.get_object(), "field", field);
             return parameter.kind == material_parameter_kind_field ? field.value_or(glz::generic{}) : held;
         };
-        return stated("values", at).transform(number).or_else([&] { return stated("follows", at).transform(driven); }).or_else([&] { return stated("responses", at); }).or_else([&] {
-            return stated("pictures", at);
-        });
+        const auto lanes = [&](const glz::generic& followers) {
+            const auto fixed = stated("values", at).value_or(glz::generic(glz::generic::array_t(parameter.lanes, glz::generic(0.0))));
+            const auto following = std::views::indices(parameter.lanes)
+                                   | std::views::transform([&](std::uint32_t lane) { return member(followers, indexed(at, lane)).transform(driven); })
+                                   | std::ranges::to<std::vector>();
+            return std::ranges::any_of(following, [](const auto& lane) static { return lane.has_value(); })
+                       ? std::optional{glz::generic(std::views::zip_transform([](const auto& lane, const glz::generic& held) static { return lane.value_or(held); }, following, fixed.get_array())
+                                                    | std::ranges::to<glz::generic::array_t>())}
+                       : std::nullopt;
+        };
+        const auto each_lane = parameter.lanes > 1U ? member(row, "follows").and_then(lanes) : std::nullopt;
+        return each_lane.or_else([&] { return stated("values", at).transform(number); })
+            .or_else([&] { return stated("follows", at).transform(driven); })
+            .or_else([&] { return stated("responses", at); })
+            .or_else([&] { return stated("pictures", at); });
     };
     const auto one = [&](const material_parameter& parameter, const Definition* _Nullable part, const std::string& at) {
         const auto inner = [&] -> std::optional<glz::generic> {
@@ -1174,8 +1186,16 @@ auto look_json(const Catalog& catalog, const Definition& definition, const glz::
         return part != nullptr ? inner() : leaf(parameter, at);
     };
     const auto counted = [&](const material_parameter& parameter, const Definition* _Nullable part, const std::string& at) {
-        const auto entries =
-            std::views::indices(parameter.count) | std::views::transform([&](std::uint32_t index) { return one(parameter, part, indexed(at, index)); }) | std::ranges::to<std::vector>();
+        const auto together = stated("values", at);
+        const auto lanes = [&](std::uint32_t index) {
+            return together.and_then([&](const glz::generic& all) {
+                auto own = all.get_array() | std::views::drop(index * parameter.lanes) | std::views::take(parameter.lanes) | std::ranges::to<glz::generic::array_t>();
+                return own.empty() ? std::nullopt : std::optional{number(glz::generic(std::move(own)))};
+            });
+        };
+        const auto entries = std::views::indices(parameter.count)
+                             | std::views::transform([&](std::uint32_t index) { return one(parameter, part, indexed(at, index)).or_else([&] { return lanes(index); }); })
+                             | std::ranges::to<std::vector>();
         const auto absent = part != nullptr ? glz::generic(glz::generic::object_t{}) : glz::generic(0.0);
         return std::ranges::any_of(entries, [](const auto& entry) static { return entry.has_value(); })
                    ? std::optional{glz::generic(entries | std::views::transform([&](const auto& entry) { return entry.value_or(absent); }) | std::ranges::to<glz::generic::array_t>())}
