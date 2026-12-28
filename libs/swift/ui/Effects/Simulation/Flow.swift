@@ -1,14 +1,15 @@
 internal import Algorithms
 internal import CoreGraphics
+internal import Encoding
 internal import Interface
 internal import MemberwiseInit
 public import Rendering
-public import ShadingLayout
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct Swirl: FieldDesign {
+internal struct Swirl: Codable, FieldDesign {
     let center: SIMD2<Float>
     let turning: Float
     let drawing: Float
@@ -26,13 +27,13 @@ private struct Swirl: FieldDesign {
     }
 }
 
-@MemberwiseInit(.public) public struct PointerPush: FieldSource {
-    public enum Reading: Hashable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct PointerPush: FieldSource {
+    public enum Reading: String, Codable, Hashable, Sendable {
         case velocity
         case cover
     }
 
-    @MemberwiseInit(.public) public struct Sample: Hashable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Sample: Hashable, Sendable {
         @Init(label: "at") public var place: UnitPoint
         public var time: Double
     }

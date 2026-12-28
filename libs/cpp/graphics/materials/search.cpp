@@ -774,7 +774,7 @@ extern "C" auto material_search_find(
 }
 
 extern "C" auto material_matches_rank(const material_matches* matches,
-    const Appearance_measurement* _Nullable const* looks,
+    const Appearance_measurement* _Nullable const* _Nonnull looks,
     const material_likeness* likeness,
     float least,
     material_matches* _Nullable* _Nonnull ranked,

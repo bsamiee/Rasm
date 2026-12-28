@@ -16,24 +16,27 @@
 
 #include "domain.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/filters/distance_transform.h"
+#include "graphics/imaging/filters/distance_transform.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "sky_view.h"
 
+using graphics::imaging::Nearest_sites;
 using graphics::imaging::region_extent;
 using graphics::imaging::region_of;
 using graphics::scheduling::as_role;
 using graphics::scheduling::every;
-using graphics::scheduling::greatest_finite;
 using graphics::scheduling::halved;
-using graphics::scheduling::least_normal;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
 using graphics::scheduling::sized;
 using graphics::scheduling::stated;
+using graphics::scheduling::storage;
 using graphics::scheduling::texture;
 using graphics::scheduling::within;
 using graphics::scheduling::within_limits;
@@ -48,9 +51,7 @@ auto accepted(const imaging_relief& asked, const scheduling_request& request) ->
     const auto [left, top, right, bottom] = region_of(asked.region, request.width, request.height);
     const bool carries = request.wanted >> std::uint32_t{imaging_relief_role_carried} != 0U;
     return every(sized(request, relief_side),
-        within("domain.texel_size.x", double{asked.domain.texel_size.x}, least_normal, greatest_finite),
-        within("domain.texel_size.y", double{asked.domain.texel_size.y}, least_normal, greatest_finite),
-        within_limits(asked, asked.relaxation.passes, asked.channel, asked.sky_view.slices, asked.sky_view.steps),
+        within_limits(asked, asked.domain, asked.relaxation.passes, asked.channel, asked.sky_view.slices, asked.sky_view.steps),
         within("region.left", left, 0.0, right - 1.0),
         within("region.top", top, 0.0, bottom - 1.0),
         within("region.right", right, 1.0, request.width),
@@ -61,32 +62,31 @@ auto accepted(const imaging_relief& asked, const scheduling_request& request) ->
 // --- [HEIGHTS]
 
 auto integrated(Plan& plan, const imaging_relief& asked, const scheduling_request& request) -> Resource {
-    struct Level {
-        scheduling_resource image;
-        Resource rises;
-    };
-
+    constexpr imaging_distance_transform covered{.first = 1U << 3U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}};
     const auto whole = plan.picture(scheduling_format_rg32_float);
     const auto normals = plan.supplied(imaging_relief_role_normals);
-    const auto risen = [&](const scheduling_resource& image, Resource stated_normals, Resource finer) {
-        return Level{.image = image, .rises = plan.run({.function = "relief_rises"}, image, {.resources = {stated_normals, finer}, .records = {Record{}, Record{asked.domain}}})};
-    };
-    std::vector levels{risen(whole, normals, Resource::none)};
-    std::ranges::for_each(std::views::indices(std::bit_width(std::max(request.width, request.height) - 1U)), [&](int) {
-        const auto finer = levels.back();
-        levels.push_back(risen(halved(finer.image), Resource::none, finer.rises));
+    const auto sites = asked.complete != 0U ? Resource::none : Nearest_sites::of(plan, covered, normals, request.width, request.height).storage;
+    const auto levels = std::views::indices(static_cast<std::uint32_t>(std::bit_width(std::max(request.width, request.height) - 1U)) + 1U);
+    const auto rises = std::ranges::fold_left(levels, std::vector<Resource>{}, [&](std::vector<Resource> made, std::uint32_t level) {
+        const auto image = halved(whole, level);
+        const auto target = plan.scratch(image);
+        plan.add({.function = "relief_rises", .grid = {image.extent[0], image.extent[1], 1U}, .cut = scheduling_axis_flags_all},
+            {texture(0U, target, scheduling_access_written), texture(1U, made.empty() ? normals : Resource::none), texture(2U, made.empty() ? Resource::none : made.back()), storage(2U, sites)},
+            {.records = {Record{}, Record{asked.domain}}});
+        made.push_back(target);
+        return made;
     });
     const auto passes = asked.relaxation.passes;
-    const auto settled = [&](scheduling_resource image, bool last) {
+    const auto settled = [&](std::uint32_t level, bool last) {
+        auto image = halved(whole, level);
         image.format = scheduling_format_r32_float;
         return last ? as_role(imaging_relief_role_heights, image) : image;
     };
-    const auto solved = std::ranges::fold_left(std::views::indices(levels.size()) | std::views::reverse, Resource::none, [&](Resource coarse, std::size_t index) {
-        return plan.run({.function = "relief_heights"}, settled(levels[index].image, index == 0U && passes == 0U), {.resources = {levels[index].rises, coarse}});
+    const auto solved = std::ranges::fold_left(levels | std::views::reverse, Resource::none, [&](Resource coarse, std::uint32_t level) {
+        return plan.run({.function = "relief_heights"}, settled(level, level == 0U && passes == 0U), {.resources = {rises[level], coarse}});
     });
     return std::ranges::fold_left(std::views::indices(passes), solved, [&](Resource held, std::uint32_t pass) {
-        return plan.run(
-            {.function = "relief_relaxation"}, settled(whole, pass + 1U == passes), {.resources = {levels.front().rises, held}, .records = {Record{asked.relaxation}, Record{asked.domain}}});
+        return plan.run({.function = "relief_relaxation"}, settled(0U, pass + 1U == passes), {.resources = {rises.front(), held}, .records = {Record{asked.relaxation}, Record{asked.domain}}});
     });
 }
 
@@ -187,11 +187,11 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
     const auto shaded = [&] {
         const bool meshed = plan.holds(imaging_relief_role_mesh_positions);
         const auto target = plan.result(imaging_relief_role_normals, plan.picture(scheduling_format_rgba16_float));
-        std::vector read{heights};
+        std::vector read{heights, Resource::none, Resource::none, Resource::none};
         std::ranges::transform(std::views::iota(std::uint32_t{imaging_relief_role_mesh_positions}, std::uint32_t{imaging_relief_role_planes}), std::back_inserter(read), [&](std::uint32_t role) {
             return meshed ? plan.required(role, plan.picture(scheduling_format_any)) : Resource::none;
         });
-        plan.update(over(meshed ? "height_normals_projected" : "height_normals", reduces), target, {.resources = read, .records = {Record{}, Record{asked.domain}}}, writes(reduces));
+        plan.update(over("height_normals", reduces), target, {.resources = read, .records = {Record{}, Record{asked.domain}}}, writes(reduces));
         return target;
     };
     reduce_normals(plan, plan.holds(imaging_relief_role_normals) ? plan.supplied(imaging_relief_role_normals) : shaded(), asked, request);
@@ -229,7 +229,7 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_relief_plan(const imaging_relief* relief, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
+extern "C" auto imaging_relief_plan(const imaging_relief* relief, const scheduling_request* request, void* _Nullable room, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return stated([&] { return accepted(*relief, *request).transform([&] { return measured(*relief, *request); }); }, storage, size, refusal);
+    return stated([&] { return accepted(*relief, *request).transform([&] { return measured(*relief, *request); }); }, room, size, refusal);
 }

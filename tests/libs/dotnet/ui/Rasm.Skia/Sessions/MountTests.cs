@@ -61,7 +61,7 @@ public sealed class MountTests(RasterFixture raster) {
     public void APanelBelowItsMinimumHeightCannotReceiveFocusAndCanReturn() {
         Key edit = new Key.Named("edit");
         PaneContent inspector = Floating(Pane, Button(edit, unitIO)) with {
-            Height = Fixed(140f) with { Limits = new Limits(Some(new StyleLength(120f)), None) },
+            Height = Fixed(140f) with { Min = new StyleLength(120f) },
         };
         Mount closed = Over(height: 100f).Show([inspector], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
@@ -342,7 +342,7 @@ public sealed class MountTests(RasterFixture raster) {
         Drop files = Drop.Of<Seq<FileSystemInfo>>((_, _, _) => Counted(transferred));
         Mount mounted = Opened(new View.Layers { Width = Fixed(100f), Height = Fixed(40f), Behavior = Behavior.None with { Drop = files } });
         InputEvent.Drop input = new(EditPhase.Commit, new SKPoint(50f, 20f), "incompatible payload");
-        Expect.FailedReason(files.Accepted(input.Transfer, None, Placement.Inside), SkiaReason.Unfit);
+        Expect.FailedReason(files.Accepted(input.Transfer, None, DropPosition.Inside), SkiaReason.Unfit);
 
         (Mount after, Dispatch refused) = mounted.Receive(Pane, input, NodaTime.Duration.FromMilliseconds(10));
         await RanAsync(refused);
@@ -351,13 +351,13 @@ public sealed class MountTests(RasterFixture raster) {
         Assert.Equal(0, transferred.Value);
     }
 
-    public static TheoryData<float, Placement> DropBands => new() { { 10f, Placement.Before }, { 30f, Placement.Inside }, { 50f, Placement.After } };
+    public static TheoryData<float, DropPosition> DropBands => new() { { 10f, DropPosition.Before }, { 30f, DropPosition.Inside }, { 50f, DropPosition.After } };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(DropBands))]
-    public async Task AContainerDropReportsTheBandOfItsChild(float y, Placement expected) {
+    public async Task AContainerDropReportsTheBandOfItsChild(float y, DropPosition expected) {
         Key row = new Key.Named("row");
-        Atom<Seq<(Option<Key> Child, Placement At)>> handled = Atom(Seq<(Option<Key> Child, Placement At)>());
+        Atom<Seq<(Option<Key> Child, DropPosition At)>> handled = Atom(Seq<(Option<Key> Child, DropPosition At)>());
         Drop text = Drop.Of<string>((_, child, at) => handled.SwapIO(prior => prior.Add((child, at))).Map(static _ => unit)) with { Nests = true };
         View dropZone = new View.Flex(PhysicalAxis.Vertical, new View.Layers { Key = row, Width = Fixed(80f), Height = Fixed(60f) }) {
             Behavior = Behavior.None with { Drop = text },

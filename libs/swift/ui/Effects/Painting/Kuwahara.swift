@@ -1,24 +1,21 @@
+internal import Encoding
 public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Kuwahara: RenderedEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct Kuwahara: RenderedEffect {
     public var brush: imaging_kuwahara = .anisotropic
     public var radius: EffectLength? = nil
     public var uniformity: EffectLength? = nil
-    public var regions: (any MTLTexture)? = nil
-    public var form: (any MTLTexture)? = nil
+    public var regions: FieldPicture? = nil
+    public var form: FieldPicture? = nil
 
     public var appliesLimit: Bool { true }
-
-    public static func == (left: Self, right: Self) -> Bool {
-        identical(left.brush, right.brush) && (left.radius, left.uniformity) == (right.radius, right.uniformity) && left.regions === right.regions && left.form === right.form
-    }
 
     private func placed(in frame: EffectFrame, share: Double = 1) -> imaging_kuwahara {
         var placed = brush
@@ -40,6 +37,8 @@ internal import SwiftUI
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
         let brush = placed(in: frame, share: share.value).held
+        let regions = try graph.texture(laying: regions?.holding(.data), sampling: .nearest, over: textures, in: frame)
+        let form = try graph.texture(laying: form?.holding(.data), over: textures, in: frame)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(brush.plan(of: input, radii: share.picture, regions: regions, along: form, into: output))]
         }

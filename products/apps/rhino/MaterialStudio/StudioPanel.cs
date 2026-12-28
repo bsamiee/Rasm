@@ -7,7 +7,6 @@ using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
-using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -62,19 +61,11 @@ internal static class StudioTools {
             Help = "Rhino edits this kind of material itself. The copy is Physically Based and opens here.",
         });
 
-    internal static Group<StudioState> Controls { get; } = new() {
-        Shown = static state => state.Finish.IsSome,
-        Content = static (snapshot, words) => (from state in snapshot.Targets.Head
-                                               from finish in state.Finish
-                                               select MaterialEditor.Of(MaterialGrouping.Subject, (field, lane) => state.Measured.Behind(finish.Design, field, lane))
-                                                   .Under(StudioState.Designed).Content(snapshot, words)).IfNone([]),
-    };
-
     internal static Seq<Tool<StudioState>> All { get; } = [
         new Tool<StudioState>(nameof(Find), MaterialGallery.Groups) {
             Help = "Name, trade word or control", Actions = MaterialFiles.Sources, Focus = Some(new Key.Named(nameof(Search)).Under(Find)),
         },
-        new Tool<StudioState>(nameof(Edit), [s_material, StateEditor.Library, StateEditor.States, .. PhysicalEditor.Groups, MixEditor.Mix, Laying.Again, DrawingEditor.Drawing, BondEditor.Bond, JointEditor.Joints, HistoryEditor.Age, Building.Guide, Controls]) {
+        new Tool<StudioState>(nameof(Edit), [s_material, StateEditor.Library, StateEditor.States, .. PhysicalEditor.Groups, MixEditor.Mix, Laying.Again, DrawingEditor.Drawing, BondEditor.Bond, JointEditor.Joints, HistoryEditor.Age, Building.Guide, ControlEditor.Controls]) {
             Help = "Find a control", Shown = static state => state.Appearance.IsSome,
         },
         new Tool<StudioState>(nameof(Paint), RepairBrush.Groups) { Shown = static state => state.Stored.IsSome && state.Finish.IsSome },
@@ -95,7 +86,7 @@ internal static class StudioPanel {
         Undocked = new(new Place.Floating(UnitPoint.Trailing, UnitPoint.Leading, UnitPoint.TopTrailing, UnitPoint.Start) { Region = Region.Active, Movable = true }) {
             Lines = s_sheet,
             Gap = Gap.Inset,
-            Width = new Sizing.Share(Fraction.Create(0.45f)) { Limits = new Limits(new StyleLength(240f), new StyleLength(300f)) },
+            Width = new Sizing.Share(Fraction.Create(0.45f)) { Min = new StyleLength(240f), Max = new StyleLength(300f) },
             MaxHeight = Fraction.Create(2f / 3f),
         },
         Collapsed = None,
@@ -118,7 +109,7 @@ internal static class StudioPanel {
         Presentation = new(nameof(MaterialStudio)) { Caption = "Material Studio" },
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
-        Model = static state => Placement.Model(state) + MixEditor.Model(state) + BondEditor.Model(state) + Laying.Model(state) + RepairBrush.Outlined(state) + Reach.Outlined(state),
+        Model = static state => Placement.Model(state) + MixEditor.Model(state) + BondEditor.Model(state) + Laying.Model(state) + RepairBrush.Outlined(state) + ControlEditor.Model(state) + Reach.Outlined(state),
         InViewport = Some(Comparison.Divider),
         Subjects = static state => state.Selected.Map(static row => row.Bounds),
         Drafted = StudioState.Drafted,

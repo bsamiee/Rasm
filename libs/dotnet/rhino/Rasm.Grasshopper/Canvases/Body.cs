@@ -84,12 +84,10 @@ internal sealed class BodyLayout {
 
     private Seq<Body> Faces() => _bodies.Map(face => face(_attributes.Owner)).Map(Redrawn).Strict();
 
-    private Body Redrawn(Body face) => face.Responder.Match(Some: held => Redrawing(face, held.Responder), None: () => face);
-
-    private Body Redrawing(Body face, Responses response) {
+    private Body Redrawn(Body face) {
         void Redraw(object? sender, EventArgs e) => _canvas?.ScheduleRedraw();
-        response.RedrawRequired += Redraw;
-        return face with { Released = IO.lift(() => { response.RedrawRequired -= Redraw; }) >> face.Released };
+        _ = face.Responder.Iter(held => held.Responder.RedrawRequired += Redraw);
+        return face with { Released = IO.lift(() => face.Responder.Iter(held => held.Responder.RedrawRequired -= Redraw)) >> face.Released };
     }
 
     private IO<Unit> Release
@@ -229,8 +227,9 @@ internal sealed class BodyLayout {
 
     [Description("Return on the one selected object. Grasshopper leaves that key free on its canvas, where Tab goes on through its window")]
     private bool Entered(Canvas canvas)
-        => canvas is { FocusObject: null or ResponseHooks, Document: { } document, AllowedActions.AllowObjectResponse: true }
-            && toSeq(document.Objects.SelectedObjects.Take(2)) is [var only] && ReferenceEquals(only, _attributes.Owner.FoundingObject)
+        => _attributes.Owner.FoundingObject is { Selected: true } owner
+            && canvas is { FocusObject: null or ResponseHooks, Document: { } document, AllowedActions.AllowObjectResponse: true }
+            && toSeq(document.Objects.SelectedObjects.Take(2)) is [var only] && ReferenceEquals(only, owner)
             && Session.Run(IO.lift(() => Active(canvas) is null && Opened(canvas))).IfFail(alternative: false);
 
     private bool Opened(Canvas canvas) {
@@ -331,41 +330,31 @@ internal sealed class BodyLayout {
         return new Padding(bands.Left, 0, bands.Right, bands.Bottom);
     }
 
-    private Option<CanvasDrag> Resizing(PointF point)
-        => Optional(_attributes.Owner.Document).Filter(_ => _layout.Value.Resizable && point.Y > Bounds.Top && Bounds.Contains(point)).Bind(document => {
-            Layout layout = _layout.Value;
-            IDocumentObject owner = _attributes.Owner;
-            SizeF EdgeLimits(SizeF size) => new(float.Lerp(layout.Size.Width, size.Width, 0.5f), size.Height);
-            Option<CanvasSnap> snapping = Optional(_canvas).Filter(canvas => canvas.Document == document)
-                .Bind(canvas => CanvasSnap.For(canvas, owner.InstanceId));
+    private Option<CanvasDrag> Resizing(PointF point) {
+        Layout layout = _layout.Value;
+        IDocumentObject owner = _attributes.Owner;
+        SizeF EdgeLimits(SizeF size) => new(float.Lerp(layout.Size.Width, size.Width, 0.5f), size.Height);
+        return Optional(owner.Document).Filter(_ => layout.Resizable && point.Y > Bounds.Top && Bounds.Contains(point)).Bind(document => {
+            Option<CanvasSnap> snapping = Optional(_canvas).Filter(canvas => canvas.Document == document).Bind(canvas => CanvasSnap.For(canvas, owner.InstanceId));
             ResizingFrame frame = new(Bounds, EdgeLimits(layout.Minimum), EdgeLimits(layout.Maximum));
-            return frame.Begin(point, Bands(layout)) ? Some(Dragged(owner, document, layout, frame, snapping, point)) : None;
+            IO<Unit> restore = IO.lift(() => Previewed(None));
+            return Conversions.Present(frame.Begin(point, Bands(layout)), new CanvasDrag(
+                sample => IO.lift(() => Previewed(Widened(CanvasDrag.Resized(snapping, frame, point, sample.ContentLocation, sample.Modifiers).Size, layout))), restore) {
+                Commit = IO.lift(() => _preview).Bind(next => restore >> next.Traverse(size =>
+                    document.Edit((nameof(Resize), owner.Nomen.Name), IO.lift(() => Fault.Unless(Size == layout.Size, RhinoReason.Declined, owner.InstanceId)
+                        .Map(_ => Seq(DocumentEdit.Resize(owner, size)))))).As().Map(unit)),
+            }).Map(drag => Focus(None).Return(drag));
         });
-
-    private CanvasDrag Dragged(IDocumentObject owner, Document document, Layout layout, ResizingFrame frame, Option<CanvasSnap> snapping, PointF point) {
-        _ = Focus(None);
-        IO<Unit> restore = IO.lift(() => Previewed(None));
-        return new CanvasDrag(
-            sample => IO.lift(() => Previewed(Widened(CanvasDrag.Resized(snapping, frame, point, sample.ContentLocation, sample.Modifiers).Size, layout))),
-            restore) {
-            Commit = IO.lift(() => _preview).Bind(next => restore >> next.Traverse(size =>
-                document.Edit((nameof(Resize), owner.Nomen.Name), IO.lift(() => Fault.Unless(Size == layout.Size, RhinoReason.Declined, owner.InstanceId)
-                    .Map(_ => Seq(DocumentEdit.Resize(owner, size)))))).As().Map(unit)),
-        };
     }
 
+    [Description("The box grows on both sides of its center, so a dragged edge moves it by twice as much")]
     private static Option<SizeF> Widened(SizeF size, Layout layout)
-        => Fit(new SizeF(size.Width + (size.Width - layout.Size.Width), size.Height).Round(), layout.Minimum, layout.Maximum) switch {
-            var desired when desired == layout.Size => None,
-            var desired => Some(desired),
-        };
+        => Some(Fit(new SizeF(size.Width + (size.Width - layout.Size.Width), size.Height).Round(), layout.Minimum, layout.Maximum)).Filter(desired => desired != layout.Size);
 
-    private Unit Previewed(Option<SizeF> next)
-        => next == _preview ? unit : Shown(next);
-
-    private Unit Shown(Option<SizeF> next) {
+    private Unit Previewed(Option<SizeF> next) {
+        bool changed = next != _preview;
         _preview = next;
-        return InvalidateOwner();
+        return changed ? InvalidateOwner() : unit;
     }
 }
 

@@ -10,7 +10,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.networks import component_count, component_index, graph_values, selected_output
+from rasm.textures.materialx.networks import component_count, graph_values, selected_output
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -70,10 +70,8 @@ def graph_samples(graph: Document | NodeGraph, charts: Mapping[str, Samples], pr
                 return _FRAME[category]
             case "convert":
                 return _resized(number("in"), component_count(kind))
-            case "extract" | "separate2" | "separate3" | "separate4":
-                index = int(number("index").item()) if category == "extract" else None
-                if (channel := component_index(category, output.getName(), component_count(ports["in"].getType()), index=index)) is not None:
-                    return number("in")[..., [channel]]
+            case "extract" if 0 <= (index := int(number("index").item())) < component_count(ports["in"].getType()):
+                return number("in")[..., [index]]
             case _ if (calculate := _CALCULATIONS.get(category)) is not None:
                 with numpy.errstate(all="ignore"):
                     return numpy.asarray(calculate(*map(number, ports)))
@@ -174,7 +172,8 @@ _CALCULATIONS: Final[Mapping[str, Callable[..., object]]] = MappingProxyType({
     **dict.fromkeys(("constant", "dot"), lambda value: value),
     **dict.fromkeys(("combine2", "combine3", "combine4"), _combined),
     **{
-        name: lambda left, right, held, other, compare=compare: numpy.where(compare(left, right), held, other) for name, compare in (("ifgreater", numpy.greater), ("ifgreatereq", numpy.greater_equal))
+        name: lambda left, right, held=1.0, other=0.0, compare=compare: numpy.where(compare(left, right), held, other)
+        for name, compare in (("ifequal", numpy.equal), ("ifgreater", numpy.greater), ("ifgreatereq", numpy.greater_equal))
     },
     "absval": numpy.absolute,
     "acos": numpy.arccos,
@@ -182,14 +181,12 @@ _CALCULATIONS: Final[Mapping[str, Callable[..., object]]] = MappingProxyType({
     "atan2": numpy.arctan2,
     "clamp": numpy.clip,
     "crossproduct": numpy.cross,
-    "distance": lambda first, second: numpy.linalg.norm(first - second, axis=-1, keepdims=True),
     "dotproduct": _dot,
     "fract": lambda value: value - numpy.floor(value),
     "heighttonormal": _height_normal,
-    "ifequal": lambda left, right, held, other: numpy.where(left == right, held, other),
     "invert": lambda value, amount: amount - value,
     "ln": numpy.log,
-    "luminance": lambda color, weights: numpy.broadcast_to(_dot(color[..., :3], weights), color[..., :3].shape),
+    "luminance": lambda color, weights: _combined(*(_dot(color[..., :3], weights),) * 3, color[..., 3:]),
     "magnitude": lambda value: numpy.linalg.norm(value, axis=-1, keepdims=True),
     "max": numpy.maximum,
     "min": numpy.minimum,

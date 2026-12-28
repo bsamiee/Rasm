@@ -215,6 +215,8 @@ inline auto field_control::store(const float4 answer, thread uchar* const record
         case parameter_scalar_uint16:
         case parameter_scalar_uint8:
             return uint4(metal::rint(answer));
+        case parameter_scalar_float16:
+            return uint4(as_type<ushort4>(half4(answer)));
         }
     }();
     const uint size = parameter_scalar_size(scalar);

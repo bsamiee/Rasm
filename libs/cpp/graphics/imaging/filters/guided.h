@@ -38,7 +38,8 @@ typedef struct Guide_measure {
         const float level = light(rgb);
         const float lifted = metal::max(level, 0.0F) + black;
         const float scale = black > 0.0F ? M_LOG2E_F / lifted : 1.0F;
-        return float3(black > 0.0F ? metal::log2(lifted) : level, color * scale * (rgb.rb - level));
+        const float3 seen(black > 0.0F ? metal::log2(lifted) : level, color * scale * (rgb.rb - level));
+        return present(seen) ? seen : float3(0.0F);
     }
 #endif
 } Guide_measure;
@@ -60,13 +61,17 @@ typedef struct SUBJECT(quality) imaging_guided_filter {
     Guide_measure guide;
     float tolerance PARAMETER(parameter_unit_one, 0x1p-63F, 0x1p63F, "Step of the guide that counts as an edge") USUAL(0.02F, 0.3F);
     uint32_t radius PARAMETER(parameter_unit_pixel, 1U, 16384U, "Half width of the window") USUAL(4U, 64U);
-    uint32_t reduction MEANING("Pixels along a side of one texel of the averages, 0 to follow the radius");
+    uint32_t reduction PARAMETER(parameter_unit_pixel, 0U, 16384U, "Pixels along a side of one texel of the averages, 0 to follow the radius") USUAL(0U, 8U);
     uint32_t scalar MEANING("1 to average the red channel alone");
 } imaging_guided_filter;
 
 static_assert(sizeof(Guide_measure) == 20U && alignof(Guide_measure) == 4U);
 static_assert(sizeof(Imaging_guided) == 28U && alignof(Imaging_guided) == 4U);
 static_assert(sizeof(imaging_guided_filter) == 36U && alignof(imaging_guided_filter) == 4U);
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET Guide_measure imaging_light_and_color = {.light = {.rgb = {0.212639006F, 0.715168679F, 0.0721923154F}}, .color = 1.0F, .black = 0.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -89,6 +94,13 @@ struct Moments {
     static auto of(const float4 input, const float3 guide, const float weight) -> Moments {
         const float3 weighted = weight * guide;
         return {metal::float4x4(weighted.x * input, weighted.y * input, weighted.z * input, weight * input), float4(weighted, weight), weighted * guide, weighted.xxy * guide.yzz};
+    }
+
+    static auto repeated(const float4 lanes) -> metal::float4x4 { return metal::float4x4(float4(lanes.x), float4(lanes.y), float4(lanes.z), float4(lanes.w)); }
+
+    template <typename Slice>
+    [[gnu::always_inline]] static auto scalar(const Slice slice) -> Moments {
+        return {repeated(slice(0U)), slice(1U), slice(2U).xyz, slice(3U).xyz};
     }
 
     [[gnu::always_inline]] friend auto operator+(const Moments held, const Moments other) -> Moments {

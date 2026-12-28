@@ -16,22 +16,16 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::sized;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto carried(const imaging_distance_transform& transform, const scheduling_request& request, bool measures) -> std::expected<void, scheduling_refusal> {
-    constexpr auto channels = 15.0;
     constexpr auto longest = double{std::numeric_limits<std::int16_t>::max()};
-    return every(sized(request, longest),
-        within("first", transform.first, 1.0, channels),
-        within("second", transform.second, measures ? 1.0 : 0.0, channels),
-        within("texel_size.x", transform.texel_size.x, least_normal, greatest_finite),
-        within("texel_size.y", transform.texel_size.y, least_normal, greatest_finite));
+    return every(sized(request, longest), within_limits(transform), within("second", transform.second, measures ? 1.0 : 0.0, scheduling::greatest_finite));
 }
 
 auto planned(const imaging_distance_transform& transform, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

@@ -18,17 +18,19 @@ from rasm.textures.materials.texture_sets import Area, TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Files = Mapping[str, bytes | Path]
+
 # --- [WORK]
 
 
 class Job(msgspec.Struct, frozen=True, kw_only=True):
-    """One window a worker draws, of the surface the files of its request form, or of the maps beside it by the meters they span across, down and from their lowest height to their highest."""
+    """One window a worker draws, of the surface its request forms, or of `maps` by the meters they span across, down and from their lowest height to their highest."""
 
     window: Window
     maps: tuple[float, float, float] | None = None
 
-    def files(self, maps: Iterable[Path] = (), /) -> Mapping[str, bytes | Path]:
-        """The files a worker reads it from, by their names."""
+    def files(self, maps: Iterable[Path] = (), /) -> Files:
+        """The files a worker reads it from."""
         return {"job.json": msgspec.json.encode(self), **{f"maps/{file.name}": file for file in maps}}
 
     @classmethod
@@ -40,20 +42,20 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
 class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """What a renderer found while it drew a window.
 
-    `pictures` are the columns and rows of those it wrote, by their file, and `samples` the mean a pixel of each took.
-    `refused` says why nothing was drawn and `faults` why what was drawn is void. `motion` is what moves as the camera
-    does, in shares of the mean color and in Oklab lightness. `seconds` are those that forming the surface, building the
-    scene and drawing took.
+    - `pictures`, `samples`: Columns and rows of each picture by its file, and the mean of samples a pixel of it took
+    - `refused`, `faults`: Why nothing was drawn, and why what was drawn is void
+    - `motion`: What moves as the camera does, in shares of the mean color and in Oklab lightness
+    - `seconds`: Time that forming the surface, building the scene and drawing took
     """
 
     pictures: Mapping[str, tuple[int, int]] = {}
+    samples: Mapping[str, float] = {}
     refused: tuple[str, ...] = ()
     faults: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
     renderer: str = ""
     output_transform: str = ""
     settings: Mapping[str, str] = {}
-    samples: Mapping[str, float] = {}
     seconds: Mapping[str, float] = {}
 
 
@@ -61,27 +63,22 @@ class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
 
 class Drawing(msgspec.Struct, frozen=True, kw_only=True):
-    """A surface a worker forms from files at any place and pitch, a `build.sh` among them run first.
+    """A surface a worker forms from `files` at any place and pitch, a `build.sh` among them run first.
 
-    `name` identifies all its pixels follow from. `bounds` are the meters it spans, none for a surface without an end,
-    and `estimated` names what is only guessed of it.
+    - `name`: Identifies all its pixels follow from
+    - `bounds`: Meters it spans, none for a surface without an end
+    - `texel`: Meters between the texels of its least detailed map, zero for one formed at any scale
+    - `estimated`: What is only guessed of it
+    - `unused`: Files beside it that no map was read from
     """
 
     name: str
     provenance: Provenance
-    files: Mapping[str, bytes | Path] = {}
+    files: Files = {}
     bounds: tuple[float, float] | None = None
+    texel: float = 0.0
     estimated: frozenset[Factor] = frozenset()
-
-    @property
-    def texel(self) -> float:
-        """Meters between the texels of its least detailed map, zero for a surface formed at any scale."""
-        return 0.0
-
-    @property
-    def unused(self) -> tuple[Path, ...]:
-        """Files beside it that no map was read from."""
-        return ()
+    unused: tuple[Path, ...] = ()
 
     def shown(self, _window: Window, frame: Frame, size: tuple[int, int], /) -> Frame:
         """States a drawn picture by the columns and rows it has."""
@@ -94,33 +91,23 @@ class Mapped(Drawing, frozen=True, kw_only=True):
     textures: TextureSet
     relief: float = 0.0
 
-    @property
-    @override
-    def texel(self) -> float:
-        return self.textures.texel or 0.0
-
-    @property
-    @override
-    def unused(self) -> tuple[Path, ...]:
-        return self.textures.unmatched
-
-    def cut(self, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Mapping[str, bytes | Path]]]:
+    def cut(self, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:
         """Cuts the area of each window out of every map, as fine as the window shows them and none enlarged."""
 
         def texels(window: Window, /) -> int:
             """Counts those of the window along the longer side of the maps, which a repeating set covers a part of."""
             return max(1, round(max(self.textures.covered(_area(window)) or window.across) / window.pitch))
 
-        def parted(count: int, held: tuple[Path, ...], /) -> Outcome[dict[Path, Mapping[str, bytes | Path]]]:
-            def beside(folder: Path, part: TextureSet, /) -> Mapping[str, bytes | Path]:
-                window = windows[folder]
-                return Job(window=window, maps=(*(part.size or window.across), self.relief)).files(part.files)
-
+        def parted(count: int, held: tuple[Path, ...], /) -> Outcome[tuple[tuple[Path, Files], ...]]:
             sets = self.textures.cut({scratch / folder.name: _area(windows[folder]) for folder in held}, texels=count)
-            return sets.map(lambda parts: {folder: beside(folder, part) for folder, part in zip(held, parts, strict=True)})
+
+            def beside(folder: Path, part: TextureSet, /) -> tuple[Path, Files]:
+                return folder, Job(window=windows[folder], maps=(*(part.size or windows[folder].across), self.relief)).files(part.files)
+
+            return sets.map(lambda parts: tuple(map(beside, held, parts)))
 
         sized = grouped((texels(window), folder) for folder, window in windows.items())
-        return completed(starmap(parted, sized.items())).map(lambda groups: dict(chain.from_iterable(group.items() for group in groups)))
+        return completed(starmap(parted, sized.items())).map(lambda groups: dict(chain.from_iterable(groups)))
 
     @override
     def shown(self, window: Window, frame: Frame, size: tuple[int, int], /) -> Frame:
@@ -136,7 +123,7 @@ class Mapped(Drawing, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def jobs(drawing: Drawing, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Mapping[str, bytes | Path]]]:
+def jobs(drawing: Drawing, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:
     """States the files a worker draws each window from, by the folder the window is for."""
     match drawing:
         case Mapped():

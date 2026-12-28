@@ -152,7 +152,7 @@ extension Workload {
             return StreakLayer(flow, colors: ColorScale(0...1, colors: heat), length: 18, grain: 4, steps: 32)
         }
         Self(ScaledColors(ColorScale(0...1, colors: heat)), "by-light").shows(light: 0.3...2.5, detail: 0.2...4, changed: 0.8...1)
-        Self(ScaledColors(ColorScale(0.02...0.52, colors: heat), reading: .distance(to: Image(systemName: "square"), by: .init(reach: 2))), "by-distance") { stage in stage.photographs[1] }.shows(
+        Self("by-distance") { stage in ScaledColors(ColorScale(0.02...0.52, colors: heat), reading: .distance(to: .texture(stage.photographs[1]), by: .init(reach: 2))) }.shows(
             light: 0.1...3, detail: 1e-3...5, changed: 0.8...1)
     }
 }

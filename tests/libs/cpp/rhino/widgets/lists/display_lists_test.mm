@@ -133,11 +133,10 @@ struct Display : test::Library_session {
         return refused;
     }
 
-    auto expect(rhino_status want) -> rhino_refused_row {
+    auto expect(rhino_status want) -> void {
         const auto refused = add(stated.list());
         CAPTURE(refused.pool, refused.row);
         CHECK(refused.status == want);
-        return refused;
     }
 
     auto define(const rhino_display_list& list) const -> rhino_status { return rhino_display_list_define(ownership.get(), handle, &list, nullptr); }
@@ -176,17 +175,18 @@ TEST_CASE_METHOD(Display, "Scalar program operands name an existing component, p
 }
 
 TEST_CASE_METHOD(Display, "A component batch must supply exactly one finite value per component", "[rhino][lists]") {
-    const auto refused_row = [this](std::vector<double> values) {
+    const auto check_refused = [this](const std::vector<double>& values, std::optional<std::uint32_t> row = std::nullopt) {
         CAPTURE(values);
-        stated.values = std::move(values);
-        const auto refused = expect(rhino_status_invalid);
+        stated.values = values;
+        const auto refused = add(stated.list());
+        CHECK(refused.status == rhino_status_invalid);
         CHECK(refused.pool == rhino_display_pool_values);
-        return refused.row;
+        CHECK(refused.row == row.value_or(refused.row));
     };
-    SECTION("A batch one value short or one value long") { refused_row(GENERATE(std::vector{3.25, -7.5}, std::vector{3.25, -7.5, 14.0, 0.0})); }
+    SECTION("A batch one value short or one value long") { check_refused(GENERATE(std::vector{3.25, -7.5}, std::vector{3.25, -7.5, 14.0, 0.0})); }
     SECTION("A nonfinite value names its own row") {
         const auto [values, row] = GENERATE(table<std::vector<double>, std::uint32_t>({{{nonfinite, -7.5, 14.0}, 0U}, {{3.25, infinity, 14.0}, 1U}, {{3.25, -7.5, -infinity}, 2U}}));
-        CHECK(refused_row(values) == row);
+        check_refused(values, row);
     }
 }
 
@@ -307,7 +307,7 @@ TEST_CASE_METHOD(Display, "Only a live bitmap can supply a shadow after a drawin
     stated.styles.front().shadow.image = drawing;
     std::ranges::for_each(replacement, [&](rhino_drawing_kind next) {
         REQUIRE(rhino_session_release(ownership.get(), drawing) == rhino_status_done);
-        draw(next);
+        REQUIRE(draw(next).index == drawing.index);
     });
     expect(reason);
 }
@@ -318,7 +318,8 @@ TEST_CASE_METHOD(Display, "A corrupt style reports the first offending row even 
     stated.styles.resize(first + 2U);
     stated.styles[first].font = 1U;
     stated.styles.back().approach.t1 = nonfinite;
-    const auto refused = expect(rhino_status_out_of_range);
+    const auto refused = add(stated.list());
+    CHECK(refused.status == rhino_status_out_of_range);
     CHECK(refused.pool == rhino_display_pool_styles);
     CHECK(refused.row == first);
 }
@@ -530,9 +531,9 @@ TEST_CASE("A bounds read resolves a list once after each value edit and reuses t
         REQUIRE(evaluation.has_value());
         return evaluation->refreshes;
     };
-    read();
+    CHECK_THAT(read(), Catch::Matchers::WithinAbs(3.25, 0.0));
     const auto first = refreshes();
-    read();
+    CHECK_THAT(read(), Catch::Matchers::WithinAbs(3.25, 0.0));
     CHECK(refreshes() == first);
     REQUIRE(rhino::widgets::ease(*held->get(), 0U, std::array{-3.25}, {}, now).has_value());
     CHECK_THAT(read(), Catch::Matchers::WithinAbs(-3.25, 0.0));

@@ -55,11 +55,7 @@ internal sealed record RoleStyle {
         Motion = inherited.Lower(motion.IfNone(MotionLevel.Full)).Lower(stated.Contains(StyleState.LessMotion) ? MotionLevel.Less : MotionLevel.Full);
         States = stated
             .Union(enclosing.Map(static held => held.States.Filter(static state => state.Inherited)).IfNone([]))
-            .Union(theme.Host.Choices.Map(static choice => choice.Map(
-                moreContrast: StyleState.MoreContrast,
-                lessTransparency: StyleState.LessTransparency,
-                lessMotion: StyleState.LessMotion,
-                withoutColor: StyleState.WithoutColor)))
+            .Union(theme.Host.Choices.Map(static choice => choice.State))
             .Union(colors.Dark ? HashSet(StyleState.Dark) : HashSet<StyleState>())
             .Union(Motion == MotionLevel.Full ? HashSet<StyleState>() : HashSet(StyleState.LessMotion));
         Phase = Phase.Of(States);
@@ -100,7 +96,7 @@ internal sealed record RoleStyle {
 
     public override int GetHashCode() => _hash;
 
-    internal Option<TimingCurve> Transition => (Cascaded.Transition || Solved.Timing.For(Role)).Filter(_ => Motion != MotionLevel.None)
+    internal Option<TimingCurve> Transition => Cascaded.Transition.Filter(_ => Motion != MotionLevel.None)
         .Map(curve => Motion == MotionLevel.Less && curve.Animates ? Solved.Timing.Fade.Reduced() : curve);
 
     // --- [CHANNELS]
@@ -109,7 +105,7 @@ internal sealed record RoleStyle {
     internal Seq<Stroke> Strokes => Cascaded.Strokes.IfNone([]);
     internal ColorValue Text => Cascaded.Text.IfNone(s_inherited);
     internal Seq<Shadow> Shadows => Cascaded.Shadows.IfNone([]);
-    internal Seq<Filter> Filters => Cascaded.Filters.IfNone([]);
+    internal Seq<FilterEffect> Filters => Cascaded.Filters.IfNone([]);
     internal Shape Shape => Cascaded.Shape.IfNone(s_rounded);
     internal CornerCurve Curve => Cascaded.Curve.IfNone(Solved.Theme.Rounding.Curve);
     internal bool Covers => Shape is Shape.Rounded or Shape.Capsule

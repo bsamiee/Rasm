@@ -461,7 +461,7 @@ internal sealed class CommandScope {
     internal IO<Unit> Drawn(Picture picture, MPSImage destination)
         => from graph in IO.lift(() => PictureGraph.Lowered(picture, [], MetalRenderer.Contents, Stream.Pipelines.Stitchable, Renderer.Support))
            from root in IO.lift(() => graph.Digest(picture))
-           from scope in IO.lift(() => new CommandScope(Renderer, Stream, None, graph, _operation, 0, null, None) { _given = Some((root, destination)) })
+           from scope in IO.lift(() => new CommandScope(Renderer, Stream, None, graph, _operation, stages: 0, span: null, None) { _given = Some((root, destination)) })
            from drawn in (from encoded in scope.Encoded(graph.Compiled([], Stream.Resources.Found), picture)
                           from image in scope.Image(picture)
                           from placed in ReferenceEquals(image, destination) ? IO.pure(unit) : Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), destination, [image])

@@ -1,5 +1,5 @@
-internal import Darwin
 public import ImagingLayout
+internal import Rendering
 internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,47 +29,16 @@ extension ColorStep {
     ) -> Self {
         let display = Tone_curve_parameters(preserve_hue: preserveHue, peak: peak, middle_gray: middleGray, mirrored: keepsNegatives && !curve.lifts ? 1 : 0, inverted: inverted ? 1 : 0)
         switch curve {
-        case .aces: return Self(tone_curve_aces_fitted(display), in: space)
+        case .aces: return Self(Tone_curve_rational_parameters.acesFitted.with { fitted in fitted.tone_curve = display }, in: space)
         case .neutral: return Self(display, in: space)
-        case .reinhard(let white): return Self(tone_curve_reinhard(display, white), in: space)
+        case .reinhard(let white): return Self(Tone_curve_rational_parameters.reinhard.with { reinhard in (reinhard.tone_curve, reinhard.white) = (display, white) }, in: space)
         case .filmic(let white, let shoulder, let linear, let angle, let toe, let numerator, let denominator):
             let record = tone_curve_hable(display, shoulder, linear, angle, max(toe, .ulpOfOne), numerator, max(denominator, .ulpOfOne), white)
             return Self(record, in: space)
-        case .sigmoid(let contrast, let skew, let black): return Self(Tone_curve_sigmoid_parameters(contrast: contrast, skew: skew, black: black, on: display), in: space)
+        case .sigmoid(let contrast, let skew, let black): return Self(tone_curve_sigmoid(display.held, contrast, skew, black), in: space)
         case .segmented(let strength, let toe, let stops, let shoulder, let angle, let gamma):
-            let record = Tone_curve_segmented_parameters(toeStrength: strength, toeLength: toe, shoulderStops: stops, shoulderLength: shoulder, shoulderAngle: angle, gamma: gamma, on: display)
-            return Self(record, in: space)
+            return Self(tone_curve_segmented(display, strength, toe, stops, shoulder, angle, gamma), in: space)
         case .logarithmic(let white, let bias): return Self(Tone_curve_logarithmic_parameters(statistic: .init(), tone_curve: display, white: white, bias: bias), in: space)
         }
-    }
-}
-
-extension Tone_curve_sigmoid_parameters {
-    fileprivate init(contrast: Float, skew: Float, black: Float, on display: Tone_curve_parameters) {
-        let held = display.held
-        let (gray, target, floor) = (Double(held.middle_gray), Double(held.peak), Double(black))
-        let paper = pow(5, -Double(skew))
-        let response = pow(gray / target, 1 / paper)
-        let slope = Double(contrast) * (1 - gray) / (1 - response)
-        let film = slope / paper
-        let fog: Double = pow(floor / target, 1 / paper)
-        let compression: Double = log1p(-fog) - log1p(-response)
-        let shift: Double = log(gray / floor) / slope + compression / film
-        self.init(tone_curve: display, offset: black > 0 ? Float(gray / expm1(shift)) : 0, exponent: Float(film), skew: Float(paper), shown_gray: display.middle_gray)
-    }
-}
-
-extension Tone_curve_segmented_parameters {
-    fileprivate init(toeStrength: Float, toeLength: Float, shoulderStops: Float, shoulderLength: Float, shoulderAngle: Float, gamma: Float, on display: Tone_curve_parameters) {
-        let length: Float = min(max(toeLength, 0), 1)
-        let strength: Float = min(max(toeStrength, 0), 1)
-        let bend: Float = min(max(shoulderLength, 1e-5), 0.99999)
-        let stops: Float = max(shoulderStops, 0)
-        let toe: Float = 0.5 * pow(length, 2.2)
-        let lift: Float = (1 - strength) * toe
-        let shoulder: Float = toe + (1 - bend) * (1 - lift)
-        let white: Float = toe - lift + exp2(stops)
-        let overshoot: Float = min(max(shoulderAngle, 0), 1) * stops
-        self.init(tone_curve: display, toe: SIMD2(toe, lift), shoulder: shoulder, end: white * (1 + 2 * overshoot), top: 1 + 0.5 * overshoot, gamma: gamma, white: white)
     }
 }

@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from functools import cache
-from itertools import starmap, takewhile
+from itertools import chain, starmap, takewhile
 import math
 from types import MappingProxyType
 from typing import Final, Self, TYPE_CHECKING
@@ -25,7 +25,7 @@ from rasm.datablocks.rna.structs import BpyStruct, RnaOwner
 from rasm.datablocks.rna.values import DTYPES, float_bounds, Value
 from rasm.datablocks.rna.writes import StackEntry, write
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason, typed
-from rasm.records.iterables import grouped
+from rasm.records.iterables import grouped, reachable
 from rasm.records.transactions import commit, unwrap
 
 if TYPE_CHECKING:
@@ -410,8 +410,16 @@ def _staged(path: str, /) -> str:
 
 
 def animated_paths(owner: BpyStruct, /) -> Outcome[tuple[str, ...]]:
-    """Returns the path of every member with an F-curve or a driver, from a struct to it, on the struct and on what it holds."""
-    return _anchor(owner).map(lambda place: tuple(dict.fromkeys(rest for curves in (held_curves(place[0]), held_drivers(place[0])) for _, rest in _beneath(curves, place[1]))))
+    """Returns the path of every member with an F-curve, in the action or in a strip, or with a driver, from a struct to it, on the struct and on what it holds."""
+
+    def paths(place: tuple[bpy.types.ID, str]) -> tuple[str, ...]:
+        block, prefix = place
+        tracks = () if (data := held_data(block)) is None else data.nla_tracks
+        strips = reachable(chain.from_iterable(track.strips for track in tracks), lambda strip: strip.strips)
+        slots = (None, *(slot for strip in strips if (slot := strip.action_slot) is not None))
+        return tuple(dict.fromkeys(rest for curves in (*(held_curves(block, slot) for slot in slots), held_drivers(block)) for _, rest in _beneath(curves, prefix)))
+
+    return _anchor(owner).bind(lambda place: bpy_call(owner, paths, place))
 
 
 def sample(owner: BpyStruct, path: str, frames: Iterable[float] | None = None, *, default: float | None = None, slot: bpy.types.ActionSlot | None = None) -> Outcome[NDArray[numpy.float64]]:

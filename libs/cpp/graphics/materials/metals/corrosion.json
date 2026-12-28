@@ -274,7 +274,7 @@
                 "akaganeite": { "limit": 0.00035 },
                 "black_rust": { "matter": { "fresh": { "color": [0.075, 0.068, 0.066], "roughness": 0.42 }, "aged": { "color": [0.06, 0.052, 0.05], "roughness": 0.48 } }, "limit": 0.00035 }
             },
-            "attack": { "preference": { "clustering": 1.0, "cluster": 0.08 }, "sites": { "spacing": 0.03, "delay": 1.5, "speed": 0.05, "generations": 5 }, "drift": [0.0, 0.09], "grain": 0.02, "seed": 13 },
+            "attack": { "preference": { "clustering": 1.0, "cluster": 0.08 }, "sites": { "spacing": 0.03, "delay": 1.5, "generations": 5 }, "drift": [0.0, 0.09], "grain": 0.02, "seed": 13 },
             "crust": { "sites": { "spacing": 0.0016, "delay": 0.15, "speed": 0.0014, "raggedness": 0.35, "generations": 2 }, "relief": 0.25, "crystal": 0.0003, "crumble": 0.08, "variation": 0.8, "patch": 0.02, "renewal": 0.3 },
             "pitting": { "sites": { "spacing": 0.007, "delay": 0.3, "speed": 0.0055, "speed_spread": 1.0, "raggedness": 0.4, "generations": 2 }, "depth": 0.15, "rim": 0.1, "width": 0.5, "largest": 0.0012, "cleared": 0.6, "chloride": 300.0 },
             "bleed": 0.01,
@@ -678,23 +678,11 @@
             "supply": 0.3
         },
         "pinpoint_rust": {
-            "source": "Rust breaking through white paint in clouds of pimples, Poly Haven rusty_metal_02, CC0, 1 m by its publisher. Drawn from these sites, spots cover 2.4 percent of the face against 2.4, with 0.90, 0.24, 0.057, 0.015 and 0.003 a cm² wider than 0.6, 1.2, 2.4, 4.8 and 9.6 mm against 1.19, 0.34, 0.071, 0.013 and 0.002, and their share strays by 3.5, 1.9, 1.0 and 0.7 of its mean in windows of 5, 20, 80 and 160 mm against 3.3, 2.1, 1.1 and 0.75. The stain falls by 2.72 over 5 mm. Years and the shares of the pigments are estimates",
+            "source": "Rust breaking through white paint in clouds of pimples, Poly Haven rusty_metal_02, CC0, 1 m by its publisher. In a model of these sites spots cover 2.4 percent of the face against 2.4 measured, with 0.90, 0.24, 0.057, 0.015 and 0.003 a cm² wider than 0.6, 1.2, 2.4, 4.8 and 9.6 mm against 1.19, 0.34, 0.071, 0.013 and 0.002, and their share strays by 3.5, 1.9, 1.0 and 0.7 of its mean in windows of 5, 20, 80 and 160 mm against 3.3, 2.1, 1.1 and 0.75. The stain falls by 2.72 over 5 mm. Years and the shares of the pigments are estimates",
             "synonyms": ["rust pimples", "rust spots through white paint"],
             "base": "weathered_steel",
             "paint": {
-                "coats": {
-                    "color": {
-                        "pigments": {
-                            "colorants": [
-                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.18 },
-                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.006 },
-                                { "name": "iron_oxide_yellow", "pigment": "pigment_iron_oxide_yellow", "share": 0.006 }
-                            ],
-                            "chalking": 0.04
-                        },
-                        "cracks": { "loss": 0.0 }
-                    }
-                },
+                "coats": { "color": { "pigments": { "base": "cream", "colorants": { "ivory_black": { "share": 0.006 } }, "chalking": 0.04 }, "cracks": { "loss": 0.0 } } },
                 "loss": {
                     "fronts": { "preference": { "edge": 0.0, "seam": 0.8, "pit": 0.0, "moisture": 0.0, "runoff": 0.0, "clustering": 0.314, "cluster": 0.14 }, "sites": { "spacing": 0.0953, "delay": 55.5, "speed": 0.00098, "speed_spread": 0.66, "raggedness": 0.3, "generations": 7 }, "wander": 0.0, "seed": 95 },
                     "age": 10.0,

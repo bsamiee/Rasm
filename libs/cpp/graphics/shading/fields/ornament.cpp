@@ -1122,7 +1122,8 @@ auto bucketed(const Net& net, const std::vector<simd_double2>& angles, double re
     };
     Buckets made{.low = low, .span = span, .side = side, .buckets = {}, .entries = {}};
     std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t bucket) {
-        const simd_double2 middle = low.x * lattice.along + low.y * lattice.up + (static_cast<double>(bucket % side) + 0.5) * column + (static_cast<double>(bucket / side) + 0.5) * row;
+        const simd_double2 share = low + (simd_double(simd_make_uint2(bucket % side, bucket / side)) + 0.5) * span / side;
+        const simd_double2 middle = share.x * lattice.along + share.y * lattice.up;
         const auto nearest = [&](double held_within) {
             return std::ranges::fold_left(spots.near(middle, held_within), endless, [&](double found, const Spot& spot) { return std::min(found, distances(spot, middle).most); });
         };
@@ -1291,7 +1292,7 @@ auto made_of(const shading_ornament_design& design, const shading_ornament_strap
     const bool varied = design.form == shading_ornament_form_joins && design.choosing != shading_ornament_choosing_listed && choices > 1U;
     const auto entries = borrowed(design.choices.first, listed);
     const auto unknown = std::ranges::find_if(entries, [&](const shading_ornament_choice& entry) { return design.form == shading_ornament_form_joins && entry.choice > choices; });
-    const double contact = double{strap.contact};
+    const auto contact = double{strap.contact};
     const auto formed = [&](const std::vector<Tile>& tiles) -> std::expected<Made, field_made> {
         const Lattice lattice = lattice_of(design);
         const auto spread = spread_tiles(tiles, design);
@@ -1309,8 +1310,8 @@ auto made_of(const shading_ornament_design& design, const shading_ornament_strap
             return Made{.net = std::move(net), .choices = 1U, .contact = range};
         };
         const auto fitted = [](Made made) static -> std::expected<Made, field_made> {
-            return made.net.bands.size() < shading_ornament_most_bands && made.net.pieces.size() < shading_ornament_no_piece ? std::expected<Made, field_made>{std::move(made)}
-                                                                                                                             : refused(shading_ornament_reason_size);
+            return made.net.bands.size() < shading_ornament_no_piece && made.net.pieces.size() < shading_ornament_no_piece ? std::expected<Made, field_made>{std::move(made)}
+                                                                                                                           : refused(shading_ornament_reason_size);
         };
         return bands_of(tiles, spread, lattice, design, bearing(contact)).and_then([&](const std::vector<Band>& held) {
             return held.empty() ? refused(shading_ornament_reason_empty) : fitted(varied ? chosen(held) : fixed(held));

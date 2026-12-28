@@ -154,8 +154,9 @@ public final class RasterCache<Key: Hashable & Sendable, Raster: Sendable>: Memo
         return state.withLock { [limits] held in
             let frame = held.frame
             return held.remove { _, entry in
-                let isUnread = limits.unreadFrames.map { frames in frame &- entry.frame >= frames } ?? false
-                return entry.keeping < .pinned && (isUnread || limits.idle.map { idle in now - entry.read >= idle } ?? false)
+                let isUnread: Bool = limits.unreadFrames.map { frames in frame &- entry.frame >= frames } ?? false
+                let isIdle: Bool = limits.idle.map { idle in now - entry.read >= idle } ?? false
+                return entry.keeping < .pinned && (isUnread || isIdle)
             }
         }
     }

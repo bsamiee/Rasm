@@ -1,31 +1,39 @@
+internal import Encoding
 internal import Imaging
 internal import ImagingLayout
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum PictureMotion: Sendable {
-    case texture(any MTLTexture, field: motion_field? = nil)
-    case field(Field)
+@TaggedCodable(tag: "kind") public enum PictureMotion: Sendable {
+    case picture(_ picture: FieldPicture, field: motion_field? = nil)
+    case field(_ field: Field)
 
-    internal var drawn: Field? {
+    internal func reading(over picture: any MTLTexture) -> motion_field? {
         switch self {
-        case .texture: nil
-        case .field(let field): field
-        }
-    }
-
-    internal func read(_ drawn: (any MTLTexture)?, over picture: any MTLTexture) -> (picture: any MTLTexture, field: motion_field?) {
-        switch self {
-        case .texture(let texture, let field): return (texture, field)
+        case .picture(_, let field): return field
         case .field:
             let side = Float(min(picture.width, picture.height))
-            return (drawn ?? picture, motion_field(across: SIMD2(side, 0), down: SIMD2(0, side), span: 1, moment: 0, confident: 0, fit: .stretched))
+            return motion_field(across: SIMD2(side, 0), down: SIMD2(0, side), span: 1, moment: 0, confident: 0, fit: .stretched)
         }
     }
+}
+
+public struct EffectChanges<Changed: Sendable>: Codable, Sendable {
+    private let change: @Sendable (inout Changed, Double) -> Void
+
+    public init(_ change: @escaping @Sendable (inout Changed, Double) -> Void) { self.change = change }
+
+    public init(from _: any Decoder) throws(any Error) { throw Self.refusal }
+
+    public func encode(to _: any Encoder) throws(any Error) { throw Self.refusal }
+
+    public func callAsFunction(_ changed: inout Changed, at time: Double) { change(&changed, time) }
+
+    private static var refusal: RenderingError { .refused(.init(.unfit, at: String(describing: Changed.self), stating: "What code changes from moment to moment has no written form")) }
 }
 
 internal final class TimedStream: Sendable {
@@ -47,6 +55,16 @@ internal final class TimedStream: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension motion_field { internal func stated(over seconds: Float) -> Self { span == 0 ? motion_field_displacement(seconds) : self } }
+
+extension PassGraph {
+    internal mutating func texture(of motion: PictureMotion?, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
+        switch motion {
+        case .picture(let picture, _)?: try texture(laying: picture.holding(.data), atAnySize: true, over: textures, in: frame)
+        case .field(let field)?: try picture(of: field, over: textures, format: .rgba16Float, in: frame)
+        case nil: nil
+        }
+    }
+}
 
 extension SimulationStep { internal static let first = Self(index: 0, time: 0, seconds: 0) }
 
@@ -71,32 +89,25 @@ extension EffectTextures {
         try graph.encode(ImagePresentation.copy(picture, into: destination, color: .init(from: encoding, to: metal_pixel_encoding(space: frame.context.destination))))
     }
 
-    internal func streamed<each Key: Hashable & Sendable>(
-        _ owner: Any.Type, for key: (repeat each Key), like picture: any MTLTexture, by clock: SimulationClock, showing role: imaging_codec_role? = nil, reading fields: [Field] = [],
-        decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, in frame: EffectFrame, into graph: inout PassGraph,
-        _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream, [any MTLTexture], (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan
+    internal func streamed<each Key: Hashable & Sendable, Read>(
+        _ owner: Any.Type, for key: (repeat each Key), like picture: any MTLTexture, by clock: SimulationClock, showing role: imaging_codec_role? = nil,
+        reading read: (EffectFrame, inout PassGraph) throws(RenderingError) -> Read, decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, in frame: EffectFrame, into graph: inout PassGraph,
+        _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream, Read?, (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> (picture: any MTLTexture, last: SimulationStep) {
-        func stated(_ step: SimulationStep, into shown: [any MTLTexture], on stream: Pass.Plan.Stream, in graph: inout PassGraph) throws(RenderingError) -> Pass.Plan {
-            let moment = frame.at(step.time)
-            let read = try fields.map { field throws(RenderingError) in try graph.picture(of: field, over: self, format: .rgba16Float, in: moment) }
-            return try plan(step, step.states(in: shown).after, stream, read) { source throws(RenderingError) in try graph.standing(for: source, in: self, of: moment) }
-        }
-        let (state, last, share) = try session.evolve(
+        let run = try session.evolve(
             owner, for: key, over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true, decidedBy: past, into: &graph,
-            make: { allocator throws(RenderingError) in
-                let stream = Pass.Plan.Stream()
-                let made = try (0..<(role == nil ? 2 : 0)).map { _ throws(RenderingError) in
-                    try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Streamed")
+            making: { allocator throws(RenderingError) -> (any MTLTexture)? in
+                switch role {
+                case .some: nil
+                case nil: try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Streamed")
                 }
-                try stream.allocate(plan(.first, made.first ?? picture, stream, []) { _ throws(RenderingError) in picture }, on: allocator.device, reusing: allocator.earlier)
-                allocator.track(stream.allocations)
-                return (stream: stream, shown: role.map { role in (0..<2).compactMap { step in stream.states(of: role, at: step).current?.texture } } ?? made)
-            },
-            step: { pictures, step, graph throws(RenderingError) in
-                let plan = try stated(step, into: pictures.shown, on: pictures.stream, in: &graph)
-                try graph.encode(plan)
-            }, waiting: { pictures, step, graph throws(RenderingError) in _ = try stated(step, into: pictures.shown, on: pictures.stream, in: &graph) })
-        let (before, after) = last.states(in: state.shown)
-        return (share > 0 ? after : before, last)
+            }, opening: { shown, stream throws(RenderingError) in try plan(.first, shown ?? picture, stream, nil) { _ throws(RenderingError) in picture } },
+            plan: { step, shown, stream, graph throws(RenderingError) in
+                let moment = frame.at(step.time)
+                return try plan(step, shown.after ?? picture, stream, read(moment, &graph)) { source throws(RenderingError) in try graph.standing(for: source, in: self, of: moment) }
+            })
+        let kept = try role.map { role throws(RenderingError) in try run.states(of: role) }
+        let shown = run.share > 0 ? kept?.after ?? run.pair.after : kept?.before ?? run.pair.before
+        return (shown ?? picture, run.last)
     }
 }

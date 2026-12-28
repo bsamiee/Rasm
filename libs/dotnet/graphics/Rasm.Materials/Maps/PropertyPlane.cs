@@ -116,7 +116,8 @@ internal sealed record LaneSamples(int Lane, Point Corner, ImmutableArray<Rectan
 public sealed class PropertyPlane {
     private const int BlockPixels = 1 << 12;
 
-    public MaterialChannel Channel { get; }
+    public material_property Property => Channel.Property;
+    internal MaterialChannel Channel { get; }
     public PixelExtent Extent { get; }
     public Rectangle Window { get; }
     public LaneRange Range { get; }
@@ -309,14 +310,14 @@ internal sealed unsafe class MappedLanes {
 
     internal bool Holds(Seq<PropertyPlane> planes)
         => new FileInfo(_path) is { Exists: true } file && (file.LastWriteTimeUtc, file.Length) == _state
-            && planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane.Channel.Property, samples.Lane))).ToFrozenSet().SetEquals(_lanes.Keys);
+            && planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane.Property, samples.Lane))).ToFrozenSet().SetEquals(_lanes.Keys);
 
     internal IO<Unit> Save(FilePath target, Seq<PropertyPlane> planes, (string Held, string Next) header) => IO.lift(() => {
         File.Copy(_path, target.To(), overwrite: true);
         using SafeFileHandle file = File.OpenHandle(target.To(), FileMode.Open, FileAccess.ReadWrite);
         RandomAccess.Write(file, Encoding.UTF8.GetBytes(header.Next), _start((int)_lanes.Values.Min(static lane => lane.Starts[0])).IndexOf(Encoding.UTF8.GetBytes(header.Held)));
         foreach ((PropertyPlane plane, LaneSamples samples) in planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane, samples)))) {
-            (ImmutableArray<long> starts, Func<int, ReadOnlySpan<float>> rows) = _lanes[(plane.Channel.Property, samples.Lane)];
+            (ImmutableArray<long> starts, Func<int, ReadOnlySpan<float>> rows) = _lanes[(plane.Property, samples.Lane)];
             foreach (Rectangle part in ReferenceEquals(samples.Rows, rows) && samples.Gain is 1f && samples.Corner == plane.Window.Location ? [] : samples.Seen) {
                 _ = Parallel.For(part.Top, part.Bottom, y => {
                     using SpanOwner<float> line = SpanOwner<float>.Allocate(part.Width);

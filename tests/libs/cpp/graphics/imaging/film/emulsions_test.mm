@@ -20,8 +20,8 @@ extern "C" {
 #include "graphics/imaging/film/emulsions.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/photograph.h"
-#include "graphics/imaging/film/presets.h"
 #include "graphics/imaging/film/stocks.h"
+#include "graphics/imaging/presets.h"
 }
 
 namespace imaging {
@@ -72,7 +72,7 @@ TEST_CASE("A metered gray card on a slide lets through about a tenth of the ligh
     const auto stock = GENERATE(std::cref(film_stock_ektachrome_100d), std::cref(film_stock_kodachrome_64));
     @autoreleasepool {
         const Operation_stage stage{8U, 8U};
-        const auto light = stage.picture(imaging_film_plan, photographed(stock), film_role_transmitted, {{.role = film_role_scene, .object = even(stage, 0.18F)}}).front();
+        const auto light = stage.picture(imaging_film_plan, photographed(stock), imaging_film_role_transmitted, {{.role = imaging_film_role_scene, .object = even(stage, 0.18F)}}).front();
         CHECK(light[1] > 0.05F);
         CHECK(light[1] < 0.2F);
     }
@@ -87,10 +87,9 @@ TEST_CASE("Even Tri-X at a density of 1 has the rms granularity of 17 its data s
         const auto light = even(stage, exposure);
         const auto scanned = [&](std::uint32_t pixel) {
             auto photograph = photographed(film_stock_tri_x_400);
-            photograph.width = 36'000U / pixel;
-            photograph.height = 24'000U / pixel;
+            photograph.whole = {.x = 36'000U / pixel, .y = 24'000U / pixel};
             photograph.camera.grain = {1.0F, 1.0F, 1.0F};
-            return stage.picture(imaging_film_plan, photograph, film_role_negative, {{.role = film_role_light, .object = light}});
+            return stage.picture(imaging_film_plan, photograph, imaging_film_role_negative, {{.role = imaging_film_role_light, .object = light}});
         };
         const auto coarse = scanned(8U);
         const auto fine = scanned(4U);

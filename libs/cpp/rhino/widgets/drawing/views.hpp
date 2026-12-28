@@ -90,6 +90,10 @@ inline auto screen_point(const ON_Xform& screen, const ON_3dPoint& point) -> std
     return projected(screen, point).transform([](const ON_3dPoint& at) static { return ON_2dPoint{at}; });
 }
 
+inline auto rooted(const View& view, const ON_3dPoint& point) -> ON_3dPoint {
+    return screen_point(view.device, point).transform([&](const ON_2dPoint& at) { return ON_3dPoint{at.x, at.y, -(view.projection.camera * point).z}; }).value_or(ON_3dPoint::UnsetPoint);
+}
+
 inline auto clip_planes(const CRhinoDisplayPipeline& pipeline, std::optional<const ON_Xform&> world_to_local = std::nullopt) -> ON_SimpleArray<ON_PlaneEquation> {
     const auto* const engine = pipeline.Engine();
     return engine != nullptr && engine->UseClipPlanes() ? engine->GetEnabledClipPlanes(world_to_local ? &*world_to_local : nullptr) : ON_SimpleArray<ON_PlaneEquation>{};
@@ -132,14 +136,17 @@ inline auto crossing_of(const ON_Line& line, const ON_Plane& plane) -> std::opti
 
 // --- [OVERLAPS]
 
-template <std::predicate<std::size_t> Holds>
-auto any_overlap(const ON_RTree& tree, const ON_BoundingBox& box, Holds holds) -> bool {
+template <std::predicate<std::size_t> Goes_on>
+auto visit_overlaps(const ON_RTree& tree, const ON_BoundingBox& box, Goes_on goes_on) -> void {
+    tree.Search2d(box.m_min, box.m_max, [](void* context, ON__INT_PTR id) { return std::invoke(*static_cast<Goes_on*>(context), static_cast<std::size_t>(id)); }, &goes_on);
+}
+
+auto any_overlap(const ON_RTree& tree, const ON_BoundingBox& box, std::predicate<std::size_t> auto holds) -> bool {
     bool met = false;
-    auto visit = [&](std::size_t index) {
+    visit_overlaps(tree, box, [&](std::size_t index) {
         met = std::invoke(holds, index);
         return !met;
-    };
-    tree.Search2d(box.m_min, box.m_max, [](void* context, ON__INT_PTR id) { return std::invoke(*static_cast<decltype(visit)*>(context), static_cast<std::size_t>(id)); }, &visit);
+    });
     return met;
 }
 

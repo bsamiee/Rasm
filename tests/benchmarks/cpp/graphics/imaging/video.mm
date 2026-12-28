@@ -6,10 +6,10 @@
 #include <memory>
 #include <span>
 
+#include "graphics/imaging/presets.h"
 #include "graphics/imaging/video/codecs.h"
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/imaging/video/playback.h"
-#include "graphics/imaging/video/presets.h"
 #include "metal/runner.hpp"
 #include "workloads.hpp"
 
@@ -21,6 +21,7 @@ namespace {
 
 constexpr std::array<std::int64_t, 2> copy_counts{1, 4};
 constexpr std::array<std::int64_t, 2> block_forms{0, 1};
+constexpr metal_pixel_encoding codes{.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb}, .alpha = metal_pixel_alpha_premultiplied};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -43,8 +44,8 @@ auto saved(const benchmark::State& state) -> Work {
         imaging_jpeg_history history;
     };
 
-    const auto made = std::make_shared<History>(History{.copy = {.save = {.coding = {.quality = 25, .color = jpeg_color_code_ratio420}}}});
-    made->history = {.copies = &made->copy, .copy_count = 1U};
+    const auto made = std::make_shared<History>(History{.copy = {.coding = {.quality = 25, .color = jpeg_color_code_ratio420}}});
+    made->history = {.copies = &made->copy, .copy_count = 1U, .pixels = codes};
     return {
         .plan = {imaging_jpeg_plan, std::shared_ptr<const imaging_jpeg_history>{made, &made->history}},
         .given = {{.role = imaging_jpeg_role_picture, .content = shaded}},
@@ -62,7 +63,7 @@ auto streamed(const benchmark::State& state) -> Work {
     stream.partition.form = static_cast<float>(state.range(2));
     stream.drag.field = {.across = {4.0F, 0.0F}, .down = {0.0F, 4.0F}, .span = -stream.interval, .fit = picture_fit_covering};
     return {
-        .plan = {imaging_codec_plan, imaging_codec{.stream = stream, .fields = nullptr}},
+        .plan = {imaging_codec_plan, imaging_codec{.stream = stream, .fields = nullptr, .pixels = codes}},
         .given =
             {{.role = imaging_codec_role_picture, .content = shaded},
                 {.role = imaging_codec_role_drag,
@@ -98,7 +99,8 @@ auto torn(const benchmark::State& state) -> Work {
                             .chroma = 1.0F,
                             .stops = 3.0F,
                             .wrap = metal_wrap_mode_code_periodic},
-                    .fields = nullptr
+                    .fields = nullptr,
+                    .pixels = codes
                 }},
         .given = {{.role = imaging_glitch_role_picture, .content = shaded}},
         .wanted = imaging_glitch_role_torn,

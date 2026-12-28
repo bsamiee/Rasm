@@ -10,29 +10,16 @@
 #include "graphics/shading/textures.h"
 #include "pixel_sort.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant uint sort_path [[function_constant(sort_constant_path)]];
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto taken_part(const metal_table_texture mask, const float2 share) -> bool { return metal::is_null_texture(mask) || coverage_read(mask, share) > 0.5F; }
 
 static inline auto sort_level(const sorting::Spans spans, const metal::texture2d<float, metal::access::read> scene, const uint2 pixel, const float moved) -> float {
     return spans.level(display_decoded(scene.read(pixel), spans.record.encoding), moved);
-}
-
-static inline auto pixel_moved(const metal::texture2d<float, metal::access::write> moves,
-    const metal::texture2d<float, metal::access::write> output,
-    const metal::texture2d<float, metal::access::read> scene,
-    const metal_table_texture shares,
-    const float share,
-    const uint2 pixel,
-    const float2 way) -> void {
-    const auto shown = [&] {
-        const float2 center = shading::sample_position(pixel);
-        const float2 part = way * share * (metal::is_null_texture(shares) ? 1.0F : coverage_read(shares, center / float2(texture_extent(scene))));
-        const bool whole = metal::all(part == metal::rint(part));
-        output.write(whole ? clamped(scene, int2(pixel) + int2(part)) : bilinear(scene, center + part, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp), pixel);
-    };
-    write_bound(moves, float4(way, 0.0F, 1.0F), pixel);
-    metal::is_null_texture(output) ? void() : shown();
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -45,11 +32,9 @@ static inline auto pixel_moved(const metal::texture2d<float, metal::access::writ
     constant motion_field& path [[buffer(0)]],
     constant imaging_sort_frame& frame [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const float2 extent = float2(uint2(frame.width, frame.height));
-    const float2 cell = extent / float2(texture_extent(headings));
-    const auto field = shading::Motion_reader::over(motion, path, extent);
+    const auto field = shading::Motion_reader::over(motion, path, float2(frame.width, frame.height));
     const float2 seen = 0.25F * fold(Steps<4U>(), float2(0.0F), [&](const uint tap, const float2 held) {
-        const shading::Motion there = field.velocity((float2(position) + 0.25F + 0.5F * float2(uint2(tap & 1U, tap >> 1U))) * cell);
+        const shading::Motion there = field.velocity((float2(position) + 0.25F + 0.5F * float2(uint2(tap & 1U, tap >> 1U))) * float(sort_heading_cell));
         const float2 way = metal::saturate(there.confidence) * safe_normalize(there.offset);
         return metal::dot(way, held) < 0.0F ? held - way : held + way;
     });
@@ -72,9 +57,9 @@ static inline auto pixel_moved(const metal::texture2d<float, metal::access::writ
     const uint2 size = texture_extent(scene);
     const float2 extent(size);
     const float2 center = shading::sample_position(position);
-    const auto lines = sorting::Lines::over(parameters.angle, size, frame.upright != 0U);
+    const auto lines = sorting::Lines::over(parameters.angle, size, frame.upright != 0U, uint2(frame.origin.x, frame.origin.y));
     const auto spans = sorting::Spans::of(parameters, false);
-    const float level = sort_level(spans, scene, position, frame.follows != 0U ? 0.0F : spans.shift(lines.line(lines.place(int2(position)))));
+    const float level = sort_level(spans, scene, position, frame.follows != 0U ? 0.0F : spans.shift(lines.counted(lines.place(int2(position))).y));
     const auto carried = [&] {
         const shading::Motion moved = shading::Motion_reader::over(motion, path, extent).velocity(center);
         return previous.sample(edge_linear, center - frame.interval * moved.confidence * moved.offset).xy;
@@ -103,69 +88,62 @@ static inline auto pixel_moved(const metal::texture2d<float, metal::access::writ
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(scene);
     const int2 at = int2(position) + int2(0, int(frame.first));
-    const auto lines = sorting::Lines::over(parameters.angle, extent, frame.upright != 0U);
+    const auto lines = sorting::Lines::over(parameters.angle, extent, frame.upright != 0U, uint2(frame.origin.x, frame.origin.y));
     const auto spans = sorting::Spans::of(parameters, lines.reversed);
     const uint2 pixel = uint2(lines.pixel(at));
-    const int line = lines.line(at);
+    const int2 own = lines.counted(at);
     const auto measured_there = [&] {
-        const float level = sort_level(spans, scene, pixel, spans.shift(line));
-        return spans.key(level, spans.holds(level) && taken_part(mask, shading::sample_position(pixel) / float2(extent)));
+        const float level = sort_level(spans, scene, pixel, spans.shift(own.y));
+        return float2(level, float(spans.holds(level) && taken_part(mask, shading::sample_position(pixel) / float2(extent))));
     };
-    const auto stored = [&] {
-        const float2 level = levels.read(pixel).xy;
-        return spans.key(level.x, level.y > 0.5F);
-    };
-    const float4 key = metal::is_null_texture(levels) ? measured_there() : stored();
-    const bool starts = at.x > 0 && (line != lines.line(at - int2(1, 0)) || spans.starts(int2(at.x, line)));
+    const float4 key = spans.key(metal::is_null_texture(levels) ? measured_there() : levels.read(pixel).xy);
+    const bool starts = at.x > 0 && (own.y != lines.counted(at - int2(1, 0)).y || spans.starts(own));
     keys.write(float4(key.x, key.y != float(span_place_outside) && starts ? float(span_place_start) : key.y, key.z, float(at.x)), position);
-}
-
-[[kernel]] void imaging_sort_lines(metal::texture2d<float, metal::access::write> moves [[texture(0)]],
-    metal::texture2d<float, metal::access::write> output [[texture(1)]],
-    metal::texture2d<float, metal::access::read> scene [[texture(2)]],
-    metal::texture2d<float, metal::access::read> sorted [[texture(3)]],
-    metal::texture2d<float, metal::access::read> shares [[texture(4)]],
-    constant Spans_parameters& parameters [[buffer(0)]],
-    constant imaging_sort_frame& frame [[buffer(1)]]) {
-    const uint2 position = grid_position();
-    const int2 at = int2(position) + int2(0, int(frame.first));
-    const auto lines = sorting::Lines::over(parameters.angle, texture_extent(scene), frame.upright != 0U);
-    const int2 pixel = lines.pixel(at);
-    const int2 from = lines.pixel(int2(int(sorted.read(position).w), at.y));
-    pixel_moved(moves, output, scene, shares, parameters.share, uint2(pixel), float2(from - pixel));
-}
-
-// --- [FIELDS]
-
-[[kernel]] void imaging_sort_walk(metal::texture2d<float, metal::access::write> moves [[texture(0)]],
-    metal::texture2d<float, metal::access::write> output [[texture(1)]],
-    metal::texture2d<float, metal::access::read> scene [[texture(2)]],
-    metal::texture2d<float, metal::access::read> levels [[texture(3)]],
-    metal::texture2d<float> headings [[texture(4)]],
-    metal::texture2d<float, metal::access::read> shares [[texture(5)]],
-    constant Spans_parameters& parameters [[buffer(0)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const uint2 position = grid_position();
-    const uint2 extent = texture_extent(scene);
-    const auto spans = sorting::Spans::of(parameters, false);
-    const auto ordered = [&](const float2 at) {
-        const float2 level = shading::inside_extent(at, extent) ? levels.read(uint2(at)).xy : float2(0.0F);
-        return spans.order(level.x, level.y > 0.5F);
-    };
-    const auto heading = [&](const float2 at) {
-        const float2 way = headings.sample(smooth, at / float2(extent)).xy;
-        return shading::Motion{way, metal::length(way), 0.0F};
-    };
-    pixel_moved(moves, output, scene, shares, parameters.share, position, spans.walked(shading::sample_position(position), ordered, heading));
 }
 
 // --- [MOVES]
 
-[[kernel]] void imaging_sorted(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> scene [[texture(1)]],
-    metal::texture2d<float, metal::access::read> moves [[texture(2)]],
-    metal::texture2d<float, metal::access::read> shares [[texture(3)]],
-    constant Spans_parameters& parameters [[buffer(0)]]) {
+[[kernel]] void imaging_sort_moves(metal::texture2d<float, metal::access::write> moves [[texture(0)]],
+    metal::texture2d<float, metal::access::write> output [[texture(1)]],
+    metal::texture2d<float, metal::access::read> scene [[texture(2)]],
+    metal::texture2d<float, metal::access::read> found [[texture(3)]],
+    metal::texture2d<float> headings [[texture(4)]],
+    metal::texture2d<float, metal::access::read> shares [[texture(5)]],
+    constant Spans_parameters& parameters [[buffer(0)]],
+    constant imaging_sort_frame& frame [[buffer(1)]]) {
     const uint2 position = grid_position();
-    pixel_moved({}, output, scene, shares, parameters.share, position, moves.read(position).xy);
+    const uint2 extent = texture_extent(scene);
+    const int2 at = int2(position) + int2(0, int(frame.first));
+    const auto lines = sorting::Lines::over(parameters.angle, extent, frame.upright != 0U, uint2(frame.origin.x, frame.origin.y));
+    const uint2 pixel = sort_path == imaging_sort_path_lines ? uint2(lines.pixel(at)) : position;
+    const float2 center = shading::sample_position(pixel);
+    const auto walked = [&] {
+        const auto spans = sorting::Spans::of(parameters, false);
+        const auto ordered = [&](const float2 place) {
+            const float2 level = shading::inside_extent(place, extent) ? found.read(uint2(place)).xy : float2(0.0F);
+            return spans.order(level.x, level.y > 0.5F);
+        };
+        const auto heading = [&](const float2 place) {
+            const float2 way = headings.sample(edge_linear, place / float(sort_heading_cell)).xy;
+            return shading::Motion{way, metal::length(way), 0.0F};
+        };
+        return spans.walked(center, ordered, heading);
+    };
+    const auto taken = [&]() -> float2 {
+        switch (static_cast<imaging_sort_path>(sort_path)) {
+        case imaging_sort_path_lines:
+            return float2(lines.pixel(int2(int(found.read(position).w), at.y)) - int2(pixel));
+        case imaging_sort_path_field:
+            return walked();
+        case imaging_sort_path_held:
+            return found.read(position).xy;
+        }
+    };
+    const float2 way = taken();
+    const auto shown = [&] {
+        const float2 part = way * parameters.share * (metal::is_null_texture(shares) ? 1.0F : coverage_read(shares, center / float2(extent)));
+        return metal::all(part == metal::rint(part)) ? clamped(scene, int2(pixel) + int2(part)) : bilinear(scene, center + part);
+    };
+    write_bound(moves, float4(way, 0.0F, 1.0F), pixel);
+    metal::is_null_texture(output) ? void() : output.write(shown(), pixel);
 }

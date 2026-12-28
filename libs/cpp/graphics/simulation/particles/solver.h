@@ -61,9 +61,9 @@ typedef struct simulation_particle_design {
     uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
     const field_node* _Nullable fields MEANING("Fields that controls of the lists below follow, in an order where each reads those before it alone");
     size_t field_count;
-    const field_node* _Nullable sources KINDS(simulation_particle_origin) MEANING("What gives birth");
+    const field_node* _Nullable sources RECORD(simulation_particle_origin) MEANING("What gives birth");
     size_t source_count;
-    const field_node* _Nullable forces KINDS(simulation_particle_force) MEANING("What moves and changes a particle, from the first to the last. Forces add up until a move applies them");
+    const field_node* _Nullable forces RECORD(simulation_particle_force) MEANING("What moves and changes a particle, from the first to the last. Forces add up until a move applies them");
     size_t force_count;
     const simulation_fluid* _Nullable fluid MEANING("Fluid of the same world, made before, whose air carries the particles and whose bodies stop them");
 } simulation_particle_design;

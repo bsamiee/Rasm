@@ -129,7 +129,7 @@ extension MTL4PipelineOptions {
     }
 }
 
-public enum PipelineBlendMode: Hashable, Sendable {
+public enum PipelineBlendMode: String, Codable, Hashable, Sendable {
     case disabled
     case premultipliedAlpha
     case additive

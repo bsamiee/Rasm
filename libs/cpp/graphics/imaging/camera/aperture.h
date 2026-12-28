@@ -17,14 +17,14 @@ typedef struct SUBJECT(form) metal_iris_parameters {
     float roundness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of each edge, 1 for a round opening, 0 for straight blades and below 0 for blades that curve inward");
     float obstruction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius a mirror hides in the middle");
     float squeeze PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Height of the opening over its width");
-    float circumradius SUPPLIED("Distance from the middle to a corner, as blades and roundness give it. 1 is the radius of a blur");
+    float circumradius SUPPLIED("Distance from the middle to a corner, as imaging_iris_circumradius gives it. 1 is the radius of a blur");
     float skew PARAMETER(parameter_unit_radian, 0.0F, 0.2F, "Most an edge is turned from its even place, which turns its spikes and parts those of two opposite edges") USUAL(0.0F, 0.03F);
     float play PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Most an edge stands in or out as a share of the opening, which makes one spike brighter than the next") USUAL(0.0F, 0.08F);
     uint32_t seed SEED("Which edges stray and how far. It stays with the lens, so every lamp shows the same uneven star");
 } metal_iris_parameters;
 
 typedef struct SUBJECT(form) imaging_iris_stop {
-    float f_number PARAMETER(parameter_unit_one, 0.5F, 128.0F, "Stop the opening was seen at") USUAL(1.2F, 22.0F);
+    float f_number PARAMETER(parameter_unit_one, 0.0F, 128.0F, "Stop the opening was seen at") USUAL(1.2F, 22.0F);
     float roundness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of each edge there");
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn the blades have made by then, which turns the spikes of a star as the lens closes") USUAL(-3.1415927F, 3.1415927F);
 } imaging_iris_stop;
@@ -61,9 +61,10 @@ imaging_iris_closed(metal_iris_parameters iris, const imaging_iris_closing closi
         to = to.f_number <= f_number ? next : to;
         from = next.f_number <= f_number ? next : from;
     }
-    const float share = to.f_number > from.f_number && f_number > from.f_number ? __builtin_log2f(f_number / from.f_number) / __builtin_log2f(to.f_number / from.f_number) : 0.0F;
+    const float share =
+        from.f_number > 0.0F && to.f_number > from.f_number && f_number > from.f_number ? __builtin_log2f(f_number / from.f_number) / __builtin_log2f(to.f_number / from.f_number) : 0.0F;
     iris.roundness = closing.count > 0U ? from.roundness + share * (to.roundness - from.roundness) : iris.roundness;
-    iris.rotation += from.turn + share * (to.turn - from.turn);
+    iris.rotation += closing.count > 0U ? from.turn + share * (to.turn - from.turn) : 0.0F;
     iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness);
     return iris;
 }
@@ -156,17 +157,9 @@ static inline auto iris_radius(const metal_iris_parameters iris) -> Iris_boundar
     return iris_circular(iris) ? Iris_boundary{0.0F, 0.0F, 0.0F, iris.circumradius, iris, 0} : polygon();
 }
 
-static inline auto iris_area(const metal_iris_parameters iris) -> float {
+MEANING("Area of the opening over the square of its radius. Even blades hold as much as a circle, as their circumradius is worked out for that") static inline auto iris_area(
+    const metal_iris_parameters iris) -> float {
     const Iris_boundary boundary = iris_radius(iris);
-    const auto blades = [&] {
-        const float count = float(metal::max(3, iris.blades));
-        const float half_chord = metal::sinpi(1.0F / count);
-        const float chord = half_chord * metal::clamp(iris.roundness, -1.0F, 1.0F);
-        const float squared = chord * chord;
-        const float segment =
-            metal::abs(chord) > metal::sqrt(metal::sqrt(FLT_EPSILON)) ? metal::asin(chord) - chord * metal::sqrt(1.0F - squared) : (2.0F / 3.0F) * chord * squared * (1.0F + 0.3F * squared);
-        return count * half_chord * (metal::cospi(1.0F / count) + half_chord * safe_div(segment, squared));
-    };
     const auto uneven = [&] {
         const float half_sector = 0.5F * boundary.sector;
         const float squared = fold(Steps<2U * uint(iris_most_blades)>(2U * uint(metal::max(3, iris.blades))), 0.0F, [&](const uint part, const float held) {
@@ -175,9 +168,8 @@ static inline auto iris_area(const metal_iris_parameters iris) -> float {
         });
         return 0.25F * half_sector * squared;
     };
-    const auto even = [&] { return (iris_circular(iris) ? M_PI_F : blades()) * iris.circumradius * iris.circumradius; };
     const float obstruction = metal::saturate(iris.obstruction);
-    return (boundary.nearby > 0 ? uneven() : even()) * ((1.0F - obstruction) * (1.0F + obstruction)) / iris.squeeze;
+    return (boundary.nearby > 0 ? uneven() : M_PI_F) * ((1.0F - obstruction) * (1.0F + obstruction)) / iris.squeeze;
 }
 
 static inline auto iris_point(const metal_iris_parameters iris, const float2 square) -> float2 {
@@ -220,7 +212,7 @@ static inline auto iris_radii(const float radius, const float fringe) -> float3 
     return radius * float3(1.0F - metal::max(fringe, 0.0F), 1.0F - metal::abs(fringe) / 2.0F, 1.0F + metal::min(fringe, 0.0F));
 }
 
-[[gnu::always_inline]] static inline auto iris_cat_eye(const metal_iris_parameters iris, const float2 radial) {
+[[gnu::always_inline]] static inline auto iris_cat_eye(const metal_iris_parameters iris, const float2 radial, const float around) {
     const float2 axes = float2(iris.squeeze, 1.0F);
     const float2 direction = safe_normalize(radial * axes);
     const float clipping = metal::length(radial);
@@ -230,7 +222,7 @@ static inline auto iris_radii(const float radius, const float fringe) -> float3 
         const float4 shift = edge * clipping;
         const float4 distance = metal::sqrt(metal::fma(shift, shift + 2.0F * metal::abs(metal::dot(point, direction)), float4(metal::length_squared(point))));
         const float4 open = metal::saturate(edge + 0.5F - metal::length(point));
-        const float4 clipped = metal::saturate(edge + 0.5F - distance);
+        const float4 clipped = metal::saturate(around * edge + 0.5F - distance);
         return metal::select(metal::saturate(safe_div(clipped, open, float4(1.0F))), float4(1.0F), radii == 0.0F || clipping == 0.0F);
     };
 }

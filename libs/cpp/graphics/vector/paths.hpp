@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <numbers>
 #include <numeric>
 #include <ranges>
@@ -17,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "drawings.hpp"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
@@ -53,6 +55,118 @@ MEANING("Seed of a path with these curves. One that states none keeps the draws 
 inline auto met(simd_double2 one, simd_double2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [PLACES]
+
+struct Box {
+    static constexpr auto beyond = std::numeric_limits<double>::infinity();
+
+    simd_double2 low{beyond, beyond};
+    simd_double2 high{-beyond, -beyond};
+
+    static auto of(packed_float4 corners) -> Box {
+        const simd_double4 held = simd_double(simd_float4(corners));
+        return {.low = held.xy, .high = held.zw};
+    }
+
+    static auto endless() -> Box {
+        constexpr auto most = double{std::numeric_limits<float>::max()};
+        return {.low = {-most, -most}, .high = {most, most}};
+    }
+
+    static auto around(std::span<const vector_curve> curves) -> Box {
+        return std::ranges::fold_left(curves, Box{}, [](const Box& held, const vector_curve& curve) static {
+            return held.with(wide(curve.start)).with(wide(curve.start_control)).with(wide(curve.end_control)).with(wide(curve.end));
+        });
+    }
+
+    auto empty() const -> bool { return low.x > high.x || low.y > high.y; }
+
+    auto with(simd_double2 at) const -> Box { return {.low = simd_min(low, at), .high = simd_max(high, at)}; }
+
+    auto joined(const Box& other) const -> Box { return {.low = simd_min(low, other.low), .high = simd_max(high, other.high)}; }
+
+    auto shared(const Box& other) const -> Box {
+        const Box held{.low = simd_max(low, other.low), .high = simd_min(high, other.high)};
+        return held.empty() ? Box{} : held;
+    }
+
+    auto grown(double margin) const -> Box { return {.low = low - margin, .high = high + margin}; }
+
+    auto corners() const -> packed_float4 { return {static_cast<float>(low.x), static_cast<float>(low.y), static_cast<float>(high.x), static_cast<float>(high.y)}; }
+
+    auto packed() const -> packed_float4 { return empty() ? packed_float4{0, 0, 0, 0} : shared(endless()).corners(); }
+};
+
+struct Projective {
+    simd_double3 across{1, 0, 0};
+    simd_double3 down{0, 1, 0};
+    simd_double3 origin{0, 0, 1};
+
+    static auto of(const metal_packed_float3x2& matrix) -> Projective {
+        return {.across = simd_make_double3(wide(matrix.rows[0]), 0), .down = simd_make_double3(wide(matrix.rows[1]), 0), .origin = simd_make_double3(wide(matrix.rows[2]), 1)};
+    }
+
+    static auto of(const metal_packed_float3x3& matrix) -> Projective {
+        const auto column = [](const packed_float3& held) static { return simd_double3{static_cast<double>(held.x), static_cast<double>(held.y), static_cast<double>(held.z)}; };
+        return {.across = column(matrix.c0), .down = column(matrix.c1), .origin = column(matrix.c2)};
+    }
+
+    auto operator*(simd_double3 at) const -> simd_double3 { return across * at.x + down * at.y + origin * at.z; }
+
+    auto operator*(const Projective& inner) const -> Projective { return {.across = *this * inner.across, .down = *this * inner.down, .origin = *this * inner.origin}; }
+
+    auto from(simd_double2 corner) const -> Projective {
+        const auto moved = [&](simd_double3 column) { return column - simd_make_double3(corner * column.z, 0); };
+        return {.across = moved(across), .down = moved(down), .origin = moved(origin)};
+    }
+
+    auto determinant() const -> double { return simd_dot(across, simd_cross(down, origin)); }
+
+    MEANING("Box around the places of a box, without end where some of it lies behind the eye") auto around(const Box& box) const -> Box {
+        const auto placed = [&](double x, double y) { return *this * simd_double3{x, y, 1}; };
+        const std::array corners{placed(box.low.x, box.low.y), placed(box.high.x, box.low.y), placed(box.low.x, box.high.y), placed(box.high.x, box.high.y)};
+        const auto [nearest, farthest] = std::ranges::minmax(corners, {}, [](simd_double3 corner) static { return corner.z; });
+        const auto joined = [](const Box& held, simd_double3 corner) static { return held.with(corner.xy / corner.z); };
+        return box.empty() ? box : nearest.z * farthest.z > 0 ? std::ranges::fold_left(corners, Box{}, joined) : Box::endless();
+    }
+
+    MEANING("Box around all that is placed in a box") auto before(const Box& placed) const -> Box {
+        const std::array rows{simd_cross(down, origin), simd_cross(origin, across), simd_cross(across, down)};
+        const auto column = [&](auto lane) { return simd_double3{lane(rows[0]), lane(rows[1]), lane(rows[2])}; };
+        const Projective inverse{
+            .across = column([](simd_double3 row) static { return row.x; }), .down = column([](simd_double3 row) static { return row.y; }), .origin = column([](simd_double3 row) static {
+                return row.z;
+            })
+        };
+        return inverse.around(placed);
+    }
+
+    MEANING("Whether lengths grow alike in every direction") auto even() const -> bool {
+        const auto squared = simd_length_squared(across.xy);
+        const auto skew = std::max(std::abs(simd_dot(across.xy, down.xy)), std::abs(squared - simd_length_squared(down.xy)));
+        return !(std::abs(across.z) > 0) && !(std::abs(down.z) > 0) && origin.z > 0 && skew <= 0x1p-20 * squared;
+    }
+
+    MEANING("Place with its depth. One behind the eye moves to the nearest place before it") auto seen(simd_double2 at) const -> simd_double3 {
+        const simd_double3 depths{across.z, down.z, origin.z};
+        const auto steepness = simd_length_squared(depths.xy);
+        const auto missing = 0x1p-12 * simd_length(depths) - simd_dot(depths, simd_make_double3(at, 1));
+        return *this * simd_make_double3(missing > 0 && steepness > 0 ? at + depths.xy * (missing / steepness) : at, 1);
+    }
+
+    auto packed() const -> metal_packed_float3x3 {
+        const auto column = [](simd_double3 held) static { return packed_float3{.x = static_cast<float>(held.x), .y = static_cast<float>(held.y), .z = static_cast<float>(held.z)}; };
+        return {.c0 = column(across), .c1 = column(down), .c2 = column(origin)};
+    }
+
+    auto plane() const -> metal_packed_float3x2 {
+        const auto row = [](simd_double3 held) static { return packed_float2{static_cast<float>(held.x), static_cast<float>(held.y)}; };
+        return {{row(across), row(down), row(origin)}};
+    }
+};
+
+// --- [PATHS]
 
 struct Path_record {
     std::vector<vector_path> paths{};
@@ -126,7 +240,7 @@ struct Quadratic {
     }
 
     auto leaf(std::uint32_t source) const -> field_tree_leaf {
-        const auto place = [](simd_double2 at) static { return packed_float3{static_cast<float>(at.x), static_cast<float>(at.y), 0.0F}; };
+        const auto place = [](simd_double2 at) static { return packed_float3{.x = static_cast<float>(at.x), .y = static_cast<float>(at.y), .z = 0}; };
         return {
             .start = place(start),
             .start_along = 0.0F,
@@ -143,24 +257,36 @@ struct Quadratic {
 
 struct Cubic {
     std::array<simd_double2, 4> controls{};
-    double weight{1};
+    std::array<double, 4> weights{1, 1, 1, 1};
 
     static auto of(const vector_curve& curve) -> Cubic {
-        return {.controls = {wide(curve.start), wide(curve.start_control), wide(curve.end_control), wide(curve.end)}, .weight = double{curve.weight}};
+        const auto weight = double{curve.weight};
+        return {.controls = {wide(curve.start), wide(curve.start_control), wide(curve.end_control), wide(curve.end)}, .weights = {1, weight, weight, 1}};
+    }
+
+    auto placed(const Projective& space) const -> Cubic {
+        auto made = *this;
+        std::ranges::for_each(std::views::zip(made.controls, made.weights), [&](const auto& row) {
+            auto& [control, weight] = row;
+            const auto at = space.seen(control);
+            control = at.xy / at.z;
+            weight *= at.z;
+        });
+        return made;
     }
 
     auto at(double t) const -> simd_double2 {
         const auto s = 1 - t;
-        const std::array shares{s * s * s, 3 * weight * s * s * t, 3 * weight * s * t * t, t * t * t};
+        const std::array shares{weights[0] * s * s * s, 3 * weights[1] * s * s * t, 3 * weights[2] * s * t * t, weights[3] * t * t * t};
         return (shares[0] * controls[0] + shares[1] * controls[1] + shares[2] * controls[2] + shares[3] * controls[3]) / (shares[0] + shares[1] + shares[2] + shares[3]);
     }
 
     auto velocity(double t) const -> simd_double2 {
         const auto s = 1 - t;
-        const std::array rates{3 * s * s, 6 * s * t, 3 * t * t};
-        const auto depth = 1 + 3 * (weight - 1) * s * t;
-        const auto drawn = rates[0] * (weight * controls[1] - controls[0]) + rates[1] * weight * (controls[2] - controls[1]) + rates[2] * (controls[3] - weight * controls[2]);
-        return (drawn - (weight - 1) * (rates[0] - rates[2]) * at(t)) / depth;
+        const auto here = at(t);
+        const auto part = [&](std::size_t control) { return weights[control] * (controls[control] - here); };
+        const auto depth = weights[0] * s * s * s + 3 * weights[1] * s * s * t + 3 * weights[2] * s * t * t + weights[3] * t * t * t;
+        return 3 * (s * s * (part(1UZ) - part(0UZ)) + 2 * s * t * (part(2UZ) - part(1UZ)) + t * t * (part(3UZ) - part(2UZ))) / depth;
     }
 
     auto length(double from, double to) const -> double {
@@ -240,6 +366,9 @@ inline auto closed_pieces(std::span<const vector_curve> contour, double flatness
            | std::views::filter(&Quadratic::extended)
            | std::ranges::to<std::vector>();
 }
+
+MEANING("Fills a span for each curve of the contours from the first one named, with lengths in the space the curves are placed in") auto measure(
+    std::span<const vector_curve> curves, std::span<const vector_contour> contours, std::uint32_t first, const Projective& space, std::span<vector_span> spans) -> void;
 
 inline auto unit(simd_double2 way) -> simd_double2 {
     const auto length = simd_length(way);

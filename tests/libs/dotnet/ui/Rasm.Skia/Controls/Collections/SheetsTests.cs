@@ -28,7 +28,7 @@ public sealed class SheetsTests(RasterFixture ui) {
         Group<Tagged> detail = new(new Display<Tagged, View>(static (item, _) => Some<View>(new View.Text(item.Code))));
         CollectionView<Tagged> sheets = new(new Bound<Seq<Tagged>>(new Key.Named("sheets"), "Sheets", Some(rows), static _ => unitIO),
             item => new Item<Tagged>(item.Name) { Body = [detail] }, static item => new Key.Named(item.Code)) {
-            Arrangement = new Arrangement.Sheets(SKMatrix.Identity, new StyleLength(120f), Factor.Unit, Limits.Open),
+            Arrangement = new Arrangement.Sheets(SKMatrix.Identity, new StyleLength(120f), Factor.Unit, Sizing.Content),
             Chosen = Some(new Bound<Selection>(new Key.Named(nameof(selection)), "Open", Some<Selection>(selection), static _ => unitIO) { Settable = true }),
         };
         Mount shown = ui.Open(sheets, new SKSize(440f, 860f));

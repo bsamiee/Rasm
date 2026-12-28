@@ -9,8 +9,11 @@
 #include <ranges>
 #include <utility>
 
+#include "foreground.h"
+#include "foreground.hpp"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
@@ -51,6 +54,7 @@ auto swept(Plan& plan, Resource coarse, const scheduling_resource& cells, const 
 auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto analysis_side = 1080U;
     constexpr auto profile_texels = 4U;
+    constexpr auto window_texels = 32.0F;
     return within_limits(sky, sky.band, sky.retention).transform([&] {
         Plan plan{request, imaging_sky_role_sky};
         const auto content = plan.picture(scheduling_format_rgba16_float);
@@ -60,13 +64,15 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
             as_role(imaging_sky_role_profile, plane(scheduling_format_rgba32_float, profile_texels, 1U)),
             {.resources = {picture, matte}, .records = {Record{sky}}});
         const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(std::min(request.width, request.height), 1U) - 1U) / analysis_side));
-        const auto small = plane(content.format, pyramid_level_side(request.width, halvings), pyramid_level_side(request.height, halvings));
+        const auto small = level_of(content, halvings);
         const auto cells = plane(content.format, (small.extent[0] + sky_coarse_stride - 1U) / sky_coarse_stride, (small.extent[1] + sky_coarse_stride - 1U) / sky_coarse_stride);
         const auto source = reduced(plan, picture, content, halvings, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture});
         const auto key = plan.run({.function = "imaging_sky_key"}, small, {.resources = {source, profile, matte}});
         const auto coarse = plan.run({.function = "imaging_sky_coarse"}, cells, {.resources = {key}});
-        const auto edge = plan.run({.function = "imaging_sky_matte"}, small, {.resources = {source, key, swept(plan, coarse, cells, sky)}});
-        plan.output({.function = "imaging_sky_refine"}, as_role(imaging_sky_role_sky, plan.picture(scheduling_format_r16_float)), {.resources = {picture, edge}});
+        const auto rough = plan.run({.function = "imaging_sky_matte"}, plane(scheduling_format_r16_float, small.extent[0], small.extent[1]), {.resources = {key, swept(plan, coarse, cells, sky)}});
+        const auto side = static_cast<float>(std::min(request.width, request.height));
+        const imaging_foreground edge{.reach = static_cast<float>(1U << halvings) / side, .tolerance = 0.02F, .subject = 0.03F, .backdrop = 0.97F};
+        fit_coverage(plan, edge, window_texels, {.picture = picture, .matte = rough}, plan.result(imaging_sky_role_sky, plan.picture(scheduling_format_r16_float)));
         return plan;
     });
 }

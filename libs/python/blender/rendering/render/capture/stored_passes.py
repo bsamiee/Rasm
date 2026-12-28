@@ -35,14 +35,13 @@ from rasm.render.capture.slots import private_slot
 from rasm.render.execution.render import framed_region, render, render_scope, RenderCall, rendered_scenes
 from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile, Tile
 from rasm.render.formats import OutputFormat
-from rasm.render.resolution.framing import Framing
+from rasm.render.resolution.framing import Framing, pixel_region
 from rasm.render.view_layers.passes import enable_passes, PassRequest
 from rasm.render.view_layers.selection import layer_of, rendered_layers
 from rasm.render_jobs.queues.jobs import tile_regions
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-DENOISER_REACH: Final = 202
 GUIDES: Final = ("Denoising Normal", "Denoising Albedo")
 NOISY_PASS: Final = EnginePass(name="Noisy Image", chanid="RGBA")
 
@@ -107,7 +106,8 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         framing = Framing.of(scene.render)
         (_, tall), window = framing.bounds
         left, bottom, width, height = window.xbegin, tall - window.yend, window.width, window.height
-        reach = max(self.overlap, DENOISER_REACH if any(_denoises(scene, layer) and _cycles(layer, "use_pass_shadow_catcher") for layer in rendered_layers(scene)) else 0)
+        denoiser = 202
+        reach = max(self.overlap, denoiser if any(_denoises(scene, layer) and _cycles(layer, "use_pass_shadow_catcher") for layer in rendered_layers(scene)) else 0)
 
         def grown(x: int, y: int, across: int, up: int) -> tuple[int, int, int, int]:
             west, south = max(x - reach, 0), max(y - reach, 0)
@@ -139,19 +139,11 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
             def made_in(directory: Path) -> Outcome[Multilayer]:
                 with ExitStack() as scope:
                     noisy = _keep_noisy(scope, scene) if self.tile is not None else Ok(None)
-                    bounds = None if self.tile is None and not scene.render.use_border else _border(region.rendered, Framing.of(scene.render).size)
-                    captured = partial(
-                        capture_passes,
-                        scene,
-                        sample,
-                        directory / "tile.exr",
-                        PyOpenColorIO.GetCurrentConfig(),
-                        passes=frozenset({"use_pass_vector"}) if scene.name in self.vectors else frozenset(),
-                        region=bounds,
-                    )
+                    bounds = None if self.tile is None and not scene.render.use_border else pixel_region(region.rendered, Framing.of(scene.render).size)
+                    vectors = frozenset({"use_pass_vector"}) if scene.name in self.vectors else frozenset[str]()
                     return (
                         noisy
-                        .bind(lambda _: captured())
+                        .bind(lambda _: capture_passes(scene, sample, directory / "tile.exr", PyOpenColorIO.GetCurrentConfig(), passes=vectors, region=bounds))
                         .bind(lambda made: whole(made).bind(lambda _: file_hash(made)).bind(lambda digest: _replaced(made, folder / f"{stem}-{digest.hex()}.exr")))
                         .bind(Multilayer.read)
                     )
@@ -167,12 +159,6 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
 def _layer_names(scene: bpy.types.Scene, /) -> tuple[str, ...]:
     return tuple(layer.name for layer in rendered_layers(scene))
-
-
-def _border(pixels: tuple[int, int, int, int], size: tuple[int, int], /) -> Rectangle:
-    """Returns the render border of a pixel rectangle. Blender multiplies it by the size in single precision and drops the fraction, so each edge lies in the middle of its pixel."""
-    (x, y, width, height), (across, up) = pixels, size
-    return Rectangle(left=(x + 0.5) / across, bottom=(y + 0.5) / up, right=min((x + width + 0.5) / across, 1.0), top=min((y + height + 0.5) / up, 1.0))
 
 
 def _area(tiles: tuple[StoredTile, ...], /) -> tuple[int, int]:
@@ -218,7 +204,8 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
             pictures = tuple(stored_layers((layer.name,), (file,))[layer.name] for file in files)
 
             def decoded(names: Collection[str]) -> Iterable[Outcome[Tile]]:
-                noisy = (tile.map(_as_noisy) for tile in (held.tiles({COLOR_PASS.name}) if NOISY_PASS.name in names else ()))
+                named = held.tiles({COLOR_PASS.name}) if NOISY_PASS.name in names else ()
+                noisy = (tile.map(lambda color: msgspec.structs.replace(color, planes=tuple((NOISY_PASS, plane) for _, plane in color.planes))) for tile in named)
                 return chain(chain.from_iterable(picture.tiles({COLOR_PASS.name} & set(names)) for picture in pictures), noisy, held.tiles(set(names) - {COLOR_PASS.name}))
 
             return layer.name, LayerPasses(passes=(COLOR_PASS, *((NOISY_PASS,) if stores else ()), *kept), metadata=held.metadata, tiles=decoded)
@@ -226,10 +213,6 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
         return accumulated(map(cleaned, views)).map(replaced)
 
     return accumulated(map(finished, rendered_layers(scene))).map(dict[str, LayerPasses])
-
-
-def _as_noisy(tile: Tile, /) -> Tile:
-    return msgspec.structs.replace(tile, planes=tuple((NOISY_PASS, plane) for _, plane in tile.planes))
 
 
 def _staged[T](folder: Path, made: Callable[[Path], Outcome[T]], /) -> Outcome[T]:

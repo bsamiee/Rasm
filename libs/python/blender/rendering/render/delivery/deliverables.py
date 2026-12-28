@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator, Mapping
 from contextlib import nullcontext
-from functools import cached_property, partial
+from functools import cached_property, partial, reduce
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final
@@ -26,7 +26,6 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, PropertyCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
@@ -39,7 +38,7 @@ from rasm.records.fields import Identifier
 from rasm.records.progress import continued
 from rasm.render.capture.frames import CompletedRender, RenderOrigin, source_file
 from rasm.render.capture.results import Queued, ResultRead
-from rasm.render.delivery.exports import Encoding, still
+from rasm.render.delivery.exports import Encoding, IDLE, still
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render_jobs.outputs import Fields, NumberKey, Output, OutputName, TextKey
 
@@ -135,7 +134,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def files(self, addon: Addon, pictures: tuple[FinishedPicture, ...], *, told: tuple[TextKey | NumberKey, ...] = ()) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
         """Returns one write per picture and used deliverable, every path and encoding settled before the first runs.
 
-        No file is written over another. Camera and scene are added to a template under which two pictures would share one, and a deliverable that shares name, format and folder with an earlier one is numbered.
+        No file is written over another. Camera and scene are added to a template under which two pictures would share one, and a deliverable whose name an earlier one of its format and folder has takes the next free number.
 
         Args:
             addon: Add-on holding the list.
@@ -153,12 +152,15 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return OutputName.of(settings.template).bind(whole)
 
         def placed(rows: tuple[DeliverableSettings, ...], name: OutputName) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
-            alike = tuple((row.name, row.format, row.folder) for row in rows)
-            items = tuple(f"{row.name} {earlier + 1}" if (earlier := alike[:index].count(alike[index])) else row.name for index, row in enumerate(rows))
+            def titled(titles: tuple[tuple[str, str, str], ...], row: DeliverableSettings) -> tuple[tuple[str, str, str], ...]:
+                taken = {title.casefold() for title, *place in titles if place == [row.format, row.folder]}
+                free = (row.name, *(f"{row.name} {number}" for number in range(2, len(rows) + 1)))
+                return (*titles, (next(title for title in free if title.casefold() not in taken), row.format, row.folder))
+
             return accumulated(
                 scene_named(picture.fields).bind(lambda scene: combined(row.deliverable(scene), ScenePaths.path(addon, scene)).bind(partial(located, name, item, picture, scene)))
                 for picture in pictures
-                for row, item in zip(rows, items, strict=True)
+                for row, (item, *_) in zip(rows, reduce(titled, rows, ()), strict=True)
             )
 
         def located(name: OutputName, item: str, picture: FinishedPicture, scene: bpy.types.Scene, deliverable: Deliverable, path: OutputPath) -> Outcome[Callable[[], Outcome[Path]]]:
@@ -212,7 +214,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 yield count / len(files)
             return Finished.of(answers, reports=(("INFO", f"{sum(answer.is_ok() for answer in answers)} files written"),))
 
-        command = Operator.of(icon="EXPORT", condition=~JobRunning(kind="RENDER"), options=frozenset())
+        command = Operator.of(icon="EXPORT", condition=IDLE, options=frozenset())
         return command(deliver_render), command(deliver_cameras)
 
     @cached_property

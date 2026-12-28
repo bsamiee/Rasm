@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
@@ -47,6 +48,7 @@ using data::outcomes::borrowed;
 using data::outcomes::build_from;
 using data::outcomes::decode_optional;
 using data::outcomes::filled;
+using data::outcomes::find;
 using data::outcomes::fold;
 using data::outcomes::iterate;
 using data::outcomes::Overloaded;
@@ -414,9 +416,9 @@ auto Scene::of(const CRhinoDoc& document, Source source, Mesh_cache& meshes) -> 
         });
     };
     const auto placed = [&](const Surface& surface) {
-        const auto motion = scene.source.motions.find(surface.path.front());
+        const auto motion = find(scene.source.motions, surface.path.front()).value_or(ON_Xform::IdentityTransformation);
         return data::outcomes::present(CRhinoObject::FromId(document.RuntimeSerialNumber(), surface.path.front()), values::Rhino_error::missing).and_then([&](const CRhinoObject& top) {
-            return fold(surface.path | std::views::drop(1), Placement{.path = {top}, .to_document = motion != scene.source.motions.end() ? motion->second : ON_Xform::IdentityTransformation}, entered);
+            return fold(surface.path | std::views::drop(1), Placement{.path = {top}, .to_document = motion}, entered);
         });
     };
     const auto part_of = [&](const Surface& surface, const Mesh& mesh, const rhino_range& triangles, id<MTLBuffer> _Nullable coordinates) {
@@ -495,10 +497,7 @@ auto Scene::of(const CRhinoDoc& document, Source source, Mesh_cache& meshes) -> 
 }
 
 auto Scene::number_in(const Scene& then, std::uint32_t instance) const -> std::uint32_t {
-    const auto matched = [&] {
-        const auto found = then.numbers.find(instances[instance].identity);
-        return found != then.numbers.end() ? found->second + 1U : 0U;
-    };
+    const auto matched = [&] { return find(then.numbers, instances[instance].identity).transform([](std::uint32_t number) static { return number + 1U; }).value_or(0U); };
     return &then == this ? instance + 1U : matched();
 }
 

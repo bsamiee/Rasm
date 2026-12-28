@@ -41,10 +41,10 @@ extension ImageNetwork {
     }
 
     private static func roles(_ first: imaging_neural_role, _ textures: [any MTLTexture]) -> [imaging_neural_role: Pass.Plan.Resource] {
-        Dictionary(
-            uniqueKeysWithValues: textures.prefix(Int(neural_pictures)).enumerated().compactMap { index, texture in
-                imaging_neural_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, .texture(texture)) }
-            })
+        let bound = textures.prefix(Int(neural_pictures)).enumerated().compactMap { index, texture in
+            imaging_neural_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource.texture(texture)) }
+        }
+        return Dictionary(uniqueKeysWithValues: bound)
     }
 
     private func plan(reading: [imaging_neural_role: Pass.Plan.Resource], writing: [imaging_neural_role: Pass.Plan.Resource], grade: imaging_neural_grade?) -> Pass.Plan {

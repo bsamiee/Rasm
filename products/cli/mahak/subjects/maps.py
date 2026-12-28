@@ -4,9 +4,8 @@ from collections.abc import Mapping
 import copy
 from functools import partial
 import math
-from pathlib import Path
 
-from expression import Error, Ok
+from expression import Ok
 import msgspec
 
 from rasm.mahak.rendering.drawings import Drawing, Mapped
@@ -20,13 +19,13 @@ from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.names import words
 from rasm.records.structs import layered
-from rasm.textures.materials.texture_sets import HeightRange, texture_files, TextureFile, TextureSet
+from rasm.textures.materials.texture_sets import HeightRange, texture_files, TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _Supplied(msgspec.Struct, frozen=True):
-    """What a supplier states of a set in the `source.json` beside its maps."""
+class Supplied(msgspec.Struct, frozen=True):
+    """What a supplier states of a set in the `source.json` beside its maps, in meters."""
 
     size_m: tuple[Positive, Positive] | None = None
     width_m: Positive | None = None
@@ -34,88 +33,66 @@ class _Supplied(msgspec.Struct, frozen=True):
     provenance: Provenance = Provenance()
     reference: str = ""
 
-    def size(self, shape: float, /) -> tuple[float, float] | None:
-        """Meters the maps span across and down, a width alone at the rows over columns of their pixels."""
-        return self.size_m or (None if self.width_m is None else (self.width_m, self.width_m * shape))
-
 
 class Maps(msgspec.Struct, frozen=True, kw_only=True):
-    """A surface a folder of maps holds, with its relief in meters where its supplier states one."""
+    """A surface a folder of maps holds."""
 
-    textures: TextureSet
-    relief: float | None
-    provenance: Provenance
-    estimated: frozenset[Factor] = frozenset()
+    drawing: Mapped
 
-    @classmethod
-    def of(cls, folder: Path, known: Conditions, supplied: _Supplied, textures: TextureSet, /) -> "Maps":
-        """Settles the meters some maps span: as a person knows them, else as their supplier or the files themselves do, and else a meter across.
-
-        Returns:
-            Maps, a width a person knows carrying the relief of the supplier with it and leaving both numbers in the settings.
-        """
-        columns, rows = textures.extents[next(iter(textures.files))]
-        shape = rows / columns
-        own = supplied.size(shape) or textures.size
-        settled = known.over(Conditions(width=own and own[0])).over(Conditions(width=1.0, estimated=frozenset({Factor.WIDTH})))
-        across = settled.across(columns) or 1.0
-        wide, high = own or (across, across * shape)
-        share = across / wide
-        texts = (
-            (Factor.WIDTH in settled.estimated, "of unknown width"),
-            (not math.isclose(share, 1.0, rel_tol=0.01), f"{across:g} m stated, {wide:g} m by its supplier"),
-            (True, f"{across:g} m across"),
-        )
-        origin = layered(supplied.provenance, Provenance(route=Route.MAPS, specimen=folder.name, input=f"{folder.parent.name}/{folder.name}"))
-        return cls(
-            textures=copy.replace(textures, size=(across, high * share)),
-            relief=None if supplied.height_scale_m is None else supplied.height_scale_m * share,
-            provenance=copy.replace(origin, route=Route.MAPS if origin.route.recorded else origin.route, settings={**origin.settings, "width": next(text for applies, text in texts if applies)}),
-            estimated=settled.estimated,
-        )
-
-    def described(self, _medium: Medium | None, /) -> str:
-        """The maps it holds, the meters they span and the files no map was read from."""
-        unread = (f"without {', '.join(file.name for file in files)}, which names no map" for files in (self.textures.unmatched,) if files)
-        return ", ".join((f"maps of {', '.join(file.suffix.replace('_', ' ') for file in self.textures.files.values())}", self.provenance.settings["width"], *unread))
+    def described(self, _medium: Medium, /) -> str:
+        """The maps, the meters they span and the files no map was read from."""
+        textures, unread = self.drawing.textures, ", ".join(file.name for file in self.drawing.textures.unmatched)
+        named = ", ".join(file.suffix.replace("_", " ") for file in textures.files.values())
+        return ", ".join(filter(None, (f"maps of {named}", self.drawing.provenance.settings["width"], unread and f"without {unread}, which names no map")))
 
     def shown(self, _subject: str, _form: object, /) -> Outcome[Mapping[str, Drawing]]:
-        """Measures the set. Heights its normal map contradicts stand for nothing."""
-
-        def drawn(found: HeightRange, hashes: tuple[bytes, ...], /) -> Mapping[str, Drawing]:
-            depth = found.depth if self.relief is None else self.relief
-            relief = depth if found.agreement is None or found.agreement >= 0.5 else 0.0
-            name = content_hash(Drawing, self.textures.size, relief, tuple(zip((file.name for file in self.textures.files), hashes, strict=True))).hex()
-            return {"": Mapped(name=name, provenance=self.provenance, bounds=self.textures.size, textures=self.textures, relief=relief, estimated=self.estimated)}
-
-        return combined(self.textures.relief(), accumulated(map(file_hash, self.textures.files))).map(drawn)
+        """Gives the surface as it is."""
+        return Ok({"": self.drawing})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def mapped(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
-    """Recognizes a folder of pictures whose names tell the maps of one surface: its relief, or a color beside another map, unless a person says it holds photographs or renders. A library whose words for maps are missing is a fault."""
+    """Recognizes a folder of pictures whose names tell the relief of a surface, or its color beside another map, unless a person says it holds photographs or renders."""
     files = tuple(file for file in pictures(place.files) if place.path.is_dir() and file.suffix.lower() in STILLS and "preview" not in words(file.stem.casefold()))
 
     def read(known: Capture, /) -> Outcome[Subject]:
-        stated = RecordFile(path=place.path / "source.json", decoder=msgspec.json.Decoder(_Supplied)).found().map(lambda found: found.default_value(_Supplied()))
-        return combined(stated, TextureSet.read(files)).map(partial(subject, known.over(Conditions(width=lookup.width))))
+        stated = RecordFile(path=place.path / "source.json", decoder=msgspec.json.Decoder(Supplied)).found().map(lambda found: found.default_value(Supplied()))
+        return combined(stated, TextureSet.read(files)).bind(partial(measured, known.over(Conditions(width=lookup.width))))
 
-    def subject(known: Capture, supplied: _Supplied, textures: TextureSet, /) -> Subject:
-        return place.subject(Maps.of(place.path, known, supplied, textures), medium=Medium.MATERIAL, reference=supplied.reference)
+    def measured(known: Capture, supplied: Supplied, textures: TextureSet, /) -> Outcome[Subject]:
+        """Takes the meters a person knows, else those of the supplier or the files, else one across. A known width scales the supplier's relief with it."""
+        name, (columns, rows) = f"{place.path.parent.name}/{place.path.name}", textures.extents[next(iter(textures.files))]
+        lone = None if supplied.width_m is None else (supplied.width_m, supplied.width_m * rows / columns)
+        own = supplied.size_m or lone or textures.size
+        settled = known.over(Conditions(width=own and own[0])).over(Conditions(width=1.0, estimated=frozenset({Factor.WIDTH})))
+        across = settled.across(columns) or 1.0
+        wide, high = own or (across, across * rows / columns)
+        sized = copy.replace(textures, size=(across, high * across / wide))
+        said = f"{across:g} m across" if math.isclose(across, wide, rel_tol=0.01) else f"{across:g} m stated, {wide:g} m by its supplier"
+        origin = layered(supplied.provenance, Provenance(route=Route.MAPS, specimen=place.path.name, input=name))
+        settings = {**origin.settings, "width": "of unknown width" if Factor.WIDTH in settled.estimated else said}
 
-    match told(place.said), texture_files(files) if files else Ok({}):
-        case Ok(Capture(provenance=Provenance(route=Route.PHOTOGRAPH | Route.RENDER))), _:
-            return ()
-        case Ok(known), Ok(named) if _surface(tuple(filter(None, named.values()))):
-            return (read(known),)
-        case Ok(), Error() as refused:
-            return (refused,)
-        case _:
-            return ()
+        def subject(found: HeightRange, hashes: tuple[bytes, ...], /) -> Subject:
+            depth = found.depth if supplied.height_scale_m is None else supplied.height_scale_m * across / wide
+            relief = 0.0 if found.agreement is not None and found.agreement < 0.5 else depth
+            drawing = Mapped(
+                name=content_hash(Drawing, sized.size, relief, tuple(zip((file.name for file in sized.files), hashes, strict=True))).hex(),
+                provenance=copy.replace(origin, route=Route.MAPS if origin.route.recorded else origin.route, settings=settings),
+                bounds=sized.size,
+                textures=sized,
+                relief=relief,
+                texel=sized.texel or 0.0,
+                estimated=settled.estimated,
+                unused=sized.unmatched,
+            )
+            return Subject(name=name, word=place.word, source=Maps(drawing=drawing), medium=Medium.MATERIAL, reference=supplied.reference, folder=place.path)
 
+        return combined(sized.relief(), accumulated(map(file_hash, sized.files))).map(subject)
 
-def _surface(maps: tuple[TextureFile, ...], /) -> bool:
-    """Whether some maps tell a surface: its relief, or its color beside another."""
-    return any(file.holds("slope") or file.holds("height") for file in maps) or (len(maps) > 1 and any(file.holds("base_color") for file in maps))
+    known, named = told(place.said), texture_files(files) if files else Ok({})
+    maps = tuple(filter(None, named.default_value({}).values()))
+    tells = named.is_error() or any(file.holds("slope") or file.holds("height") for file in maps) or (len(maps) > 1 and any(file.holds("base_color") for file in maps))
+    photographed = known.map(lambda held: held.provenance.route in {Route.PHOTOGRAPH, Route.RENDER}).default_value(value=True)
+    return () if photographed or not tells else (named.bind(lambda _: known.bind(read)),)

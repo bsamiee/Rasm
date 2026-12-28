@@ -84,7 +84,7 @@ struct Drawn_unit {
     static auto of(const material_set_unit unit, const Region_stock cut, const Surface_location place, const float2 copy) -> Drawn_unit {
         const float2 along = metal::any(float2(unit.along) != 0.0F) ? float2(unit.along) : float2(1.0F, 0.0F);
         const float4 draws = normal_draws(int4(int(unit.element), 0, 0, 0), cut.seed);
-        const float3 laid = normal_draws(int4(int(unit.element), 1, 0, 0), cut.seed).xyz;
+        const float3 leant = normal_draws(int4(int(unit.element), 1, 0, 0), cut.seed).xyz;
         const Surface_location beside = (place * wall_axes).shifted(float3(copy - float2(unit.middle), 0.0F));
         const Surface_location within = turned_by(metal::transpose(rotation(along)), beside);
         const Surface_location raw = turned_by(rotation(cut.turn * draws.w), within) * wall_axes;
@@ -98,7 +98,7 @@ struct Drawn_unit {
                 .address = int3(unit.address[0], unit.address[1], unit.address[2]),
                 .projection = unit.projection},
             raw.shifted(draws.xyz * float3(cut.spread)),
-            plane_axis(beside, cut.tilt * laid.xy) + (cut.rise * laid.z + unit.projection)
+            plane_axis(beside, cut.tilt * leant.xy) + (cut.rise * leant.z + unit.projection)
         };
     }
 };

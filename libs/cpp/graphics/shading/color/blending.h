@@ -75,13 +75,6 @@ static_assert(sizeof(Blending_parameters) == 32U && alignof(Blending_parameters)
 
 #ifdef __METAL_VERSION__
 
-static inline auto channel_range(const float3 color) -> float2 { return float2(metal::min3(color.r, color.g, color.b), metal::max3(color.r, color.g, color.b)); }
-
-static inline auto chroma(const float3 color) -> float {
-    const float2 range = channel_range(color);
-    return range.y - range.x;
-}
-
 template <typename T>
 static inline auto attenuated(const T light, const T share) -> T {
     return metal::select(light * share, T(0.0F), share == 0.0F);

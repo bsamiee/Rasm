@@ -18,7 +18,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_crystal_phases = 8, material_crystal_siblings = 4 };
+enum { material_crystal_phases = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,8 +56,7 @@ typedef struct SUBJECT(pattern) material_crystal_phase {
     material_crystal_habit habit;
     material_crystal_population population;
     uint32_t overgrowth PARAMETER(parameter_unit_one, 0, material_crystal_phases - 1, "Phase forming the mantle");
-    uint32_t generation PARAMETER(
-        parameter_unit_one, 0, material_crystal_phases - 1, "Order of growth, up to 4 phases of one generation competing for the same nuclei and earlier ones keeping their shape");
+    uint32_t generation PARAMETER(parameter_unit_one, 0, material_crystal_phases - 1, "Order of growth, phases of one generation competing for the same nuclei and earlier ones keeping their shape");
 } material_crystal_phase;
 
 typedef struct SUBJECT(pattern) material_crystals {
@@ -177,7 +176,6 @@ struct Grain_sample {
 struct Dendrite_ridge {
     Dual<2> relief;
     float2 grain;
-    float upright;
 };
 
 template <int Rank, uint Phases, typename Source>
@@ -249,7 +247,7 @@ struct Crystal_growth {
             const auto outrun = [&] { return generation.hidden > 0.0F ? exp(powr(max(along(first.arrival, at), FLT_EPSILON), float(Rank)) * -generation.hidden) : Dual<2>(1.0F); };
             const Dual<2> covered = arrived ? before.open * bounded() * outrun() : Dual<2>(0.0F);
             const Dual<2> nearer = paired ? shape_coverage(along(meeting, at), crystals.merging) : Dual<2>(1.0F);
-            const Dual<2> parts[2]{covered * nearer * (arrived ? drawn(phases(first.phase)) : 0.0F), covered * (1.0F - nearer) * (paired ? drawn(phases(second.phase)) : 0.0F)};
+            const metal::array<Dual<2>, 2> parts{{covered * nearer * (arrived ? drawn(phases(first.phase)) : 0.0F), covered * (1.0F - nearer) * (paired ? drawn(phases(second.phase)) : 0.0F)}};
             const Dual<2> bared =
                 generation.confluent || generation.last < count || before.open.value < 1.0F ? Dual<2>() : max((1.0F - parts[0] - parts[1]) * ((1.0F - generation.covering) * inverse), 0.0F);
 
@@ -302,7 +300,7 @@ struct Crystal_growth {
                 };
                 return laid(held, crowd, generation.confluent && index + 1U == generation.fine ? held.open : apart.open * along(crowd.sampled(mean, crowd.draw.y), at));
             };
-            const Progress shared = fold(Steps<(Phases < uint(material_crystal_siblings) ? Phases : uint(material_crystal_siblings))>(generation.fine - generation.first), apart, crowded);
+            const Progress shared = fold(Steps<Phases>(generation.fine - generation.first), apart, crowded);
             return with<&Progress::open, &Progress::left>(shared, generation.confluent ? Dual<2>(0.0F) : shared.open, before.left * (1.0F - generation.covering));
         };
 
@@ -389,23 +387,24 @@ private:
         constexpr float densest = 0.9F;
         const uint order = phases(first).generation;
         const Generation kin = fold(
-            Steps<material_crystal_siblings>(count - first),
+            Steps<Phases>(count - first),
             Generation{.first = first, .last = first, .fine = first},
             [&](const uint, const Generation held) {
                 const material_crystal_phase phase = phases(held.last);
                 const float share = phase.population.share;
                 const float single = drawn(phase);
                 const auto weight = share * enriched(phase.population.affinity, richness);
-                return with<&Generation::share, &Generation::finest, &Generation::raggedness, &Generation::apart, &Generation::hidden, &Generation::richness, &Generation::last, &Generation::fine>(
-                    held,
-                    held.share + share,
-                    share > 0.0F ? metal::min(held.finest, phase.habit.size) : held.finest,
-                    metal::max(held.raggedness, phase.habit.raggedness),
-                    held.apart + single * weight.value,
-                    held.hidden + float(single <= 0.0F) * weight.value,
-                    held.richness + weight,
-                    held.last + 1U,
-                    share > 0.0F && single < 1.0F ? held.last + 1U : held.fine);
+                return Generation{
+                    .share = held.share + share,
+                    .finest = share > 0.0F ? metal::min(held.finest, phase.habit.size) : held.finest,
+                    .raggedness = metal::max(held.raggedness, phase.habit.raggedness),
+                    .apart = held.apart + single * weight.value,
+                    .hidden = held.hidden + float(single <= 0.0F) * weight.value,
+                    .richness = held.richness + weight,
+                    .first = first,
+                    .last = held.last + 1U,
+                    .fine = share > 0.0F && single < 1.0F ? held.last + 1U : held.fine
+                };
             },
             [&](const Generation held) { return phases(held.last).generation == order; });
         const bool confluent = kin.last == count && crystals.confluent != 0U;
@@ -712,7 +711,7 @@ static inline auto ridged(const material_dendrite dendrite, const material_cryst
     const Dual<2> ridges = dendrite.ridge > 0.0F ? (distinct ? combed() : crowded()) : Dual<2>();
     const float2 across = safe_normalize((metal::mix(crystal.frame * branch_axis, pole - facing * outward, 1.0F - lying) * surface_axes(at)).xy);
     const float2 grain = distinct ? float2(across.y * across.y - across.x * across.x, -2.0F * across.x * across.y) : float2(0.0F);
-    return {ridges, grain, 1.0F - lying};
+    return {ridges, grain};
 }
 
 #endif

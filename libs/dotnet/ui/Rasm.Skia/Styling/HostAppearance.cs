@@ -45,15 +45,17 @@ public sealed record HostAppearance(ColorScheme ColorScheme, TextStyle TextStyle
 [Description("What a person asks of every display, as the system states it")]
 [SmartEnum]
 public sealed partial class DisplayChoice {
-    public static readonly DisplayChoice MoreContrast = new();
-    public static readonly DisplayChoice LessTransparency = new();
-    public static readonly DisplayChoice LessMotion = new();
-    public static readonly DisplayChoice WithoutColor = new();
+    public static readonly DisplayChoice MoreContrast = new(StyleState.MoreContrast);
+    public static readonly DisplayChoice LessTransparency = new(StyleState.LessTransparency);
+    public static readonly DisplayChoice LessMotion = new(StyleState.LessMotion);
+    public static readonly DisplayChoice WithoutColor = new(StyleState.WithoutColor);
 
     private static readonly Atom<HashSet<DisplayChoice>> s_raised = Atom(HashSet<DisplayChoice>());
     private static readonly Lazy<Unit> s_watched = new(Watched);
 
     private static event EventHandler? Raised;
+
+    internal StyleState State { get; }
 
     public static event EventHandler? Changed {
         add {
@@ -80,7 +82,7 @@ public sealed partial class DisplayChoice {
         if (s_raised.Value == next) return;
         _ = s_raised.Swap(_ => next);
         foreach (EventHandler handler in Delegate.EnumerateInvocationList(Raised))
-            _ = IO.lift(() => handler(null, EventArgs.Empty)).RunSafe().IfFail(static error => Trace.TraceError(error.ToString()));
+            _ = IO.lift(() => handler(sender: null, EventArgs.Empty)).RunSafe().IfFail(static error => Trace.TraceError(error.ToString()));
     }
 
     // --- [MACOS]

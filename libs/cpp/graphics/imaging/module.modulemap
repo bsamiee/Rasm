@@ -14,8 +14,10 @@ module ImagingLayout {
     exclude header "filters/blur.hpp"
     exclude header "filters/distance_transform.hpp"
     exclude header "filters/downsampling.hpp"
+    exclude header "filters/guided.hpp"
     exclude header "filters/morphology.hpp"
     exclude header "filters/resizing.hpp"
+    exclude header "masks/foreground.hpp"
     exclude header "painting/sites.hpp"
     export *
 }

@@ -15,17 +15,16 @@
 
 namespace {
 
-template <typename Body, typename Drawn, typename Cells>
 struct Volume_lighting {
-    Body volumes;
+    Volumes volumes;
     constant Volume_frame& frame;
     constant metal_light* lamps;
     constant effect_volume_shade* shades;
     const device light_mask* masks;
     const device Volume_emitter* emitters;
-    const thread Drawn& drawn_depths;
-    const thread Cells& flames;
-    const thread Cells& depths;
+    const thread metal::array<metal::texture2d<float, metal::access::read>, effect_volume_most_shades>& drawn_depths;
+    const thread metal::array<metal::texture3d<float>, effect_volume_most_filled>& flames;
+    const thread metal::array<metal::texture3d<float>, effect_volume_most_filled>& depths;
     metal::texture2d<float, metal::access::read> surfaces;
     uint2 position;
     Ray sight;
@@ -153,11 +152,6 @@ struct Volume_lighting {
         });
     }
 };
-
-template <typename Body, typename Drawn, typename Cells, typename... Rest>
-Volume_lighting(
-    Body, constant Volume_frame&, constant metal_light*, constant effect_volume_shade*, const device light_mask*, const device Volume_emitter*, const thread Drawn&, const thread Cells&, Rest...)
-    -> Volume_lighting<Body, Drawn, Cells>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

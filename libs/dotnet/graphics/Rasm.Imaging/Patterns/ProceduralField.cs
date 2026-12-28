@@ -104,7 +104,7 @@ public closed record ProceduralField {
     [Description("Light a lens and the air add to a picture, linear. Alpha holds the share of the picture its shafts hold back")]
     public sealed record Flare(FlareScene Settings, Seq<PlacedLamp> Lamps, Gamut Working) : ProceduralField {
         [Description("Camera that sees its lamps, unset where each stands at a pixel. In a part of a picture it sees that part")] public Option<Camera> Camera { get; init; }
-        [Description("View of the whole picture, in which the axis of the lens lies")] public Option<Projection> View { get; init; }
+        [Description("View of the whole picture, in which the axis of the lens lies")] public Option<LensProjection> View { get; init; }
         [Description("Size of the whole picture and the first pixel of this part in it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Times the whole picture was halved to its scene, coverage and depth")] public int Halvings { get; init; }
         [Description("All of the picture, linear, in which lamps are measured and whose bright light casts shafts and shows in the glass")] public Option<Picture> Scene { get; init; }

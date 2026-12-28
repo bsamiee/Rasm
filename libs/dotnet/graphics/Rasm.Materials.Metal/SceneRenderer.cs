@@ -330,8 +330,10 @@ internal sealed unsafe class NativeScene : IDisposable {
     private readonly MaterialLibrary _library;
     private readonly NativeResource _native;
 
-    private NativeScene(MetalMaterials library, nint scene)
-        => (_library, _native) = (library, new NativeResource(scene, static address => MetalMaterials.Interface->scene_destroy((material_scene*)address), library.Native));
+    private NativeScene(MetalMaterials library, nint scene) {
+        _library = library;
+        _native = new(scene, static address => MetalMaterials.Interface->scene_destroy((material_scene*)address), library.Native);
+    }
 
     public void Dispose() => _native.Dispose();
 
@@ -361,7 +363,7 @@ internal sealed unsafe class NativeScene : IDisposable {
         shading_camera_view view = _native.Retained(address => MetalMaterials.Interface->scene_shot_read((material_scene*)address, framing.Parameters, (float)extent.Width / extent.Height)).view;
         shading_camera_lens lens = view.camera.lens;
         return ViewWindow.Validated(lens.center, lens.size).Map(window => (new Camera(view.camera.view_to_world,
-            lens.kind is shading_camera_projection.orthographic ? new Projection.Orthographic(extent, window) : new Projection.Rectilinear(extent, window), None), DepthRange.Of(view.depth)));
+            lens.kind is shading_camera_projection.orthographic ? new LensProjection.Orthographic(extent, window) : new LensProjection.Rectilinear(extent, window), None), DepthRange.Of(view.depth)));
     }
 
     internal uint Samples(IMTLTexture radiance) => _native.Retained(address => MetalMaterials.Interface->scene_samples_read((material_scene*)address, (void*)(nint)radiance.Handle));

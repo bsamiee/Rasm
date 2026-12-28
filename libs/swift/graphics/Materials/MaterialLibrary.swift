@@ -28,7 +28,7 @@ public import ShadingLayout
         public let flags: material_parameter_flags
 
         public var id: String { name }
-        public var isWhole: Bool { scalar != parameter_scalar_float32 }
+        public var isWhole: Bool { ![parameter_scalar_float32, parameter_scalar_float16].contains(scalar) }
         public var isSeed: Bool { flags.contains(.seed) }
         var width: Int { Int(parameter_scalar_size(scalar)) }
     }
@@ -83,13 +83,6 @@ public import ShadingLayout
         public let unformed: SIMD4<Float>
     }
 
-    private struct Interchange: Decodable {
-        let profiles: TextureProfile.Listing
-        let deliveries: MaterialDelivery.Listing
-
-        init(from decoder: any Decoder) throws(any Error) { (profiles, deliveries) = try (.init(from: decoder), .init(from: decoder)) }
-    }
-
     private static let name = "rasm-materials"
 
     private let binary: NativeLibrary
@@ -101,8 +94,9 @@ public import ShadingLayout
     public let chains: OrderedDictionary<String, Chain>
     public let channels: OrderedDictionary<String, Channel>
     public let profiles: OrderedDictionary<String, TextureProfile>
-    public let textureNames: TextureNames
     public let deliveries: OrderedDictionary<String, MaterialDelivery>
+    let properties: [material_property: Channel]
+    let weights: [material_property: Weight]
 
     public var device: any MTLDevice { queue.device }
 
@@ -160,11 +154,18 @@ public import ShadingLayout
         self.queue = queue
         stages = unsafe Self.listed(runtime.library_stages_read, in: handle, Stage.init, by: \.name)
         chains = unsafe Self.listed(runtime.library_chains_read, in: handle, Chain.init, by: \.name)
-        channels = unsafe Self.listed(runtime.library_channels_read, in: handle, Channel.init, by: \.name)
-        deliveries = MaterialDelivery.listed(in: listings.map(\.interchange.deliveries), naming: channels)
+        let channels = unsafe Self.listed(runtime.library_channels_read, in: handle, Channel.init, by: \.name)
+        func rows<Row>(_ key: KeyPath<Interchange, [String: Row]?>) -> OrderedDictionary<String, Row> {
+            let stated = listings.lazy.compactMap { listing in listing.interchange[keyPath: key] }.first ?? [:]
+            return OrderedDictionary(uniqueKeysWithValues: stated.sorted { one, other in one.key < other.key })
+        }
+        self.channels = channels
+        properties = Dictionary(channels.values.map { channel in (channel.property, channel) }) { first, _ in first }
+        deliveries = rows(\.deliveries).mapValues { row in MaterialDelivery(row, naming: channels) }
         do throws(RenderingError) {
-            let listed = listings.map(\.interchange.profiles)
-            (profiles, textureNames) = try (TextureProfile.listed(in: listed, naming: channels), TextureNames(in: listed, naming: channels))
+            let stated = try rows(\.profiles).map { name, rows throws(RenderingError) in (name, TextureProfile(name, try rows.map { row throws(RenderingError) in try row.file(naming: channels) })) }
+            profiles = OrderedDictionary(uniqueKeysWithValues: stated)
+            weights = try Self.weights(in: rows(\.weights), naming: channels)
         } catch {
             unsafe runtime.library_destroy(handle)
             throw error

@@ -165,7 +165,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "abs_silver" },
                 { "stage": "material_molding", "base": "housing" },
-                { "stage": "material_seam", "base": "insert" }
+                { "stage": "material_raised_seam", "base": "insert" }
             ]
         },
         "stress_whitened_abs": {
@@ -194,7 +194,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "polypropylene" },
                 { "stage": "material_molding", "base": "opposed_gates" },
-                { "stage": "material_seam", "base": "insert" }
+                { "stage": "material_raised_seam", "base": "insert" }
             ]
         },
         "haircell_polypropylene": {
@@ -266,7 +266,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "silicone" },
                 { "stage": "material_marks", "base": "vdi_18" },
-                { "stage": "material_seam", "base": "molded_halves" }
+                { "stage": "material_raised_seam", "base": "molded_halves" }
             ]
         },
         "polyethylene_crate": {
@@ -527,7 +527,7 @@
                 { "stage": "material_pressing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
                 { "stage": "material_marks", "base": "vdi_24" },
                 { "stage": "material_molding", "base": "housing" },
-                { "stage": "material_seam", "base": "insert" }
+                { "stage": "material_raised_seam", "base": "insert" }
             ]
         },
         "handled_housing": { "synonyms": ["polished-by-hand plastic", "worn keyboard case"], "width": 0.25, "stages": [{ "chain": "silver_housing" }, { "stage": "material_fading", "base": "window_sill" }, { "stage": "material_abrasion", "base": "handled" }, { "stage": "material_bloom", "base": "rubbed" }] },

@@ -5,7 +5,6 @@ project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "State the passes of a GPU ope
 file(GLOB plans CONFIGURE_DEPENDS "*.cpp")
 add_library(${PROJECT_NAME}-abi STATIC ${plans})
 target_interface(${PROJECT_NAME}-abi)
-target_limits(${PROJECT_NAME}-abi graphics/shading)
 target_sources(
     ${PROJECT_NAME}-abi
     PUBLIC FILE_SET HEADERS FILES limits.hpp ordering.hpp outcome.hpp pace.hpp plan.hpp

@@ -108,7 +108,7 @@ public static class FrameImaging {
                        from extent in PixelExtent.Validated(metric.Pixels.Width, metric.Pixels.Height)
                        let signs = Vector2.CopySign(Vector2.One, size)
                        from window in ViewWindow.Validated(center * signs, size * signs)
-                       let lens = metric.Lens is CameraLens.Parallel ? (Rasm.Imaging.Cameras.Projection)new Rasm.Imaging.Cameras.Projection.Orthographic(extent, window) : new Rasm.Imaging.Cameras.Projection.Rectilinear(extent, window)
+                       let lens = metric.Lens is CameraLens.Parallel ? (LensProjection)new LensProjection.Orthographic(extent, window) : new LensProjection.Rectilinear(extent, window)
                        from focus in metric.Blur.Filter(static blur => blur.Mode is ViewInfoFocalBlurModes.Manual)
                            .Traverse(blur => metric.Lens.FocalLength.Traverse(length =>
                                new LensFocus { FocalLength = length, Distance = UnitsNet.Length.FromMeters(blur.Distance), FNumber = (float)blur.Aperture }.On(lens).Focusing).As())

@@ -80,7 +80,7 @@ internal static class PanelLayout {
             new View.Text(caption) { Key = label, Role = role ?? TypeRole.Label, MaxLines = 1 }.Stretched(PhysicalAxis.Horizontal),
             value.LabelledBy(label)) {
             Align = UnitPoint.Leading,
-            Width = Sizing.Fill, Height = Sizing.Content with { Limits = new Limits(Some(new StyleLength(height)), None) },
+            Width = Sizing.Fill, Height = Sizing.Content with { Min = new StyleLength(height) },
         };
     }
 

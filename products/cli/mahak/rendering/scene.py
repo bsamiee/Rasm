@@ -21,7 +21,7 @@ from rasm.mahak.rendering.drawings import Job, Report
 from rasm.mahak.rendering.lighting import lit, located
 from rasm.mahak.rendering.plate import Evaluator
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
-from rasm.mahak.rendering.surfaces import coded, formed, plotted, scanned, settled, steeped, Surface, surveyed
+from rasm.mahak.rendering.surfaces import coded, formed, Inside, plotted, scanned, settled, Surface, surveyed, thinned
 from rasm.mahak.views.shots import Form
 from rasm.mahak.views.windows import Window
 from rasm.materials.surfaces.fields import SurfaceFields
@@ -48,7 +48,7 @@ STATED: Final = ("cycles.device", "cycles.samples", "cycles.adaptive_threshold",
 
 
 def laid(surface: Surface, window: Window, /) -> Body:
-    """Lays a window on what its pictures show: an object, or a panel as thick as they state, going on past them unless they show the whole of it."""
+    """Lays a window on the object its pictures show, or on a panel that goes on past them unless they show the whole of it."""
     first, across = window.frames[0], window.across
     if first.form is Form.OBJECT:
         return solid(across[0], first.thickness or 0.2 * across[0])
@@ -58,26 +58,22 @@ def laid(surface: Surface, window: Window, /) -> Body:
 
 
 def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
-    """Hangs a sheet ruled every centimeter behind a surface, which passes the light from behind it."""
+    """Hangs a sheet ruled every centimeter behind a surface, which passes light."""
     place = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=bpy.types.NodeSocketVector)
     lines = tuple(values.math("LESS_THAN", values.math("PINGPONG", place[axis], 0.5 * RULING), 0.015 * RULING) for axis in ("X", "Y"))
     paper = values.math("SUBTRACT", 1.0, values.math("MAXIMUM", *lines))
     square(scene, "backdrop", 4.0 * span, Expr.of(bpy.types.ShaderNodeBsdfTranslucent, paper)).location = (0.0, 0.0, -depth)
 
 
-def fringed(window: Window, maps: MaterialMaps, clean: MaterialMaps, /) -> bool:
-    """Tells whether the red and the blue of a ray part by a pixel on their way through a body to what stands behind it, or as far as the camera is, as in a bead, a wedge or cut glass.
-
-    Every ray carries the color of one wavelength where matter disperses, so where none part it would add their grain
-    and nothing else. Nine tenths of a face slant less than what counts as its slant, which leaves out its scratches.
-    """
-    first, facing = window.frames[0], maps["geometry_coat_normal"][::4, ::4]
-    index, slant = float(clean["specular_ior"].max()), float(numpy.quantile(numpy.hypot(facing[..., 0], facing[..., 1]) / facing[..., 2], 0.9))
+def fringed(window: Window, maps: MaterialMaps, inside: Inside, /) -> bool:
+    """Tells whether red and blue part by a pixel behind a body, as in a bead or cut glass, by the slant nine tenths of its face stay under. Where none do, dispersion adds the grain of rays of one color each and nothing else."""
+    first, facing = window.frames[0], maps["geometry_coat_normal"]
+    index, slant = float(numpy.median(maps["specular_ior"])), float(numpy.quantile(numpy.hypot(facing[..., 0], facing[..., 1]) / facing[..., 2], 0.9))
 
     def shift(camera: Camera, /) -> float:
         lean = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2)
-        crossed, beyond = (first.thickness or 0.0) * lean * (1.0 + lean**2) / index, (first.backdrop or camera.away) * slant
-        return float(clean["dispersion"].max()) * (index - 1.0) * (crossed + beyond) * camera.size[0] / camera.width
+        within, beyond = inside.depth * lean * (1.0 + lean**2) / index, (first.backdrop or camera.away) * slant
+        return inside.dispersion * (index - 1.0) * (within + beyond) * camera.size[0] / camera.width
 
     return first.form is Form.OBJECT or any(shift(Camera.of(frame, window)) > 1.0 for frame in window.frames)
 
@@ -95,51 +91,49 @@ def timed(spent: defaultdict[str, float], step: str, /) -> Generator[None]:
         spent[step] += perf_counter() - start
 
 
-def dressed(body: Body, layers: Mapping[str, SurfaceFields], /) -> None:
-    """Shades a body by one material, each layer over those before it where the body is marked by its name.
+def dressed(body: Body, inside: Inside, layers: Mapping[str, SurfaceFields], /) -> None:
+    """Shades a body by one material around what light crosses inside, each layer over those before it where the body is marked by its name.
 
     Light leaves a medium only through the material it came in by, so a face with another one would keep it inside.
     """
     (_, first), *over = layers.items()
-    terms = first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over))
+    rates = {"Absorption Coefficients": inside.absorbed, "Scatter Coefficients": inside.scattered, "Anisotropy": inside.anisotropy}
+    volume = Expr.of(bpy.types.ShaderNodeVolumeCoefficients, inputs=rates, socket_type=bpy.types.NodeSocketShader) if any((*inside.absorbed, *inside.scattered)) else None
+    terms = {**first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over)), "volume": volume}
     method = "BOTH" if any(fields.bumped for fields in layers.values()) else "DISPLACEMENT"
     body.mesh.materials.append(unwrap(install_surface(NAMESPACE, terms, NAMESPACE, method=method)))
 
 
-def layer(body: Body, name: str, maps: MaterialMaps, extent: Extent, clean: MaterialMaps, /) -> SurfaceFields:
-    """Lays maps over their extent in a chart of their own, what light crosses below them as the clean face of the matter has it."""
+def layer(body: Body, name: str, maps: MaterialMaps, extent: Extent, /) -> SurfaceFields:
+    """Lays maps over their extent in a chart of their own."""
     chart = f"{name} places"
     body.charted(chart, extent)
-    return SurfaceFields.from_maps(steeped(maps, clean), name=name, uv_map=chart)
+    return SurfaceFields.from_maps(maps, name=name, uv_map=chart)
 
 
 def divided(surface: Surface, body: Body, maps: MaterialMaps, heights: Plane, camera: Camera, /) -> Iterable[tuple[Box, Box]]:
-    """Divides the picture of a camera so that each part has its cells at full texels, with those around them that relief and light inside the matter reach over."""
+    """Divides the picture of a camera so that each part has at full texels the cells it sees and those relief and light inside reach over."""
     inside = float(maps["subsurface_radius_scale"][..., :3].max()) * (maps["subsurface_color"][..., 3].max() > 0.0)
     across, down = (math.ceil(2.0 * (float(numpy.ptp(heights)) + inside) * CELLS / span) for span in surface.covered)
     return camera.parts(camera.faced(body.points[body.inner]), body.raised(heights), TEXELS * CELLS**2 / math.prod(surface.shape), (across, down))
 
 
 def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
-    """Draws every lit picture of a window through its camera, in parts where the window holds more texels than fit.
-
-    The ground is the whole surface at its own texels, or at one a vertex where those are too many and each part lays its own over it.
-
-    Returns:
-        The pictures it wrote, with what drawing them found and took.
-    """
+    """Draws every lit picture of a window. A surface of more texels than fit lies at one a vertex, and each part of a picture lays the full ones it needs over it."""
     spent, first, scene, every = defaultdict[str, float](float), window.frames[0], staged(NAMESPACE), ((0, CELLS), (0, CELLS))
+    body = laid(surface, window)
     with timed(spent, "forming"):
         maps, extent, *heights = surface.fine(every) if surface.tiled or math.prod(surface.shape) <= TEXELS else surface.rough()
-        matter = settled(maps)
-        clean = msgspec.structs.replace(matter, values={**matter.values, "dispersion": matter["dispersion"] * fringed(window, maps, matter)})
+        thin = thinned(maps)
+        matter = Inside.of(thin, body.depth)
+        inside = msgspec.structs.replace(matter, dispersion=matter.dispersion * fringed(window, thin, matter))
     with timed(spent, "building"):
-        body = laid(surface, window)
         unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
         body.marked("back", numpy.zeros(1, numpy.bool), backs=True)
         if first.backdrop is not None:
             ruled(scene, max(window.across), first.backdrop + (first.thickness or 0.0))
-        ground = layer(body, "ground", maps, extent, clean)
+        ground = layer(body, "ground", inside.under(maps), extent)
+        clean = msgspec.structs.replace(inside, depth=0.0).under(settled(thin))
         back = msgspec.structs.replace(SurfaceFields.from_maps(clean, name="back"), mesh_height=0.0, bumped=False, coat_bumped=False)
     backs, surveys = {"back": back} if body.backs else {}, [surveyed(maps)]
 
@@ -150,7 +144,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         surveys.append(surveyed(held))
         with timed(spent, "building"):
             body.marked("near", body.reading(cells))
-            return layer(body, "near", held, reach, clean)
+            return layer(body, "near", inside.under(held), reach)
 
     @lru_cache(maxsize=1)
     def shaded(cells: Box | None, /) -> None:
@@ -159,7 +153,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         bpy.data.orphans_purge(do_recursive=True)
         over = {} if cells is None else {"near": near(cells)}
         with timed(spent, "building"):
-            dressed(body, {"ground": ground, **over, **backs})
+            dressed(body, inside, {"ground": ground, **over, **backs})
 
     taken, parts, samples = tuple(frame for frame in window.frames if frame.channel is None), list[int](), defaultdict[str, float](float)
     scene.render.use_persistent_data = len(taken) > 1
@@ -190,7 +184,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
 
 
 def mapped(surface: Surface, window: Window, out: Path, /) -> Report:
-    """Shows the maps a window asks for as pictures, and saves the plane behind each beside them."""
+    """Shows the maps a window asks for as pictures, the plane behind each beside them."""
     planes = surface.planes()
     for channel, plane in planes.items():
         numpy.save(out / f"{channel}.npy", plane, allow_pickle=False)

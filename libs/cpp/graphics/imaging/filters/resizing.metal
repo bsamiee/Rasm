@@ -25,15 +25,6 @@ struct Resampler {
     float breadth;
     float place;
 
-    auto cubic(const float x) const -> float {
-        const float2 bend(shape.softness, shape.overshoot);
-        const float near = metal::fma(metal::fma(12.0F - metal::dot(bend, float2(9.0F, 6.0F)), x, metal::dot(bend, float2(12.0F, 6.0F)) - 18.0F), x * x, 6.0F - 2.0F * bend.x);
-        const float far = metal::fma(metal::fma(metal::fma(-metal::dot(bend, float2(1.0F, 6.0F)), x, metal::dot(bend, float2(6.0F, 30.0F))), x, -metal::dot(bend, float2(12.0F, 48.0F))),
-            x,
-            metal::dot(bend, float2(8.0F, 24.0F)));
-        return x < 1.0F ? near : x < 2.0F ? far : 0.0F;
-    }
-
     auto weight(const float tap) const -> float {
         const float away = tap + 0.5F - place;
         const float span = metal::abs(away) / metal::max(breadth, 1.0F);
@@ -45,7 +36,7 @@ struct Resampler {
         case imaging_resampling_filter_linear:
             return metal::max(1.0F - span, 0.0F);
         case imaging_resampling_filter_cubic:
-            return cubic(span);
+            return cubic_weight(span, float2(shape.softness, shape.overshoot));
         case imaging_resampling_filter_lanczos:
             return span < float(shape.lobes) ? sinc(span) * sinc(span / float(shape.lobes)) : 0.0F;
         }
@@ -61,16 +52,20 @@ struct Resampler {
     const Resized_axis axis = stated;
     const uint2 position = grid_position();
     const uint2 along(1U - axis.upright, axis.upright);
+    const uint pixel = axis.origin + position[axis.upright];
     const ulong steps = 2UL * axis.whole;
-    const ulong middle = (2UL * (axis.origin + position[axis.upright]) + 1UL) * axis.texels;
+    const ulong middle = (2UL * (axis.mirrored != 0U ? axis.whole - 1U - pixel : pixel) + 1UL) * axis.texels;
     const int center = int(middle / steps);
     const Resampler resampler{axis.shape, float(axis.texels) / float(axis.whole), float(middle % steps) / float(steps)};
     const float reach = resampling_reach(axis.shape, resampler.breadth);
-    const int last = int(texture_extent(picture)[axis.upright]) - 1;
+    const int last = int(texture_extent(picture)[axis.upright ^ axis.transposed]) - 1;
     const int first = int(metal::floor(resampler.place - reach));
     const auto light = [&](const int tap) {
         const int at = wrapped_index(axis.beyond, center + tap, int(axis.texels));
-        const auto read = [&] { return picture.read(position * along.yx + uint(metal::clamp(axis.first + at, 0, last)) * along); };
+        const auto read = [&] {
+            const uint2 place = position * along.yx + uint(metal::clamp(axis.first + at, 0, last)) * along;
+            return picture.read(axis.transposed != 0U ? place.yx : place);
+        };
         const float4 texel = at >= 0 ? read() : float4(0.0F);
         const float4 color = reads_color ? display_decoded(texel, axis.pixels) : texel;
         return !reads_color || color.a > 0.0F ? color : float4(0.0F);

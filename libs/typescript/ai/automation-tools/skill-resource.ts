@@ -8,7 +8,7 @@ import { AutomationTools } from '#/tools';
 const skillResource = Server.useSync(({ uri }) =>
     McpServer.skill(
         Skill.make({
-            frontmatter: { name: 'driving-applications', description: 'Use when a step on a Mac application is refused or goes unanswered, or a canvas needs points in an image, covering targets, steps, image points and refusals' },
+            frontmatter: { name: 'driving-applications', description: 'Use when driving a Mac application, locating a missing control or diagnosing a failed step, covering targets, native inspection, image coordinates and process diagnostics' },
             instructions: `# [DRIVING_APPLICATIONS]
 
 ## [01]-[TARGET]
@@ -39,7 +39,16 @@ const skillResource = Server.useSync(({ uri }) =>
 - \`observe: ["pixels"]\` reports whether a stroke changed the drawing
 - \`recordingGaps\` identifies the step indexes without frames. A gap alone says nothing about whether the step ran
 
-## [04]-[REFUSALS]
+## [04]-[INSPECTION]
+
+- Start with \`inspect\` and \`find\`. For a missing control, use \`at\` on a current image or search with \`query.matching\` by AX role and identifier
+- Request \`attributes: ["AXEnabled","AXValue"]\`, \`details: ["actions"]\` and \`checkingSettable: ["AXValue"]\` inside that query. A read-only value may still have a press action
+- Pass a match's \`reference\` or \`inspection.root\` as \`in\` on the next read. Use \`inspection: {"maxDepth":0,"attributes":[],"details":["attributeNames","parameterizedAttributes"]}\` to discover reads on that element
+- For text, choose \`parameterized: {"_tag":"styleRangeForIndex","index":0}\` for the first style run. Character offsets count UTF-16 code units. Use the returned location plus length for the exclusive end
+- Read \`limits\` and field errors before inferring absence. Follow \`nextOffset\` in \`arrayOffsets\` on the parent reference. Resolve an expired reference from the current tree
+- For a hang or exit, pass \`diagnostics\` alone with the handle to \`inspect\`. Set \`diagnostics.application\` to the instance ID for the app or omit it for server logs. Narrow logs with \`diagnostics.find\` and check \`diagnostics.unreadable\`
+
+## [05]-[REFUSALS]
 
 | [REASON] | [CAUSE] | [NEXT] |
 | :------- | :------ | :----- |

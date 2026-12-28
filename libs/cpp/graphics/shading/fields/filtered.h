@@ -125,7 +125,7 @@ struct Place {
                 return {at * frequency, pixel, metal::vec<int, lanes>(metal::min(times, most)), stream, phase, int(metal::clamp(float(slant) * frequency[0] * metal::sign(frequency[1]), -most, most))};
             };
             const auto fitted = [&]() __attribute__((always_inline)) -> Place {
-                const auto cells = lanes_of<lanes, float>([&](const int axis) { return pattern_repeat_count(times[axis], metal::floor(times[axis])); });
+                const auto cells = lanes_of<lanes, float>([&](const int axis) { return pattern_repeat_count(times[axis]); });
                 const auto stretch = lanes_of<lanes, float>([&](const int axis) { return axis < 2 ? 1.0F : safe_div(cells[axis], times[axis], 1.0F); });
                 const Place deep{at * (frequency * stretch), pixel, metal::vec<int, lanes>(cells), stream, phase};
                 return deep.closed(metal::float2x2(float2(float(period[0]) * frequency[0], 0.0F), float2(float(slant) * frequency[0], float(period[1]) * frequency[1])));
@@ -169,31 +169,27 @@ struct Place {
 
     auto footprint() const -> metal::matrix<float, 2, lanes> { return {displacement(0).value(), displacement(1).value()}; }
 
-    struct Attenuation {
-        Dual<N> volume;
-        Dual<N> frequency;
+    [[gnu::always_inline]] auto spread(const float width) const {
+        struct Attenuation {
+            Dual<N> volume;
+            Dual<N> frequency;
+        };
 
-        Attenuation(const Place& place, const float width) {
-            const float unit = metal::rsqrt(12.0F * width);
-            const auto across = place.displacement(0) * unit;
-            const auto down = place.displacement(1) * unit;
-            const auto trace = length_squared(across) + length_squared(down);
-            const auto minors = [&]() __attribute__((always_inline)) {
-                return unrolled<0, Rank>(Dual<N>(), [&](const int first, const Dual<N>& held) __attribute__((always_inline)) {
-                    return unrolled<0, Rank>(held, [&](const int second, const Dual<N>& sum) __attribute__((always_inline)) {
-                        return first < second ? sum + squared(across[first] * down[second] - across[second] * down[first]) : sum;
-                    });
+        const float unit = metal::rsqrt(12.0F * width);
+        const auto across = displacement(0) * unit;
+        const auto down = displacement(1) * unit;
+        const auto trace = length_squared(across) + length_squared(down);
+        const auto spanned = [&]() __attribute__((always_inline)) -> Attenuation {
+            const Dual<N> area = unrolled<0, Rank>(Dual<N>(), [&](const int first, const Dual<N>& held) __attribute__((always_inline)) {
+                return unrolled<0, Rank>(held, [&](const int second, const Dual<N>& sum) __attribute__((always_inline)) {
+                    return first < second ? sum + squared(across[first] * down[second] - across[second] * down[first]) : sum;
                 });
-            };
-            const bool visible = trace.value < 1.0F / (unseen_energy * unseen_energy);
-            const Dual<N> area = visible ? minors() : Dual<N>();
+            });
             const Dual<N> determinant = 1.0F + trace + area;
-            volume = visible ? 1.0F / sqrt(determinant) : Dual<N>();
-            frequency = visible ? (float(Rank) + float(Rank - 1) * trace + float(Rank - 2) * area) / (float(Rank) * determinant) : Dual<N>(1.0F);
-        }
-    };
-
-    [[gnu::always_inline]] auto spread(const float width) const -> Attenuation { return {*this, width}; }
+            return {1.0F / sqrt(determinant), (float(Rank) + float(Rank - 1) * trace + float(Rank - 2) * area) / (float(Rank) * determinant)};
+        };
+        return trace.value < 1.0F / (unseen_energy * unseen_energy) ? spanned() : Attenuation{Dual<N>(), Dual<N>(1.0F)};
+    }
 
     template <typename Evaluate>
     [[gnu::always_inline]] auto resolved(const Spectrum spectrum, const Evaluate evaluate) const -> Dual<N> {
@@ -219,8 +215,6 @@ struct Place {
 
     auto blur(const Dual<N>& level) const -> Dual<N> { return filter(level).width; }
 
-    auto uncertainty(const Dual<N>& level) const -> float { return Filtered ? metal::max(level.variance, metal::length_squared(across(level)) / 12.0F) : 0.0F; }
-
     template <typename Profile>
     [[gnu::always_inline]] auto averaged(const Profile profile, const Dual<N>& level) const -> Dual<N> {
         const auto span = filter(level);
@@ -229,7 +223,7 @@ struct Place {
     }
 
     [[gnu::always_inline]] auto magnitude(const Dual<N>& level) const -> Dual<N> {
-        const float variance = uncertainty(level);
+        const float variance = Filtered ? metal::max(level.variance, metal::length_squared(across(level)) / 12.0F) : 0.0F;
         const auto folded = [&]() __attribute__((always_inline)) {
             const Normal_excess above = Normal_excess::of(level.value, metal::sqrt(variance));
             const float side = 2.0F * above.share - 1.0F;
@@ -277,15 +271,6 @@ static inline auto placed(const Location at) -> decltype(placed(at.point, {at.dx
     return placed(at.point, {at.dx, at.dy});
 }
 
-template <typename Then>
-[[gnu::always_inline]] static inline auto placed(const float4 point, const int rank, const metal::float2x2 pixel, const Then then) {
-    return chosen<1, 2, 3, 4>(metal::max(rank, 1), [&](const auto known) {
-        constexpr int held = decltype(known)::value;
-        const auto lanes = [](const float4 wide) { return lanes_of<Place<held, 2>::lanes, float>([&](const int axis) { return axis < held ? wide[axis] : 0.0F; }); };
-        return then(placed_at<held, true>(lanes(point), {lanes(float4(pixel[0], 0.0F, 0.0F)), lanes(float4(pixel[1], 0.0F, 0.0F))}));
-    });
-}
-
 // --- [PROFILES]
 
 struct Section_moments {
@@ -312,6 +297,11 @@ struct Section_moments {
     }
 
     friend auto operator-(const Section_moments a, const Section_moments b) -> Section_moments { return a + b * -1.0F; }
+
+    auto response(const float2 blur_rate = 0.0F) const -> Response<float> {
+#pragma METAL fp contract(off)
+        return {height, slope, bend, metal::fdim(square, height * height), metal::fdim(power, slope * slope), blur_rate};
+    }
 };
 
 struct Alternated_moments {
@@ -323,30 +313,19 @@ struct Alternated_moments {
     friend auto operator*(const Alternated_moments a, const float share) -> Alternated_moments { return {a.even * share, a.turned * share}; }
 };
 
-struct Section_mean {
-    Section_moments moments;
-    float2 blur_rate = 0.0F;
-
-    template <typename Section>
-    static auto under(const Section section, const float x, const Blur blur) -> Section_mean {
-        const auto blurred = [&]() -> Section_mean {
-            const float reach = 0.5F * blur.width;
-            const Section_moments near = section.over(x, -reach, reach);
-            const Section_moments far = section.over(x, -3.0F * reach, 3.0F * reach);
-            const Section_moments mean = blur.averaged(near, far);
-            const auto ends = [&](const float away) { return section.at(x - away).height + section.at(x + away).height; };
-            const float width_rate = 0.5F * blur.averaged(ends(reach), 3.0F * ends(3.0F * reach)) - mean.height / blur.width;
-            return {mean, float2(width_rate, (far.height - 3.0F * near.height) / blur.width)};
-        };
-        return blur.width > section.finest(x) ? blurred() : Section_mean{section.at(x, blur.variance())};
-    }
-
-    auto response() const -> Response<float> {
-#pragma METAL fp contract(off)
-        const Section_moments mean = moments;
-        return {mean.height, mean.slope, mean.bend, metal::fdim(mean.square, mean.height * mean.height), metal::fdim(mean.power, mean.slope * mean.slope), blur_rate};
-    }
-};
+template <typename Section>
+static inline auto section_mean(const Section section, const float x, const Blur blur) -> Response<float> {
+    const auto blurred = [&]() -> Response<float> {
+        const float reach = 0.5F * blur.width;
+        const Section_moments near = section.over(x, -reach, reach);
+        const Section_moments far = section.over(x, -3.0F * reach, 3.0F * reach);
+        const Section_moments mean = blur.averaged(near, far);
+        const auto ends = [&](const float away) { return section.at(x - away).height + section.at(x + away).height; };
+        const float width_rate = 0.5F * blur.averaged(ends(reach), 3.0F * ends(3.0F * reach)) - mean.height / blur.width;
+        return mean.response(float2(width_rate, (far.height - 3.0F * near.height) / blur.width));
+    };
+    return blur.width > section.finest(x) ? blurred() : section.at(x, blur.variance()).response();
+}
 
 template <typename Shape>
 struct Profile {
@@ -372,7 +351,7 @@ struct Profile {
         return until(x + to) - until(x + from);
     }
 
-    auto averaged(const float x, const Blur blur) const -> Response<float> { return Section_mean::under(*this, x, blur).response(); }
+    auto averaged(const float x, const Blur blur) const -> Response<float> { return section_mean(*this, x, blur); }
 
     auto operator()(const Dual<2> x) const -> Dual<2> { return placed(0.0F, 1.0F).averaged(*this, x); }
 
@@ -413,7 +392,7 @@ struct Sampled_section {
         return {held.height + level.x * left.height + level.y * right.height, held.square + level.x * left.square + level.y * right.square, held.power, step.slope, step.leaning, step.bend};
     }
 
-    auto averaged(const float x, const Blur blur) const -> Response<float> { return Section_mean::under(*this, x, blur).response(); }
+    auto averaged(const float x, const Blur blur) const -> Response<float> { return section_mean(*this, x, blur); }
 
     auto operator()(const Dual<2> x) const -> Dual<2> { return placed(0.0F, 1.0F).averaged(*this, x); }
 };
@@ -474,7 +453,7 @@ struct Repeated {
 
     auto averaged(const float x, const Blur blur) const -> Response<float> {
         constexpr float widest = 0x1p8F;
-        return period > 0.0F && blur.width >= widest * period ? whole() : Section_mean::under(*this, x, blur).response();
+        return period > 0.0F && blur.width >= widest * period ? whole() : section_mean(*this, x, blur);
     }
 
     auto operator()(const Dual<2> x) const -> Dual<2> { return placed(0.0F, 1.0F).averaged(*this, x); }
@@ -681,31 +660,11 @@ struct Field {
         return over([=](const auto& at) __attribute__((always_inline)) { return at.branched(stream); });
     }
 
-    template <typename Offset>
-    auto warped(const Offset offset) const {
-        return over([=](const auto& at) __attribute__((always_inline)) { return at.moved(at.at + offset(at)); });
-    }
-
     // --- [PROFILE_MAPPING]
 
     template <typename Profile>
     auto shaped(const Profile profile) const {
         return then([=](const auto level, const auto at) { return at.averaged(profile, level); });
-    }
-
-    template <typename Other, typename Mask>
-    auto blended(const Other& other, const Mask& mask, const float carried = 0.0F) const {
-        const bool same_field = same_instance(*this, other);
-        const bool mask_is_left = same_instance(*this, mask);
-        const bool mask_is_right = same_instance(other, mask);
-        return then([=](const auto level, const auto at) {
-            const auto joined = [&] {
-                const auto next = other(at);
-                const auto& shared_mask = mask_is_left ? level : next;
-                return mask_is_left || mask_is_right ? mix(level, next, shared_mask) : mix(level, next, mask(at), carried);
-            };
-            return same_field ? level : joined();
-        });
     }
 
     template <typename Law>
@@ -716,58 +675,6 @@ struct Field {
     [[gnu::always_inline]] auto vector(const float amount) const {
         return field_of([held = *this, amount](const auto at) __attribute__((always_inline)) { return at.vector(held) * amount; });
     }
-
-    template <typename Left, typename Right>
-    static auto same_instance(const Left& a, const Right& b) -> bool {
-        if constexpr (metal::is_same_v<Left, Right>) {
-            return &a == &b;
-        } else {
-            return false;
-        }
-    }
-
-    template <typename Other>
-    friend auto operator+(const Field& a, const Other& b) {
-        return a.then([b, same = same_instance(a, b)](const auto level, const auto at) { return same ? level + level : level + valued(b, at); });
-    }
-
-    template <typename Other>
-    friend auto operator-(const Field a, const Other b) {
-        return a.then([=](const auto level, const auto at) { return level - valued(b, at); });
-    }
-
-    friend auto operator-(const Field& a, const Field& b) {
-        return field_of([a, b, same = &a == &b](const auto at) __attribute__((always_inline)) { return same ? decltype(a(at)){} : a(at) - b(at); });
-    }
-
-    friend auto operator*(const Field& a, const Field& b) {
-        return a.then([b, same = &a == &b](const auto level, const auto at) { return same ? level * level : level * b(at); });
-    }
-
-    template <typename Other>
-    friend auto operator*(const Field a, const Other b) {
-        return a.then([=](const auto level, const auto at) { return level * valued(b, at); });
-    }
-
-    template <typename Other>
-    friend auto added(const Field a, const Other b, const float correlation) {
-        return a.then([=](const auto level, const auto at) { return added(level, b(at), correlation); });
-    }
-
-    template <typename Other>
-    friend auto multiplied(const Field a, const Other b, const float correlation) {
-        return a.then([=](const auto level, const auto at) { return multiplied(level, b(at), correlation); });
-    }
-
-    template <typename Other>
-    friend auto min(const Field a, const Other b) {
-        return a.then([=](const auto level, const auto at) { return min(level, valued(b, at)); });
-    }
-
-    template <typename Other>
-    friend auto max(const Field a, const Other b) {
-        return a.then([=](const auto level, const auto at) { return max(level, valued(b, at)); });
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -777,16 +684,6 @@ struct Field {
 template <typename Body>
 static inline auto field_of(const Body body) -> Field<Body> {
     return {body};
-}
-
-template <typename At>
-static inline auto valued(const float level, const At) -> float {
-    return level;
-}
-
-template <typename Body, typename At>
-static inline auto valued(const Field<Body> field, const At at) {
-    return field(at);
 }
 
 static inline auto smooth_step(const float low, const float high) -> Profile<Step_shape> { return {{low, high}}; }
@@ -803,22 +700,6 @@ static inline auto wave_form(const float rise, const float hold, const float fal
 static inline auto periodic_coverage(const Dual<2> across, const float pitch, const float width, const metal::float2x2 pixel = metal::float2x2(1.0F)) -> Dual<2> {
     const float share = metal::min(width / pitch, 1.0F);
     return placed_at<1, true>(float2(0.0F), pixel).averaged(wave_form(0.0F, share, 0.0F), across / pitch + 0.5F * share);
-}
-
-template <typename Body>
-static inline auto curl(const Field<Body> potential) {
-    return field_of([potential](const auto at) {
-        constexpr int rank = decltype(at)::rank;
-        if constexpr (rank == 2) {
-            const auto slope = gradient(potential(at));
-            return decltype(slope){{{slope[1], -slope[0]}}};
-        } else {
-            const auto x = gradient(potential(at.branched(0U)));
-            const auto y = gradient(potential(at.branched(1U)));
-            const auto z = gradient(potential(at.branched(2U)));
-            return decltype(x){{{z[1] - y[2], x[2] - z[0], y[0] - x[1]}}};
-        }
-    });
 }
 
 // --- [LEVELS_OF_A_NORMAL_FIELD]

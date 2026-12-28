@@ -1,7 +1,6 @@
 #pragma once
 
-#import <Metal/MTLBuffer.h>
-#import <Metal/MTLCommandBuffer.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <array>
@@ -78,7 +77,7 @@ public:
     Domain domain;
     Environment environment;
     Recorder recorder;
-    Surveys surveys{.recorder = recorder, .environment = environment};
+    Surveys surveys{recorder, environment};
     Stages stages{recorder, environment, surveys};
     Seams seams{stages};
     Delivery delivery{seams};

@@ -38,26 +38,15 @@ extern "C" {
 
 #else
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Catmull_rom {
-    auto operator()(const float share) const -> metal::float3x4 {
-        const metal::float4x4 own(1.0F);
-        return metal::float3x4(metal::catmull_rom(share, own[0], own[1], own[2], own[3]),
-            metal::catmull_rom_derivative(share, own[0], own[1], own[2], own[3]),
-            metal::catmull_rom_second_derivative(share, own[0], own[1], own[2], own[3]));
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto mesh_weights(const float at, const uint cell, const uint cells) -> metal::float2x4 {
+    const metal::float4x4 own(1.0F);
     const auto ended = [&](const float4 held) {
         const float2 beyond = held.xw * float2(cell == 0U, cell + 1U == cells);
         return held + beyond.x * float4(-1.0F, 2.0F, -1.0F, 0.0F) + beyond.y * float4(0.0F, -1.0F, 2.0F, -1.0F);
     };
-    const metal::float3x4 inner = Catmull_rom{}(at);
-    return metal::float2x4(ended(inner[0]), ended(inner[1]));
+    return metal::float2x4(ended(metal::catmull_rom(at, own[0], own[1], own[2], own[3])), ended(metal::catmull_rom_derivative(at, own[0], own[1], own[2], own[3])));
 }
 
 template <typename Plane>

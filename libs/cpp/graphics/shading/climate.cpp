@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <numbers>
 #include <ranges>
@@ -178,5 +179,26 @@ auto shading_climate_year_of(const shading_climate* const climate) noexcept -> s
         .frosts = held(sum.frosts),
         .frosts_wet = held(sum.frosts_wet),
         .wet = held(sum.wet)
+    };
+}
+
+auto shading_climate_storm_of(const shading_climate* const climate, float season, std::uint32_t seed) noexcept -> shading_weather_spell {
+    constexpr auto melting = 274.15F;
+    constexpr auto hours = 8766.0F;
+    const auto year = shading_climate_year_of(climate);
+    const auto air = climate->temperature + season * climate->temperature_season;
+    const auto depth = climate->rain_days > 0.0F ? climate->rain / climate->rain_days : 0.0F;
+    return {
+        .wind =
+            {.velocity = {-climate->rain_wind * std::cos(climate->rain_bearing), 0.0F, -climate->rain_wind * std::sin(climate->rain_bearing)},
+                .roughness = climate->roughness,
+                .gustiness = 0.2F,
+                .gust_length = 20.0F,
+                .gust_life = 10.0F,
+                .seed = seed},
+        .fall = {.rate = climate->rain_rate, .frozen = 1.0F / (1.0F + std::exp(1.7F * (air - melting) / climate->temperature_spread)), .temperature = 258.0F, .seed = seed},
+        .seconds = climate->rain_rate > 0.0F ? depth * 3.6e6F / climate->rain_rate : 0.0F,
+        .drying = shading_climate_drying_on(year, {0.0F, 1.0F, 0.0F}) * (1.0F + season * year.drying_season) * 1000.0F / hours,
+        .air = air
     };
 }

@@ -124,7 +124,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         Vector2 last = Vector2.Transform(new Vector2(Extent.Width, Extent.Height), frame);
         return ViewWindow.Validated((frame.Translation + last) / 2f, Vector2.Abs(last - frame.Translation)).Map(window => new Camera(
             Matrix4x4.CreateRotationZ(-(float)placement.Rotation.Radians) * new Matrix4x4(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, -1f, 0f, 0f, 0f, -8f * meters, 0f, 1f),
-            new Projection.Orthographic(Extent, window), None));
+            new LensProjection.Orthographic(Extent, window), None));
     }
 
     // --- [READS]

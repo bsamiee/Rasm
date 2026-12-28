@@ -52,7 +52,7 @@ typedef struct SUBJECT(relief) effect_emboss {
     float midpoint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of that middle");
 } effect_emboss;
 
-static_assert(sizeof(effect_warp) == 112U && alignof(effect_warp) == 8U && __builtin_offsetof(effect_warp, numbers) == 104U);
+static_assert(sizeof(effect_warp) == 152U && alignof(effect_warp) == 8U && __builtin_offsetof(effect_warp, numbers) == 144U);
 static_assert(sizeof(effect_plane) == 16U && alignof(effect_plane) == 4U);
 static_assert(sizeof(effect_ripples) == 8U && alignof(effect_ripples) == 4U);
 static_assert(sizeof(effect_sort) == 88U && alignof(effect_sort) == 4U && __builtin_offsetof(effect_sort, headings) == 72U);
@@ -71,6 +71,12 @@ struct Row_plane {
 };
 
 template <typename Layer, typename Read>
+struct Layer_plane;
+
+template <typename Read>
+struct Table_plane;
+
+template <typename Layer, typename Read>
 struct Layer_steps {
     const thread Layer_site<Layer>* at;
     const thread Effect_elements<Read>* elements;
@@ -80,7 +86,23 @@ struct Layer_steps {
         return elements->template rows<Most>(at->site.bounds.xy + point, uint(static_cast<const device uchar*>(record) - at->site.payload), size);
     }
 
-    auto strength(const device uchar* const, const float2) const -> float { return 1.0F; }
+    auto plane(const Warp_picture map, const device uchar* const record) const {
+        const device auto* const place = reinterpret_cast<const device effect_plane*>(payload_after<Warp_picture>(record));
+        const Layer_plane<Layer, Read> layer{*this, place, *place};
+        if constexpr (metal::is_same_v<Layer, Texture_layer>) {
+            return Table_plane<Read>{layer, map.plane};
+        } else {
+            return layer;
+        }
+    }
+
+    auto plane(const Warp_motion map, const device uchar* const) const -> metal::texture2d<float> {
+        if constexpr (metal::is_same_v<Layer, Texture_layer>) {
+            return map.plane;
+        } else {
+            return {};
+        }
+    }
 
     [[gnu::always_inline]] auto answers(const device uchar* const record, const uint followed, const float2 point, const float) const -> Field_answers<warp_most_answers> {
         const bool pictured = reinterpret_cast<const device Warp_map*>(record)->kind == warp_map_code_picture;
@@ -121,18 +143,6 @@ struct Layer_plane {
     }
 };
 
-template <typename Layer, typename Read>
-struct Layer_planes {
-    Layer_steps<Layer, Read> steps;
-
-    auto operator()(const device uchar* const record) const -> Layer_plane<Layer, Read> {
-        const device auto* const place = reinterpret_cast<const device effect_plane*>(payload_after<Warp_picture>(record));
-        return {steps, place, *place};
-    }
-
-    auto motion(const device uchar* const) const -> metal::texture2d<float> { return {}; }
-};
-
 template <typename Read>
 struct Table_plane {
     Layer_plane<Texture_layer, Read> layer;
@@ -147,22 +157,9 @@ struct Table_plane {
     [[gnu::always_inline]] auto read(const uint2 texel) const -> float4 { return held() ? table.read(texel) : layer.read(texel); }
 };
 
-template <typename Read>
-struct Layer_planes<Texture_layer, Read> {
-    Layer_steps<Texture_layer, Read> steps;
-
-    auto operator()(const device uchar* const record) const -> Table_plane<Read> {
-        const device auto* const place = reinterpret_cast<const device effect_plane*>(payload_after<Warp_picture>(record));
-        return {{steps, place, *place}, parameters_of<Warp_picture>(record).plane};
-    }
-
-    auto motion(const device uchar* const record) const -> metal::texture2d<float> { return parameters_of<Warp_motion>(record).plane; }
-};
-
 template <typename Layer>
 struct Layer_texels {
     const thread Layer_site<Layer>* at;
-    bool numbers;
 
     auto size() const -> float2 { return metal::max(metal::rint(at->site.extent() / at->site.pixel), 1.0F); }
 
@@ -181,12 +178,11 @@ struct Layer_texels {
     }
 
     [[gnu::always_inline]] auto operator()(const float2 point, const Texture_filter filter) const -> float4 {
-        const auto even = [&] { return texture_slopes(*this, point, filter.across, filter.down, Catmull_rom{}).value; };
         const float2 whole = size();
         const float3 place = filter.wrapped(point, whole);
         const bool2 joins = bool2(filter.across == metal_wrap_mode_code_periodic, filter.down == metal_wrap_mode_code_periodic) && (place.xy < 0.5F || place.xy > whole - 0.5F);
         const bool direct = filter.sampling == metal_sampling_code_linear && !metal::any(joins);
-        return direct ? place.z * light(place.xy) : numbers && filter.sampling == metal_sampling_code_cubic ? even() : sampled(*this, point, filter);
+        return direct ? place.z * light(place.xy) : sampled(*this, point, filter);
     }
 };
 
@@ -196,14 +192,14 @@ struct Layer_texels {
 
 template <typename Layer, typename Chain, typename Strength>
 [[gnu::always_inline]] static inline auto traced_place(const Layer_site<Layer> at, const Chain chain, const float2 start, const Strength strength) -> Warp_place {
-    return warp_place(warp_walked(chain, warp_sites(start, float2(at.site.pixel)), strength).sites, chain.period);
+    return warp_place(chain.walked(warp_sites(start, float2(at.site.pixel)), strength).sites, chain.period);
 }
 
 template <typename Layer, typename Chain, typename Strength>
 [[gnu::always_inline]] static inline auto layer_place(const Layer_site<Layer> at, const Chain chain, const float2 start, const Strength strength) -> Warp_place {
     constexpr float calm = 2.0F;
     const float pixel = at.site.pixel;
-    const Warp_point center = warp_traced(chain, start, strength);
+    const Warp_point center = chain.traced(start, strength);
     const float2 across = metal::dfdx(start);
     const float2 down = metal::dfdy(start);
     const metal::float2x2 moved(nearest_way(metal::dfdx(center.at), chain.period), nearest_way(metal::dfdy(center.at), chain.period));
@@ -233,18 +229,17 @@ template <typename Layer, typename Read, typename Element>
     const Layer_steps<Layer, Element> steps{&at, &elements};
     const Warp_sampling sampling = with<&Warp_sampling::share>(record.sampling, strength(start));
     const auto chain = [&](const device uchar* const moment, const float seconds) __attribute__((always_inline)) {
-        return Warp_chain<Layer_planes<Layer, Element>, Layer_steps<Layer, Element>>{
-            moment + sizeof(metal_step_header), next_record(moment), extent, sampling.period(extent), {steps}, steps, sampling.time + seconds
-        };
+        return Warp_chain<Layer_steps<Layer, Element>>{moment + sizeof(metal_step_header), next_record(moment), extent, sampling.period(extent), steps, sampling.time + seconds};
     };
     const uint own = warp_middle(sampling, start / extent);
     const Warp_place place = layer_place(at, chain(warp_moment_at(site.payload, own), imaging_warp_moment(sampling, own)), start, strength);
     const Warp_path path = warp_path(sampling, site.payload, start, extent, site.pixel, place, [&](const device uchar* const moment, const float seconds) __attribute__((always_inline)) {
-        return warp_traced(chain(moment, seconds), start, strength);
+        return chain(moment, seconds).traced(start, strength);
     });
     const bool shrinks = metal::min(metal::length_squared(place.stretch[0]), metal::length_squared(place.stretch[1])) > sharpened * sharpened * site.pixel * site.pixel;
-    const Texture_filter filter = shrinks && sampling.sampling != metal_sampling_code_nearest ? with<&Texture_filter::sampling>(sampling.filter(), metal_sampling_code_linear) : sampling.filter();
-    const Layer_texels<Layer> texels{&at, record.numbers != 0U};
+    const Texture_filter stated = sampling.filter(record.numbers == 0U);
+    const Texture_filter filter = shrinks && sampling.sampling != metal_sampling_code_nearest ? with<&Texture_filter::sampling>(stated, metal_sampling_code_linear) : stated;
+    const Layer_texels<Layer> texels{&at};
     const auto content = [&](const float2 point) __attribute__((always_inline)) { return texels(point / site.pixel, filter); };
     const bool seamed = sampling.feather > 0.0F && sampling.across == metal_wrap_mode_code_periodic;
     const auto read = [&](const float2 point, const float, const metal::float2x2)
@@ -281,12 +276,12 @@ template <typename Layer, typename Read>
         const float2 heading = metal::abs(bearing(stated.angle));
         const auto lines = sorting::Lines::over(stated.angle, picture, heading.y > heading.x);
         const int2 place = lines.place(pixel);
-        const int line = lines.line(place);
+        const int2 own = lines.counted(place);
         const auto along = [&](const int index) __attribute__((always_inline)) {
             const int2 next(index, place.y);
-            return lines.line(next) == line ? light(lines.pixel(next)) : float4(0.0F);
+            return lines.counted(next).y == own.y ? light(lines.pixel(next)) : float4(0.0F);
         };
-        const int chosen = sorting::Spans::of(stated, lines.reversed).sorted_place(int2(place.x, line), int(lines.upright ? picture.y : picture.x), along);
+        const int chosen = sorting::Spans::of(stated, lines.reversed).sorted_place(own, int(lines.upright ? picture.y : picture.x), along);
         return float2(lines.pixel(int2(chosen, place.y)) - pixel);
     };
     const auto walked = [&]() __attribute__((always_inline)) {

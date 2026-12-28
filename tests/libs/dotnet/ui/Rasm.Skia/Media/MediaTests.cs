@@ -92,7 +92,7 @@ public sealed class MediaTests(RasterFixture raster) {
     [InlineData(0, 3, new float[] { })]
     [InlineData(3, 0, new float[] { })]
     public void AConvolutionRefusesAMissingOrIncompleteKernel(int width, int height, float[] weights)
-        => Expect.FailedReason(Filter.Convolve.Validated(new SKSizeI(width, height), toSeq(weights), 1f, 0f), SkiaReason.Range);
+        => Expect.FailedReason(FilterEffect.Convolve.Validated(new SKSizeI(width, height), toSeq(weights), 1f, 0f), SkiaReason.Range);
 
     public static TheoryData<FilterFunction, float> InvalidAmounts
         => new() {
@@ -103,15 +103,15 @@ public sealed class MediaTests(RasterFixture raster) {
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidAmounts))]
-    public void ACssFilterRefusesAnAmountOutsideItsDomain(FilterFunction filter, float amount) => Expect.FailedReason(Filter.Css.Validated(filter, amount), SkiaReason.Range);
+    public void ACssFilterRefusesAnAmountOutsideItsDomain(FilterFunction filter, float amount) => Expect.FailedReason(FilterEffect.Css.Validated(filter, amount), SkiaReason.Range);
 
     [Fact]
     public void BrightnessAfterInversionScalesTheComplementOfEachChannel()
         => Gen.Byte.Select(Gen.Byte, Gen.Byte, Gen.Int[1, 7]).Sample((red, green, blue, eighths) => {
             float gain = eighths / 8f;
-            Seq<Filter> filters = [
-                Filter.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail(),
-                Filter.Css.Validated(FilterFunction.Brightness, gain).ThrowIfFail(),
+            Seq<FilterEffect> filters = [
+                FilterEffect.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail(),
+                FilterEffect.Css.Validated(FilterFunction.Brightness, gain).ThrowIfFail(),
             ];
             SKRect bounds = SKRect.Create(32f, 24f);
             using ImageSource.Still unfiltered = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size),
@@ -130,8 +130,8 @@ public sealed class MediaTests(RasterFixture raster) {
         SKRect bounds = SKRect.Create(32f, 32f);
         using ImageSource.Still source = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size), static canvas => canvas.Clear(SKColors.White)));
         LightSource.Spot light = new(new SKPoint3(16f, 16f, 16f), new SKPoint3(16f, 16f, 0f), 1f, Angle.FromDegrees(12d));
-        Filter.Lit filter = new(light, new ColorValue.Fixed(Css.White));
-        View view = new View.Image(source) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = Seq<Filter>(filter) }) }.Grown();
+        FilterEffect.Lit filter = new(light, new ColorValue.Fixed(Css.White));
+        View view = new View.Image(source) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = Seq<FilterEffect>(filter) }) }.Grown();
         using SKImage image = raster.Still(view, bounds).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
 

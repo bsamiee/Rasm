@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/color/measures.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
@@ -8,7 +9,6 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -83,10 +83,6 @@ typedef struct SUBJECT(age) Glitch {
     uint32_t reserved;
 
 #ifdef __METAL_VERSION__
-    struct Still {
-        auto operator()(const float2) const -> shading::Motion { return {float2(0.0F), 1.0F, 0.0F}; }
-    };
-
     auto scale(const float2 extent) const -> float2 { return float2(aspect, 1.0F) * metal::min(extent.x, extent.y); }
 
     template <typename T>
@@ -100,11 +96,6 @@ typedef struct SUBJECT(age) Glitch {
 
     template <typename Tap>
     [[gnu::always_inline]] auto shown(const float2 point, const float2 extent, const Glitch_place moved, const Tap tap) const -> float4;
-
-    template <typename Read, typename Tap>
-    [[gnu::always_inline]] auto operator()(const float2 point, const float2 extent, const Read read, const Tap tap) const -> float4 {
-        return shown(point, extent, place(point, extent, read, Still{}), tap);
-    }
 #endif
 } Glitch;
 
@@ -123,7 +114,7 @@ MEANING("Whether its blocks change anything of the picture") [[gnu::always_inlin
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_glitch_role : uint32_t {
-    imaging_glitch_role_picture MEANING("Picture before the damage, in display code values, premultiplied"),
+    imaging_glitch_role_picture MEANING("Picture before the damage"),
     imaging_glitch_role_motion MEANING("Picture of motion its blocks and strips are carried along, of any size"),
     imaging_glitch_role_torn MEANING("The damaged picture"),
     imaging_glitch_role_moves
@@ -134,9 +125,10 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_glitch_role : uin
 typedef struct imaging_glitch {
     Glitch glitch;
     const void* _Nullable fields MEANING("Chain of the fields its blocks follow, as field_graph_lower writes it for the record above. They are read at the middle of each block, in pixels");
+    metal_pixel_encoding pixels MEANING("How the picture and the damaged one hold color. Channels are averaged and signal is bent as display values, whatever is handed over");
 } imaging_glitch;
 
-static_assert(sizeof(imaging_glitch) == 464U && alignof(imaging_glitch) == 8U);
+static_assert(sizeof(imaging_glitch) == 472U && alignof(imaging_glitch) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -174,7 +166,7 @@ template <typename Read, typename Drag>
     const float2 unit = scale(extent);
     const bool follows = metal::any(float2(speeds) != 0.0F);
     const auto broken = [&](const Damage held, const float4 draw, const float2 offset, const float gain, const float share) {
-        const shading::Motion way = follows || carried != 0.0F ? drag(point - offset * unit) : Still{}(point);
+        const shading::Motion way = follows || carried != 0.0F ? drag(point - offset * unit) : shading::Motion{float2(0.0F), 1.0F, 0.0F};
         const float woken = follows ? way.confidence * linearstep(speeds[0], speeds[1], metal::length(way.offset) / side) : 1.0F;
         const float2 moved = side * float2(shift) * (2.0F * draw.xy - 1.0F) + float2(freeze) * offset * unit + carried * way.confidence * way.offset;
         return Damage{metal::mix(held.placed, gain * float4(moved, stops * (draw.yx - 0.5F)), share * woken), metal::mix(held.wrapped, gain * wraps, share * woken)};

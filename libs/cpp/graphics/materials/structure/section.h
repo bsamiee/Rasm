@@ -331,9 +331,8 @@ static inline auto outlined(const uint count, const Corners corner_of, const boo
         const auto shown = met(place.value);
         const float slope = shown.arc.at(shown.along).slope;
         const float width = metal::sqrt(12.0F * blur.variance());
-        const Response<float> mean = outline.period > 0.0F ? laps.averaged(place.value, blur) : Section_mean::under(outline, place.value, blur).response();
         return {
-            .height = mean.applied(place) * size,
+            .height = laps.averaged(place.value, blur).applied(place) * size,
             .girth = size * girth(place.value),
             .whole = size * shown.travelled,
             .stretch = width < 32.0F * outline.apart() ? metal::sqrt(1.0F + slope * slope) : (girth(place.value + 0.5F * width) - girth(place.value - 0.5F * width)) / width,

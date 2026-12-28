@@ -12,7 +12,6 @@
 #include "downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 
@@ -24,8 +23,6 @@ using scheduling::around;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::everywhere;
-using scheduling::greatest_finite;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
@@ -64,10 +61,8 @@ auto carried(const Picture_repair& settings, const scheduling_request& request) 
     const auto& search = settings.search;
     const auto stated = static_cast<double>(repair_most_donors - settings.searches);
     return sized(request).and_then([&] { return every(supplies(request, imaging_repair_role_picture, "picture"), supplies(request, imaging_repair_role_holes, "holes")); }).and_then([&] {
-        return every(within("repair.black", settings.repair.black, least_normal, greatest_finite),
+        return every(within_limits(settings, settings.repair.black, settings.widest, settings.rounds, search.radius),
             within("repair.donors", settings.repair.donors, 0.0, stated),
-            within("widest", settings.widest, 0.0, grid_longest_side),
-            within_limits(settings, settings.rounds, search.radius),
             within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001));
     });
 }

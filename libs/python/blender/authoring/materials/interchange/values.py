@@ -23,7 +23,7 @@ from MaterialX.PyMaterialXCore import (
     VDF_TYPE_STRING,
     VOLUME_SHADER_TYPE_STRING,
 )
-from msgspec import Struct
+from msgspec import field, Struct
 from msgspec.structs import replace
 import numpy
 from numpy.typing import NDArray
@@ -46,12 +46,12 @@ from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz,
 from rasm.nodes.geometry.fields import shader_attribute
 from rasm.nodes.settings.images import FileImage
 from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
-from rasm.records.faults import Fault, Faults
+from rasm.records.faults import Fault
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import reachable
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import length_units, resolved_filename, search_path
-from rasm.textures.materialx.networks import component_count, component_index, graph_values, Network, Operand, selected_output, unwrap
+from rasm.textures.materialx.networks import component_count, graph_values, Network, Operand, selected_output, Stated, unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -60,7 +60,7 @@ SLOPE_GAIN: Final = 16.0
 CLOSURES: Final = frozenset((BSDF_TYPE_STRING, EDF_TYPE_STRING, VDF_TYPE_STRING, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING, DISPLACEMENT_SHADER_TYPE_STRING))
 """MaterialX types that hold shading in place of a value."""
 _CHANNELS: Final[tuple[Component, ...]] = ("Red", "Green", "Blue")
-_SPACES: Final[Mapping[str, str]] = MappingProxyType({
+SPACES: Final[Mapping[str, str]] = MappingProxyType({
     "srgb_rec709_scene": "srgb_texture",
     REC709_SCENE: "lin_rec709",
     "lin_ap1_scene": "acescg",
@@ -69,6 +69,12 @@ _SPACES: Final[Mapping[str, str]] = MappingProxyType({
     "srgb_p3d65_scene": "srgb_displayp3",
     "lin_p3d65_scene": "lin_displayp3",
 })
+"""What MaterialX calls the color spaces it converts itself, by interchange identifier. Any other goes by that identifier."""
+_IDENTIFIERS: Final[Mapping[str, str]] = MappingProxyType({
+    **{held: name for name, held in SPACES.items()},
+    **dict.fromkeys(("none", "auto"), ""),
+    **dict.fromkeys(("raw", "data"), PyOpenColorIO.ROLE_DATA),
+})
 _HOLDING: Final = (bpy.types.ShaderNodeTexImage, bpy.types.ShaderNodeTexEnvironment, bpy.types.ShaderNodeTexIES, bpy.types.ShaderNodeScript)
 """Nodes that show a file or a data-block, which their settings alone do not bring back."""
 _FLAT: Final = (bpy.types.ShaderNodeUVMap, bpy.types.ShaderNodeAttribute, bpy.types.ShaderNodeMapping)
@@ -76,25 +82,6 @@ _FLAT: Final = (bpy.types.ShaderNodeUVMap, bpy.types.ShaderNodeAttribute, bpy.ty
 _GENERATED: Final = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector)
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Counting(Struct, frozen=True, kw_only=True):
-    """What the numbers of a Blender scene are counted in.
-
-    Attributes:
-        meters_per_unit: Length of one Blender unit.
-        scene_meters: Meters in one unit of the scene on the other side, `None` where a document states its own units.
-        white_luminance: Light in cd/m² that Blender renders as 1.
-    """
-
-    meters_per_unit: float
-    scene_meters: float | None = None
-    white_luminance: float = REFERENCE_WHITE
-
-    @property
-    def units(self) -> tuple[float, float]:
-        """What a record of a Blender node holds good for."""
-        return self.meters_per_unit, self.white_luminance
 
 
 class Receiver(Struct, frozen=True, kw_only=True):
@@ -116,17 +103,47 @@ class Receiver(Struct, frozen=True, kw_only=True):
     world_scale: float | None = 1.0
     tangents: Callable[[str], tuple[str, str] | None] = lambda _: None
 
+    @property
+    def density(self) -> float:
+        """Repeats of the drawn UV map along one Blender unit, 1 where nothing says."""
+        return self.densities.get(self.primary, 1.0)
 
-class Frame(Counting, frozen=True, kw_only=True):
+
+class Exchange(Struct, frozen=True, kw_only=True):
+    """A Blender scene, what wears the material in it, and what the material lost on its way.
+
+    Attributes:
+        meters_per_unit: Length of one Blender unit.
+        scene_meters: Meters in one unit of the scene on the other side, `None` where a document states its own units.
+        white_luminance: Light in cd/m² that Blender renders as 1.
+        receiver: What wears the material.
+        losses: Filled with what the other side could not hold.
+    """
+
+    meters_per_unit: float
+    scene_meters: float | None = None
+    white_luminance: float = REFERENCE_WHITE
+    receiver: Receiver = Receiver()
+    losses: list[Fault] = field(default_factory=list)
+
+    @property
+    def units(self) -> tuple[float, float]:
+        """What a record of a Blender node holds good for."""
+        return self.meters_per_unit, self.white_luminance
+
+    def told(self, place: str, member: str, cause: str, /, *, reason: TextureReason = TextureReason.APPROXIMATED) -> None:
+        """Reports what the other side cannot hold of a node."""
+        self.losses.extend(Fault.of(reason, place, cause, member=member))
+
+
+class Frame(Exchange, frozen=True, kw_only=True):
     """Scene and object a written material is read on.
 
     Attributes:
-        receiver: What wears the material.
         image: Places an image beside the material and answers its reference.
         baked: Samples a live output over the drawn UV map and answers the image, absent where nothing can be baked.
     """
 
-    receiver: Receiver = Receiver()
     image: Callable[[bpy.types.Image], str | None] = lambda _: None
     baked: Callable[[bpy.types.NodeSocket, str], str | None] = lambda _source, _kind: None
 
@@ -140,8 +157,8 @@ class InexpressibleError(MaterialXError):
 # --- [WRITING]
 
 
-def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callable[[Faults], None], /) -> tuple[Callable[[Input, str], Operand | None], Callable[[Expr], Term]]:
-    """Returns a function that writes a term once and answers it as a MaterialX type, or nothing for an input left to its default, and one that names what was written.
+def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[Callable[[Input, str], Operand | None], Callable[[Node, Expr], Node]]:
+    """Returns a function that writes a term once and answers it as a MaterialX type, or nothing for an input left to its default, and one that keeps a Blender node on what stands for it.
 
     A value MaterialX cannot state is baked over the object where the frame can, else its input keeps the value typed on the socket. Either is reported.
     """
@@ -154,6 +171,12 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
 
     def named(expr: Expr, /) -> Term:
         return written.get((expr.occurrence, str(expr.socket)))
+
+    def kept(made: Node, expr: Expr, /) -> Node:
+        """Records a node on what stands for it, which those reading it link to."""
+        remember(made, recorded(expr, named), frame.units)
+        written[expr.occurrence, str(expr.socket)] = Link(made.getName())
+        return made
 
     def chart_property(expr: Expr, /) -> str:
         """Names the mesh property behind the UV map a node states, that of the drawn one where it states none."""
@@ -185,13 +208,13 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
             tap, place = live.taps[term], live.place(term)
             if (file := frame.baked(tap.source, kind)) is None:
                 stand = None if tap.target.hide_value else typed_value(tap.target)
-                held, loss = None if stand is None else constant_operand(stand, kind), (TextureReason.OMITTED, f"its link to {tap.target.name}")
+                held = None if stand is None else constant_operand(stand, kind)
+                frame.told(place, f"its link to {tap.target.name}", cause, reason=TextureReason.OMITTED)
             else:
-                held = node("image", kind if kind in {"float", "color3"} else "vector3", place, file=file, texcoord=chart(""), uaddressmode="clamp", vaddressmode="clamp")
-                stand, loss = Link(held.getName()), (TextureReason.BAKED, tap.source.name)
-                if kind == "color3":
-                    Network.stated(held, "file").setColorSpace("lin_rec709")
-            lost(Fault.of(loss[0], place, cause, member=loss[1]))
+                source = Stated(file, space="lin_rec709" if kind == "color3" else "")
+                held = node("image", kind if kind in {"float", "color3"} else "vector3", place, file=source, texcoord=chart(""), uaddressmode="clamp", vaddressmode="clamp")
+                stand = Link(held.getName())
+                frame.told(place, tap.source.name, cause, reason=TextureReason.BAKED)
             if term.kind in _HOLDING:
                 written[term.occurrence, str(term.socket)] = stand
             return held
@@ -250,9 +273,11 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                     at = value(vector_math("SCALE", _GENERATED if point is None else point, scale), shaped)
                     return node(category, "float", label, octaves=octaves, lacunarity=value(lacunarity, "float"), diminish=value(roughness, "float"), **{where: at})
                 case bpy.types.ShaderNodeNormalMap if settings["space"] == "TANGENT" and settings["convention"] == "OPENGL" and row[0] == 1.0:
-                    return kept(node("normalmap", "vector3", label, **{"in": value(row[1], "vector3")}, **normal_frame(expr, label)), recorded(expr, named))
+                    made = node("normalmap", "vector3", label, **{"in": value(row[1], "vector3")}, **normal_frame(expr, label))
+                    return kept(made, expr) if parameters is None else made
                 case bpy.types.ShaderNodeBump:
-                    return kept(sloped(terms, label, -1.0 if settings["invert"] is True else 1.0), recorded(expr, named))
+                    made = sloped(terms, label, -1.0 if settings["invert"] is True else 1.0)
+                    return kept(made, expr) if parameters is None else made
                 case _:
                     pass
             if (operation := next((held for held in OPERATIONS if held.matches(expr)), None)) is None:
@@ -260,12 +285,6 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
             made = node(operation.category, operation.returns, label, **operation.fixed, **{name: value(term, kind) for name, term, kind in operation.read(row)})
             gain = 1.0 if frame.scene_meters is None or (operation.category, operation.fixed.get("space")) != ("position", "world") else frame.scene_meters / frame.meters_per_unit
             return made if gain == 1.0 else node("multiply", "vector3", "position_in_units", in1=made, in2=gain)
-
-        def kept(made: Node, record: Record | Link, /) -> Node:
-            """Records a Blender node on what stands for it, but for one inside a definition that has its own record."""
-            if parameters is None:
-                remember(made, record, frame.units)
-            return made
 
         # --- [IMAGES]
 
@@ -283,15 +302,15 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                 return node("extract", "float", f"{label} alpha", **{"in": sampled}, index=3)
             if picture.depth != (32 if picture.is_float else 8):
                 return sampled
-            return kept(node("convert", "color3", label, **{"in": node("extract", "float", label, **{"in": sampled}, index=0)}), Link(sampled.getName()))
+            gray = node("convert", "color3", label, **{"in": node("extract", "float", label, **{"in": sampled}, index=0)})
+            remember(gray, Link(sampled.getName()), frame.units)
+            return gray
 
         @cache
         def pixels(file: str, space: str, address: str, interpolation: str, at: Input, label: str, /) -> Node:
             where = drawn() if at is None else value(at, "vector2")
-            made = node("image", "color4" if space else "vector4", label, file=file, texcoord=where, uaddressmode=address, vaddressmode=address, filtertype=interpolation)
-            if space:
-                Network.stated(made, "file").setColorSpace(materialx_space(space))
-            return made
+            source = Stated(file, space=SPACES.get(space, space))
+            return node("image", "color4" if space else "vector4", label, file=source, texcoord=where, uaddressmode=address, vaddressmode=address, filtertype=interpolation)
 
         # --- [CHARTS]
 
@@ -311,7 +330,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
             if (held := chart_property(expr)) == worn.primary:
                 return {}
             if (names := worn.tangents(held)) is None:
-                lost(Fault.of(TextureReason.APPROXIMATED, label, "It turns with the default UV map instead", member=f"the tangents of {held}"))
+                frame.told(label, f"the tangents of {held}", "It turns with the default UV map instead")
                 return {}
             along, across = map(direction, names)
             unit = node("normalize", "vector3", label, **{"in": along})
@@ -322,8 +341,8 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
         def sloped(terms: Mapping[str, Input], label: str, side: float, /) -> Node:
             """Turns a height in Blender units into the slope of one texture repeat."""
             if worn.primary not in worn.densities:
-                lost(Fault.of(TextureReason.APPROXIMATED, label, "Its slope is right where the texture repeats once a unit", member="the depth of the relief"))
-            strength = value(product(terms["Strength"], SLOPE_GAIN * worn.densities.get(worn.primary, 1.0)), "float")
+                frame.told(label, "the depth of the relief", "Its slope is right where the texture repeats once a unit")
+            strength = value(product(terms["Strength"], SLOPE_GAIN * worn.density), "float")
             height = node("heighttonormal", "vector3", label, **{"in": value(terms["Height"], "float")}, scale=strength, texcoord=drawn())
             return node("normalmap", "vector3", label, **{"in": height}, scale=value(product(terms["Distance"], side), "float"), normal=value(terms.get("Normal"), "vector3"))
 
@@ -370,7 +389,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
         remember(made, record)
         return made
 
-    return scoped(Network(document)), named
+    return scoped(Network(document)), kept
 
 
 def converted(network: Network, operand: Operand, kind: str, /) -> Operand:
@@ -418,20 +437,9 @@ def luma() -> tuple[float, float, float]:
     return red, green, blue
 
 
-def materialx_space(space: str, /) -> str:
-    """Names a color space as MaterialX's own color management does, by its interchange identifier."""
-    return _SPACES.get(space, space)
-
-
 def interchange_space(space: str, /) -> str:
     """Names a color space of a document by its interchange identifier, numbers as data and nothing for one it leaves open."""
-    match space:
-        case "" | "none" | "auto":
-            return ""
-        case "raw" | "data":
-            return PyOpenColorIO.ROLE_DATA
-        case _:
-            return next((name for name, held in _SPACES.items() if held == space), space)
+    return _IDENTIFIERS.get(space, space)
 
 
 def _octaves(expr: Expr, /) -> int | None:
@@ -497,22 +505,16 @@ class PortValue(Struct, frozen=True):
                 raise MaterialXError("missing MaterialX component", index)
 
 
-class Scene(Counting, frozen=True, kw_only=True):
+class Scene(Exchange, frozen=True, kw_only=True):
     """Blender scene and mesh a document is read into.
 
     Attributes:
         lengths: Meters in a length of OpenPBR without a unit, `None` where its own unit holds.
-        charts: UV maps of the receiving mesh.
-        density: Repeats of the drawn UV map along one Blender unit of the mesh.
         load: Declares the image at a path with its color space.
-        lost: Takes what Blender could not hold.
     """
 
     lengths: float | None = None
-    charts: frozenset[str] = frozenset()
-    density: float = 1.0
     load: Callable[[str, ImageSettings], FileImage]
-    lost: Callable[[Faults], None]
 
     def distance(self, value: PortValue, target: float, default: str = "", /) -> Input:
         """Restates an authored length, `target` being the meters in one unit of the result."""
@@ -530,7 +532,6 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
         place: Path of the node in its document.
         category: MaterialX node category.
         kind: MaterialX type of the output being read.
-        output: Name of that output.
         inputs: Value of each input.
         kinds: MaterialX type of each input.
         origin: Shader it was written from, as it was then, absent where that no longer stands without what is gone.
@@ -541,7 +542,6 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
     place: str
     category: str
     kind: str
-    output: str
     inputs: Mapping[str, PortValue]
     kinds: Mapping[str, str]
     origin: Expr | None = None
@@ -567,7 +567,7 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def told(self, member: str, cause: str, /, *, reason: TextureReason = TextureReason.APPROXIMATED) -> None:
         """Reports what Blender cannot hold of it."""
-        self.scene.lost(Fault.of(reason, self.place, cause, member=member))
+        self.scene.told(self.place, member, cause, reason=reason)
 
 
 def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode], Input], /) -> Callable[[PortElement], PortValue]:
@@ -586,6 +586,8 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
                 return PortValue(value, unit=port.getUnit() or port.getActiveUnit())
             case str():
                 return PortValue(resolved_filename(port, search) if kind == "filename" else value, encoding=port.getActiveColorSpace())
+            case _ if component_count(kind) == 0:
+                raise MaterialXError(port.getNamePath(), "Blender's shaders hold no value like it", kind)
             case _:
                 channels = float_values(value)
                 space = interchange_space(port.getActiveColorSpace()) if kind.startswith("color") else ""
@@ -602,7 +604,7 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
             try:
                 return operand(ports[name])
             except MaterialXError as cause:
-                scene.lost(Fault.of(TextureReason.OMITTED, place, str(cause), member=f"what feeds {name}"))
+                scene.told(place, f"what feeds {name}", str(cause), reason=TextureReason.OMITTED)
                 return literal(ports[name])
 
         if isinstance(record := remembered(declaration), Record) and not changes(declaration, record):
@@ -619,7 +621,6 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
             place=place,
             category=declaration.getNodeString(),
             kind=output.getType(),
-            output=output.getName(),
             inputs={name: read(name) for name in ports},
             kinds={name: port.getType() for name, port in ports.items()},
             origin=returning(origin) if isinstance(origin, Record) and output.getType() == SURFACE_SHADER_TYPE_STRING else None,
@@ -627,11 +628,10 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
         )
         if found.kind in CLOSURES:
             return PortValue(closure(found))
-        special = READERS.get(found.category)
-        if special is not None and (value := special(found)) is not None:
-            return value
+        reader = READERS.get(found.category)
         try:
-            value = calculated(found)
+            special = None if reader is None else reader(found)
+            value = calculated(found) if special is None else special
         except MaterialXError:
             if not isinstance(implementation, NodeGraph):
                 raise
@@ -736,7 +736,7 @@ def attribute(node: ReadNode, /) -> PortValue | None:
     name, size = str(node.terms["geomprop"] or ""), component_count(node.kind)
     if not name or not (0 < size < 4 or node.is_colored):
         return None
-    if node.kind == "vector2" and name in node.scene.charts:
+    if node.kind == "vector2" and name in node.scene.receiver.charts:
         return PortValue(uv_frame(name)[0])
     held = shader_attribute(name, bpy.types.NodeSocketColor if node.is_colored else bpy.types.NodeSocketFloat if size == 1 else bpy.types.NodeSocketVector)
     return PortValue(held, (*map(PortValue(held).channel, range(3)), held.at("Alpha", bpy.types.NodeSocketFloat)) if size == 4 else ())
@@ -777,7 +777,7 @@ def height_field(node: ReadNode, /) -> PortValue | None:
     """Keeps a height sampled over the drawn chart for the normal map that reads it."""
     if _uv_maps((node.terms["texcoord"],)) != {""}:
         return None
-    return PortValue(HeightField(node.terms["in"], product(node.terms["scale"], 1.0 / (SLOPE_GAIN * node.scene.density))))
+    return PortValue(HeightField(node.terms["in"], product(node.terms["scale"], 1.0 / (SLOPE_GAIN * node.scene.receiver.density))))
 
 
 def normal_vector(node: ReadNode, /) -> PortValue:
@@ -833,18 +833,15 @@ def packed(components: tuple[Input[float], ...], /, *, color: bool = False) -> P
 def calculated(node: ReadNode, /) -> PortValue:
     """Places the Blender node that computes an operation, or one for each channel."""
     category, kind, inputs, terms, size = node.category, node.kind, node.inputs, node.terms, component_count(node.kind)
-    channel = component_index(category, node.output, node.width("in"), index=terms.get("index"))
     match category, terms:
         case "constant", _:
             return inputs["value"]
         case "dot", _:
             return inputs["in"]
-        case _, _ if channel is not None:
-            return PortValue(inputs["in"].channel(channel))
+        case "extract", {"index": int() as index}:
+            return PortValue(inputs["in"].channel(index))
         case (("combine2" | "combine3" | "combine4"), _):
             return packed(tuple(held.channel(0) for held in inputs.values()), color=node.is_colored)
-        case "switch", {"which": (int() | float()) as selection}:
-            return inputs.get(f"in{int(selection) + 1}", inputs["in1"])
         case "convert", {"in": term} if node.width("in") == size == 1:
             return PortValue(bool(term) if kind == "boolean" and not isinstance(term, Expr) else term)
         case "convert", {"in": term}:
@@ -866,8 +863,10 @@ def calculated(node: ReadNode, /) -> PortValue:
             return PortValue(vector_rotate(value, product(clockwise, -pi / 180.0), *axis))
         case "luminance", _:
             return PortValue(Expr.of(bpy.types.ShaderNodeRGBToBW, terms["in"], socket_type=bpy.types.NodeSocketFloat))
-        case (("ifequal" | "ifgreater" | "ifgreatereq"), {"value1": int() | float() as left, "value2": int() | float() as right}):
-            return inputs["in1" if (left == right and category != "ifgreater") or (left > right and category != "ifequal") else "in2"]
+        case "invert", _ if size == 1:
+            return PortValue(arithmetic("SUBTRACT", terms["amount"], terms["in"]))
+        case (("ifequal" | "ifgreater" | "ifgreatereq"), _) if (picked := compared(node)) is not None:
+            return picked
         case "rgbtohsv", _:
             source = Expr.of(bpy.types.ShaderNodeSeparateColor, terms["in"], members={"mode": "HSV"})
             return packed(tuple(source.at(name, bpy.types.NodeSocketFloat) for name in _CHANNELS), color=True)
@@ -875,30 +874,36 @@ def calculated(node: ReadNode, /) -> PortValue:
             return PortValue(Expr.of(bpy.types.ShaderNodeCombineColor, *map(inputs["in"].channel, range(3)), members={"mode": "HSV"}, socket_type=bpy.types.NodeSocketColor))
         case _:
             pass
-    for returns in dict.fromkeys((kind, "vector3" if kind in {"vector2", "color3"} else kind)):
-        rows = (row for row in OPERATIONS if row.category == category and row.returns == returns and (returns == kind or row.kind is bpy.types.ShaderNodeVectorMath))
-        if (row := next((row for row in rows if _answers(row, node)), None)) is not None:
-            given = (terms[name] for name in row.ports if name in terms)
-            operands = (broadcast(term, bpy.types.NodeSocketVector) if isinstance(term, tuple) and returns == "vector3" else term for term in given)
-            return PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=SOCKET_TYPES[returns]))
-    if size > 1:
-        rows = ({name: PortValue(held.channel(index) if node.width(name) > 1 else held.term) for name, held in inputs.items()} for index in range(size))
-        return packed(tuple(calculated(replace(node, kind="float", inputs=row, kinds=dict.fromkeys(row, "float"))).channel(0) for row in rows), color=node.is_colored)
-    match category, tuple(terms.values()):
-        case "invert", (value, amount):
-            return PortValue(arithmetic("SUBTRACT", amount, value))
-        case (("ifequal" | "ifgreater" | "ifgreatereq"), (left, right, held, other)):
-            above = math("COMPARE", left, right, 0.0) if category == "ifequal" else math("GREATER_THAN", left, right) if category == "ifgreater" else 1.0 - math("LESS_THAN", left, right)
-            return PortValue(mix(above, other, held, socket_type=bpy.types.NodeSocketFloat, clamp_factor=False, clamp_result=False))
-        case _:
-            raise MaterialXError(category, kind, "Blender has no node like it")
+    if (row := next((row for row in OPERATIONS if _answers(row, node)), None)) is not None:
+        given = (terms[name] for name in row.ports if name in terms)
+        operands = (broadcast(term, bpy.types.NodeSocketVector) if isinstance(term, tuple) and row.returns == "vector3" else term for term in given)
+        return PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=SOCKET_TYPES[row.returns]))
+    if size < 2:
+        raise MaterialXError(category, kind, "Blender has no node like it")
+    lanes = ({name: PortValue(held.channel(index) if node.width(name) > 1 else held.term) for name, held in inputs.items()} for index in range(size))
+    return packed(tuple(calculated(replace(node, kind="float", inputs=lane, kinds=dict.fromkeys(lane, "float"))).channel(0) for lane in lanes), color=node.is_colored)
 
 
 def _answers(row: Operation, node: ReadNode, /) -> bool:
-    """Whether a row reads the inputs of a node, Vector Math taking two or three channels alike."""
+    """Whether a row computes a node and reads its inputs, Vector Math taking two or three channels alike."""
     loose = {2, 3} if row.kind is bpy.types.ShaderNodeVectorMath else {3}
+    if row.category != node.category or (row.returns != node.kind and not (row.returns == "vector3" and len(loose) > 1 and component_count(node.kind) in loose)):
+        return False
     wanted = {name: loose if kind == "vector3" else {component_count(kind)} for name, _, kind in row.read(tuple(node.terms.get(name) for name in row.ports))}
     return all(node.width(name) in counts for name, counts in wanted.items()) and all(node.terms.get(name) == value for name, value in row.fixed.items())
+
+
+def compared(node: ReadNode, /) -> PortValue | None:
+    """Picks one of two values by how two numbers compare, or answers whether they do where the node holds no values to pick from."""
+    left, right = node.terms["value1"], node.terms["value2"]
+    held, other = node.inputs.get("in1", PortValue(1.0)), node.inputs.get("in2", PortValue(0.0))
+    if isinstance(left, int | float) and isinstance(right, int | float):
+        return held if {"ifequal": left == right, "ifgreater": left > right, "ifgreatereq": left >= right}[node.category] else other
+    if component_count(node.kind) > 1:
+        return None
+    above = {"ifequal": math("COMPARE", left, right, 0.0), "ifgreater": math("GREATER_THAN", left, right), "ifgreatereq": 1.0 - math("LESS_THAN", left, right)}[node.category]
+    plain = held.term == 1.0 and other.term == 0.0
+    return PortValue(above if plain else mix(above, other.term, held.term, socket_type=bpy.types.NodeSocketFloat, clamp_factor=False, clamp_result=False))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

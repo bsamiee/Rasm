@@ -224,7 +224,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
     [Description("Where another design changes the surface, in steps of the least visible difference. The one that is formed stays")]
     internal IO<(SurfaceTexture Steps, material_difference Found)> Compared(MaterialDesign other, material_threshold least)
         => _session.InTurn((from left in IO.lift(() => Abandoned(_unfinished))
-                            from steps in use(IO.lift(() => Library.Allocated(Extent, 1, texture_scalar.float16, mapped: false)))
+                            from steps in use(IO.lift(() => Library.Allocated(Extent, 1, texture_scalar.float16, mapped: true)))
                             from found in _session.Beside(other, (address, second, instance, cancelled, share, error) => {
                                 using PinnedMemory pins = new();
                                 material_threshold visible = least;

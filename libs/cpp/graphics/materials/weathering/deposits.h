@@ -198,12 +198,12 @@ static inline auto shade_deposit(const metal_surface_properties host, const mate
         const float3 color = metal::min(safe_div(seen.color(), float3(1.0F - (1.0F - solid) * shown)), 1.0F);
         const auto hiding = with<&metal_surface_properties::metamerism, &metal_surface_properties::opacity, &metal_surface_properties::thickness, &metal_surface_properties::thin_wall>(
             matter.face({color, tone.roughness}), seen.metamerism(), host.opacity, host.thickness, host.thin_wall);
-        const auto cover = shading::lying_on(host, hiding, shading::grain_light(float3(tone.color), depth * matter.scattering));
+        const auto cover = shading::lying_on(host, hiding, shading::grain_light(float3(tone.color), shading::grains_behind(layer.hiding(matter))));
         const auto filmed = host.film_weight > 0.0F ? host
                                                     : with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
                                                           host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
-        const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::conductor, &metal_surface_properties::transmission>(
-            filmed, hiding.base, hiding.metamerism, host.conductor * passed, shading::stained_through(host, passed.rgb));
+        const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::conductor>(
+            shading::stained_through(filmed, passed.rgb), hiding.base, hiding.metamerism, host.conductor * passed);
         return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
     };
     return depth > 0.0F ? covered() : host;
@@ -269,8 +269,9 @@ static inline auto stained(const Surface_state held, const material_deposit matt
     const float hidden = 1.0F - metal::exp(-shadow * (1.0F - specks)) * bare * (1.0F - hairs.coverage() * lying_there);
     const material_tone shown = matter.tone(layer);
     const metal_surface_properties grains = matter.face(shown);
-    const auto lying = [&](const float depth) __attribute__((always_inline)) { return shading::lying_on(held.surface, grains, shading::grain_light(float3(shown.color), depth)); };
-    const auto backlit = [&] { return phase_mixed(lying(shadow), lying(0.5F * grain * matter.scattering), safe_div(1.0F - bare, hidden)); };
+    const auto lying = [&](const float depth)
+                           __attribute__((always_inline)) { return shading::lying_on(held.surface, grains, shading::grain_light(float3(shown.color), shading::grains_behind(-expm1(-depth)))); };
+    const auto backlit = [&] { return phase_mixed(lying(shadow * (1.0F - specks)), lying(0.5F * grain * matter.scattering), safe_div(1.0F - bare, hidden)); };
     const Surface_state dusted = held.replaced(held.surface.transmission.a > 0.0F ? backlit() : grains, hidden, held.constituent, matter.porosity).strewn(layer.depth, grains);
     return dusted.with<&Surface_state::coat, &Surface_state::deposit>(dusted.coat + hairs.height * lying_there, metal::max(held.deposit, hidden));
 }
@@ -286,15 +287,16 @@ static inline auto stained(const Surface_state held, const material_deposit matt
     return path.stated() && held.surroundings.loose.value > 0.0F ? wiped() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_wiping::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_wiping::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     constexpr float repose = 0.7F;
+    const Surface_state wiped = held.with<&Surface_state::surroundings>(with<&Surface_surroundings::loose>(held.surroundings, max(held.surroundings.loose - taken, 0.0F)));
     const auto heaped_beside = [&] {
         const Dual<2> beyond = abs(path(held.site)).without_unresolved_variance() - 0.5F * width;
         const float crest = metal::sqrt(held.surroundings.loose.value * 0.5F * width * (1.0F - left) * heaped * repose);
         const Dual<2> ridge = max(crest - abs(beyond - crest / repose) * repose - held.surroundings.worn, 0.0F);
-        return held.strewn(ridge, dielectric_surface(held.surroundings.matter));
+        return wiped.strewn(ridge, dielectric_surface(held.surroundings.matter));
     };
-    return path.stated() && heaped > 0.0F ? heaped_beside() : held;
+    return path.stated() && heaped > 0.0F ? heaped_beside() : wiped;
 }
 
 // --- [FINGERPRINTS]

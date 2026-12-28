@@ -2,7 +2,7 @@
 
 from collections import Counter
 from collections.abc import Callable, Generator, Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
 from enum import auto, Enum
 from functools import partial, reduce
@@ -34,6 +34,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender, FrameCapture, picture_hash, RenderOrigin, source_file
 from rasm.render.capture.slots import active_slot, save_lossless, save_render, selected, shown_slot, slot_picture, slots_of
+from rasm.render.compositor_effects import render_effects
 from rasm.render.execution.render import private_scenes, rendering
 from rasm.render.execution.replay import own_settings
 from rasm.render.files.written import frame_files, Written
@@ -53,7 +54,26 @@ class Queued(Enum):
     FRAMES = auto()
 
 
-class ResultRead(msgspec.Struct, frozen=True, kw_only=True):
+class _Taker(msgspec.Struct, frozen=True, kw_only=True):
+    """Takes the finished renders of an add-on for as long as it is registered."""
+
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Registers the renders it takes."""
+        return (RENDERS,)
+
+    @contextmanager
+    def declarations(self, addon: Addon) -> Generator[Declarations]:
+        """Lists it among those that take the renders."""
+        takers = RENDERS[addon].takers
+        takers.append(self)
+        try:
+            yield ()
+        finally:
+            takers.remove(self)
+
+
+class ResultRead(_Taker, frozen=True, kw_only=True):
     """Reader of finished renders.
 
     `capture` is called with the scene still at its frame and answers what takes the picture once it is saved. `codes` asks for the integer file the render wrote too.
@@ -64,17 +84,8 @@ class ResultRead(msgspec.Struct, frozen=True, kw_only=True):
     codes: bool = False
     queued: Queued = Queued.NONE
 
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Registers the renders it reads."""
-        return (RENDERS,)
 
-    def declarations(self, addon: Addon) -> AbstractContextManager[Declarations]:
-        """Hands it the renders for as long as it is registered."""
-        return _registered(RENDERS[addon].readers, self)
-
-
-class Finish(msgspec.Struct, frozen=True, kw_only=True):
+class Finish(_Taker, frozen=True, kw_only=True):
     """Change to each file a render wrote, of the kinds, depths and formats it takes, before anyone reads it.
 
     A file goes through the finishes in the order they registered, `file.display` naming the window of the camera without overscan.
@@ -88,15 +99,6 @@ class Finish(msgspec.Struct, frozen=True, kw_only=True):
     def accepts(self, file: Written) -> bool:
         """Whether the file is of a kind, depth and format it takes."""
         return file.output in self.outputs and file.format.depth in self.depths and (self.formats is None or file.format.file_format in self.formats)
-
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Registers the renders it finishes."""
-        return (RENDERS,)
-
-    def declarations(self, addon: Addon) -> AbstractContextManager[Declarations]:
-        """Finishes the files for as long as it is registered."""
-        return _registered(RENDERS[addon].finishers, self)
 
 
 class _Request(msgspec.Struct, frozen=True, kw_only=True):
@@ -118,19 +120,27 @@ class Renders:
     Attributes:
         addon: Add-on whose finishers and readers take the renders.
         defer: Runs a step once Blender is free again, in an editor or the one open then, and closes its scope after.
-        readers: Readers of each picture, in the order they registered.
-        finishers: Changes to the files of each frame, in the order they registered.
+        takers: Changes to the files of each frame and readers of its picture, in the order they registered.
     """
 
     addon: Addon
     defer: Callable[[Callable[[], Outcome[None]], ExitStack, CapturedContext | None], None]
-    readers: list[ResultRead] = field(default_factory=list)
-    finishers: list[Finish] = field(default_factory=list)
+    takers: list[_Taker] = field(default_factory=list)
     _fresh: Iterator[int] = field(default_factory=partial(count, 1), init=False)
     _started: dict[int, int] = field(default_factory=dict, init=False)
     _numbers: dict[int, int | None] = field(default_factory=dict, init=False)
     _captures: dict[int, FrameCapture] = field(default_factory=dict, init=False)
     _pictures: dict[int, ContentHash] = field(default_factory=dict, init=False)
+
+    @property
+    def finishers(self) -> tuple[Finish, ...]:
+        """Changes to the files of each frame."""
+        return tuple(taker for taker in self.takers if isinstance(taker, Finish))
+
+    @property
+    def readers(self) -> tuple[ResultRead, ...]:
+        """Readers of each picture."""
+        return tuple(taker for taker in self.takers if isinstance(taker, ResultRead))
 
     # --- [SLOTS]
 
@@ -297,14 +307,6 @@ class Renders:
 
     # --- [OTHER RENDERS]
 
-    @contextmanager
-    def listening(self) -> Generator[Self]:
-        """Reads what Blender itself or another add-on renders for the scope."""
-        hooks = ((bpy.app.handlers.render_pre, self._begun), (bpy.app.handlers.render_complete, self._ended))
-        with ExitStack() as scope:
-            seq.iter(lambda hook: self.addon.log.faults(scope.enter_context(hook)))(Handler(handlers, body).held(self.addon) for handlers, body in hooks)
-            yield self
-
     def renewed(self) -> Self:
         """Forgets the slots and renders of the file that was open."""
         self._started.clear()
@@ -323,12 +325,12 @@ class Renders:
         with selected(scene, slot) as shown:
             return self._captured(scene, slot, effects, _Request(), (), Ok(None)) if shown.is_ok() else Ok(None)
 
-    def _begun(self, scene: bpy.types.Scene, /) -> Outcome[None]:
+    def begun(self, scene: bpy.types.Scene, /) -> Outcome[None]:
         if self._heard(scene):
             self._started.update((scene.session_uid, slot.as_pointer()) for slot in active_slot(scene).to_list())
         return Ok(None)
 
-    def _ended(self, scene: bpy.types.Scene, /) -> Outcome[None]:
+    def ended(self, scene: bpy.types.Scene, /) -> Outcome[None]:
         def later(handle: IdReference[bpy.types.Scene], slot: int) -> Outcome[None]:
             return handle.resolve().bind(lambda live: self._observed(live, slot, render_effects(live)))
 
@@ -343,20 +345,6 @@ class Renders:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@contextmanager
-def _registered[T](rows: list[T], row: T) -> Generator[Declarations]:
-    rows.append(row)
-    try:
-        yield ()
-    finally:
-        rows.remove(row)
-
-
-def render_effects(scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
-    """Returns the compositor effects a render of the scene goes through, in order."""
-    return tuple(entry for entry in scene.compositor_effects if entry.enable_for_render) if scene.render.use_compositing else ()
 
 
 def _steady() -> bool:
@@ -374,17 +362,13 @@ def _copied(file: Written, path: Path, /) -> Outcome[Path]:
 def _codes_file(scene: bpy.types.Scene, folder: Path, files: tuple[Written, ...], finish: Callable[[tuple[Written, ...]], Outcome[None]], /) -> Outcome[Path | None]:
     """Returns the integer file a frame was written to, or writes one in the scene's format, `None` for a movie."""
     render = scene.render
-    match files:
-        case (file,):
-            return _copied(file, folder / f"codes{Path(file.path).suffix}")
-        case (_, _, *_):
-            return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in files), member="one written file for all camera views"))
-        case _ if render.is_movie_format:
-            return Ok(None)
-        case _ if render.use_multiview and render.image_settings.views_format == "INDIVIDUAL":
-            return Error(Fault.of(Reason.UNMET, scene, member="one written file for all camera views"))
-        case _:
-            return save_render(scene, folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, None),))).map(lambda _: path))
+    if len(files) == 1:
+        return _copied(files[0], folder / f"codes{Path(files[0].path).suffix}")
+    if not files and render.is_movie_format:
+        return Ok(None)
+    if files or (render.use_multiview and render.image_settings.views_format == "INDIVIDUAL"):
+        return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in files), member="one written file for all camera views"))
+    return save_render(scene, folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, None),))).map(lambda _: path))
 
 
 def _lossless_file(scene: bpy.types.Scene, path: Path, files: tuple[Written, ...], /) -> Outcome[Path]:
@@ -430,7 +414,10 @@ def _renders(addon: Addon) -> Generator[Renders]:
     def abandoned(_step: Callable[[], Outcome[None]], scope: ExitStack, _origin: CapturedContext | None, /) -> None:
         scope.close()
 
-    with addon.scheduler.deferred(run, abandon=abandoned, captured=lambda _step, _scope, origin: origin) as defer, Renders(addon=addon, defer=defer).listening() as renders:
+    with addon.scheduler.deferred(run, abandon=abandoned, captured=lambda _step, _scope, origin: origin) as defer, ExitStack() as scope:
+        renders = Renders(addon=addon, defer=defer)
+        hooks = (Handler(bpy.app.handlers.render_pre, renders.begun), Handler(bpy.app.handlers.render_complete, renders.ended))
+        seq.iter(lambda hook: addon.log.faults(scope.enter_context(hook.held(addon))))(hooks)
         yield renders
 
 

@@ -40,8 +40,8 @@ template <uint Most, typename Body>
     return fold(steps, 0U, [&](const uint index, const uint) { return (body(index), index + 1U); });
 }
 
-template <uint Most, typename State, typename Source, typename Next, typename Step>
-[[gnu::always_inline]] static inline auto fold_sources(const Steps<Most> budget, const Source first, const State start, const Next next, const Step step) -> State {
+template <uint Most, typename State, typename Source, typename Next, typename Step, typename... Continue>
+[[gnu::always_inline]] static inline auto fold_sources(const Steps<Most> budget, const Source first, const State start, const Next next, const Step step, const Continue... continuing) -> State {
     struct Cursor {
         Source source;
         uint item;
@@ -53,11 +53,13 @@ template <uint Most, typename State, typename Source, typename Next, typename St
         const auto entered = [&]() __attribute__((always_inline)) { return Cursor{next(held.source), 0U, held.state}; };
         return held.item < held.source.count ? visited() : entered();
     };
-    return fold(budget, Cursor{first, 0U, start}, advanced, [](const Cursor held) { return held.item < held.source.count || held.source.pending(); }).state;
+    const auto wanted = [&](const thread Cursor& held)
+                            __attribute__((always_inline)) { return (held.item < held.source.count || held.source.pending()) && (... && continuing(held.source, held.state)); };
+    return fold(budget, Cursor{first, 0U, start}, advanced, wanted).state;
 }
 
-template <uint Most, typename State, typename Open, typename Step>
-[[gnu::always_inline]] static inline auto fold_groups(const Steps<Most> budget, const uint groups, const State start, const Open open, const Step step) -> State {
+template <uint Most, typename State, typename Open, typename Step, typename... Continue>
+[[gnu::always_inline]] static inline auto fold_groups(const Steps<Most> budget, const uint groups, const State start, const Open open, const Step step, const Continue... continuing) -> State {
     struct Group {
         decltype(open(0U)) opened;
         uint count;
@@ -71,8 +73,9 @@ template <uint Most, typename State, typename Open, typename Step>
         const auto opened = open(held.next);
         return Group{opened, opened.count, held.next + 1U, held.last};
     };
-    return fold_sources(
-        budget, Group{{}, 0U, 0U, groups}, start, entered, [&](const Group held, const uint item, const State state) __attribute__((always_inline)) { return step(held.opened, item, state); });
+    const auto visited = [&](const Group held, const uint item, const State state) __attribute__((always_inline)) { return step(held.opened, item, state); };
+    const auto wanted = [&](const thread Group& held, const thread State& state) __attribute__((always_inline)) { return (... && continuing(held.opened, state)); };
+    return fold_sources(budget, Group{{}, 0U, 0U, groups}, start, entered, visited, wanted);
 }
 
 template <uint Halvings = uint(sizeof(uint) * 8U), typename Predicate>

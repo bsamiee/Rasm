@@ -15,7 +15,7 @@
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "long_belt", "waves": ["sheet"], "name": "lines" },
-                { "stage": "material_metal_finish", "base": "belt_240", "tool": { "grit": { "grooves": { "base": "belt", "length": 0.3, "orientation_spread": 0.002, "density": 0.08 }, "mesh": 240.0, "grades": 3 }, "removal": 0.0, "bridging": 0.05 }, "name": "fine" }
+                { "stage": "material_metal_finish", "base": "belt_240", "tool": { "grit": { "grooves": { "base": "belt", "length": 0.3, "orientation_spread": 0.002, "density": 0.08 }, "grades": 3 }, "removal": 0.0, "bridging": 0.05 }, "name": "fine" }
             ]
         },
         "crosshatched_finish": {
@@ -258,12 +258,12 @@
             ]
         },
         "worn_blued_steel": { "synonyms": ["worn gun blue", "blued receiver worn at its edges"], "width": 0.1, "stages": [{ "chain": "blued_steel" }, { "stage": "material_abrasion", "base": "carried" }, { "chain": "handling_marks" }] },
-        "weld_tinted_stainless": { "synonyms": ["heat-affected stainless", "TIG welded stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_seam", "base": "gas_tungsten_arc" }] },
+        "weld_tinted_stainless": { "synonyms": ["heat-affected stainless", "TIG welded stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_raised_seam", "base": "gas_tungsten_arc" }] },
         "weld_tinted_titanium": {
             "synonyms": ["titanium exhaust weld", "rainbow titanium pipe", "blued titanium weld"],
             "source": "The colors follow the measured law of material_tarnish/titanium. The run lies across a tube of 50 mm unrolled, with a finish of 180 grit",
             "width": 0.16,
-            "stages": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "satin_finish" }, { "stage": "material_seam", "base": "titanium_tube" }, { "stage": "material_fingerprints", "base": "carried" }]
+            "stages": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "satin_finish" }, { "stage": "material_raised_seam", "base": "titanium_tube" }, { "stage": "material_fingerprints", "base": "carried" }]
         },
         "ground_hot_rolled_steel": { "synonyms": ["ground mill scale"], "width": 0.2, "stages": [{ "chain": "hot_rolled_steel" }, { "stage": "material_metal_finish", "base": "belt_80", "tool": { "removal": 1.4e-5 }, "seed": 1071 }] },
         "engraved_black_aluminum": { "synonyms": ["engraved anodized aluminum"], "width": 0.2, "stages": [{ "chain": "black_anodized_aluminum" }, { "stage": "material_metal_finish", "base": "engraving" }] },
@@ -319,7 +319,7 @@
             "width": 0.3,
             "stages": [
                 { "stage": "material_alloy", "base": "iron" },
-                { "stage": "material_seam", "base": "flash", "spacing": 0.24, "center": [-0.0195, 0.0461], "direction": 0.4, "seed": 34 },
+                { "stage": "material_raised_seam", "base": "flash", "spacing": 0.24, "center": [-0.0195, 0.0461], "direction": 0.4, "seed": 34 },
                 { "chain": "sand_cast_skin" },
                 { "stage": "material_metal_finish", "base": "belt_80", "tool": { "lay": { "direction": 1.1 }, "removal": 2e-5, "bridging": 0.05 }, "name": "grind" }
             ]
@@ -473,8 +473,8 @@
             "source": "Through every third crest over each purlin",
             "width": 0.3,
             "stages": [
-                { "stage": "material_stamping", "base": "washers", "shapes": { "rows": "crest_rows" } },
-                { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": "crest_rows" } }
+                { "stage": "material_stamping", "base": "washers" },
+                { "stage": "material_stamping", "base": "hex_heads" }
             ]
         },
         "pan_screws": {
@@ -627,7 +627,7 @@
                 { "stage": "material_metal_finish", "base": "roll_ground" }
             ]
         },
-        "welded_tread_floor": { "synonyms": ["checker plate", "five-bar tread plate"], "width": 1.0, "stages": [{ "stage": "material_stamping", "base": "five_bar" }, { "chain": "mild_steel" }, { "stage": "material_seam", "base": "gas_metal_arc" }] },
+        "welded_tread_floor": { "synonyms": ["checker plate", "five-bar tread plate"], "width": 1.0, "stages": [{ "stage": "material_stamping", "base": "five_bar" }, { "chain": "mild_steel" }, { "stage": "material_raised_seam", "base": "gas_metal_arc" }] },
         "hand_rubbed_aluminum": {
             "synonyms": ["hand sanded aluminum", "sanded sheet"],
             "width": 0.3,
@@ -668,6 +668,72 @@
                 { "stage": "material_alloy", "base": "copper" },
                 { "stage": "material_metal_finish", "base": "fish_roe" },
                 { "stage": "material_tarnish", "base": "shakudo" }
+            ]
+        },
+        "shakudo_fish_roe_rows": { "synonyms": ["nanako in rows", "fine fish roe"], "source": "Hilt collar of 1700 to 1850, Cleveland 1920.468, CC0", "width": 0.012, "stages": [{ "chain": "shakudo" }, { "stage": "material_stamping", "base": "fish_roe_rows" }] },
+        "nielloed_silver": {
+            "synonyms": ["niello", "blackened silver engraving"],
+            "source": "Fibula of the 500s, Cleveland 2007.226, CC0: strokes 0.3 to 0.6 mm wide, blue-gray with a soft sheen beside matt silver. The flourish is the one of the graver, a third as wide",
+            "width": 0.06,
+            "stages": [
+                { "chain": "buffed_silver" },
+                { "stage": "material_engraving", "base": "graver", "lay": { "path": { "width": 0.3 } } },
+                { "stage": "material_filling", "base": "niello" },
+                { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 2e-5, "bridging": 0.02 }, "seed": 406, "name": "level" },
+                { "stage": "material_tarnish", "base": "silver" }
+            ]
+        },
+        "champleve_plaque": {
+            "synonyms": ["champlevé plaque", "champlevé enamel", "gilt copper with enamel"],
+            "source": "Plaques of about 1160 and 1170, Cleveland 1952.462.1 and 1953.274, CC0: walls of 0.07 to 0.18 mm at the thinnest, copper bare at worn arrises and a dark granular bed where a piece of glass is lost. A diaper of lozenges stands in for their figures. Depths, colors and the thickness of the gold are estimates",
+            "width": 0.06,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "buff" },
+                {
+                    "stage": "material_layer",
+                    "base": "gilding",
+                    "with": [
+                        { "stage": "material_alloy", "base": "gold" },
+                        { "stage": "material_metal_finish", "base": "buff", "waves": [], "roughness": 0.14, "seed": 402 }
+                    ]
+                },
+                { "stage": "material_engraving", "base": "champleve", "name": "cells", "figure": { "rows": { "spacing": [0.01, 0.005], "stagger": 0.5 }, "extent": [0.0069, 0.0069], "corner": 0.0006, "turn": 0.785398, "sides": 4 } },
+                { "stage": "material_filling", "base": "blue_enamel" },
+                { "stage": "material_engraving", "base": "champleve", "name": "eyes", "figure": { "rows": { "spacing": [0.01, 0.005], "stagger": 0.5 }, "extent": [0.0024, 0.0024] }, "seed": 404 },
+                { "stage": "material_filling", "base": "turquoise_enamel" },
+                { "stage": "material_abrasion", "base": "carried", "years": 200.0 },
+                { "stage": "material_engraving", "base": "champleve", "name": "loss", "figure": { "rows": { "spacing": [0.06, 0.06], "margin": [0.035, 0.025] }, "extent": [0.0069, 0.0069], "corner": 0.0006, "turn": 0.785398, "sides": 4 }, "roughness": 0.7, "seed": 405 },
+                { "stage": "material_filling", "base": "soiled_bed" }
+            ]
+        },
+        "gold_overlaid_iron": {
+            "synonyms": ["gold overlay on iron", "nunome zogan", "damascened iron", "koftgari"],
+            "source": "Sword guard of the early 1800s, Cleveland 1919.421, CC0: gold lines 0.35 to 0.5 mm wide that stand proud with rounded edges, on iron hatched near 0.12 mm apart to beyond each figure. The scroll is drawn here. Heights and the patina of the iron are estimates",
+            "width": 0.04,
+            "fields": { "wire": { "stage": "field_stroke", "waypoints": "M.004 .03C.008 .012 .02 .008 .026 .016C.031 .023 .024 .031 .018 .026C.014 .022 .018 .017 .021 .019M.012 .015C.008 .01 .01 .005 .015 .005M.027 .018C.033 .016 .037 .02 .036 .027", "reach": 0.004 } },
+            "stages": [
+                { "stage": "material_alloy", "base": "iron" },
+                { "stage": "material_metal_finish", "base": "belt_180" },
+                { "stage": "material_metal_finish", "base": "hatching" },
+                { "stage": "material_corrosion", "base": "layered_rust", "climate": "indoor", "age": 60.0, "rubbing": 5e-6, "hollow": 5e-5 },
+                {
+                    "stage": "material_mounting",
+                    "base": "hammered_wire",
+                    "outline": {
+                        "field": "wire",
+                        "knots": [
+                            [0.0, -0.00022],
+                            [0.004, 0.00378]
+                        ],
+                        "blend": "linear"
+                    },
+                    "with": [
+                        { "stage": "material_alloy", "base": "gold" },
+                        { "stage": "material_metal_finish", "base": "buff", "waves": [], "roughness": 0.12, "seed": 407 }
+                    ]
+                },
+                { "stage": "material_abrasion", "base": "carried", "years": 50.0 }
             ]
         },
         "shibuichi": {
@@ -775,7 +841,25 @@
         "new_outdoor_bronze": { "synonyms": ["young bronze patina"], "width": 0.3, "stages": [{ "chain": "buffed_bronze" }, { "stage": "material_corrosion", "base": "young_bronze" }] },
         "streaked_bronze": { "synonyms": ["weathered bronze monument", "green-streaked statue"], "width": 0.3, "stages": [{ "chain": "buffed_bronze" }, { "stage": "material_corrosion", "base": "bronze_streaks" }] },
         "handled_bronze": { "synonyms": ["touched bronze statue", "rubbed bronze"], "width": 0.3, "stages": [{ "chain": "buffed_bronze" }, { "stage": "material_corrosion", "base": "handled_bronze" }] },
-        "white_rusted_steel": { "synonyms": ["white rust", "wet storage stain"], "width": 0.3, "stages": [{ "chain": "galvanized_steel" }, { "stage": "material_corrosion", "base": "white_rust" }] },
+        "white_rusted_steel": {
+            "synonyms": ["white rust", "wet storage stain"],
+            "width": 0.3,
+            "stages": [
+                { "chain": "galvanized_steel" },
+                {
+                    "stage": "material_corrosion",
+                    "base": "white_rust",
+                    "age": {
+                        "field": { "stage": "material_reading", "property": "constituent_edge" },
+                        "knots": [
+                            [-0.001, 0.5],
+                            [0.0, 1.8]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        },
         "weathered_zinc": { "synonyms": ["gray zinc roof", "patinated zinc"], "width": 0.5, "stages": [{ "chain": "rolled_zinc" }, { "stage": "material_corrosion", "base": "weathered_zinc" }] },
         "tarnished_silver": { "synonyms": ["black silver", "sulfided silver"], "width": 0.2, "stages": [{ "chain": "buffed_silver" }, { "stage": "material_corrosion", "base": "tarnished_silver" }] },
         "pitted_aluminum": { "synonyms": ["corroded aluminum", "oxidized aluminum"], "width": 0.2, "stages": [{ "chain": "rolled_aluminum" }, { "stage": "material_corrosion", "base": "pitted_aluminum" }] },
@@ -797,14 +881,7 @@
                 {
                     "stage": "material_mail",
                     "base": "collar",
-                    "hem": {
-                        "field": "neck",
-                        "knots": [
-                            [0.0, 0.13],
-                            [0.2, -0.07]
-                        ],
-                        "blend": "linear"
-                    },
+                    "fall": { "field": "neck" },
                     "around": {
                         "field": "round",
                         "knots": [
@@ -818,7 +895,7 @@
                 { "stage": "material_metal_finish", "base": "buff" }
             ]
         },
-        "soldered_copper": { "synonyms": ["soldered copper vessel"], "width": 0.2, "stages": [{ "chain": "hammered_copper" }, { "stage": "material_seam", "base": "soft_solder" }] },
+        "soldered_copper": { "synonyms": ["soldered copper vessel"], "width": 0.2, "stages": [{ "chain": "hammered_copper" }, { "stage": "material_raised_seam", "base": "soft_solder" }] },
         "rolled_copper": {
             "synonyms": ["mill finish copper", "copper sheet"],
             "width": 0.5,

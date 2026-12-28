@@ -4,7 +4,7 @@
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/layup.h"
+#include "graphics/materials/structure/layering.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/textiles/weave.h"
@@ -111,10 +111,10 @@ struct Tow_lay {
     float crown MEANING("Meters the highest tow stands over the middle of the cloth");
 
     static auto of(const material_weave& cloth) -> Tow_lay {
-        const Loom_means loom = Loom_means::of(cloth.warp.form(), cloth.weft.form());
+        const metal::float4x2 tows = metal::transpose(metal::float2x4(cloth.warp.form(), cloth.weft.form()));
         const float2 pitch(cloth.warp.pitch, cloth.weft.pitch);
-        const float2 tops = 0.5F * (loom.bending() * (loom.pressed.x + loom.pressed.y) + loom.pressed);
-        return {pitch, loom.pressed, metal::min(loom.width, pitch), metal::max(tops.x, tops.y)};
+        const float2 tops = 0.5F * (thread_bending(tows[2]) * (tows[1].x + tows[1].y) + tows[1]);
+        return {pitch, tows[1], metal::min(tows[0], pitch), metal::max(tops.x, tops.y)};
     }
 
     auto weft_shows(const material_weave& cloth, const float2 at) const -> bool {

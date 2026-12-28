@@ -88,7 +88,7 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
         Option<bool> expanded = bodied ? open : row.Expanded;
         View line = new View.Flex(PhysicalAxis.Horizontal, [
             .. hierarchical || bodied ? (row with { Expanded = expanded }).Indented(
-                key => hierarchical && !Collection.Asked.Terms.IsEmpty && row.Expanded == Some(true) ? None : Toggled(key), item.Face.Name) : [],
+                key => hierarchical && !Collection.Asked.Terms.IsEmpty && row.Expanded == Some(value: true) ? None : Toggled(key), item.Face.Name) : [],
             item.Faced(thumbnail),
             .. row.Item.Index.Section.Filter(_ => hierarchical).Map<View>(static section => new View.Text(section) { Role = TypeRole.Note }).ToSeq(),
             .. row.Count(culture).ToSeq(),

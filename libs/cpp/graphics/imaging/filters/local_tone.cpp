@@ -29,7 +29,6 @@ using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::halved;
 using scheduling::includes;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -67,46 +66,26 @@ auto reference_count(const Local_tone& tone) -> std::uint32_t {
 // --- [REFUSALS]
 
 auto carried(const Tone_by_area& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr auto most_areas = 64U;
     const auto& tone = settings.tone;
-    const auto& [darkest, range, limit, amount, columns, rows] = tone.equalization;
+    const auto& areas = tone.equalization;
     const auto gains = borrowed(settings.gains, settings.gain_count);
     const bool reads_scene = request.wanted != std::uint64_t{1} << local_tone_role_veil;
     const std::expected<void, scheduling_refusal> unread{};
-    const auto finite = [](scheduling::Control_name control, float value) static { return within(control, value, -greatest_finite, greatest_finite); };
-    const auto positive = [](scheduling::Control_name control, float value) static { return within(control, value, least_normal, greatest_finite); };
     const auto wider = [gains](const Detail_gain& gain, std::uint32_t row) {
         return within("gains.width", gain.width, row == 1U ? std::numeric_limits<float>::min() : gains[row - 2U].width, greatest_finite, row);
     };
     return every(sized(request),
         supplies(request, local_tone_role_scene, "scene", reads_scene),
-        positive("tone.edge", tone.edge),
+        within_limits(settings, tone.pivot, tone.contrast, tone.lift, tone.reach, tone.detail, tone.edge, tone.noise, tone.haze.strength, settings.area, settings.veil, settings.density),
         within("tone.brightest",
             tone.brightest,
             std::nextafter(tone.darkest, std::numeric_limits<float>::max()),
             double{tone.darkest} + double{tone.edge} * static_cast<double>(local_tone_references - 1U)),
-        finite("tone.pivot", tone.pivot),
-        finite("tone.contrast.x", tone.contrast.x),
-        finite("tone.contrast.y", tone.contrast.y),
-        finite("tone.lift.x", tone.lift.x),
-        finite("tone.lift.y", tone.lift.y),
-        finite("tone.detail.x", tone.detail.x),
-        finite("tone.detail.y", tone.detail.y),
-        positive("tone.reach", tone.reach),
-        within_limits(settings, tone.noise),
-        finite("tone.haze.strength", tone.haze.strength),
-        clears(tone) ? every(within("tone.haze.minimum_transmission", tone.haze.minimum_transmission, least_normal, 1.0), positive("tone.haze.veil_power", tone.haze.veil_power)) : unread,
-        within("density", settings.density, 0.0, greatest_finite),
-        within("area", settings.area, 0.0, 1.0),
-        within("veil", settings.veil, 0.0, 1.0),
+        clears(tone) ? within_limits(settings, tone.haze.minimum_transmission, tone.haze.veil_power) : unread,
         each_row(gains, wider),
-        equalizes(tone) || includes(request.wanted, local_tone_role_curves) ? every(within("tone.equalization.columns", columns, 1.0, std::min(request.width, most_areas)),
-                                                                                  within("tone.equalization.rows", rows, 1.0, std::min(request.height, most_areas)),
-                                                                                  positive("tone.equalization.range", range),
-                                                                                  finite("tone.equalization.darkest", darkest),
-                                                                                  within("tone.equalization.limit", limit, 1.0, greatest_finite),
-                                                                                  finite("tone.equalization.amount", amount))
-                                                                            : unread);
+        equalizes(tone) || includes(request.wanted, local_tone_role_curves)
+            ? every(within_limits(settings, areas), within("tone.equalization.columns", areas.columns, 1.0, request.width), within("tone.equalization.rows", areas.rows, 1.0, request.height))
+            : unread);
 }
 
 // --- [SIZES]

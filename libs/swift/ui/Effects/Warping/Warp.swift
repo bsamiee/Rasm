@@ -1,5 +1,5 @@
 internal import Algorithms
-public import CoreGraphics
+internal import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
 internal import Foundation
@@ -93,9 +93,9 @@ public struct Warp: DrawnEffect {
         let edges = edges ?? steps.first?.edges ?? .mirrored
         let moments = exposure.shutter.seconds > 0 || exposure.shutter.readout != .zero ? min(max(1, exposure.moments), Int(warp_most_moments)) : 1
         return Warp_sampling(
-            softened: .init(handle: 0), sampling: sampling, reach: 3, across: edges.across, down: edges.down, share: 1, fields: 0, feather: Float(edges.feather), dispersion: fringe.dispersion,
-            axis: fringe.axis.vector, fringe: fringe.amount, fringe_power: fringe.power, sides: sides, taps: taps, shutter: exposure.shutter, moments: UInt32(moments), frames: 1, interval: 0,
-            time: Float(frame.context.time))
+            softened: .init(handle: 0), sampling: sampling, reach: 3, softness: 0, overshoot: 0.75, across: edges.across, down: edges.down, share: 1, fields: 0, feather: Float(edges.feather),
+            dispersion: fringe.dispersion, axis: fringe.axis.vector, fringe: fringe.amount, fringe_power: fringe.power, sides: sides, taps: taps, shutter: exposure.shutter,
+            moments: UInt32(moments), frames: 1, interval: 0, time: Float(frame.context.time), origin: .init(), whole: .init(), region: .init())
     }
 
     private func reach(of sampling: Warp_sampling, over moments: AuthoredRecord, extent: SIMD2<Float>) -> SIMD2<Float> {
@@ -108,23 +108,24 @@ public struct Warp: DrawnEffect {
         return simd_min(farthest, extent)
     }
 
-    public func draw(in frame: EffectFrame) -> EffectDraw {
+    public func draw(in frame: EffectFrame) -> EffectDraw { drawn(in: frame) }
+
+    private func drawn(in frame: EffectFrame, holding held: [FieldPicture: any MTLTexture]? = nil) -> EffectDraw {
         let extent = frame.bounds.size.extent
         var sampling = sampled(in: frame)
         sampling.share = Float(share.value)
         let moments = moments(in: frame, of: sampling)
         let maps = Array(moments.joined())
-        let images = maps.compactMap { entry in entry.map.image }
+        let shown = held == nil ? maps.map { entry in entry.map.picture }.shared : (picture: nil, refusal: nil)
         let fits = moments.allSatisfy { maps in maps.count <= Int(warp_most_maps) } && maps.allSatisfy { entry in entry.map.rows <= Int(warp_most_rows) }
-        let chains = moments.map { maps in AuthoredRecord.step(maps.map { entry in entry.map.step(share: entry.step.share, border: entry.step.border) }) }
+        let chains = moments.map { maps in AuthoredRecord.step(maps.map { entry in entry.map.step(share: entry.step.share, border: entry.step.border, holding: held ?? [:]) }) }
         let joined = chains.dropFirst().reduce(chains[0]) { chain, next in chain.followed(by: next) }
         let record = AuthoredRecord(effect_warp(sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), share.members(at: \.sampling.share, reach: .element))
         return maps.isEmpty
             ? .unchanged
             : EffectDraw(
-                authored: record.followed(by: joined), picture: images.first.map(FieldPicture.image), reach: CGSize(reach(of: sampling, over: joined, extent: extent)),
-                reads: maps.compactMap { entry in entry.map.texture },
-                refusal: maps.firstNonNil { entry in entry.map.refusal } ?? (!fits ? .textureInputs : images.allSatisfy { image in image == images.first } ? nil : .distinctImages))
+                authored: record.followed(by: joined), picture: shown.picture, reach: CGSize(reach(of: sampling, over: joined, extent: extent)), reads: held.map { held in Array(held.values) } ?? [],
+                needsTextures: maps.contains { entry in entry.map.needsTexture }, refusal: maps.firstNonNil { entry in entry.map.refusal } ?? (fits ? shown.refusal : .textureInputs))
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draw(in: frame).refusals + steps.flatMap { step in step.maps(in: frame).flatMap(\.refusals) + ((step as? UnreadEffect)?.refusals(in: frame) ?? []) } }
@@ -133,7 +134,9 @@ public struct Warp: DrawnEffect {
         let source = try textures.content()
         var laid = self
         laid.steps = try steps.enumerated().map { index, step throws(RenderingError) in try step.laid(over: source, session: textures.session.instance(index), into: &graph) }
-        try laid.draw(in: frame).encode(textures, in: frame, into: &graph)
+        let pictures = Set(laid.steps.flatMap { step in step.maps(in: frame) }.compactMap(\.picture))
+        let held = try pictures.map { picture throws(RenderingError) in (picture, try graph.texture(of: picture, over: textures, in: frame)) }
+        try laid.drawn(in: frame, holding: Dictionary(uniqueKeysWithValues: held).compactMapValues(\.self)).encode(textures, in: frame, into: &graph)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -148,14 +151,17 @@ extension Warp: Codable {
     private enum CodingKeys: CodingKey { case steps, share, edges, fringe, exposure, sides, sampling, taps, content }
 
     public init(from decoder: any Decoder) throws(any Error) {
-        let (stated, parts, plain) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo), Self {})
-        let steps: [JSONValue] = try stated.decode(forKey: .steps)
-        self.init(
-            share: try stated.decode(forKey: .share, default: plain.share), edges: try stated.decode(forKey: .edges), fringe: try stated.decode(forKey: .fringe, default: plain.fringe),
-            exposure: try stated.decode(forKey: .exposure, default: plain.exposure), sides: try stated.decode(forKey: .sides, default: plain.sides),
-            sampling: try stated.decode(forKey: .sampling, default: plain.sampling), taps: try stated.decode(forKey: .taps, default: plain.taps),
-            content: try stated.decode(forKey: .content, default: plain.content)
-        ) { steps.map { step in step.warpStep(by: parts) } }
+        let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo))
+        let listed: [any WarpStep] = try stated.decode([JSONValue].self, forKey: .steps).map { step in step.warpStep(by: parts) }
+        self.init { listed }
+        share = try stated.decode(forKey: .share, default: share)
+        edges = try stated.decodeIfPresent(Edges.self, forKey: .edges)
+        fringe = try stated.decode(forKey: .fringe, default: fringe)
+        exposure = try stated.decode(forKey: .exposure, default: exposure)
+        sides = try stated.decode(forKey: .sides, default: sides)
+        sampling = try stated.decode(forKey: .sampling, default: sampling)
+        taps = try stated.decode(forKey: .taps, default: taps)
+        content = try stated.decode(forKey: .content, default: content)
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {

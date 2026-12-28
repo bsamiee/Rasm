@@ -1,8 +1,6 @@
 #pragma once
 
-#import <Metal/MTLBuffer.h>
-#import <Metal/MTLTexture.h>
-#import <Metal/MTLTypes.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 #include <simd/simd.h>
 
@@ -46,13 +44,13 @@ struct Texels {
 
     constexpr auto operator==(const Texels&) const -> bool = default;
 
-    friend constexpr auto operator+(Texels a, Texels b) -> Texels { return {.x = a.x + b.x, .y = a.y + b.y}; }
+    friend constexpr auto operator+(Texels left, Texels right) -> Texels { return {.x = left.x + right.x, .y = left.y + right.y}; }
 
-    friend constexpr auto operator-(Texels a, Texels b) -> Texels { return {.x = a.x - b.x, .y = a.y - b.y}; }
+    friend constexpr auto operator-(Texels left, Texels right) -> Texels { return {.x = left.x - right.x, .y = left.y - right.y}; }
 
-    friend constexpr auto operator*(Texels a, std::int64_t scale) -> Texels { return {.x = a.x * scale, .y = a.y * scale}; }
+    friend constexpr auto operator*(Texels size, std::int64_t scale) -> Texels { return {.x = size.x * scale, .y = size.y * scale}; }
 
-    friend constexpr auto operator/(Texels a, std::int64_t scale) -> Texels { return {.x = a.x / scale, .y = a.y / scale}; }
+    friend constexpr auto operator/(Texels size, std::int64_t scale) -> Texels { return {.x = size.x / scale, .y = size.y / scale}; }
 };
 
 struct Window {
@@ -75,9 +73,9 @@ struct Window {
 };
 
 struct Tile {
-    metal_grid_origin first;
-    std::uint32_t width;
-    std::uint32_t height;
+    metal_grid_origin first{};
+    std::uint32_t width{};
+    std::uint32_t height{};
     Texels lattice{.x = first.x, .y = first.y};
 };
 
@@ -104,7 +102,7 @@ struct Host_object {
 };
 
 struct Domain {
-    material_domain bounds;
+    material_domain bounds{};
     Host_object owner{};
     Relief_domain relief{.texel_size = bounds.placement.texel, .across = bounds.across, .down = bounds.down};
     Texels extent{.x = bounds.width, .y = bounds.height};
@@ -176,6 +174,7 @@ struct Placement_maps {
     id<MTLTexture> _Nullable distances{};
     id<MTLTexture> _Nullable units{};
     id<MTLBuffer> _Nullable rows{};
+    id<MTLBuffer> _Nullable regions MEANING("Regions of a mask on a mesh, by the entries of units"){};
     id<MTLBuffer> _Nullable stock{};
     id<MTLBuffer> _Nullable outlines{};
 };

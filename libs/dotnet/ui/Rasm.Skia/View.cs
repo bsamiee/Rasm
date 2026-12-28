@@ -68,7 +68,8 @@ public closed record View {
     }
 
     public sealed record Overflowing(PhysicalAxis Axis, Seq<View> Views, Func<Seq<Key>, View> Rest) : View {
-        public CollapseEnd From { get; init; } = CollapseEnd.End;
+        [Description("Views give way from where reading starts. Without it the last ones go first")]
+        public bool FromStart { get; init; }
         public UnitPoint Align { get; init; }
         public HashSet<Key> Kept { get; init; }
     }
@@ -175,7 +176,7 @@ public closed record View {
 
     public View Stretched(PhysicalAxis along) {
         Sizing held = along.Map(horizontal: Width, vertical: Height);
-        return held.Stretches ? this : Resized(along, Sizing.Fill with { Limits = held.Limits });
+        return held.Stretches ? this : Resized(along, Sizing.Fill with { Min = held.Min, Max = held.Max });
     }
 
     public View Grown() => Stretched(PhysicalAxis.Horizontal).Stretched(PhysicalAxis.Vertical);
@@ -271,7 +272,7 @@ public sealed record BuildContext(SolvedTheme Theme, Phase Phase, Tier Tier, Qua
     internal sealed class Measurement(LayoutPass pass, Seq<Key> path, BuildMemory memory) {
         private readonly object _build = new();
         private readonly Atom<HashSet<PhysicalAxis>> _read = Atom(HashSet<PhysicalAxis>());
-        private readonly Atom<bool> _readsLayout = Atom(false);
+        private readonly Atom<bool> _readsLayout = Atom(value: false);
 
         internal LayoutPass Pass { get; private set; } = pass;
         internal Seq<Key> Path { get; } = path;

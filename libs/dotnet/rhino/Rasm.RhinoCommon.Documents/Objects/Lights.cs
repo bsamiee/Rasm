@@ -12,7 +12,6 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
-using Rhino.Render.PostEffects;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -62,10 +61,10 @@ public closed record LightShape {
         PointLight or SpotLight or DirectionalLight or AmbientLight => None,
     };
 
-    public Option<LightAim> Aim => Center.Bind<LightAim>(center => this switch {
-        SpotLight spot => new LightAim(center, spot.Direction),
-        DirectionalLight directional => new LightAim(center, directional.Direction),
-        RectangularLight rectangle => new LightAim(center, rectangle.Direction),
+    public Option<(Point3d Origin, Vector3d Direction)> Aim => Center.Bind<(Point3d Origin, Vector3d Direction)>(center => this switch {
+        SpotLight spot => (center, spot.Direction),
+        DirectionalLight directional => (center, directional.Direction),
+        RectangularLight rectangle => (center, rectangle.Direction),
         PointLight or LinearLight or AmbientLight => None,
     });
 
@@ -108,62 +107,53 @@ public closed record LightShape {
 
     public Fin<LightShape> AimedAt(Point3d target, double tolerance)
         => from aim in Aim.ToFin(Fault.Of(RhinoReason.Unavailable, Style))
-           from axis in aim.Toward(target, tolerance)
-           select Reoriented(aim, axis);
+           let direction = target - aim.Origin
+           from apart in Fault.Unless(direction.IsValid && direction.Length > tolerance && aim.Direction.IsValid && !aim.Direction.IsZero, RhinoReason.Invalid, target)
+           select Turned(Transform.Rotation(aim.Direction, direction, aim.Origin), direction);
 
-    private LightShape Reoriented(LightAim aim, Line axis) => this switch {
-        SpotLight spot => spot with { Direction = axis.Direction },
-        DirectionalLight directional => directional with { Direction = axis.Direction },
-        RectangularLight rectangle => Rotated(rectangle, Transform.Rotation(aim.Direction, axis.Direction, aim.Origin)) with { Direction = axis.Direction },
-        _ => this,
+    private LightShape Turned(Transform rotation, Vector3d direction) => this switch {
+        SpotLight spot => spot with { Direction = direction },
+        DirectionalLight directional => directional with { Direction = direction },
+        RectangularLight rectangle => new RectangularLight(rotation * rectangle.Location, rotation * rectangle.Length, rotation * rectangle.Width, direction),
+        PointLight or LinearLight or AmbientLight => this,
     };
-
-    private static RectangularLight Rotated(RectangularLight rectangle, Transform rotation)
-        => rectangle with {
-            Location = rotation * rectangle.Location,
-            Length = rotation * rectangle.Length,
-            Width = rotation * rectangle.Width,
-        };
 
     public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Matches };
 
     internal bool Matches(Light light) => Of(light).Exists(found => found.Exists(shape => shape == this));
 
-    internal void Write(Light target) {
+    internal void Write(Light light) {
         LightStyle style = Style;
-        bool keepFocus = this is SpotLight current && target.LightStyle == style && target.HotSpot == current.HotSpot;
-        target.LightStyle = style;
-        Action<Light, bool> apply = this switch {
-            PointLight point => (light, _) => (light.Location, light.Radius) = (point.Location, point.Radius),
-            SpotLight spot => (light, keepFocus) => {
-                (light.Location, light.Direction, light.SpotAngleRadians, light.Radius) =
-                    (spot.Location, spot.Direction, spot.Angle.Radians.ToDouble(), spot.Radius);
-                Conversions.Present(!keepFocus, spot.HotSpot).Iter(focus => light.HotSpot = focus);
+        bool focused = this is SpotLight current && light.LightStyle == style && light.HotSpot == current.HotSpot;
+        light.LightStyle = style;
+        Action apply = this switch {
+            PointLight point => () => (light.Location, light.Radius) = (point.Location, point.Radius),
+            SpotLight spot => () => {
+                (light.Location, light.Direction, light.SpotAngleRadians, light.Radius) = (spot.Location, spot.Direction, spot.Angle.Radians.ToDouble(), spot.Radius);
+                Conversions.Present(!focused, spot.HotSpot).Iter(focus => light.HotSpot = focus);
             },
-            DirectionalLight directional => (light, _) => (light.Location, light.Direction) = (directional.Location, directional.Direction),
-            LinearLight linear => (light, _) => (light.Location, light.Length, light.Width) = (linear.Location, linear.Length, linear.Width),
-            RectangularLight rectangular => (light, _) => (light.Location, light.Length, light.Width, light.Direction) =
+            DirectionalLight directional => () => (light.Location, light.Direction) = (directional.Location, directional.Direction),
+            LinearLight linear => () => (light.Location, light.Length, light.Width) = (linear.Location, linear.Length, linear.Width),
+            RectangularLight rectangular => () => (light.Location, light.Length, light.Width, light.Direction) =
                 (rectangular.Location, rectangular.Length, rectangular.Width, rectangular.Direction),
-            AmbientLight => static (_, _) => { },
+            AmbientLight => static () => { },
         };
-        apply(target, keepFocus);
+        apply();
     }
 
-    public static Fin<Option<LightShape>> Of(Light light)
-        => Conversions.Known(light.LightStyle).Map(Option<LightShape> (style) => style switch {
-            LightStyle.CameraPoint or LightStyle.WorldPoint
-                => new PointLight(light.Location, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
-            LightStyle.CameraSpot or LightStyle.WorldSpot => new SpotLight(
-                light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)),
-                    light.HotSpot, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
-            LightStyle.CameraDirectional or LightStyle.WorldDirectional =>
-                new DirectionalLight(light.Location, light.Direction,
-                    light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
+    public static Fin<Option<LightShape>> Of(Light light) {
+        LightSpace space = light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World;
+        return Conversions.Known(light.LightStyle).Map(Option<LightShape> (style) => style switch {
+            LightStyle.CameraPoint or LightStyle.WorldPoint => new PointLight(light.Location, light.Radius, space),
+            LightStyle.CameraSpot or LightStyle.WorldSpot
+                => new SpotLight(light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)), light.HotSpot, light.Radius, space),
+            LightStyle.CameraDirectional or LightStyle.WorldDirectional => new DirectionalLight(light.Location, light.Direction, space),
             LightStyle.WorldLinear => new LinearLight(light.Location, light.Length, light.Width),
             LightStyle.WorldRectangular => new RectangularLight(light.Location, light.Length, light.Width, light.Direction),
             LightStyle.Ambient => new AmbientLight(),
             LightStyle.None => None,
         });
+    }
 }
 
 public readonly union LightColor(Color, UnitsNet.Temperature, ColorFilter) {
@@ -216,15 +206,12 @@ public sealed record LightSpec(
 
     public Option<double> SpotExponent { get; init; }
 
-    public Option<Vector3d> PerpendicularDirection { get; init; }
-
     public static Fin<Option<LightSpec>> Of(Light light)
         => LightShape.Of(light).Map(found => found.Map(shape => new LightSpec(
             Conversions.Present(light.Name), light.IsEnabled, shape, light.Diffuse, light.Intensity, LightPower.Of(light), light.ShadowIntensity, light.AttenuationVector) {
             Ambient = Some(light.Ambient),
             Specular = Some(light.Specular),
             SpotExponent = shape is LightShape.SpotLight { HotSpot: 1d } ? Some(light.SpotExponent).Filter(static exponent => exponent > 0d) : None,
-            PerpendicularDirection = Conversions.Present(light.PerpendicularDirection),
         }));
 
     public Step<Light> Written(float gamma) {
@@ -255,19 +242,6 @@ public sealed record LightState(Guid Id, LightSpec Spec, bool Solo, string Descr
     public LengthUnit Unit { get; init; } = LengthUnit.Meters;
 
     internal LightState Shaped(LightShape shape) => this with { Spec = Spec with { Shape = shape } };
-}
-
-public sealed record LightAim(Point3d Origin, Vector3d Direction) {
-    public static Option<LightAim> Of(Light light) => light.LightStyle switch {
-        LightStyle.WorldDirectional or LightStyle.WorldSpot => Some(new LightAim(light.Location, light.Direction)),
-        LightStyle.WorldRectangular => Some(new LightAim(light.Location + (light.Length + light.Width) / 2d, light.Direction)),
-        _ => None,
-    };
-
-    public Fin<Line> Toward(Point3d target, double tolerance)
-        => Fault.Unless(Origin.IsValid && target.IsValid && Origin.DistanceTo(target) > tolerance
-            && Direction.IsValid && !Direction.IsZero, RhinoReason.Invalid, target)
-            .Map(_ => new Line(Origin, target));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -312,18 +286,7 @@ public static class Lights {
             from valid in IO.lift(Fault.Unless(gamma is > 0f and < float.PositiveInfinity, RhinoReason.OutOfRange, gamma))
             select gamma).Bracket().OnMainThread;
 
-    public static IO<Option<float>> PostProcessGamma(RhinoDoc doc)
-        => (from settings in use(() => doc.RenderSettings)
-            from flow in use(() => settings.LinearWorkflow)
-            from effects in use(Calls.Of(() => settings.PostEffects))
-            from held in Scopes.Acquired(Calls.Maybe(() => effects.PostEffectDataFromId(PostEffectUuids.Gamma)))
-            select Conversions.Present(flow.PostProcessGammaOn && held.Exists(static data => data.On && data.Shown), flow.PostProcessGamma)).Bracket().OnMainThread;
-
     // --- [READS]
-
-    public static Option<Vector3d> PerpendicularDirection(Light light) => Conversions.Present(light.PerpendicularDirection);
-
-    public static IO<Option<LightObject>> Default(RhinoDoc doc) => IO.lift(() => Optional(doc.Lights.DefaultLight)).OnMainThread;
 
     public static IO<Seq<LightState>> Read(RhinoDoc doc)
         => use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
@@ -350,6 +313,9 @@ public static class Lights {
                       from written in unless(before == after, Commits.Commit(doc, commit.Name, Rewritten(doc, before, after), new Redraw.AllViews()).Map(unit)).As()
                       select unit);
 
+    internal static Option<LightObject> Found(RhinoDoc doc, Guid id)
+        => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true)).Bind(index => Optional(doc.Lights.FindIndex(index)));
+
     public static IO<Seq<(string Slot, LightObject Light)>> Slotted(RhinoDoc doc, KeyName owner) => IO.lift(() => SlotKey(owner).Map(key => Slotted(doc, key))).OnMainThread;
 
     private static Seq<(string Slot, LightObject Light)> Slotted(RhinoDoc doc, string key)
@@ -359,12 +325,6 @@ public static class Lights {
     private static Fin<string> SlotKey(KeyName owner) => Session.Product.Map(product => $"{product:N}.{owner}");
 
     // --- [WRITES]
-
-    public static Step<Light> SpotExponent(double exponent)
-        => Step.Write<Light>(light => IO.lift(() => Fault.Unless(exponent is >= 0d and <= 128d, RhinoReason.OutOfRange, exponent).Map(_ => {
-            light.SpotExponent = exponent;
-            return unit;
-        }))) with { Holds = light => light.SpotExponent == exponent };
 
     public static IO<Unit> Solo(RhinoDoc doc, Guid id, bool enabled)
         => (from row in Editable(doc, id)
@@ -377,8 +337,7 @@ public static class Lights {
             select unit).Bracket().OnMainThread;
 
     public static IO<LightObject> Editable(RhinoDoc doc, Guid id)
-        => IO.lift(() => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
-            .Bind(index => Optional(doc.Lights.FindIndex(index)))
+        => IO.lift(() => Found(doc, id)
             .Filter(static row => !row.IsDeleted && !row.IsReference && !row.IsLocked && row.Attributes.Space is ActiveSpace.ModelSpace)
             .ToFin(Fault.Of(RhinoReason.Unwritable, id))).OnMainThread;
 
@@ -410,13 +369,11 @@ public static class Lights {
         => Commits.Write(doc,
             Editable(doc, id).Bind(row => Deleted(doc, row)));
 
-    public static IO<Unit> Undelete(RhinoDoc doc, int index)
-        => Commits.Write(doc, Undeleted(doc, index));
-
     public static IO<Unit> Undelete(RhinoDoc doc, Guid id)
         => Commits.Write(doc,
-            IO.lift(() => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: false)).ToFin(Fault.Of(RhinoReason.Missing, id)))
-                .Bind(index => Undeleted(doc, index)));
+            from index in IO.lift(() => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: false)).ToFin(Fault.Of(RhinoReason.Missing, id)))
+            from restored in EditTransaction.Recorded(Calls.Accepted(() => doc.Lights.Undelete(index)), _ => Calls.Accepted(() => doc.Lights.Delete(index, quiet: true)))
+            select restored);
 
     public static IO<Guid> Put(RhinoDoc doc, Option<Guid> id, LightSpec spec, Option<ObjectAttributes> attributes = default)
         => Commits.Write(doc,
@@ -424,8 +381,7 @@ public static class Lights {
             let written = spec.Written(gamma)
             from placed in id.Match(
                 Some: held =>
-                    from row in IO.lift(()
-                        => Conversions.Present(doc.Lights.Find(held, ignoreDeleted: true)).Map(index => doc.Lights[index]).ToFin(Fault.Of(RhinoReason.Missing, held)))
+                    from row in IO.lift(() => Found(doc, held).ToFin(Fault.Of(RhinoReason.Missing, held)))
                     from edited in Edited(doc, row, written)
                     from styled in attributes.Traverse(style =>
                         EditTransaction.Keep(doc, [held]) >> Calls.Accepted(() => doc.Objects.ModifyAttributes(held, style, quiet: true))).As()
@@ -481,9 +437,6 @@ public static class Lights {
         return EditTransaction.Recorded(
             IO.lift(() => Fault.Unless(doc.Lights.Delete(row), RhinoReason.Declined, id)), _ => Calls.Accepted(() => doc.Lights.Undelete(index)));
     }
-
-    private static IO<Unit> Undeleted(RhinoDoc doc, int index)
-        => EditTransaction.Recorded(Calls.Accepted(() => doc.Lights.Undelete(index)), _ => Calls.Accepted(() => doc.Lights.Delete(index, quiet: true)));
 
     private static IO<RowChanges> Edited(RhinoDoc doc, LightObject row, Step<Light> written)
         => (from live in IO.lift(() => row.LightGeometry)

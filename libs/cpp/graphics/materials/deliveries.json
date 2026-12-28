@@ -1,4 +1,79 @@
 {
+    "weights": {
+        "conductor.3": { "always": ["conductor"], "changed": ["edge_tint", "conductor_weight"] },
+        "haze.3": { "always": ["haze", "haze_roughness"], "changed": ["haze_anisotropy", "haze_within", "haze_lean"] },
+        "transmission.3": {
+            "always": ["transmission", "thickness"],
+            "changed": ["transmission_depth", "scattering", "transmission_scatter_anisotropy", "dispersion"]
+        },
+        "subsurface.3": { "always": ["subsurface"], "changed": ["subsurface_radius", "subsurface_scatter_anisotropy"] },
+        "coat.3": {
+            "always": ["coat", "coat_roughness", "coat_ior", "coat_darkening"],
+            "changed": ["coat_anisotropy", "coat_thickness", "coat_slope", "coat_slope_variance", "coat_slope_covariance"]
+        },
+        "fuzz.3": { "always": ["fuzz", "fuzz_roughness"], "changed": ["fuzz_lean"] },
+        "thin_film_weight": { "always": ["thin_film_thickness", "thin_film_ior"] },
+        "emission.3": { "always": ["emission"] },
+        "fluorescence.3": { "always": ["fluorescence", "fluorescence_band"] },
+        "glint_density": { "changed": ["glint_roughness", "coarse_glint_density"] },
+        "coarse_glint_density": { "changed": ["coarse_glint_roughness", "coarse_glint_share"] },
+        "wall_depth": { "changed": ["wall", "wall_lean", "wall_roughness", "wall_share", "wall_from"] }
+    },
+    "models": {
+        "standard_surface": {
+            "base_weight": "base",
+            "base_metalness": "metalness",
+            "base_diffuse_roughness": "diffuse_roughness",
+            "specular_weight": "specular",
+            "specular_ior": "specular_IOR",
+            "specular_roughness_anisotropy": "specular_anisotropy",
+            "transmission_weight": "transmission",
+            "transmission_dispersion_abbe_number": "transmission_dispersion",
+            "subsurface_weight": "subsurface",
+            "subsurface_radius": "subsurface_scale",
+            "subsurface_radius_scale": "subsurface_radius",
+            "subsurface_scatter_anisotropy": "subsurface_anisotropy",
+            "fuzz_weight": "sheen",
+            "fuzz_color": "sheen_color",
+            "coat_weight": "coat",
+            "coat_ior": "coat_IOR",
+            "coat_roughness_anisotropy": "coat_anisotropy",
+            "thin_film_ior": "thin_film_IOR",
+            "emission_luminance": "emission",
+            "geometry_thin_walled": "thin_walled",
+            "geometry_normal": "normal",
+            "geometry_coat_normal": "coat_normal"
+        },
+        "gltf_pbr": {
+            "base_metalness": "metallic",
+            "specular_weight": "specular",
+            "specular_roughness": "roughness",
+            "specular_ior": "ior",
+            "transmission_weight": "transmission",
+            "transmission_depth": "attenuation_distance",
+            "fuzz_color": "sheen_color",
+            "coat_weight": "clearcoat",
+            "coat_roughness": "clearcoat_roughness",
+            "thin_film_weight": "iridescence",
+            "thin_film_ior": "iridescence_ior",
+            "emission_color": "emissive",
+            "emission_luminance": "emissive_strength",
+            "geometry_normal": "normal",
+            "geometry_coat_normal": "clearcoat_normal"
+        },
+        "UsdPreviewSurface": {
+            "base_color": "diffuseColor",
+            "base_metalness": "metallic",
+            "specular_color": "specularColor",
+            "specular_roughness": "roughness",
+            "specular_ior": "ior",
+            "coat_weight": "clearcoat",
+            "coat_roughness": "clearcoatRoughness",
+            "emission_color": "emissiveColor",
+            "geometry_opacity": "opacity",
+            "geometry_normal": "normal"
+        }
+    },
     "deliveries": {
         "exr": { "title": "OpenEXR", "otherwise": { "fidelity": "kept" }, "properties": {} },
         "textures": {

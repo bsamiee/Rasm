@@ -14,8 +14,10 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/filters/resizing.hpp"
+#include "graphics/imaging/presentation.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/lowering.h"
 
 namespace graphics::imaging {
@@ -31,6 +33,7 @@ using scheduling::every;
 using scheduling::forgetting;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
@@ -59,15 +62,26 @@ struct Saved {
     Resource picture;
     std::uint32_t width;
     std::uint32_t height;
+    metal_pixel_encoding pixels;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto codes_of(const metal_pixel_encoding& pixels) -> metal_pixel_encoding {
+    return {.encoding = {.primaries = pixels.encoding.primaries, .transfer = shading_color_transfer_srgb}, .alpha = metal_pixel_alpha_premultiplied};
+}
+
+auto holds_codes(const metal_pixel_encoding& pixels) -> bool { return pixels.encoding.transfer == shading_color_transfer_srgb && pixels.alpha == metal_pixel_alpha_premultiplied; }
+
+auto converted(Plan& plan, Resource picture, const metal_pixel_encoding& from, const metal_pixel_encoding& to, const scheduling_resource& output) -> Resource {
+    return plan.run({.function = "imaging_present_convert"}, output, {.resources = {picture}, .records = {Record{Present_color{.source = from, .destination = to}}}, .reach = {Reach{}}});
+}
 
 // --- [FIELDS]
 
 auto followed(Plan& plan, const imaging_codec& clip) -> Reads {
     const auto chain = chain_of(clip.fields);
-    return {.records = {Record{clip.stream}, Record{chain.bytes}}, .handles = chain.handles(plan, imaging_codec_role_followed, 1U)};
+    return {.records = {Record{clip.stream}, Record{chain.bytes}, Record{clip.pixels}}, .handles = chain.handles(plan, imaging_codec_role_followed, 1U)};
 }
 
 // --- [REFUSALS]
@@ -111,8 +125,9 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
     const auto moved = [&](imaging_codec_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
     const auto kept = [&, pictures = until_replaced(clip, double{columns} * rows)](
                           imaging_codec_pair pair, const scheduling_resource& content) { return plan.kept(pair, forgetting(content, pictures)); };
-    const auto shown = kept(imaging_codec_pair_shown, as_role(imaging_codec_role_shown, image));
-    const auto clean = kept(imaging_codec_pair_clean, as_role(imaging_codec_role_clean, image));
+    const bool converts = !holds_codes(clip.pixels);
+    const auto shown = kept(imaging_codec_pair_shown, converts ? image : as_role(imaging_codec_role_shown, image));
+    const auto clean = kept(imaging_codec_pair_clean, converts ? image : as_role(imaging_codec_role_clean, image));
     const auto blocks = kept(imaging_codec_pair_blocks, buffer(std::uint64_t{columns} * rows * sizeof(imaging_codec_block)));
 
     std::vector<scheduling_argument> arguments{storage(0U, blocks.next, scheduling_access_written), storage(1U, blocks.previous)};
@@ -129,7 +144,7 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
                     .group = {jpeg_limit_tile_width, jpeg_limit_tile_height, 1U},
                     .cut = scheduling_axis_flags_all},
         stages.front(),
-        {.resources = {picture, shown.previous, clean.previous, older, blocks.next}, .records = {Record{stream}}},
+        {.resources = {picture, shown.previous, clean.previous, older, blocks.next}, .records = {Record{stream}, Record{clip.pixels}}},
         scheduling_access_written);
     std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(stages.size()) - 1U), [&](std::uint32_t axis) {
         plan.update({.function = "imaging_codec_smoothing", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
@@ -137,29 +152,34 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
             {.resources = {std::from_range, stages[axis]}, .records = {Record{stream}, Record{axis}}},
             scheduling_access_written);
     });
+    const std::array returned{std::pair{imaging_codec_role_shown, shown.next}, std::pair{imaging_codec_role_clean, clean.next}};
+    std::ranges::for_each(returned | std::views::take(converts ? 2 : 0), [&](const auto& row) {
+        const auto& [role, held] = row;
+        converted(plan, held, codes_of(clip.pixels), clip.pixels, as_role(role, plan.picture(scheduling_format_any)));
+    });
     return plan;
 }
 
 // --- [JPEG]
 
-auto coded(Plan& plan, const imaging_jpeg_save& save, Resource picture, const scheduling_resource& output) -> Resource {
+auto coded(Plan& plan, const imaging_jpeg_copy& copy, const Saved& before, const scheduling_resource& output, const metal_pixel_encoding& returned) -> Resource {
     constexpr std::uint32_t across = jpeg_limit_tile_width;
     constexpr std::uint32_t down = jpeg_limit_tile_height;
     const auto tiles = [](std::uint32_t pixels, std::uint32_t cut, std::uint32_t tile) { return (imaging_jpeg_lead(cut, tile) + pixels - 1U) / tile + 1U; };
     return plan.run({.function = "imaging_jpeg_generation",
-                        .grid = {tiles(output.extent[0], save.left, across), tiles(output.extent[1], save.top, down), 1U},
+                        .grid = {tiles(output.extent[0], copy.left, across), tiles(output.extent[1], copy.top, down), 1U},
                         .unit = scheduling_unit_groups,
                         .group = {across, down, 1U},
                         .cut = scheduling_axis_flags_all},
         output,
-        {.resources = {picture}, .records = {Record{save}}});
+        {.resources = {before.picture}, .records = {Record{copy}, Record{before.pixels, returned}}});
 }
 
 auto accepted(const imaging_jpeg_history& history, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     return sized(request, widest).and_then([&] { return within("copy_count", static_cast<double>(borrowed(history.copies, history.copy_count).size()), 1.0, widest); }).and_then([&] {
         return each_row(borrowed(history.copies, history.copy_count), [&](const auto& copy, std::uint32_t row) {
-            return every(within("copies.save.coding.quality", copy.save.coding.quality, 1.0, 100.0, row), within("copies.width", copy.width, 0.0, widest, row)).and_then([&] {
+            return every(within("copies.coding.quality", copy.coding.quality, 1.0, 100.0, row), within("copies.width", copy.width, 0.0, widest, row)).and_then([&] {
                 return within("copies.height", copy.height, 0.0, widest, row);
             });
         });
@@ -169,18 +189,28 @@ auto accepted(const imaging_jpeg_history& history, const scheduling_request& req
 auto planned(const imaging_jpeg_history& history, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_jpeg_role_saved};
     const auto finished = as_role(imaging_jpeg_role_saved, plan.picture(scheduling_format_any));
-    const Saved first{.picture = plan.required(imaging_jpeg_role_picture, plan.picture(scheduling_format_any)), .width = request.width, .height = request.height};
+    const Saved first{.picture = plan.required(imaging_jpeg_role_picture, plan.picture(scheduling_format_any)), .width = request.width, .height = request.height, .pixels = history.pixels};
     const auto copies = borrowed(history.copies, history.copy_count);
-    const auto sized_as = [&](const Saved& from, const scheduling_resource& output) { return resized(plan, from.picture, plane(scheduling_format_any, from.width, from.height), output); };
+    const auto codes = codes_of(history.pixels);
+    const auto sized_as = [&](const Saved& from, const scheduling_resource& output) {
+        const auto held = plane(scheduling_format_rgba16_float, from.width, from.height);
+        return resized(plan, holds_codes(from.pixels) ? from.picture : converted(plan, from.picture, from.pixels, codes, held), held, output);
+    };
     const auto last = std::ranges::fold_left(std::views::enumerate(copies), first, [&](const Saved& before, const auto& row) {
         const auto& [index, copy] = row;
         const auto width = copy.width > 0U ? copy.width : before.width;
         const auto height = copy.height > 0U ? copy.height : before.height;
         const auto image = plane(scheduling_format_rgba16_float, width, height);
         const bool ends = static_cast<std::size_t>(index) + 1U == copies.size() && width == request.width && height == request.height;
-        return Saved{.picture = coded(plan, copy.save, sized_as(before, image), ends ? finished : image), .width = width, .height = height};
+        const auto pixels = ends ? history.pixels : codes;
+        const Saved entered = width == before.width && height == before.height ? before : Saved{.picture = sized_as(before, image), .width = width, .height = height, .pixels = codes};
+        return Saved{.picture = coded(plan, copy, entered, ends ? finished : image, pixels), .width = width, .height = height, .pixels = pixels};
     });
-    (last.width == request.width && last.height == request.height) ? last.picture : sized_as(last, finished);
+    const auto returned = [&] {
+        const auto image = plan.picture(scheduling_format_rgba16_float);
+        return holds_codes(history.pixels) ? sized_as(last, finished) : converted(plan, sized_as(last, image), codes, history.pixels, finished);
+    };
+    (last.width == request.width && last.height == request.height) ? last.picture : returned();
     return plan;
 }
 

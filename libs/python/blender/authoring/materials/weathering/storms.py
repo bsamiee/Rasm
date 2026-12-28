@@ -5,7 +5,7 @@ from typing import Annotated, Final, override
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import Amount, Length, profile, ruggedness, Share
+from rasm.materials.forming.fields import Amount, Length, profile, ruggedness, Share, usual
 from rasm.materials.forming.processes import Coating, number, Process, SurfaceState
 from rasm.materials.weathering.transport import Exposed, Flow, Packet, Pores, prefixed, Seconds, Solute, transport, Wetting
 from rasm.nodes.expressions.conditions import compare, switch
@@ -28,9 +28,9 @@ _FALL: Final = "storm_fall"
 class Salt(Coating, frozen=True, kw_only=True):
     """Crystals water leaves where it dries."""
 
-    loading: Annotated[Amount, msgspec.Meta(description="Salt on every place, beside what a storm left", extra={"unit": "kg/m2", "usual": (0.0, 0.5)})] = 0.0
+    loading: Annotated[Amount, msgspec.Meta(description="Salt on every place, beside what a storm left", extra={"unit": "kg/m2"}), usual(0.0, 0.5)] = 0.0
     density: Annotated[Input[float], msgspec.Meta(ge=1.0, description="Density of the crust with its air", extra={"unit": "kg/m3"})] = 900.0
-    crystal: Annotated[Length, msgspec.Meta(description="Size of a crystal", extra={"usual": (0.0002, 0.003)})] = 0.0009
+    crystal: Annotated[Length, msgspec.Meta(description="Size of a crystal"), usual(0.0002, 0.003)] = 0.0009
     gathering: Annotated[Share, msgspec.Meta(description="How far crystals stand apart instead of forming a film")] = 0.7
 
 
@@ -40,7 +40,7 @@ class Water(Process, frozen=True, kw_only=True):
     `attribute` names the storm on the mesh to read, empty for none. Each control adds to it.
     """
 
-    film: Annotated[Length, msgspec.Meta(description="Depth of water on the face", extra={"usual": (0.0, 0.001)})] = 0.0
+    film: Annotated[Length, msgspec.Meta(description="Depth of water on the face"), usual(0.0, 0.001)] = 0.0
     moisture: Annotated[Share, msgspec.Meta(description="Share of the pores that hold water")] = 0.0
     pooling: Annotated[Share, msgspec.Meta(description="How far a film leaves crests for the hollows beside them")] = 0.6
     strength: Annotated[Amount, msgspec.Meta(description="Factor on what the storm left, 1 as it was simulated")] = 1.0
@@ -70,15 +70,15 @@ class Source(msgspec.Struct, frozen=True, kw_only=True):
 
     origin: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Mesh, edges, points or curve the water leaves. Its faces also keep the rain off")] = None
     mask: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Attribute of it that says where it leaks, empty for all of it")] = ""
-    rate: Annotated[Amount, msgspec.Meta(description="Water all of it lets go", extra={"unit": "m3/s", "usual": (0.0, 0.0001)})] = 0.0
+    rate: Annotated[Amount, msgspec.Meta(description="Water all of it lets go", extra={"unit": "m3/s"}), usual(0.0, 0.0001)] = 0.0
     concentration: Annotated[Amount, msgspec.Meta(description="Salt or metal that water carries", extra={"unit": "kg/m3"})] = 0.0
-    storm: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name of a storm on it, whose water comes over as and when it runs off, in place of Mask, Rate and Concentration")] = (
-        ""
-    )
-    velocity: Annotated[Input, bpy.types.NodeSocketVectorVelocity, msgspec.Meta(description="Way and speed it leaves with, in meters a second in the world. 0 lets it drip")] = (0.0, 0.0, 0.0)
-    spread: Annotated[
-        Length, msgspec.Meta(description="Distance to this mesh a drip still runs onto, and below its faces over which one does. 0 lets every drop fall clear", extra={"usual": (0.02, 2.0)})
-    ] = 0.3
+    storm: Annotated[
+        Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name of a storm on it, whose water comes over as, when and as fast as it runs off, in place of Mask, Rate and Concentration")
+    ] = ""
+    velocity: Annotated[
+        Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Way and speed it leaves with, beside the speed a storm gave it, in the world. 0 lets it drip", extra={"unit": "m/s"})
+    ] = (0.0, 0.0, 0.0)
+    spread: Annotated[Length, msgspec.Meta(description="Distance to this mesh a drip still runs onto, and below its faces over which one does. 0 lets every drop fall clear"), usual(0.02, 2.0)] = 0.3
 
 
 class Fall(msgspec.Struct, frozen=True, kw_only=True):
@@ -100,23 +100,22 @@ def storm(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
     /,
     *,
-    rain: Annotated[Length, msgspec.Meta(description="Depth of rain that falls on open level ground", extra={"usual": (0.001, 0.08)})] = 0.012,
+    rain: Annotated[Length, msgspec.Meta(description="Depth of rain that falls on open level ground"), usual(0.001, 0.08)] = 0.012,
     duration: Annotated[Seconds, msgspec.Meta(description="Time it falls over, after which the mesh dries")] = 1800.0,
     moment: Annotated[Seconds, msgspec.Meta(description="Time since the first drop at which the mesh is shown, read where Pace is 0")] = 1800.0,
-    pace: Annotated[
-        Amount, msgspec.Meta(description="Seconds of weather in each second of animation, played from the first frame. 0 shows one moment, whatever the frame", extra={"usual": (0.0, 1000.0)})
-    ] = 0.0,
+    pace: Annotated[Amount, msgspec.Meta(description="Seconds of weather in each second of animation, played from Frame Start on. 0 shows one moment, whatever the frame"), usual(0.0, 1000.0)] = 0.0,
+    frame_start: Annotated[int | Expr, bpy.types.NodeSocketInt, msgspec.Meta(description="Frame the first drop falls at, read where Pace is above 0. A render can begin at any later one")] = 1,
     wind: Annotated[Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Meters water drifts sideways for each meter it falls, in the world")] = (0.0, 0.0, 0.0),
     gusts: Annotated[Share, msgspec.Meta(description="Share of it gusts throw against upright faces")] = 0.25,
     evaporation: Annotated[Amount, msgspec.Meta(description="Depth a wet face loses in a second", extra={"unit": "m/s"})] = 6.0e-8,
-    step: Annotated[Seconds, msgspec.Meta(description="Longest step of the simulation, in which water crosses one face at most. Shorter follows fast water", extra={"usual": (0.1, 30.0)})] = 10.0,
+    step: Annotated[Seconds, msgspec.Meta(description="Longest step of the simulation, in which water crosses one face at most. Shorter follows fast water"), usual(0.1, 30.0)] = 10.0,
     shelter: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Roof, sill or neighbor that keeps water off")] = None,
     reach: Annotated[Length, msgspec.Meta(description="Farthest shelter or source that counts")] = 10.0,
     attribute: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name the Water process of a material reads the storm by")] = "water",
     guides: Annotated[
         Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Curves drawn down the mesh. Water that lands near the head of one runs into it, and water beside it follows it")
     ] = None,
-    hold: Annotated[Length, msgspec.Meta(description="Distance from a curve at which it takes hold of the water", extra={"usual": (0.005, 0.2)})] = 0.04,
+    hold: Annotated[Length, msgspec.Meta(description="Distance from a curve at which it takes hold of the water"), usual(0.005, 0.2)] = 0.04,
     source: Source = Source(),
     flow: Flow = Flow(),
     wetting: Wetting = Wetting(),
@@ -134,11 +133,11 @@ def storm(
     """
     area, scale, unmoved = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea, socket="Area"), positive(flow.meters_per_unit), combine_transform()
     normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
-    toward = vector_math("SUBTRACT", (0.0, 0.0, 1.0), wind)
+    toward, playing, clock = vector_math("SUBTRACT", (0.0, 0.0, 1.0), wind), positive(pace) > 0.0, Expr.of(bpy.types.GeometryNodeInputSceneTime, socket="Frame")
     donor, roof, curves = (object_geometry(item, unmoved) for item in (source.origin, shelter, guides))
 
     world = transform_geometry(geometry, self_object_transform())
-    above = raycast(Expr.of(bpy.types.GeometryNodeJoinGeometry, (world, roof, donor)), POSITION + normal * (0.001 / scale), vector_math("SCALE", vector_math("NORMALIZE", toward), reach / scale))
+    above = raycast(Expr.of(bpy.types.GeometryNodeJoinGeometry, (world, roof, donor)), POSITION + normal * (0.001 / scale), vector_math("SCALE", vector_math("NORMALIZE", toward), reach))
     open_face = positive(vector_math("DOT_PRODUCT", normal, toward)) + (1.0 - abs(normal["Z"])) * gusts
     world, falling = capture_attribute(world, "FACE", {"Rain": open_face * ~above})
     numbered = Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, world, None, _FACE, Expr.of(bpy.types.FunctionNodeIntegerMath, INDEX, 1, operation="ADD"), domain="FACE")
@@ -149,8 +148,8 @@ def storm(
     drops = switch(relayed, _let_go(donor, spacing, source.spread), Expr.of(bpy.types.GeometryNodeSeparateGeometry, shed, sent.water > 0.0))
     leaking = named_attribute(source.mask, default=1.0)
     given = leaking / Expr.of(bpy.types.GeometryNodeAttributeStatistic, drops, None, leaking, socket="Sum", domain="POINT")
-    fall, part = _taken_in(_fallen(drops, source, toward, reach, vector_math("LENGTH", flow.gravity), numbered, roof, scale), curves, hold / scale, numbered)
-    led = msgspec.structs.replace(flow, gravity=_guided(flow.gravity, curves, hold / scale))
+    fall, part = _taken_in(_fallen(drops, sent.launch + source.velocity, source.spread, toward, reach, vector_math("LENGTH", flow.gravity) / scale, numbered, roof, scale), curves, hold, numbered)
+    led = msgspec.structs.replace(flow, gravity=_guided(flow.gravity, curves, hold))
 
     def weathered(earlier: Expr | None, begin: Input[float], passing: Expr, /) -> Expr:
         """Lets the weather of one interval pass, wet while it rains and dry after, what falls late in it still landing before its end."""
@@ -159,7 +158,7 @@ def storm(
         packet = Packet(water=water * part, salt=switch(relayed, water * source.concentration, sent.salt) * part, start=switch(relayed, begin, landed), duration=lasting, face=fall.face)
         return transport(
             geometry,
-            Expr.of(bpy.types.GeometryNodeSampleIndex, world, falling["Rain"], INDEX, domain="FACE") * (rain / duration),
+            Expr.of(bpy.types.GeometryNodeSampleIndex, world, falling["Rain"], INDEX, domain="FACE") * (rain * scale / duration),
             arrivals=packet.published(fall.drops, _ARRIVING, "POINT"),
             arriving=_ARRIVING,
             earlier=earlier,
@@ -167,6 +166,7 @@ def storm(
             begin=begin,
             time=passing,
             rain_time=positive(duration - begin),
+            wet_time=switch(relayed | (positive(source.rate) > 0.0), positive(duration - begin), passing),
             step=step,
             evaporation=evaporation,
             flow=led,
@@ -175,11 +175,16 @@ def storm(
             solute=solute,
         )
 
-    def advanced(elapsed: Expr, held: dict[str, Expr], /) -> dict[str, Expr]:
-        return {"geometry": weathered(held["geometry"], held["time"] * pace, elapsed * pace), "time": held["time"] + elapsed}
+    begun = switch(playing, moment, positive(clock - frame_start) * clock.at("Seconds") / clock * pace)
+    opened = weathered(None, 0.0, begun)
 
-    played = simulation_zone({"geometry": geometry, "time": number(0.0)}, advanced)["geometry"]
-    return Exposed.under(attribute).published(switch(positive(pace) > 0.0, weathered(None, 0.0, number(moment)), played), attribute, "POINT")
+    def advanced(elapsed: Expr, held: dict[str, Expr], /) -> dict[str, Expr]:
+        """Goes on from the last frame, however many lie between, and keeps what the storm opened with where no time has passed."""
+        passing = elapsed * math("MAXIMUM", clock - held["frame"], 1.0) * pace
+        return {"geometry": switch(passing > 0.0, held["geometry"], weathered(held["geometry"], held["time"], passing)), "time": held["time"] + passing, "frame": clock}
+
+    played = simulation_zone({"geometry": opened, "time": begun, "frame": clock}, advanced)["geometry"]
+    return Exposed.under(attribute).published(switch(playing, opened, played), attribute, "POINT")
 
 
 # --- [DROPS]
@@ -200,24 +205,23 @@ def _let_go(donor: Expr, spacing: Expr, spread: Input[float], /) -> Expr:
     return Expr.of(bpy.types.GeometryNodeJoinGeometry, (below, along, Expr.of(bpy.types.GeometryNodeMeshToPoints, donor, lone, None, 0.0, mode="VERTICES")))
 
 
-def _fallen(drops: Expr, source: Source, toward: Expr, reach: Input[float], pull: Expr, numbered: Expr, roof: Expr, scale: Expr, /) -> Fall:
-    """Lets drips run onto the nearest face in reach, and every other drop fly until something catches it."""
-    face, down, thrown = named_attribute(_FACE, bpy.types.NodeSocketInt), toward * -1.0, vector_math("LENGTH", source.velocity) > 0.0
-    ways, drop = Expr.of(bpy.types.GeometryNodeJoinGeometry, (numbered, roof)), named_attribute(_FALL)
-    below = vector_math("SCALE", down, drop / scale)
+def _fallen(drops: Expr, velocity: Expr, spread: Input[float], toward: Expr, reach: Input[float], pull: Expr, numbered: Expr, roof: Expr, scale: Expr, /) -> Fall:
+    """Lets drips run onto the nearest face in reach, and every other drop fly at a velocity of its own until something catches it."""
+    face, drop, down = named_attribute(_FACE, bpy.types.NodeSocketInt), named_attribute(_FALL), toward * -1.0
+    ways, below, thrown = Expr.of(bpy.types.GeometryNodeJoinGeometry, (numbered, roof)), vector_math("SCALE", down, drop), vector_math("LENGTH", velocity) > 0.0
     place = POSITION + below
     nearest = Expr.of(bpy.types.GeometryNodeProximity, numbered, None, place, target_element="FACES")
     clear = ~(raycast(ways, POSITION, below) | raycast(roof, place, nearest - place))
-    drips = (thrown < 0.5) * clear * (nearest.at("Distance", bpy.types.NodeSocketFloat) * scale < source.spread)
+    drips = (thrown < 0.5) * clear * (nearest.at("Distance", bpy.types.NodeSocketFloat) < spread)
     start = {"place": nearest, "face": switch(drips > 0.0, 0, Expr.of(bpy.types.GeometryNodeSampleNearestSurface, numbered, face, None, place)), "time": math("SQRT", 2.0 * drop / pull) * drips}
+    segments = switch(Expr.of(bpy.types.GeometryNodeAttributeStatistic, drops, None, thrown, socket="Max", domain="POINT"), 1, 16)
     drops, held = capture_attribute(drops, "POINT", start)
 
-    rising = vector_math("DOT_PRODUCT", source.velocity, (0.0, 0.0, 1.0))
-    flight = (rising + math("SQRT", rising * rising + 2.0 * pull * reach)) / pull
-    segments = switch(thrown, 1, 16)
+    launch = velocity / scale
+    flight = (launch["Z"] + math("SQRT", launch["Z"] ** 2.0 + 2.0 * pull * reach)) / pull
 
     def flown(seconds: Expr, /) -> Expr:
-        return POSITION + (vector_math("SCALE", source.velocity, seconds) + vector_math("SCALE", down, 0.5 * pull * seconds * seconds)) / scale
+        return POSITION + vector_math("SCALE", launch, seconds) + vector_math("SCALE", down, 0.5 * pull * seconds * seconds)
 
     def cast(step: Expr, held: Fall, /) -> Fall:
         begin, end = flight * step / segments, flight * (step + 1.0) / segments

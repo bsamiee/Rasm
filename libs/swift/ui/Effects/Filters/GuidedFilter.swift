@@ -1,24 +1,21 @@
 internal import Color
+internal import Encoding
 internal import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct GuidedFilter: RenderedEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct GuidedFilter: RenderedEffect {
     public var radius: EffectLength = 3
     public var tolerance: Float = 0.14
-    public var guide: (any MTLTexture)? = nil
+    public var guide: FieldPicture? = nil
     public var reduction: Int = 0
     public var color: Float = 1
     public var black: Float = 0
-
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        (lhs.radius, lhs.tolerance, lhs.reduction, lhs.color, lhs.black) == (rhs.radius, rhs.tolerance, rhs.reduction, rhs.color, rhs.black) && lhs.guide === rhs.guide
-    }
 
     internal func filter(in frame: EffectFrame, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) -> imaging_guided_filter {
         imaging_guided_filter(
@@ -34,12 +31,12 @@ internal import SwiftUI
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let guide = guide ?? textures.picture
+        let guide = try graph.texture(laying: guide, atAnySize: true, over: textures, in: frame)
         let filter = filter(in: frame, luminance: frame.context.luminance(of: source)).held
         switch frame.points(radius) {
         case ...0: try EffectDraw.unchanged.encode(textures, in: frame, into: &graph)
         default:
-            try EffectLibrary.filter(Self.self, source: source, image: guide, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, _ throws(RenderingError) in [.plan(filter.plan(of: input, guide: guide, into: output))]
             }
         }

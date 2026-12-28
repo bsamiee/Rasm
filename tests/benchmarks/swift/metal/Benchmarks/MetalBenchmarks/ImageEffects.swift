@@ -21,8 +21,9 @@ private func strokes(_ count: Int) -> [Warp_stroke] {
     (0..<count).map { index in
         let turn = 2.399_963_2 * Float(index)
         let away = 0.42 * ((Float(index) + 0.5) / Float(count)).squareRoot()
+        let way = SIMD2<Float>(cos(turn), sin(turn))
         return Warp_stroke(
-            center: SIMD2(0.5 + away * cos(turn), 0.5 + away * sin(turn)), travel: 0.03 * SIMD2(sin(turn), cos(turn)), radius: 0.11, pressure: index % 3 == 0 ? 0.25 : 0,
+            center: 0.5 + away * way, travel: SIMD2(0.03 * way.y, 0.03 * way.x), radius: 0.11, pressure: index % 3 == 0 ? 0.25 : 0,
             turn: index % 3 == 1 ? 0.2 : 0, falloff: 2, restored: 0, frozen: 0, resting: 0, reserved: 0)
     }
 }
@@ -48,12 +49,12 @@ extension Workload {
         ).shows(light: 0.8...1.3, detail: 1.01...1.8)
         Self(LocalTone(haze: .init(strength: 0.85, air: SIMD3(0.85, 0.88, 0.92), minimumTransmission: 0.15)), "haze-measured").shows(light: 0.2...1, detail: 0.9...5, changed: 0.3...1)
         Self("haze-by-depth") { stage in
-            let depth = LocalTone.Haze.Depth(distances: try await stage.distances(), density: 0.8, refinement: GuidedFilter(radius: 8, tolerance: 0.06))
+            let depth = LocalTone.Haze.Depth(distances: .texture(try await stage.distances()), density: 0.8, refinement: GuidedFilter(radius: 8, tolerance: 0.06))
             return LocalTone(haze: .init(strength: 0.85, air: SIMD3(0.85, 0.88, 0.92), minimumTransmission: 0.15, depth: depth))
         }.shows(light: 0.2...1, detail: 0.9...5, changed: 0.3...1)
         Self(Debanding(), "banded-ramp").with { banded in banded.subject = .gradient }.shows(light: 0.98...1.02, detail: 2...200, changed: 0.0005...0.9)
         Self(EdgeAntialias(threshold: 0.05, searchLength: 24), "24-texels").shows(detail: 0.4...1, changed: 0.1...1)
-        Self(EdgeAntialias(threshold: 0.05, searchLength: 24, protection: .image(blank)), "protected") { stage in try await stage.waves() }.shows(detail: 0.4...1, changed: 0.05...1)
+        Self("protected") { stage in EdgeAntialias(threshold: 0.05, searchLength: 24, protection: .texture(try await stage.waves())) }.shows(detail: 0.4...1, changed: 0.05...1)
     }
 
     @ListBuilder<Workload> static var camera: [Self] {
@@ -67,8 +68,10 @@ extension Workload {
         Self(MotionBlur(travel: 12), "line").shows(detail: 0.06...0.3)
         Self(MotionBlur(zoom: 20), "zoom").shows(detail: 0.08...0.4)
         Self(MotionBlur.spectralRainbow(12), "spectrum").shows(detail: 0.06...0.8)
-        Self(MotionBlur(motion: .init(motion_field_clip_space(SIMD2(1_920, 1_080), 1), seconds: 2)), "by-motion") { stage in try await stage.expansion() }.shows(detail: 0.1...0.8)
-        Self("16-taps") { stage in try CameraMotionBlur(depth: await stage.depths(), camera: stage.camera(), previous: stage.camera(moved: 0.05), taps: 16, discontinuity: 0.02) }.shows(
+        Self("by-motion") { stage in
+            MotionBlur(motion: .init(.texture(try await stage.expansion()), field: motion_field_clip_space(SIMD2(1_920, 1_080), 1), seconds: 2))
+        }.shows(detail: 0.1...0.8)
+        Self("16-taps") { stage in try CameraMotionBlur(depth: .texture(await stage.depths()), camera: stage.camera(), previous: stage.camera(moved: 0.05), taps: 16, discontinuity: 0.02) }.shows(
             detail: 0.04...0.9)
         Self(Glare(), "halo").shows(light: 0.93...1.02, detail: 0.8...0.96)
         Self(Glare(from: .linear(start: .leading, end: .trailing)), "halo-by-field").shows(light: 0.93...1.02, detail: 0.8...0.99)
@@ -88,7 +91,7 @@ extension Workload {
                 let angle = Float(index) * .pi / 4
                 return Relighting_lamp(.distant(toward: SIMD3(cos(angle), sin(angle), 0.7), irradiance: SIMD3(0.9, 0.85, 0.8), angularRadius: 0.08), shadowDistance: 0.5, rim: 0.2)
             }
-            return try Relight(depth: await stage.depths(), camera: stage.camera(), lamps: lamps, level: SIMD3(repeating: 0.35), discontinuity: 0.02, roughness: 0.4)
+            return try Relight(depth: .texture(await stage.depths()), camera: stage.camera(), lamps: lamps, level: SIMD3(repeating: 0.35), discontinuity: 0.02, roughness: 0.4)
         }.shows(light: 0.2...6, detail: 0.2...6, changed: 0.8...1)
     }
 
@@ -105,8 +108,11 @@ extension Workload {
         Self(Grade([.primary(lift: SIMD3(repeating: 0.05), gamma: SIMD3(repeating: 1.1))]), "primary").shows(light: 0.95...0.99, detail: 0.95...0.99)
         Self(Grade([.curves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)])]), "curves").shows(light: 1.02...1.4, changed: 0.9...1)
         Self("cube") { _ in
-            let entries = (0..<(17 * 17 * 17)).map { index in SIMD3(Float(index % 17), Float(index / 17 % 17), Float(index / 289)) / 16 }
-            let warmed = entries.map { color in simd_clamp(color * SIMD3(1.08, 1, 0.9) + SIMD3(0.02, 0, -0.02), .zero, .one) }
+            let (gain, lift) = (SIMD3<Float>(1.08, 1, 0.9), SIMD3<Float>(0.02, 0, -0.02))
+            let warmed = (0..<(17 * 17 * 17)).map { index -> SIMD3<Float> in
+                let color = SIMD3<Float>(Float(index % 17), Float(index / 17 % 17), Float(index / 289)) / 16
+                return (color * gain + lift).clamped(lowerBound: .zero, upperBound: .one)
+            }
             return Grade([.cube(try ColorCube(size: 17, samples: warmed), in: .light)])
         }.shows(light: 0.96...1.03, detail: 0.96...1.03)
         Self(Grade([.fill(PerceptualColor(gamut: .sRGB, linear: SIMD3(0.9, 0.3, 0.05), alpha: 0.5))]), "fill").shows(light: 0.89...0.92, detail: 0.49...0.51)
@@ -165,12 +171,12 @@ extension Workload {
         Self("blocks-by-motion") { stage in
             var damage = Glitch.shifted
             (damage.motion, damage.carried) = (stage.clipMotion, 0.1)
-            return BlockGlitch(damage: damage, motion: try await stage.expansion())
+            return BlockGlitch(damage: damage, motion: .texture(try await stage.expansion()))
         }.shows(light: 0.7...1.5, detail: 0.7...1.5, changed: 0.02...0.95)
         Self("dragged") { stage in
             var stream = imaging_codec_stream.datamosh
             (stream.drag.field, stream.damage.pictures, stream.group) = (stage.clipMotion, .zero, 48)
-            return Datamosh(stream: stream, drag: .texture(try await stage.expansion()))
+            return Datamosh(stream: stream, drag: .picture(.texture(try await stage.expansion())))
         }.shows(light: 0.7...1.3, detail: 0.2...2, changed: 0.3...1)
         Self(SavedPicture(), "quality-75").shows(light: 0.95...1.05, detail: 0.4...1.05)
     }
@@ -194,8 +200,9 @@ extension Workload {
                 }, course: .form(hand: .pi / 6)), "6-layers"
         ).shows(light: 0.4...2.03, detail: 0.2...8, changed: 0.95...1)
         Self(HatchedLines.engraving(spacing: 6).with { lines in lines.bend = 0.4 }, "bent-by-light").shows(light: 0.4...2.1, detail: 0.8...12, changed: 0.95...1)
-        Self(HatchedLines.engraving(spacing: 6).with { lines in (lines.bend, lines.relief, lines.map) = (0.4, hatch_relief_normal, blank) }, "bent-by-normals") { stage in
-            try await stage.picture(.rgba16) { place in SIMD4<Float16>(SIMD4(0.5 * (Stage.normal(place) + 1), 1)) }
+        Self("bent-by-normals") { stage in
+            let normals = try await stage.picture(.rgba16) { place in SIMD4<Float16>(SIMD4(0.5 * (Stage.normal(place) + 1), 1)) }
+            return HatchedLines.engraving(spacing: 6).with { lines in (lines.bend, lines.relief, lines.map) = (0.4, hatch_relief_normal, .texture(normals)) }
         }.shows(light: 0.4...2.1, detail: 0.8...12, changed: 0.95...1)
         Self(Painting(painting: ImagePainting(sheet: .coldPressed, media: [.watercolor], steps: [.washed])), "watercolor").shows(light: 0.5...2.03, detail: 0.02...1.5, changed: 0.95...1)
         Self(Stipple(least: 1, greatest: 4).with { stipple in (stipple.drawing.dots, stipple.drawing.rounds, stipple.drawing.seed) = (8_192, 4, 9) }, "8192-dots").shows(
@@ -231,12 +238,14 @@ extension Workload {
                 try graph.encode(Warp.Brush(strokes: settled + [growing]), EffectTextures(source: stage.photographs[step % 2], destination: stage.output, session: session), in: frame)
             }
         }.shows(light: 0.8...1.2, detail: 0.2...1.6, changed: 0.3...1)
-        Self("by-offsets") { stage in Warp.Displacement(source: .offsets(.texture(try await stage.picture(.rgba16, SIMD2(4, 4)) { _ in SIMD4(1, 0, 0, 1) })), strength: 16, axes: SIMD2(1, 0)) }.shows(
-            light: 0.99...1.01, detail: 0.9...1.1)
+        Self("by-offsets") { stage in
+            let way = try await stage.picture(.rgba16, SIMD2(4, 4)) { _ in SIMD4(1, 0, 0, 1) }
+            return Warp.Displacement(source: .offsets(.picture(.texture(way))), strength: 16, axes: SIMD2(1, 0))
+        }.shows(light: 0.99...1.01, detail: 0.9...1.1)
         Self(Warp.Displacement(source: .light), "by-light").shows(changed: 0.2...1)
         Self("by-motion") { stage in
             let way = try await stage.picture(.rgba16, SIMD2(4, 4)) { _ in SIMD4(1.0 / 30, 0, 1, 1) }
-            return Warp.Motion(vectors: .texture(way), field: motion_field_displacement(1.0 / 24), seconds: 1.0 / 24)
+            return Warp.Motion(vectors: .picture(.texture(way)), field: motion_field_displacement(1.0 / 24), seconds: 1.0 / 24)
         }.shows(light: 0.99...1.01, detail: 0.9...1.1)
         Self.passes("ImageWarp", "4-planes") { stage in
             let contents: [warp_content] = [.color, .depth, .normal, .averaged]

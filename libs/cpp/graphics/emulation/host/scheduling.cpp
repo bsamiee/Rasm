@@ -87,7 +87,7 @@ auto counts_of(const MTLSize& size) -> std::array<std::uint32_t, 3U> {
 
 auto group_of(const Pass& pass) -> std::array<std::uint32_t, 3U> {
     const auto stated = pass.group.transform(counts_of).value_or(std::array{pass.unit == scheduling_unit_simdgroups ? emulation::Bindings{}.lanes : 1U, 1U, 1U});
-    return borrowed(emulation::kernel_named(pass.kernel.name)).transform([&](const emulation::Kernel& kernel) { return kernel.group[0] != 0U ? kernel.group : stated; }).value_or(stated);
+    return emulation::kernel_named(pass.kernel.name).transform([&](const emulation::Kernel& kernel) { return kernel.group[0] != 0U ? kernel.group : stated; }).value_or(stated);
 }
 
 auto grid_of(const Pass& pass) -> std::array<std::uint32_t, 3U> {
@@ -183,7 +183,7 @@ auto Kernel::operator<(const Kernel& other) const -> bool {
 struct Queue::State {
     scheduling_memory memory;
     std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
-    id<MTLDevice> device{shared_device()};
+    id<MTLDevice> device{MTLCreateSystemDefaultDevice()};
     id<MTLLibrary> library{std::make_shared<MTLLibrary>()};
     id<MTLComputePipelineState> pipeline{std::make_shared<MTLComputePipelineState>()};
     mutable std::mutex lock{};
@@ -200,10 +200,10 @@ struct Queue::State {
             const std::unique_lock guard{lock};
             return std::ref(timings.try_emplace(kernel).first->second);
         };
-        return kernel.raster                                     ? failure(Cause::unsupported, kernel.name + " draws, which needs a GPU")
-               : kernel.chain || !kernel.reachable.empty()       ? failure(Cause::unsupported, kernel.name + " is linked from parts, which needs a Metal compiler")
-               : emulation::kernel_named(kernel.name) == nullptr ? failure(Cause::missing, kernel.name + " is no kernel this library was built with")
-                                                                 : std::expected<std::reference_wrapper<Timings>, Failure>{held()};
+        return kernel.raster                               ? failure(Cause::unsupported, kernel.name + " draws, which needs a GPU")
+               : kernel.chain || !kernel.reachable.empty() ? failure(Cause::unsupported, kernel.name + " is linked from parts, which needs a Metal compiler")
+               : !emulation::kernel_named(kernel.name)     ? failure(Cause::missing, kernel.name + " is no kernel this library was built with")
+                                                           : std::expected<std::reference_wrapper<Timings>, Failure>{held()};
     }
 
     auto spend(double seconds) -> void {
@@ -218,18 +218,21 @@ auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<
 
 auto Queue::device() const -> id<MTLDevice> { return state_->device; }
 
-auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
+auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory}; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};
     return state_->usage;
 }
 
-auto Queue::library(const std::string& function) const -> id<MTLLibrary> _Nullable { return emulation::kernel_named(function) != nullptr ? state_->library : id<MTLLibrary>{}; }
+auto Queue::library(const std::string& function) const -> id<MTLLibrary> _Nullable { return emulation::kernel_named(function) ? state_->library : id<MTLLibrary>{}; }
 
-auto Queue::begin(std::span<const Kernel> kernels) const -> void { static_cast<void>(prepare(kernels)); }
+auto Queue::begin(std::span<const Kernel> kernels) const -> void {
+    const std::unique_lock guard{state_->lock};
+    std::ranges::for_each(kernels, [&](const Kernel& kernel) { state_->timings.try_emplace(kernel); });
+}
 
-auto Queue::built(const Kernel& kernel) const -> std::optional<Built> { return emulation::kernel_named(kernel.name) != nullptr ? std::optional{Built{}} : std::nullopt; }
+auto Queue::built(const Kernel& kernel) const -> std::optional<Built> { return library(kernel.name) != nullptr ? std::optional{Built{}} : std::nullopt; }
 
 auto Queue::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) const -> std::expected<void, Failure> {
     return each(kernels, [&](const Kernel& kernel) { return proceeds(cancelled).and_then([&] { return state_->find(kernel); }).transform([](const Timings&) static {}); });
@@ -274,11 +277,12 @@ public:
 
     auto wait() -> std::expected<void, Failure> override { return {}; }
 
-private:
+protected:
     auto perform(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override { return follow(passes, portion); }
 
     auto perform(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override { return follow(steps, portion); }
 
+private:
     auto follow(const auto& steps, Portion portion) -> std::expected<void, Failure> {
         return each(steps, [&](const auto& step) { return proceeds(borrowed(submission_.cancelled)).and_then([&] { return take(step); }); }).transform([&] {
             std::ranges::for_each(borrowed(submission_.share), [&](double& into) { std::atomic_ref{into}.store(portion.last, std::memory_order_relaxed); });
@@ -291,7 +295,8 @@ private:
         const auto dispatched = [&](Timings& known, const emulation::Bindings& bindings) -> std::expected<void, Failure> {
             const auto workers = workers_of(submission_.pace);
             const auto start = state_.now();
-            const bool ended = emulation::dispatch(*emulation::kernel_named(pass.kernel.name), bindings, workers);
+            const auto kernel = emulation::kernel_named(pass.kernel.name);
+            const bool ended = kernel && emulation::dispatch(*kernel, bindings, workers);
             const auto elapsed = std::chrono::duration<double>{state_.now() - start}.count();
             const auto whole = elapsed * workers / std::max(std::thread::hardware_concurrency(), 1U);
             known.timing(pass.workload)->update(false, [&](const scheduling_cost& prior) { return scheduling_cost_observe(prior, work, whole); });
@@ -395,8 +400,11 @@ auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable 
 auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable { return std::dynamic_pointer_cast<MTLBuffer>(resource.object()); }
 
 auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable {
-    return whole.object()->view(
-        level != 0U ? level - 1U : 0U, level != 0U ? 1U : whole.mipmapLevelCount, plane != 0U ? std::optional<std::size_t>{plane - 1U} : std::nullopt, MTLTextureSwizzleChannelsDefault);
+    const auto& texture = whole.object();
+    return texture
+               ? id<MTLTexture>{texture->view(
+                     level != 0U ? level - 1U : 0U, level != 0U ? 1U : whole.mipmapLevelCount, plane != 0U ? std::optional<std::size_t>{plane - 1U} : std::nullopt, MTLTextureSwizzleChannelsDefault)}
+               : id<MTLTexture>{};
 }
 
 auto Transients::open(const Memory& memory, std::span<const Transient> requests) -> std::expected<Transients, Failure> {

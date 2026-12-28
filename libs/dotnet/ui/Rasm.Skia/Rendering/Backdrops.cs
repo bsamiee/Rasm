@@ -128,7 +128,7 @@ internal static class Backdrops {
             && coverage.Contains(mapped);
 
     private static Option<SKShader> Mapped(PaintPass pass, SKImage image, SKRect frame, SKMatrix pane, SKMatrix node) {
-        if (image is not { Width: > 0, Height: > 0 } || !PaintCache.Finite(frame) || !ImageRules.FinitePositive(frame.Size)
+        if (image is not { Width: > 0, Height: > 0 } || !SpatialIndex.Finite(frame) || !ImageRules.FinitePositive(frame.Size)
             || !node.TryInvert(out SKMatrix inverse))
             return None;
 
@@ -139,18 +139,18 @@ internal static class Backdrops {
     }
 
     private static Option<SKImageFilter> Filtered(FillContext fill, Backdrop backdrop, Option<Paint.Image> slope) {
-        Seq<Filter> filters = backdrop switch {
-            Backdrop.Blur blur => Filter.Css.Chain((FilterFunction.Blur, fill.Layout.Cascade.Theme.Points(blur.Radius))) + blur.Effects,
+        Seq<FilterEffect> filters = backdrop switch {
+            Backdrop.Blur blur => FilterEffect.Css.Chain((FilterFunction.Blur, fill.Layout.Cascade.Theme.Points(blur.Radius))) + blur.Effects,
             Backdrop.Glass glass => glass.Effects + (from sheet in glass.Sheet
                                                      from map in slope
                                                      let bend = sheet.Bend(fill.Layout.Corners.Largest)
                                                      where bend > 0f
-                                                     select (Filter)new Filter.Displace(map, 2f * bend)).ToSeq(),
+                                                     select (FilterEffect)new FilterEffect.Displace(map, 2f * bend)).ToSeq(),
             Backdrop.Solid => [],
         };
         PaintInputs inputs = PaintInputs.Of(filters.Map(static filter => filter.Inputs));
         return fill.Pass.Cache.Filters.GetOrAdd(fill.Pass.Resources, (fill.Key(inputs), Some((backdrop, slope.Map(static map => map.Source.UniqueId)))),
-            () => Filter.Chained(filters, fill.Target, Filter.ExpandInput(filters, fill.Frame), SKShaderTileMode.Clamp));
+            () => FilterEffect.Chained(filters, fill.Target, FilterEffect.ExpandInput(filters, fill.Frame), SKShaderTileMode.Clamp));
     }
 
     private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKShader behind, Backdrop.Glass glass) {

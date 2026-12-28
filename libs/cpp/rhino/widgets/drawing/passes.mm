@@ -411,7 +411,7 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
                 const auto result = departed ? painted : departed;
                 const auto left_out = [&](std::uint32_t primitive) { return !is_selected(Reader{list, evaluation, list.rows->owners[primitive]}, {}); };
                 std::ranges::for_each((interactive || output ? std::span<const std::uint32_t>{list.rows->pictures} : std::span<const std::uint32_t>{}) | std::views::filter(left_out),
-                    [&](std::uint32_t primitive) { ask_picture(Reader{list, evaluation, list.rows->owners[primitive]}, primitive, list, pipeline); });
+                    [&](std::uint32_t primitive) { leave_out_picture(Reader{list, evaluation, list.rows->owners[primitive]}, primitive, list, pipeline); });
                 with_depth(pipeline, viewport::Depth_test::Shown::always, [&] { draw_labels(list, evaluation, pipeline, selection, frame.at); });
                 const bool current = interactive && list.registration.active();
                 const auto shown = current ? result.transform([&] { publish(list, evaluation); }) : result;

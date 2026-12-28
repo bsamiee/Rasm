@@ -36,7 +36,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mesh {
     STAGE
 } material_mesh;
 
-typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_seam {
+typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_raised_seam {
     material_section crown MEANING("Section across the bead or the flash of a mold over its width, dipping beside it where the toes are undercut");
     material_section ripple MEANING("Section of one ripple along the bead over the distance between ripples");
     material_alloy filler MEANING("Metal of the bead and its drops, as solder or bronze, that of the plate where none is stated");
@@ -67,7 +67,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_seam {
     auto spacings() const -> metal::array<Pattern_steps, 1>;
 #endif
     STAGE
-} material_seam;
+} material_raised_seam;
 
 #ifdef __METAL_VERSION__
 
@@ -142,7 +142,7 @@ inline auto material_profile::rib(const Dual<2> across) const -> Section_sample 
             const float4 draw = unit_draws(own);
             const Dual<2> share = across.mapped(formed.place, 1.0F / formed.flat);
             const Dual<2> loose = share * (1.0F - share) * 4.0F;
-            const Dual<2> turns = down / wave + draw.x + undulating(ribs.path, 4.0F * wave, 1.0F, branch(own, 1U)) * (0.3F * noise_reach);
+            const Dual<2> turns = down / wave + draw.x + undulation(ribs.path.location(), float3(4.0F * wave), branch(own, 1U)) * 0.3F;
             const Dual<2> freed = support > 0.0F ? 0.65F + 0.35F * cospi(down * (2.0F / support)) : Dual<2>(1.0F);
             const float seen = frequency_clamp(2.0F * metal::length(turns.slope));
             return cospi(turns * 2.0F) * freed * (loose * loose) * (canning * formed.flat * (0.5F + draw.y) * seen);
@@ -184,9 +184,9 @@ inline auto material_mesh::spacings() const -> metal::array<Pattern_steps, 1> { 
 
 // --- [SEAMS]
 
-inline auto material_seam::spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(0.0F, turns() * spacing), direction)}}; }
+inline auto material_raised_seam::spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(0.0F, turns() * spacing), direction)}}; }
 
-[[gnu::always_inline]] inline auto material_seam::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_raised_seam::operator()(const Surface_state held) const -> Surface_state {
     const auto joined = [&] {
         const auto offset = in_plane(held.site) - float2(center);
         const float2 from = (length > 0.0F ? from_nearest(offset, held.period.on(held.site).length) : offset).value();
@@ -200,7 +200,7 @@ inline auto material_seam::spacings() const -> metal::array<Pattern_steps, 1> { 
         const Dual<2> beside = run.path.across - line * apart;
         const uint key = hashed(int2(run.row(pair), int(odd)), seed).x;
         const auto drift = [&](const uint stream, const float over) {
-            return over > 0.0F ? undulating({Dual<2>(0.5F * over), along, false}, over, 1.0F, branch(key, stream)) * noise_reach : Dual<2>(0.0F);
+            return over > 0.0F ? undulation(Strand_guide{Dual<2>(0.5F * over), along, false}.location(), float3(over), branch(key, stream)) : Dual<2>(0.0F);
         };
         const Dual<2> swings = along * safe_div(2.0F, beat) + drift(6U, 4.0F * beat) * (0.3F * hand);
         const Dual<2> swung = weave * beat > 0.0F ? cospi(swings) * (weave * frequency_clamp(metal::length(swings.slope))) : Dual<2>(0.0F);

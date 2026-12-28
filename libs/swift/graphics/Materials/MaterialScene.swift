@@ -94,8 +94,13 @@ extension MaterialSurface: Equatable {
     @unsafe private static func rig(_ lamps: [SceneLamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_rig>? {
         let emitters = lamps.compactMap(\.emitter)
         let places = lamps.reductions(0) { place, lamp in place + (lamp.emitter == nil ? 0 : 1) }
-        func handle(_ image: (any MTLTexture)?) throws(RenderingError) -> metal_filtered_texture {
-            try metal_filtered_texture(handle: image.map { image throws(RenderingError) in try unsafe UInt64(UInt(bitPattern: library.opaque(image))) } ?? 0)
+        func handle(_ picture: FieldPicture?) throws(RenderingError) -> metal_filtered_texture {
+            let handle = try picture.map { picture throws(RenderingError) in
+                let texture = try picture.texture(on: library.device)
+                arena.keep(texture)
+                return try unsafe UInt64(UInt(bitPattern: library.opaque(texture)))
+            }
+            return metal_filtered_texture(handle: handle ?? 0)
         }
         let masks = try surroundings.masks.map { mask throws(RenderingError) in
             var record = mask.record
@@ -105,7 +110,7 @@ extension MaterialSurface: Equatable {
         let records = try zip(lamps, places).map { entry throws(RenderingError) in
             let (lamp, place) = entry
             var record = lamp.record
-            (record.picture, record.profile) = (try handle(lamp.picture), try handle(lamp.profile))
+            (record.picture, record.profile) = (try handle(lamp.picture), try handle(lamp.profile?.holding(.data)))
             record.emitter = lamp.emitter == nil ? 0 : UInt32(place + 1)
             return record
         }
@@ -306,12 +311,11 @@ extension MaterialSurface: Equatable {
         public var follows: (any MTLTexture)?
         public var cleaned: (picture: any MTLTexture, denoiser: Denoiser)?
 
-        @unsafe fileprivate func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_picture {
+        @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_picture {
             try unsafe material_picture(
                 radiance: library.opaque(radiance), reflected: reflected.map(library.opaque), normals: normals.map(library.opaque), diffuse: diffuse.map(library.opaque), specular: specular.map(library.opaque), depths: depths.map(library.opaque),
                 motions: motions.map(library.opaque), roughness: roughness.map(library.opaque), reflections: reflections.map(library.opaque), changes: changes.map(library.opaque),
-                identities: identities.map(library.opaque), follows: follows.map(library.opaque), cleaned: cleaned.map { cleaned throws(RenderingError) in try unsafe library.opaque(cleaned.picture) },
-                cleaning: arena.stored(cleaned.map { cleaned in unsafe unsafeBitCast(cleaned.denoiser.cleaning, to: material_cleaning.self) }))
+                identities: identities.map(library.opaque), follows: follows.map(library.opaque))
         }
     }
 
@@ -359,10 +363,38 @@ extension MaterialSurface: Equatable {
     }
 
     @concurrent public func render(_ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace()) async throws(RenderingError) {
+        try await draw(shots, by: studio, into: picture, pace: pace)
+        switch picture.cleaned {
+        case let cleaned?:
+            let (albedo, normal) = try (surfacePlane(as: picture.radiance), surfacePlane(as: picture.radiance))
+            let seen = shots.map { stated in
+                var shot = stated
+                (shot.sampling.method, shot.sampling.samples) = (.surfaces, 32)
+                return shot
+            }
+            try await draw(seen, by: studio, into: Picture(radiance: albedo, reflected: normal), pace: pace)
+            let guides = Denoiser.Guides(albedo: albedo, normal: normal, state: .clean)
+            try await cleaned.denoiser.denoise(Denoiser.Request(picture.radiance, into: cleaned.picture, subject: .beauty(guides: guides), quality: .high))
+        case nil: break
+        }
+    }
+
+    private func surfacePlane(as picture: any MTLTexture) throws(RenderingError) -> any MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: picture.width, height: picture.height, mipmapped: false)
+        descriptor.usage = [.shaderRead, .shaderWrite]
+        descriptor.storageMode = .private
+        let alignment = library.device.minimumLinearTextureAlignment(for: descriptor.pixelFormat)
+        let row = (picture.width * MemoryLayout<SIMD4<Float16>>.stride + alignment - 1) / alignment * alignment
+        switch try library.device.buffer(of: UInt8.self, count: row * picture.height).makeTexture(descriptor: descriptor, offset: 0, bytesPerRow: row) {
+        case let texture?: return texture
+        case nil: throw .unavailable(.texture(width: picture.width, height: picture.height))
+        }
+    }
+
+    private func draw(_ shots: [material_shot], by studio: Studio?, into picture: Picture, pace: scheduling_pace) async throws(RenderingError) {
         try studio?.library.require(library)
-        let arena = RecordArena()
-        defer { withExtendedLifetime((self, studio, picture, arena)) {} }
-        let record = try unsafe picture.record(in: library, arena: arena)
+        defer { withExtendedLifetime((self, studio, picture)) {} }
+        let record = try unsafe picture.record(in: library)
         try await AtomicCell.stopping { signal throws(RenderingError) in
             try withUnsafePointer(to: record) { record throws(RenderingError) in
                 try unsafe library.runtime.settled { error in unsafe library.runtime.scene_render(handle, studio?.handle, shots, shots.count, record, pace, signal, error) }

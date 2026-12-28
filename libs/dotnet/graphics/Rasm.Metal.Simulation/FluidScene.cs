@@ -50,7 +50,7 @@ public sealed record Matter {
     [Description("Mass share of the gas that has burned, which takes the place of oxygen")]
     public Followed<float> Products { get; init; }
 
-    [Description("Color of the smoke in linear light. 1 leaves it as it is drawn. A picture that Each channel follows gives its own colors")]
+    [Description("Color of the smoke in linear light. 1 leaves it as it is drawn. A picture it takes Each number of gives its own colors")]
     public Followed<Vector3> Color { get; init; } = Vector3.One;
 
     internal (simulation_matter Record, Seq<FollowedNumber> Follows) Stated(nint within, UnitsNet.Temperature otherwise) {

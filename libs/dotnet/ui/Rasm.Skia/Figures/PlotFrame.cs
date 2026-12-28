@@ -250,6 +250,12 @@ internal static class SkiaMatrices {
     extension(SKMatrix matrix) {
         internal Option<SKMatrix> Inverse => matrix.TryInvert(out SKMatrix inverted) ? Some(inverted) : None;
 
+        internal SKMatrix Normalized
+            => matrix.Persp2 is 1f ? matrix : new(
+                matrix.ScaleX / matrix.Persp2, matrix.SkewX / matrix.Persp2, matrix.TransX / matrix.Persp2,
+                matrix.SkewY / matrix.Persp2, matrix.ScaleY / matrix.Persp2, matrix.TransY / matrix.Persp2,
+                matrix.Persp0 / matrix.Persp2, matrix.Persp1 / matrix.Persp2, 1f);
+
         internal SKMatrix Canonical
             => new(
                 Samples.Canonical(matrix.ScaleX), Samples.Canonical(matrix.SkewX), Samples.Canonical(matrix.TransX),

@@ -50,7 +50,7 @@ typedef struct SUBJECT(form) material_silhouette {
     float crown PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth lost toward the rim, 0 for a flat face and 1 for a round one") USUAL(0.0F, 1.0F);
 #ifdef __METAL_VERSION__
     struct Station {
-        Dual<2> along MEANING("Meters around the outline, from where it faces right");
+        Dual<2> along MEANING("Meters around the outline, from the right of its middle");
         float pitch MEANING("Distance between members of a row that closes around it");
     };
 
@@ -62,7 +62,7 @@ typedef struct SUBJECT(form) material_silhouette {
 
     auto measured(const float size) const -> struct Outline_measure;
 
-    auto around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> Station;
+    auto around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float2 size, const float pitch) const -> Station;
 #endif
 } material_silhouette;
 
@@ -149,7 +149,7 @@ typedef struct SUBJECT(form) material_indenter {
     material_silhouette outline MEANING("Outline of a right foot, a hoof, a paw or a stamp, seen from above. The page of the face where none is stated");
     material_guide face MEANING("Height of its face above its lowest point in meters, as a seal, a coin, a leaf or the palm of a hand in a picture, on a page of its own with the front up");
     material_tread tread MEANING("Bars and grooves of a sole or a tire");
-    material_tread rim MEANING("Lugs that go round its outline, their pitch taken along the edge so that they close. Around a drawn one they are spaced as around the oval that fills its page");
+    material_tread rim MEANING("Lugs that go round its outline, their pitch taken along the edge so that they close");
     float rim_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance in from that edge those lugs reach, 0 where the bars of the middle run out to it") USUAL(0.0F, 0.02F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of it, its outline and its face drawn to that length, 0 for a wheel, a roller or a tooth that runs on") USUAL(0.0F, 0.32F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Breadth of what runs on") USUAL(0.015F, 0.7F);
@@ -299,27 +299,38 @@ inline auto material_silhouette::measured(const float size) const -> Outline_mea
     return with<&Outline_measure::breadth>(whole, metal::sqrt(whole.area));
 }
 
-inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> Station {
-    constexpr uint steps = 24U;
-    const float2 page = float2(drawn.extent) * safe_div(0.5F * size, drawn.extent.y);
-    const auto farthest = [&](const float2 heading) {
-        return fold(Steps<field_rows_limit>(parts.count), parts.count > 0U ? 0.0F : metal::length(page * heading), [&](const uint index, const float held) {
-            const material_silhouette_part part = parts.first[index];
-            const float2 ends = float2(metal::dot(float2(part.near), heading), metal::dot(float2(part.far), heading)) + 0.5F * part.breadth * float2(1.0F, part.taper);
-            return part.breadth > 0.0F ? metal::max(held, size * metal::max(ends.x, ends.y)) : held;
-        });
+inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float2 size, const float pitch) const -> Station {
+    constexpr uint rays = 32U;
+    constexpr uint settling = 2U;
+    constexpr float step = 1.0e-4F;
+    constexpr float grazing = 0.25F;
+
+    struct Walk {
+        float2 from;
+        float2 passed MEANING("Meters walked, then those up to the place") = 0.0F;
     };
-    const auto turned = [&](const float turns) {
-        const float step = turns / float(steps);
-        return math_tau * step * fold(Steps<steps>(), 0.0F, [&](const uint index, const float held) { return held + farthest(bearing(math_tau * step * (float(index) + 0.5F))); });
+
+    const auto met = [&](const uint ray, const float2 start) {
+        const float2 way = metal::normalize(bearing(math_tau * float(ray) / float(rays)) * size);
+        return fold(Steps<settling>(), way * metal::length(start), [&](const uint, const float2 held) {
+            const Dual<2> beside = (*this)(Dual_vector<2, 2>{{{Dual<2>(held.x, float2(way.x * step, 0.0F)), Dual<2>(held.y, float2(way.y * step, 0.0F))}}}, size.y).edge;
+            return held - way * (beside.value / metal::max(beside.slope.x / step, grazing));
+        });
     };
     const float2 right = place[0].slope;
     const float2 ahead = place[1].slope;
     const float2 outward =
         safe_normalize(float2(edge.slope.x * ahead.y - edge.slope.y * ahead.x, edge.slope.y * right.x - edge.slope.x * right.y) * metal::sign(right.x * ahead.y - right.y * ahead.x));
-    const float facing = metal::precise::atan2(outward.y, outward.x) / math_tau;
-    const float girth = turned(1.0F);
-    return {place[1] * outward.x - place[0] * outward.y + turned(facing - metal::floor(facing)), girth / metal::max(metal::rint(girth / pitch), 1.0F)};
+    const float2 foot = place.value() - outward * edge.value;
+    const float turned = metal::precise::atan2(foot.y * size.x, foot.x * size.y) / math_tau;
+    const uint own = metal::min(uint((turned - metal::floor(turned)) * float(rays)), rays - 1U);
+    const float2 girth = fold(Steps<rays>(), Walk{met(0U, met(0U, 0.5F * size))}, [&](const uint ray, const Walk held) {
+        const float2 to = met(ray + 1U, held.from);
+        const float chord = metal::distance(to, held.from);
+        const float along = metal::clamp(safe_div(metal::dot(foot - held.from, to - held.from), chord), 0.0F, chord);
+        return Walk{to, held.passed + float2(chord, ray < own ? chord : ray == own ? along : 0.0F)};
+    }).passed;
+    return {Dual<2>(girth.y, ahead * outward.x - right * outward.y), girth.x / metal::max(metal::rint(girth.x / pitch), 1.0F)};
 }
 
 // --- [TREAD]
@@ -436,7 +447,7 @@ template <typename Level>
             return max(face(material_silhouette::page({{{place[0], place[1] - turned}}}, safe_div(face.extent.y, sides.y, 1.0F))), 0.0F);
         };
         const auto lugged = [&] {
-            const auto run = outline.around(place, found.edge, length, rim.pitch);
+            const auto run = outline.around(place, found.edge, float2(print.area / length, length), rim.pitch);
             return with<&material_tread::pitch>(rim, run.pitch)(run.along, rim_width + found.edge);
         };
         const auto borne = [&] {
@@ -482,7 +493,7 @@ inline auto material_bearing::lying(const thread Surface_state& held, const Dual
         const float stands = metal::max(bound, metal::saturate(airy / bonded));
         return {
             .pressure = softest * metal::exp(hardness_growth * hardness + softened * held.moisture.value - collapsing * airy),
-            .stiffening = metal::mix(1.1F, 0.5F, bound),
+            .stiffening = metal::mix(1.1F, 0.5F, metal::saturate(cohesion)),
             .softening = softened,
             .packing = 2.5F * metal::saturate(airy / bonded),
             .repose = 0.6F,
@@ -507,8 +518,8 @@ inline auto material_bearing::lying(const thread Surface_state& held, const Dual
         const Dual<2> bank = (brink + edge * wall).without_unresolved_variance();
         const Dual<2> above = brink - mix(floor, bank, shape_coverage(floor - bank));
         const Dual<2> left = brink - positive_part(above);
-        const float standing = 1.0F - positive_share(above).value;
-        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(left, brink.variance * standing, brink.slope_covariance * standing);
+        const float spared = 1.0F - positive_share(above).value;
+        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(left, brink.variance * spared, brink.slope_covariance * spared);
     };
     const auto pushed = [&] { return before.rise + exp(max(edge, 0.0F) * (-spill) / rim) * rim * reached; };
     const auto unseen = [&] {
@@ -585,7 +596,7 @@ template <typename Press>
                 broken.recess - min(moved, 0.0F),
                 with<&Surface_surroundings::loose>(broken.surroundings, lying));
     };
-    return moved.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value) ? pressed() : held;
+    return held.ice.value >= 0.0F && (moved.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value)) ? pressed() : held;
 }
 
 // --- [TRACKS]

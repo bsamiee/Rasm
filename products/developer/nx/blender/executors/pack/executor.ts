@@ -52,8 +52,9 @@ const packExecutor = executor(
         const declared = yield* NxWorkspace.decode(BlenderManifest, manifest, BlenderManifest.decoding)(text);
         const required = declared.requiredPlatforms(lock);
         const platforms: readonly string[] = options.platforms ?? required.platforms;
-        const unsupported = required.platforms.length === 0 ? [] : Array.difference(platforms, required.platforms);
-        yield* unsupported.length > 0 ? NxError.of({ _tag: 'Unsupported', expected: required.platforms.join(', '), actual: unsupported.join(', ') }, manifest) : Effect.void;
+        const locked = Record.keys(required.environments);
+        const unsupported = locked.length === 0 ? [] : Array.difference(platforms, locked);
+        yield* unsupported.length > 0 ? NxError.of({ _tag: 'Unsupported', expected: locked.join(', '), actual: unsupported.join(', ') }, manifest) : Effect.void;
         const environments = Record.filter(required.environments, (_, each) => platforms.includes(each));
         const archivePattern = `${Glob.escape(declared.id)}-*.zip`;
         yield* fs.makeDirectory(output, { recursive: true });

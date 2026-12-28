@@ -48,7 +48,7 @@ internal static unsafe class Impressions {
             Printing.Stage { Sheet: var sheet, Wanted: var stage } => Staged(sheet, stage, extent),
             Printing.Rows { Sheet: var sheet, Field: var solved } => Laid(sheet, First(solved)),
             Printing.Bits bits => Exposed(bits, extent),
-            Printing.Overprints { Print: var print } => Drawn(Printed(new PrintedSheet(new Picture.Frame(), extent, Vector2.One, print), []), extent, None, print_role.chart),
+            Printing.Overprints { Print: var print } => Drawn(Printed(new PrintedSheet(new Picture.Frame(), extent, Vector2.One, print), []), extent, None, imaging_print_role.chart),
             Printing.Captured capture => Captured(capture, extent),
             Printing.Form form => Formed(form, extent),
         };
@@ -58,42 +58,42 @@ internal static unsafe class Impressions {
     private static Work Staged(PrintedSheet sheet, PrintStage stage, PixelExtent extent) {
         int groups = (sheet.Print.Plates.Count + 3) / 4;
         return stage switch {
-            PrintStage.Separations => Drawn(Printed(sheet with { Window = None }, Pictured(sheet)), extent, Some(groups), print_role.separations),
-            PrintStage.Plates => Drawn(Printed(sheet, Plates(sheet)), extent, Some(groups), print_role.edges),
-            PrintStage.Impressions => Drawn(Printed(sheet, Plates(sheet)), extent, Some(2 * groups), print_role.impressions),
-            PrintStage.Relief => Drawn(Printed(sheet, Plates(sheet)), extent, None, print_role.relief),
-            PrintStage.Stock => Drawn(Printed(sheet, []), extent, None, print_role.bare_sheet, print_role.place, print_role.stain),
-            PrintStage.Passed => Drawn(Printed(sheet, Plates(sheet)), extent, None, print_role.passed),
-            PrintStage.Surface => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet)), extent, None, print_role.reflectance, print_role.surface, print_role.specular, print_role.transmission),
-            PrintStage.Emission => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet)), extent, None, print_role.emission),
-            PrintStage.Proof => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet)), extent, None, print_role.sheet),
+            PrintStage.Separations => Drawn(Printed(sheet with { Window = None }, Pictured(sheet)), extent, Some(groups), imaging_print_role.separations),
+            PrintStage.Plates => Drawn(Printed(sheet, Plates(sheet)), extent, Some(groups), imaging_print_role.edges),
+            PrintStage.Impressions => Drawn(Printed(sheet, Plates(sheet)), extent, Some(2 * groups), imaging_print_role.impressions),
+            PrintStage.Relief => Drawn(Printed(sheet, Plates(sheet)), extent, None, imaging_print_role.relief),
+            PrintStage.Stock => Drawn(Printed(sheet, []), extent, None, imaging_print_role.bare_sheet, imaging_print_role.place, imaging_print_role.stain),
+            PrintStage.Passed => Drawn(Printed(sheet, Plates(sheet)), extent, None, imaging_print_role.passed),
+            PrintStage.Surface => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet)), extent, None, imaging_print_role.reflectance, imaging_print_role.surface, imaging_print_role.specular, imaging_print_role.transmission),
+            PrintStage.Emission => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet)), extent, None, imaging_print_role.emission),
+            PrintStage.Proof => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet)), extent, None, imaging_print_role.sheet),
         };
     }
 
-    private static Seq<Slot> Pictured(PrintedSheet sheet) => [Slot.Of(print_role.picture, [sheet.Picture]), Slot.Of(print_role.artwork, sheet.Artwork, Planes.Stacked)];
+    private static Seq<Slot> Pictured(PrintedSheet sheet) => [Slot.Of(imaging_print_role.picture, [sheet.Picture]), Slot.Of(imaging_print_role.artwork, sheet.Artwork, Planes.Stacked)];
 
     private static Seq<Slot> Plates(PrintedSheet sheet)
-        => [.. Pictured(sheet), Slot.Of(print_role.toner, sheet.Toner.ToSeq()), Slot.Of(print_role.bends, sheet.Bends.ToSeq()), Slot.Of(print_role.tooth, sheet.Relief.ToSeq()),
-            Slot.Of(print_role.mark, sheet.ScreenPicture.ToSeq()), .. sheet.Motion.Match(
-                Some: motion => Guides(sheet).Add(Slot.Of(print_role.motion, [motion.Vectors])),
+        => [.. Pictured(sheet), Slot.Of(imaging_print_role.toner, sheet.Toner.ToSeq()), Slot.Of(imaging_print_role.bends, sheet.Bends.ToSeq()), Slot.Of(imaging_print_role.tooth, sheet.Relief.ToSeq()),
+            Slot.Of(imaging_print_role.mark, sheet.ScreenPicture.ToSeq()), .. sheet.Motion.Match(
+                Some: motion => Guides(sheet).Add(Slot.Of(imaging_print_role.motion, [motion.Vectors])),
                 None: () => sheet.Rows.Map(static rows => new Slot(First(rows.Field), [rows.Laid], Planes.Separate)))];
 
     private static Seq<Slot> Guides(PrintedSheet sheet)
         => sheet.Rows.IsEmpty ? [] : [
-            Slot.Of(print_role.strokes, sheet.Strokes.IsEmpty ? [] : [WarpMaps.Brushwork(sheet.Strokes, sheet.Picture)]), Slot.Of(print_role.positions, sheet.Positions.ToSeq()),
-            Slot.Of(print_role.normals, sheet.Normals.ToSeq()), Slot.Of(print_role.outlines, sheet.Outlines.ToSeq()),
+            Slot.Of(imaging_print_role.strokes, sheet.Strokes.IsEmpty ? [] : [WarpMaps.Brushwork(sheet.Strokes, sheet.Picture)]), Slot.Of(imaging_print_role.positions, sheet.Positions.ToSeq()),
+            Slot.Of(imaging_print_role.normals, sheet.Normals.ToSeq()), Slot.Of(imaging_print_role.outlines, sheet.Outlines.ToSeq()),
         ];
 
     private static Seq<Slot> Ground(PrintedSheet sheet) {
         Option<SheetSurface> beneath = sheet.Ground.Map(ground => ground.Under(sheet.View));
-        return [Slot.Of(print_role.beneath, beneath.Map(static surface => surface.Reflectance).ToSeq()), Slot.Of(print_role.beneath_relief, beneath.Bind(static surface => surface.Relief).ToSeq()),
-            Slot.Of(print_role.back, sheet.Back.Map(back => back.Behind(sheet.View)).ToSeq()), Slot.Of(print_role.stock, sheet.Formed.Map(static formed => formed.Face).ToSeq()),
-            Slot.Of(print_role.stock_light, sheet.Formed.Map(static formed => formed.Within).ToSeq())];
+        return [Slot.Of(imaging_print_role.beneath, beneath.Map(static surface => surface.Reflectance).ToSeq()), Slot.Of(imaging_print_role.beneath_relief, beneath.Bind(static surface => surface.Relief).ToSeq()),
+            Slot.Of(imaging_print_role.back, sheet.Back.Map(back => back.Behind(sheet.View)).ToSeq()), Slot.Of(imaging_print_role.stock, sheet.Formed.Map(static formed => formed.Face).ToSeq()),
+            Slot.Of(imaging_print_role.stock_light, sheet.Formed.Map(static formed => formed.Within).ToSeq())];
     }
 
     // --- [ROWS]
 
-    private static uint First(int field) => (uint)print_role.rows + 2u * (uint)field;
+    private static uint First(int field) => (uint)imaging_print_role.rows + 2u * (uint)field;
 
     private static Work Laid(PrintedSheet sheet, uint first) {
         Job job = Printed(sheet, Pictured(sheet) + Guides(sheet));
@@ -101,7 +101,7 @@ internal static unsafe class Impressions {
         return new Work.Render(hash => hash.Appended((new XxHash128(), []), (job.Step, first)), (scope, node) =>
             (from made in job.Recorded(scope, roles.Map(static role => (role, new PlannedSource(Option<IMTLTexture>.None))))
              from planes in IO.lift(roles.Traverse(role => made.Find(role).Bind(static held => Optional(Runtime.GetINativeObject<IMTLTexture>(held.Handle, owns: false)))
-                 .ToFin(Fault.Of(MetalReason.Missing, (print_role)role))).As())
+                 .ToFin(Fault.Of(MetalReason.Missing, (imaging_print_role)role))).As())
              from size in IO.lift(PixelExtent.Validated((int)planes[0].Width, (int)planes[0].Height))
              from kept in scope.Produced(node, size, held => scope.Stream.Blit(blit => planes.Map(static (texture, plane) => (Texture: texture, Plane: (nuint)plane))
                  .Iter(row => blit.Copy(row.Texture, 0, 0, held.Texture, row.Plane, 0, 1, 1))), 4 * roles.Count)
@@ -112,12 +112,12 @@ internal static unsafe class Impressions {
 
     private static Work Exposed(Printing.Bits bits, PixelExtent extent) {
         int count = bits.Sheet.Print.Plates.Count;
-        Job job = Printed(bits.Sheet, Plates(bits.Sheet).Add(Slot.Of(print_role.labels, bits.Labels, Planes.Stacked)), Some((bits.Setter, bits.First, extent.Height / count)));
+        Job job = Printed(bits.Sheet, Plates(bits.Sheet).Add(Slot.Of(imaging_print_role.labels, bits.Labels, Planes.Stacked)), Some((bits.Setter, bits.First, extent.Height / count)));
         return Work.Draw((job.Step, count), extent, (scope, _, destination) =>
             (from size in IO.lift(PixelExtent.Validated(extent.Width, extent.Height / count))
              from planes in scope.Scratch(size, 4 * count)
              from stack in Layers(planes)
-             from exposed in job.Recorded(scope, [((uint)print_role.bits, new PlannedSource(Some(stack)))])
+             from exposed in job.Recorded(scope, [((uint)imaging_print_role.bits, new PlannedSource(Some(stack)))])
              from plates in scope.Slices(planes)
              from copied in scope.Copy(destination, plates.Map((plate, index) => (plate, new Rectangle(0, 0, size.Width, size.Height), new Point(0, index * size.Height))))
              select copied).Bracket());

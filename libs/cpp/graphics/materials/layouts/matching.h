@@ -28,12 +28,12 @@ struct Matched_piece {
         const bool drawn = match == material_match_random;
         const bool boxed = match == material_match_box;
         const float2 taken(boxed ? 2.0F : 0.0F, float(rows));
-        const float2 block = metal::floor(safe_div(cell, taken));
-        const float2 place = cell - block * taken;
+        const float2 source = metal::floor(safe_div(cell, taken));
+        const float2 place = cell - source * taken;
         const float2 odd = place - 2.0F * metal::floor(0.5F * place);
         const float2 side = 2.0F * odd - 1.0F;
         return {
-            drawn ? cell : block,
+            drawn ? cell : source,
             drawn   ? 0.0F
             : boxed ? 2.0F * place.y + metal::abs(odd.x - odd.y)
                     : place.y,

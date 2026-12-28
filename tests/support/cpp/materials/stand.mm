@@ -297,14 +297,9 @@ auto shot_of(NSDictionary* stated, float side) -> material_shot {
 
 auto lit(const Stand& stand, NSDictionary* light) -> std::expected<std::shared_ptr<material_lighting>, Compute_error> {
     NSDictionary* const lamp = light[@"distant_lamp"];
-    const auto radius = 0.5F * degree * number(lamp, @"width");
-    const auto radiance = lamp != nil ? number(lamp, @"irradiance_facing_it") / (std::numbers::pi_v<float> * std::sin(radius) * std::sin(radius)) : 0.0F;
-    const metal_light distant{
-        .shape = metal_light_shape_distant,
-        .center = stored(direction(number(lamp, @"elevation"), number(lamp, @"azimuth"))),
-        .angular_radius = radius,
-        .radiance = {.x = radiance, .y = radiance, .z = radiance}
-    };
+    const auto facing = number(lamp, @"irradiance_facing_it");
+    const auto toward = stored(direction(number(lamp, @"elevation"), number(lamp, @"azimuth")));
+    const auto distant = metal_light_facing(metal_light_shape_distant, toward, 0.5F * degree * number(lamp, @"width"), {facing, facing, facing});
     return panorama(stand.device, stand.folder / "block" / text(light[@"panorama"])).and_then([&](id<MTLTexture> surroundings) {
         const material_light_rig rig{
             .lights = {.first = &distant, .count = lamp != nil ? 1U : 0U}, .panorama = (__bridge void*)surroundings, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .size = 1.0F, .side = surrounding_side

@@ -186,11 +186,7 @@ internal sealed record FieldControls {
     [Description("Takes an item it offers by the key of that item, a value of its own kind, or text it can read")]
     private static Fin<IO<Unit>> Dropped<T>(Bound<T> bound, DataTransfer transfer) where T : notnull {
         Func<T, Key> identity = Item.Identifier<T>().IfNone(static () => static item => Item.KeyOf(item));
-        Seq<T> offered = bound.Domain switch {
-            Domain<T>.Offered { Items: var items } => items,
-            Domain<T>.Any or Domain<T>.Measured or Domain<T>.Text or Domain<T>.File
-                => StateShape.Of<T>() is StateShape.Choice { Items: var items } ? toSeq(items.Map(static item => item.Item).OfType<T>()) : [],
-        };
+        Seq<T> offered = Choices<T>.Offered(bound);
         return transfer switch {
             Seq<Seq<Key>> paths => Held(paths.Head.Bind(static path => path.Last).Bind(key => offered.Find(item => identity(item) == key) || Own(key).Filter(_ => offered.IsEmpty))),
             string text => Read(text.Trim()),

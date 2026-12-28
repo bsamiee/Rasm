@@ -36,7 +36,7 @@ private func cumulus(steps: UInt32, halfLife: Float) -> Clouds {
 private func smoke(cells: Int, refinement: Int) -> Fluid {
     var plume = simulation_fluid_source.plain
     (plume.matter.smoke, plume.matter.temperature, plume.rates.smoke, plume.rates.temperature) = (0.02, 330, 20, 20)
-    return Fluid(sources: [Shaped(in: CGRect(x: 0.4, y: 0.8, width: 0.2, height: 0.1), plume)], space: SimulationSpace(cells: cells, across: .open, down: .open), refinement: refinement)
+    return Fluid(sources: [SimulationRow(in: CGRect(x: 0.4, y: 0.8, width: 0.2, height: 0.1), plume)], space: SimulationSpace(cells: cells, across: .open, down: .open), refinement: refinement)
 }
 
 private func ribbons(_ flow: Ribbons.Flow) -> Ribbons {
@@ -78,7 +78,8 @@ extension Workload {
             var field = effect_ground_cover.meadow
             (field.corner, field.area, field.density, field.distance) = (SIMD2(-4, -8), SIMD2(8, 8), 400, 12)
             let cover = GroundCover(
-                [.meadow, .reed], over: field, in: Storm(.shower), light: light, terrain: try await stage.waves(SIMD2(256, 256)), density: try await stage.waves(SIMD2(256, 256), from: 0.7))
+                [.meadow, .reed], over: field, in: Storm(.shower), light: light, terrain: .texture(try await stage.waves(SIMD2(256, 256))),
+                density: .texture(try await stage.waves(SIMD2(256, 256), from: 0.7)))
             let depth = try stage.device.texture(.depth32Float, stage.size.x, stage.size.y, usage: .renderTarget, storage: .private)
             let attachments = MTL4RenderPassDescriptor.color(stage.output, load: .clear)
             (attachments.depthAttachment.texture, attachments.depthAttachment.loadAction, attachments.depthAttachment.storeAction) = (depth, .clear, .store)
@@ -121,8 +122,8 @@ extension Workload {
                 system.sources = [.burst(in: CGRect(x: 0.5, y: 0.7, width: 0, height: 0), .init(burst: 1_024, on: 0.6, off: 0.6), of: birth)]
             }, "bursts-of-1024"
         ).shows(light: 0.9...2, detail: 0.9...1.6, changed: 1e-4...0.5)
-        Self(BokehParticles(), "lens-discs").shows(light: 0.7...3, detail: 0.3...1.5, changed: 0.02...1)
-        Self(FluidDust(), "motes").shows(light: 1.00001...1.3, detail: 0.9...1.5, changed: 1e-4...0.8)
+        Self(Population.bokeh, "lens-discs").shows(light: 0.7...3, detail: 0.3...1.5, changed: 0.02...1)
+        Self(Population.dust, "motes").shows(light: 1.00001...1.3, detail: 0.9...1.5, changed: 1e-4...0.8)
         Self(ribbons(.swirls(across: 1.0 / 6)), "2048-by-swirls").with { ribbons in ribbons.costs = [.timed, .counted] }.shows(light: 1.00001...3, detail: 0.9...2, changed: 5e-4...0.98)
         Self("2048-by-field") { stage in ribbons(.field(.picture(.texture(try await stage.vortex())))) }.shows(light: 1.00001...3, detail: 0.9...2, changed: 5e-4...0.98)
         Self("2048-by-volume") { stage in

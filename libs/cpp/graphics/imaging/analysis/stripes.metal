@@ -254,16 +254,13 @@ struct Stripe_solution {
     const Outline_marks marks{outlines};
     const auto closed = [&](const float2 step) { return marks.between(at / extent, (at + step) / extent); };
     const float4 found = metal::is_null_texture(directions) ? float4(0.0F) : directions.sample(picture_uv, at / extent);
-    const float2 turn = Orientation::doubled(found.xyz);
-    const float coherence = metal::length(turn);
-    const auto trusted = [&](const float shown) { return record.course.following * metal::smoothstep(0.05F, 0.4F, shown); };
-    const float share = trusted(coherence);
-    const float2 form = Orientation::of(metal::mix(bearing(2.0F * record.course.hand), safe_div(turn, float2(coherence)), share)).along;
+    const float trust = record.course.following * Orientation::trust(metal::min(Orientation::of(found.xyz).coherence, found.w));
+    const float2 form = Orientation::led(found.xyz, record.course.hand, record.course.following).along;
     const float2 facing = rotation(record.angle) * metal::copysign(1.0F, metal::dot(form, bearing(record.course.hand))) * form;
     const float darkness = metal::is_null_texture(tone) ? record.middle : metal::saturate(record.ground + metal::dot(float4(record.tone), tone.sample(picture_uv, at / extent)));
     const float2 closer = metal::clamp(metal::powr(float2(metal::max(darkness / record.middle, FLT_MIN)), float2(record.crowding)), float2(1.0F / record.reach), float2(record.reach)) / record.spacing;
     const bool4 links(closed(float2(1.0F, 0.0F)), closed(float2(-1.0F, 0.0F)), closed(float2(0.0F, 1.0F)), closed(float2(0.0F, -1.0F)));
-    output.write(Stripe_wave::stored(float3(float2(-facing.y, facing.x) * closer.x, closer.y / record.pitch), metal::max(trusted(metal::min(coherence, found.w)), least_trust), links), position);
+    output.write(Stripe_wave::stored(float3(float2(-facing.y, facing.x) * closer.x, closer.y / record.pitch), metal::max(trust, least_trust), links), position);
 }
 
 [[kernel]] void imaging_stripe_history(metal::texture2d<float, metal::access::write> output [[texture(0)]],

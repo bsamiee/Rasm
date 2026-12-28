@@ -327,13 +327,44 @@
         "swept_path": {
             "width": 2.5,
             "synonyms": ["cleared path in snow", "snow on a swept path", "paw prints in old snow"],
-            "source": "Two falls by studies/evidence/masonry/ground.md [05]. A dog crossed the first on a crust, leaves blew over it, a broom 1.2 m wide pushed a third of what it took aside, it snowed again, a mild day thawed it and a clear night froze the water. The order and the amounts are choices. Hand the chain another path, in meters from its middle line",
+            "source": "Two falls by studies/evidence/masonry/ground.md [05]. A dog crossed the first on a crust, leaves blew over it, a broom 1.2 m wide took leaves and snow and pushed a third of the snow aside, it snowed again, a mild day thawed it and a clear night froze the water. The order and the amounts are choices. Hand the chain another path, in meters from its middle line",
             "fields": { "path": { "stage": "field_combination", "operation": "apart", "first": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 0.0, 0.0], "end": [2.5, 0.0, 0.0] }, "other": 0.9, "share": 1.0 } },
             "stages": [
                 { "stage": "material_snow", "base": "fresh", "name": "first_fall", "fall": 0.12, "age": 0.05, "snow": { "moisture": 0.35 } },
                 { "stage": "material_snow", "base": "crust" },
                 { "stage": "material_tracks", "base": "dog", "lanes": { "spacing": 1.2, "share": 1.0 }, "breaking": { "base": "crushed", "depth": 0.004 } },
-                { "stage": "material_litter", "base": "dry_leaves" },
+                {
+                    "stage": "material_litter",
+                    "base": "dry_leaves",
+                    "leaves": {
+                        "oak": {
+                            "heap": {
+                                "clustering": {
+                                    "rich": {
+                                        "field": "path",
+                                        "knots": [
+                                            [0.6, 0.0],
+                                            [0.8, 1.0]
+                                        ]
+                                    }
+                                }
+                            }
+                        },
+                        "beech": {
+                            "heap": {
+                                "clustering": {
+                                    "rich": {
+                                        "field": "path",
+                                        "knots": [
+                                            [0.6, 0.0],
+                                            [0.8, 1.0]
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 { "stage": "material_wiping", "name": "sweeping", "path": "path", "width": 1.2, "margin": 0.04, "left": 0.03, "streak": 0.02, "streaking": 0.8, "heaped": 0.3, "seed": 5 },
                 { "stage": "material_snow", "base": "fresh", "name": "second_fall", "fall": 0.04, "age": 0.003, "snow": { "moisture": 0.35, "seed": 4 } },
                 { "stage": "material_thaw", "base": "mild_night" },

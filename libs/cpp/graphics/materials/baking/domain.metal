@@ -23,7 +23,7 @@ namespace {
 
 MEANING("What is given of a surface, over what it holds. Once it is formed, what is given of the finished one is stated again") [[gnu::always_inline]] inline auto stated_on(
     const Surface_state bare, const Supplies known, const bool formed) -> Surface_state {
-    return fold(Steps<material_supplies_most>(material_supply_count), bare, [&](const uint index, const Surface_state held) __attribute__((always_inline)) {
+    return fold(Steps<material_supplies_most>(material_supply_count()), bare, [&](const uint index, const Surface_state held) __attribute__((always_inline)) {
         const uint property = known.rows[index].property;
         const auto given = [&]() __attribute__((always_inline)) {
             const bool named = material_property_is_identity(property);
@@ -51,14 +51,15 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     const device material_set_unit* rows [[buffer(5)]],
     const device field_tree* outlines [[buffer(6)]],
     const device Surface_location* places [[buffer(7)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
+    const device Region* regions [[buffer(8)]],
+    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const float2 step(region.domain.texel_size);
     const auto stated = [&] { return surface_steps(positions, charts, texel.pixel); };
     const auto flat = [&] { return planar(float3(shading::sample_position(continued_pixel(region, texel.pixel)) * step, 0.0F), step); };
     const auto listed = [&] { return place_of(points[texel.index]).shifted(float3(float2(uint2(region.continued.x, region.continued.y)) * size_of(region), 0.0F)); };
-    const auto shown = [&] { return placed(material_has_points ? listed() : metal::is_null_texture(positions) ? flat() : stated(), region); };
+    const auto shown = [&] { return placed(material_has_points() ? listed() : metal::is_null_texture(positions) ? flat() : stated(), region); };
     const Surface_location place = spread(tiled(places != nullptr ? places[texel.index] : shown(), region), region);
     const Raster_place seat = raster_place(texel.pixel % extent_of(region), place, region);
     const uint2 raster = seat.texel(region.domain, extent_of(region));
@@ -77,18 +78,22 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
         const Material_point own = points[texel.index];
         return Surface_object{own.object, own.instance, own.face};
     };
-    const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(material_has_points ? owner() : Surface_object{region.object, region.instance, region.face});
+    const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(material_has_points() ? owner() : Surface_object{region.object, region.instance, region.face});
     const Surface_state risen = stated_on(bare, known, false);
     const auto drawn = [&] {
         const bool pictured = outlines == nullptr;
         const uint4 entry = pictured ? units.read(raster) : uint4(0U);
-        const bool meshed = entry.x != 0U && !metal::is_null_texture(positions);
-        const Region_plane plane = meshed ? Region_plane::of(positions, charts, entry.w - 1U) : Region_plane{};
+        const bool meshed = entry.x != 0U && regions != nullptr;
+        const Region found = meshed ? regions[entry.x] : Region{};
+        const auto steps = [&] {
+            const Surface_location there = stated();
+            return float2(metal::length(there.dx), metal::length(there.dy));
+        };
         const auto pictured_place = [&] { return Surface_location{float3(seat.at * step, 0.0F), float3(seat.steps[0] * step, 0.0F), float3(seat.steps[1] * step, 0.0F)}; };
-        const Surface_location own = meshed ? plane.laid(within(place, region)) : pictured ? pictured_place() : place;
+        const Surface_location own = meshed ? found.laid(within(place, region)) : pictured ? pictured_place() : place;
         const auto texels = [&]() -> Drawn_edge {
             const float4 edge = distances.read(raster);
-            const float2 slope = edge.yz * float2(region.domain.texel_size);
+            const float2 slope = edge.yz * (regions != nullptr ? steps() : step);
             return {
                 seat.seen(Dual<2>(metal::clamp(edge.x, -FLT_MAX, FLT_MAX) + metal::dot(slope, seat.beside()), slope)),
                 entry.x != 0U ? entry.x : uint(field_none),
@@ -104,11 +109,13 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
         const auto laid = [&] {
             const material_set_unit row = rows[edge.unit];
             const Drawn_unit unit = Drawn_unit::of(row, *stock, own, edge.copy);
-            const auto middle = [&] { return placed(Surface_location{plane.lifted(float2(row.middle) * float2(1.0F, -1.0F)), float3(0.0F), float3(0.0F)}, region).point; };
-            const Surface_unit own_unit = with<&Surface_unit::center>(unit.laid, meshed ? metal::packed_float3(middle()) : unit.laid.center);
+            const auto on_mesh = [&] {
+                const Surface_location middle = placed(Surface_location{float3(found.centroid), float3(found.axis), float3(found.across)}, region);
+                return with<&Surface_unit::center, &Surface_unit::along>(unit.laid, metal::packed_float3(middle.point), metal::packed_float3(middle.dx));
+            };
             return risen
                 .with<&Surface_state::stock, &Surface_state::element, &Surface_state::lot, &Surface_state::unit>(
-                    pictured ? placed(unit.stock, region) : unit.stock, uint(row.element), uint(row.lot), own_unit)
+                    pictured ? placed(unit.stock, region) : unit.stock, uint(row.element), uint(row.lot), meshed ? on_mesh() : unit.laid)
                 .raised(unit.lift);
         };
         return (edge.unit != field_none ? laid() : risen).with<&Surface_state::edge>(edge.distance);
@@ -119,7 +126,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
 [[kernel]] void material_finished(constant Material_region& region [[buffer(2)]],
     device Surface_state* state [[buffer(4)]],
     constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const Surface_state held = state[texel.index];
     const Surface_state given = stated_on(held, Supplies{supplies, raster_place(texel.pixel, held.site, region), region}, true);
@@ -128,12 +135,12 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     kept ? void(history.kept[texel.index] = Differential(given.coat)) : void();
 }
 
-[[kernel]] void material_region_units(const device Region* found [[buffer(0)]], device material_set_unit* units [[buffer(3)]]) {
+[[kernel]] void material_region_units(const device Region* found [[buffer(0)]], constant uint& rolled [[buffer(1)]], device material_set_unit* units [[buffer(3)]]) {
     const uint entry = grid_index().x;
     const Region own = found[entry];
     material_set_unit unit{};
-    unit.middle = packed_float2(raster_up(float3(float2(own.centroid), 0.0F)).xy);
-    unit.along = packed_float2(raster_up(float3(float2(own.axis), 0.0F)).xy);
+    unit.middle = packed_float2(raster_up(rolled != 0U ? float3(0.0F) : float3(own.centroid)).xy);
+    unit.along = packed_float2(raster_up(rolled != 0U ? float3(1.0F, 0.0F, 0.0F) : float3(own.axis)).xy);
     unit.size = packed_float2(2.0F * float2(own.half_extent));
     unit.element = own.key + 1U;
     units[entry] = unit;

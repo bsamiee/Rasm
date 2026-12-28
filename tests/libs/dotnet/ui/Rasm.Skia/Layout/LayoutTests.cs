@@ -217,20 +217,20 @@ public sealed class LayoutTests(RasterFixture ui) {
 
     [Fact]
     public void WeightedTracksShareTheirEdgesThroughoutMotion() {
-        TrackPartition first = TrackPartition.Weighted([Fraction.MaxValue, Fraction.Half, Fraction.Half]);
-        TrackPartition last = TrackPartition.Weighted([Fraction.Half, Fraction.Half, Fraction.MaxValue]);
+        TrackPartition first = TrackPartition.FromWidths([1f, 0.5f, 0.5f]);
+        TrackPartition last = TrackPartition.FromWidths([0.5f, 0.5f, 1f]);
 
         Assert.Equal([(0f, 0.5f), (0.5f, 0.75f), (0.75f, 1f)], first.Spans);
         Assert.Equal([(0f, 0.375f), (0.375f, 0.625f), (0.625f, 1f)], first.Toward(last, 0.5f).Map(static tracks => tracks.Spans).IfNone([]));
         Assert.Equal(0.25f, first.Distance(last));
-        Assert.True(first.Toward(TrackPartition.Weighted([Fraction.MaxValue]), 0.5f).IsNone);
+        Assert.True(first.Toward(TrackPartition.FromWidths([1f]), 0.5f).IsNone);
     }
 
     [Fact]
     public void EmptyAndWeightlessTracksHaveDefinedExtents() {
-        Assert.Empty(TrackPartition.Weighted([]).Spans);
-        Assert.Equal([(0f, 0.5f), (0.5f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MinValue]).Spans);
-        Assert.Equal([(0f, 0f), (0f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MaxValue]).Spans);
+        Assert.Empty(TrackPartition.FromWidths([]).Spans);
+        Assert.Equal([(0f, 0.5f), (0.5f, 1f)], TrackPartition.FromWidths([0f, 0f]).Spans);
+        Assert.Equal([(0f, 0f), (0f, 1f)], TrackPartition.FromWidths([0f, 1f]).Spans);
     }
 
     [Fact]
@@ -251,12 +251,12 @@ public sealed class LayoutTests(RasterFixture ui) {
             });
         });
 
-    private static Limits Within(float least, float most) => new(Some(new StyleLength(least)), Some(new StyleLength(most)));
+    private static Sizing Within(Sizing track, float least, float most) => track with { Min = new StyleLength(least), Max = new StyleLength(most) };
 
     [Fact]
     public void AnInvertedMaximumCannotShrinkATrackBelowItsMinimum()
         => Gen.Int[1, 200].Sample(least => {
-            Sizing track = Sizing.Content with { Limits = Within(least, least - 1) };
+            Sizing track = Within(Sizing.Content, least, least - 1);
 
             Assert.Equal(least, Assert.Single(Sizing.Shared([track], [least * 2f], least * 3f, ui.Solved)));
             Assert.Equal(least, Assert.Single(Sizing.Shared([(least, least - 1f, 1f)], least * 3f)));
@@ -269,8 +269,8 @@ public sealed class LayoutTests(RasterFixture ui) {
     public void ADeficitShrinksGrowTracksBeforeFitTracksAndStopsAtTheirMinima(float width, float fit, float grow) {
         Seq<Sizing> sizes = [
             Fixed(60f),
-            Sizing.Content with { Limits = Within(20f, 100f) },
-            Sizing.Fill with { Limits = Within(10f, 200f) },
+            Within(Sizing.Content, 20f, 100f),
+            Within(Sizing.Fill, 10f, 200f),
         ];
 
         Expect.Close([60f, fit, grow], Sizing.Shared(sizes, [60f, 80f, 80f], width, ui.Solved).ToArray(), 1e-3f);
@@ -280,7 +280,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     public void SurplusIsDistributedInWeightRatioAfterTheFirstTrackHitsItsCap()
         => Gen.Int[15, 70].Select(Gen.Int[1, 14]).Sample((units, cap) => {
             Seq<Sizing> sizes = [
-                Sizing.Fill with { Limits = Within(0f, cap) },
+                Within(Sizing.Fill, 0f, cap),
                 Sizing.Fill,
                 new Sizing.Grow(Factor.Validated(2f).ThrowIfFail()),
             ];

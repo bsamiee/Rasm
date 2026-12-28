@@ -8,5 +8,6 @@ module VectorLayout {
     exclude header "drawings.hpp"
     exclude header "paths.hpp"
     exclude header "picture.h"
+    exclude header "strokes.hpp"
     export *
 }

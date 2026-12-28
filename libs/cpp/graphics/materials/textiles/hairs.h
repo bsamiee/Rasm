@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fibers.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/fields/field.h"
@@ -39,19 +40,34 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(form) material_hairs {
 #ifdef __METAL_VERSION__
     template <uint Visits = material_strand_visits>
     auto brushed(const Surface_state held, const Dual<2> opacity) const -> struct Cloth_layer;
+
+    MEANING("Hairs that stand out from the edge of a piece, a pitch apart, their density the share of places along it that hold one. The air past the edge shows them alone") auto fringed(
+        const Surface_state held) const -> Surface_state;
 #endif
     STAGE
 } material_hairs;
 
+typedef struct ROLE(wear, 0.05F) SUBJECT(age) material_pilling {
+    material_marks pills MEANING("Lumps rubbed fibers wound themselves into, their depth below 0, crowded where the cloth is rubbed most");
+    float fiber PARAMETER(parameter_unit_meter, 0.000001F, 0.001F, "Diameter of the fibers wound into it");
+    float pale PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye a pill lost");
+    STAGE
+} material_pilling;
+
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -108,6 +124,53 @@ inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opac
     return {fuzz > 0.0F ? fine() : covered, layer.opacity};
 }
 
+[[gnu::always_inline]] inline auto material_hairs::fringed(const Surface_state held) const -> Surface_state {
+    constexpr float seated = 0.1F;
+    const Surface_location at = held.stock;
+    const material_strands cut = with<&material_strands::length, &material_strands::length_spread>(strands, strands.length * (1.0F - shorn), 0.0F);
+    const float2 rate = held.edge.pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy))).slope;
+    const float2 out = safe_normalize(rate);
+    const float2 aside(-out.y, out.x);
+    const float steep = metal::length(rate);
+    const Dual<2> beyond = held.edge * safe_div(1.0F, steep);
+    const float longest = cut.length * metal::exp2(strands.length_spread);
+    const float turned = metal::sin(metal::min(metal::abs(strands.orientation) + strands.orientation_spread, M_PI_2_F));
+    const float reach = metal::max(1.25F * longest * turned, strands.pitch);
+    const auto standing = [&] {
+        const Boolean_model law{.share = M_PI_F * reach / strands.pitch, .size = 2.0F * reach};
+        const float far = 1.0F - metal::min(strands.density * strands.width / strands.pitch, 1.0F) * metal::saturate(1.0F - beyond.value / longest) * shape_coverage(-beyond).value;
+        const auto grown = [&](const Strand_sample before, const Boolean_element<2> site) {
+            const float2 apart = site.local.value() * site.radius;
+            const float length = cut.length * metal::exp2(strands.length_spread * triangular_quantile(site.draw.y));
+            const Strand_guide path{beyond - (0.5F - seated) * length, Dual<2>(metal::dot(apart, aside), at.differential(float3(aside, 0.0F))), false};
+            const bool rooted = site.draw.x < strands.density && 2.0F * metal::abs(metal::dot(apart, out)) < site.radius;
+            return rooted ? before + with<&material_strands::length>(cut, length).placed(path, site.words.x, 1.0F, fiber) : before;
+        };
+        const auto seen = [&](const Strand_sample, const Strand_sample drawn, const Boolean_level level) {
+            return with<&Strand_sample::clear, &Strand_sample::edge>(drawn, metal::mix(far, drawn.clear, level.seen), drawn.edge * level.seen);
+        };
+        const Strand_sample sample = boolean_fold<2>(law, at.shifted(float3(-out * beyond.value, 0.0F)), branch(strands.seed, 1U), Strand_sample{}, grown, seen);
+        const float3 tint = metal::mix(held.surface.base.rgb, color(metal::saturate(beyond.value / longest), 0.0F, sample.element, 1.0F), paling);
+        return sample.coverage() > 0.0F ? laid_fibers(held, sample, fiber, tint, out * raster_plane(at), 1.0F) : held;
+    };
+    return strands.active() && strands.pitch * steep > 0.0F && beyond.value < longest + at.footprint() && beyond.value > -longest ? standing() : held;
+}
+
 inline auto material_hairs::operator()(const Surface_state held) const -> Surface_state { return brushed(held, held.surface.opacity).state; }
+
+// --- [PILLS]
+
+[[gnu::always_inline]] inline auto material_pilling::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float strands = 3.0F;
+    constexpr float relief = 0.3F;
+    const auto rolled = [&] {
+        const Surface_location at = held.stock;
+        const Impression lumps = pills.landed(at);
+        const Dual<2> wound = undulation(at, float3(strands * fiber), branch(pills.seed, 72U)) * relief;
+        const float left = metal::mix(1.0F, (1.0F - pale) * metal::exp(-wound.value), lumps.pressed.value);
+        return redyed(held, [&](const Band_spectrum own) { return own * left; }).raised(lumps.rise * (1.0F + wound * metal::abs(pills.depth)));
+    };
+    return pills.active() ? rolled() : held;
+}
 
 #endif

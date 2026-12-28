@@ -21,12 +21,23 @@
         "curtain_link": { "wire": { "width": 0.002, "thickness": 0.002, "rounding": 1.0 }, "place": [0.25, 0.5], "radius": 0.003, "lean": 0.7854, "length": 0.008, "join": { "place": 0.14, "gap": 0.0002 } }
     },
     "material_mail": {
+        "butted": {
+            "source": "Links of 1.6 mm wire wound on an 8 mm rod and pressed shut, four through one",
+            "links": [{ "name": "ring", "base": "butted_ring" }],
+            "answer": [0.5, 0.5],
+            "cell": [0.0114, 0.0074],
+            "tolerance": 0.0001,
+            "slack": 0.04,
+            "irregularity": 0.006,
+            "worn": 0.3,
+            "rub": 0.0004,
+            "coil": 6.0,
+            "seed": 3
+        },
         "riveted": {
             "source": "Gauntlet, England, 1500s, Cleveland Museum of Art 1921.1255, CC0: links 6 mm across of 0.9 mm wire, laps 3 by 1.9 mm, most at the left end. Read off the scan to about 10%, pitches of 6.2 and 5 mm closed up by 4% so links clear each other",
-            "links": [
-                { "name": "proud", "base": "riveted_ring" },
-                { "name": "shy", "base": "riveted_ring", "place": [0.75, 0.75], "lean": -0.505, "join": { "place": 0.54 } }
-            ],
+            "base": "butted",
+            "links": [{ "name": "ring", "base": "riveted_ring" }],
             "cell": [0.00605, 0.00478],
             "tolerance": 4e-5,
             "slack": 0.05,
@@ -36,15 +47,12 @@
             "reach": 0.05,
             "worn": 0.6,
             "rub": 0.0003,
-            "coil": 6.0,
             "seed": 1
         },
         "flat_riveted": {
             "source": "Panel of mail, Cleveland Museum of Art 1916.1971, CC0: flat links 8.3 mm across of a band 1.2 to 1.4 mm wide, laps 3.3 by 2 mm with a pointed end, 8.24 mm along a row and 6.61 mm between rows by autocorrelation. The thickness of the band is an estimate, as only early solid rings were found measured both ways, 1.7 by 1.2 mm at Slite and 1.5 by 1.2 mm at Giecz",
-            "links": [
-                { "name": "proud", "base": "flat_ring" },
-                { "name": "shy", "base": "flat_ring", "place": [0.75, 0.75], "lean": -0.48, "join": { "place": 0.55 } }
-            ],
+            "base": "butted",
+            "links": [{ "name": "ring", "base": "flat_ring" }],
             "cell": [0.0083, 0.0066],
             "tolerance": 4e-5,
             "slack": 0.05,
@@ -53,12 +61,11 @@
             "drift": 0.0003,
             "reach": 0.06,
             "worn": 0.6,
-            "rub": 0.0004,
-            "coil": 6.0,
             "seed": 12
         },
         "alternating": {
             "source": "Brass border of the same gauntlet: punched links 6.8 mm across of a flat band 1.15 mm wide, between links of 1 mm wire closed by steel rivets with a round head. The thickness of the band is an estimate, and pitches of 6.4 and 5 mm closed up by 3 and 9%",
+            "base": "butted",
             "links": [
                 { "name": "punched", "wire": { "width": 0.00115, "thickness": 0.0005, "rounding": 0.15 }, "place": [0.25, 0.25], "radius": 0.0028, "lean": 0.53 },
                 { "name": "riveted", "base": "riveted_ring", "wire": { "width": 0.00095, "thickness": 0.00095 }, "place": [0.75, 0.75], "radius": 0.00245, "lean": -0.52, "join": { "place": 0.54, "length": 0.0025, "swell": 0.95, "rivet": 0.00067, "head": "domed_rivet" } }
@@ -72,81 +79,43 @@
             "reach": 0.05,
             "worn": 0.5,
             "rub": 0.00025,
-            "coil": 6.0,
-            "seed": 2
+            "seed": 2,
+            "answer": [0.0, 0.0]
         },
-        "collar": { "source": "Rows close up to 0.72 of their pitch at the hem of a mail collar, the Met 24177, CC0. How fast they open above it is an estimate", "base": "riveted", "opening": [0.72, 1.0], "hanging": 0.04 },
+        "collar": { "source": "Rows close up to 0.72 of their pitch at the hem of a mail collar, the Met 24177, CC0. How fast they open above it is an estimate", "base": "riveted", "length": 0.13, "opening": [0.72, 1.0], "hanging": 0.04 },
         "lacquered_collar": {
             "source": "Collar of a half mask, 1615 to 1868, the Met 24177, CC0: butted links 6.5 to 7.2 mm wide of round wire 1.05 to 1.2 mm, each through four others, every 7.9 mm along a row. Rows lie 4.6 mm apart at the top and 3.3 mm near the hem",
-            "links": [
-                { "name": "proud", "base": "butted_ring", "wire": { "width": 0.00112, "thickness": 0.00112 }, "radius": 0.00287 },
-                { "name": "shy", "base": "butted_ring", "wire": { "width": 0.00112, "thickness": 0.00112 }, "radius": 0.00287, "place": [0.75, 0.75], "lean": -0.55 }
-            ],
+            "base": "butted",
+            "links": [{ "name": "ring", "base": "butted_ring", "wire": { "width": 0.00112, "thickness": 0.00112 }, "radius": 0.00287 }],
             "cell": [0.0079, 0.0046],
             "opening": [0.72, 1.0],
             "hanging": 0.04,
             "tolerance": 8e-5,
-            "slack": 0.04,
             "irregularity": 0.008,
             "drift": 0.0002,
             "reach": 0.05,
-            "worn": 0.3,
             "rub": 0.0003,
-            "coil": 6.0,
-            "seed": 13
+            "seed": 13,
+            "length": 0.13
         },
-        "butted": {
-            "source": "Links of 1.6 mm wire wound on an 8 mm rod and pressed shut, four through one",
-            "links": [
-                { "name": "proud", "base": "butted_ring" },
-                { "name": "shy", "base": "butted_ring", "place": [0.75, 0.75], "lean": -0.55 }
-            ],
-            "cell": [0.0114, 0.0074],
-            "tolerance": 0.0001,
-            "slack": 0.04,
-            "irregularity": 0.006,
-            "worn": 0.3,
-            "rub": 0.0004,
-            "coil": 6.0,
-            "seed": 3
-        },
-        "butcher": {
-            "source": "Welded links 4.2 mm across in 0.55 mm stainless wire, Niroflex 2000",
-            "links": [
-                { "name": "proud", "base": "welded_ring" },
-                { "name": "shy", "base": "welded_ring", "place": [0.75, 0.75], "lean": -0.65 }
-            ],
-            "cell": [0.0043, 0.0024],
-            "tolerance": 3e-5,
-            "slack": 0.03,
-            "irregularity": 0.004,
-            "worn": 0.4,
-            "rub": 0.00012,
-            "coil": 6.0,
-            "seed": 4
-        },
+        "butcher": { "source": "Welded links 4.2 mm across in 0.55 mm stainless wire, Niroflex 2000", "base": "butted", "links": [{ "name": "ring", "base": "welded_ring" }], "cell": [0.0043, 0.0024], "tolerance": 3e-5, "slack": 0.03, "irregularity": 0.004, "worn": 0.4, "rub": 0.00012, "seed": 4 },
         "six_in_one": {
             "source": "Six links through one, as in standards and collars. Neighbors shingle, so each link turns out of its row. Sizes are estimates",
-            "links": [
-                { "name": "proud", "base": "collar_ring" },
-                { "name": "shy", "base": "collar_ring", "place": [0.25, 0.75], "lean": -0.63 }
-            ],
+            "base": "butted",
+            "links": [{ "name": "ring", "base": "collar_ring" }],
             "cell": [0.0074, 0.0086],
             "tolerance": 8e-5,
             "slack": 0.02,
-            "irregularity": 0.006,
             "worn": 0.5,
-            "rub": 0.0004,
-            "coil": 6.0,
-            "seed": 5
+            "seed": 5,
+            "answer": [0.0, 0.5]
         },
         "paired": {
             "source": "Two links wherever four through one has one, called king's mail. Sizes are estimates",
+            "base": "butted",
             "links": [
-                { "name": "proud_upper", "base": "doubled_ring" },
-                { "name": "proud_lower", "base": "doubled_ring", "place": [0.25, 0.289], "rise": -0.000479 },
-                { "name": "shy_upper", "base": "doubled_ring", "place": [0.75, 0.789], "lean": -0.6 },
-                { "name": "shy_lower", "base": "doubled_ring", "place": [0.75, 0.711], "lean": -0.6, "rise": -0.000479 }
+                { "name": "upper", "base": "doubled_ring" },
+                { "name": "lower", "base": "doubled_ring", "place": [0.25, 0.289], "rise": -0.000479 }
             ],
             "cell": [0.0126, 0.0084],
             "tolerance": 4e-5,
@@ -154,11 +123,11 @@
             "irregularity": 0.004,
             "worn": 0.4,
             "rub": 0.0003,
-            "coil": 6.0,
             "seed": 6
         },
         "square_kusari": {
             "source": "So-gusari: round links of 1.4 to 1.5 mm wire lying flat, 3 to 3.5 mm inside, each tied to four others by standing ovals, myArmoury on Japanese armour",
+            "base": "butted",
             "links": [
                 { "name": "round", "wire": { "width": 0.00145, "thickness": 0.00145, "rounding": 1.0 }, "place": [0.25, 0.25], "radius": 0.0026 },
                 { "name": "along", "base": "tie_ring", "place": [0.75, 0.25] },
@@ -168,13 +137,13 @@
             "tolerance": 5e-5,
             "slack": 0.05,
             "irregularity": 0.01,
-            "worn": 0.3,
             "rub": 0.0003,
-            "coil": 6.0,
-            "seed": 7
+            "seed": 7,
+            "answer": [0.0, 0.0]
         },
         "hexagonal_kusari": {
             "source": "Hachiman-gusari: each round link tied to six. Sizes are estimates",
+            "base": "butted",
             "links": [
                 { "name": "round", "wire": { "width": 0.0012, "thickness": 0.0012, "rounding": 1.0 }, "place": [0.0, 0.25], "radius": 0.0032 },
                 { "name": "along", "base": "tie_ring", "place": [0.5, 0.25], "radius": 0.0013, "length": 0.0012 },
@@ -186,42 +155,37 @@
             "tolerance": 5e-5,
             "slack": 0.05,
             "irregularity": 0.01,
-            "worn": 0.3,
             "rub": 0.0003,
-            "coil": 6.0,
-            "seed": 8
+            "seed": 8,
+            "answer": [0.0, 0.0]
         },
         "chain": {
             "source": "Short link chain of 6 mm steel, pitch 18.5 mm and 20.4 mm across, DIN 766. Links lie at 45 degrees as on a floor",
-            "links": [
-                { "name": "first", "base": "chain_link" },
-                { "name": "second", "base": "chain_link", "place": [0.75, 0.5], "lean": -0.7854, "join": { "place": 0.63 } }
-            ],
+            "base": "butted",
+            "links": [{ "name": "ring", "base": "chain_link" }],
             "cell": [0.037, 0.05],
             "slack": 0.06,
             "drift": 0.0012,
             "reach": 0.2,
             "worn": 0.8,
             "rub": 0.0015,
-            "coil": 6.0,
-            "seed": 9
+            "seed": 9,
+            "answer": [0.5, 0.0],
+            "tolerance": 0.0
         },
         "chain_curtain": {
             "source": "Rows of 2 mm chain, links 12 mm by 8 mm inside, DIN 5685 A, hung side by side. Their distance is an estimate",
-            "links": [
-                { "name": "first", "base": "curtain_link" },
-                { "name": "second", "base": "curtain_link", "place": [0.75, 0.5], "lean": -0.7854, "join": { "place": 0.64 } }
-            ],
+            "base": "butted",
+            "links": [{ "name": "ring", "base": "curtain_link" }],
             "cell": [0.024, 0.011],
             "direction": 1.5708,
             "tolerance": 0.0002,
             "slack": 0.12,
             "drift": 0.001,
             "reach": 0.12,
-            "worn": 0.3,
             "rub": 0.0005,
-            "coil": 6.0,
-            "seed": 10
+            "seed": 10,
+            "answer": [0.5, 0.0]
         }
     }
 }

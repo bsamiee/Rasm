@@ -8,6 +8,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
 using Rasm.Storage.Digests;
+using Rasm.Traversals;
 
 namespace Rasm.Materials.Meshes;
 
@@ -69,7 +70,7 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
            let texels = new MeshPlaces.Texels(atlas) { Among = (scene, body), Window = part, Detail = Detail }
            from ground in texels.Surface(MeshRows.Positions | (Asks(material_property.facing) ? MeshRows.Facings : MeshRows.None), up: Up)
            let place = new MeasuredPlace(this, scene, body, atlas, texels, ground, part, extent, size, drainage)
-           from planes in toSeq(SurfaceMeasure.Items).Filter(measure => measure.Properties.Exists(Asks)).TraverseM(measure => measure.Planes(place)).As()
+           from planes in toSeq(SurfaceMeasure.Items).Filter(measure => measure.Properties.Exists(Asks)).MapM(measure => measure.Planes(place))
            select new MeasuredSurface(place.Frame(ground.Positions, static at => new Vector4(at.W)), atlas.Pitch,
                planes.Flatten().Filter(plane => Asks(plane.Property)).Strict());
 
@@ -83,7 +84,7 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
         PixelExtent size = measured.IfNone(extent);
         SurfaceMeasures asked = this with { Properties = Reads(program.Design).Filter(property => property is not material_property.convexity || !program.Radii.IsEmpty).Strict(), Radii = Some(program.Radii) };
         return from found in (from made in MeshShape.Prepared(bodies)
-                              from shapes in made.TraverseM(static shape => use(() => shape)).As()
+                              from shapes in made.MapM(static shape => use(() => shape))
                               from scene in use(MeshScene.Of(shapes.Map(static shape => new MeshPlacement(shape)).Strict()))
                               from atlas in use(shapes[body].Atlas(new Size(size.Width, size.Height)))
                               from surface in asked.Over(scene, body, atlas)

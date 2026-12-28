@@ -22,8 +22,8 @@ from rasm.materials.designs.commands import open_material_design, save_material_
 from rasm.materials.designs.definitions import Offered
 from rasm.materials.designs.rows import DesignRows
 from rasm.materials.forming.menus import ProcessMenu
-from rasm.materials.gallery import keep_active_material, MaterialFinder, QUERY
-from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx
+from rasm.materials.gallery import keep_active_material, material_finder, QUERY
+from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx, render_materialx
 from rasm.materials.texture_maps.imports import import_texture_set, make_repeating_material
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
@@ -44,10 +44,9 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
     looks: Path | None = None
     processes: ProcessMenu = ProcessMenu()
 
-    @property
-    def starts(self) -> Menu:
-        """What a material on the active object can start from."""
-        items = (
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        """Returns the ownership of textured materials and their images, then the panel, the menus a material starts from and is exported by, and every tree and command they reach."""
+        starts = (
             Property(DataPath(QUERY, "show")),
             Button(open_material_design, text="Design File..."),
             Button(PopupTarget.menu(self.processes.key), text="Processes"),
@@ -56,25 +55,20 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
             Button(import_materialx, text="MaterialX..."),
             Button(import_material_atlas, text="Baked Planes..."),
         )
-        return Menu(key="start_material", title="Start From", description="Give the active object a material", items=items, condition=ACTIVE_OBJECT)
-
-    @property
-    def exports(self) -> Menu:
-        """Files the material of the active object is kept or handed on as."""
-        items = (
+        exports = (
             Button(keep_active_material, text="Asset Library..."),
             Button(save_material_design, text="Design..."),
             Button(export_material_textures, text="Texture Set..."),
             Button(export_materialx, text="MaterialX..."),
+            Button(render_materialx, text="MaterialX Graph as Images..."),
             Button(export_material_atlas, text="Baked Planes..."),
         )
-        return Menu(key="export_material", title="Export", description="Write the material of the active object to files", items=items, condition=ACTIVE_OBJECT)
-
-    def declarations(self, _addon: Addon, /) -> Declarations:
-        """Returns the ownership of textured materials and their images, then the panel, the menus and every tree and command they reach."""
-        menus = Button(self.starts), Button(self.exports)
+        menus = (
+            Button(Menu(key="start_material", title="Start From", description="Give the active object a material", items=starts, condition=ACTIVE_OBJECT)),
+            Button(Menu(key="export_material", title="Export", description="Write the material of the active object to files", items=exports, condition=ACTIVE_OBJECT)),
+        )
         place = EditorRegion(space="PROPERTIES", region="WINDOW", context="material")
-        library = Panel(key="material_library", title="Library", items=(MaterialFinder(self.looks),), expanded=DataPath(QUERY, "show"))
+        library = Panel(key="material_library", title="Library", items=(material_finder(self.looks),), expanded=DataPath(QUERY, "show"))
         design = Panel(key="material_design", title="Design", items=(Layout.row(*menus, align=True), Layout(library, DesignRows(self.listing), visible=Offered())), at=(place,))
         return (
             Textured.ownership,

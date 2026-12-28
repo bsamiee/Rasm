@@ -5,6 +5,7 @@ project(rasm-meshes VERSION 0.1.0 DESCRIPTION "Measure curvature, shelter, thick
 find_package(Eigen3 CONFIG REQUIRED GLOBAL)
 find_package(embree CONFIG REQUIRED GLOBAL)
 find_package(TBB CONFIG REQUIRED GLOBAL)
+find_package(xxHash CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -15,9 +16,9 @@ target_interface(${PROJECT_NAME})
 target_exports(${PROJECT_NAME} mesh_)
 target_link_libraries(
     ${PROJECT_NAME}
-    PRIVATE Eigen3::Eigen embree rasm-outcomes rasm-shading TBB::tbb
+    PRIVATE Eigen3::Eigen embree rasm-outcomes rasm-shading TBB::tbb xxHash::xxhash
 )
 
 # --- [LISTING]
 
-target_listing(${PROJECT_NAME} EXPORTS mesh_ PACKAGES ${PROJECT_NAME} FROM graphics/shading)
+target_listing(${PROJECT_NAME} geometry/meshes EXPORTS mesh_)

@@ -208,7 +208,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         vector_query* asked = &query;
         return picture.Retained(address => {
             void* error = null;
-            return NativeMethods.vector_picture_query((vector_picture*)address, asked, (void*)(nint)points.Handle, (void*)(nint)hits.Handle, null, null, &error).Answered(error, nameof(Hits));
+            return NativeMethods.vector_picture_query((vector_picture*)address, asked, (void*)(nint)points.Handle, (void*)(nint)hits.Handle, commands: null, retained: null, &error).Answered(error, nameof(Hits));
         });
     }
 
@@ -231,7 +231,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                    void* retained = null;
                    void* error = null;
                    scheduling_commands into = new() { current = (void*)(nint)encoder.Handle, attachments = stated };
-        Fin<Unit> blended = NativeMethods.vector_picture_draw((vector_picture*)address, null, &into, &retained, &error).Answered(error, nameof(PassAttachments));
+        Fin<Unit> blended = NativeMethods.vector_picture_draw((vector_picture*)address, results: null, &into, &retained, &error).Answered(error, nameof(PassAttachments));
         ignore(Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)).Iter(owner => commands.Keep(owner)));
         return blended;
     }))).As()

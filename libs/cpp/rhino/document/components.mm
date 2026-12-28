@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
@@ -41,6 +42,7 @@
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
+using data::outcomes::find;
 using data::outcomes::fold;
 using data::outcomes::One_of;
 using data::outcomes::Overloaded;
@@ -468,8 +470,7 @@ auto builtin_linetype(int index) -> std::optional<const ON_Linetype&> {
         &ON_Linetype::Border,
         &ON_Linetype::Dots
     };
-    const auto found = std::ranges::find_if(builtins, [index](const ON_Linetype* item) { return item->Index() == index; });
-    return found == builtins.end() ? std::nullopt : std::optional<const ON_Linetype&>{**found};
+    return find(builtins, [index](const ON_Linetype* item) { return item->Index() == index; }).transform([](const ON_Linetype* item) static -> const ON_Linetype& { return *item; });
 }
 
 auto settings_of(const CRhinoDoc& doc, const ON_Layer& layer, values::Text_rows& texts) -> std::expected<rhino_layer_settings, values::Rhino_error> {

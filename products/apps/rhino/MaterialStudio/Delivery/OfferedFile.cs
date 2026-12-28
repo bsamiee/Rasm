@@ -101,8 +101,8 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
                 Succ: rows => new Item<OfferedFile>(Name) {
                     Note = Some(Summary(rows)),
                     Body = rows.IsEmpty ? [] : [new Group<OfferedFile>(rows.Map<Row<OfferedFile>>(loss =>
-                        Row.Show<OfferedFile>(loss.Property.Channel.Title, _ => new View.Text(Told(loss)) { Role = TypeRole.Note }) with {
-                            Key = new Key.Named(loss.Property.Channel.Name).Under(new Key.Named(loss.Reader)),
+                        Row.Show<OfferedFile>(loss.Property.Title, _ => new View.Text(Told(loss)) { Role = TypeRole.Note }) with {
+                            Key = new Key.Named($"{loss.Property}").Under(new Key.Named(loss.Reader)),
                         })) { Name = "What it leaves behind" }],
                 },
                 Fail: error => new Item<OfferedFile>(Name) { Note = error.Message }),
@@ -117,6 +117,6 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
             (var left, var close) => $"Leaves out {left}, approximates {close}",
         };
 
-        static string Named(Seq<PropertyFidelity> rows) => string.Join(", ", rows.Map(static loss => loss.Property.Channel.Title.ToLowerInvariant()).Distinct());
+        static string Named(Seq<PropertyFidelity> rows) => string.Join(", ", rows.Map(static loss => loss.Property.Title.ToLowerInvariant()).Distinct());
     }
 }

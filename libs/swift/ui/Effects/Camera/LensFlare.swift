@@ -45,7 +45,7 @@ public import SwiftUI
         let apart = shown.compactMap { lamp -> (look: ImageFlare, lamps: [Lamp])? in lamp.look.map { look in (look, [lamp]) } }
         return (alike.lamps.isEmpty ? apart : [alike] + apart).map { look, lamps in
             var drawn = look
-            (drawn.flare.lens.pupil, drawn.flare.seconds) = (look.flare.lens.pupil.closed(), Float(frame.context.time))
+            (drawn.flare.lens, drawn.flare.seconds) = (look.flare.lens.stopped(over: size, pixelLength: frame.context.pixelLength), Float(frame.context.time))
             drawn.elements = look.elements.map { element in
                 var row = element.scaled(by: unit)
                 row.shimmer += Float(shimmersPerSecond)

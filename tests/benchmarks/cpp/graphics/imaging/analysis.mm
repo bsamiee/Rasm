@@ -18,10 +18,10 @@
 extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
 #include "graphics/imaging/analysis/motion.h"
-#include "graphics/imaging/analysis/presets.h"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/color/measures.h"
+#include "graphics/imaging/presets.h"
 #include "graphics/shading/color/spaces.h"
 }
 

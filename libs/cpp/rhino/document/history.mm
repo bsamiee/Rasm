@@ -135,10 +135,7 @@ auto read_colors(const Value_slot& slot, const rhino_rows& receiver) -> std::exp
 }
 
 auto read_strings(const Value_slot& slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    return values_at(slot, &ON_HistoryRecord::GetStringValues).and_then([&receiver](const ON_ClassArray<ON_wString>& found) {
-        values::Text_rows texts;
-        return traverse(found, [&texts](const ON_wString& text) { return texts.try_view(text); }).and_then([&receiver](const auto& rows) { return values::answer(receiver, rows); });
-    });
+    return values_at(slot, &ON_HistoryRecord::GetStringValues).and_then([&receiver](const ON_ClassArray<ON_wString>& found) { return values::answer_texts(receiver, found); });
 }
 
 auto read_geometries(const Value_slot& slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
@@ -321,11 +318,11 @@ auto record_of(const ON_UUID& id, const CRhinoDoc& doc) -> std::expected<std::re
     auto records = std::views::concat(std::views::iota(first, std::min(first + 1, count)), std::views::indices(count))
                    | std::views::transform([&table](int index) { return borrowed(table[index]); })
                    | std::views::join;
-    const auto found = std::ranges::find(records, id, &CRhinoHistoryRecord::HistoryRecordId);
-    return present(found == records.end() ? nullptr : &*found, values::Rhino_error::missing).transform([](const CRhinoHistoryRecord& record) static {
-        latest = record.RecordIndex();
-        return std::cref(record);
-    });
+    return present(borrowed(std::ranges::find(records, id, &CRhinoHistoryRecord::HistoryRecordId), records.end()), values::Rhino_error::missing)
+        .transform([](const CRhinoHistoryRecord& record) static {
+            latest = record.RecordIndex();
+            return std::cref(record);
+        });
 }
 
 auto links_in(const CRhinoDoc& doc) -> std::vector<rhino_history_link> {

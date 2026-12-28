@@ -55,7 +55,7 @@ public sealed class QueueTests {
             work.Key(new DocumentStamp([], [(SceneInvalidation.Light, 2u)])),
             (work with { Entry = roof with { Look = Some(Guid.NewGuid()) } }).Key(model),
             (work with { Grade = ViewWork.Encoded(EffectChain.Empty).ThrowIfFail() }).Key(model),
-            (work with { Delivers = true }).Key(model)).Map(static key => key.ThrowIfFail()), StringComparer.Ordinal);
+            (work with { Output = work.Output with { Delivers = true } }).Key(model)).Map(static key => key.ThrowIfFail()), StringComparer.Ordinal);
     }
 
     [Fact]

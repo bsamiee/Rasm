@@ -3,8 +3,10 @@ using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using UnitsNet;
 using static Rasm.Imaging.Shading.ShadingTypes;
 using static Rasm.Materials.MaterialTypes;
@@ -80,12 +82,25 @@ public static class MaterialTexels {
     extension(material_property property) {
         public MaterialChannel Channel => s_channels[property];
 
+        [Description("What a person reads")]
+        public string Title => property.Channel.Title;
+
+        [Description("Numbers it has at each place, a color with a weight having four")]
+        public int Lanes => property.Channel.Lanes;
+
+        [Description("Whether the first three are a color, in linear Rec.709")]
+        public bool IsColor => property.Channel.Color;
+
+        [Description("Unit and limits of its numbers")]
+        public Scale Scale => MaterialEditor.Scaled(property.Channel.Unit, property.Channel.Code, whole: false, usual: None)
+            .Within(property.Channel.Least is float.MinValue ? double.NegativeInfinity : property.Channel.Least, property.Channel.Most is float.MaxValue ? double.PositiveInfinity : property.Channel.Most);
+
         public Seq<material_property> Sources => property.Channel is { Derived: true } derived ? derived.Sources : [property];
 
         [Description("Rows of the surface record it is read from, one bit each, as a bake takes them")]
-        public ulong Rows => property.Sources.Bind(static source => toSeq(source.Lanes)).Fold(0ul, static (rows, lane) => rows | (1ul << (lane / Vector128<float>.Count)));
+        public ulong Rows => property.Sources.Bind(static source => toSeq(source.Floats)).Fold(0ul, static (rows, lane) => rows | (1ul << (lane / Vector128<float>.Count)));
 
-        internal IEnumerable<int> Lanes => Enumerable.Range((int)property, property.Channel.Lanes);
+        internal IEnumerable<int> Floats => Enumerable.Range((int)property, property.Lanes);
     }
 
     // --- [SURFACES]
@@ -130,7 +145,7 @@ public static class MaterialTexels {
     // --- [TEXELS]
 
     extension(material_texel) {
-        public static Seq<MaterialChannel> Stored => s_stored;
+        internal static Seq<MaterialChannel> Stored => s_stored;
 
         public static material_texel Unformed => s_unformed;
     }
@@ -148,9 +163,9 @@ public static class MaterialTexels {
 
         public Fin<material_texel> Validated() {
             float[] lanes = Floats(ref texel).ToArray();
-            return s_stored.Filter(channel => !channel.Property.Lanes.All(lane => lanes[lane] >= channel.Least && lanes[lane] <= channel.Most)).Strict() switch {
+            return s_stored.Filter(channel => !channel.Property.Floats.All(lane => lanes[lane] >= channel.Least && lanes[lane] <= channel.Most)).Strict() switch {
                 [] => texel,
-                var outside => Fault.Of(ImagingReason.Range, outside.Map(channel => (channel.Name, string.Join(", ", channel.Property.Lanes.Select(lane => lanes[lane]))))),
+                var outside => Fault.Of(ImagingReason.Range, outside.Map(channel => (channel.Title, string.Join(", ", channel.Property.Floats.Select(lane => lanes[lane]))))),
             };
         }
     }

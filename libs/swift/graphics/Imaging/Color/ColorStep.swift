@@ -20,7 +20,7 @@ public struct ColorTable: Equatable, Sendable {
 
     public init(_ rows: [[SIMD4<Float>]]) {
         let width = rows.lazy.map(\.count).max() ?? 0
-        self.init(width: width, texels: rows.flatMap { row in row + repeatElement(.zero, count: width - row.count) })
+        self.init(width: width, texels: rows.flatMap { row in row + repeatElement(SIMD4<Float>.zero, count: width - row.count) })
     }
 
     public init(_ table: FilmTable) { self.init(width: FilmTable.extent.width, bytes: table.texels) }
@@ -43,15 +43,18 @@ public struct ColorTable: Equatable, Sendable {
 
     fileprivate init(knots curves: [[SIMD3<Float>]], periods: [Float?]) {
         self.init(
-            zip(curves, periods).map { points, period in
+            zip(curves, periods).map { points, period -> [SIMD4<Float>] in
                 let knots = points.lazy.filter(\.isFinite).uniqued(on: \.x).sorted { left, right in left.x < right.x }
-                return [SIMD4(Float(knots.count), period ?? 0, period == nil ? 0 : 1, 0)] + knots.map { SIMD4($0, 0) }
+                let head = SIMD4<Float>(Float(knots.count), period ?? 0, period == nil ? 0 : 1, 0)
+                return [head] + knots.map { knot in SIMD4(knot, 0) }
             })
     }
 
     package var bytes: Data {
         let stride = MemoryLayout<Step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
-        return RecordRows([Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(width == 0 ? 0 : texels.count / width), reserved: 0)]).bytes + RecordRows(texels).bytes
+        let height = width == 0 ? 0 : texels.count / width
+        let head = RecordRows([Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(height), reserved: 0)])
+        return head.bytes + RecordRows(texels).bytes
     }
 }
 
@@ -88,10 +91,6 @@ public struct ColorStep: Equatable, Sendable {
         return step
     }
 
-    private var isStill: Bool { mix.follows == nil && body.controls.isEmpty && body.members.isEmpty }
-
-    public var followsColorAlone: Bool { isStill && space != .stored && code != .quantized && imaging_color_step_alpha(code) == .straight }
-
     package var authored: AuthoredRecord {
         let stride = MemoryLayout<imaging_color_step>.stride + RecordArena.aligned(body.bytes.count)
         let kept = mix.follows.map { mask in [FieldMember<imaging_color_step>.varying(\.kept, following: mask.scaled(from: 1, to: 1 - mix.value))] } ?? []
@@ -113,7 +112,11 @@ extension ColorStep {
         _ members: FieldMember<Primary_parameters>...
     ) -> Self {
         let power = simd_max(gamma, SIMD3(repeating: .leastNormalMagnitude))
-        let scale = SIMD3<Float>((0..<3).map { index in pow(max(gain[index], 0), 1 / power[index]) })
+        let scale = SIMD3<Float>(
+            (0..<3).map { index -> Float in
+                let exponent: Float = 1 / power[index]
+                return pow(max(gain[index], 0), exponent)
+            })
         let record = Primary_parameters(
             offset: .init(.zero), anchor: 0, scale: .init(scale), black: 0, white: 1, power: .init(power), luminance: .luminance, saturation: saturation, vibrance: vibrance, clamp_black: -.infinity,
             clamp_white: .infinity, lift: .init(lift), preserve_hue: preserveHue)
@@ -151,12 +154,12 @@ extension ColorStep {
 
     public static func vignette(
         _ strength: Float = 0.45, reach: Float = 2.2, color: PerceptualColor = .black, center: SIMD2<Float> = SIMD2(repeating: 0.5), roundness: Float = 1, highlights: Float = 0, barrel: Float = 0,
-        _ members: FieldMember<Lens_vignette>...
+        _ members: FieldMember<imaging_vignette>...
     ) -> Self {
         var lens = Lens()
         (lens.projection.center, lens.projection.size, lens.pupil.barrel) = (SIMD2(0.5 - center.x, center.y - 0.5), SIMD2(1, max(roundness, .ulpOfOne)), barrel)
         let light = color.linearRGBA(.sRGB)
-        let record = Lens_vignette(color: .init(), lens: lens, opacity: strength * light.w, strength: reach, highlights: highlights)
+        let record = imaging_vignette(color: .init(), shape: .init(), lens: lens, falloff: 0, opacity: strength * light.w, strength: reach, highlights: highlights)
         return Self(record, tables: [ColorTable([[SIMD4(SIMD3(light.x, light.y, light.z), 1)]])], members)
     }
 }
@@ -291,8 +294,11 @@ extension ColorStep {
     }
 
     public static func gamut(compressing share: Float = 0.25, from onset: Float = 0.65, _ members: FieldMember<Gamut_compression_parameters>...) -> Self {
-        let threshold = 1 + (min(max(onset, 0), 0.999) - 1) * min(max(share, 0), 1)
-        return Self(Gamut_compression_parameters(threshold: .init(SIMD3(repeating: threshold)), scale: .init(SIMD3(repeating: 1 - threshold)), power: 1, inverted: 0), members).share(share > 0 ? 1 : 0)
+        let (start, amount): (Float, Float) = (min(max(onset, 0), 0.999), min(max(share, 0), 1))
+        let threshold: Float = 1 + (start - 1) * amount
+        let rest: Float = 1 - threshold
+        let parameters = Gamut_compression_parameters(threshold: .init(SIMD3(repeating: threshold)), scale: .init(SIMD3(repeating: rest)), power: 1, inverted: 0)
+        return Self(parameters, members).share(share > 0 ? 1 : 0)
     }
 
     public static func gamut(from source: Gamut, to target: Gamut, onset: Float = 0.8, peak: Float = 1, inverted: Bool = false, _ members: FieldMember<Imaging_gamut_fit>...) -> Self {
@@ -304,6 +310,13 @@ extension ColorStep {
 
     public static func transfer(_ curve: shading_transfer, inverted: Bool = false, in space: imaging_working_space = .light) -> Self {
         Self(Imaging_transfer(curve: curve, inverted: inverted ? 1 : 0), in: space)
+    }
+
+    public static func camera(_ curve: shading_transfer, _ primaries: shading_primaries, inverted: Bool = false) -> [Self] {
+        let (codes, gamut) = (shading_transfer.power(2.4, offset: 0.055, below: .continued), shading_gamut(primaries))
+        return inverted
+            ? [Self(Affine_parameters(from: rec709_gamut, to: gamut)), .transfer(codes, inverted: true, in: .display), .transfer(curve, in: .display)]
+            : [.transfer(curve, inverted: true, in: .display), .transfer(codes, in: .display), Self(Affine_parameters(from: gamut, to: rec709_gamut))]
     }
 
     public static func quantized(
@@ -383,7 +396,7 @@ extension ColorStep: Codable {
             Hue_curve_parameters.self, Imaging_selective_grade.self, Imaging_color_moves.self, Selective_color_parameters.self, Ramp_parameters.self, Cube_parameters.self,
             Channel_curve_parameters.self, Night_sight.self, Gamut_compression_parameters.self, Imaging_gamut_fit.self, Eetf_parameters.self, Aces_parameters.self, Imaging_transfer.self,
             Tone_curve_sigmoid_parameters.self, Tone_curve_rational_parameters.self, Tone_curve_segmented_parameters.self, Tone_curve_logarithmic_parameters.self, Tone_curve_parameters.self,
-            Color_fill.self, imaging_screen_key.self, Threshold_matte.self, Quantized.self, Channels_parameters.self, Film_parameters.self, Lens_vignette.self
+            Color_fill.self, imaging_screen_key.self, Threshold_matte.self, Quantized.self, Channels_parameters.self, Film_parameters.self, imaging_vignette.self
         ] as [any (ColorStepRecord & BitwiseCopyable).Type]).map { record in (record.function, record) })
 
     public init(from decoder: any Decoder) throws(any Error) {
@@ -411,8 +424,9 @@ extension ColorStep: Codable {
         let start = record.map { record in behind(record) } ?? body.bytes.count
         let tables = code == .color_moves ? [] : ColorTable.listed(in: body.bytes, from: start)
         let moves = code == .color_moves ? Self.moves(in: body.bytes.dropFirst(start)) : []
+        let (isLight, isWhole) = (space == .light, mix == 1)
         let around: [String: JSONValue?] = try [
-            "step": .string(code.function), "working_space": space == .light ? nil : parts.encoded(space), "mix": mix == 1 ? nil : parts.encoded(mix),
+            "step": .string(code.function), "working_space": isLight ? nil : parts.encoded(space), "mix": isWhole ? nil : parts.encoded(mix),
             "tables": tables.isEmpty ? nil : parts.encoded(tables), "moves": moves.isEmpty ? nil : parts.encoded(moves)
         ]
         let own = try record.map { _ throws(RenderingError) in try body.stated(by: parts) } ?? [:]
@@ -459,7 +473,7 @@ extension Threshold_matte: ColorStepRecord { public static let code = imaging_co
 extension Quantized: ColorStepRecord { public static let code = imaging_color_step_code.quantized }
 extension Channels_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.channels }
 extension Film_parameters: ColorStepRecord { public static let code = imaging_color_step_code.film }
-extension Lens_vignette: ColorStepRecord { public static let code = imaging_color_step_code.lens_vignette }
+extension imaging_vignette: ColorStepRecord { public static let code = imaging_color_step_code.vignette }
 
 // --- [VALUES] --------------------------------------------------------------------------
 

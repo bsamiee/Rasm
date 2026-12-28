@@ -14,13 +14,12 @@ internal import ShadingLayout
 @DefaultedCodable @MemberwiseInit(.public) public struct Diffraction: RenderedEffect {
     @TaggedCodable(tag: "kind") public enum Size: Equatable, Sendable {
         case ring(_ size: EffectLength)
-        case lens(_ focus: Lens_focus)
+        case lens(_ lens: Lens)
     }
 
     public var size: Size = .ring(.share(2.0 / 1080))
     public var reach: EffectLength = .share(32.0 / 1080)
     public var look: imaging_diffraction = .needles
-    public var closing: imaging_iris_closing = .init()
     public var share: Float = 1
     public var threshold: Float = 0
 
@@ -29,13 +28,13 @@ internal import ShadingLayout
     private func star(over picture: CGSize, in frame: EffectFrame) -> imaging_diffraction {
         let pixel = Double(frame.context.pixelLength)
         let side = max(Double(min(picture.width, picture.height)), pixel)
-        let (radius, stop) =
-            switch size {
-            case .ring(let length): (Float(max(frame.points(length), 0) / side), Float(1))
-            case .lens(let focus): (imaging_diffraction_radius(focus, Float(Double(picture.height) / side)), focus.f_number)
-            }
         var star = look
-        (star.radius, star.scale, star.iris) = (radius, Float(side / pixel), imaging_iris_closed(look.iris, closing, stop))
+        switch size {
+        case .ring(let length): star.radius = Float(max(frame.points(length), 0) / side)
+        case .lens(let lens): star = imaging_diffraction_through(look, lens, Float(Double(picture.height) / side))
+        }
+        star.scale = Float(side / pixel)
+        star.iris.circumradius = imaging_iris_circumradius(star.iris.blades, star.iris.roundness)
         return star
     }
 

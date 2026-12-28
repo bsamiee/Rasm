@@ -24,6 +24,7 @@ from rasm.materials.forming.processes import Coating, Stock
 from rasm.materials.forming.recipes import RECIPES
 from rasm.materials.weathering.storms import storm
 from rasm.nodes.geometry.evaluation import attach_modifier
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import socket_at
 from rasm.testing.outcomes import settled
 
@@ -171,3 +172,30 @@ def test_an_outlet_divides_its_water_between_the_curves_in_reach(addon: Addon, l
     assert dry == 0.0
     assert halves(0.0) == pytest.approx((fed / 2.0, fed / 2.0))
     assert halves(0.2) == pytest.approx((0.0, fed))
+
+
+def test_water_shoots_clear_of_a_full_edge_and_drips_below_a_wet_one(addon: Addon, linked: Callable[[bpy.types.Mesh], bpy.types.Object]) -> None:
+    """Pour a stream and then a trickle on a tray that leans down along X, whose storm hands its water to the ground 0.7 m below."""
+    ground = linked(panel(Vector((-1.0, -1.0, 0.0)), Vector((2.0, 0.0, 0.0)), Vector((0.0, 2.0, 0.0)), 40, 40))
+    tray = linked(panel(Vector((-0.1, 0.0, 0.8)), Vector((0.1, 0.0, -0.1)), Vector((0.0, 0.1, 0.0))))
+    point = bpy.data.meshes.new("Spout")
+    point.from_pydata([(-0.05, 0.05, 0.85)], [], [])
+    timing = {**LEAK, "moment": 60.0, "step": 0.1}
+    modifier = settled(attach_modifier(storm.group, tray, addon.manifest.id, {**timing, "source_origin": linked(point), "source_rate": 1.0e-3}))
+    settled(attach_modifier(storm.group, ground, addon.manifest.id, {**timing, "source_origin": tray, "source_storm": "water", "source_spread": 0.0}))
+
+    stream = received(ground, "water").reshape(40, 40)
+    assert stream[:, 24:].sum() > 0.5 * stream.sum() > 0.0
+    settled(settled(KeyedTree.used_by(modifier, addon.manifest.id)).write(modifier, {"source_rate": 1.0e-6}))
+    trickle = received(ground, "water").reshape(40, 40)
+    assert trickle.sum() > 0.0
+    assert not trickle[:, 22:].any()
+
+
+def test_a_storm_first_seen_at_a_later_frame_holds_the_water_until_then(addon: Addon, linked: Callable[[bpy.types.Mesh], bpy.types.Object], scene: bpy.types.Scene) -> None:
+    """Open a playing storm a second after its first drop, as a machine of a farm does, where a minute of weather passes in each."""
+    scene.frame_set(1 + scene.render.fps)
+    wall = linked(panel(Vector(), Vector((1.2, 0.0, 0.0)), Vector((0.0, 0.0, 0.6)), 12, 6))
+    gutter = linked(panel(Vector((0.0, -0.1, 0.7)), Vector((0.6, 0.0, 0.0)), Vector((0.0, 0.1, 0.0))))
+    settled(attach_modifier(storm.group, wall, addon.manifest.id, {**LEAK, "pace": 60.0, "source_origin": gutter}))
+    assert received(wall, "water").sum() * 0.01 == pytest.approx(6.0e-5, rel=1e-3)

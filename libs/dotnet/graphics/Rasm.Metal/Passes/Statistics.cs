@@ -369,9 +369,9 @@ internal static class Statistics {
             select read).Bracket();
     }
 
-    private static IO<Sample> Viewed(Sample sample, PanoramaView taken, Projection.Rectilinear lens) {
+    private static IO<Sample> Viewed(Sample sample, PanoramaView taken, LensProjection.Rectilinear lens) {
         Target target = sample.Target;
-        Projection.Equirectangular panorama = new(target.Extent);
+        LensProjection.Equirectangular panorama = new(target.Extent);
         return from view in target.Scope.Scratch(lens.Extent)
                from warped in WarpMaps.Drawn(target.Scope, target.Source, view, new Warp(new WarpMap.Lens(lens, panorama, taken.Rotation)) {
                    Sampler = new(Sampling.Nearest, panorama.Wrap.Across, panorama.Wrap.Down),

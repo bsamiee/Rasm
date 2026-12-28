@@ -4,7 +4,7 @@ from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from contextlib import ExitStack
 from fnmatch import fnmatchcase
 from functools import partial
-from itertools import starmap
+from itertools import chain, count, starmap
 import math
 from pathlib import Path
 from typing import Final, Literal, Self
@@ -65,7 +65,7 @@ type FormedSlots = tuple[tuple[frozenset[int], Formed], ...]
 class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
     """How materials are sampled over an object.
 
-    - `uv_map`: UV layer of the evaluated mesh, the active one where blank
+    - `uv_map`: UV layer of the evaluated mesh. Blank takes the active one, or one made for the bake where that has no area or its faces run across UDIM tiles
     - `space`: Axes the material is patterned in
     - `texels`: Side of the image of a tile, or its rows and columns
     - `pitch`: Meters between texels, measured on the mesh where unstated
@@ -203,6 +203,10 @@ def install_maps(
     - `packed`: Off, images of maps in memory live in this session alone, and the next maps of the same `name` go into them, as a preview
       that follows a control does several times a minute
     - `folder`: Where image files go, beside the bake where unstated. One is written anew only where its tile changed
+
+    Images are written again only where nothing but the materials that show these maps uses them. Another material
+    that shows them, as that of a copy of the object, keeps them, and the maps go into new ones under the next number.
+
     - `repeat`: Times a tile, in memory or in a file, lies along one unit of the UV map, right and up. By default it lies at its real size where the maps state one
 
     Returns:
@@ -212,16 +216,19 @@ def install_maps(
         Share done.
     """
 
-    def bound(maps: MaterialMaps, coarse: Plane | float, times: tuple[float, float], /) -> Outcome[tuple[SurfaceFields, frozenset[Path]]]:
-        image = (lambda plane, _: plane) if packed else _session_image
-        made = bpy_call(name, SurfaceFields.from_maps, maps, uv_map=chart, name=name, white_luminance=white_luminance, padding=0, repeat=times, mesh_height=coarse, image=image)
+    def title(home: Path | None = None, /) -> str:
+        found = _worn(context, receiver, slots).map(lambda worn: _targets(worn, into, name)).default_value({})
+        return _title(name, home, frozenset(target for target in found if not isinstance(target, str) and not _is_left(target, receiver, shared=shared)))
+
+    def bound(maps: MaterialMaps, coarse: Plane | float, place: tuple[str, tuple[float, float]], /) -> Outcome[tuple[SurfaceFields, frozenset[Path]]]:
+        image = (lambda plane, _: plane) if packed else partial(_session_image, title())
+        made = bpy_call(name, SurfaceFields.from_maps, maps, uv_map=place[0], name=name, white_luminance=white_luminance, padding=0, repeat=place[1], mesh_height=coarse, image=image)
         return made.map(lambda fields: (fields, frozenset()))
 
     if not maps:
         return Error(Fault.of(Reason.ABSENT, name, member="tiles"))
     summary = maps if isinstance(maps, MaterialMaps) else shared_summary(maps)
-    chart = uv_map or summary.uv_map or ""
-    placed = _laid(context, summary, receiver, chart, repeat)
+    placed = _laid(context, summary, receiver, uv_map or summary.uv_map or "", repeat)
     match maps:
         case MaterialMaps(edge=edge):
             coarse = 0.0 if edge is None else _carried(maps)
@@ -229,13 +236,17 @@ def install_maps(
             tiled = placed.bind(partial(bound, maps, coarse))
         case _:
             edge = min((file.summary.edge for file in maps.values() if file.summary.edge is not None), default=None)
-            place = next(file.file.path.parent for file in maps.values()) if folder is None else folder
+            home = next(file.file.path.parent for file in maps.values()) if folder is None else folder
             coarse = 0.0 if edge is None else (lambda file: file.maps(("height", "coat_height")).map(_carried))
-            tiled = yield from continued(placed, lambda times: SurfaceFields.from_tiles(maps, place, name=name, uv_map=chart, white_luminance=white_luminance, mesh_height=coarse, repeat=times))
+            tiled = yield from continued(
+                placed, lambda place: SurfaceFields.from_tiles(maps, home, name=title(home), uv_map=place[0], white_luminance=white_luminance, mesh_height=coarse, repeat=place[1])
+            )
             yield 1.0
 
     def shown(fields: SurfaceFields, written: frozenset[Path], /) -> Outcome[ShownMaps]:
-        placed = _worn(context, receiver, slots).bind(lambda worn: _shown(context, receiver, fields, edge, worn, _targets(worn, into, name), shared=shared, namespace=namespace))
+        placed = _worn(context, receiver, slots).bind(
+            lambda worn: _shown(context, receiver, fields, edge, worn, _targets(worn, into, name), repeats=summary.uv_map is None, shared=shared, namespace=namespace)
+        )
         read = placed.bind(lambda _: bpy_call(name, _reread, written)).bind(lambda _: pack_session_images() if packed and written else Ok(None))
         return read.bind(lambda _: placed)
 
@@ -264,6 +275,7 @@ def _shown(
     targets: Mapping[bpy.types.Material | str, tuple[int, ...]],
     /,
     *,
+    repeats: bool,
     shared: bool,
     namespace: str,
 ) -> Outcome[ShownMaps]:
@@ -284,7 +296,7 @@ def _shown(
         match target:
             case str():
                 made = build_id(bpy_call(target, bpy.data.materials.new, target), emptied, scope)
-            case _ if target.library is not None or (receiver is not None and not shared and _others(target, receiver)):
+            case _ if _is_left(target, receiver, shared=shared):
                 made = build_id(copy_id(target), Ok, scope)
             case _:
                 made = Ok(target)
@@ -293,7 +305,7 @@ def _shown(
         return surfaced if receiver is None else surfaced.bind(lambda held: subdivided(receiver, held, edge, namespace, meters_per_unit=unit, scope=scope).map(lambda _: held))
 
     with ExitStack() as rollback:
-        flat = Ok(None) if receiver is None else bpy_call(receiver, unfold, rollback, context, receiver, receiver)
+        flat = Ok(None) if receiver is None else bpy_call(receiver, unfold, rollback, context, receiver, receiver, fields.uv_map, repeats=repeats)
         made = flat.bind(lambda _: keyed((target, worn(rollback, target, slots)) for target, slots in targets.items()))
         shown = made.map(
             lambda held: ShownMaps(
@@ -341,26 +353,42 @@ def _targets(
     return {target: tuple(slot for slot, found in targets.items() if found == target) for target in dict.fromkeys(targets.values())}
 
 
-def _laid(context: bpy.types.Context, maps: MaterialMaps, receiver: bpy.types.Object | None, uv_map: str, repeat: tuple[float, float] | None, /) -> Outcome[tuple[float, float]]:
-    """Times maps lie along one unit of the UV map they follow: a chart once, and a tile as stated or at its real size, on an object without a UV map over the one it gets."""
-    rows, columns = maps.extent
-    pitch = 0.0 if maps.pitch is None or maps.uv_map is not None else maps.pitch
+def _laid(context: bpy.types.Context, maps: MaterialMaps, receiver: bpy.types.Object | None, uv_map: str, repeat: tuple[float, float] | None, /) -> Outcome[tuple[str, tuple[float, float]]]:
+    """UV map that maps follow, and the times they lie along one unit of it: a chart once, and a tile as stated or at its real size. An object without one gets one."""
+    (rows, columns), tiled, pitch = maps.extent, maps.uv_map is None, maps.pitch or 0.0
 
-    def measured(item: bpy.types.Object, /) -> Outcome[float | None]:
+    def measured(item: bpy.types.Object, /) -> Outcome[tuple[str, float] | None]:
         with ExitStack() as scope:
-            unfold(scope, context, item, item)
+            unfold(scope, context, item, item, uv_map, repeats=tiled)
             return uv_density(context, item, uv_map)
 
-    density = Ok(None) if receiver is None else bpy_call(receiver, measured, receiver).bind(identity)
-    return density.map(lambda held: repeat or ((1.0, 1.0) if held is None or pitch <= 0.0 else (1.0 / (held * columns * pitch), 1.0 / (held * rows * pitch))))
+    def placed(found: tuple[str, float] | None, /) -> tuple[str, tuple[float, float]]:
+        name, held = found or (uv_map, 0.0)
+        return name, repeat or ((1.0 / (held * columns * pitch), 1.0 / (held * rows * pitch)) if tiled and pitch > 0.0 and held > 0.0 else (1.0, 1.0))
+
+    return (Ok(None) if receiver is None else bpy_call(receiver, measured, receiver).bind(identity)).map(placed)
 
 
-def _others(material: bpy.types.Material, receiver: bpy.types.Object, /) -> frozenset[bpy.types.ID]:
-    """Everything but one object that wears a material, the mesh of that object where others share it."""
+def _is_left(material: bpy.types.Material, receiver: bpy.types.Object | None, /, *, shared: bool) -> bool:
+    """Whether an object takes a copy of a material, as another file holds that one or something else wears it too, the mesh of the object where others share it."""
+    if material.library is not None or receiver is None or shared:
+        return material.library is not None
     data = receiver.data
     users = bpy.data.user_map(subset=(material,) if data is None else (material, data))
     alone = data is not None and users[data] <= {receiver}
-    return frozenset(users[material]) - {receiver, *((data,) if alone else ())}
+    return not users[material] <= {receiver, *((data,) if alone else ())}
+
+
+def _title(name: str, place: Path | None, shown: frozenset[bpy.types.Material], /) -> str:
+    """Name under which no image is used by anything but some materials, image files in a folder or images of this session."""
+
+    def is_free(title: str, /) -> bool:
+        ours = (image for image in bpy.data.images if (_session_title(image) == title if place is None else _file_of(image).parent == place / f"{title}.textures"))
+        images = tuple(ours)
+        users = bpy.data.user_map(subset=images, value_types={"MATERIAL", "NODETREE"}) if images else {}
+        return all(held <= shown for held in users.values())
+
+    return next(filter(is_free, chain((name,), (f"{name} {number}" for number in count(2)))))
 
 
 # --- [TEXELS]
@@ -439,21 +467,27 @@ def _carried(maps: MaterialMaps, /) -> Plane:
     return gaussian_filter(maps.outermost, (1.0, 1.0, 0.0), mode="wrap" if maps.uv_map is None else "nearest")
 
 
-def _session_image(plane: ImagePlane, settings: ImageSettings, /) -> bpy.types.Image:
-    """Writes a plane into the image made for its name before, or into a new one, so nodes that show the image stay as they are."""
-    pixels = plane.pixels()
+def _session_image(title: str, plane: ImagePlane, settings: ImageSettings, /) -> bpy.types.Image:
+    """Writes a plane into the image made for its name under a title before, or into a new one, so nodes that show the image stay as they are."""
+    pixels, mark = plane.pixels(), f"{title}\n{plane.name}"
     size = (pixels.shape[1], pixels.shape[0])
 
-    def named(image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
-        image[_SESSION] = plane.name
+    def marked(image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
+        image[_SESSION] = mark
         return settings.apply(image).map(lambda _: image)
 
-    held = next((image for image in bpy.data.images if image.get(_SESSION) == plane.name), None)
-    image = unwrap(build_id(Ok(bpy.data.images.new(plane.name, *size, alpha=True, float_buffer=True)), named)) if held is None else held
+    held = next((image for image in bpy.data.images if image.get(_SESSION) == mark), None)
+    image = unwrap(build_id(Ok(bpy.data.images.new(plane.name, *size, alpha=True, float_buffer=True)), marked)) if held is None else held
     if tuple(image.size) != size:
         image.scale(*size)
     unwrap(write_pixels(image, pixels))
     return image
+
+
+def _session_title(image: bpy.types.Image, /) -> str | None:
+    """Name of the bake an image of this session was made for, `None` for any other image."""
+    mark = image.get(_SESSION)
+    return mark.partition("\n")[0] if isinstance(mark, str) else None
 
 
 def _reread(paths: frozenset[Path], /) -> None:

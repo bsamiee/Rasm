@@ -139,15 +139,12 @@ static inline Film_frame imaging_film_frame_printed(const Film_frame negative, c
     const packed_float2 picture = {enlargement * negative.gauge.picture.x, enlargement * negative.gauge.picture.y};
     const Film_gauge camera = {.picture = picture, .pitch = enlargement * negative.gauge.pitch, .travel = negative.gauge.travel, .rate = negative.gauge.rate};
     const Film_gauge print = {.picture = gauge.picture, .pitch = gauge.pitch, .travel = gauge.travel, .rate = negative.gauge.rate};
-    const Film_frame printed = {
-        .gauge = gauge.pitch > 0.0F ? imaging_film_gauge_covering(print, picture) : camera,
-        .stage = film_stage_code_print,
-        .index = negative.index,
-        .reel = negative.reel,
-        .pixel = enlargement * negative.pixel,
-        .origin = negative.origin,
-        .motion = {.shift = {enlargement * negative.motion.shift.x, enlargement * negative.motion.shift.y}, .reduction = negative.motion.reduction}
-    };
+    Film_frame printed = negative;
+    printed.gauge = gauge.pitch > 0.0F ? imaging_film_gauge_covering(print, picture) : camera;
+    printed.stage = film_stage_code_print;
+    printed.pixel *= enlargement;
+    printed.motion.shift.x *= enlargement;
+    printed.motion.shift.y *= enlargement;
     return printed;
 }
 

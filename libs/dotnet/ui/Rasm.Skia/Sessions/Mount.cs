@@ -223,14 +223,7 @@ internal sealed record Mount {
         Mount relaid = Arranging(Laid.Relaid(changed.Choose(static path => path.Head).Distinct(), Live, hovered, now));
         Mount toned = relaid.Arranging(relaid.Laid.Faded(prior.Laid, was, active, now));
         Mount faded = toned.Arranging(toned.Laid.Holding(prior.Laid, Pointers.Holding(toned.Laid.Map), now));
-        StageLayout shown = ReferenceEquals(Laid.Map, faded.Laid.Map)
-            && Laid.Tweens.Transitions == faded.Laid.Tweens.Transitions
-            && Laid.Tweens.Transforms == faded.Laid.Tweens.Transforms
-            && Laid.Tweens.Planes == faded.Laid.Tweens.Planes
-            && Laid.Tweens.Figures == faded.Laid.Tweens.Figures
-            && Laid.Tweens.Panes == faded.Laid.Tweens.Panes
-            ? faded.Laid : faded.Laid.Sampled(now);
-        return faded with { Laid = shown with { LastTick = now }, Timers = Timers.Rearmed(faded, now) };
+        return faded with { Laid = faded.Laid.Sampled(now) with { LastTick = now }, Timers = Timers.Rearmed(faded, now) };
     }
 
     private Mount Elapsed(NodaTime.Duration now) {

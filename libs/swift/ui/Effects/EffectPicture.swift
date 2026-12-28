@@ -54,9 +54,7 @@ internal struct DrawnPicture: PictureSource {
 }
 
 internal struct PicturePart: Sendable {
-    static let whole = SIMD4<Float>(0, 0, 1, 1)
-
-    var area = PicturePart.whole
+    var area = SIMD4<Float>(0, 0, 1, 1)
     var texels = Data()
     var width = 0
     var height = 0
@@ -65,24 +63,25 @@ internal struct PicturePart: Sendable {
 
 internal struct PackedPictures: Sendable {
     private static let gap: CGFloat = 2
-    private static let mostTexels = 4 << 20
+    fileprivate static let mostTexels = (4 << 20) / MemoryLayout<SIMD4<Float>>.stride
 
     let image: Image?
     let parts: [PicturePart]
 
     init(_ pictures: [FieldPicture], in frame: EffectFrame) throws(RenderingError) {
         let size = frame.bounds.size
-        let drawn = try pictures.map { picture throws(RenderingError) -> (picture: DrawnPicture, area: SIMD4<Float>)? in
+        let drawn = try pictures.map { picture throws(RenderingError) -> DrawnPicture? in
             switch (picture.source, picture.holds) {
-            case (.made(let source as DrawnPicture), _): return (source, PicturePart.whole)
+            case (.made(let source as DrawnPicture), _):
+                try RenderingError.require(picture.region == nil, .region)
+                return source
             case (.made(is FieldReading), _) where frame.grids != nil: return nil
             case (.image, .data), (.file, .data): return nil
-            case (.image, .color), (.file, .color):
-                return try picture.opened().map { image in (DrawnPicture(Image(decorative: image, scale: 1)), PicturePart.area(of: picture.region, in: SIMD2(image.width, image.height))) }
+            case (.image, .color), (.file, .color): return try picture.opened().map { image in DrawnPicture(Image(decorative: image, scale: 1)) }
             case (.content, _), (.texture, _), (.made, _): throw .textureInputs
             }
         }
-        let shown = drawn.compactMap { drawn in drawn?.picture }
+        let shown = drawn.compactMap(\.self)
         let (width, height) = (max(size.width, 1), max(size.height, 1))
         let across = CGFloat(shown.count) * (width + Self.gap) - Self.gap
         let cells = shown.indices.map { index in CGRect(x: CGFloat(index) * (width + Self.gap), y: 0, width: width, height: height) }
@@ -92,15 +91,12 @@ internal struct PackedPictures: Sendable {
             case 1: shown[0].image(in: size)
             default: Image(size: CGSize(width: across, height: height), colorMode: .extendedLinear) { context in zip(shown, cells).forEach { picture, cell in picture.draw(in: &context, cell) } }
             }
-        let areas = cells.map { cell in shown.count == 1 ? PicturePart.whole : SIMD4(Float(cell.minX / across), 0, Float(cell.width / across), 1) }
-        var places = areas[...]
+        var places = cells.map { cell in SIMD4(Float(cell.minX / across), 0, Float(cell.width / across), 1) }[...]
         parts = try zip(pictures, drawn).map { picture, drawn throws(RenderingError) in
             switch (drawn, try drawn == nil ? picture.numbers(in: frame) : nil) {
-            case (let (_, area)?, _):
-                let cell = places.popFirst() ?? PicturePart.whole
-                return PicturePart(area: SIMD4(lowHalf: cell.lowHalf + area.lowHalf * cell.highHalf, highHalf: area.highHalf * cell.highHalf))
-            case (nil, let (texels, width, height)?) where texels.count <= Self.mostTexels:
-                return PicturePart(area: PicturePart.area(of: picture.region, in: SIMD2(width, height)), texels: texels, width: width, height: height)
+            case (.some, _): return places.popFirst().map { cell in PicturePart(area: cell) } ?? PicturePart()
+            case (nil, let (texels, width, height)?) where width * height <= Self.mostTexels:
+                return PicturePart(area: PicturePart.area(of: picture.part, in: SIMD2(width, height)), texels: texels, width: width, height: height)
             case (nil, _): throw .textureInputs
             }
         }
@@ -112,7 +108,7 @@ internal struct PackedPictures: Sendable {
 extension PicturePart {
     static func area(of region: CGRect?, in size: SIMD2<Int>) -> SIMD4<Float> {
         let size = SIMD2<Float>(size)
-        return region.map { region in SIMD4(lowHalf: SIMD2(Float(region.minX), Float(region.minY)) / size, highHalf: SIMD2(Float(region.width), Float(region.height)) / size) } ?? whole
+        return region.map { region in SIMD4(lowHalf: SIMD2(Float(region.minX), Float(region.minY)) / size, highHalf: SIMD2(Float(region.width), Float(region.height)) / size) } ?? Self().area
     }
 
     init(of texture: any MTLTexture, in region: CGRect?) { area = Self.area(of: region, in: SIMD2(texture.width, texture.height)) }
@@ -140,7 +136,7 @@ extension FieldPicture {
         case (.made(let reading as FieldReading), let grids?):
             let grid = try grids.grid(of: reading, in: frame)
             return (grid.texels, grid.width, grid.height)
-        case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return try numbers()
+        case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return try numbers(within: PackedPictures.mostTexels)
         }
     }
 }
@@ -153,6 +149,16 @@ extension [FieldPicture?] {
 }
 
 extension Field { internal func image(in frame: EffectFrame) throws(RenderingError) -> Image { try FieldPreview(Following(self)).draw(in: frame).image(in: frame) } }
+
+extension MTLPixelFormat {
+    fileprivate var laid: Self? {
+        switch self {
+        case .r8Uint, .r16Uint, .r32Uint: nil
+        case .r32Float, .depth32Float: .r32Float
+        default: working
+        }
+    }
+}
 
 // --- [FIELDS]
 
@@ -173,15 +179,55 @@ extension PassGraph {
         }
     }
 
-    internal mutating func texture(of picture: FieldPicture?, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
-        switch (picture, picture?.source) {
-        case (nil, _), (_, nil): return nil
-        case (let picture?, _) where picture.region != nil:
-            return try self.picture(of: .picture(picture, at: .init(basis: .site, origin: .init(), turn: .init()), extent: SIMD3(frame.bounds.size.extent, 0)), over: textures, format: .rgba16Float, in: frame)
-        case (_, .content?): return try textures.content()
-        case (let picture?, _):
-            return try picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
+    internal mutating func texture(
+        of picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
+    ) throws(RenderingError) -> (any MTLTexture)? {
+        try picture.map { picture throws(RenderingError) in
+            let whole =
+                try picture.source == .content
+                ? textures.content() : picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
+            let held = try picture.part.map { part throws(RenderingError) in try cut(whole, to: part) } ?? whole
+            let given = metal_pixel_encoding(space: picture.source == .content ? frame.context.destination.stored(in: held.pixelFormat) : .extendedLinearSRGB)
+            switch encoding {
+            case let wanted? where picture.holds == .color && (given.encoding != wanted.encoding || given.alpha != wanted.alpha):
+                let colored = try effectTexture(like: held, format: held.pixelFormat.working, label: "Effects.Picture")
+                try encode(ImagePresentation.copy(held, into: colored, color: .init(from: given, to: wanted)))
+                return colored
+            case .some, nil: return held
+            }
         }
+    }
+
+    internal mutating func texture(
+        laying picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures, in frame: EffectFrame
+    ) throws(RenderingError) -> (any MTLTexture)? {
+        let light = metal_pixel_encoding(space: frame.context.working(for: textures.source ?? textures.destination))
+        return try texture(of: picture, as: encoding ?? light, over: textures, in: frame).map { held throws(RenderingError) in
+            let isWhole = picture?.source == .content && picture?.part == nil
+            let isAligned = frame.margin == .zero && (isFree || (held.width, held.height) == (textures.destination.width, textures.destination.height))
+            switch held.pixelFormat.laid {
+            case let format? where !isWhole && !isAligned && held.textureType == .type2D:
+                let place = field_placement(basis: .site, origin: .init(), turn: .init())
+                return try self.picture(of: .picture(.texture(held), at: place, extent: SIMD3(frame.bounds.size.extent, 0), sampling: sampling), over: textures, format: format, in: frame)
+            case .some, nil: return held
+            }
+        }
+    }
+
+    internal mutating func textures<Role: Hashable>(
+        laying pictures: [Role: FieldPicture?], as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
+    ) throws(RenderingError) -> [Role: any MTLTexture] {
+        try pictures.mapValues { picture throws(RenderingError) in try texture(laying: picture, as: encoding, over: textures, in: frame) }.compactMapValues(\.self)
+    }
+
+    private mutating func cut(_ picture: any MTLTexture, to part: CGRect) throws(RenderingError) -> any MTLTexture {
+        try RenderingError.require(CGRect(x: 0, y: 0, width: picture.width, height: picture.height).contains(part) && part.width >= 1 && part.height >= 1, .region)
+        let region = MTLRegionMake2D(Int(part.minX), Int(part.minY), Int(part.width), Int(part.height))
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: picture.pixelFormat, width: region.size.width, height: region.size.height, mipmapped: false)
+        (descriptor.usage, descriptor.storageMode) = (.shaderRead, .private)
+        let target = try texture(descriptor, label: "Effects.Picture")
+        try encode(.copy(from: picture, region: region, to: target))
+        return target
     }
 
     internal mutating func picture(of field: Field, over textures: EffectTextures, format: MTLPixelFormat, in frame: EffectFrame) throws(RenderingError) -> any MTLTexture {

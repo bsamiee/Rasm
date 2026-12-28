@@ -106,7 +106,7 @@ typedef struct material_search_match_list {
     OPERATION(matches_rank, \
         material_status, \
         (const material_matches* matches, \
-            const Appearance_measurement* _Nullable const* looks MEANING("Look of each match in their order, null for one nobody measured"), \
+            const Appearance_measurement* _Nullable const* _Nonnull looks MEANING("Look of each match in their order, null for one nobody measured"), \
             const material_likeness* likeness, \
             float least MEANING("As search_find takes it"), \
             material_matches* _Nullable* _Nonnull ranked, \

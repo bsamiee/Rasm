@@ -1,3 +1,4 @@
+internal import Encoding
 public import Foundation
 public import ShadingLayout
 
@@ -123,8 +124,8 @@ public protocol FieldFollower: Editable {
     var members: [FieldMember<Record>] { get set }
 }
 
-public struct FieldMember<Record: BitwiseCopyable>: Sendable {
-    fileprivate enum Part: Sendable {
+public struct FieldMember<Record: BitwiseCopyable>: Equatable, Sendable {
+    fileprivate enum Part: Equatable, Sendable {
         case member(AuthoredRecord.Member)
         case control(FieldControl)
 
@@ -145,6 +146,13 @@ public struct FieldMember<Record: BitwiseCopyable>: Sendable {
 
     fileprivate let part: Part
     fileprivate let refusals: [RenderingError.Refusal]
+
+    package var offset: Int {
+        switch part {
+        case .member(let member): member.offset
+        case .control(let control): control.offset
+        }
+    }
 
     package var isMoving: Bool {
         switch (part.member?.content, part.control) {
@@ -175,6 +183,28 @@ extension FieldMember {
     public static func control(_ control: FieldControl) -> Self { Self(part: .control(control), refusals: control.following.field.refusals) }
 
     public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { control(FieldControl(member, following: following)) }
+}
+
+extension FieldMember: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let (name, layout) = (String(describing: Record.self), RecordLayout(of: Record.self))
+        let read = try layout.read(JSONValue(from: decoder), as: name, by: DesignParts.of(decoder.userInfo))
+        switch (read.members.first, read.controls.first) {
+        case (let member?, _): self.init(part: .member(member), refusals: read.refusals)
+        case (nil, let control?): self.init(part: .control(control), refusals: read.refusals + control.following.field.refusals)
+        case (nil, nil): throw RenderingError.refused(.init(.missing, at: name, stating: "This member of \(name) states no field, picture or list, and no number that follows one"))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let alone = AuthoredRecord(
+            name: String(describing: Record.self), layout: RecordLayout(of: Record.self), bytes: Data(count: MemoryLayout<Record>.size), members: [part.member].compactMap(\.self),
+            controls: [part.control].compactMap(\.self), refusals: refusals)
+        switch try alone.stated(by: DesignParts.of(encoder.userInfo)) {
+        case let stated where stated.isEmpty: throw RenderingError.refused(.init(.unfit, at: alone.name, stating: "A number in a row of \(alone.name) is stated with its list, and not alone"))
+        case let stated: try JSONValue.object(stated).encode(to: encoder)
+        }
+    }
 }
 
 extension FieldFollower {

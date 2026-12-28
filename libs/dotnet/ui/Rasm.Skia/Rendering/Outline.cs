@@ -17,56 +17,7 @@ internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curv
     internal static OutlineKey Glyph(Shape.Icon shape, LayoutNode layout, SKRect box) => Of(shape, layout, box, 0f) with { Inset = 0f, Turn = 0f };
 }
 
-internal abstract class Outline : IDisposable {
-    private sealed class Rounded(OutlineKey key) : Outline {
-        private readonly SKRoundRect _shape = Radii(key.Corners, key.Frame, key.Offset);
-
-        internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawRoundRect(_shape, paint);
-
-        internal override SKPath Dashed(StrokeLine line) => Built(path => path.AddRoundRect(_shape, SKPathDirection.Clockwise)).Using(line.Fitted);
-
-        internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipRoundRect(_shape, operation, antialias: true);
-
-        internal override void Inset(SKCanvas canvas, SKRect reach, SKPaint paint) {
-            using SKRoundRect far = new(reach);
-            canvas.DrawRoundRectDifference(far, _shape, paint);
-        }
-
-        internal override bool Contains(SKPoint at)
-            => Figure.Placeable(at)
-                && _shape.Contains(new SKRect(at.X, at.Y, float.BitIncrement(at.X), float.BitIncrement(at.Y)));
-
-        public override void Dispose() => _shape.Dispose();
-    }
-
-    internal sealed class Traced(SKPath path) : Outline {
-        private readonly Lazy<SKPath> _inverted = new(() => Built(builder => {
-            SKPathFillType fill = path.FillType;
-            builder.FillType = fill switch {
-                SKPathFillType.Winding => SKPathFillType.InverseWinding,
-                SKPathFillType.EvenOdd => SKPathFillType.InverseEvenOdd,
-                SKPathFillType.InverseWinding => SKPathFillType.Winding,
-                SKPathFillType.InverseEvenOdd => SKPathFillType.EvenOdd,
-                _ => fill,
-            };
-            builder.AddPath(path);
-        }));
-
-        internal SKPath Path => path;
-
-        internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawPath(Path, paint);
-
-        internal override SKPath Dashed(StrokeLine line) => line.Fitted(Path);
-
-        internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipPath(Path, operation, antialias: true);
-
-        internal override void Inset(SKCanvas canvas, SKRect reach, SKPaint paint) => canvas.DrawPath(_inverted.Value, paint);
-
-        internal override bool Contains(SKPoint at) => Figure.Placeable(at) && Path.Contains(at.X, at.Y);
-
-        public override void Dispose() => Disposables.DisposeAll(_inverted.IsValueCreated ? Seq(_inverted.Value.Dispose, Path.Dispose) : Seq(Path.Dispose));
-    }
-
+internal sealed class Outline(SKPath path) : IDisposable {
     private const float Reach = 1.52866483f;
 
     private static readonly Seq<Vector2> s_directions = [-Vector2.UnitY, Vector2.UnitX, Vector2.UnitY, -Vector2.UnitX];
@@ -79,39 +30,36 @@ internal abstract class Outline : IDisposable {
         (new(0f, 0.86840689f), new(0f, 1.08849323f), new(0f, Reach)),
     ];
 
-    private Outline() { }
+    private readonly Lazy<SKPath> _inverted = new(() => Built(builder => {
+        builder.FillType = path.FillType ^ SKPathFillType.InverseWinding;
+        builder.AddPath(path);
+    }));
+
+    internal SKPath Path => path;
 
     // --- [CONSTRUCTION]
 
-    internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
+    internal static Outline Of(Action<SKPathBuilder> trace) => new(Built(trace));
 
     internal static Option<Outline> Keyed(PaintCache cache, ResourceLease resources, OutlineKey key) => cache.Outlines.GetOrAdd(resources, key, () => Built(key)).ToOption();
 
     internal static bool Covers(ResourceCache<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float reach, SKPoint at) {
         OutlineKey key = OutlineKey.Of(layout.Style.Shape, layout, frame, reach);
-        return outlines.Use(key, () => Built(key), outline => outline.Contains(at)).IfFail(alternative: false);
+        return outlines.Use(key, () => Built(key), outline => Figure.Placeable(at) && outline.Path.Contains(at.X, at.Y)).IfFail(alternative: false);
     }
 
     private static Fin<Outline> Built(OutlineKey key)
-        => key switch {
-            { Shape: Shape.Rounded or Shape.Capsule, Turn: 0f } when key.Curve == CornerCurve.Circular => new Rounded(key),
-            { Turn: 0f, Mirrored: false } => Lowered(key).Map(static path => (Outline)new Traced(path)),
-            _ => Lowered(key).Map(path => (Outline)new Traced(path.Using(owned => Built(builder =>
-                builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)
-                    .PostConcat(SKMatrix.CreateScale(key.Mirrored ? -1f : 1f, 1f, key.Frame.MidX, key.Frame.MidY))))))),
-        };
+        => Lowered(key).Map(path => new Outline(key is { Turn: 0f, Mirrored: false } ? path : path.Using(owned => Built(builder =>
+            builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)
+                .PostConcat(SKMatrix.CreateScale(key.Mirrored ? -1f : 1f, 1f, key.Frame.MidX, key.Frame.MidY)))))));
 
     // --- [DRAWING]
 
-    internal abstract void Draw(SKCanvas canvas, SKPaint paint);
+    internal void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawPath(Path, paint);
 
-    internal abstract SKPath Dashed(StrokeLine line);
+    internal void Inset(SKCanvas canvas, SKPaint paint) => canvas.DrawPath(_inverted.Value, paint);
 
-    internal abstract void Clip(SKCanvas canvas, SKClipOperation operation);
-
-    internal abstract void Inset(SKCanvas canvas, SKRect reach, SKPaint paint);
-
-    internal abstract bool Contains(SKPoint at);
+    internal void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipPath(Path, operation, antialias: true);
 
     // --- [LOWERING]
 
@@ -131,7 +79,8 @@ internal abstract class Outline : IDisposable {
         };
 
     private static SKPath Curved(OutlineKey key) {
-        using SKRoundRect radii = Radii(key.Corners, key.Frame, key.Offset);
+        using SKRoundRect radii = key.Corners.Rounded(key.Frame);
+        radii.Inflate(key.Offset, key.Offset);
         return key.Curve.Traced(radii);
     }
 
@@ -163,12 +112,6 @@ internal abstract class Outline : IDisposable {
         using SKPathBuilder builder = new();
         trace(builder);
         return builder.Detach();
-    }
-
-    private static SKRoundRect Radii(Corners corners, SKRect frame, float offset) {
-        SKRoundRect radii = corners.Rounded(frame);
-        radii.Inflate(offset, offset);
-        return radii;
     }
 
     // --- [CONTINUOUS]
@@ -224,5 +167,5 @@ internal abstract class Outline : IDisposable {
 
     // --- [CLEANUP]
 
-    public abstract void Dispose();
+    public void Dispose() => Disposables.DisposeAll(_inverted.IsValueCreated ? Seq(_inverted.Value.Dispose, Path.Dispose) : Seq(Path.Dispose));
 }

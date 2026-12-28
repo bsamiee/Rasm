@@ -26,7 +26,7 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Reason
 from rasm.render.cameras import framed
 from rasm.render.errors import RenderReason
-from rasm.render.execution.preflight import file_audit, Preflight, preflight
+from rasm.render.execution.preflight import file_audit, measure_view_layer, preflight
 from rasm.render.formats import FORMATS, OutputFormat
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.resolution.framing import add_overscan, base_framing, Framing, remove_overscan
@@ -255,6 +255,6 @@ def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(
 
     addon = registered((ScenePaths.attachment,))
     properties: bpy.types.PropertyGroup = settled(ScenePaths.attachment.read(addon, scene))
-    measured = settled(Preflight.measure_view_layer(Call(addon=addon, context=bpy.context, properties=properties)))
+    measured = settled(measure_view_layer.run(Call(addon=addon, context=bpy.context, properties=properties)))
     assert isinstance(measured, Finished)
     assert measured.reports[:4] == (("INFO", "Objects 1"), ("INFO", "Vertices 4"), ("INFO", "Faces 1"), ("INFO", "Triangles 2"))

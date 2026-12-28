@@ -68,7 +68,10 @@ extension Design {
 
     private func gathering(_ parts: DesignParts, _ write: (DesignParts) throws(RenderingError) -> JSONValue) throws(RenderingError) -> Self {
         let written = try write(parts)
-        let whole = parts.added.reduce(written) { whole, added in whole.stating(added.key, (whole[added.key]?.entries ?? [:]).merging(added.value) { held, _ in held }) }
+        let whole: JSONValue = parts.added.reduce(written) { whole, added -> JSONValue in
+            let entries: [String: JSONValue] = whole[added.key]?.entries ?? [:]
+            return whole.stating(added.key, entries.merging(added.value) { held, _ in held })
+        }
         let settled = whole.settled(since: content, by: parts)
         let named = settled.mentions
         return Self(settled, relativeTo: directory, holding: parts.held.filter { name, _ in named.contains(name) })
@@ -188,8 +191,11 @@ extension Design {
     }
 
     package func naming(_ paths: [String: String], relativeTo directory: URL) throws(RenderingError) -> Self {
-        let moved = ["path", "clip"].flatMap { key in content.files(under: key).compactMap { file in paths[file.path].map { path in (place: DesignPlace.inner(key, of: file.place), path: path) } } }
-        let content = try moved.reduce(Result<JSONValue, RenderingError>.success(content)) { held, move in
+        func moved(_ key: String) -> [(place: String, path: String)] {
+            content.files(under: key).compactMap { file in paths[file.path].map { path in (place: DesignPlace.inner(key, of: file.place), path: path) } }
+        }
+        let moves: [(place: String, path: String)] = moved("path") + moved("clip")
+        let content = try moves.reduce(Result<JSONValue, RenderingError>.success(content)) { held, move in
             held.flatMap { held in Result { () throws(RenderingError) in try writing(.string(move.path), at: move.place, in: held) } }
         }.get()
         return Self(content, relativeTo: directory, holding: held.filter { path, _ in paths[path] == nil })

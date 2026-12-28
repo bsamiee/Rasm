@@ -31,7 +31,6 @@
 using data::outcomes::all;
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
-using data::outcomes::decode_optional;
 using data::outcomes::filled;
 using data::outcomes::present;
 using data::outcomes::require;
@@ -284,10 +283,7 @@ auto bake_texture(const rhino_bake_request& request, const rhino_rows& filename)
                     &object, ancestry.CompleteTransform(), channel, request.front, {request.width, request.height}, name, request.asynchronous, request.allow_cancel, canceled, &ancestry, material);
                 const auto state = canceled ? rhino_bake_state_canceled : request.asynchronous ? rhino_bake_state_submitted : rhino_bake_state_written;
                 return require(canceled || (baked && (state != rhino_bake_state_written || !name.IsEmpty())), values::Rhino_error::declined).and_then([&] {
-                    values::Text_rows texts;
-                    return decode_optional(borrowed(state == rhino_bake_state_written ? &name : nullptr), [&texts](const ON_wString& label) {
-                        return texts.try_view(label);
-                    }).and_then([&](const auto& rows) { return values::answer(filename, rows).transform([state] { return state; }); });
+                    return values::answer_texts(filename, borrowed(state == rhino_bake_state_written ? &name : nullptr)).transform([state] { return state; });
                 });
             });
     });

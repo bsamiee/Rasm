@@ -13,5 +13,5 @@ function(material_stages units)
 endfunction()
 
 function(material_listing output interface digest)
-    package_listing("${output}" INTERFACE_DIGEST "${interface}" DIGEST "${digest}" PACKAGES "${CMAKE_CURRENT_SOURCE_DIR}" FROM graphics/shading)
+    package_listing("${output}" INTERFACE_DIGEST "${interface}" DIGEST "${digest}" PACKAGES "${CMAKE_CURRENT_SOURCE_DIR}")
 endfunction()

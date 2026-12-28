@@ -65,7 +65,7 @@ internal static class FlexLines {
     internal static Seq<LayoutNode> Along(AvailableSpace available, Seq<LayoutNode> children, UnitPoint align) {
         float gap = available.Layout.Gap;
         float space = Extents.WithoutGaps(available.Space, gap, children.Count);
-        Ruler ruler = Ruler.Of(Extents.Distributed(children.Map(child => child.Sized(available.Along).Track(
+        Ruler ruler = Ruler.Of(TrackSize.Distributed(children.Map(child => child.Sized(available.Along).Track(
             available.Along.Of(child.Intrinsic), space, child.Cascade.Theme,
             available.Along == PhysicalAxis.Horizontal ? child.MinimumWidth : 0f)), space), gap);
         float shift = float.Max(0f, available.Space - ruler.Total) * available.Along.Of(align);
@@ -126,9 +126,11 @@ internal static class Extents {
     internal static float Summed(Seq<float> extents, float gap) => (float)(extents.Sum(static extent => (double)extent) + (double)gap * int.Max(0, extents.Count - 1));
 
     internal static float WithoutGaps(float room, float gap, int count) => (float)((double)room - (double)gap * int.Max(0, count - 1));
+}
 
-    internal static Seq<float> Distributed(Seq<(float Basis, float Most, float Weight, float Floor, Option<int> Tier)> items, float space) {
-        Seq<(float Basis, float Most, float Weight, float Floor, Option<int> Tier)> strict = items.Strict();
+internal readonly record struct TrackSize(float Basis, float Most = float.PositiveInfinity, float Weight = 0f, float Floor = 0f, Option<int> Tier = default) {
+    internal static Seq<float> Distributed(Seq<TrackSize> items, float space) {
+        Seq<TrackSize> strict = items.Strict();
         return (float.IsFinite(space) ? space - strict.Sum(static item => (double)item.Basis) : 0d) switch {
             > 0d and var free => Grown(strict, free),
             < 0d and > double.NegativeInfinity and var deficit => Shrunk(strict, -deficit),
@@ -136,7 +138,7 @@ internal static class Extents {
         };
     }
 
-    private static Seq<float> Shrunk(Seq<(float Basis, float Most, float Weight, float Floor, Option<int> Tier)> items, double deficit) {
+    private static Seq<float> Shrunk(Seq<TrackSize> items, double deficit) {
         HashMap<int, double> retained = toSeq(items.Filter(static item => item.Floor < item.Basis)
             .Choose(static item => item.Tier.Map(tier => (Tier: tier, Room: (double)item.Basis - item.Floor)))
             .AggregateBy(static item => item.Tier, 0d, static (room, item) => room + item.Room).OrderBy(static tier => tier.Key))
@@ -147,7 +149,7 @@ internal static class Extents {
             .Map(keep => (float)double.FusedMultiplyAdd((double)item.Basis - item.Floor, keep, item.Floor)).IfNone(item.Basis)).Strict();
     }
 
-    private static Seq<float> Grown(Seq<(float Basis, float Most, float Weight, float Floor, Option<int> Tier)> items, double free) {
+    private static Seq<float> Grown(Seq<TrackSize> items, double free) {
         IEnumerable<(double Capacity, double Weight, double Limit)> active = items
             .Filter(static item => item.Most > item.Basis && item.Weight > 0f)
             .Map(static item => (Capacity: (double)item.Most - item.Basis, Weight: (double)item.Weight))

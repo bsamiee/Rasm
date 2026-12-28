@@ -47,7 +47,7 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
 
     public SKSize Levels(SolvedTheme theme, ScopeKind scope)
         => new(float.Clamp(Available - 4f * (theme.Control + theme.Points(Gap.Row)), 1f, 560f),
-            scope == ScopeKind.Histogram ? Height + theme.Control / 2f : Height + 2.5f * theme.Control);
+            scope.IsHistogram ? Height + theme.Control / 2f : Height + 2.5f * theme.Control);
 
     public static Option<StripLayout> Of(SessionView session)
         => session.Stage.Active.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size) switch {
@@ -80,7 +80,7 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
         return collection with {
             Arrangement = new Arrangement.Frames {
                 Height = PanelInterface.Fixed(Height),
-                Rest = PanelInterface.Fixed(Rest) with { Limits = new Limits(new StyleLength(gallery ? Rest : 1f), None) },
+                Rest = PanelInterface.Fixed(Rest) with { Min = new StyleLength(gallery ? Rest : 1f) },
                 Chosen = new StyleLength(float.Clamp(workspace - hover - (count > 1 ? Rest + Spacing : 0f), Rest, Chosen)),
                 Widths = gallery ? FramePolicy.Preserved : FramePolicy.Adaptive,
                 Hovered = new StyleLength(!gallery && selected ? 0f : hover),

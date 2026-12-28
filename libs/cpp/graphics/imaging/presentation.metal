@@ -22,11 +22,6 @@ struct Present_vertex {
 
 struct Present_sheet {
     float4 position [[position]];
-    metal::interpolant<float2, metal::interpolation::perspective> point;
-};
-
-struct Present_sectioned_sheet {
-    float4 position [[position]];
     metal::interpolant<float4, metal::interpolation::perspective> clip_position;
     metal::interpolant<float2, metal::interpolation::perspective> point;
 };
@@ -70,10 +65,9 @@ namespace {
 
 auto cell_depths(const metal::texture2d<float, metal::access::read> depth, const uint2 grid, const uint2 cell, const bool flip) -> float4 {
     const uint2 extent = texture_extent(depth);
-    const bool narrow = metal::all(metal::mulhi(grid, extent) == 0U);
     const auto texel = [&](const uint2 node) {
         const uint2 stored(node.x, flip ? grid.y - node.y : node.y);
-        return metal::min(narrow ? stored * extent / grid : uint2(ulong2(stored) * ulong2(extent) / ulong2(grid)), extent - 1U);
+        return metal::min(uint2(ulong2(stored) * ulong2(extent) / ulong2(grid)), extent - 1U);
     };
     const uint4 span(texel(cell), texel(cell + 1U));
     return float4(depth.read(span.xy).r, depth.read(span.zy).r, depth.read(span.xw).r, depth.read(span.zw).r);
@@ -105,12 +99,10 @@ auto rolled_off(const float3 light, const float source, const float peak) -> flo
 
 auto signal_of(const float3 light, const Present_color color) -> float3 {
     const float peak = color.peak();
-    const auto fitted = [&] {
-        const float3 finite = metal::min(light, FLT_MAX);
-        const float3 rolled = color.source_peak > peak ? rolled_off(finite, color.source_peak, peak) : finite;
-        return gamut_mapped(rolled, gamut_of(color.source.encoding), gamut_of(color.destination.encoding), peak);
-    };
-    const float3 shown = peak > 0.0F ? fitted() : gamut_converted(light, color.source.encoding, color.destination.encoding);
+    const float3 finite = metal::min(light, FLT_MAX);
+    const auto rolled = [&] { return color.source_peak > peak ? rolled_off(finite, color.source_peak, peak) : finite; };
+    const float3 shown =
+        peak > 0.0F ? gamut_mapped(rolled(), gamut_of(color.source.encoding), gamut_of(color.destination.encoding), peak) : gamut_converted(light, color.source.encoding, color.destination.encoding);
     return transfer_encoded(shown, color.destination.encoding);
 }
 
@@ -159,8 +151,8 @@ auto sample_image(const metal::texture2d<float> source, const float2 at, const m
     return uniforms.opacity > 0.0F ? shown() : float4(0.0F, 0.0F, 0.0F, float(target_alpha(color) == metal_pixel_alpha_opaque));
 }
 
-template <typename Sheet, typename... Held>
-auto presented(const thread Sheet& sheet, const metal::texture2d<float> source, constant Present_uniforms& uniforms, const Held... held) -> Present_pixel {
+template <typename... Held>
+auto presented(const thread Present_sheet& sheet, const metal::texture2d<float> source, constant Present_uniforms& uniforms, const Held... held) -> Present_pixel {
     const Present_crop crop(uniforms);
     const uint coverage = fold(Steps<present_most_samples>(metal::get_num_samples()), 0U, [&](const uint index, const uint mask) {
         return mask | (uint(crop.contains(sheet.point.interpolate_at_sample(index)) && (... && held(index))) << index);
@@ -237,7 +229,7 @@ void transfer_pixel(const Target output, const Source source, const Map map) {
 }
 
 [[fragment]] Present_pixel imaging_present_sectioned_fragment(
-    const Present_sectioned_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]], constant float4* planes [[buffer(1)]]) {
+    const Present_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]], constant float4* planes [[buffer(1)]]) {
     return presented(in, source, uniforms, [&](const uint index) { return !sectioned(in.clip_position.interpolate_at_sample(index), planes, uniforms.sections); });
 }
 

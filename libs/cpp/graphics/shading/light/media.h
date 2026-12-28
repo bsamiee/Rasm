@@ -243,6 +243,14 @@ struct Medium {
         return {metal::select(safe_div(deep * removed, loss), 1.0F - limit, conservative), metal::select(safe_div(gap * decay, loss), limit, conservative)};
     }
 
+    MEANING("Weight a body of it has as a clear one. All of it while light still comes straight through, as its scattering is counted on the way, and less for a dense one, which its flesh lights as "
+            "well") auto
+    clearness(const float asymmetry, const float thickness) const -> float {
+        constexpr float faintest = 0.05F;
+        const float turns = (1.0F - asymmetry) * channel_mean(scattering);
+        return thickness > 0.0F ? metal::min(metal::exp(-turns * thickness) / faintest, 1.0F) : float(turns <= 0.0F);
+    }
+
     auto cloud(const float asymmetry, const float thickness) const -> Sheet {
         const metal::vec<float, N> straight = metal::exp(-scattering * metal::min(thickness, FLT_MAX));
         return (Sheet::leaf(asymmetry) * straight + reduced(asymmetry).sheet(thickness) * (1.0F - straight)) * safe_div(scattering, extinction());

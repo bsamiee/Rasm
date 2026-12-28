@@ -3,12 +3,16 @@
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/motion.h"
+#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
@@ -19,53 +23,60 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float micrometers = 1.0e+6F;
-constexpr constant float water_weight = 9810.0F;
+constexpr constant float water_weight = 1000.0F * standard_gravity;
 constexpr constant float water_viscosity = 1.0e-3F;
-constexpr constant float air_drag = 6.0e-3F;
 constexpr constant float driest = 1.0F;
 constexpr constant float most_exchange = 0.2F;
-constexpr constant uint widest_stride = 2U;
 constexpr constant float wash_surroundings = 1.0e-3F;
-constexpr constant float grain_surroundings = 4.0e-4F;
-constexpr constant float bristle_run = 24.0F;
-constexpr constant float stroke_settling MEANING("Seconds in which a stroke of a clip turns to what the picture shows now, grows where it is new and goes where nothing needs it") = 0.25F;
+constexpr constant float crowded MEANING("Depth of paint whose grains lie too close to move on, over that of its dry film. Fitted to washes that grain by 15 to 25 % in scans") = 1.5F;
 constexpr constant uint stroke_planes = 2U;
 constexpr constant uint stroke_side = 2U * imaging_paint_limit_reach + 1U;
 constexpr constant uint stroke_colors = 2U;
 constexpr constant uint most_marks MEANING("Marks painted over a point, the last ones where more cross it") = 16U;
-
-constexpr metal::sampler halved_texels(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [PAINT]
 
 struct Paint_film {
-    metal::array<float4, imaging_paint_limit_planes> planes;
+    metal::float3x4 planes = metal::float3x4(0.0F);
 
     template <typename Plane>
     static auto of(const uint count, const Plane plane) -> Paint_film {
-        return fold(Steps<imaging_paint_limit_planes>(count), Paint_film{}, [&](const uint index, Paint_film held) {
-            held.planes[index] = plane(index);
-            return held;
-        });
+        static_assert(imaging_paint_limit_planes == 3U);
+        return {metal::float3x4(plane(0U), count > 1U ? plane(1U) : float4(0.0F), count > 2U ? plane(2U) : float4(0.0F))};
+    }
+
+    static auto of(const metal::texture2d_array<float, metal::access::read> stored, const uint2 at, const uint first, const uint count) -> Paint_film {
+        return of(count, [&](const uint plane) { return stored.read(at, first + plane); });
     }
 
     template <typename Curve>
     auto mapped(const Curve curve) const -> Paint_film {
-        return {{{curve(0U, planes[0]), curve(1U, planes[1])}}};
+        return of(imaging_paint_limit_planes, [&](const uint plane) { return curve(plane, planes[plane]); });
     }
 
-    auto total() const -> float { return metal::dot(planes[0] + planes[1], float4(1.0F)); }
+    auto positive() const -> Paint_film {
+        return mapped([](const uint, const float4 amounts) { return metal::max(amounts, 0.0F); });
+    }
 
-    friend auto operator+(const Paint_film a, const Paint_film b) -> Paint_film { return {{{a.planes[0] + b.planes[0], a.planes[1] + b.planes[1]}}}; }
+    auto total() const -> float { return metal::dot(planes * float3(1.0F), float4(1.0F)); }
 
-    friend auto operator-(const Paint_film a, const Paint_film b) -> Paint_film { return {{{a.planes[0] - b.planes[0], a.planes[1] - b.planes[1]}}}; }
+    friend auto operator+(const Paint_film a, const Paint_film b) -> Paint_film { return {a.planes + b.planes}; }
 
-    friend auto operator*(const Paint_film a, const Paint_film b) -> Paint_film { return {{{a.planes[0] * b.planes[0], a.planes[1] * b.planes[1]}}}; }
+    friend auto operator-(const Paint_film a, const Paint_film b) -> Paint_film { return {a.planes - b.planes}; }
 
-    friend auto operator*(const Paint_film a, const float amount) -> Paint_film { return {{{a.planes[0] * amount, a.planes[1] * amount}}}; }
+    friend auto operator*(const Paint_film a, const Paint_film b) -> Paint_film {
+        return a.mapped([&](const uint plane, const float4 amounts) { return amounts * b.planes[plane]; });
+    }
+
+    friend auto operator*(const Paint_film a, const float amount) -> Paint_film { return {a.planes * amount}; }
 };
+
+template <typename Texture>
+inline auto paint_planes(const Texture painting) -> uint {
+    return (painting.get_array_size() - 1U) / 2U;
+}
 
 struct Painted {
     Paint_film floating;
@@ -74,6 +85,23 @@ struct Painted {
     float water;
     float wet;
     float roughness MEANING("Of what is dry below the paint of this layer");
+
+    static auto of(const metal::texture2d_array<float, metal::access::read> painting, const uint2 at) -> Painted {
+        const uint planes = paint_planes(painting);
+        const float4 sheet = painting.read(at, 2U * planes);
+        return {Paint_film::of(painting, at, 0U, planes), Paint_film::of(painting, at, planes, planes), sheet.x, sheet.y, sheet.z, sheet.w};
+    }
+
+    auto film() const -> Paint_film { return floating + settled; }
+
+    auto write(const metal::texture2d_array<float, metal::access::write> output, const uint2 at) const -> void {
+        const uint planes = paint_planes(output);
+        each(Steps<imaging_paint_limit_planes>(planes), [&](const uint plane) {
+            output.write(floating.planes[plane], at, plane);
+            output.write(settled.planes[plane], at, planes + plane);
+        });
+        output.write(float4(height, water, wet, roughness), at, 2U * planes);
+    }
 };
 
 struct Paints {
@@ -84,16 +112,12 @@ struct Paints {
         return Paint_film::of(planes, [&](const uint plane) { return table.read(uint2(column, imaging_paint_limit_pigments + plane)); });
     }
 
-    auto stated(const uint column) const -> float { return table.read(uint2(column, imaging_paint_limit_pigments + imaging_paint_limit_planes)).x; }
-
-    auto sinking() const -> Paint_film { return lanes(0U); }
+    auto stated(const uint column) const -> float { return table.read(uint2(column, imaging_paint_table_rows - 1U)).x; }
 
     auto loose() const -> Paint_film { return lanes(1U); }
 
-    auto unit() const -> Paint_film { return lanes(3U); }
-
     auto traveling(const float drying) const -> Paint_film {
-        return sinking().mapped([&](const uint, const float4 rate) { return 1.0F / (1.0F + rate * (drying / 100.0F)); });
+        return lanes(0U).mapped([&](const uint, const float4 sinking) { return 1.0F / (1.0F + sinking * (drying / 100.0F)); });
     }
 
     auto binder() const -> float { return stated(0U); }
@@ -180,42 +204,15 @@ struct Paint_layer {
 
 // --- [WATER]
 
-struct Paint_exchange {
-    Paint_film floating;
+struct Wet_paint {
+    Paint_film pigment;
     float water;
-    float running;
+    float running MEANING("Share of the water that moved") = 0.0F;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PLANES]
-
-template <typename Texture>
-inline auto paint_planes(const Texture painting) -> uint {
-    return (painting.get_array_size() - 1U) / 2U;
-}
-
-inline auto painted_at(const metal::texture2d_array<float, metal::access::read> painting, const uint2 at) -> Painted {
-    const uint planes = paint_planes(painting);
-    const float4 sheet = painting.read(at, 2U * planes);
-    return {
-        Paint_film::of(planes, [&](const uint plane) { return painting.read(at, plane); }),
-        Paint_film::of(planes, [&](const uint plane) { return painting.read(at, planes + plane); }),
-        sheet.x,
-        sheet.y,
-        sheet.z,
-        sheet.w
-    };
-}
-
-inline auto write_painted(const metal::texture2d_array<float, metal::access::write> output, const Painted paint, const uint2 at) -> void {
-    const uint planes = paint_planes(output);
-    each(Steps<imaging_paint_limit_planes>(planes), [&](const uint plane) {
-        output.write(paint.floating.planes[plane], at, plane);
-        output.write(paint.settled.planes[plane], at, planes + plane);
-    });
-    output.write(float4(paint.height, paint.water, paint.wet, paint.roughness), at, 2U * planes);
-}
+// --- [GROUND]
 
 inline auto paint_ground(const metal::texture2d_array<float, metal::access::read> ground, const uint2 at) -> Band_spectrum { return {ground.read(at, 0U), ground.read(at, 1U)}; }
 
@@ -241,32 +238,44 @@ inline auto paint_matching(const Mixtures mixtures, const float3 color, const ui
 
 // --- [TOOTH]
 
-inline auto paint_prominence(const metal::texture2d_array<float, metal::access::read> painting, const uint2 at, const float pixel, const float surroundings) -> float {
+MEANING("Height over what lies around it, and deviation of what lies there") inline auto paint_prominence(
+    const metal::texture2d_array<float, metal::access::read> painting, const uint2 at, const float pixel, const float surroundings) -> float2 {
     constexpr uint taps = 8U;
     const uint sheet = painting.get_array_size() - 1U;
     const int2 farthest = int2(texture_extent(painting)) - 1;
     const float reach = metal::max(surroundings / pixel, 1.0F);
-    const float around = fold(Steps<taps>(), 0.0F, [&](const uint tap, const float held) {
+    const float own = painting.read(at, sheet).x;
+    const float2 around = fold(Steps<taps>(), float2(0.0F), [&](const uint tap, const float2 held) {
         const int2 place = metal::clamp(int2(at) + int2(metal::rint(reach * fibonacci_point(tap, taps).disc())), int2(0), farthest);
-        return held + painting.read(uint2(place), sheet).x / float(taps);
+        const float rise = painting.read(uint2(place), sheet).x - own;
+        return held + float2(rise, rise * rise) / float(taps);
     });
-    return painting.read(at, sheet).x - around;
+    return float2(-around.x, metal::sqrt(metal::max(around.y - around.x * around.x, 0.0F)));
 }
 
-inline auto paint_column(const float prominence, const float water) -> float {
-    const float around = water + metal::abs(prominence);
-    return 1.0F - safe_div(prominence * water, around * around);
+inline auto paint_column(const float prominence, const float depth) -> float {
+    const float around = depth + metal::abs(prominence);
+    return 1.0F - safe_div(prominence * depth, around * around);
 }
 
-inline auto paint_grained(const Paints paints, const metal::texture2d_array<float, metal::access::read> painting, const uint2 at, const float cell, const float water, const float drying)
-    -> Paint_film {
-    const float resolved = 1.0F - metal::smoothstep(grain_surroundings, 2.0F * grain_surroundings, cell);
-    const float gathered = resolved > 0.0F ? resolved * (paint_column(paint_prominence(painting, at, cell, grain_surroundings), water) - 1.0F) : 0.0F;
-    return paints.traveling(drying).mapped([&](const uint, const float4 carried) { return 1.0F + gathered * (1.0F - carried); });
+MEANING("Share of each pigment that comes to rest at a place. What travels lies as deep as the water, what sank as deep as the paint is when its grains crowd too close to move") inline auto
+paint_resting(const Paints paints,
+    const metal::texture2d_array<float, metal::access::read> painting,
+    const uint2 at,
+    const float cell,
+    const Paint_film film,
+    const float water,
+    const float column,
+    const float drying) -> Paint_film {
+    constexpr float surroundings = 4.0e-4F;
+    const float resolved = 1.0F - metal::smoothstep(surroundings, 2.0F * surroundings, cell);
+    const auto rested = [&] { return paint_column(paint_prominence(painting, at, cell, surroundings).x, metal::min(crowded * paints.depth(film), water)); };
+    const float sunk = resolved > 0.0F ? metal::mix(column, rested(), resolved) : column;
+    return paints.traveling(drying).mapped([&](const uint, const float4 carried) { return metal::mix(float4(sunk), float4(column), carried); });
 }
 
 inline auto paint_contact(const float prominence, const float reach) -> float {
-    const float softness = 5.0F + 0.25F * reach;
+    const float softness = 2.0F + 0.25F * metal::abs(reach);
     return metal::smoothstep(-softness, softness, prominence + reach);
 }
 
@@ -281,13 +290,11 @@ inline auto paint_mingling(const float spreading, const float reach) -> float {
     return metal::saturate(share * share);
 }
 
-inline auto quarter_place(const uint2 at, const uint index) -> uint2 { return 2U * at + uint2(index % 2U, index / 2U); }
-
-inline auto quartered(const metal::texture2d_array<float, metal::access::read> finer, const uint2 at, const uint plane) -> float4 {
-    const uint2 extent = texture_extent(finer);
+template <typename Texture, typename... Plane>
+inline auto quartered(const Texture finer, const uint2 at, const Plane... plane) -> float4 {
     return 0.25F * fold(Steps<4U>(), float4(0.0F), [&](const uint index, const float4 total) {
-        const uint2 place = quarter_place(at, index);
-        return metal::all(place < extent) ? total + finer.read(place, plane) : total;
+        const uint2 place = 2U * at + uint2(index % 2U, index / 2U);
+        return metal::all(place < texture_extent(finer)) ? total + finer.read(place, plane...) : total;
     });
 }
 
@@ -307,29 +314,21 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     };
     const auto behavior = [&](const uint index) {
         const imaging_paint_pigment paint = palette.pigments[index];
+        const Pigment body = optics(index);
         const float radius = 0.5F * paint.grain;
-        const float sinking = (paint.density - 1000.0F) * (water_weight / 1000.0F) * radius * radius * (2.0F / (9.0F * water_viscosity * micrometers));
-        const auto unit = [&] {
-            const Pigment body = optics(index);
-            return float(2U * imaging_paint_table_columns) / metal::max((body.absorption + body.scattering).total(), FLT_MIN);
-        };
-        const metal::array<float, imaging_paint_table_columns> columns{{sinking, 1.0F - paint.staining, 1.0F / paint.share, unit()}};
-        return columns[at.x];
+        const float sinking = (paint.density - 1000.0F) * standard_gravity * radius * radius * (2.0F / (9.0F * water_viscosity * micrometers));
+        return float4(sinking, 1.0F - paint.staining, 1.0F / paint.share, float(metal_spectral_bands) / metal::max((body.absorption + body.scattering).total(), FLT_MIN));
     };
     const auto lanes = [&] {
         const uint first = 4U * (at.y - imaging_paint_limit_pigments);
-        return lanes_of<4, float>([&](const int lane) { return first + uint(lane) < palette.count ? behavior(first + uint(lane)) : 0.0F; });
-    };
-    const auto finish = [&] {
-        const metal::array<float, imaging_paint_table_columns> columns{{palette.binder, palette.body, palette.roughness, 0.0F}};
-        return float4(columns[at.x]);
+        return lanes_of<4, float>([&](const int lane) { return first + uint(lane) < palette.count ? behavior(first + uint(lane))[at.x] : 0.0F; });
     };
     const auto bands = [&] {
         const Pigment body = optics(at.y);
-        const metal::array<float4, imaging_paint_table_columns> columns{{body.absorption.shorter, body.absorption.longer, body.scattering.shorter, body.scattering.longer}};
-        return columns[at.x];
+        return metal::float4x4(body.absorption.shorter, body.absorption.longer, body.scattering.shorter, body.scattering.longer)[at.x];
     };
-    output.write(at.y >= imaging_paint_limit_pigments + imaging_paint_limit_planes ? finish() : at.y >= imaging_paint_limit_pigments ? lanes() : at.y < palette.count ? bands() : float4(0.0F), at);
+    const float finish = float4(palette.binder, palette.body, palette.roughness, 0.0F)[at.x];
+    output.write(at.y == imaging_paint_table_rows - 1U ? float4(finish) : at.y >= imaging_paint_limit_pigments ? lanes() : at.y < palette.count ? bands() : float4(0.0F), at);
 }
 
 [[kernel]] void imaging_paint_mixtures(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -344,7 +343,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const uint planes = output.get_array_size();
     const uint count = metal::min(palette.count, 4U * planes);
     const Paints paints{table, planes};
-    const Paint_film unit = paints.unit();
+    const Paint_film unit = paints.lanes(3U);
     const float body = palette.body;
     const float binder = palette.binder;
     const Band_spectrum ground = paints.within(Band_spectrum::reflecting(float3(sheet.color)));
@@ -363,7 +362,8 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
             };
             return index < count ? raised() : float3(0.0F);
         };
-        const metal::array<metal::float4x3, imaging_paint_limit_planes> rates{{{rate(0U), rate(1U), rate(2U), rate(3U)}, {rate(4U), rate(5U), rate(6U), rate(7U)}}};
+        const auto rates =
+            collected<imaging_paint_limit_planes>([&](const uint plane) { return metal::float4x3(rate(4U * plane), rate(4U * plane + 1U), rate(4U * plane + 2U), rate(4U * plane + 3U)); });
         const float3 wanted = goal - current;
         const Paint_film open = held.mapped([&](const uint plane, const float4 parts) { return metal::select(float4(1.0F), float4(0.0F), parts <= 0.0F && wanted * rates[plane] < 0.0F); });
         const auto weighed = [&](const uint plane) {
@@ -371,7 +371,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
             const float4 share = open.planes[plane];
             return metal::float4x3(rows[0] * share.x, rows[1] * share.y, rows[2] * share.z, rows[3] * share.w) * metal::transpose(rows);
         };
-        const metal::float3x3 normal = weighed(0U) + weighed(1U) + metal::float3x3(stiffness);
+        const metal::float3x3 normal = weighed(0U) + weighed(1U) + weighed(2U) + metal::float3x3(stiffness);
         const metal::float3x3 cofactors(metal::cross(normal[1], normal[2]), metal::cross(normal[2], normal[0]), metal::cross(normal[0], normal[1]));
         const float3 correction = metal::transpose(cofactors) * wanted / metal::dot(normal[0], cofactors[0]);
         const Paint_film next = held.mapped([&](const uint plane, const float4 parts) { return metal::max(parts + stride * open.planes[plane] * (correction * rates[plane]), 0.0F); });
@@ -402,7 +402,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         return tooth(along * pixel_offset(at, extent), along, relief).seen.value;
     };
     const float height = metal::is_null_texture(relief) || tooth.pictured() ? grown() : measured();
-    write_painted(painting, Painted{{}, {}, micrometers * height, 0.0F, 0.0F, Paints{table, 0U}.stated(2U)}, at);
+    Painted{{}, {}, micrometers * height, 0.0F, 0.0F, Paints{table, 0U}.stated(2U)}.write(painting, at);
     write_ground(ground, Band_spectrum::reflecting(float3(sheet.color)), at);
 }
 
@@ -454,35 +454,25 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         return metal::max(1.0F + 0.5F * wash.unevenness * gradient_noise(point / wash.pooling, wash.seed), 0.0F);
     };
 
-    const Painted before = painted_at(painting, at);
+    const Painted before = Painted::of(painting, at);
     const Asked own = asked(at);
     const float poured = own.water * (wash.unevenness > 0.0F ? pooled() : 1.0F);
-    const float prominence = paint_prominence(painting, at, sheet.pixel, wash_surroundings);
-    const bool met = drawn && poured <= 0.0F;
-    const float touched = met ? 1.0F : paint_contact(prominence, 2.0F * poured);
-    const float caught = touched * paint_column(prominence, poured);
+    const float prominence = paint_prominence(painting, at, sheet.pixel, wash_surroundings).x;
+    const float touched = drawn && poured <= 0.0F ? 1.0F : paint_contact(prominence, 2.0F * poured);
+    const float column = paint_column(prominence, poured);
     const Paint_film loose = paints.loose();
     const Paint_film carried = own.pigment * loose;
-    const Paint_film stain = (own.pigment - carried) * touched;
-    const Paint_film laid = carried * paint_grained(paints, painting, at, sheet.pixel, poured, liquid.drying) * caught;
+    const Paint_film laid = carried * paint_resting(paints, painting, at, sheet.pixel, own.pigment, poured, column, liquid.drying) * touched;
     const bool dry = before.water < driest;
     const float kept = 1.0F - wash.blotting * own.cover;
-    const Paint_film resting = dry ? before.settled + before.floating : before.settled;
+    const Paint_film resting = dry ? before.film() : before.settled;
     const Paint_film stirred = resting * loose * (wash.stirring * own.cover);
     const Paint_film floating = ((dry ? Paint_film{} : before.floating) + stirred) * kept + laid;
-    const Paint_film settled = resting - stirred + stain;
-    const float water = (dry ? 0.0F : before.water) * kept + poured * caught;
+    const Paint_film settled = resting - stirred + (own.pigment - carried) * touched;
+    const float water = (dry ? 0.0F : before.water) * kept + poured * touched * column;
     const bool runs = water >= driest;
-    write_painted(output,
-        Painted{
-            runs ? floating : Paint_film{},
-            runs ? settled : settled + floating,
-            before.height,
-            water,
-            runs ? metal::max(dry ? 0.0F : before.wet, metal::min(own.cover * caught, 1.0F)) : 0.0F,
-            before.roughness
-        },
-        at);
+    const float soaked = runs ? metal::max(dry ? 0.0F : before.wet, metal::min(own.cover * touched * column, 1.0F)) : 0.0F;
+    Painted{runs ? floating : Paint_film{}, runs ? settled : settled + floating, before.height, water, soaked, before.roughness}.write(output, at);
 
     const float bleeding = 0.5F * (1.0F - sheet.sizing);
     const auto labeled = same_chart(labels, at);
@@ -501,8 +491,8 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
             const float4 there = painting.read(beside, painting.get_array_size() - 1U);
             const float across = wetted(there.y, there.z, other.cover);
             const auto continuing = [&] {
-                const Paint_film change = own.pigment - other.pigment;
-                const float difference = metal::length(change.planes[0]) + metal::length(change.planes[1]);
+                const metal::float3x4 change = (own.pigment - other.pigment).planes;
+                const float difference = metal::length(change[0]) + metal::length(change[1]) + metal::length(change[2]);
                 const float least = wash.ending * (wash.bare + 0.05F + 0.5F * (own.pigment.total() + other.pigment.total()));
                 return least * least / (least * least + difference * difference);
             };
@@ -530,9 +520,8 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         const float stated = metal::max(liquid.rim_width, 1.0e-5F);
         const float width = metal::max(stated, 2.0F * sheet.pixel);
         const float inside = (metal::max(metal::distance(float2(at), float2(edge)), 1.0F) - 0.5F) * sheet.pixel / width;
-        const float uneven = 2.0F * liquid.straying;
         const float strayed = gradient_noise(shading::sample_position(at) * sheet.pixel / (10.0F * stated), liquid.seed);
-        return liquid.rim * sheet.sizing * stated / width * metal::exp2(-4.0F * (inside - 0.5F) * (inside - 0.5F)) * metal::exp(uneven * (strayed - 0.5F * uneven));
+        return liquid.rim * sheet.sizing * stated / width * metal::exp2(-4.0F * (inside - 0.5F) * (inside - 0.5F)) * lognormal(2.0F * liquid.straying, strayed);
     };
     output.write(float4(bed.xy, edge.x >= 0 && bed.w > 0.0F ? gathered() : 0.0F, bed.w), at);
 }
@@ -551,7 +540,6 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const uint2 present = metal::min(extent - 2U * at, uint2(2U));
     const float4 surface = quartered(painting, at, sheet);
     output.write(float4(surface.x * 4.0F / float(present.x * present.y), surface.yzw), at, sheet);
-    const float capacity = fold(Steps<4U>(), 0.0F, [&](const uint index, const float total) { return total + 0.25F * held(quarter_place(at, index)).w; });
     const auto passage = [&](const uint axis) {
         const uint2 along = axis == 0U ? uint2(1U, 0U) : uint2(0U, 1U);
         const auto row = [&](const uint side) {
@@ -563,7 +551,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         };
         return 0.5F * (row(0U) + row(1U));
     };
-    passages.write(float4(passage(0U), passage(1U), 0.0F, capacity), at);
+    passages.write(float4(passage(0U), passage(1U), 0.0F, quartered(finer, at).w), at);
 }
 
 [[kernel]] void imaging_paint_run(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -573,34 +561,29 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     metal::texture2d<float> air [[texture(4)]],
     const constant imaging_paint_water& liquid [[buffer(0)]],
     const constant imaging_paint_round& pass [[buffer(1)]]) {
-    constexpr metal::sampler stretched(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
+    constexpr float air_drag = 6.0e-3F;
     const uint2 at = grid_position();
     const int2 here(at);
     const int2 extent = int2(texture_extent(passages));
     const uint sheet = painting.get_array_size() - 1U;
-    const Painted held = painted_at(painting, at);
+    const Painted held = Painted::of(painting, at);
     const float4 bed = passages.read(at);
     const float own_depth = safe_div(held.water, bed.w);
     const float reach = pass.cell * float(pass.stride);
     const float2 downhill = bearing(liquid.fall) * (metal::tan(liquid.tilt) * reach * micrometers);
     const float levelling = water_weight / (3.0F * liquid.viscosity) * pass.seconds / (reach * reach);
     const float mingling = most_exchange * paint_mingling(liquid.spreading, reach);
-    const auto blown = [&] {
-        const float2 wind = air.sample(stretched, shading::sample_position(at) / float2(extent)).rg;
-        return wind * (air_drag * metal::length(wind) * pass.seconds / (2.0F * liquid.viscosity * reach * micrometers));
-    };
-    const float2 drift = metal::is_null_texture(air) ? float2(0.0F) : blown();
+    const float2 wind = sampled_or(air, shading::sample_position(at) / float2(extent), float4(0.0F)).xy;
+    const float2 drift = wind * (air_drag * metal::length(wind) * pass.seconds / (2.0F * liquid.viscosity * reach * micrometers));
 
-    const Paint_exchange exchanged = fold(Steps<4U>(), Paint_exchange{{}, 0.0F, 0.0F}, [&](const uint side, const Paint_exchange sum) {
+    const Wet_paint exchanged = fold(Steps<4U>(), Wet_paint{{}, 0.0F}, [&](const uint side, const Wet_paint sum) {
         const uint axis = side & 1U;
         const int ahead = int(side & 2U) - 1;
         const int2 along = axis == 0U ? int2(1, 0) : int2(0, 1);
         const int2 beside = here + ahead * int(pass.stride) * along;
         const int2 owner = ahead > 0 ? here : beside;
-        const auto narrowest = [&] {
-            return fold(Steps<widest_stride>(pass.stride), 1.0F, [&](const uint cell, const float open) { return metal::min(open, passages.read(uint2(owner + int(cell) * along))[axis]); });
-        };
-        const float passage = metal::all(beside >= 0 && beside < extent) ? narrowest() : 0.0F;
+        const auto opened = [&](const int cell) { return passages.read(uint2(owner + cell * along))[axis]; };
+        const float passage = metal::all(beside >= 0 && beside < extent) ? metal::min(opened(0), opened(int(pass.stride) - 1)) : 0.0F;
         const auto exchange = [&] {
             const float4 surface = painting.read(uint2(beside), sheet);
             const float other_depth = safe_div(surface.y, passages.read(uint2(beside)).w);
@@ -617,9 +600,8 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
             const float2 room = 0.25F * water - carried;
             const float mixed = metal::min(open * mingling * metal::min(water.x, water.y), metal::min(room.x, room.y));
             const float2 share = safe_div(carried + mixed, water);
-            const Paint_film change =
-                held.floating.mapped([&](const uint plane, const float4 own) { return plane < paint_planes(painting) ? share.y * painting.read(uint2(beside), plane) - share.x * own : float4(0.0F); });
-            return Paint_exchange{sum.floating + change, sum.water - flow, sum.running + safe_div(carried.x + carried.y, metal::max(water.x, water.y))};
+            const Paint_film received = Paint_film::of(painting, uint2(beside), 0U, paint_planes(painting)) * share.y;
+            return Wet_paint{sum.pigment + received - held.floating * share.x, sum.water - flow, sum.running + safe_div(carried.x + carried.y, metal::max(water.x, water.y))};
         };
         return passage > 0.0F ? exchange() : sum;
     });
@@ -628,14 +610,13 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const float water = pass.kept > 0.0F ? moved - metal::min(100.0F / liquid.drying * pass.seconds * bed.w, moved * (1.0F - pass.kept)) : 0.0F;
     const Paints paints{table, paint_planes(painting)};
     const float fallen = safe_div(pass.seconds * (water_viscosity / liquid.viscosity) * bed.w, moved);
-    const Paint_film settling = paints.sinking().mapped([&](const uint, const float4 sinking) { return water > 0.0F ? -expm1(-fallen * sinking) : float4(1.0F); });
-    const Paint_film floating = (held.floating + exchanged.floating).mapped([](const uint, const float4 pigment) { return metal::max(pigment, 0.0F); });
-    const Paint_film staying = settling.mapped([](const uint, const float4 share) { return 1.0F - share; });
-    const Paint_film liftable = ((held.settled + floating) * paints.loose() - floating).mapped([](const uint, const float4 pigment) { return metal::max(pigment, 0.0F); });
-    const Paint_film lifted = liftable * staying * metal::saturate(exchanged.running);
-    const Paint_film settled = held.settled + floating * settling - lifted;
-    const Paint_film rim = settled * paints.loose() * paints.traveling(liquid.drying) * (pass.kept > 0.0F ? 0.0F : bed.z);
-    write_painted(output, Painted{floating * staying + lifted, settled + rim, held.height, water, held.wet, held.roughness}, at);
+    const Paint_film loose = paints.loose();
+    const Paint_film floating = (held.floating + exchanged.pigment).positive();
+    const Paint_film lifted = ((held.settled + floating) * loose - floating).positive() * metal::saturate(exchanged.running);
+    const Paint_film afloat = (floating + lifted) * paints.lanes(0U).mapped([&](const uint, const float4 sinking) { return water > 0.0F ? metal::exp(-fallen * sinking) : float4(0.0F); });
+    const Paint_film settled = held.settled + floating - afloat;
+    const Paint_film rim = settled * loose * paints.traveling(liquid.drying) * (pass.kept > 0.0F ? 0.0F : bed.z);
+    Painted{afloat, settled + rim, held.height, water, held.wet, held.roughness}.write(output, at);
 }
 
 [[kernel]] void imaging_paint_refine(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -651,31 +632,30 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const float2 place = 0.5F * shading::sample_position(at);
     const uint planes = paint_planes(painting);
     const uint sheet = 2U * planes;
-    const Painted held = painted_at(painting, at);
-    const float room = safe_div(passages.read(at).w, wider.sample(halved_texels, place).w);
+    const Painted held = Painted::of(painting, at);
+    const float room = safe_div(passages.read(at).w, wider.sample(edge_linear, place).w);
     const float mingled = paint_mingling(liquid.spreading, 2.0F * cell);
     const auto carried = [&](const float4 fine, const uint plane, const float4 gathering) {
-        const float4 start = before.sample(halved_texels, place, plane);
-        const float4 end = after.sample(halved_texels, place, plane);
+        const float4 start = before.sample(edge_linear, place, plane);
+        const float4 end = after.sample(edge_linear, place, plane);
         return fine * metal::min(safe_div(end, start, float4(1.0F)), 1.0F) + metal::max(end - start, 0.0F) * gathering;
     };
     const auto followed = [&](const float4 fine, const float4 around) {
         const float4 share = safe_div(fine, around);
         return metal::mix(float4(room), metal::min(share, 2.0F), metal::smoothstep(float4(0.0F), float4(0.5F), share));
     };
-    const float4 column = followed(float4(held.water), float4(before.sample(halved_texels, place, sheet).y));
-    const Paint_film grained = paint_grained(Paints{table, planes}, painting, at, cell, held.water, liquid.drying);
-    const auto settling = [&](const uint plane) { return metal::mix(followed(held.floating.planes[plane], before.sample(halved_texels, place, plane)), column * grained.planes[plane], mingled); };
-    write_painted(output,
-        Painted{
-            Paint_film::of(planes, [&](const uint plane) { return carried(held.floating.planes[plane], plane, float4(room)); }),
-            Paint_film::of(planes, [&](const uint plane) { return carried(held.settled.planes[plane], planes + plane, settling(plane)); }),
-            held.height,
-            carried(float4(0.0F, held.water, 0.0F, 0.0F), sheet, float4(room)).y,
-            held.wet,
-            held.roughness
-        },
-        at);
+    const float column = followed(float4(held.water), float4(before.sample(edge_linear, place, sheet).y)).x;
+    const Paint_film resting = paint_resting(Paints{table, planes}, painting, at, cell, held.film(), held.water, column, liquid.drying);
+    const auto settling = [&](const uint plane) { return metal::mix(followed(held.floating.planes[plane], before.sample(edge_linear, place, plane)), resting.planes[plane], mingled); };
+    Painted{
+        Paint_film::of(planes, [&](const uint plane) { return carried(held.floating.planes[plane], plane, float4(room)); }),
+        Paint_film::of(planes, [&](const uint plane) { return carried(held.settled.planes[plane], planes + plane, settling(plane)); }),
+        held.height,
+        carried(float4(0.0F, held.water, 0.0F, 0.0F), sheet, float4(room)).y,
+        held.wet,
+        held.roughness
+    }
+        .write(output, at);
 }
 
 [[kernel]] void imaging_paint_weigh(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -692,10 +672,10 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const uint2 at = grid_position();
     const float2 place = 0.5F * shading::sample_position(at);
     const uint planes = paint_planes(refined);
-    const Painted held = painted_at(refined, at);
-    const auto share = [&](const uint plane) { return shares.sample(halved_texels, place, plane); };
-    const auto balanced = [&](const Paint_film film, const uint first) { return Paint_film::of(planes, [&](const uint plane) { return film.planes[plane] * share(first + plane); }); };
-    write_painted(output, Painted{balanced(held.floating, 0U), balanced(held.settled, planes), held.height, held.water * share(2U * planes).y, held.wet, held.roughness}, at);
+    const Painted held = Painted::of(refined, at);
+    const auto share = [&](const uint plane) { return shares.sample(edge_linear, place, plane); };
+    const auto balanced = [&](const Paint_film film, const uint first) { return film * Paint_film::of(planes, [&](const uint plane) { return share(first + plane); }); };
+    Painted{balanced(held.floating, 0U), balanced(held.settled, planes), held.height, held.water * share(2U * planes).y, held.wet, held.roughness}.write(output, at);
 }
 
 // --- [BRUSH]
@@ -785,13 +765,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
             return float(partition_point<4U>(0U, parts, open)) / float(parts);
         };
 
-        const auto directed = [&](const float2 place) {
-            constexpr float2 clear_form(0.05F, 0.4F);
-            const float2 turn = Orientation::doubled(form.sample(smooth, place / extent, metal::level(0.0F)).xyz);
-            const float coherence = metal::length(turn);
-            const float followed = brush.following * metal::smoothstep(clear_form.x, clear_form.y, coherence);
-            return Orientation::of(metal::mix(bearing(2.0F * brush.angle), safe_div(turn, float2(coherence)), followed)).along;
-        };
+        const auto directed = [&](const float2 place) { return Orientation::led(sampled_or(form, place / extent, float4(0.0F)).xyz, brush.angle, brush.following).along; };
         const auto facing = [](const float2 way, const float2 toward) { return metal::copysign(1.0F, metal::dot(way, toward)) * way; };
         const float2 formed = rotation(brush.swing * strays.x) * directed(found.center);
         const float2 last = fresh ? metal::copysign(1.0F, chances.w - 0.5F) * formed : found.along();
@@ -808,11 +782,9 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         };
         const auto lying = [&](const float2 place, const float radius) {
             constexpr uint taps = 5U;
-            const float binder = paints.binder();
             const float3 sum = fold(Steps<taps>(), float3(0.0F), [&](const uint tap, const float3 held) {
                 const uint2 at = uint2(pixel(place + radius * fibonacci_point(tap, taps).disc()));
-                const Painted paint = painted_at(painting, at);
-                return held + paints.over(paint.floating + paint.settled, paint_ground(ground, at), binder).color();
+                return held + paints.over(Painted::of(painting, at).film(), paint_ground(ground, at), paints.binder()).color();
             });
             return rgb_to_oklab(sum / float(taps));
         };
@@ -846,8 +818,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         const float body = paints.body();
         const auto mixture = [&](const uint index, const float3 matched) {
             const Paint_film film = paint_matching(mixtures, oklab_to_rgb(matched), paints.planes) * (body > 0.0F ? micrometers * brush.film * brush.pigment / body : 1.0F);
-            const auto kept = [&] { return Paint_film::of(paints.planes, [&](const uint plane) { return before.read(arrival.from, stroke_planes + index * paints.planes + plane); }); };
-            return turned < 1.0F ? kept() * (1.0F - turned) + film * turned : film;
+            return turned < 1.0F ? Paint_film::of(before, arrival.from, stroke_planes + index * paints.planes, paints.planes) * (1.0F - turned) + film * turned : film;
         };
         return Loaded{
             with<&Paint_stroke::behind, &Paint_stroke::ahead, &Paint_stroke::load>(course,
@@ -881,7 +852,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const uint2 last = texture_extent(painting) - 1U;
     const Paints paints{table, paint_planes(output)};
     const float2 point = shading::sample_position(at) * sheet.pixel;
-    const float prominence = paint_prominence(painting, at, sheet.pixel, wash_surroundings);
+    const float2 tooth = paint_prominence(painting, at, sheet.pixel, wash_surroundings);
     const float reach = 0.5F * brush.width;
     const float film = micrometers * brush.film;
     const auto texel_of = [&](const float2 place) { return uint2(metal::clamp(int2(metal::floor(place / sheet.pixel)), int2(0), int2(last))); };
@@ -891,7 +862,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         const float hair = aside / brush.bristle;
         const float4 strays = signed_draws(pcg(uint4(as_type<uint>(int(metal::floor(hair))), brush.seed, mark.key, 0U)));
         const float resolved = frequency_clamp(sheet.pixel / brush.bristle);
-        const float ridge = resolved * gradient_noise(float2(hair, mark.along / (bristle_run * brush.bristle)), branch(mark.key, 2U));
+        const float ridge = resolved * gradient_noise(float2(hair, mark.along / (24.0F * brush.bristle)), branch(mark.key, 2U));
         const float inside = reach - metal::abs(aside);
         const float full = metal::saturate(mark.load);
         const float spent = (1.0F - full) * (1.0F - full);
@@ -907,41 +878,33 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         const float pressure = mark.pressure * (1.0F - brush.rounding * mark.across * mark.across);
         const float pressed = metal::saturate((pressure - light) / (1.0F - light)) * ended;
         const float laid = film * load * pressed;
-        const float give = micrometers * brush.bristle * 0.25F * pressed * (film > 0.0F ? metal::sqrt(full) : 1.0F);
-        const float touching = mark.cover * metal::saturate(0.5F + inside / sheet.pixel) * float(pressed > 0.0F) * paint_contact(prominence, 2.0F * laid + give);
+        const float resting = metal::mix(-tooth.y, micrometers * brush.bristle * pressed / 16.0F, film > 0.0F ? metal::sqrt(full) : 1.0F);
+        const float touching = mark.cover * metal::saturate(0.5F + inside / sheet.pixel) * float(pressed > 0.0F) * paint_contact(tooth.x, 2.0F * laid + resting);
         const auto parted = [&] {
-            constexpr float softness = 0.15F;
-            constexpr float spread = 1.0F + softness * softness;
-            const float streak = metal::max(0.5F * brush.parting, 1.0e-6F);
-            const float seen = frequency_clamp(sheet.pixel / streak);
-            const float strand = seen * gradient_noise(float2(aside / streak, mark.along / (8.0F * brush.width)), branch(mark.key, 3U));
-            const float level = normal_quantile(1.0F - metal::min(brush.second, 0.999F)) * metal::sqrt(spread);
-            return normal_survival((level - strand) * metal::rsqrt(spread - seen * seen));
+            constexpr float softness = 0.5F;
+            const float2 rate(2.0F / metal::max(brush.parting, 2.0e-6F), 1.0F / (8.0F * brush.width));
+            const Dual<2> strand = gradient_noise(branch(mark.key, 3U))(float2(aside, mark.along) * rate, Dual<2>::diagonal(sheet.pixel * rate));
+            return patches(strand, brush.second, softness).value;
         };
         const float second = brush.second > 0.0F && colors[1].total() > 0.0F ? parted() : 0.0F;
         const Paint_film pigment = colors[0] * (1.0F - second) + colors[1] * second;
-
-        struct Taken {
-            Paint_film pigment;
-            float water;
-        };
 
         const auto taken = [&] {
             constexpr uint taps = 4U;
             const float span = metal::min(mark.begun, 3.0F * brush.carrying);
             const float total = float(taps + 1U);
-            const Taken own{held.paint.floating * (1.0F / total), held.paint.water / total};
-            return fold(Steps<taps>(), own, [&](const uint tap, const Taken sum) {
+            const Wet_paint own{held.paint.floating * (1.0F / total), held.paint.water / total};
+            return fold(Steps<taps>(), own, [&](const uint tap, const Wet_paint sum) {
                 const float distance = span * (float(tap) + 0.5F) / float(taps);
                 const float2 place = point - distance * mark.heading + 0.5F * mark.bow * distance * distance * float2(-mark.heading.y, mark.heading.x);
-                const Painted there = painted_at(painting, texel_of(place));
+                const Painted there = Painted::of(painting, texel_of(place));
                 const float weight = metal::exp(-distance / brush.carrying) / total;
-                return Taken{sum.pigment + there.floating * weight, sum.water + there.water * weight};
+                return Wet_paint{sum.pigment + there.floating * weight, sum.water + there.water * weight};
             });
         };
         const float pickup = metal::mix(brush.pickup[0], brush.pickup[1], pressed);
         const float mingling = metal::mix(brush.mingling[0], brush.mingling[1], pressed);
-        const Taken carried = pickup * mingling > 0.0F ? taken() : Taken{{}, 0.0F};
+        const Wet_paint carried = pickup * mingling > 0.0F ? taken() : Wet_paint{{}, 0.0F};
         const float returned = pickup * mingling * -expm1(-metal::max(mark.begun, 0.0F) / brush.carrying) * ploughed;
         const float kept = 1.0F - pickup * touching;
         const float buried = brush.stacking * touching;
@@ -1016,18 +979,16 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
                 const float load = stroke.load * metal::exp(-begun / brush.spending);
                 const float2 heading = rotation(stroke.bow * local.x) * stroke.along();
                 const Paint_mark mark{local.x, begun - rounded, stroke.ahead - local.x - rounded, across, 1.0F, 1.0F, load, heading, stroke.bow, as_type<uint>(stroke.order)};
-                const auto color = [&](const uint index) {
-                    return Paint_film::of(paints.planes, [&](const uint plane) { return strokes.read(place, stroke_planes + index * paints.planes + plane); });
-                };
+                const auto color = [&](const uint index) { return Paint_film::of(strokes, place, stroke_planes + index * paints.planes, paints.planes); };
                 return marked(held, mark, {{color(0U), color(1U)}});
             };
             return crossing.order(rank) < 0.0F ? painted_by() : held;
         });
     };
 
-    const Paint_layer start{painted_at(painting, at), paints.within(paint_ground(ground, at))};
+    const Paint_layer start{Painted::of(painting, at), paints.within(paint_ground(ground, at))};
     const Paint_layer finished = metal::is_null_texture(strokes) ? followed(start) : painted(start);
-    write_painted(output, finished.paint, at);
+    finished.paint.write(output, at);
     write_ground(under, paints.seen(finished.ground, paints.binder()), at);
 }
 
@@ -1040,11 +1001,10 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     metal::texture2d<float, metal::access::read> table [[texture(4)]]) {
     const uint2 at = grid_position();
     const Paints paints{table, paint_planes(painting)};
-    const Painted held = painted_at(painting, at);
-    const Paint_film film = held.floating + held.settled;
-    const float depth = paints.depth(film);
-    write_painted(output, Painted{{}, {}, held.height + depth, 0.0F, 0.0F, paints.roughness(depth, held.roughness)}, at);
-    write_ground(under, paints.over(film, paint_ground(ground, at), paints.binder()), at);
+    const Painted held = Painted::of(painting, at);
+    const float depth = paints.depth(held.film());
+    Painted{{}, {}, held.height + depth, 0.0F, 0.0F, paints.roughness(depth, held.roughness)}.write(output, at);
+    write_ground(under, paints.over(held.film(), paint_ground(ground, at), paints.binder()), at);
 }
 
 // --- [PICTURE]
@@ -1060,24 +1020,25 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     constexpr float water_index = 1.333F;
     constexpr float water_roughness = 0.05F;
     const uint2 at = grid_position();
-    const uint2 last = texture_extent(painting) - 1U;
+    const uint2 extent = texture_extent(painting);
     const Paints paints{table, paint_planes(painting)};
-    const auto height = [&](const uint2 place) {
-        const Painted paint = painted_at(painting, place);
-        return paint.height + metal::max(paints.depth(paint.floating + paint.settled), paint.water);
+    const auto height = [&](const int2 step) {
+        const uint2 place = uint2(int2(at) + step);
+        const auto standing = [&] {
+            const Painted paint = Painted::of(painting, place);
+            return paint.height + metal::max(paints.depth(paint.film()), paint.water);
+        };
+        return metal::all(place < extent) ? standing() : float(NAN);
     };
-    const Painted held = painted_at(painting, at);
-    const Paint_film film = held.floating + held.settled;
+    const Painted held = Painted::of(painting, at);
+    const Paint_film film = held.film();
     const float shining = metal::smoothstep(driest, 20.0F * driest, held.water);
     const float binder = paints.binder();
     const float3 color = paints.over(film, paint_ground(ground, at), metal::mix(binder, metal::max(binder, water_index), shining)).color();
-    const uint2 before = metal::subsat(at, uint2(1U));
-    const uint2 after = metal::min(at + 1U, last);
-    const float2 rise(height(uint2(after.x, at.y)) - height(uint2(before.x, at.y)), height(uint2(at.x, after.y)) - height(uint2(at.x, before.y)));
-    const float2 slope = rise / (micrometers * sheet.pixel * metal::max(float2(after - before), 1.0F));
+    const float2 slope = height_slope(height) / (micrometers * sheet.pixel);
     const float roughness = metal::mix(paints.roughness(paints.depth(film), held.roughness), water_roughness, shining);
     const Sheet_light light = lamp;
     const float alpha = metal::is_null_texture(picture) ? 1.0F : metal::saturate(picture.read(at).a);
     write_bound(output, float4(light(color, slope, float4(float3(dielectric_fresnel(1.0F, binder)), roughness)) * alpha, alpha), at);
-    write_bound(surface, float4(height(at) / micrometers, slope, roughness), at);
+    write_bound(surface, float4(height(int2(0)) / micrometers, slope, roughness), at);
 }

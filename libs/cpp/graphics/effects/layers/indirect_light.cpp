@@ -1,7 +1,6 @@
 #include "indirect_light.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +11,7 @@
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
@@ -86,8 +86,8 @@ auto carried(const Cascade& cascade) -> std::expected<void, scheduling_refusal> 
 
 auto occupancy(Plan& plan, const Cascade& cascade, Resource matter) -> Resource {
     const auto [width, height] = std::pair{cascade.request.width, cascade.request.height};
-    auto tiles = standing_whole(plane(scheduling_format_rgba16_float, pyramid_level_side(width, tile_halvings), pyramid_level_side(height, tile_halvings)));
-    tiles.levels = std::min(static_cast<std::uint32_t>(std::bit_width(std::max(tiles.extent[0], tiles.extent[1]))), pyramid_tile_levels - tile_halvings + 1U);
+    auto tiles = standing_whole(imaging::level_of(plane(scheduling_format_rgba16_float, width, height), tile_halvings));
+    tiles.levels = std::min(imaging::most_levels(tiles), pyramid_tile_levels - tile_halvings + 1U);
     const auto greatest = plan.scratch(tiles);
     const auto written = std::views::indices((tiles.levels + tile_halvings - 1U) / tile_halvings)
                          | std::views::transform([&](std::uint32_t step) { return imaging::Pyramid_level{.halvings = (step + 1U) * tile_halvings, .target = greatest, .mip = step * tile_halvings}; })

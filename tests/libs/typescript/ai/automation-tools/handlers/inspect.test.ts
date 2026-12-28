@@ -40,29 +40,47 @@ const watched = Effect.fnUntraced(function* (first: InterfaceTree) {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect('keeps hit and text positions distinct on the same image and returns inspection XML as a resource', () =>
+it.effect('transforms only screen points and preserves native inspection capabilities and results', () =>
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly InterfaceQuery[]>([]);
         const reference = { session: '550e8400-e29b-41d4-a716-446655440000', slot: 0 };
         const xml = '<?xml version="1.0" encoding="UTF-8"?><hierarchy root="0" visited="1"/>';
-        const graph = { root: reference, unbound: 0, nodes: [], xml };
+        const node = { reference, depth: 0, source: 'element', attributes: [], edges: [], limits: [] } as const;
+        const writability = { AXValue: Result.succeed(false) };
+        const nodes = [{ ...node, attributeNames: Result.succeed(['AXValue']), writability }];
+        const matches = [{ reference, attributes: [], writability, actions: Result.succeed([{ identifier: 'AXPress' }]) }];
+        const graph = { root: reference, unbound: 0, nodes, xml };
         const answer = { matches: [], visited: 1, limits: [] };
         const range = { _tag: 'value', value: { _tag: 'range', location: 5, length: 2 } } as const;
         const line = { _tag: 'value', value: { _tag: 'integer', value: '3' } } as const;
-        const response = (query: InterfaceQuery) => (query.parameterized === undefined ? { inspection: query.inspection?.xml === undefined ? { root: reference, unbound: 0, nodes: [] } : graph } : { parameterized: { reference, observation: query.parameterized._tag === 'lineForIndex' ? line : range } });
+        const layout = { _tag: 'value', value: { _tag: 'point', value: [4, 7] } } as const;
+        const response = (query: InterfaceQuery) =>
+            Match.value(query).pipe(
+                Match.when({ inspection: { xml: 'metadata' } }, () => ({ inspection: graph })),
+                Match.when({ inspection: Match.defined }, () => ({ inspection: { root: reference, unbound: 0, nodes: [] } })),
+                Match.when({ parameterized: { _tag: 'lineForIndex' } }, () => ({ parameterized: { reference, observation: line } })),
+                Match.when({ parameterized: { _tag: 'layoutPointForScreenPoint' } }, () => ({ parameterized: { reference, observation: layout } })),
+                Match.when({ parameterized: Match.defined }, () => ({ parameterized: { reference, observation: range } })),
+                Match.orElse(() => ({ matches })),
+            );
         const { call } = yield* open({ client: { capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }), query: ({ query }) => Ref.update(requests, Array.append(query)).pipe(Effect.as({ ...answer, ...response(query) })) } });
         yield* call('applications', opening);
         yield* call('view');
         const point = { at: [150, 245], in: window.number, space: 'screen' } as const;
-        const inspection = { attributes: [], details: [], relationships: ['AXChildren'], maxDepth: 2, arrayOffsets: { AXChildren: 2 }, xml: 'metadata' } as const;
+        const inspection = { attributes: [], details: ['attributeNames'], checkingSettable: ['AXValue'], relationships: ['AXChildren'], maxDepth: 2, arrayOffsets: { AXChildren: 2 }, xml: 'metadata' } as const;
         const omitted = yield* call('inspect', point);
         const { value, content } = yield* call('inspect', { ...point, inspection });
+        const query = { matching: { identifier: 'snapToGrid' }, attributes: [], details: ['actions'], checkingSettable: ['AXValue'] } as const;
+        const selection = yield* call('inspect', { query });
+        assert.deepStrictEqual(selection.value['query'], { ...answer, matches: [{ reference, attributes: [], writability: { AXValue: false }, actions: [{ identifier: 'AXPress' }] }] });
         const text = yield* call('inspect', { in: { _tag: 'window', id: window.number }, at: [25, 22.5], parameterized: { _tag: 'rangeForPosition', at: [11.5, 62] } });
         const bound = yield* call('inspect', { in: reference, space: 'screen', parameterized: { _tag: 'rangeForPosition', at: [-23.5, 70] } });
+        const converted = yield* call('inspect', { in: reference, parameterized: { _tag: 'layoutPointForScreenPoint', at: [11.5, 62] } });
         const offsets = [
             { _tag: 'lineForIndex', index: 6 },
             { _tag: 'rangeForLine', line: 3 },
             { _tag: 'rangeForIndex', index: 6 },
+            { _tag: 'styleRangeForIndex', index: 6 },
         ] as const;
         const reads = yield* Effect.forEach(offsets, (parameterized) => call('inspect', { in: reference, parameterized }));
         const root: InterfaceQuery['root'] = { _tag: 'point', at: point.at, window: window.number };
@@ -70,20 +88,23 @@ it.effect('keeps hit and text positions distinct on the same image and returns i
         assert.deepStrictEqual(yield* Ref.get(requests), [
             { root, inspection: {} },
             { root, inspection },
+            { root: { _tag: 'application' }, ...query },
             { root, parameterized: { _tag: 'rangeForPosition', at: [123, 324] } },
             { root: element, parameterized: { _tag: 'rangeForPosition', at: [-23.5, 70] } },
+            { root: element, parameterized: { _tag: 'layoutPointForScreenPoint', at: [123, 324] } },
             ...offsets.map((parameterized) => ({ root: element, parameterized })),
         ]);
         const expected = { reference, observation: range, visited: 1, limits: [] };
         assert.deepStrictEqual(text.value['parameterized'], { ...expected, window: window.number, at: point.at });
         assert.deepStrictEqual(bound.value['parameterized'], expected);
+        assert.deepStrictEqual(converted.value['parameterized'], { ...expected, observation: layout });
         assert.deepStrictEqual(
             reads.map((read) => read.value['parameterized']),
-            [{ ...expected, observation: line }, expected, expected],
+            [{ ...expected, observation: line }, expected, expected, expected],
         );
         const projected = { root: reference, unbound: 0, nodes: [], visited: 1, limits: [], window: window.number, at: point.at };
         assert.deepStrictEqual(omitted.value['inspection'], projected);
-        assert.deepStrictEqual(value['inspection'], projected);
+        assert.deepStrictEqual(value['inspection'], { ...projected, nodes: [{ ...node, attributeNames: ['AXValue'], writability: { AXValue: false } }] });
         assert.deepStrictEqual(
             content.filter(({ type }) => type === 'resource'),
             [{ type: 'resource', resource: { uri: `urn:uuid:${reference.session}#${reference.slot}`, mimeType: 'application/xml', text: xml } }],

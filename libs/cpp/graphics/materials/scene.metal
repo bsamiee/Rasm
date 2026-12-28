@@ -82,9 +82,11 @@ auto has_state(const material_path& path, const material_path_state state) -> bo
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Shadow_payload {
+struct Ray_payload {
     float3 passed;
     float exterior_ior;
+    uint draw;
+    bool shadows;
 };
 
 namespace {
@@ -202,7 +204,7 @@ struct Scattering_response {
         return response.sample(random, [&](const float3 light) { return scattered(light); });
     }
 
-    [[gnu::noinline]] auto glowing(const thread Exciting_light& light) const thread -> float3 { return response.lit(light).radiance; }
+    [[gnu::noinline]] auto glowing(const thread Exciting_light& light) const thread -> float3 { return response.lobes.lit(light).radiance; }
 };
 
 template <typename Response>
@@ -391,7 +393,7 @@ auto make_shading_point(const device material_part& part, const Patch patch, con
             reach[material_property_wall_share % 4U],
             reach[material_property_wall_from % 4U]);
     };
-    const bool walks = traced && (part.sheet == 0U || texel.surface.thickness <= 0.0F);
+    const bool walks = traced && ((part.flags & material_part_flags_sheet) == 0U || texel.surface.thickness <= 0.0F);
     return {lit_surface(texel.surface.transmission.a > 0.0F ? parted() : texel, patch.plane, toward, {}, walks), with<&Patch::place>(patch, body)};
 }
 
@@ -462,17 +464,15 @@ struct Scene {
 
     // --- [RAYS]
 
-    template <material_ray Kind, typename Payload>
-    auto intersected(const float3 origin, const float3 direction, const float reach, thread Payload& payload) const -> Hit {
+    auto intersected(const float3 origin, const float3 direction, const float reach, thread Ray_payload& payload) const -> Hit {
         metal::raytracing::
             intersector<metal::raytracing::triangle_data, metal::raytracing::curve_data, metal::raytracing::intersection_function_buffer, metal::raytracing::user_data, metal::raytracing::instancing>
                 tracer;
         tracer.assume_geometry_type(metal::raytracing::geometry_type::triangle | metal::raytracing::geometry_type::curve);
         tracer.assume_curve_basis(metal::raytracing::curve_basis::catmull_rom);
         tracer.assume_curve_type(metal::raytracing::curve_type::round);
-        tracer.accept_any_intersection(Kind == material_ray_shadow);
-        tracer.set_geometry_multiplier(material_ray_kinds);
-        tracer.set_base_id(Kind);
+        tracer.accept_any_intersection(payload.shadows);
+        tracer.set_geometry_multiplier(0U);
         const auto met = tracer.intersect({origin, direction, 0.0F, reach}, shapes, *openings, tables, payload);
         const bool strand = met.type == metal::raytracing::intersection_type::curve;
         const auto found = [&] {
@@ -490,16 +490,16 @@ struct Scene {
 
     auto met(const float3 origin, const float3 direction, const float reach, const uint key) const -> Hit {
         if constexpr (Traces) {
-            uint draw = key;
-            return intersected<material_ray_path>(origin, direction, reach, draw);
+            Ray_payload sight{float3(1.0F), view->exterior_ior, key, false};
+            return intersected(origin, direction, reach, sight);
         } else {
             return plane_met(*tables->instances, *plane, {origin, direction}, reach);
         }
     }
 
     auto visible(const float3 origin, const float3 direction, const float reach) const -> float3 {
-        Shadow_payload shadow{float3(1.0F), view->exterior_ior};
-        const bool open = intersected<material_ray_shadow>(origin, direction, reach, shadow).missed();
+        Ray_payload shadow{float3(1.0F), view->exterior_ior, 0U, true};
+        const bool open = intersected(origin, direction, reach, shadow).missed();
         return open ? shadow.passed : float3(0.0F);
     }
 
@@ -560,10 +560,7 @@ struct Scene {
             const Environment sky{opens ? view->environment : with<&metal_environment::gain>(view->environment, float3(0.0F))};
             const Masked_room room{sky, Masks{view->masks, opens ? view->mask_count : 0U}, at.patch.point};
             const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view->light_count, before)}, at.patch.point};
-            const auto strand = [&] {
-                const auto fiber = fiber_response(tables->parts[part].fiber, at, at.texel.passage(-ray.direction, view->exterior_ior)).response;
-                return fiber.lit(around) * at.texel.reaching(fiber.lobes.outgoing.mirrored);
-            };
+            const auto strand = [&] { return fiber_response(tables->parts[part].fiber, at, at.texel.passage(-ray.direction, view->exterior_ior)).response.lobes.lit(around); };
             const auto layers = [&] {
                 const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
                 return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance);
@@ -689,7 +686,7 @@ struct Scene {
         const Lit_sample above{sky, {sky.radiance, {}}};
         const Lit_sample shining{lamp.light, lamps().lamp_seen(lamp.lamp)};
         const Seen_light direct = illuminated(lit, at, path, above, shining);
-        const float3 found = direct.radiance + float3(path.throughput) * safe_div(lit.response.emitted(), float3(view->white_luminance));
+        const float3 found = direct.radiance + float3(path.throughput) * safe_div(lit.response.lobes.outgoing.emitted, float3(view->white_luminance));
         const bool shown = path.density == INFINITY;
         const material_path lighted = gained(path, {found, shown ? direct.mirrored : float3(path.mirrored) * found});
         const Sampled next = lit.sample(random[2].xyz);
@@ -1117,44 +1114,28 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
 
 // --- [INTERSECTIONS]
 
-#define OPENING \
-    [[intersection( \
-        triangle, metal::raytracing::triangle_data, metal::raytracing::curve_data, metal::raytracing::intersection_function_buffer, metal::raytracing::user_data, metal::raytracing::instancing)]]
-
-OPENING auto material_path_opening(const uint instance [[instance_id]],
-    const uint geometry [[geometry_id]],
-    const uint primitive [[primitive_id]],
-    const float2 share [[barycentric_coord]],
-    const device material_tables* tables [[user_data_buffer]],
-    ray_data uint& draw [[payload]]) -> bool {
-    const device material_part& part = tables->parts[tables->instances[instance].first + geometry];
-    return unit_draws(draw, instance, geometry, primitive).x < row_at(part, triangle_place(part, primitive, share), opacity_row)[opacity_lane];
-}
-
-OPENING auto material_shadow_cutout(const uint instance [[instance_id]],
-    const uint geometry [[geometry_id]],
-    const uint primitive [[primitive_id]],
-    const float2 share [[barycentric_coord]],
-    const device material_tables* tables [[user_data_buffer]],
-    ray_data Shadow_payload& shadow [[payload]]) -> bool {
-    const device material_part& part = tables->parts[tables->instances[instance].first + geometry];
-    shadow.passed *= 1.0F - row_at(part, triangle_place(part, primitive, share), opacity_row)[opacity_lane];
-    return !metal::any(shadow.passed > 0.0F);
-}
-
-OPENING auto material_shadow_pane(const uint instance [[instance_id]],
+[[intersection(
+    triangle, metal::raytracing::triangle_data, metal::raytracing::curve_data, metal::raytracing::intersection_function_buffer, metal::raytracing::user_data, metal::raytracing::instancing)]] auto
+material_opening(const uint instance [[instance_id]],
     const uint geometry [[geometry_id]],
     const uint primitive [[primitive_id]],
     const float2 share [[barycentric_coord]],
     const float3 direction [[direction]],
     const device material_tables* tables [[user_data_buffer]],
-    ray_data Shadow_payload& shadow [[payload]]) -> bool {
+    ray_data Ray_payload& ray [[payload]]) -> bool {
     const device material_shape_instance& shape = tables->instances[instance];
     const device material_part& part = tables->parts[shape.first + geometry];
-    const float3 heading = safe_normalize(shape.frame.turned(direction));
-    const Lit_surface at = make_shading_point(part, triangle_patch(shape, part, primitive, share), -heading).texel;
-    shadow.passed *= metal::mix(float3(1.0F), at.is_clear_pane() ? at.passed(heading, shadow.exterior_ior) : float3(0.0F), at.surface.opacity);
-    return !metal::any(shadow.passed > 0.0F);
+    const auto opacity = [&] { return row_at(part, triangle_place(part, primitive, share), opacity_row)[opacity_lane]; };
+    const auto pane = [&](const float exterior_ior) {
+        const float3 heading = safe_normalize(shape.frame.turned(direction));
+        const Lit_surface at = make_shading_point(part, triangle_patch(shape, part, primitive, share), -heading).texel;
+        return metal::mix(float3(1.0F), at.is_clear_pane() ? at.passed(heading, exterior_ior) : float3(0.0F), at.surface.opacity);
+    };
+    const bool shadows = ray.shadows;
+    const bool clear = (part.flags & material_part_flags_pane) != 0U;
+    const float3 passed = ray.passed * (!shadows ? float3(1.0F) : clear ? pane(ray.exterior_ior) : float3(1.0F - opacity()));
+    ray.passed = passed;
+    return shadows ? !metal::any(passed > 0.0F) : unit_draws(ray.draw, instance, geometry, primitive).x < opacity();
 }
 
 // --- [PICTURES]

@@ -240,6 +240,12 @@
         "countersunk_heads": { "source": "Trim heads 18 mm across. Sizes are estimates", "shapes": { "rows": "plate_rows", "extent": [0.018, 0.018], "ground": "unit" }, "section": "countersunk", "gauge": 0.00144, "attached": 1 },
         "head_slots": { "source": "Slots of those heads, each stopped at its own angle", "shapes": { "rows": "plate_rows", "extent": [0.0167, 0.0016], "spin": 1.0, "ground": "unit" }, "section": "slot", "gauge": 0.0016 },
         "rivets": { "source": "Large button heads, 1.75 shanks wide and 0.75 high (ASME B18.1.2), here on a shank of 25.4 mm. Rows are estimates", "shapes": { "rows": "band_rows", "extent": [0.044, 0.044], "ground": "wall" }, "section": "button", "gauge": 0.019, "attached": 1 },
+        "fish_roe_rows": {
+            "source": "Domes 0.32 mm apart in rows of 0.34 mm, each row starting where it pleases, Cleveland 1920.468, CC0. The height is an estimate",
+            "shapes": { "rows": { "spacing": [0.00032, 0.00034], "stray": 1.5e-5, "stagger": 0.34375, "seed": 41 }, "extent": [0.0003, 0.0003] },
+            "section": "button",
+            "gauge": 0.00012
+        },
         "upholstery_nails": {
             "synonyms": ["brass tacks", "nailhead trim"],
             "source": "Domed heads 11 mm across, set nearly touching along both long sides of a panel. Sizes are estimates, the color that of brass with 30% zinc",
@@ -385,7 +391,7 @@
         },
         "flattened": { "source": "The same sheet rolled flat, EMMA 557", "strands": { "ways": [{ "name": "bonds", "section": "rolled_strand", "path": "drawn_strand", "width": 0.004191, "thickness": 0.0021, "pitch": 0.0117221, "wavelength": 0.05334, "advance": 0.5, "sway": 0.9063 }] } }
     },
-    "material_seam": {
+    "material_raised_seam": {
         "flash": { "source": "Fin where the halves of a sand mold met. Sizes are estimates", "synonyms": ["parting line", "casting seam"], "crown": "flash", "width": 0.0035, "wander": 0.00034, "reach": 0.05 },
         "gas_metal_arc": {
             "crown": "crown",
@@ -445,5 +451,16 @@
         },
         "hard_solder": { "source": "A narrow line of silver solder, filed nearly flush. Sizes are estimates", "synonyms": ["brazed seam", "silver solder"], "base": "soft_solder", "filler": { "metal": "conductor_silver" }, "width": 0.0012, "wander": 0.0001, "swelling": 0.3, "reach": 0.012, "seed": 7 }
     },
-    "material_marks": { "battered": { "share": 0.6, "size": 0.03, "least": 0.3, "depth": 0.006, "spread": 0.8, "seed": 3, "easing": 2.0 } }
+    "material_marks": { "battered": { "share": 0.6, "size": 0.03, "least": 0.3, "depth": 0.006, "spread": 0.8, "seed": 3, "easing": 2.0 } },
+    "material_engraving": {
+        "champleve": { "source": "Cells a flat scorper clears between walls. Its width and the depth are estimates", "tools": [{ "name": "scorper", "cut": { "feed": 0.0006, "flat": 0.0005, "flank": 4.0, "nose": 2e-5, "runout": 2e-5 }, "share": 1.0, "removal": 0.0006 }], "roughness": 0.45, "seed": 403 }
+    },
+    "material_filling": {
+        "niello": { "source": "Sulfides of silver, copper and lead, blue-gray with a sheen of their own on Cleveland 2007.226, CC0. Color and index are estimates", "filler": { "color": [0.05, 0.055, 0.066], "roughness": 0.28, "ior": 2.6, "hardness": 0.25 }, "place": { "share": 1.0 }, "grooves": 1.0 },
+        "blue_enamel": { "source": "Opaque glass fused into cells, sunk a little below their walls as it cooled. Colors are estimates", "synonyms": ["champlevé enamel"], "filler": { "color": [0.02, 0.055, 0.28], "roughness": 0.09, "ior": 1.55, "hardness": 0.55 }, "place": { "share": 1.0 }, "grooves": 0.97 },
+        "turquoise_enamel": { "base": "blue_enamel", "filler": { "color": [0.05, 0.32, 0.34] } },
+        "soiled_bed": { "source": "Dirt and corrosion that settled in an empty cell, a skin over its floor, estimated", "filler": { "color": [0.045, 0.032, 0.022], "roughness": 0.95, "ior": 1.5 }, "place": { "share": 1.0 }, "grooves": 0.05 }
+    },
+    "material_layer": { "gilding": { "source": "Fire gilding of a few micrometers, assumed. Cuts and rubbed edges go through it", "share": 1.0, "thickness": 5e-6 } },
+    "material_mounting": { "hammered_wire": { "source": "Gold wire hammered into hatched iron, 0.12 mm proud with a round edge, estimated", "share": 1.0, "returning": 1.0, "thickness": 6e-5, "roll": 0.0003 } }
 }

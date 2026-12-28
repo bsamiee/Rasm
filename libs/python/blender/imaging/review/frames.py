@@ -39,6 +39,7 @@ from rasm.records.files import make_folder, read_with, remove_folder
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender
 from rasm.render.capture.results import RENDERS, ResultRead
+from rasm.render.capture.slots import shown_slot
 from rasm.render.previews.feeds import PictureFeed
 from rasm.review.history import HISTORY, scene_referred
 from rasm.review.stored_renders import RenderFiles
@@ -233,7 +234,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @staticmethod
     def place(addon: Addon, context: bpy.types.Context, /) -> Option[Place]:
-        """Names the picture the context's Image Editor shows, in its scene: the image and its frame, or no image and the number of a render. Another layer or pass than the finished one is none."""
+        """Names the picture the context's Image Editor shows, in its scene: the image and its frame, or no image and the number of a render, 0 for one still being made. Another layer or pass than the finished one is none."""
         match context.scene, context.space_data:
             case (
                 bpy.types.Scene() as scene,
@@ -244,7 +245,8 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ):
                 return Some((scene.session_uid, image.session_uid, user.frame_current))
             case bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as editor:
-                return option.of_optional(RENDERS[addon].shown(scene, editor)).map(lambda number: (scene.session_uid, None, number))
+                rendering = bpy.app.is_job_running("RENDER") and shown_slot(scene, editor).is_some()
+                return option.of_optional(RENDERS[addon].shown(scene, editor) or (0 if rendering else None)).map(lambda number: (scene.session_uid, None, number))
             case _:
                 return NOTHING
 

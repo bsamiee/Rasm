@@ -1,11 +1,5 @@
 {
     "field_figure": { "torn_tile": { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.6, 0.0], "[1]": [0.0, 0.6] } }, "second": [1.0, 0.0, 1.0, 0.0] } }, "torn_hole": { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0.16, 0.14] } }, "first": [0.095, 0.06, 2.0, 0.0] } } },
-    "material_strand_break": {
-        "frayed": { "source": "Hemp, manila and cotton pull apart fiber by fiber. The figures are estimates", "strength": 0.6, "recoil": 0.004, "fray": 0.02, "spring": 0.002 },
-        "splintered": { "source": "Cane, willow and bamboo snap over a crossing and split along the grain. The figures are estimates", "strength": 0.5, "recoil": 0.0006, "fray": 0.004, "spring": 0.0006 },
-        "torn_leaf": { "source": "Rush wears through on its rail and unrolls. The figures are estimates", "strength": 0.55, "recoil": 0.002, "fray": 0.008, "spring": 0.001 },
-        "sprung_wire": { "source": "Wires laid straight spring out of the rope once they part, ISO 4309 counts them. The figures are estimates", "strength": 0.5, "recoil": 0.003, "fray": 0.012, "spring": 0.0025 }
-    },
     "material_cord": {
         "hawser": {
             "source": "Three strand manila of 18 mm in a medium lay of 2.8 to 3.5 diameters, exsil.be/en/rope-constructions/cable-laid-twisted. Each strand is twisted against the rope until its yarns run along the rope",
@@ -23,31 +17,44 @@
                 "drift": 5.3,
                 "looseness": 0.06,
                 "shade": 0.05,
-                "wander": 0.02
+                "wander": 0.02,
+                "breaking": "frayed"
             },
             "strands": 3,
             "turn": 0.057,
-            "compression": 0.12,
-            "breaking": "frayed"
+            "compression": 0.12
         },
         "wire_rope": {
             "source": "Six strands of 12 outer wires round a fiber core, 6 x 25 filler wire, alpswirerope.com/files/cat/Alps-General-Purpose.pdf. A lay is 6.5 diameters of 12 mm, prysmian.com Wire-Rope-Install-Guide. Regular lay, so the wires run along the rope. The wires are solid, drawn from the alloy laid before them",
-            "strand": { "diameter": 0.004, "plies": 12, "ply_twist": -25.6, "reach": 1.0, "drift": 5.3 },
+            "strand": { "diameter": 0.004, "plies": 12, "ply_twist": -25.6, "reach": 1.0, "drift": 5.3, "breaking": "sprung_wire" },
             "core": { "diameter": 0.004, "color": [0.03, 0.025, 0.02], "fiber": "jute" },
             "strands": 6,
-            "turn": 0.078,
-            "breaking": "sprung_wire"
+            "turn": 0.078
         },
         "paracord": {
             "source": "MIL-C-5040H type III: 32 carriers of nylon 210 denier in 3 plies, 26 to 28 picks to the inch, 5 to 7 turns to the inch in the ply and 7 to 9.5 in the yarn, over 7 to 9 core yarns. Measured in use at 4 mm",
-            "strand": { "fiber": { "base": "polyester", "ior": 1.54, "roughness": 0.25 }, "color": [0.05, 0.062, 0.028], "diameter": 0.00035, "plies": 3, "ply_press": 0.35, "ply_twist": -236.0, "twist": 325.0, "unevenness": 0.02, "reach": 0.03, "drift": 5.3, "looseness": 0.02, "shade": 0.03, "wander": 0.02 },
+            "strand": {
+                "fiber": { "base": "polyester", "ior": 1.54, "roughness": 0.25 },
+                "color": [0.05, 0.062, 0.028],
+                "diameter": 0.00035,
+                "plies": 3,
+                "ply_press": 0.35,
+                "ply_twist": -236.0,
+                "twist": 325.0,
+                "unevenness": 0.02,
+                "reach": 0.03,
+                "drift": 5.3,
+                "looseness": 0.02,
+                "shade": 0.03,
+                "wander": 0.02,
+                "breaking": { "base": "frayed", "recoil": 0.001, "fray": 0.003, "spring": 0.0004 }
+            },
             "core": { "diameter": 0.0031, "color": [0.6, 0.6, 0.57], "fiber": { "base": "polyester", "ior": 1.54 } },
             "lay": "braided",
             "strands": 32,
             "over": 2,
             "turn": 0.01505,
-            "compression": 0.585,
-            "breaking": { "base": "frayed", "recoil": 0.001, "fray": 0.003, "spring": 0.0004 }
+            "compression": 0.585
         },
         "tracer_paracord": { "base": "paracord", "strand": { "color": [0.02, 0.02, 0.022] }, "dyes": [{ "name": "tracer", "color": [0.75, 0.16, 0.01] }], "order": { "runs": [{ "count": 15 }, { "dye": "tracer", "count": 2 }, { "count": 15 }] } },
         "danish_cord": {
@@ -62,14 +69,14 @@
                 "drift": 5.3,
                 "looseness": 0.02,
                 "shade": 0.03,
-                "wander": 0.02
+                "wander": 0.02,
+                "breaking": { "base": "torn_leaf", "recoil": 0.001 }
             },
             "strands": 3,
             "turn": 0.0091,
-            "compression": 0.2,
-            "breaking": { "base": "torn_leaf", "recoil": 0.001 }
+            "compression": 0.2
         },
-        "indigo_twine": { "strand": { "base": "indigo_slub", "diameter": 0.00052, "plies": 0, "ply_twist": 0.0, "twist": 240.0 }, "strands": 3, "turn": -0.0069, "compression": 0.2, "breaking": { "base": "frayed", "recoil": 0.0005, "fray": 0.003, "spring": 0.0003 } },
+        "indigo_twine": { "strand": { "base": "indigo_slub", "diameter": 0.00052, "plies": 0, "ply_twist": 0.0, "twist": 240.0, "breaking": { "base": "frayed", "recoil": 0.0005, "fray": 0.003, "spring": 0.0003 } }, "strands": 3, "turn": -0.0069, "compression": 0.2 },
         "straw_plait": {
             "source": "Seven split wheat straws in a plait 6 mm wide, hatplait.co.uk/plaits-and-braids. The ends cross at right angles",
             "strand": {
@@ -80,37 +87,37 @@
                 "reach": 0.03,
                 "drift": 5.3,
                 "shade": 0.1,
-                "wander": 0.03
+                "wander": 0.03,
+                "breaking": { "base": "splintered", "fray": 0.002 }
             },
             "lay": "plaited",
             "strands": 7,
             "over": 1,
             "turn": 0.0099,
-            "compression": 0.75,
-            "breaking": { "base": "splintered", "fray": 0.002 }
+            "compression": 0.75
         },
         "rush_cord": {
-            "source": "Three loose leaves of rush twisted by hand into one cord as it goes over the rail. Sizes, lay and color are estimates",
+            "source": "Loose leaves of rush twisted by hand into one cord as it goes over the rail. 3.9 mm wide with a ridge every 4.3 mm on the chair Rijksmuseum BK-1982-39-A, public domain. Three leaves and their color are estimates",
             "strand": {
                 "fiber": { "diameter": 0.0002, "roughness": 0.4, "ior": 1.53, "disorder": 0.03, "mottle": 0.16, "relief": 0.08, "clumping": 0.7, "tuft": 3.0, "run": 260.0, "roundness": 0.35 },
                 "color": [0.38, 0.29, 0.13],
                 "melange": [{ "name": "green", "color": [0.27, 0.27, 0.11], "share": 0.22 }],
                 "streaks": 0.6,
                 "streak_length": 0.09,
-                "diameter": 0.0054,
+                "diameter": 0.0039,
                 "plies": 3,
                 "ply_press": 0.8,
-                "ply_twist": 32.0,
+                "ply_twist": 78.0,
                 "twist": 10.0,
                 "unevenness": 0.09,
                 "reach": 0.035,
                 "drift": 4.0,
                 "looseness": 0.015,
                 "shade": 0.16,
-                "wander": 0.04
+                "wander": 0.04,
+                "breaking": "torn_leaf"
             },
-            "compression": 0.12,
-            "breaking": "torn_leaf"
+            "compression": 0.12
         },
         "willow": {
             "source": "Side weavers of 2.5 to 3 mm over stakes of 5 to 6 mm, homemade.education/wood-natural-craft/willow-herb-trug",
@@ -122,9 +129,9 @@
                 "reach": 0.08,
                 "drift": 5.3,
                 "shade": 0.16,
-                "wander": 0.03
-            },
-            "breaking": "splintered"
+                "wander": 0.03,
+                "breaking": "splintered"
+            }
         },
         "cane": {
             "source": "Peel of rattan, medium at 3 mm wide, seatweaving.org/chair-caning. The thickness is an estimate",
@@ -138,13 +145,13 @@
                 "reach": 0.2,
                 "drift": 5.3,
                 "shade": 0.08,
-                "wander": 0.02
+                "wander": 0.02,
+                "breaking": "splintered"
             },
-            "compression": 0.633,
-            "breaking": "splintered"
+            "compression": 0.633
         },
         "bamboo_strip": {
-            "source": "Split bamboo, flat on both faces. The section is an estimate",
+            "source": "Split bamboo, flat on both faces. 4.5 to 5.9 mm wide and 0.7 to 0.9 mm thick on the basket metmuseum.org/art/collection/search/62182, public domain",
             "strand": {
                 "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
                 "color": [0.6, 0.42, 0.21],
@@ -154,13 +161,13 @@
                 "reach": 0.1,
                 "drift": 5.3,
                 "shade": 0.08,
-                "wander": 0.02
+                "wander": 0.02,
+                "breaking": "splintered"
             },
-            "compression": 0.85,
-            "breaking": "splintered"
+            "compression": 0.85
         },
         "ash_splint": {
-            "source": "Splint pounded from a log of ash, 16 mm wide and 0.8 mm thick. Sizes and color are estimates",
+            "source": "Splint pounded from a log of ash, sold 15.9 mm wide and 0.8 mm thick. The color is an estimate",
             "strand": {
                 "fiber": { "diameter": 0.0003, "roughness": 0.42, "ior": 1.53, "disorder": 0.015, "mottle": 0.1, "relief": 0.06, "clumping": 0.6, "tuft": 2.0, "run": 400.0, "roundness": 0.35 },
                 "color": [0.58, 0.42, 0.24],
@@ -170,10 +177,10 @@
                 "reach": 0.15,
                 "drift": 5.3,
                 "shade": 0.1,
-                "wander": 0.03
+                "wander": 0.03,
+                "breaking": { "base": "splintered", "recoil": 0.001, "fray": 0.008 }
             },
-            "compression": 0.95,
-            "breaking": { "base": "splintered", "recoil": 0.001, "fray": 0.008 }
+            "compression": 0.95
         },
         "rush": {
             "source": "Igusa of 1 mm, tatamize.com/tatamiseikatunosusume/tatmiomotenosyurui",
@@ -185,14 +192,27 @@
                 "reach": 0.12,
                 "drift": 5.3,
                 "shade": 0.12,
-                "wander": 0.02
+                "wander": 0.02,
+                "breaking": { "base": "torn_leaf", "recoil": 0.0004, "fray": 0.002, "spring": 0.0002 }
             },
-            "compression": 0.3,
-            "breaking": { "base": "torn_leaf", "recoil": 0.0004, "fray": 0.002, "spring": 0.0002 }
+            "compression": 0.3
         },
         "tatami_warp": {
-            "strand": { "fiber": "flax", "color": [0.36, 0.31, 0.19], "diameter": 0.0009, "plies": 2, "ply_press": 0.3, "ply_twist": -220.0, "twist": 330.0, "unevenness": 0.08, "reach": 0.02, "drift": 5.3, "looseness": 0.1, "shade": 0.04 },
-            "breaking": { "base": "frayed", "recoil": 0.0005, "fray": 0.003, "spring": 0.0003 }
+            "strand": {
+                "fiber": "flax",
+                "color": [0.36, 0.31, 0.19],
+                "diameter": 0.0009,
+                "plies": 2,
+                "ply_press": 0.3,
+                "ply_twist": -220.0,
+                "twist": 330.0,
+                "unevenness": 0.08,
+                "reach": 0.02,
+                "drift": 5.3,
+                "looseness": 0.1,
+                "shade": 0.04,
+                "breaking": { "base": "frayed", "recoil": 0.0005, "fray": 0.003, "spring": 0.0003 }
+            }
         },
         "trawl_twine": {
             "strand": { "fiber": { "base": "polyester", "ior": 1.54, "roughness": 0.28 }, "color": [0.03, 0.12, 0.1], "diameter": 0.000537, "twist": 380.0, "unevenness": 0.03, "reach": 0.03, "drift": 5.3, "looseness": 0.05, "shade": 0.03, "wander": 0.02 },
@@ -215,6 +235,7 @@
             "compression": 0.1
         },
         "minnow_twine": {
+            "source": "210 tex by weight in two strands. Their twist is an estimate",
             "strand": { "fiber": { "base": "polyester", "ior": 1.54, "roughness": 0.28 }, "color": [0.04, 0.05, 0.045], "diameter": 0.00035, "twist": 420.0, "unevenness": 0.03, "reach": 0.03, "drift": 5.3, "looseness": 0.05, "shade": 0.03, "wander": 0.02 },
             "strands": 2,
             "turn": 0.0024,
@@ -302,12 +323,12 @@
             }
         },
         "hexagonal_bamboo": {
-            "source": "Kagome: every way over one of the others and under the third. Strip and opening are estimates",
+            "source": "Kagome: every way over one of the others and under the third. Strips 18.2 to 19.4 mm apart on the basket metmuseum.org/art/collection/search/62182, public domain",
             "cords": [{ "name": "strip", "base": "bamboo_strip" }],
             "ways": [
-                { "name": "level", "cord": "strip", "pitch": 0.022, "crimp": 0.5 },
-                { "name": "rising", "cord": "strip", "direction": 1.0472, "pitch": 0.022, "crimp": 0.5 },
-                { "name": "falling", "cord": "strip", "direction": 2.0944, "pitch": 0.022, "shift": 0.5, "crimp": 0.5 }
+                { "name": "level", "cord": "strip", "pitch": 0.0188, "crimp": 0.5 },
+                { "name": "rising", "cord": "strip", "direction": 1.0472, "pitch": 0.0188, "crimp": 0.5 },
+                { "name": "falling", "cord": "strip", "direction": 2.0944, "pitch": 0.0188, "shift": 0.5, "crimp": 0.5 }
             ],
             "crossings": [
                 { "name": "level_over", "first": "level", "second": "rising", "over": 1 },
@@ -377,11 +398,21 @@
             "parting": 1.5,
             "seed": 3
         },
-        "minnow": { "source": "Knotless mesh of six sides. Every size is an estimate", "base": "safety", "cords": [{ "name": "twine", "base": "minnow_twine" }], "bar": 0.0055, "hanging": 0.8, "upright": 0.5, "heading": 0.0, "slack": 0.0, "seed": 4 },
+        "minnow": {
+            "source": "Knotless mesh of six sides with as much twine round it as a square one of 4.8 mm, deltanetandtwine.com. The shape is an estimate",
+            "base": "safety",
+            "cords": [{ "name": "twine", "base": "minnow_twine" }],
+            "bar": 0.00384,
+            "hanging": 0.8,
+            "upright": 0.5,
+            "heading": 0.0,
+            "slack": 0.0,
+            "seed": 4
+        },
         "torn_trawl": {
-            "source": "A trawl net after a snag, one bar mended. The tear is an estimate",
+            "source": "A trawl net after a snag, one bar mended. Ends fray as long as cut threads of tarred canvas as thick, 3 to 8 mm on a roll at the Rijksmuseum. The tear is an estimate",
             "base": "trawl",
-            "cords": { "twine": { "breaking": { "base": "frayed", "strength": 0.7, "fray": 0.012, "recoil": 0.002, "spring": 0.0008 } }, "[1]": { "name": "mend", "base": "trawl_twine", "strand": { "color": [0.42, 0.2, 0.03] } } },
+            "cords": { "twine": { "strand": { "breaking": { "base": "frayed", "strength": 0.7, "fray": 0.008, "recoil": 0.002, "spring": 0.0008 } } }, "[1]": { "name": "mend", "base": "trawl_twine", "strand": { "color": [0.42, 0.2, 0.03] } } },
             "stretches": [{ "at": [0.012, 0.048], "length": 0.03, "cord": "mend" }],
             "tears": { "field": { "stage": "field_shape", "figures": ["torn_tile", "torn_hole"], "depth": 1 } },
             "seed": 5

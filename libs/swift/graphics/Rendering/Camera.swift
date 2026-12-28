@@ -19,12 +19,8 @@ public enum DepthOrder: Equatable, Sendable {
 }
 
 @MemberwiseInit(.public) public struct BoundingBox: Equatable, Sendable {
-    public static let empty = Self(minimum: SIMD3(repeating: .infinity), maximum: SIMD3(repeating: -.infinity))
-
     public let minimum: SIMD3<Double>
     public let maximum: SIMD3<Double>
-
-    public init(_ points: some Sequence<SIMD3<Double>>) { self = points.reduce(.empty) { held, point in Self(minimum: simd_min(held.minimum, point), maximum: simd_max(held.maximum, point)) } }
 
     public var isEmpty: Bool { any(minimum .> maximum) }
 
@@ -39,10 +35,6 @@ public enum DepthOrder: Equatable, Sendable {
         let reach = simd_dot((maximum - minimum) / 2, simd_abs(axis))
         return (middle - reach, middle + reach)
     }
-
-    public func union(_ other: Self) -> Self { Self(minimum: simd_min(minimum, other.minimum), maximum: simd_max(maximum, other.maximum)) }
-
-    public func transformed(by placement: simd_double4x4) -> Self { Self(corners.map { corner in simd_make_double3(placement * SIMD4(corner, 1)) }) }
 }
 
 // --- [LENSES] --------------------------------------------------------------------------
@@ -93,11 +85,6 @@ public struct CameraLens: Equatable, Sendable {
 
     public var height: Double { Double(projection.size.y) }
 
-    public var shift: SIMD2<Double> {
-        get { center / height }
-        set { projection.center = SIMD2<Float>(newValue * height) }
-    }
-
     var center: SIMD2<Double> { SIMD2<Double>(projection.center) }
 
     func filling(aspect: Double) -> shading_camera_lens {
@@ -142,51 +129,26 @@ public struct CameraPose: Equatable, Sendable {
     public var up: SIMD3<Double> { turn.act(SIMD3(0, 1, 0)) }
     public var forward: SIMD3<Double> { turn.act(SIMD3(0, 0, -1)) }
     public var eye: SIMD3<Double> { target - forward * distance }
-    public var visibleHeight: Double { visibleHeight(at: target) }
+    public var visibleHeight: Double { lens.height * (lens.isParallel ? 1 : distance) }
 
-    public func visibleHeight(at point: SIMD3<Double>) -> Double { lens.height * (lens.isParallel ? 1 : simd_dot(point - eye, forward)) }
-
-    public func direction(at place: SIMD2<Double>, aspect: Double) -> SIMD3<Double>? {
+    private func direction(at place: SIMD2<Double>, aspect: Double) -> SIMD3<Double>? {
         let seen = shading_camera_direction(lens.filling(aspect: aspect), SIMD2<Float>(place))
         return seen.z.isFinite ? across(SIMD2(Double(seen.x), Double(seen.y))) - forward * Double(seen.z) : nil
     }
 
-    public func point(at place: SIMD2<Double>, aspect: Double) -> SIMD3<Double> {
-        let window: SIMD2<Double> = SIMD2(aspect, -1) * lens.height
-        let image: SIMD2<Double> = lens.center + (place - 0.5) * window
-        let bent: SIMD3<Double>? = lens.isFlat ? nil : direction(at: place, aspect: aspect).map { direction in eye + direction * distance } ?? target
-        return bent ?? target + across(image) * (lens.isParallel ? 1 : distance)
-    }
-
-    public func origin(keeping held: SIMD3<Double>? = nil) -> SIMD3<Double> {
-        let center = lens.isParallel ? target : eye
-        let reach = 4 * visibleHeight
-        return held.flatMap { held in simd_distance(held, center) <= reach ? held : nil } ?? center
-    }
-
     // --- [MOVEMENT]
 
-    public func orbited(by angles: SIMD2<Double>, around pivot: SIMD3<Double>? = nil, vertical: SIMD3<Double> = SIMD3(0, 0, 1)) -> Self {
-        turned(by: -angles, around: pivot ?? target, vertical: vertical)
+    public func orbited(by angles: SIMD2<Double>, vertical: SIMD3<Double> = SIMD3(0, 0, 1)) -> Self {
+        let axis = simd_normalize(vertical)
+        let sense: Double = simd_dot(up, axis) < -1e-9 ? -1 : 1
+        let rotation = simd_quatd(angle: -sense * angles.x, axis: axis) * simd_quatd(angle: -angles.y, axis: right)
+        return with { pose in pose.turn = (rotation * turn).normalized }
     }
 
-    public func looked(by angles: SIMD2<Double>, vertical: SIMD3<Double> = SIMD3(0, 0, 1)) -> Self { turned(by: angles, around: eye, vertical: vertical) }
-
-    public func panned(by offset: SIMD2<Double>, holding point: SIMD3<Double>? = nil) -> Self {
-        let held = point.map { point in visibleHeight(at: point) } ?? 0
-        let height = held > 0 ? held : visibleHeight
-        return with { pose in pose.target += across(SIMD2(-offset.x, offset.y)) * height }
-    }
-
-    public func dollied(by factor: Double, toward point: SIMD3<Double>? = nil) -> Self {
-        let pivot = point ?? target
+    public func dollied(by factor: Double) -> Self {
         let height = min(max(visibleHeight * factor, Self.heights.lowerBound), Self.heights.upperBound)
         let share = height / visibleHeight
-        return with { pose in
-            pose.target = pivot + (target - pivot) * share
-            pose.distance *= share
-            pose.lens = lens.isParallel ? lens.scaled(by: share) : lens
-        }
+        return with { pose in (pose.distance, pose.lens) = (distance * share, lens.isParallel ? lens.scaled(by: share) : lens) }
     }
 
     // --- [FRAMING]
@@ -230,44 +192,9 @@ public struct CameraPose: Equatable, Sendable {
         }
     }
 
-    public func framed(through lens: CameraLens) -> Self {
-        let share = visibleHeight / lens.height
-        return with { pose in (pose.lens, pose.distance) = lens.isParallel ? (lens.scaled(by: share), distance) : (lens, share) }
-    }
-
-    public func twoPointPerspective(vertical: SIMD3<Double> = SIMD3(0, 0, 1)) -> Self? {
-        let axis = simd_normalize(vertical)
-        let rise = simd_dot(forward, axis)
-        let level = forward - axis * rise
-        let run = simd_length(level)
-        return switch run {
-        case _ where lens.isParallel: self
-        case 1e-3... where [.rectilinear, .cylindrical, .panini].contains(lens.projection.kind):
-            with { pose in
-                let ahead = level / run
-                pose.turn = Self.turn(right: simd_cross(ahead, axis), backward: -ahead)
-                pose.distance = distance * run
-                pose.target = eye + ahead * pose.distance
-                pose.lens = lens.scaled(by: 1 / run)
-                pose.lens.projection.center.y += Float(rise / run)
-            }
-        default: nil
-        }
-    }
-
     // --- [STEPS]
 
     private func across(_ image: SIMD2<Double>) -> SIMD3<Double> { right * image.x + up * image.y }
-
-    private func turned(by angles: SIMD2<Double>, around pivot: SIMD3<Double>, vertical: SIMD3<Double>) -> Self {
-        let axis = simd_normalize(vertical)
-        let sense: Double = simd_dot(up, axis) < -1e-9 ? -1 : 1
-        let rotation = simd_quatd(angle: sense * angles.x, axis: axis) * simd_quatd(angle: angles.y, axis: right)
-        return with { pose in
-            pose.target = pivot + rotation.act(target - pivot)
-            pose.turn = (rotation * turn).normalized
-        }
-    }
 
     private func with(_ edit: (inout Self) -> Void) -> Self {
         var pose = self
@@ -278,15 +205,14 @@ public struct CameraPose: Equatable, Sendable {
 
 // --- [CAMERAS] -------------------------------------------------------------------------
 
-public struct Camera: Equatable, Sendable {
+public struct Camera: Codable, Equatable, Sendable {
     public let origin: SIMD3<Double>
     public let visibleHeight: Double?
     private let placement: shading_camera_pose
     private let depth: shading_camera_depth
-    private let whole: shading_camera_lens
 
-    private init(origin: SIMD3<Double>, placement: shading_camera_pose, depth: shading_camera_depth, visibleHeight: Double?, within whole: shading_camera_lens? = nil) {
-        (self.origin, self.placement, self.depth, self.visibleHeight, self.whole) = (origin, placement, depth, visibleHeight, whole ?? placement.lens)
+    private init(origin: SIMD3<Double>, placement: shading_camera_pose, depth: shading_camera_depth, visibleHeight: Double?) {
+        (self.origin, self.placement, self.depth, self.visibleHeight) = (origin, placement, depth, visibleHeight)
     }
 
     private init?(
@@ -386,7 +312,7 @@ public struct Camera: Equatable, Sendable {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.origin == rhs.origin && lhs.visibleHeight == rhs.visibleHeight && identical(lhs.placement, rhs.placement) && identical(lhs.depth, rhs.depth) && identical(lhs.whole, rhs.whole)
+        lhs.origin == rhs.origin && lhs.visibleHeight == rhs.visibleHeight && identical(lhs.placement, rhs.placement) && identical(lhs.depth, rhs.depth)
     }
 
     public var order: DepthOrder { depth.empty == DepthOrder.reversed.test.clear ? .reversed : .forward }
@@ -402,12 +328,6 @@ public struct Camera: Equatable, Sendable {
     }
 
     package func view(of target: any MTLTexture) throws(RenderingError) -> shading_camera_view { try view(width: target.width, height: target.height) }
-
-    package func whole(of part: any MTLTexture) throws(RenderingError) -> shading_camera_view {
-        let size = SIMD2(Double(part.width), Double(part.height)) * SIMD2<Double>(whole.size) / SIMD2<Double>(placement.lens.size)
-        let pose = shading_camera_pose(view_to_world: placement.view_to_world, lens: whole)
-        return try Self(origin: origin, placement: pose, depth: depth, visibleHeight: visibleHeight).view(width: Int(size.x.rounded()), height: Int(size.y.rounded()))
-    }
 
     package func flatView(of target: any MTLTexture) throws(RenderingError) -> shading_camera_view {
         _ = try matrix
@@ -432,37 +352,11 @@ public struct Camera: Equatable, Sendable {
 
     public func scene(_ place: SIMD3<Double>) -> SIMD3<Float> { SIMD3<Float>(place - origin) }
 
-    public func scene(_ placement: simd_double4x4) -> simd_float4x4 {
-        let (x, y, z, place) = placement.columns
-        return simd_float4x4(SIMD4<Float>(x), SIMD4<Float>(y), SIMD4<Float>(z), SIMD4(scene(simd_make_double3(place)), 1))
-    }
-
-    public func world(_ point: SIMD3<Float>) -> SIMD3<Double> { origin + SIMD3<Double>(point) }
-
-    public func place(of point: SIMD3<Double>) -> SIMD2<Double>? {
-        let (right, up, backward, eye) = placement.view_to_world.rows
-        let offset = point - world(simd_make_float3(eye))
-        let view = [right, up, backward].map { axis in Float(simd_dot(offset, SIMD3<Double>(simd_make_float3(axis)))) }
-        let place = shading_camera_image_point(placement.lens, packed_float3(x: view[0], y: view[1], z: view[2]))
-        return place.x.isFinite && place.y.isFinite ? SIMD2<Double>(place) : nil
-    }
-
     public func measured(from origin: SIMD3<Double>) -> Self {
         var moved = placement
-        let eye = world(simd_make_float3(placement.view_to_world.rows.3))
+        let eye = self.origin + SIMD3<Double>(simd_make_float3(placement.view_to_world.rows.3))
         moved.view_to_world.rows.3 = SIMD4(SIMD3<Float>(eye - origin), 1)
-        return Self(origin: origin, placement: moved, depth: depth, visibleHeight: visibleHeight, within: whole)
-    }
-
-    // --- [PICTURES]
-
-    public func cropped(to corner: SIMD2<Double>, size share: SIMD2<Double>) -> Self? {
-        var part = placement
-        let size = SIMD2<Double>(placement.lens.size)
-        let offset: SIMD2<Double> = (corner + share / 2 - 0.5) * size
-        part.lens.center += SIMD2<Float>(SIMD2(offset.x, -offset.y))
-        part.lens.size = SIMD2<Float>(size * share)
-        return Self(origin: origin, placement: part, depth: depth, visibleHeight: visibleHeight, within: whole).drawable
+        return Self(origin: origin, placement: moved, depth: depth, visibleHeight: visibleHeight)
     }
 
     public static func jitter(sample: UInt32) -> SIMD2<Float> {

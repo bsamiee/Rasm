@@ -352,6 +352,7 @@ Add an effect from another package:
 2. Write the effect in one file of `Metal/`: `#include "view.h"`, a record, its function `drawn(record, site)`, `INSTANTIATE_EFFECT(record)` for textures and `INSTANTIATE_VIEW(record)` for views
 3. State the record as a Swift struct of the same name and layout, and return `EffectDraw(record, in: ShaderBundle(.module, digest: shaderInterfaceDigest))` from a `DrawnEffect`
 4. Take a `Varying` where a field may drive a number, and pass its `members(at:)` as `members:`
+5. Keep its members `Codable`, so a `Design` stores it with no registration, and put `@DefaultedCodable` before the type. Follow [Designs](../libs/swift/ui/Effects/Effects.docc/Designs.md)
 
 Add a C module:
 1. For a native package under `libs/cpp`, follow [the C++ module rules](architecture/Cpp.md#03-entry_files). A new source, shader or preset in the package needs no manifest entry

@@ -30,12 +30,13 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """A grid of points a window is laid on, rows from the top, `CELLS` cells a side under the window itself.
 
     `places` are the meters from the corner of the window at which its columns, and its rows, read the surface, and
-    `backs` the points around each flat back that closes it.
+    `backs` the points around each flat back, `depth` meters down.
     """
 
     points: NDArray[numpy.float64]
     places: tuple[NDArray[numpy.float64], NDArray[numpy.float64]]
     backs: tuple[NDArray[numpy.intp], ...] = ()
+    depth: float = 0.0
 
     @cached_property
     def quads(self) -> NDArray[numpy.intp]:
@@ -45,7 +46,7 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @cached_property
     def mesh(self) -> bpy.types.Mesh:
-        """The mesh Blender holds of it, smooth, each back on vertices of its own."""
+        """The smooth mesh of it, each back on vertices of its own."""
         points, mesh = self.points.reshape(-1, 3), bpy.data.meshes.new("body")
         vertices = numpy.concatenate((points, *(points[rim] for rim in self.backs)))
         unwrap(write_mesh(mesh, vertices, (*self.quads.tolist(), *(range(len(points), len(vertices)) for _ in self.backs))))
@@ -65,21 +66,21 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return self.points[self.inner] + normals[self.inner] * heights[..., None]
 
     def charted(self, name: str, extent: Extent, /) -> None:
-        """Lays the picture of some meters across and down over the mesh in a chart of its own, which a back takes no part in."""
+        """Lays a picture of some meters across and down over all but the backs, in a chart of its own."""
         across, down = ((places - low) / (high - low) for places, (low, high) in zip(self.places, extent, strict=True))
         chart = numpy.stack(numpy.meshgrid(across, 1.0 - down), -1).reshape(-1, 2)[self.quads.ravel()]
         layers, backs = self.mesh.uv_layers, numpy.zeros((sum(map(len, self.backs)), 2))
         unwrap(present(self.mesh, name, layers.get(name) or layers.new(name=name))).uv.foreach_set("vector", numpy.concatenate((chart, backs)).astype(numpy.float32).ravel())
 
     def marked(self, name: str, cells: NDArray[numpy.bool], /, *, backs: bool = False) -> None:
-        """States as 0 or 1 which cells, and whether the backs, a layer of the surface covers."""
+        """States which cells, and whether the backs, a layer of the surface covers."""
         covered = numpy.append(numpy.broadcast_to(cells, len(self.quads)), [backs for _ in self.backs]).astype(numpy.float32)
         held = self.mesh.attributes
         unwrap(present(self.mesh, name, held.get(name) or held.new(name, "FLOAT", "FACE"))).data.foreach_set("value", covered)
         self.mesh.update()
 
     def reading(self, box: Box, /) -> NDArray[numpy.bool]:
-        """Tells the cells that read the surface under a box of them, those past the edge of the window included."""
+        """Tells the cells that read the surface under a box, those past the edge of the window included."""
 
         def within(places: NDArray[numpy.float64], ends: tuple[int, int], /) -> NDArray[numpy.bool]:
             low, high = places[self.inner[0]][list(ends)]
@@ -106,15 +107,7 @@ def rim(points: NDArray[numpy.float64], /) -> NDArray[numpy.intp]:
 
 
 def sheet(across: tuple[float, float], spans: tuple[float, float], around: float, /) -> Body:
-    """Lays a window on a flat sheet, its corner on that of the picture, which spans `across` meters each way, for a camera to look along and light to cross.
-
-    It goes on past the `spans` of the window by `around` meters on every side, in cells that grow and on the window
-    mirrored at its edges, so relief there still shades the picture, a camera looking along it sees no end of it and
-    light inside a slab leaves it as from a wide one.
-
-    Returns:
-        The sheet, open below.
-    """
+    """Lays a window on a flat sheet, its corner on that of a picture `across` meters wide and high, and goes on `around` it in growing cells that mirror it, as from a wide sheet shades and lights it."""
     rings = numpy.arange(1, RINGS + 1 if around else 1)
 
     def steps(span: float, /) -> NDArray[numpy.float64]:
@@ -134,11 +127,11 @@ def slab(face: Body, depth: float, /) -> Body:
     points = numpy.pad(face.points, ((1, 1), (1, 1), (0, 0)), mode="edge")
     points[[0, -1], :, 2] = points[:, [0, -1], 2] = -depth
     columns, rows = (numpy.pad(places, 1, mode="edge") for places in face.places)
-    return Body(points=points, places=(columns, rows), backs=(rim(points),))
+    return Body(points=points, places=(columns, rows), backs=(rim(points),), depth=depth)
 
 
 def solid(across: float, depth: float, /) -> Body:
-    """Lays a window around a closed slab half as wide, the surface running over its rounded rim and down sides a break left uneven."""
+    """Lays a window around a slab half as wide, over its rounded rim and down sides a break left uneven."""
     steps = numpy.linspace(0.0, across, CELLS + 1)
     plane, half, radius = numpy.stack(numpy.meshgrid(steps - 0.5 * across, 0.5 * across - steps), -1), 0.25 * across, 0.02 * across
     waves, turns = numpy.arange(1, 25), numpy.random.default_rng(1).uniform(0.0, math.tau, (2, 2, 24))
@@ -153,4 +146,4 @@ def solid(across: float, depth: float, /) -> Body:
     down = radius * (1.0 - numpy.cos(bend)) + numpy.maximum(past - radius * math.pi / 2.0, 0.0)
     flat = numpy.sign(plane) * (numpy.minimum(numpy.abs(plane), edge - radius) + radius * numpy.sin(bend))
     points = numpy.dstack((flat, -numpy.minimum(down.max(-1), depth)))
-    return Body(points=points, places=(steps, steps), backs=(rim(points),))
+    return Body(points=points, places=(steps, steps), backs=(rim(points),), depth=depth)

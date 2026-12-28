@@ -9,6 +9,7 @@
 #include <ranges>
 #include <vector>
 
+#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.hpp"
 #include "pyramids.h"
@@ -32,8 +33,9 @@ constexpr auto score_table(const scheduling_resource& scores) -> scheduling_reso
 inline auto scored(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& scores, const scheduling_resource& table) -> Scored_picture {
     constexpr auto most = 1U << 20U;
     const auto [width, height, _] = scores.extent;
-    const auto halvings = *std::ranges::find_if(std::views::iota(0U), [=](std::uint32_t at) { return std::uint64_t{pyramid_level_side(width, at)} * pyramid_level_side(height, at) <= most; });
-    const std::array samples{pyramid_level_side(width, halvings), pyramid_level_side(height, halvings)};
+    auto levels = std::views::iota(0U) | std::views::transform([&](std::uint32_t halvings) { return level_of(scores, halvings); });
+    const auto sampled = *std::ranges::find_if(levels, [](const scheduling_resource& level) static { return std::uint64_t{level.extent[0]} * level.extent[1] <= most; });
+    const std::array samples{sampled.extent[0], sampled.extent[1]};
     const auto count = samples[0] * samples[1];
     const std::vector lanes(4U, scheduling::pairs(count));
     const auto drawn = plan.run({.function = "imaging_score_samples", .grid = {samples[0], samples[1], 1U}}, lanes, {.resources = {picture}, .records = {scheduling::Record{samples}}});

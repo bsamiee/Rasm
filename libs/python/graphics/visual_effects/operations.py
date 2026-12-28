@@ -62,8 +62,7 @@ class Operation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def sources(self) -> "tuple[Result, ...]":
         """Results of other operations this one reads."""
-        held = chain.from_iterable(value if isinstance(value, tuple) else (value,) for value in self.inputs.values())
-        return tuple(value for value in held if isinstance(value, Result))
+        return tuple(value for value in chain.from_iterable(map(_listed, self.inputs.values())) if isinstance(value, Result))
 
 
 class Result(msgspec.Struct, frozen=True, kw_only=True):

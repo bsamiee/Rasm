@@ -50,6 +50,8 @@ internal static class Lenses {
                 lens = pass.Lens.Map(static held => new Rasm.Imaging.Shading.Lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(Rasm.Imaging.Shading.Lens)) with {
                     pupil = pass.Pupil.Parameters(),
                     glass = pass.Glass.Parameters(),
+                    widest = pass.Widest,
+                    closing = pass.Closing.Parameters(),
                 },
                 zone = new Vector2((float)pass.Zone.Before.Meters, (float)pass.Zone.Behind.Meters), strength = pass.Strength,
                 channel_scale = pass.ChannelScale, radius = radius, limit = float.Min(float.Abs(radius), 1f), highlights = pass.Highlights,

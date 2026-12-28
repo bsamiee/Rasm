@@ -1064,7 +1064,7 @@
                     ]
                 }
             },
-            "splitting": { "walls": { "amplitude": 0.00319, "wavelength": 0.12, "hurst": 0.7 }, "riser": 0.8 }
+            "splitting": { "walls": { "amplitude": 0.00319, "wavelength": 0.12, "hurst": 0.7 }, "riser": 0.8, "raggedness": 0.35 }
         },
         "limestone_shell": {
             "source": "Shell beds between beds of lime mud, the mud in the color ECOSTRESS measured on fossiliferous limestone. Clay, bitumen and spar: Colors mixed from measured mineral spectra, USGS splib06a, pyrite standing for bitumen. Sizes and shares are designed",
@@ -1393,15 +1393,15 @@
         },
         "sandstone_split": {
             "base": "sandstone",
-            "source": "The sandstone parted by a wedge along its beds: 4.3 mm RMS once the bulge is off, 51 mm between crossings of the mean and an exponent of 0.73, on 23 blocks of a CC0 wall, studies/evidence/masonry/stone.md, Split face in a wall. Slope of the risers is designed",
+            "source": "The sandstone parted by a wedge along its beds: 4.3 mm RMS once the bulge is off, 51 mm between crossings of the mean and an exponent of 0.73, on 23 blocks of a CC0 wall, studies/evidence/masonry/stone.md, Split face in a wall. Slope of the risers and how far the ends of the laminae stand out are designed",
             "slabs": { "place": [2.0, 0.7, 1.0] },
-            "splitting": { "walls": { "amplitude": 0.0043, "wavelength": 0.102, "hurst": 0.73, "ductility": 0.1 }, "riser": 0.5 }
+            "splitting": { "walls": { "amplitude": 0.0043, "wavelength": 0.102, "hurst": 0.73, "ductility": 0.1 }, "riser": 0.5, "raggedness": 0.35 }
         },
         "sandstone_weathered": {
             "base": "sandstone_split",
             "source": "The split face after weather, with hard beds standing out and soft ones hollowed. The depth is an estimate",
             "slabs": { "place": [2.0, 3.3, 1.0] },
-            "splitting": { "walls": { "amplitude": 0.00539, "wavelength": 0.25, "ductility": 0.6 }, "riser": 1.0 },
+            "splitting": { "walls": { "amplitude": 0.00539, "wavelength": 0.25, "ductility": 0.6 }, "riser": 1.0, "raggedness": 0.0 },
             "recession": 0.035
         },
         "sandstone_cliff": {
@@ -1425,11 +1425,11 @@
             "mottle": { "size": 0.06, "stretch": 3.0, "contrast": 0.6, "hurst": 0.62 },
             "porosity": { "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 } },
             "strata": [{ "name": "ironstone", "share": 1.0, "content": [0.3, 0.06, 0.16], "lamination": 1.0, "grain": { "base": "sand", "size": 0.0001, "relief": 5e-5 }, "purity": 0.5, "porosity": 0.12 }],
-            "splitting": { "walls": { "amplitude": 0.02, "wavelength": 1.1, "hurst": 0.72, "ductility": 0.3 }, "riser": 0.7 },
+            "splitting": { "walls": { "amplitude": 0.02, "wavelength": 1.1, "hurst": 0.72, "ductility": 0.3 }, "riser": 0.7, "raggedness": 0.35 },
             "recession": 0.012
         },
         "slate": {
-            "source": "Roofing slate of 0.03 to 0.075 mm grain with white mica of 22 to 47 %, studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock (C\u00e1rdenes et al. 2014). Its ground has the color ECOSTRESS measured on slate, within the L* of 34 to 53 of fifty Iberian slates, Journal of Cultural Heritage 12, 2011. Colors mixed from measured mineral spectra, USGS splib06a, pyrite standing for graphite. Vein lengths, widths and their ratio of 451 by Philipp 2012. Leaves split under 3 mm. Relief of the split face and nodules are designed",
+            "source": "Roofing slate of 0.03 to 0.075 mm grain with white mica of 22 to 47 %, studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock (C\u00e1rdenes et al. 2014). Its ground has the color ECOSTRESS measured on slate, within the L* of 34 to 53 of fifty Iberian slates, Journal of Cultural Heritage 12, 2011. Colors mixed from measured mineral spectra, USGS splib06a, pyrite standing for graphite. Vein lengths, widths and their ratio of 451 by Philipp 2012. Leaves split under 3 mm. Relief of the split face, how far broken leaves stand out at its edges and nodules are designed",
             "veins": [
                 {
                     "name": "healed",
@@ -1458,7 +1458,7 @@
                     "concentration": 0.8
                 }
             ],
-            "splitting": { "walls": { "amplitude": 0.0008, "wavelength": 0.25, "hurst": 1.0, "ductility": 0.15 }, "riser": 0.1 },
+            "splitting": { "walls": { "amplitude": 0.0008, "wavelength": 0.25, "hurst": 1.0, "ductility": 0.15 }, "riser": 0.1, "raggedness": 0.8 },
             "synonyms": ["roofing slate", "سنگ لوح"]
         },
         "quartzite_banded": {

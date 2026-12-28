@@ -39,8 +39,12 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_pyramid_role : ui
 typedef struct Imaging_pyramid {
     Pyramid_reduction reduction MEANING("What a texel keeps of those below it: their mean by area, the least, the greatest, or the least and greatest of red in red and green");
     Pyramid_reading reading MEANING("What is taken from the picture");
-    float restraint MEANING("Share of its own light by which a texel weighs less in a mean, 0 for the plain mean, 1 to weigh light L by 1 / (1 + L)");
-    float ceiling MEANING("Greatest value the format of the levels holds, 65504 for halves, 0 for no limit. A brighter mean is written as that value and counts in full for the levels above it");
+    float restraint PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of its own light by which a texel weighs less in a mean, 0 for the plain mean, 1 to weigh light L by 1 / (1 + L)")
+        USUAL(0.0F, 1.0F);
+    float ceiling PARAMETER(parameter_unit_one,
+        0.0F,
+        __FLT_MAX__,
+        "Greatest value the format of the levels holds, 65504 for halves, 0 for no limit. A brighter mean is written as that value and counts in full for the levels above it");
     Sample_region region MEANING("Pixels to reduce, all 0 for every one. Levels hold the size of this region, halved as often, and nothing beyond it counts");
 } Imaging_pyramid;
 
@@ -49,11 +53,6 @@ static_assert(sizeof(Imaging_pyramid) == 32U && alignof(Imaging_pyramid) == 4U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-static inline uint32_t pyramid_level_side(const uint32_t side, const uint32_t level) {
-    const uint32_t halved = side >> level;
-    return halved == 0U ? 1U : halved;
-}
-
 [[gnu::nothrow]] MEANING("Pass that writes any levels of a picture, each texel from the exact area it covers") size_t imaging_pyramid_plan(
     const Imaging_pyramid* _Nonnull pyramid, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

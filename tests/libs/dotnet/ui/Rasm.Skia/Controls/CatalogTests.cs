@@ -71,7 +71,7 @@ public sealed class CatalogTests(RasterFixture raster) {
         ];
         Seq<Arrangement> arrangements = [
             new Arrangement.List(), new Arrangement.Gallery(), new Arrangement.Icons(), new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs(),
-            new Arrangement.Frames(), new Arrangement.Sheets(SKMatrix.Identity, new StyleLength { Controls = 1f }, Factor.Unit, Limits.Open) { Callout = Side.Trailing },
+            new Arrangement.Frames(), new Arrangement.Sheets(SKMatrix.Identity, new StyleLength { Controls = 1f }, Factor.Unit, Sizing.Content) { Callout = Side.Trailing },
         ];
         return [
             new("Form", new Form<Settings>(state)),

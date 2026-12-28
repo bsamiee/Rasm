@@ -1,12 +1,15 @@
 using System.ComponentModel;
 using System.Globalization;
 using Rasm.Materials.Designs;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -37,7 +40,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public override Option<UnitsNet.Length> Repeat => Some(Width);
 
     public override string Title => Design.Steps.Head
-        .Map(static step => string.Join(", ", step.Title.Cons(step.Base.Bind(step.Stage.Preset).Map(static preset => preset.Title).ToSeq())))
+        .Map(static step => string.Join(", ", step.Title.Cons(step.Preset.ToSeq())))
         .IfNone(DesignMaterial.Definition.Caption);
 
     internal (MaterialDesign Design, UnitsNet.Length Width, int Texels) Formation => (Design, Formed, Texels);
@@ -85,6 +88,26 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
                     return inner.Map(at => Point3d.Origin + ((at - (Inset * sum)) / (1d - (3d * Inset)))).Strict();
                 }).Strict()).Bracket();
     }
+
+    [Description("Meshes of surfaces with the coordinates of the finish on them, counted in repeats, to lay a picture of one repeat over whatever wears it")]
+    public IO<Seq<Mesh>> Repeated(RhinoDoc doc, Seq<ReachedSurface> surfaces)
+        => surfaces.MapM(surface =>
+            from shape in surface.Placed.Object.Geometry.DuplicateFaces(surface.Faces)
+            from parts in MeshRequest.Tessellate(shape, MeshType.Render)
+            let corners = parts.Bind(static part => {
+                Point3d[] places = part.Vertices.ToPoint3dArray();
+                return toSeq(part.Faces.ToIntArray(asTriangles: true)).Map(corner => places[corner]);
+            }).Strict()
+            from repeats in Repeats(doc, surface.Placed, corners)
+            from mesh in Scopes.Acquired(IO.lift(() => {
+                Mesh laid = new();
+                laid.Vertices.AddVertices(corners);
+                _ = laid.TextureCoordinates.AddRange([.. repeats.Map(static at => new Point2f(at.X, at.Y))]);
+                _ = laid.Faces.AddFaces(toSeq(Range(0, corners.Count / 3)).Map(static index => new MeshFace(3 * index, 3 * index + 1, 3 * index + 2)));
+                _ = laid.Transform(surface.Placed.Placement);
+                return laid;
+            }))
+            select mesh).OnMainThread;
 
     [Description("""
         Takes each flat part of an object to the design it wears, as a layout counts its faces: meters with x along the courses, y up and z into the wall.
@@ -139,7 +162,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from material in IO.lift(() => Conversions.Cast<DesignMaterial>(content, this))
             from preview in IO.lift(() => {
                 material.DefaultPreviewSize = Quantities.As(Width, doc.ModelUnits);
-                material.Tags = string.Join(';', Design.Steps.Map(static step => step.Stage.Name).Distinct());
+                material.Tags = string.Join(';', Design.Steps.Map(static step => step.Kind).Distinct());
             })
             from filed in Filed
             from stated in material.Binding.Change(_ => filed)

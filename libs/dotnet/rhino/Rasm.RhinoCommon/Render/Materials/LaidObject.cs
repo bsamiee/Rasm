@@ -157,7 +157,7 @@ public sealed record LaidObject {
         Rectangle Finer(Rectangle area) => new(finer * area.X, finer * area.Y, finer * area.Width, finer * area.Height);
     }
 
-    private bool Joins => Finish.Design.Steps.Exists(static step => step.Stage.Name is nameof(material_weathering));
+    private bool Joins => Finish.Design.Steps.Exists(static step => step.Record<material_weathering>().IsSome);
 
     private Seq<Part> Parts(Seq<Rectangle> windows, PixelExtent extent) {
         Rectangle whole = new(0, 0, extent.Width, extent.Height);

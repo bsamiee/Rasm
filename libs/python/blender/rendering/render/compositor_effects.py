@@ -2,20 +2,19 @@
 
 from contextlib import ExitStack
 from enum import StrEnum
-from functools import partial
 from typing import Final
 
 import bpy
 from expression import Ok
-from expression.extra.result import catch
 
 from rasm.datablocks.animation import clear_animation
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.nodes.trees.links import nested
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -55,6 +54,16 @@ class Enabled(StrEnum):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def render_effects(scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
+    """Returns the effects a render of the scene goes through, in order."""
+    return tuple(effect for effect in scene.compositor_effects if effect.enable_for_render and effect.node_group is not None) if scene.render.use_compositing else ()
+
+
+def render_trees(scene: bpy.types.Scene, /) -> tuple[bpy.types.NodeTree, ...]:
+    """Returns the node trees those effects evaluate, the groups inside them included."""
+    return nested((tree for effect in render_effects(scene) if (tree := effect.node_group) is not None), muted=False)
+
+
 def add_effect(
     scene: bpy.types.Scene, group: bpy.types.NodeTree, /, *, name: str | None = None, index: int | None = None, enables: frozenset[Enabled] = frozenset(Enabled), scope: ExitStack | None = None
 ) -> Outcome[bpy.types.SceneCompositorEffect]:
@@ -71,7 +80,7 @@ def add_effect(
 
     effects = scene.compositor_effects
     with ExitStack() as rollback:
-        made = catch(effects.new, exception=RuntimeError)(group.name if name is None else name).map_error(partial(Fault.of, BlenderReason.REFUSED, effects))
+        made = bpy_call(effects, effects.new, group.name if name is None else name)
         return commit(remove_on_exit(rollback, lambda effect: unwrap(remove_effect(scene, effect)), made).bind(filled), rollback, scope)
 
 
@@ -90,7 +99,7 @@ def remove_effect(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEffec
         Nothing, or why it stayed. A scene that shares its action with another keeps the keyframes, as they run the other one's effect.
     """
     effects = scene.compositor_effects
-    return clear_animation(effect, shared=False).bind(lambda _: catch(effects.remove, exception=RuntimeError)(effect).map_error(partial(Fault.of, BlenderReason.REFUSED, effects)))
+    return clear_animation(effect, shared=False).bind(lambda _: bpy_call(effects, effects.remove, effect))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Encoding
 public import Interface
 internal import MemberwiseInit
@@ -180,11 +180,6 @@ extension Scatter {
         let levels = (stops * (range.upperBound - range.lowerBound) / rise).rounded(.up)
         return Self(spacing: 1, size: 0.0007, brightness: Varying(stops * (reference - range.upperBound)), levels: Int(min(Double(metal_scatter_levels), max(1, levels))), rise: rise)
     }
-}
-
-extension metal_cluster_parameters {
-    public static let globular = Self(core: 0.08, falloff: 1.1, flattening: 0, segregation: 0.15, knots: 0, knot_radius: 0.2, edge: 0.35, knot_count: 0)
-    public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knot_radius: 0.22, edge: 0.5, knot_count: 4)
 }
 
 extension SurfaceEffect where Self == Starfield {

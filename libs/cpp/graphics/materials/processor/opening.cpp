@@ -77,7 +77,8 @@ auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::s
         material_layouts sizes{};
         emulation::Bindings bindings{};
         bindings.buffers.front() = &sizes;
-        const bool read = emulation::run(*kernel_named("material_layouts_read"), bindings);
+        const auto layout = kernel_named("material_layouts_read");
+        const bool read = layout && emulation::run(*layout, bindings);
         return std::array{
             Layout{.kernel = "material_placed", .slot = 4U, .size = read ? sizes.surface : 0U},
             Layout{.kernel = "material_placed", .slot = 7U, .size = read ? sizes.location : 0U},
@@ -92,8 +93,8 @@ auto Library::measured_loss(const std::string& stage) const -> Material_loss {
     auto kind = material_loss_none;
     emulation::Bindings bindings{};
     bindings.buffers.front() = &kind;
-    const auto* const told = kernel_named(stage + "_loss");
-    return told != nullptr && emulation::run(*told, bindings) ? kind : material_loss_none;
+    const auto told = kernel_named(stage + "_loss");
+    return told && emulation::run(*told, bindings) ? kind : material_loss_none;
 }
 
 // --- [TEXTURES]

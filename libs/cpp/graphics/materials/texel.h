@@ -196,7 +196,7 @@ typedef struct material_survey {
 struct Material_area {
     material_texel mean;
     float largest MEANING("Greatest visible area of one texel so far, whose names the mean keeps");
-    float fired MEANING("Visible area that was fired, which weighs heat");
+    float fired_area MEANING("Visible area that was fired, which weighs heat");
 #ifdef __METAL_VERSION__
     auto joined(const thread material_texel& next) const -> Material_area;
 #endif
@@ -228,6 +228,7 @@ static_assert(sizeof(material_survey) == sizeof(material_texel) + 16U && __built
 
 // --- [PROPERTIES]
 
+#ifdef __cplusplus
 static inline bool material_property_is_identity(const uint32_t property) { return property >= material_property_element && property <= material_property_part; }
 
 static inline bool material_property_is_measured(const uint32_t property) {
@@ -235,6 +236,7 @@ static inline bool material_property_is_measured(const uint32_t property) {
 }
 
 static inline bool material_property_is_split(const uint32_t property) { return property >= material_property_element && property < material_property_constituent; }
+#endif
 
 // --- [DERIVED]
 
@@ -374,7 +376,7 @@ template <typename Step>
 
 // --- [FACETS]
 
-static inline auto flakes_of(const thread material_texel& texel) -> shading::Flakes {
+static inline auto flakes_of(const material_texel& texel) -> shading::Flakes {
     return {float2(texel.glint_density, texel.coarse_glint_density), float2(texel.glint_roughness, texel.coarse_glint_roughness), texel.coarse_glint_share};
 }
 
@@ -405,7 +407,7 @@ static inline auto flakes_of(const thread material_texel& texel) -> shading::Fla
         const auto carried = [&](const float a, const float b) { return Mixture::of(share, {a, b}); };
         const auto open = [porous = carried(mean.pores, next.pores)](const float a, const float b) { return porous.mean(a, b); };
         const auto gathered = [grains = carried(mean.loose, next.loose)](const float3 a, const float3 b) { return grains.mean(a, b); };
-        const auto fired = [heated = Mixture::of(0.5F, {this->fired, hot})](const float a, const float b) { return heated.mean(a, b); };
+        const auto fired = [heated = Mixture::of(0.5F, {fired_area, hot})](const float a, const float b) { return heated.mean(a, b); };
         const auto solid = area;
         const auto own = area;
         const auto parted = [&](const float2 d) { return share * (1.0F - share) * float3(metal::dot(d, d), d.x * d.x - d.y * d.y, 2.0F * d.x * d.y); };
@@ -432,7 +434,7 @@ static inline auto flakes_of(const thread material_texel& texel) -> shading::Fla
             flakes.roughness.y,
             flakes.coarse);
     };
-    return {mean.coverage == 0.0F ? next : (retained > 0.0F) == (visible > 0.0F) ? together() : alone(), metal::max(largest, visible), fired + hot};
+    return {mean.coverage == 0.0F ? next : (retained > 0.0F) == (visible > 0.0F) ? together() : alone(), metal::max(largest, visible), fired_area + hot};
 }
 
 #endif

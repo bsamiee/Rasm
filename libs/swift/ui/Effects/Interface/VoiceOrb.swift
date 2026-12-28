@@ -1,4 +1,4 @@
-public import CoreGraphics
+internal import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
 internal import Foundation
@@ -79,7 +79,7 @@ public import SwiftUI
     }
 }
 
-private struct OrbFluid: DrawnEffect {
+private struct OrbFluid: DrawnEffect, UnkeptEffect {
     let orb: VoiceOrb
 
     func draw(in frame: EffectFrame) -> EffectDraw {

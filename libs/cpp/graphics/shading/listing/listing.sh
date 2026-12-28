@@ -7,59 +7,84 @@ math=(-lm)
 [[ ${OSTYPE} != msys* ]] || { PATH=/usr/bin:${PATH} && math=(); }
 resolved() { realpath -- "$@" | { cygpath -mf - 2>/dev/null || cat; }; }
 output=$1
-include=$(resolved "$2")
-IFS=: read -ra own <<<"$3"
-shift 3
 folder=$(resolved "$(dirname "$0")")
+include=${folder%/*/*/*}
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
-compiler=(clang -x c -std=c2y -w -ferror-limit=0 "-Dstatic_assert(...)=" "-I${include}")
+IFS=';' read -ra roots <<<"$2"
+IFS=';' read -ra own <<<"$3"
+shift 3
 cd -- "${include}"
 resolved "${own[@]}" >"${work}/own"
-resolved "${own[@]}" "$@" >"${work}/packages"
+resolved "${own[@]}" "${folder%/*}" "$@" >"${work}/packages"
 cd -- "${OLDPWD}"
+find "${roots[@]}" "${include}" -maxdepth 0 >"${work}/found" 2>/dev/null || true
+mapfile -t roots <"${work}/found"
+resolved "${roots[@]}" >"${work}/roots"
 mapfile -t own <"${work}/own"
 mapfile -t packages <"${work}/packages"
+mapfile -t roots <"${work}/roots"
+compiler=(clang -x c -std=c2y -w -ferror-limit=0 "-Dstatic_assert(...)=" "${roots[@]/#/-I}")
+depends() { { printf '%s:' "${output}" && sed 's/ /\\ /g; s/^/ /' "$@" | tr -d '\n' && echo; } >"${LISTING_DEPFILE:-/dev/null}"; }
+written() { { [[ -f ${output} ]] && cmp -s -- "$1" "${output}"; } || cat -- "$1" >"${output}"; }
+finished() {
+    depends "${work}/files"
+    written "${declarations}"; exit
+}
+
+within() { find "${packages[@]}" -type d -exec test -e '{}/CMakeCache.txt' ';' -prune -o -type f -name "$1" -print; }
 
 # --- [DECLARATIONS] ---------------------------------------------------------------------
 
-find "${packages[@]}" -type f -name '*.h' ! -name presets.h | LC_ALL=C sort -u | sed 's/.*/#include "&"/' >"${work}/headers.h"
-"${compiler[@]}" -H -fsyntax-only -Xclang -ast-dump=json -Xclang -skip-function-bodies "${work}/headers.h" >"${work}/declarations.json" 2>"${work}/reached" || {
-    sed -E '/^\.+ /d' "${work}/reached" >&2
-    exit 1
+declared() {
+    within '*.h' | LC_ALL=C sort -u >"${work}/included"
+    sed 's/.*/#include "&"/' "${work}/included" >"${work}/headers.h"
+    "${compiler[@]}" -H -fsyntax-only -Xclang -ast-dump=json -Xclang -skip-function-bodies "${work}/headers.h" >"${work}/tree.json" 2>"${work}/reached" || {
+        sed -E '/^\.+ /d' "${work}/reached" >&2
+        return 1
+    }
+    sed -nE 's/^\.+ //p' "${work}/reached" | tr '\134' / | LC_ALL=C sort -u >"${work}/files"
+    tr '\n' '\0' <"${work}/files" | xargs -0 grep -nHoE '^(typedef (struct|enum).*)?\} ?\w+ ?;' /dev/null >"${work}/homes" || true
+    jq -bc "-L${folder}" --rawfile included "${work}/included" --rawfile files "${work}/files" --rawfile homes "${work}/homes" 'include "declarations"; declarations($included; $files; $homes)' "${work}/tree.json" >"${work}/declarations.json"
 }
-sed -nE 's/^\.+ //p' "${work}/reached" | tr '\134' / | LC_ALL=C sort -u >"${work}/files"
-mapfile -t headers <"${work}/files"
-{ printf '%s:' "${output}" && sed 's/^/ /' "${work}/files" | tr -d '\n' && echo; } >"${LISTING_DEPFILE:-/dev/null}"
-{ find "${packages[@]}" -type d && sed -n 's|/[^/]*\.h$||p' "${work}/files"; } | LC_ALL=C sort -u >"${work}/folders"
+
+declarations=${LISTING_DECLARATIONS:-${work}/declarations.json}
+: >"${work}/files"
+[[ -n ${LISTING_DECLARATIONS:-} ]] || declared
+[[ ${output} != *declarations.json ]] || finished
+
+# --- [DOCUMENTS] ------------------------------------------------------------------------
+
+jq -br '.included[] | "#include \"\(.)\""' "${declarations}" >"${work}/headers.h"
+{ cat "${work}/packages" && jq -br '.files[] | sub("/[^/]*$"; "")' "${declarations}"; } | LC_ALL=C sort -u >"${work}/folders"
 mapfile -t folders <"${work}/folders"
 find "${own[@]}" "${folders[@]}" -maxdepth 1 -name listing.jq | sed -n "\\|^${folder}/|d; s|^\\(.*\\)/[^/]*\$|-L\\1|p" >"${work}/extensions"
 mapfile -t extensions <"${work}/extensions"
-filter=(jq -brc "${extensions[@]}" "-L${folder}" -f "${folder}/outputs.jq")
-find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec jq -bc '{path: input_filename, content: .}' {} + >"${work}/documents.json"
-{
-    grep -nHoE '^(typedef (struct|enum).*)?\} \w+;$' /dev/null "${headers[@]}"
-    find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec grep -nHoE '^ {4}( {4})?"[^"]+"' {} +
-} >"${work}/places" || true
-grep -sHoE '^ *exclude header "[^"]+\.h"' "${own[@]/%//module.modulemap}" /dev/null | sed -E 's|module\.modulemap: *exclude header "(.*)"$|\1|' >"${work}/hidden" || true
-find "${own[@]}" -type f -name '*.metal' -exec cat {} + | tr -s '[:space:]' ' ' | { grep -oE '[A-Z_]+\(\w+(, ?&\w+::\w+)+\)' || true; } >"${work}/calls"
+within '*.json' >"${work}/found"
+find "${folders[@]}" -maxdepth 1 -type f -name '*.json' >>"${work}/found"
+LC_ALL=C sort -u "${work}/found" >"${work}/documents"
+mapfile -t documents <"${work}/documents"
+jq -nc --stream "-L${folder}" 'include "declarations"; documents' "${documents[@]}" </dev/null >"${work}/stated.json" 2>/dev/null || {
+    jq -nrR "-L${folder}" 'include "declarations"; unread' "${documents[@]}" >&2
+    exit 1
+}
+find "${own[@]}" -type f -name '*.metal' -exec grep -lE '&\w+::\w+' {} + >"${work}/callers" || true
+tr '\n' '\0' <"${work}/callers" | xargs -0 cat /dev/null | tr -s '[:space:]' ' ' | { grep -oE '[A-Z_]+\(\w+(, ?&\w+::\w+)+\)' || true; } >"${work}/calls"
+grep -sHE '^(module | *exclude header )' /dev/null "${own[@]/%//module.modulemap}" >"${work}/modules" || true
+depends "${work}/files" "${work}/documents" "${work}/callers"
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 
-case ${output} in
-    *.h) kind=constants ;;
-    *.swift) kind=swift ;;
-    *.cpp) kind=limits ;;
-    *) kind=facts ;;
-esac
-"${filter[@]}" --slurpfile documents "${work}/documents.json" --rawfile places "${work}/places" --rawfile packages "${work}/packages" --rawfile own "${work}/own" --rawfile hidden "${work}/hidden" --rawfile calls "${work}/calls" --rawfile headers "${work}/headers.h" \
-    --arg output "${kind}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" --arg exports "${LISTING_EXPORTS:-}" --arg imports "${LISTING_IMPORTS:-}" --arg protocols "${LISTING_PROTOCOLS:-}" --arg include "${include}/" "${work}/declarations.json" >"${work}/stated"
-case ${kind} in
-    facts)
-        jq -br --rawfile source "${folder}/measurements.c.in" '
-            .state as $state | ($source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail] | $head, (.. | objects | .measured | strings | "\(.),"), $tail
-        ' "${work}/stated" | "${compiler[@]}" -include "${work}/headers.h" - -o "${work}/measurements" "${math[@]}"
-        "${work}/measurements" | "${filter[@]}" --arg output measured "${work}/stated" - >"${output}"
-        ;;
-    *) cat -- "${work}/stated" >"${output}" ;;
-esac
+measured() {
+    jq -br --rawfile source "${folder}/measurements.c.in" '
+        .state as $state | ($source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail] | $head, (.. | objects | .measured | strings), $tail
+    ' "${work}/stated" | "${compiler[@]}" -include "${work}/headers.h" - -o "${work}/measurements" "${math[@]}"
+    "${work}/measurements" | "${filter[@]}" --arg output measured "${work}/stated" - >"${work}/filled"
+    mv -- "${work}/filled" "${work}/stated"
+}
+
+filter=(jq -brc "${extensions[@]}" "-L${folder}" -f "${folder}/outputs.jq")
+"${filter[@]}" --slurpfile documents "${work}/stated.json" --rawfile packages "${work}/packages" --rawfile own "${work}/own" --rawfile roots "${work}/roots" --rawfile modules "${work}/modules" --rawfile calls "${work}/calls" \
+    --arg output "${output##*.}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" --arg exports "${LISTING_EXPORTS:-}" --arg imports "${LISTING_IMPORTS:-}" --arg protocols "${LISTING_PROTOCOLS:-}" "${declarations}" >"${work}/stated"
+[[ ${output} == *.@(h|swift|cpp) ]] || measured
+written "${work}/stated"

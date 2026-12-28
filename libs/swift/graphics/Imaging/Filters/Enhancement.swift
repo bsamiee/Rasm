@@ -7,16 +7,6 @@ public import Rendering
 
 extension Edge_matte: SingleImageKernel { public static let function = "imaging_edge_matte" }
 
-// --- [TONES] ---------------------------------------------------------------------------
-
-extension imaging_gain_map: ImageKernel {
-    public static let function = "imaging_gain_mapped"
-
-    public func passes(standard: any MTLTexture, other: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, sampling: [standard, other])]
-    }
-}
-
 // --- [PLANES] --------------------------------------------------------------------------
 
 extension Color_planes: ImageKernel {

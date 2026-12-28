@@ -78,8 +78,7 @@ public import SwiftUI
             "effect_pieces_place", textures: lit,
             buffers: [
                 .buffer(sprites), .value(pieces), sorted.map { sorted in Pass.Argument.buffer(sorted.keys) } ?? .array([SIMD2<UInt32>.zero]),
-                sorted.map { sorted in Pass.Argument.buffer(sorted.counts) } ?? .value(effect_piece_counts()),
-                .array(points.isEmpty ? [SIMD4<Float>.zero] : points)
+                sorted.map { sorted in Pass.Argument.buffer(sorted.counts) } ?? .value(effect_piece_counts()), .array(points.isEmpty ? [SIMD4<Float>.zero] : points)
             ], grid: grid)
         try EffectLibrary.encode([place], into: &graph, label: "Effects.Pieces")
         let picture = try graph.effectTexture(like: pair.output, format: .rgba16Float, label: "Effects.Pieces.Picture")
@@ -87,7 +86,7 @@ public import SwiftUI
         (painting.capacity, painting.order) = (pieces.slots, covers ? .middle : .none)
         painting.view = .flat(over: picture)
         let reading: [effect_sprites_role: Pass.Plan.Resource?] = [.count: sorted.map { sorted in .buffer(sorted.counts) }, .sprites: .buffer(sprites)]
-        _ = try graph.encode(unsafe Pass.Plan(effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
+        _ = try graph.encode(Pass.Plan(unsafe effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
         try graph.encode(ImagePresentation.copy(picture, into: pair.output, color: .init(from: metal_pixel_encoding(), to: pair.pixels.output)))
     }
 
@@ -119,8 +118,7 @@ public import SwiftUI
         let slots = Int(sorted.pieces.slots)
         let pipeline = try EffectLibrary.computePipeline("effect_pieces_place", device: graph.commandQueue.device)
         let group = try Pass.Grid.threads(MTLSize(width: slots, height: 1, depth: 1)).threadsPerThreadgroup(of: pipeline)
-        let keyed = EffectLibrary.pass(
-            "effect_piece_keys", textures: pictures, buffers: [.buffer(sorted.keys), .value(sorted.pieces)], grid: .threads(MTLSize(width: 2 * slots, height: 1, depth: 1)))
+        let keyed = EffectLibrary.pass("effect_piece_keys", textures: pictures, buffers: [.buffer(sorted.keys), .value(sorted.pieces)], grid: .threads(MTLSize(width: 2 * slots, height: 1, depth: 1)))
         let counted = EffectLibrary.pass(
             "effect_piece_count", buffers: [.buffer(sorted.keys), .value(sorted.pieces), .value(UInt32(group.width)), .buffer(sorted.counts)], grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
         let ordered = ImageSorting.pairs(in: sorted.keys, at: [0, slots * MemoryLayout<SIMD2<UInt32>>.stride], count: slots, descending: true)
@@ -148,11 +146,12 @@ public import SwiftUI
             return SIMD2(UInt32((sides.x - 1) / step + 1), UInt32((sides.y - 1) / step + 1))
         }
         let slots = kind == .points ? points.count : lattices.map { lattice in Int(lattice.x) * Int(lattice.y) }.max() ?? 0
-        try RenderingError.require(extent.min() > 0 && (1...(1 << 30)).contains(slots) && (0...1).contains(above) && swirls > 0, .parameters)
+        try RenderingError.require(extent.min() > 0 && (1...(1 << 30)).contains(slots), .parameters)
         return effect_pieces(
-            first: frames[0], second: frames[1], extent: pixels, across: lattices[0].x, down: lattices[0].y, second_across: lattices[1].x, second_down: lattices[1].y, slots: UInt32(slots), pairing: kind,
-            progress: 0, radius: Float(frame.points(radius) / pixel), shrink: Float(shrink), softness: Float(softness), excursion: Float(frame.points(turbulence) / pixel), swirls: Float(swirls),
-            least_alpha: Float(above), covers: covers ? 1 : 0, seed: seed)
+            first: frames[0], second: frames[1], extent: pixels, across: lattices[0].x, down: lattices[0].y, second_across: lattices[1].x, second_down: lattices[1].y, slots: UInt32(slots),
+            pairing: kind, progress: 0, radius: Float(frame.points(radius) / pixel), shrink: Float(shrink), softness: Float(softness), excursion: Float(frame.points(turbulence) / pixel),
+            swirls: Float(swirls), least_alpha: Float(above), covers: covers ? 1 : 0, seed: seed
+        ).held
     }
 
     private var points: [SIMD4<Float>] {

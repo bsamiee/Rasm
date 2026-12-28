@@ -24,11 +24,14 @@ internal import simd
         let steps = (across / Float(cells.x), down / Float(cells.y), inward / Float(cells.z))
         let middle = corner + 0.5 * (steps.0 + steps.1 + steps.2)
         let repeats = period / simd_max(self.extent, SIMD2(repeating: .leastNormalMagnitude))
-        let isOwn = extent == self.extent
+        let isOwn: Bool = extent == self.extent
+        let start: SIMD2<Float> = isOwn ? SIMD2(corner.x, corner.y) : .zero
+        let way: SIMD2<Float> = isOwn ? SIMD2(across.x, across.y) : .zero
+        let (right, below): (packed_float3, packed_float3) = (packed(across * repeats.x), packed(down * repeats.y))
+        let open: Float = Float(max(0, shutter))
         return field_grid(
-            origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent,
-            corner: isOwn ? SIMD2(corner.x, corner.y) : .zero, along: isOwn ? SIMD2(across.x, across.y) : .zero,
-            right: packed(across * repeats.x), below: packed(down * repeats.y), stretch: 1, time: Float(time), shutter: Float(max(0, shutter)), block: 0)
+            origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent, corner: start, along: way, right: right, below: below, stretch: 1,
+            time: Float(time), shutter: open, block: 0)
     }
 
     private func packed(_ vector: SIMD3<Float>) -> packed_float3 { packed_float3(x: vector.x, y: vector.y, z: vector.z) }
@@ -81,7 +84,7 @@ extension Pass {
         let device = targets[0].texture.device
         let pictures = try lowered.pictures.map { picture throws(RenderingError) in
             let texture = try picture.texture(on: device, made: made)
-            try RenderingError.require(picture.region == nil, .region)
+            try RenderingError.require(picture.part == nil, .region)
             try RenderingError.require(texture.textureType == picture.form.textureType, .textureType(picture.form.textureType))
             return texture
         }

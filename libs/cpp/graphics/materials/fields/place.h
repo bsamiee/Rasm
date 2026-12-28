@@ -69,29 +69,29 @@ static_assert(sizeof(material_setting) == 56U && alignof(material_setting) == 8U
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline float material_place_years(const material_place place, const packed_float2 span) {
-    const float start = span.x != 0.0F && span.x > place.since ? span.x : place.since;
-    const float end = span.y != 0.0F && span.y < place.until ? span.y : place.until;
+static inline float material_place_years(const float since, const float until, const packed_float2 span) {
+    const float start = span.x != 0.0F && span.x > since ? span.x : since;
+    const float end = span.y != 0.0F && span.y < until ? span.y : until;
     return end > start ? end - start : 0.0F;
 }
 
-[[gnu::always_inline]] static inline packed_float4 material_standing_light(const material_standing standing, const packed_float3 normal) {
+static inline packed_float4 material_standing_light(const shading_climate_light light, const float filtered, const packed_float3 normal) {
     const float daylight_year = 2.95e9F;
-    const packed_float4 light = {shading_climate_light_on(standing.year.light, normal) / daylight_year, standing.place.climate.filtered, 0.0F, 0.0F};
-    return light;
+    const packed_float4 lit = {shading_climate_light_on(light, normal) / daylight_year, filtered, 0.0F, 0.0F};
+    return lit;
 }
 
-[[gnu::always_inline]] static inline packed_float4 material_standing_drying(const material_standing standing, const packed_float3 normal, const float season) {
-    const float swing = 1.0F + season * standing.year.drying_season;
+static inline packed_float4 material_standing_drying(const shading_climate_year year, const packed_float3 normal, const float season) {
+    const float swing = 1.0F + season * year.drying_season;
     const packed_float3 behind = {-normal.x, -normal.y, -normal.z};
-    const packed_float4 drying = {shading_climate_drying_on(standing.year, normal) * swing, shading_climate_drying_on(standing.year, behind) * swing, standing.year.drying_season, 0.0F};
+    const packed_float4 drying = {shading_climate_drying_on(year, normal) * swing, shading_climate_drying_on(year, behind) * swing, year.drying_season, 0.0F};
     return drying;
 }
 
-[[gnu::always_inline]] static inline packed_float4 material_standing_rain(const material_standing standing, const packed_float3 normal) {
+static inline packed_float4 material_standing_rain(const shading_climate climate, const float shelter, const packed_float3 normal) {
     const float height = 10.0F;
-    const float days = standing.place.climate.rain_days;
-    const float fallen = shading_climate_rain_on(standing.place.climate, normal, height).depth * (1.0F - standing.place.shelter);
+    const float days = climate.rain_days;
+    const float fallen = shading_climate_rain_on(climate, normal, height).depth * (1.0F - shelter);
     const packed_float4 rain = {fallen, days, days > 0.0F ? 1.0F - __builtin_expf(-693.1472F * fallen / days) : 0.0F, 0.0F};
     return rain;
 }
@@ -105,7 +105,7 @@ extern "C" {
 [[gnu::nothrow]] MEANING("Makes the standings of a setting from its places") field_made material_setting_made(const void* _Nonnull setting, void* _Nullable bytes);
 
 [[gnu::nothrow]] MEANING("Gives the answer of a setting that is the same all over, and 0 where the face decides it: light by its relief, drying and rain on an object") uint32_t
-material_setting_constant(const void* _Nonnull setting, const packed_float4* _Nullable inputs, packed_float4* _Nonnull value);
+material_setting_constant(const void* _Nonnull setting, const packed_float4* _Nullable inputs, size_t count, packed_float4* _Nonnull value);
 
 #ifdef __cplusplus
 }
@@ -145,16 +145,16 @@ template <typename Read>
     const float3 normal = quantity == material_setting_quantity_light ? slope_normal(relief > 0.0F ? held.shape(relief).slope : metric_relief(held.site, held.height).slope) : float3(0.0F, 0.0F, 1.0F);
     const auto counted = fold(Steps<most>(standings.count), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
         const material_standing standing = standings.first[index];
-        const float years = material_place_years(standing.place, span);
+        const float years = material_place_years(standing.place.since, standing.place.until, span);
         const auto brought = [&]() -> float4 {
             const packed_float3 face = Face_bearings::of(held, standing.place).looking(normal);
             switch (quantity) {
             case material_setting_quantity_light:
-                return float4(material_standing_light(standing, face));
+                return float4(material_standing_light(standing.year.light, standing.place.climate.filtered, face));
             case material_setting_quantity_drying:
-                return float4(material_standing_drying(standing, face, season));
+                return float4(material_standing_drying(standing.year, face, season));
             case material_setting_quantity_rain:
-                return float4(material_standing_rain(standing, face));
+                return float4(material_standing_rain(standing.place.climate, standing.place.shelter, face));
             case material_setting_quantity_years:
             case material_setting_quantity_storm:
             case material_setting_quantity_frost:

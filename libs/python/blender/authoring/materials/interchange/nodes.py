@@ -296,22 +296,12 @@ def _tilted(given: Given, expr: Expr, /) -> Input:
 # --- [TEXTURES]
 
 
-def _hashed(*seeds: float) -> float:
-    """Draws the number in the unit interval Blender hashes from single-precision seeds."""
-    words = [int(word) for word in numpy.array(seeds, numpy.float32).view(numpy.uint32)]
-    mask = 0xFFFFFFFF
-    start = (0xDEADBEEF + (len(words) << 2) + 13) & mask
-    a, b, c = ((start + word) & mask for word in (*words, 0, 0)[:3])
-
-    def turn(value: int, bits: int, /) -> int:
-        return ((value << bits) | (value >> (32 - bits))) & mask
-
-    for bits in ((14, 11, 25), (16, 4, 14)):
-        c = ((c ^ b) - turn(b, bits[0])) & mask
-        a = ((a ^ c) - turn(c, bits[1])) & mask
-        b = ((b ^ a) - turn(a, bits[2])) & mask
-    c = ((c ^ b) - turn(b, 24)) & mask
-    return float(numpy.float32(c) / numpy.float32(mask))
+@numpy.errstate(over="ignore")
+def _hashed(seed: float, axis: float, /) -> float:
+    """Draws the number in the unit interval Blender hashes from two single-precision seeds, each step mixing one of three words with the one before it."""
+    words = numpy.array((seed, axis, 0.0), numpy.float32).view(numpy.uint32) + numpy.uint32(0xDEADBEEF + (2 << 2) + 13)
+    _, mixed, _ = reduce(lambda held, bits: (held[1], (held[2] ^ held[1]) - (held[1] << bits | held[1] >> 32 - bits), held[0]), (14, 11, 25, 16, 4, 14, 24), tuple(words))
+    return float(numpy.float32(mixed) / numpy.float32(0xFFFFFFFF))
 
 
 def _offset(seed: float, axes: int, /) -> tuple[float, float, float]:
@@ -362,25 +352,16 @@ def _waved(given: Given, expr: Expr, /) -> Input:
     detail, distortion, point = given["Detail"], given["Distortion"], _steadied(given)
     if isinstance(detail, Expr):
         return None
-    across = {"X": point["X"], "Y": point["Y"], "Z": point["Z"]}
-    match expr.members["wave_type"], expr.members["bands_direction"], expr.members["rings_direction"]:
-        case "BANDS", "DIAGONAL", _:
-            bands = (across["X"] + across["Y"] + across["Z"]) * 10.0
-        case "BANDS", axis, _:
-            bands = across[str(axis)] * 20.0
-        case _, _, direction:
-            bands = vector_math("LENGTH", vector_math("MULTIPLY", point, tuple(float(name != direction) for name in "XYZ"))) * 20.0
+    x, y, z = lanes(point)
+    if expr.members["wave_type"] == "BANDS":
+        bands = {"X": x * 20.0, "Y": y * 20.0, "Z": z * 20.0, "DIAGONAL": (x + y + z) * 10.0}[str(expr.members["bands_direction"])]
+    else:
+        bands = vector_math("LENGTH", vector_math("MULTIPLY", point, tuple(float(name != expr.members["rings_direction"]) for name in "XYZ"))) * 20.0
     cloud = _noise(vector_math("SCALE", point, given["Detail Scale"]), detail, given["Detail Roughness"], 2.0, dimensions="3D", normalize=True)
     calm = bands + given["Phase Offset"]
     phase = calm if distortion == 0.0 else calm + (cloud * 2.0 - 1.0) * distortion
     turns = phase / (2.0 * pi)
-    match expr.members["wave_profile"]:
-        case "SIN":
-            return math("SINE", phase - pi / 2.0) * 0.5 + 0.5
-        case "SAW":
-            return math("FRACT", turns)
-        case _:
-            return abs(turns - math("FLOOR", turns + 0.5)) * 2.0
+    return {"SIN": math("SINE", phase - pi / 2.0) * 0.5 + 0.5, "SAW": math("FRACT", turns), "TRI": abs(turns - math("FLOOR", turns + 0.5)) * 2.0}[str(expr.members["wave_profile"])]
 
 
 _SWIRLS: Final[tuple[tuple[int, Callable[[Expr, Expr, Expr], Expr]], ...]] = (
@@ -413,22 +394,17 @@ def _swirled(given: Given, expr: Expr, /) -> Input:
 def _graded(given: Given, expr: Expr, /) -> Input:
     """Writes out Gradient Texture."""
     x, y, _ = lanes(given["Vector"])
-    away = math("MAXIMUM", 0.999999 - vector_math("LENGTH", given["Vector"]), 0.0)
-    match expr.members["gradient_type"]:
-        case "LINEAR":
-            return _bounded(x)
-        case "QUADRATIC":
-            return _bounded(math("MAXIMUM", x, 0.0) * math("MAXIMUM", x, 0.0))
-        case "EASING":
-            return _bounded(_eased(_bounded(x)))
-        case "DIAGONAL":
-            return _bounded((x + y) * 0.5)
-        case "RADIAL":
-            return _bounded(math("ARCTAN2", y, x) / (2.0 * pi) + 0.5)
-        case "QUADRATIC_SPHERE":
-            return _bounded(away * away)
-        case _:
-            return _bounded(away)
+    ahead, away = math("MAXIMUM", x, 0.0), math("MAXIMUM", 0.999999 - vector_math("LENGTH", given["Vector"]), 0.0)
+    shades = {
+        "LINEAR": x,
+        "QUADRATIC": ahead * ahead,
+        "EASING": _eased(_bounded(x)),
+        "DIAGONAL": (x + y) * 0.5,
+        "RADIAL": math("ARCTAN2", y, x) / (2.0 * pi) + 0.5,
+        "QUADRATIC_SPHERE": away * away,
+        "SPHERICAL": away,
+    }
+    return _bounded(shades[str(expr.members["gradient_type"])])
 
 
 def _checked(given: Given, expr: Expr, /) -> Input:

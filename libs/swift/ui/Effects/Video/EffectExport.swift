@@ -10,29 +10,8 @@ public import ShadingLayout
 
 extension ComputeEffectSession {
     @discardableResult public func draw(
-        _ effect: some ComputeEffect, over picture: ImageTexture? = nil, into frame: ImageFrame, showing size: CGSize? = nil, fit: picture_fit = .covering, in context: EffectContext = .idle,
+        _ effect: some ComputeEffect, over source: (any PictureSequence)? = nil, into frame: ImageFrame, showing size: CGSize? = nil, fit: picture_fit = .covering, in context: EffectContext = .idle,
         budget: EffectBudget = .export
-    ) async throws(RenderingError) -> GPUSubmission? {
-        let source: ImageTexture? =
-            switch picture {
-            case let picture?: try await frame.queue.picture(picture, width: frame.texture.width, height: frame.texture.height, fit: fit)
-            case nil: nil
-            }
-        return try await drawn(effect, into: frame, showing: size, in: context, budget: budget) { _ in source }
-    }
-
-    @discardableResult public func draw(
-        _ effect: some ComputeEffect, over edit: ClipEdit, into frame: ImageFrame, showing size: CGSize? = nil, fit: picture_fit = .covering, in context: EffectContext = .idle,
-        budget: EffectBudget = .export
-    ) async throws(RenderingError) -> GPUSubmission? {
-        try await drawn(effect, into: frame, showing: size, in: context, budget: budget) { time async throws(RenderingError) in
-            try await frame.queue.picture(edit.picture(at: .seconds(effect.sourceTime(at: time)), eye: frame.eye), width: frame.texture.width, height: frame.texture.height, fit: fit)
-        }
-    }
-
-    private func drawn(
-        _ effect: some ComputeEffect, into frame: ImageFrame, showing size: CGSize?, in context: EffectContext, budget: EffectBudget,
-        over source: (Double) async throws(RenderingError) -> ImageTexture?
     ) async throws(RenderingError) -> GPUSubmission? {
         let (queue, output) = (frame.queue, frame.texture)
         let shown = context.with { context in
@@ -41,7 +20,11 @@ extension ComputeEffectSession {
         }
         let session = frame.eye.map { eye in instance(eye) } ?? self
         return try await session.render(EffectFrame(covering: output, showing: size, context: shown, budget: budget)) { step async throws(RenderingError) in
-            let picture = try await source(step.context.time)
+            let picture: ImageTexture? =
+                switch try await source?.picture(at: .seconds(effect.sourceTime(at: step.context.time)), eye: frame.eye) {
+                case let picture?: try await queue.picture(picture, width: output.width, height: output.height, fit: fit)
+                case nil: nil
+                }
             return try await queue.ring.submit(label: "Effects.Export", pace: frame.pace) { graph throws(RenderingError) in
                 try graph.encode(effect, EffectTextures(source: picture?.texture, destination: output, session: session), in: step)
             }

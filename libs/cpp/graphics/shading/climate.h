@@ -127,14 +127,14 @@ MEANING("Rain on a face by the driving rain of ISO 15927-3, from winds spread ar
     const float inside = normal.y / reach;
     const float turned = inside < 1.0F ? __builtin_acosf(inside > -1.0F ? -inside : 1.0F) : 3.1415927F;
     const float sine = __builtin_sinf(turned);
-    const float half = sine * __builtin_cosf(turned);
+    const float sine_cosine = sine * __builtin_cosf(turned);
     const float cube = 0.6666667F * sine * sine * sine;
     const float ahead = 2.0F * climate.rain_constancy * (north * __builtin_cosf(climate.rain_bearing) + east * __builtin_sinf(climate.rain_bearing));
     const float aside = 2.0F * climate.rain_constancy * (north * __builtin_sinf(climate.rain_bearing) - east * __builtin_cosf(climate.rain_bearing));
-    const float met = 2.0F * normal.y * (turned + ahead * sine) + reach * (2.0F * sine + ahead * (turned + half));
+    const float met = 2.0F * normal.y * (turned + ahead * sine) + reach * (2.0F * sine + ahead * (turned + sine_cosine));
     const float arriving = met > least ? met : least;
-    const float toward = -slant * (normal.y * (2.0F * sine + ahead * (turned + half)) + reach * (turned + half + ahead * (2.0F * sine - cube))) / arriving;
-    const float beside = -slant * aside * (normal.y * (turned - half) + reach * cube) / arriving;
+    const float toward = -slant * (normal.y * (2.0F * sine + ahead * (turned + sine_cosine)) + reach * (turned + sine_cosine + ahead * (2.0F * sine - cube))) / arriving;
+    const float beside = -slant * aside * (normal.y * (turned - sine_cosine) + reach * cube) / arriving;
     const float grazing = 0.01F;
     const float approach = normal.y - toward * level;
     const float shortest = approach > grazing ? approach : grazing;
@@ -144,35 +144,15 @@ MEANING("Rain on a face by the driving rain of ISO 15927-3, from winds spread ar
     return rain;
 }
 
-// --- [STORMS]
-
-[[gnu::always_inline]] static inline shading_weather_spell shading_climate_storm_of(const shading_climate climate, const shading_climate_year year, const float season, const uint32_t seed) {
-    const float depth = climate.rain_days > 0.0F ? climate.rain / climate.rain_days : 0.0F;
-    const float air = climate.temperature + season * climate.temperature_season;
-    const float melting = 274.15F;
-    const packed_float3 level = {0.0F, 1.0F, 0.0F};
-    const shading_weather_spell storm = {
-        .wind =
-            {.velocity = {-climate.rain_wind * __builtin_cosf(climate.rain_bearing), 0.0F, -climate.rain_wind * __builtin_sinf(climate.rain_bearing)},
-                .roughness = climate.roughness,
-                .gustiness = 0.2F,
-                .gust_length = 20.0F,
-                .gust_life = 10.0F,
-                .seed = seed},
-        .fall = {.rate = climate.rain_rate, .frozen = 1.0F / (1.0F + __builtin_expf(1.7F * (air - melting) / climate.temperature_spread)), .temperature = 258.0F, .mist = 0.0F, .seed = seed},
-        .seconds = climate.rain_rate > 0.0F ? depth * 3.6e6F / climate.rain_rate : 0.0F,
-        .onset = 0.0F,
-        .drying = shading_climate_drying_on(year, level) * (1.0F + season * year.drying_season) * 1000.0F / 8766.0F,
-        .air = air,
-        .sunshine = 0.0F
-    };
-    return storm;
-}
+// --- [YEARS]
 
 #ifndef __METAL_VERSION__
 
 [[gnu::nothrow]] MEANING("What a year brings to a place, summed over its months: light from every side, how fast water dries, frosts and wet hours") shading_climate_year shading_climate_year_of(
     const shading_climate* _Nonnull climate);
+
+[[gnu::nothrow]] MEANING("The storm of one day of rain in its mean year, at midsummer for a season of 1 and midwinter for -1") shading_weather_spell shading_climate_storm_of(
+    const shading_climate* _Nonnull climate, float season, uint32_t seed);
 
 #endif
 

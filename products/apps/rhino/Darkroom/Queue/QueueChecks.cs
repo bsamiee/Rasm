@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Darkroom.Grading;
 using Darkroom.Looks;
@@ -43,12 +44,13 @@ internal static class QueueChecks {
            let rows = plan.Refusals + separated.Second + renderer.Found.Map(static finding => finding with { Jobs = [] })
            let passing = plan.Without(Refused(rows))
            from assets in Assets(passing, separated.First)
-           from paths in Paths(passing.Without(Refused(assets)), set)
+           let repeated = Repeated(passing.Without(Refused(assets)), set)
            from required in target is QueueTarget.JobFile ? IO.pure((Kept: 0L, Delivery: 0L, Refusals: Seq<RenderFinding>()))
-               : passing.Without(Refused(assets + paths)).RequiredStorage(set, settings)
+               : passing.Without(Refused(assets + repeated)).RequiredStorage(set, settings)
            from kept in required.Kept > 0 ? KeptSpace(settings, required.Kept).Find(plan.Checked).OnMainThread : IO.pure(Seq<RenderFinding>())
            from delivery in required.Delivery > 0 ? RenderCheck.Space.Find(plan.Checked with { Reserve = settings.FreeSpace, Required = required.Delivery }).OnMainThread : IO.pure(Seq<RenderFinding>())
-           select (new RenderFindings(rows + assets + paths + required.Refusals + kept + delivery), long.CreateSaturating((Int128)required.Kept + required.Delivery));
+           let tight = (kept + delivery).Map(finding => finding with { Grade = set.Entries.Count > 1 ? CheckGrade.Caution : finding.Grade })
+           select (new RenderFindings(rows + assets + repeated + required.Refusals + tight), long.CreateSaturating((Int128)required.Kept + required.Delivery));
 
     internal static HashSet<int> Refused(Seq<RenderFinding> findings)
         => toHashSet(findings.Filter(static finding => finding.Grade is CheckGrade.Refusal).Bind(static finding => finding.Jobs));
@@ -121,22 +123,13 @@ internal static class QueueChecks {
                 queue => queue.Entries.Find(held => held.Id == entry.Id).ToFin(Fault.Of(FinishingReason.Missing, entry.Id))
                     .Map(held => queue.Replaced(held with { Active = false })))));
 
-    private static IO<Seq<RenderFinding>> Paths(QueuePlan plan, ViewSet set)
-        => !set.Delivers || !set.Output.Overwrite || plan.Formats.IsEmpty ? IO.pure(Seq<RenderFinding>()) :
-           from placed in plan.Entries.Choose(static row => row.Job.Output.Map(output => (Row: row, Output: output)))
-               .MapM(row => QueuePlan.Capture(from place in IO.lift((row.Output.Folder.Of(set.Document), row.Output.Stem.Of(set.Document))
-                       .Apply(static (folder, stem) => (Folder: folder, Stem: stem)).As())
-                                              from number in IO.lift(row.Row.Entry.Series.Traverse(_ => SequenceNumber.From(row.Row.Entry.Frames - 1)).As())
-                                              let positions = number.Map(static last => Seq(Some(SequenceNumber.MinValue), Some(last)).Distinct()).IfNone(Seq(Option<SequenceNumber>.None))
-                                              let names = plan.NamesFor(row.Output, positions)
-                                              from files in OutputName.Plan(place.Folder, place.Stem, names, row.Output.Convention, row.Output.Mode)
-                                              select files.Map(static file => file.Path),
-                   error => Refusal(plan.Checked.Document, row.Row.Entry, row.Row.Index, error)).Map(result => (row.Row, Result: result)))
-           let refused = placed.Choose(static row => row.Result.Match(Left: Some, Right: static _ => Option<RenderFinding>.None))
-           let files = placed.Bind(row => row.Result.ToOption().IfNone([]).Map(path => (row.Row, Path: path.To())))
-           select refused + toSeq(files.GroupBy(static row => row.Path, static row => row.Row, StringComparer.OrdinalIgnoreCase)
-               .Where(static collision => collision.Skip(1).Any())
-               .SelectMany(collision => collision.Select(row => Refusal(plan.Checked.Document, row.Entry, row.Index, Fault.Of(RhinoReason.Taken, collision.Key)))));
+    [Description("Views whose files would replace each other, as they go by one name")]
+    private static Seq<RenderFinding> Repeated(QueuePlan plan, ViewSet set)
+        => !set.Output.Overwrite ? [] : toSeq(plan.Entries
+            .Choose(static row => row.Job.Output.Map(output => (Row: row, Name: string.Join(' ', (output.Stem.Of(set.Document).ToSeq() + output.Scope).Map(static part => part.To())))))
+            .GroupBy(static row => row.Name, static row => row.Row, StringComparer.OrdinalIgnoreCase))
+            .Filter(static views => views.Skip(1).Any())
+            .Bind(views => toSeq(views).Map(row => Refusal(plan.Checked.Document, row.Entry, row.Index, Fault.Of(RhinoReason.Taken, views.Key)))).Strict();
 
     // --- [ASSETS]
 

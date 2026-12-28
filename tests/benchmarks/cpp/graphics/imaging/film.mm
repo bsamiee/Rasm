@@ -17,7 +17,7 @@ extern "C" {
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/light_leaks.h"
 #include "graphics/imaging/film/photograph.h"
-#include "graphics/imaging/film/presets.h"
+#include "graphics/imaging/presets.h"
 }
 
 namespace bench::imaging {
@@ -51,8 +51,8 @@ auto photographed(const benchmark::State&, float wear, const std::vector<Film_ma
     photograph.leak_count = old ? 1U : 0U;
     return {
         .plan = {imaging_film_plan, std::shared_ptr<const Film_photograph>{shot, &shot->photograph}},
-        .given = {{.role = film_role_scene, .content = evenly(Texel::of(0.18F, 0.18F, 0.18F))}},
-        .wanted = film_role_picture,
+        .given = {{.role = imaging_film_role_scene, .content = evenly(Texel::of(0.18F, 0.18F, 0.18F))}},
+        .wanted = imaging_film_role_picture,
         .expected = [](std::span<const Texel> texels) static {
             const auto light = mean_of(texels);
             return light > 0.04 && light < 0.8 && varied(texels);

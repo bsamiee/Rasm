@@ -1,4 +1,3 @@
-public import Color
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -27,14 +26,17 @@ public import Rendering
     // --- [PASSES]
 
     public func plan(of scene: any MTLTexture, version: UInt64? = nil, returningTables: Bool = false, into picture: any MTLTexture) -> Pass.Plan {
-        let mattes = regions.enumerated().map { index, region in (Self.role(.mattes, index), region.matte) }
-        let tables = regions.enumerated().map { index, region in (Self.role(.changes, index), region.table) }
-        let references = regions.flatMap(\.references).enumerated().flatMap { index, reference in
+        let pictures: [(imaging_match_role?, (any MTLTexture)?)] = [(.scene, scene), (.kept, kept)]
+        let guides = regions.enumerated().flatMap { index, region -> [(imaging_match_role?, (any MTLTexture)?)] in
+            [(Self.role(.mattes, index), region.matte), (Self.role(.changes, index), region.table)]
+        }
+        let references = regions.flatMap(\.references).enumerated().flatMap { index, reference -> [(imaging_match_role?, (any MTLTexture)?)] in
             [(Self.role(.references, index), reference.picture), (Self.role(.reference_mattes, index), reference.matte)]
         }
-        let bound = ([(.scene, scene), (.kept, kept)] + mattes + tables + references).compactMap { role, texture in role.map { role in (role, texture) } }
+        let bound = [pictures, guides, references].joined().compactMap { role, texture in role.map { role in (role, texture) } }
         let reading = Dictionary(bound) { first, _ in first }.mapValues { texture in texture.map { texture in Pass.Plan.Resource.texture(texture, version: version) } }
-        let making = returningTables ? Set(tables.filter { _, table in table == nil }.compactMap(\.0)) : []
+        let fitted = regions.indices.filter { index in returningTables && regions[index].table == nil }
+        let making = Set(fitted.compactMap { index in Self.role(.changes, index) })
         let rows = regions.map { region in imaging_match_region(change: region.change, references: UInt32(region.references.count), anchors: UInt32(region.anchors.count)) }
         return Pass.Plan(reading: reading, writing: [.picture: .texture(picture)], making: making, library: .imaging) { [fit, anchors = regions.flatMap(\.anchors)] request, storage, size, refusal in
             rows.withUnsafeBufferPointer { rows in
@@ -44,18 +46,6 @@ public import Rendering
                     }
                 }
             }
-        }
-    }
-
-    public func cube(
-        of region: Int = 0, matching scene: any MTLTexture, covering gamut: Gamut = .displayP3, size: Int = 49, using renderer: Renderer
-    ) async throws(RenderingError) -> ColorCube {
-        try RenderingError.require(regions.indices.contains(region), .parameters)
-        let (fitted, matched) = (Self(regions: [regions[region]], fit: fit), try ImageGPU.surface(scene, format: .rgba16Float))
-        return try await ColorCube(covering: gamut, upTo: fit.peak, size: size, using: renderer) { lattice, shown, graph throws(RenderingError) in
-            let results = try graph.encode(fitted.plan(of: scene, returningTables: true, into: matched))
-            let change = Region(references: [], change: fitted.regions[0].change, anchors: fitted.regions[0].anchors, table: Self.table(of: 0, in: results))
-            try graph.encode(Self(regions: [change], fit: fit).plan(of: lattice, into: shown))
         }
     }
 

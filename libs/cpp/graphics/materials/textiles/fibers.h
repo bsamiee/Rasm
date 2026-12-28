@@ -104,45 +104,35 @@ struct Cloth_sample {
     float solid MEANING("Share of that cover made of the substance the thread is laid on, whose color, index and passing stay out of the ones above");
     uint element;
 
-    friend auto operator+(const Cloth_sample a, const Cloth_sample b) -> Cloth_sample {
+    MEANING("Every amount it adds up over an area, of one sample or of several alike") template <typename Step, typename... Others>
+    static auto stepped(const Step step, const Cloth_sample own, const Others... others) -> Cloth_sample {
         return {
-            .color = a.color + b.color,
-            .normal = a.normal + b.normal,
-            .power = a.power + b.power,
-            .cover = a.cover + b.cover,
-            .height = a.height + b.height,
-            .relief = a.relief + b.relief,
-            .edge = a.edge + b.edge,
-            .grade = a.grade + b.grade,
-            .passing = a.passing + b.passing,
-            .ior = a.ior + b.ior,
-            .flash = a.flash + b.flash,
-            .open = a.open + b.open,
-            .lead = metal::max(a.lead, b.lead),
-            .solid = a.solid + b.solid,
-            .element = b.lead > a.lead ? b.element : a.element
+            .color = step(own.color, others.color...),
+            .normal = step(own.normal, others.normal...),
+            .power = step(own.power, others.power...),
+            .cover = step(own.cover, others.cover...),
+            .height = step(own.height, others.height...),
+            .relief = step(own.relief, others.relief...),
+            .edge = step(own.edge, others.edge...),
+            .grade = step(own.grade, others.grade...),
+            .passing = step(own.passing, others.passing...),
+            .ior = step(own.ior, others.ior...),
+            .flash = step(own.flash, others.flash...),
+            .open = step(own.open, others.open...),
+            .lead = step(own.lead, others.lead...),
+            .solid = step(own.solid, others.solid...),
+            .element = own.element
         };
     }
 
+    friend auto operator+(const Cloth_sample a, const Cloth_sample b) -> Cloth_sample {
+        const Cloth_sample sum = stepped([](const auto held, const auto added) { return held + added; }, a, b);
+        return with<&Cloth_sample::lead, &Cloth_sample::element>(sum, metal::max(a.lead, b.lead), b.lead > a.lead ? b.element : a.element);
+    }
+
     friend auto operator*(const Cloth_sample a, const Dual<2> share) -> Cloth_sample {
-        const float weight = share.value;
-        return {
-            .color = a.color * weight,
-            .normal = a.normal * weight,
-            .power = a.power * weight,
-            .cover = a.cover * weight,
-            .height = a.height * weight,
-            .relief = a.relief * weight,
-            .edge = a.edge * weight + a.cover * share.slope,
-            .grade = a.grade * weight + a.height * share.slope,
-            .passing = a.passing * weight,
-            .ior = a.ior * weight,
-            .flash = a.flash * weight,
-            .open = a.open * weight,
-            .lead = a.lead * weight,
-            .solid = a.solid * weight,
-            .element = a.element
-        };
+        const Cloth_sample scaled = stepped([&](const auto held) { return held * share.value; }, a);
+        return with<&Cloth_sample::edge, &Cloth_sample::grade>(scaled, scaled.edge + a.cover * share.slope, scaled.grade + a.height * share.slope);
     }
 
     static auto lying(const material_fiber fiber, const float3 color, const float3 tangent, const float3 normal, const Dual<2> height, const float packing, const uint element) -> Cloth_sample {
@@ -163,7 +153,7 @@ struct Cloth_sample {
             .power = leaned + float3(lost[0].x, lost[1].y, lost[0].y) + packed,
             .cover = 1.0F,
             .height = height.value,
-            .relief = height.value * height.value,
+            .relief = height.value * height.value + height.variance,
             .edge = 0.0F,
             .grade = height.slope,
             .passing = fiber.passing * spun,
@@ -197,6 +187,12 @@ struct Cloth_sample {
     }
 
     auto lean() const -> float2 { return normal_slope(normal); }
+
+    MEANING("Tilted as its heights change, where it was summed from places that each gave a height alone") auto tilted() const -> Cloth_sample {
+        const Cloth_sample mean = resolved();
+        const Cloth_sample turned = mean.warped(metal::float2x2(1.0F), mean.grade);
+        return with<&Cloth_sample::normal, &Cloth_sample::power>(*this, turned.normal * cover, turned.power * cover);
+    }
 
     auto lit(const metal_surface_properties beneath) const -> metal_surface_properties { return lit(beneath, lean()); }
 
@@ -266,9 +262,26 @@ struct Crossed_sample {
     Cloth_sample first;
     Cloth_sample second;
 
+    MEANING("The flash of one system as the color of its shine, as a surface holds two highlights in all and crossed systems take one each") static auto shining(const metal_surface_properties surface)
+        -> metal_surface_properties {
+        const float3 flash = surface.base.rgb * (surface.base.a * surface.haze.a);
+        const float3 shine = surface.specular.rgb * (surface.specular.a * surface_index_reflect(surface.ior)) + flash;
+        const float most = metal::max3(shine.x, shine.y, shine.z);
+        const float amplitude = metal::sqrt(metal::min(most, 0.9F));
+        return with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::haze>(
+            surface,
+            float4(surface.base.rgb * (1.0F - surface.haze.a), surface.base.a),
+            float4(safe_div(shine, float3(most)), 1.0F),
+            (1.0F + amplitude) / (1.0F - amplitude),
+            mixed_roughness(surface.roughness, surface.haze_roughness, safe_div(metal::max3(flash.x, flash.y, flash.z), most)),
+            metal_surface_properties_dielectric.haze);
+    }
+
     friend auto operator+(const Crossed_sample a, const Crossed_sample b) -> Crossed_sample { return {a.first + b.first, a.second + b.second}; }
 
     friend auto operator*(const Crossed_sample a, const Dual<2> weight) -> Crossed_sample { return {a.first * weight, a.second * weight}; }
+
+    auto tilted() const -> Crossed_sample { return {first.tilted(), second.tilted()}; }
 
     MEANING("As one system lies down. A caliper of 0 is a cloth bound in resin, which has no openings") auto over(const Surface_state held, const float depth, const float caliper) const
         -> Surface_state {
@@ -277,7 +290,11 @@ struct Crossed_sample {
         const Cloth_sample seen = whole.warped(plane);
         const auto optics = seen.lit(held.surface);
         const auto crossed = [&] {
-            const auto one = [&](const Cloth_sample system) { return with<&metal_surface_properties::opacity>(system.warped(plane).lit(held.surface, seen.lean()), 1.0F); };
+            const bool flashing = caliper > 0.0F && metal::min(first.flash, second.flash) > 0.0F;
+            const auto one = [&](const Cloth_sample system) {
+                const auto own = with<&metal_surface_properties::opacity>(system.warped(plane).lit(held.surface, seen.lean()), 1.0F);
+                return flashing ? shining(own) : own;
+            };
             return with<&metal_surface_properties::opacity>(phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity);
         };
         return (caliper > 0.0F ? whole : whole.resolved()).over(held, depth, caliper, metal::min(first.cover, second.cover) > 0.0F ? crossed() : optics);
@@ -452,6 +469,24 @@ static inline auto sample_filtered_cloth(const Surface_location at, const float 
     };
     const auto seen = distance.value < 1.0F ? close() : decltype(far(0.0F)){};
     return distance.value > 0.0F ? seen + far(width) * distance : seen;
+}
+
+MEANING("Mean over a pixel of a cloth whose drawing repeats, from places spread over the pixel and over that repeat alike. Tap takes the step to one in meters from the middle of the pixel, point is "
+        "that middle in the frame of the repeat, 0 along an axis without one") template <uint Taps, typename Tap>
+static inline auto sample_repeating_cloth(const Dual_vector<2, 2> point, const float2 repeats, const metal::float2x2 pixel, const Tap tap) -> decltype(tap(float2(0.0F))) {
+    const metal::float2x2 change = metal::transpose(metal::float2x2(point[0].slope, point[1].slope));
+    const metal::float2x2 inverse = inverted(change);
+    const metal::float2x2 reach = change * pixel;
+    const float2 span = metal::abs(reach[0]) + metal::abs(reach[1]);
+    const float2 center = point.value();
+    return fold(Steps<Taps>(), decltype(tap(float2(0.0F))){}, [&](const uint index, const decltype(tap(float2(0.0F))) sum) {
+        const float turn = float(index) + 0.5F;
+        const float2 share(turn / float(Taps), metal::fract(0.61803399F * turn));
+        const float2 phase = repeats * share;
+        const float2 whole = phase + repeats * metal::rint(safe_div(center + span * (share.yx - 0.5F) - phase, repeats));
+        const float2 step = metal::select(span * (share - 0.5F), whole - center, repeats > 0.0F && span >= repeats);
+        return sum + tap(inverse * step) * Dual<2>(1.0F / float(Taps), (12.0F / float(Taps)) * (step / (span * span)) * change);
+    }).tilted();
 }
 
 // --- [LOOSE_FIBERS]

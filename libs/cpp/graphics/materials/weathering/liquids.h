@@ -61,6 +61,9 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
     float coverage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the free face drops of one size cover, each size in the gaps larger ones left") USUAL(0.2F, 0.6F);
     float contact PARAMETER(parameter_unit_radian, 0.05F, 1.5F, "Angle a drop meets the face at, small on a clean one") USUAL(0.5F, 1.4F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a drop strays from round, the length of the longest over its breadth less one") USUAL(0.0F, 0.4F);
+    float hanging PARAMETER(
+        parameter_unit_meter, 0.0F, 0.01F, "Width at which a drop lets go of an edge it hangs from, at its lowest points and in a row where it lies level, 0 for none. Some 5 mm for water")
+        USUAL(0.002F, 0.006F);
     material_constituent body MEANING("The liquid");
     float runs PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between drops that ran down the face, 0 for none");
     float run_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those places where one ran");
@@ -262,7 +265,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         const float cover = metal::max(float(film > 0.0F), shape_coverage(-depth).value);
         const material_constituent matter = body.solved();
         const float3 own = matter.over(float3(0.0F), depth.value) * (1.0F - matter.transmitted(2.0F * depth.value).a);
-        const float met = 1.0F - metal::dot(safe_div(own, surface_color(liquid) * liquid.coat.rgb), float3(1.0F / 3.0F));
+        const float met = metal::saturate(1.0F - metal::dot(safe_div(own, surface_color(liquid) * liquid.coat.rgb), float3(1.0F / 3.0F)));
         const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(
             phase_mixed(soaked.surface, liquid, cover), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, top, soaked.pores * metal::mix(1.0F, met, cover));
         return foam(wet, standing);
@@ -271,6 +274,25 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
 }
 
 // --- [DROPS]
+
+MEANING("Drop that hangs by its top from a point that far right and down of here, clear against the air and lying over whatever stands behind it") [[gnu::always_inline]] static inline auto hung(
+    const Surface_state held, const material_constituent liquid, const Surface_location at, const float2 from, const float2 down, const float width) -> Surface_state {
+    constexpr float neck = 1.3F;
+    const float radius = 0.5F * width;
+    const float2 local = metal::transpose(metal::float2x2(down, float2(-down.y, down.x))) * -from / radius;
+    const Dual<2> along(local.x - neck, at.differential(float3(down, 0.0F)) / radius);
+    const Dual<2> across(local.y, at.differential(float3(-down.y, down.x, 0.0F)) / radius);
+    const Dual<2> square = squared(across) + squared(along * (along.value < 0.0F ? 1.0F / neck : 1.0F));
+    const auto wetted = [&] {
+        const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
+        const Dual<2> rise = sqrt(max(1.0F - square, 0.0F)) * radius;
+        const float open = 1.0F - held.surface.opacity;
+        const auto solid = with<&metal_surface_properties::opacity>(held.surface, 1.0F);
+        const auto drop = phase_mixed(liquid.over(solid, 2.0F * rise.value, 0.0F), liquid.filling(dielectric_surface(float3(1.0F), 0.0F), 2.0F * rise.value), open);
+        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(phase_mixed(held.surface, drop, area.value), held.height + rise * open, held.coat + rise);
+    };
+    return square.value < 1.0F + metal::length(square.slope) ? wetted() : held;
+}
 
 [[gnu::always_inline]] inline auto material_condensation::operator()(const Surface_state held) const -> Surface_state {
     struct Drops {
@@ -309,6 +331,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         return Drops{.rise = full * standing, .water = area * float(standing > 0.0F), .ring = Dried_edge::of((1.0F - sqrt(square)) * base, rim, pixel).line * limed(base.value)};
     };
     const float2 gravity = (surface_axes(at) * float3(held.surroundings.facing.xy, 0.0F)).xy;
+    const metal::float2x2 pixels = inverted(metal::float2x2(at.dx.xy, at.dy.xy));
     const float share = run_share * metal::length(gravity);
     const auto trailed = [&] {
         const auto lanes = repeating(metal::float2x2(float2(2.0F * run_length, 0.0F), float2(0.0F, runs)), held.period, metal::precise::atan2(gravity.y, gravity.x));
@@ -339,7 +362,6 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     };
     const Drops ran = metal::min3(runs, run_length, share) > 0.0F ? trailed() : Drops{};
 
-    const metal::float2x2 pixels = inverted(metal::float2x2(at.dx.xy, at.dy.xy));
     const Drops wet = fold(Steps<material_condensation_grades>(coverage > 0.0F ? grades : 0U), ran, [&](const uint grade, const Drops over) {
         const float size = metal::ldexp(largest * margin, -int(grade));
         const Dual<2> room = size < regrowth * largest * margin ? over.clear : min(over.clear, over.way);
@@ -375,15 +397,37 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
                 covering * drawn.sieve.hidden() * cap.steepness() * standing});
     });
 
-    const Dual<2> water = min(wet.water, 1.0F);
+    const auto dripping = [&](const Surface_state wetted) {
+        constexpr float level = 0.05F;
+        constexpr float apart = 0.024F;
+        constexpr float gathering = 8.0F * level / apart;
+        const Dual<2> edge = held.edge.pulled_back(pixels);
+        const float2 down = safe_normalize(gravity);
+        const float2 side(down.y, -down.x);
+        const float2 out = safe_normalize(edge.slope);
+        const float2 lean = out * metal::float2x2(side, down);
+        const float2 foot = -out * safe_div(edge.value, metal::length(edge.slope));
+        const float2 run(-out.y, out.x);
+        const float bend = metal::max(safe_div(metal::dot(run, edge.curvature * run), metal::length(edge.slope)), 0.0F);
+        const float drawn = 1.0F / (bend / metal::max(1.0F + bend * metal::dot(foot, out), FLT_EPSILON) + gathering);
+        const float place = metal::dot(at.point.xy + foot, side);
+        const float crest = gathering * (apart * metal::rint(place / apart) - place);
+        const float2 lowest = drawn * float2(crest - lean.x, 1.0F - lean.y - crest * safe_div(lean.x, lean.y));
+        const float grown = metal::powr(unit_draws(int2(int(metal::rint((place + lowest.x) / apart)), 0), branch(seed, 1U)).x, 1.0F / 3.0F);
+        const bool hangs = lean.y > 0.0F && gathering * drawn * metal::abs(lean.x) < level && metal::length(foot) < 1.25F * hanging;
+        return hangs ? hung(wetted, body, at, foot + side * lowest.x + down * lowest.y, down, hanging * grown * metal::length(gravity)) : wetted;
+    };
+
+    const Dual<2> water = min(wet.water, 1.0F) * held.surface.opacity;
     const Deposit ring = Deposit{min(wet.ring, 1.0F) * crust, 0.0F, {}, 0.0F}.worn(held.surroundings.worn);
     const Dual<2> beaded = at.hidden(wet.hidden);
     const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::moisture>(
         water.value > 0.0F ? phase_mixed(held.surface, body.over(held.surface, wet.rise.value, 0.0F), water.value) : held.surface,
         held.height + beaded,
-        held.coat + wet.rise + beaded,
+        held.coat + wet.rise * held.surface.opacity + beaded,
         max(held.moisture.field(), water));
-    return ring.depth.value > 0.0F ? ring.laid(damp, matter, 1.0F, held.constituent) : damp;
+    const Surface_state rimmed = ring.depth.value > 0.0F ? ring.laid(damp, matter, 1.0F, held.constituent) : damp;
+    return hanging > 0.0F && metal::abs(held.edge.value) < FLT_MAX ? dripping(rimmed) : rimmed;
 }
 
 // --- [SPILLS]

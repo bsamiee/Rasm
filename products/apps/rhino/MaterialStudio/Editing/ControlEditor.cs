@@ -1,0 +1,80 @@
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Pixels;
+using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
+using Rasm.RhinoCommon.Display.Analysis;
+using Rasm.RhinoCommon.Display.Drawing;
+using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Widgets;
+using Rhino;
+using Rhino.Display;
+using Rhino.Render;
+using Wacton.Unicolour;
+
+namespace MaterialStudio.Editing;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+internal static class ControlEditor {
+    private const int Texels = 512;
+    private const double Strong = 4d;
+
+    private static readonly ColorScale s_marked = new ColorScale.Continuous(Scale.Free.Within(1d, Strong), new ColorRamp.Smooth([
+        new RampStop(Marked(0.25d), Fraction.MinValue), new RampStop(Marked(0.7d), Fraction.MaxValue),
+    ]) { Under = Marked(0d) });
+
+    internal static Group<StudioState> Controls { get; } = new() {
+        Shown = static state => state.Finish.IsSome,
+        Content = static (snapshot, words) => (from state in snapshot.Targets.Head
+                                               where state.Finish.IsSome
+                                               select MaterialEditor.Of(MaterialGrouping.Subject, state.Measured.Behind)
+                                                   .Under(StudioState.Designed).Content(snapshot, words)).IfNone([]),
+    };
+
+    private static Unicolour Marked(double alpha) => new(ColourSpace.Oklch, 0.72d, 0.19d, 200d, alpha);
+
+    // --- [WALL]
+
+    internal static Widget Model(WidgetState<StudioState> state) {
+        (StudioState studio, Option<Key> hovered) = (state.Value, state.Hovered.Filter(_ => !state.Held));
+        Seq<SurfaceTarget> walls = studio.Selected.Filter(static row => !row.IsFormed).Map(static row => row.Target).Strict();
+        return (from finish in studio.Finish
+                where !walls.IsEmpty && !studio.Bench.Original && state.Session.Shows(StudioTools.Edit) && DesignMaterial.Forming.IsSucc
+                select Widget.Deferred((nameof(Probe), finish.Formed), Probe(studio.Document, finish), probe =>
+                    Widget.Deferred((walls, finish.MappingChannel, finish.Projected(finish.Formed)), new MaterialTarget.Surfaces(walls).Reached(studio.Document).Bind(reached => finish.Repeated(studio.Document, reached)), meshes =>
+                        hovered.Bind(key => Place(finish.Design, key)).Map(place => Widget.Deferred((finish.Design, place),
+                            Shown(studio.Document, meshes, +(probe.Rest(finish.Design, place) | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<MaterialInfluence>.None)))),
+                            requiredForPresentation: false)).IfNone(Widget.Empty),
+                    requiredForPresentation: false),
+                requiredForPresentation: false)).IfNone(Widget.Empty);
+    }
+
+    private static Option<string> Place(MaterialDesign design, Key hovered) {
+        Seq<Key> segments = new Key.Path([hovered]).Segments;
+        return segments.Zip(segments.Tail).Rev().Choose(pair => pair is (Key.Named { Name: var step }, Key.Named { Name: var path })
+            && design.Step(step).Exists(held => held.Lanes(path).IsSome) ? Some($"{step}.{path}") : None).Head;
+    }
+
+    private static IO<InfluenceProbe> Probe(RhinoDoc doc, MaterialFinish finish)
+        => MaterialBake.InBackground(
+            from design in DesignMaterial.Resolve(finish.Design, Some(doc))
+            from forming in IO.lift(static () => DesignMaterial.Forming)
+            from library in forming.Library(design)
+            from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
+            from program in use(library.Compile(design))
+            from raster in use(program.Raster(DesignForming.Repeat(finish, extent)))
+            from probe in use(() => new InfluenceProbe(raster))
+            select probe);
+
+    private static IO<Widget> Shown(RhinoDoc doc, Seq<Mesh> meshes, IO<Option<MaterialInfluence>> found)
+        => from held in found
+           from acts in held.Traverse(influence => use(() => influence)).As()
+           from marked in acts.Filter(static influence => !influence.IsEmpty).Traverse(influence =>
+               from drawn in new MeasuredTexture(influence.Values(), s_marked) { Placement = Some<Action<SimulatedTexture>>(static laid => laid.Repeating = true) }.On(meshes.Map(static GeometryBase (mesh) => mesh))
+               from shown in new ViewConduit(doc) { Graphics = Atom(Seq<Graphic>(new Graphic.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, [drawn]))) }.Enable()
+               select unit).As()
+           select Widget.Empty;
+}

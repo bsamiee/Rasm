@@ -131,19 +131,19 @@ typedef struct SUBJECT(age) material_bark_wound {
 ROWS(material_bark_wound);
 
 typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bark {
-    material_girth girth MEANING("Growth of the stem, which decides at every height which bark it wears and how wide and deep that has split");
     material_bark_face_rows faces MEANING("Barks the stem wears one after another as it thickens, from that of a shoot to that of an old trunk");
-    material_matrix cork MEANING("Broken cork in a furrow, on the edge of a scale and over a healed wound, and the living bark where the bark over it is gone or cut");
-    material_strands fibers MEANING("Fibers along the stem that such a broken face shows, a density of 0 for cork that crumbles");
-    material_matrix wood MEANING("Dead wood in an open wound and where all of the bark is gone, its grain along the stem");
-    material_fracture_network furrows MEANING("Cracks the growing stem opens along it, spaced around it and then along it, no finest distance and no sheets for bark that never splits. Their aperture "
-                                              "is what drying alone would open");
+    material_bark_wound_rows wounds MEANING("Places where branches fell, blazes, torn strips and carvings, each healing since its own year");
     material_section furrow
         MEANING("Section of a furrow from its floor at -1, half its mean opening away from its lip at 0, to the ridge at 1, a reach away, its heights running from -1 to 0 over its depth");
+    material_matrix cork MEANING("Broken cork in a furrow, on the edge of a scale and over a healed wound, and the living bark where the bark over it is gone or cut");
+    material_matrix wood MEANING("Dead wood in an open wound and where all of the bark is gone, its grain along the stem");
+    material_girth girth MEANING("Growth of the stem, which decides at every height which bark it wears and how wide and deep that has split");
+    material_strands fibers MEANING("Fibers along the stem that such a broken face shows, a density of 0 for cork that crumbles");
+    material_fracture_network furrows MEANING("Cracks the growing stem opens along it, spaced around it and then along it, no finest distance and no sheets for bark that never splits. Their aperture "
+                                              "is what drying alone would open");
     material_fracture_motion motion MEANING("Movement of the plates between the furrows and lift of their lips");
     material_strands strings MEANING("Strings that part from fibrous bark along the stem, a density of 0 for none");
     material_bark_rings rings;
-    material_bark_wound_rows wounds MEANING("Places where branches fell, blazes, torn strips and carvings, each healing since its own year");
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction down the stem on the surface, 1.57 for a standing tree");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from the lip over which a ridge rounds") USUAL(0.003F, 0.03F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of absorption between plates") USUAL(0.0F, 0.4F);
@@ -470,10 +470,10 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
         const material_patches shed{.share = 0.5F, .size = width, .hurst = 0.74F, .stretch = safe_div(furrows.length, furrows.spacing), .seed = branch(branch(seed, lost), index)};
         return metal::abs(gone.value) < settled ? shed(grown, gone) * sound : gone.value > 0.0F ? sound : Dual<2>();
     };
-    const Change change = fold(Steps<field_rows_limit>(metal::subsat(faces.count, 1U)), Change{}, [&](const uint before, const Change held) -> Change {
+    const Change change = fold(Steps<field_rows_limit>(metal::subsat(faces.count, 1U)), Change{}, [&](const uint before, const Change prior) -> Change {
         const uint next = before + 1U;
         const Dual<2> share = arrived(faces.first[next].radius, faces.first[next].changing, next);
-        return share.value >= 1.0F - least_share ? Change{next, next} : share.value > least_share ? Change{held.over, next, share} : held;
+        return share.value >= 1.0F - least_share ? Change{next, next} : share.value > least_share ? Change{prior.over, next, share} : prior;
     });
 
     // --- [FACES]
@@ -491,8 +491,8 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
         const uint index = step == 0U ? change.under : change.over;
         const material_bark_face face = index < faces.count ? material_bark_face(faces.first[index]) : material_bark_face{};
         const uint field = branch(branch(seed, scales), index);
-        const Strata_point worn = face.scales.shedding.restored(upright, branch(field, folds));
-        const Shed_bark scale = face.scales.shed(with<&Strata_point::depth>(worn, worn.depth - upright.depth + spread(reached)), plate, face.turning, field);
+        const Strata_point restored_point = face.scales.shedding.restored(upright, branch(field, folds));
+        const Shed_bark scale = face.scales.shed(with<&Strata_point::depth>(restored_point, restored_point.depth - upright.depth + spread(reached)), plate, face.turning, field);
         const Shed_bark dropped = face.plates.active() ? face.plates.fallen(seated, face.turning, branch(field, lost)) : Shed_bark{0.0F};
         const float2 newest = face.plates.active() ? dropped.recent : scale.recent;
         const Particle_bed formed = face.skin.formed(bed);

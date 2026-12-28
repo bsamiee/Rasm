@@ -65,7 +65,6 @@ internal sealed record WorkspaceView {
     public HashSet<Guid> LeftOut { get; init; }
     internal Option<Guid> DeliveryRun { get; init; }
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
-    public WaveformSignal Waveform { get; init; } = WaveformSignal.Luma;
     public Option<WaveformCell> ScopeColumn { get; init; }
     public Option<Guid> Entry { get; init; }
     internal Option<(Guid Entry, int Frame)> CameraFrame { get; init; }

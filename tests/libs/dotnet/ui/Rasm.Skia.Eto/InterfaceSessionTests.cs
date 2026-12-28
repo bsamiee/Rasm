@@ -113,7 +113,7 @@ public sealed class InterfaceSessionTests {
             Tool<Inspector> review = new("Review", new Group<Inspector>(new Field<Inspector, double>(Property.Of(static (Inspector state) => state.Amount))));
             Pane<Inspector> everywhere = _pane with {
                 Open = None,
-                Width = Sizing.Fill with { Limits = new Limits(Some(new StyleLength(float.MaxValue)), None) },
+                Width = Sizing.Fill with { Min = new StyleLength(float.MaxValue) },
             };
             Pane<Inspector> reviewing = everywhere with { Name = nameof(Inspector.Amount), Tools = [review.Key] };
             InterfaceSession<Inspector> session = page.Opened(new Interface<Inspector>(_tool, review) { Panes = [everywhere, reviewing] },

@@ -19,10 +19,16 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
+using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::standing_whole;
+using scheduling::supplies;
 using scheduling::texels;
 using scheduling::within;
 
@@ -62,8 +68,10 @@ auto lines_of(const imaging_extremum& extremum) -> std::vector<imaging_extremum_
         return {across, down};
     case imaging_extremum_shape_octagon:
         return {{.radius = side, .across = 1, .down = 0}, {.radius = side, .across = 0, .down = 1}, {.radius = slant, .across = 1, .down = 1}, {.radius = slant, .across = -1, .down = 1}};
+    case imaging_extremum_shape_table:
+        return {};
     }
-    __builtin_verbose_trap("imaging", "An extremum has one of four shapes");
+    __builtin_verbose_trap("imaging", "An extremum has one of five shapes");
 }
 
 auto padded(scheduling_resource content, const std::vector<imaging_extremum_line>& lines) -> scheduling_resource {
@@ -75,16 +83,33 @@ auto padded(scheduling_resource content, const std::vector<imaging_extremum_line
 }
 
 auto planned(const imaging_extremum& extremum, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto longest = std::max(request.width, request.height);
-    return within("radius", std::abs(extremum.radius), 0.0, longest).transform([&] {
-        Plan plan{request, imaging_extremum_role_extreme};
-        const auto any = plan.picture(scheduling_format_any);
-        const auto picture = plan.required(imaging_extremum_role_picture, any);
-        const auto lines = lines_of(extremum);
-        const auto reaching = lines | std::views::filter(reaches) | std::ranges::to<std::vector>();
-        swept(plan, picture, padded(plan.picture(scheduling_format_rgba32_float), lines), reaching.empty() ? std::vector{lines.front()} : reaching, as_role(imaging_extremum_role_extreme, any));
-        return plan;
-    });
+    const bool tabled = extremum.shape == imaging_extremum_shape_table;
+    const auto fewest = tabled ? 1.0 : 0.0;
+    const auto longest = static_cast<double>(std::max(request.width, request.height));
+    return every(within("radius", std::abs(extremum.radius), tabled ? least_normal : 0.0, tabled ? greatest_finite : longest),
+        within("columns", extremum.columns, fewest, extremum_longest_side),
+        within("rows", extremum.rows, fewest, extremum_longest_side),
+        supplies(request, imaging_extremum_role_table, "table", tabled))
+        .transform([&] {
+            Plan plan{request, imaging_extremum_role_extreme};
+            const auto any = plan.picture(scheduling_format_any);
+            const auto picture = plan.required(imaging_extremum_role_picture, any);
+            const auto finished = as_role(imaging_extremum_role_extreme, any);
+            const auto in_lines = [&] {
+                const auto lines = lines_of(extremum);
+                const auto reaching = lines | std::views::filter(reaches) | std::ranges::to<std::vector>();
+                return swept(plan, picture, padded(plan.picture(scheduling_format_rgba32_float), lines), reaching.empty() ? std::vector{lines.front()} : reaching, finished);
+            };
+            const auto under_table = [&] {
+                const auto table = plan.required(imaging_extremum_role_table, standing_whole(plane(scheduling_format_any, extremum.columns, extremum.rows)));
+                const Reach reach{.across = static_cast<std::uint16_t>(extremum.columns / 2U), .down = static_cast<std::uint16_t>(extremum.rows / 2U)};
+                return plan.run({.function = "imaging_extremum_table", .weight = static_cast<float>(extremum.columns) * static_cast<float>(extremum.rows)},
+                    finished,
+                    {.resources = {picture, table}, .records = {Record{extremum.radius}}, .reach = {reach, Reach{}}});
+            };
+            tabled ? under_table() : in_lines();
+            return plan;
+        });
 }
 
 }

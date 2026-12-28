@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
-using BitFaster.Caching.Lru;
+using IconPacks.Lucide;
 using Rasm.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Typography;
@@ -13,7 +13,6 @@ namespace Rasm.Skia.Styling;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<StyleSheet> {
-    private static readonly FastConcurrentLru<IconFamily, StyleSheet> s_sheets = new(capacity: 16);
     private static readonly ConditionalWeakTable<StyleSheet, ConditionalWeakTable<StyleRole, ViewStyle>> s_prepared = [];
     private static readonly ConditionalWeakTable<StyleSheet, ConditionalWeakTable<StyleSheet, StyleSheet>> s_combined = [];
 
@@ -27,6 +26,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly ColorValue s_pressed = new ColorValue.Fill(StyleState.Pressed);
     private static readonly ColorValue s_accent = new ColorValue.Hue(HueRole.Accent);
     private static readonly ColorValue s_changed = new ColorValue.Hue(HueRole.Changed);
+    private static readonly ColorValue s_warning = new ColorValue.Hue(HueRole.Warning);
     private static readonly ColorValue s_failed = new ColorValue.Hue(HueRole.Failed);
     private static readonly ColorValue s_inherited = new ColorValue.Current(ContextColor.Text);
     private static readonly ColorValue s_data = new ColorValue.Data();
@@ -88,12 +88,16 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly ViewStyle s_acting = new() { Within = [(StyleRole.Actions, s_visible), (StyleRole.Chevron, s_visible)] };
     private static readonly HashMap<StyleState, ViewStyle> s_reached = [(StyleState.HoverWithin, s_acting), (StyleState.FocusWithin, s_acting)];
 
-    private static readonly StyleSheet s_structural = new([
+    // --- [SHEETS]
+
+    public static StyleSheet Empty { get; } = new([]);
+
+    public static StyleSheet Base { get; } = new([
         (StyleRole.Window, Filled(s_ground)),
         (StyleRole.Accent, s_chosen),
-        (StyleRole.Panel, new ViewStyle { Within = [(StyleRole.Card, s_nested)] }),
+        (StyleRole.Panel, new ViewStyle { Lengths = [(LengthProperty.Inset, Gap.Inset)], Within = [(StyleRole.Card, s_nested)] }),
         (StyleRole.Toolbar, new ViewStyle { Fills = Solid(s_fill), Lengths = [(LengthProperty.Extent, s_tall), (LengthProperty.Inset, Gap.Row), (LengthProperty.Gap, s_halfRow)] }),
-        (StyleRole.Strip, s_floating),
+        (StyleRole.Strip, s_floating with { Lengths = [(LengthProperty.Inset, Gap.Row)] }),
         (StyleRole.Actions, ViewStyle.Unpainted with { Opacity = Fraction.MinValue, States = [(StyleState.Chosen, s_visible)] }),
         (StyleRole.Header, new ViewStyle { Fills = Solid(s_fill), Type = TypeRole.Title, Lengths = s_sectionLengths.Add(LengthProperty.Extent, s_tall) }),
         (StyleRole.Section, new ViewStyle { Fills = Solid(s_fill), Lengths = s_sectionLengths }),
@@ -101,9 +105,10 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Switcher, ViewStyle.Unpainted),
         (StyleRole.Tab, new ViewStyle { Fills = Seq<Paint>(), Text = s_soft, Lengths = s_sectionLengths.Add(LengthProperty.Extent, s_tall), States = s_tones + s_picked }),
         (StyleRole.Card, s_floating with { Clips = true, States = (s_floating.States + Emphasized(s_ringed) + s_reached).AddOrUpdate(StyleState.Refused, s_refused),
-            Within = [(StyleRole.Card, s_nested)] }),
-        (StyleRole.Body, new ViewStyle { States = s_unbounded }),
-        (StyleRole.Dialog, s_floating with { Fills = Solid(s_ground), Lengths = [(LengthProperty.Measure, new StyleLength { Controls = 18f }), (LengthProperty.Gap, Gap.Cell)] }),
+            Lengths = [(LengthProperty.Inset, Gap.Inset)], Within = [(StyleRole.Card, s_nested)] }),
+        (StyleRole.Body, new ViewStyle { Lengths = [(LengthProperty.Inset, Gap.Cell)], States = s_unbounded }),
+        (StyleRole.Dialog, s_floating with { Fills = Solid(s_ground),
+            Lengths = [(LengthProperty.Measure, new StyleLength { Controls = 18f }), (LengthProperty.Inset, Gap.Inset), (LengthProperty.Gap, Gap.Cell)] }),
         (StyleRole.Sheets, ViewStyle.Unpainted with { StacksReversed = true }),
         (StyleRole.Sheet, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, new StyleLength { Gaps = [(Gap.Cell, 2f)] }), (LengthProperty.Gap, new StyleLength { Gaps = [(Gap.Row, 2f)] }),
             (LengthProperty.Measure, new StyleLength { Controls = 14f })] }),
@@ -112,8 +117,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Popover, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, Gap.Inner), (LengthProperty.Gap, Gap.Row), (LengthProperty.Measure, new StyleLength { Controls = 24f })] }),
         (StyleRole.Tooltip, ViewStyle.Unpainted with { Type = TypeRole.Note, Lengths = [(LengthProperty.Inset, Gap.Row), (LengthProperty.Gap, s_halfRow),
             (LengthProperty.Measure, new StyleLength { Controls = 12f })] }),
-        (StyleRole.Tag, s_floating with { States = s_floating.States.AddOrUpdate(StyleState.Refused, s_refused) }),
-        (StyleRole.Menu, s_floating),
+        (StyleRole.Tag, s_floating with { Lengths = [(LengthProperty.Inset, Gap.Inner)], States = s_floating.States.AddOrUpdate(StyleState.Refused, s_refused) }),
+        (StyleRole.Menu, s_floating with { Lengths = [(LengthProperty.Inset, Gap.Row)] }),
         (StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength { Gaps = [(Gap.Cell, 2f)] })] }),
         (StyleRole.Scrim, ViewStyle.Unpainted with { Fills = Solid(s_dark with { Alpha = Fraction.Create(0.32f) }) }),
         (StyleRole.Button, new ViewStyle {
@@ -196,7 +201,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Keycap, s_quiet with { Fills = Solid(s_fill), Type = TypeRole.Value }),
         (StyleRole.Badge, s_chosen with { Strokes = Seq<Stroke>(), TextStyle = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
             Lengths = [(LengthProperty.Extent, new StyleLength { Gaps = [(Gap.Row, 2f)] }), (LengthProperty.Inset, Gap.Row)] }),
-        (StyleRole.Mark, ViewStyle.Unpainted with { TextPaint = Marked(new ColorValue.Hue(HueRole.Warning)), States = Signals(static signal => new ViewStyle { TextPaint = Marked(signal) }) }),
+        (StyleRole.Mark, ViewStyle.Unpainted with { TextPaint = Marked(s_warning), States = Signals(static signal => new ViewStyle { TextPaint = Marked(signal) }) }),
         (StyleRole.Emphasis, ViewStyle.Unpainted with { TextStyle = s_italic }),
         (StyleRole.Strong, ViewStyle.Unpainted with { TextStyle = s_semiBold }),
         (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, TextStyle = new TextStyle { Underline = UnderlineStyle.SkipInk } }),
@@ -254,6 +259,23 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Readout, ViewStyle.Unpainted with { Fills = Solid(s_ground with { Alpha = Fraction.Create(0.85f) }), Text = s_strong, Type = TypeRole.Value,
             Lengths = [(LengthProperty.Inset, Gap.Row), (LengthProperty.Radius, new StyleLength { Controls = 1f / 6f })], States = s_signaled }),
         (StyleRole.Icon, ViewStyle.Unpainted with { Fills = Solid(s_inherited) }),
+        (StyleRole.Chevron, Glyph(Regular.ChevronRight, s_soft, mirrors: true) with { States = [(StyleState.Chosen, new ViewStyle { Turn = 90f })] }),
+        (StyleRole.Checkmark, Glyph(Regular.Check, s_inherited) with { Fills = Seq<Paint>(),
+            States = [(StyleState.Chosen, Filled(s_inherited)), (StyleState.Mixed, Glyph(Regular.Minus, s_inherited))] }),
+        (StyleRole.Dismiss, Glyph(Regular.X, s_soft)),
+        (StyleRole.Magnifier, Glyph(Regular.Search, s_soft)),
+        (StyleRole.Add, Glyph(Regular.Plus, s_inherited)),
+        (StyleRole.Subtract, Glyph(Regular.Minus, s_inherited)),
+        (StyleRole.Overflow, Glyph(Regular.Ellipsis, s_soft)),
+        (StyleRole.Revert, Glyph(Regular.Undo2, s_inherited)),
+        (StyleRole.Pin, Glyph(Regular.Pin, s_soft) with { States = [(StyleState.Chosen, Filled(s_accent))] }),
+        (StyleRole.Visibility, Glyph(Regular.Eye, s_inherited) with { States = [(StyleState.Disabled, Glyph(Regular.EyeOff, s_soft))] }),
+        (StyleRole.Lock, Glyph(Regular.Lock, s_inherited) with { States = [(StyleState.Disabled, Glyph(Regular.LockOpen, s_soft))] }),
+        (StyleRole.Status, Glyph(Regular.Info, s_accent) with { States = [(StyleState.Good, Glyph(Regular.CircleCheck, new ColorValue.Hue(HueRole.Good))),
+            (StyleState.Warning, Glyph(Regular.TriangleAlert, s_warning)), (StyleState.Refused, Glyph(Regular.CircleX, s_failed))] }),
+        (StyleRole.Sorter, Glyph(Regular.ArrowUpDown, s_soft) with { States = [(StyleState.Chosen, Glyph(Regular.ArrowUp, s_inherited)),
+            (StyleState.Descending, Glyph(Regular.ArrowUp, s_inherited) with { Turn = 180f })] }),
+        (StyleRole.Grip, Glyph(Regular.GripVertical, s_soft)),
         (StyleRole.Well, new ViewStyle {
             Clips = true, Fills = Solid(s_dark), Strokes = Seq(new Stroke(s_dark with { Alpha = Fraction.Half })), Text = s_wellText,
             Lengths = [(LengthProperty.Extent, new StyleLength { Controls = 3f / 4f }), (LengthProperty.Reach, Gap.Cell), (LengthProperty.Inset, new StyleLength { Controls = 0.3f }), (LengthProperty.Gap, Gap.Row),
@@ -277,23 +299,6 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         }),
     ]);
 
-    private static readonly HashSet<StyleRole> s_quietIcons =
-        [StyleRole.Chevron, StyleRole.Dismiss, StyleRole.Magnifier, StyleRole.Overflow, StyleRole.Pin, StyleRole.Sorter, StyleRole.Grip];
-    private static readonly HashMap<StyleState, ViewStyle> s_disabledIcon = [(StyleState.Disabled, Filled(s_soft))];
-    private static readonly HashMap<StyleRole, HashMap<StyleState, ViewStyle>> s_iconAdjustments = [
-        (StyleRole.Chevron, [(StyleState.Chosen, new ViewStyle { Turn = 90f })]),
-        (StyleRole.Checkmark, [(StyleState.Chosen, Filled(s_inherited)), (StyleState.Mixed, Filled(s_inherited))]),
-        (StyleRole.Pin, [(StyleState.Chosen, Filled(s_accent))]),
-        (StyleRole.Visibility, s_disabledIcon),
-        (StyleRole.Lock, s_disabledIcon),
-        (StyleRole.Status, Signals(Filled)),
-        (StyleRole.Sorter, [(StyleState.Chosen, Filled(s_inherited)), (StyleState.Descending, new ViewStyle { Fills = Solid(s_inherited), Turn = 180f })]),
-    ];
-
-    // --- [SHEETS]
-
-    public static StyleSheet Empty { get; } = new([]);
-    public static StyleSheet Base => For(IconFamily.Lucide);
     public static StyleSheet Hueless { get; } = new([
         (StyleRole.Accent, s_inked),
         (StyleRole.Button, new ViewStyle { States = [(StyleState.Chosen, s_inked), (StyleState.Primary, s_inked)] }),
@@ -341,23 +346,6 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     public ViewStyle Resolve(StyleRole role)
         => s_prepared.GetOrCreateValue(this).GetValue(role, key => Monoid.combine(key.Lineage.Rev().Choose(Styles.Find)));
 
-    public static StyleSheet For(IconFamily icons)
-        => s_sheets.GetOrAdd(icons, static family => {
-            IconFamily available = IconFamily.Lucide.Combine(family);
-            return s_structural.Combine(new StyleSheet(available.Glyphs.Map((role, glyph) => {
-                ColorValue color = s_quietIcons.Contains(role) ? s_soft : role == StyleRole.Status ? s_accent : s_inherited;
-                HashMap<StyleState, ViewStyle> adjustments = s_iconAdjustments.Find(role).IfNone([]);
-                return (role.Is(StyleRole.Icon) ? ViewStyle.Empty : ViewStyle.Unpainted) with {
-                    Shape = glyph.Outline,
-                    Fills = role == StyleRole.Checkmark ? Seq<Paint>() : Solid(color),
-                    States = glyph.States.Map(shape => new ViewStyle {
-                        Shape = shape,
-                        Fills = Solid(color),
-                    }).Union(adjustments, Merge: static (_, under, over) => under.Combine(over)),
-                };
-            })));
-        });
-
     public StyleSheet With(StyleRole role, ViewStyle style)
         => ReferenceEquals(style, ViewStyle.Empty) ? this : this with { Styles = Styles.AddOrUpdate(role, under => under.Combine(style), () => style) };
 
@@ -386,6 +374,9 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static ViewStyle Ringed(ColorValue color) => new() { Strokes = Seq(new Stroke(color) { Alignment = StrokeAlignment.Outside }) };
 
     private static ViewStyle Texted(ColorValue color) => new() { Text = color };
+
+    private static ViewStyle Glyph(string outline, ColorValue color, bool mirrors = false)
+        => Filled(color) with { Shape = new Shape.Icon(IconGrid.Lucide, Shape.Outlined.Validated(outline).ThrowIfFail()) { Mirrors = mirrors } };
 
     private static TextPaint Marked(ColorValue signal) => new() { Background = signal with { Alpha = Fraction.Create(0.4f) } };
 

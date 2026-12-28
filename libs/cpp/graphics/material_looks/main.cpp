@@ -1,3 +1,6 @@
+#include <glaze/core/context.hpp>
+#include <glaze/core/write.hpp>
+#include <glaze/file/file_ops.hpp>
 #include <glaze/json/generic.hpp>
 #include <glaze/json/read.hpp>
 #include <glaze/json/write.hpp>
@@ -13,11 +16,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <print>
@@ -37,6 +39,7 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
 
 namespace graphics::materials {
@@ -67,32 +70,35 @@ template <auto Destroy, typename Made>
 auto made_by(std::invocable<Made**, const material_error**> auto call) -> std::expected<std::unique_ptr<Made, std::constant_wrapper<Destroy>>, std::string> {
     Made* made{};
     const material_error* error{};
-    call(&made, &error);
+    const auto status = call(&made, &error);
     const std::unique_ptr<const material_error, std::constant_wrapper<material_error_destroy>> held{error};
     std::unique_ptr<Made, std::constant_wrapper<Destroy>> owned{made};
-    return held == nullptr ? std::expected<decltype(owned), std::string>{std::move(owned)} : std::unexpected{std::format("{} {}", held->place, held->message)};
+    return status == material_status_done ? std::expected<decltype(owned), std::string>{std::move(owned)}
+                                          : std::unexpected{held ? std::format("{} {}", held->place, held->message) : std::format("Material request failed ({})", std::to_underlying(status))};
 }
 
 auto done_by(std::invocable<const material_error**> auto call) -> std::expected<void, std::string> {
     const material_error* error{};
-    call(&error);
+    const auto status = call(&error);
     const std::unique_ptr<const material_error, std::constant_wrapper<material_error_destroy>> held{error};
-    return held == nullptr ? std::expected<void, std::string>{} : std::unexpected{std::string{held->message}};
+    return status == material_status_done ? std::expected<void, std::string>{}
+                                          : std::unexpected{held ? std::string{held->message} : std::format("Material request failed ({})", std::to_underlying(status))};
 }
 
 auto design_of(const material_library& library, std::string_view text) {
-    return made_by<material_design_destroy, material_design>([&](material_design** design, const material_error** error) { material_design_read(&library, text.data(), text.size(), design, error); });
+    return made_by<material_design_destroy, material_design>(
+        [&](material_design** design, const material_error** error) { return material_design_read(&library, text.data(), text.size(), design, error); });
 }
 
 auto program_of(const material_design& design) {
     return made_by<material_program_destroy, material_program>(
-        [&](material_program** program, const material_error** error) { material_design_compile(&design, nullptr, 0U, nullptr, program, error); });
+        [&](material_program** program, const material_error** error) { return material_design_compile(&design, nullptr, 0U, nullptr, program, error); });
 }
 
 auto bake_of(material_program& program, const material_domain& domain) {
     constexpr scheduling_pace whole{.share = 1.0F};
     return made_by<material_bake_destroy, material_bake>(
-        [&](material_bake** bake, const material_error** error) { material_bake_create(&program, nullptr, &domain, nullptr, 0.0F, whole, bake, error); });
+        [&](material_bake** bake, const material_error** error) { return material_bake_create(&program, nullptr, &domain, nullptr, 0.0F, whole, bake, error); });
 }
 
 // --- [LISTING]
@@ -127,7 +133,7 @@ auto closed(float side, material_tile_sizes sizes) -> float {
 auto domain_of(material_program& program) -> std::expected<material_domain, std::string> {
     const material_spacing* first{};
     std::size_t count{};
-    return done_by([&](const material_error** error) { material_program_spacings_read(&program, &first, &count, error); }).transform([&] {
+    return done_by([&](const material_error** error) { return material_program_spacings_read(&program, &first, &count, error); }).transform([&] {
         const auto steps = data::outcomes::borrowed(first, count) | std::views::transform(&material_spacing::steps) | std::ranges::to<std::vector>();
         const auto stated = material_program_domain_read(&program, 0.0F, columns, columns);
         const auto side = stated.placement.texel * static_cast<float>(columns);
@@ -139,11 +145,7 @@ auto domain_of(material_program& program) -> std::expected<material_domain, std:
 
 // --- [PICTURE]
 
-auto encoded(float linear) -> std::uint8_t {
-    const auto held = std::clamp(linear, 0.0F, 1.0F);
-    const auto shown = held <= 0.0031308F ? 12.92F * held : 1.055F * std::pow(held, 1.0F / 2.4F) - 0.055F;
-    return static_cast<std::uint8_t>(std::lround(255.0F * shown));
-}
+auto encoded(float linear) -> std::uint8_t { return static_cast<std::uint8_t>(std::lround(255.0F * shading_srgb_encoded(std::clamp(linear, 0.0F, 1.0F)))); }
 
 auto stored(std::span<const packed_float4> texels, std::uint32_t rows, const std::filesystem::path& file) -> std::expected<void, std::string> {
     const auto lanes = texels
@@ -153,9 +155,8 @@ auto stored(std::span<const packed_float4> texels, std::uint32_t rows, const std
     std::uint8_t* first{};
     const auto size = WebPEncodeRGB(lanes.data(), static_cast<int>(columns), static_cast<int>(rows), static_cast<int>(3U * columns), quality, &first);
     const std::unique_ptr<std::uint8_t, std::constant_wrapper<WebPFree>> held{first};
-    std::ofstream target{file, std::ios::binary};
-    std::ranges::copy(data::outcomes::borrowed(first, size), std::ostreambuf_iterator<char>{target});
-    return size > 0U && target.good() ? std::expected<void, std::string>{} : std::unexpected{std::format("{} was not written", file.string())};
+    const auto bytes = data::outcomes::borrowed(static_cast<const char*>(static_cast<const void*>(held.get())), size);
+    return size > 0U && glz::buffer_to_file(bytes, file.string()) == glz::error_code::none ? std::expected<void, std::string>{} : std::unexpected{std::format("{} was not written", file.string())};
 }
 
 // --- [LOOKS]
@@ -221,13 +222,13 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
         const material_plane plane{.texture = &memory, .lanes = {color(0U), color(1U), color(2U), {.property = material_property_coverage}}, .lane_count = 4U};
         const material_window window{.planes = &plane, .plane_count = 1U};
         return bake_of(*program, domain)
-            .and_then([&](const auto& bake) { return done_by([&](const material_error** error) { material_bake_write(bake.get(), &window, nullptr, 0U, nullptr, nullptr, error); }); })
+            .and_then([&](const auto& bake) { return done_by([&](const material_error** error) { return material_bake_write(bake.get(), &window, nullptr, 0U, nullptr, nullptr, error); }); })
             .and_then([&] {
                 const auto name = std::format("{}.webp", shown.key());
                 const auto width = domain.placement.texel * static_cast<float>(columns);
                 Appearance_measurement seen{};
                 return done_by([&](const material_error** error) {
-                    material_appearance_measure(texels.data(), columns, rows, width, &seen, error);
+                    return material_appearance_measure(texels.data(), columns, rows, width, &seen, error);
                 }).and_then([&] {
                       return stored(texels, rows, pictures / name);
                   }).transform([&] {
@@ -250,8 +251,8 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
 auto write_looks(const material_library& library, const std::filesystem::path& listed, std::string_view shaders, std::span<const std::string> chosen) -> std::vector<std::string> {
     const auto pictures = listed.parent_path() / listed.stem();
     std::filesystem::create_directories(pictures);
-    std::ifstream source{listed, std::ios::binary};
-    const auto earlier = glz::read_json<glz::generic>(std::string{std::istreambuf_iterator<char>{source}, {}}).value_or(glz::generic{});
+    std::string buffer;
+    const auto earlier = glz::file_to_buffer(buffer, listed.string()) == glz::error_code::none ? glz::read_json<glz::generic>(buffer).value_or(glz::generic{}) : glz::generic{};
     const auto member = [](const glz::generic& held [[clang::lifetimebound]], std::string_view key) static {
         return data::outcomes::borrowed(held.get_if<glz::generic::object_t>()).and_then([key](const glz::generic::object_t& object [[clang::lifetimebound]]) {
             return data::outcomes::find(object, key);
@@ -282,7 +283,8 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
         auto& group = shown.stage.empty() ? made["chains"] : made["stages"][shown.stage];
         look ? void(group[shown.name] = *std::move(look)) : void(refused.push_back(std::format("{}: {}", shown.key(), look.error())));
     });
-    std::ofstream{listed, std::ios::binary} << glz::write_json(made).value_or("");
+    const auto written = glz::write_file_json(made, listed.string(), buffer);
+    refused.append_range(std::views::repeat(std::format("{} was not written", listed.string()), written ? 1 : 0));
     return refused;
 }
 
@@ -292,14 +294,19 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-auto main(int count, char** words) -> int {
+auto main(int count, char** words) -> int try {
     const auto arguments = data::outcomes::borrowed(words, static_cast<std::size_t>(count));
-    std::ifstream shaders{arguments[2]};
-    material_library* opened{};
-    material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, &opened, nullptr);
-    const std::unique_ptr<material_library, std::constant_wrapper<material_library_destroy>> library{opened};
+    std::string shaders;
+    const bool read = glz::file_to_buffer(shaders, arguments[2]) == glz::error_code::none;
+    const auto library = graphics::materials::made_by<material_library_destroy, material_library>(
+        [](material_library** opened, const material_error** error) static { return material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, opened, error); });
     const auto chosen = arguments.subspan(3U) | std::ranges::to<std::vector<std::string>>();
-    const auto refused = graphics::materials::write_looks(*library, arguments[1], std::string{std::istreambuf_iterator<char>{shaders}, {}}, chosen);
+    const auto refused = !read     ? std::vector{std::format("{} was not read", arguments[2])}
+                         : library ? graphics::materials::write_looks(**library, arguments[1], shaders, chosen)
+                                   : std::vector{library.error()};
     std::ranges::for_each(refused, [](const std::string& reason) static { std::println(stderr, "{}", reason); });
-    return EXIT_SUCCESS;
+    return read && library ? EXIT_SUCCESS : EXIT_FAILURE;
+} catch (const std::exception& caught) {
+    std::fputs(caught.what(), stderr);
+    return EXIT_FAILURE;
 }

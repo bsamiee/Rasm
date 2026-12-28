@@ -16,6 +16,7 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -298,9 +299,9 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
     constexpr float densest = 0.98F;
     const auto& behind = held.surface;
     const Clear_matter near = Clear_matter::of(pane.surface);
+    const Clear_matter far = Clear_matter::of(behind);
     const float sunk = near.thickness + cavity * near.medium.index();
     const auto joined = [&] {
-        const Clear_matter far = Clear_matter::of(behind);
         const float beyond = far.thickness * behind.opacity;
         const float whole = sunk + beyond;
         const float rate = safe_div(1.0F, whole);
@@ -308,10 +309,12 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const float filled = rate * (near.thickness + beyond);
         const Dual<2> beads = metric_relief(held.site, held.coat - held.height);
         const float misted = densest * behind.coat.a * -expm1(-(metal::length_squared(beads.slope) + beads.slope_variance()) / (bending * bending));
-        return glass.attenuating(filled * float3(glass.absorption), filled * float3(glass.scattering) - rate * metal::log(1.0F - misted), misted > 0.0F ? forward : glass.asymmetry)
+        const float turned = -rate * metal::log(1.0F - misted);
+        const float3 own = filled * float3(glass.scattering);
+        return glass.attenuating(filled * float3(glass.absorption), own + turned, metal::mix(glass.asymmetry, forward, safe_div(turned, turned + shading::channel_mean(own))))
             .filling(pane.surface, whole);
     };
-    const float clear = 1.0F - behind.opacity * (1.0F - behind.transmission.a);
+    const float clear = 1.0F - behind.opacity * (1.0F - (behind.transmission.a > 0.0F ? far.share : 0.0F));
     const auto solid = with<&metal_surface_properties::transmission, &metal_surface_properties::opacity>(behind, float4(behind.transmission.rgb, 0.0F), 1.0F);
     const auto over = near.medium.over(solid, near.thickness, near.roughness);
     const Dual<2> inside = unit_coverage(held.edge) * float(near.thickness > 0.0F);

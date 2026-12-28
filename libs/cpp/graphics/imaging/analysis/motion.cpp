@@ -82,13 +82,7 @@ auto levels_of(const Imaging_flow& flow, const scheduling_request& request) -> L
 
 auto pyramid_of(Plan& plan, Resource picture, Levels levels) -> Leveled {
     const auto first = std::max(levels.finest, 1U);
-    auto content = level_of(plan.picture(scheduling_format_rgba16_float), first);
-    content.levels = levels.coarsest - first + 1U;
-    const auto smaller = plan.scratch(content);
-    const auto targets =
-        std::views::iota(first, levels.coarsest + 1U) | std::views::transform([&](std::uint32_t halvings) { return Pyramid_level{.halvings = halvings, .target = smaller, .mip = halvings - first}; });
-    fill_levels(plan, picture, plan.picture(scheduling_format_rgba16_float), {std::from_range, targets}, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
-    return {.whole = picture, .smaller = smaller, .first = first};
+    return {.whole = picture, .smaller = leveled(plan, picture, plan.picture(scheduling_format_rgba16_float), levels.coarsest - first + 1U, {}, first), .first = first};
 }
 
 auto level_read(std::uint32_t slot, const Leveled& picture, std::uint32_t halvings) -> scheduling_argument {

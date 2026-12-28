@@ -49,6 +49,43 @@ extension UnreadEffect: Codable {
     internal init(_ stated: JSONValue, for error: RenderingError) { self.init(refusal: error.refusal ?? .init(.malformed, stating: "\(error)"), stated: stated) }
 }
 
+// --- [WRAPPERS]
+
+extension WrappedEffect {
+    fileprivate static func read(from decoder: any Decoder) throws(any Error) -> Self {
+        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))
+        parts.know(.effects)
+        switch stated.effect(by: parts) as? Self {
+        case let effect?: return effect
+        case nil: throw RenderingError.refused(.init(.unfit, at: stated["effect"]?.text, stating: "\(stated["effect"]?.text ?? "Nothing") is no \(String(describing: Self.self)) in this build"))
+        }
+    }
+
+    fileprivate func write(to encoder: any Encoder) throws(any Error) {
+        let parts = DesignParts.of(encoder.userInfo)
+        parts.know(.effects)
+        try statement(by: parts).encode(to: encoder)
+    }
+}
+
+extension Limited: Codable {
+    public init(from decoder: any Decoder) throws(any Error) { self = try Self.read(from: decoder) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) { try write(to: encoder) }
+}
+
+extension DrivenEffect: Codable {
+    public init(from decoder: any Decoder) throws(any Error) { self = try Self.read(from: decoder) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) { try write(to: encoder) }
+}
+
+extension Warp.Driven: Codable {
+    public init(from decoder: any Decoder) throws(any Error) { self = try Self.read(from: decoder) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) { try write(to: encoder) }
+}
+
 // --- [WRITING]
 
 extension Effect {

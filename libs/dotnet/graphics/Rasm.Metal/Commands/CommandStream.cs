@@ -197,7 +197,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal IO<Lifetime<ComputeProgram>> Kernel(KernelRecord record) => Pipelines.Kernel(record, compiles: Purpose is not CommandPurpose.Lent);
 
-    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target) => Pipelines.Drawing(record, target, compiles: Purpose is not CommandPurpose.Lent);
+    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target)
+        => IO.lift(() => Pipelines.Drawing(new RenderKey(new PassAttachments([target]) { Metal4 = true }, KernelRecord.Kernel(ShaderFunction.ImagingPresentVertex).Entry, ProgramKey.Of(record)),
+            compiles: Purpose is not CommandPurpose.Lent));
 
     // --- [ENCODERS]
 

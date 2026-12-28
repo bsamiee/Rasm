@@ -91,7 +91,7 @@ public closed record DistanceField {
         => from program in DistanceProgram.Of(this, Matrix3x2.CreateScale(1f, -1f))
            let drawn = Field.Of(new field_shape {
                place = placement.Laid(extent), depth = (uint)program.Depth,
-               picture = new field_picture_slot { form = program.Distances.Map(static held => held.Form).IfNone(field_picture_form.single) },
+               picture = new field_picture_slot { form = program.Distances.Exists(static held => held.Layered) ? field_picture_form.layers : field_picture_form.single },
            })
                .Listing(static (ref field_shape held) => ref held.figures, [.. program.Steps.Map(static step => new field_figure { shape = step })])
            select (Field)program.Distances.Fold(drawn, static (shape, distances) => shape.Showing(static (ref field_shape held) => ref held.picture, Some(distances.Picture)));

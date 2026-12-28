@@ -9,7 +9,7 @@ namespace Rasm.Imaging.Patterns;
 [Description("A shape as the steps a shader walks, where a join takes what the steps before it left")]
 public sealed record DistanceProgram(Seq<metal_field_instruction_parameters> Steps, [property: Description("Shapes held at once")] int Depth) {
     private readonly record struct Outline(
-        Seq<(Seq<metal_field_instruction_parameters> Copies, metal_field_instruction_parameters Step)> Steps, int Depth, Seq<(Picture Picture, field_picture_form Form)> Pictures = default) {
+        Seq<(Seq<metal_field_instruction_parameters> Copies, metal_field_instruction_parameters Step)> Steps, int Depth, Seq<(Picture Picture, bool Layered)> Pictures = default) {
         internal Trampoline<Outline> Joined(metal_distance_field_code operation, float amount = 0f, Outline over = default) {
             metal_field_instruction_parameters instruction = new() { operation = operation, frame = Matrix3x2.Identity, first = new Vector4(amount, 0f, 0f, 0f) };
             Seq<(Seq<metal_field_instruction_parameters> Copies, metal_field_instruction_parameters Step)> read = Steps + over.Steps;
@@ -19,7 +19,7 @@ public sealed record DistanceProgram(Seq<metal_field_instruction_parameters> Ste
     }
 
     [Description("Picture of distances its traced figures are read from, with a figure in each layer where it is a texture array")]
-    public Option<(Picture Picture, field_picture_form Form)> Distances { get; init; }
+    public Option<(Picture Picture, bool Layered)> Distances { get; init; }
 
     public metal_field_program_parameters Header => new() { count = (uint)Steps.Count, depth = (uint)Depth };
 
@@ -32,7 +32,7 @@ public sealed record DistanceProgram(Seq<metal_field_instruction_parameters> Ste
                     Some: run => runs.Init.Add((run.Copies, run.Read.Add(step.Step))),
                     None: () => runs.Add((step.Copies, Seq(step.Step)))))
             .Bind(static run => run.Copies.Map((copy, index) => copy with { second = new Vector4(1f, 0f, index == run.Copies.Count - 1 ? run.Read.Count : 1f, 0f) }) + run.Read).Strict();
-        Seq<(Picture Picture, field_picture_form Form)> pictures = outline.Pictures.Distinct().Strict();
+        Seq<(Picture Picture, bool Layered)> pictures = outline.Pictures.Distinct().Strict();
         return from single in Fault.Unless(pictures.Count <= 1, ImagingReason.Miscounted, pictures.Count)
                from fitting in Fault.Unless(outline.Depth <= (int)metal_field_limit.stack && steps.Count <= (int)metal_field_limit.instructions, ImagingReason.Oversize, (outline.Depth, steps.Count))
                select new DistanceProgram(steps, outline.Depth) { Distances = pictures.Head };
@@ -54,7 +54,7 @@ public sealed record DistanceProgram(Seq<metal_field_instruction_parameters> Ste
                 new Vector4(capsule.Start, capsule.End.X, capsule.End.Y), new Vector4(capsule.From, capsule.To, 0f, 0f)),
             DistanceField.Traced traced => Leaf(metal_distance_field_code.picture, frame * Matrix3x2.CreateScale(1f, -1f), copies,
                 new Vector4(traced.Half, traced.Unit, traced.Layer.IfNone(0)), new Vector4(traced.Level, 0f, 0f, 0f),
-                [(traced.Distances, traced.Layer.Map(static _ => field_picture_form.layers).IfNone(field_picture_form.single))]),
+                [(traced.Distances, traced.Layer.IsSome)]),
             DistanceField.Placed placed => Lowered(placed.Field, frame * Matrix3x2.CreateTranslation(-placed.Center) * Matrix3x2.CreateRotation(-(float)placed.Rotation.Radians), copies),
             DistanceField.Inverted inverted => Lowered(inverted.Field, frame, copies).Bind(static inner => inner.Joined(metal_distance_field_code.inverted)),
             DistanceField.Outlined outlined => Lowered(outlined.Field, frame, copies).Bind(inner => inner.Joined(metal_distance_field_code.banded, outlined.Width)),
@@ -79,6 +79,6 @@ public sealed record DistanceProgram(Seq<metal_field_instruction_parameters> Ste
 
     private static Trampoline<Outline> Leaf(
         metal_distance_field_code operation, Matrix3x2 frame, Seq<metal_field_instruction_parameters> copies, Vector4 first = default, Vector4 second = default,
-        Seq<(Picture Picture, field_picture_form Form)> pictures = default)
+        Seq<(Picture Picture, bool Layered)> pictures = default)
         => Trampoline.Pure(new Outline([(copies, new metal_field_instruction_parameters { operation = operation, frame = frame, first = first, second = second })], 1, pictures));
 }

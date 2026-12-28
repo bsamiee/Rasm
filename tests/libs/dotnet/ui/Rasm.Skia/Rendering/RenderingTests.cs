@@ -181,7 +181,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         SKRect bounds = SKRect.Create(128f, 96f);
         SKImageInfo info = raster.Format.WithSize(SKRectI.Round(bounds).Size);
         ViewStyle frosted = ViewStyle.Unpainted with {
-            Backdrop = Some<Backdrop>(new Backdrop.Blur(Gap.Cell) { Filters = [Filter.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail()] }),
+            Backdrop = Some<Backdrop>(new Backdrop.Blur(Gap.Cell) { Filters = [FilterEffect.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail()] }),
         };
         View view = new View.Layers { Style = RasterFixture.Styled(frosted) }.Grown();
         ViewRenderer still = raster.Still(view, bounds);

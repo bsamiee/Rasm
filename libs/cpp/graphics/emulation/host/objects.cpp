@@ -105,7 +105,7 @@ auto Occupied::overlaps(const Occupied& other) const -> bool {
     return first != nullptr && other.first != nullptr && apart < lower.length && !beside;
 }
 
-auto shared_device() -> const id<MTLDevice>& {
+auto MTLCreateSystemDefaultDevice() -> id<MTLDevice> {
     [[clang::no_destroy]] static const id<MTLDevice> device{std::make_shared<MTLDevice>()};
     return device;
 }

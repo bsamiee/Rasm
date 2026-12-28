@@ -12,7 +12,6 @@
 #include "graphics/shading/primitives.h"
 #include "regions.h"
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/warping/maps.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/random/hash.h"
@@ -228,7 +227,10 @@ template <typename Read>
         const auto height = [&](const float2 place) { return read(relief.source, place); };
         const float2 point = at.at.value();
         const float step = metal::max(relief.softness, at.pixel[0].x);
-        return Dual<2>(relief.depth * height(point), relief.depth * rise_per_texel(height, point, step));
+        const float2 diagonal(1.0F, -1.0F);
+        const float2 straight = 2.0F * central_difference(height, point, step);
+        const float2 slanted = height(point + step) - height(point - step) + diagonal * (height(point + step * diagonal) - height(point - step * diagonal));
+        return Dual<2>(relief.depth * height(point), relief.depth * (straight + slanted) / (8.0F * step));
     };
     return relief.source != effect_layer_relief_source_none && relief.depth != 0.0F ? embossed() : Dual<2>();
 }

@@ -16,7 +16,6 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
 constexpr metal::sampler level_clamp(metal::coord::normalized, metal::filter::linear, metal::mip_filter::nearest, metal::address::clamp_to_edge);
 constexpr constant uint spread_taps = 64U;
 constexpr constant float gray_card = 0.18F;
@@ -81,11 +80,8 @@ struct Film_metering {
 };
 
 struct Film_calibration {
-    metal::float3x4 exposing;
-    metal::float3x3 transmitting;
-    metal::float3x3 casting;
+    Film_process_values values;
     float4 pivot;
-    float4 aim;
     float4 lights;
     float4 grade;
 };
@@ -280,8 +276,6 @@ struct Film_pipeline {
 
     auto lamp() const -> Film_light { return Film_light::of(settings->projection.lamp, shown().stock->balance); }
 
-    auto flare_fraction() const -> float { return settings->projection.flare / (1.0F + settings->projection.flare); }
-
     // --- [EXPOSURE]
 
     [[gnu::always_inline]] auto metered() const -> Film_metering {
@@ -368,19 +362,17 @@ struct Film_pipeline {
         const auto gray = [&](const float4 light) { return positive.inverse(float4(positive.mean(positive(positive.pivot + light)))); };
         const float4 even = safe_div(gray(darker) - gray(lighter), darker - lighter, float4(1.0F));
         const float4 lights = light_shares() * metal::exp10(float3(settings->printing.points) * (decades_per_stop / points_per_stop));
-        return projecting(
-            {taken,
-                {},
-                {},
-                pivot,
-                positive.pivot,
-                metal::log10(metal::max(lights * reciprocity(positive, settings->print.seconds), FLT_MIN)) + settings->print.stops * decades_per_stop,
-                metal::mix(float4(1.0F), even, settings->printing.tracking)});
+        return {
+            projected(taken, kept),
+            pivot,
+            metal::log10(metal::max(lights * reciprocity(positive, settings->print.seconds), FLT_MIN)) + settings->print.stops * decades_per_stop,
+            metal::mix(float4(1.0F), even, settings->printing.tracking)
+        };
     }
 
     [[gnu::always_inline]] auto printing(const float3 dye) const -> float4 {
         const Film_calibration held = basis->calibration[0];
-        return held.grade * (printer_log_exposure(dye) - held.pivot) + held.aim + held.lights;
+        return held.grade * (printer_log_exposure(dye) - held.pivot) + held.values.aim + held.lights;
     }
 
     // --- [PROJECTION]
@@ -398,9 +390,7 @@ struct Film_pipeline {
         });
     }
 
-    [[gnu::always_inline]] auto projecting(const Film_calibration printed) const -> Film_calibration {
-        constexpr metal::float3x3 cones(float3(0.8951F, -0.7502F, 0.0389F), float3(0.2664F, 1.7135F, -0.0685F), float3(-0.1614F, 0.0367F, 1.0296F));
-        constexpr metal::float3x3 returned(float3(0.9869929F, 0.4323053F, -0.0085287F), float3(-0.1470543F, 0.5183603F, 0.0400428F), float3(0.1599627F, 0.0492912F, 0.9684867F));
+    [[gnu::always_inline]] auto projected(const metal::float3x4 exposing, const float4 kept) const -> Film_process_values {
         const Film_light given = lamp();
         const Film_curve film = shown();
         const metal::float2x3 bare = Film_quadrature::integrate(metal::float2x3(0.0F), [&](const uint sample) {
@@ -408,19 +398,18 @@ struct Film_pipeline {
             const float3 light = Film_quadrature::observer(at) * given(at);
             return metal::float2x3(light, light * film.passed(float4(Film_quadrature::value(film.stock->support.density, at))).x);
         });
-        const metal::float3x3 entering = cones * transform(working().to_xyz);
-        const metal::float3x3 leaving = transform(working().from_xyz) * returned;
-        const float3 gain = safe_div(entering * float3(1.0F), cones * safe_div(bare[0], float3(bare[0].y)), float3(1.0F));
-        const float3 unadapted = metal::powr(metal::max(gain, FLT_MIN), settings->projection.adaptation - 1.0F);
-        const auto scaled = [](const float3 scale, const metal::float3x3 matrix) { return metal::float3x3(scale * matrix[0], scale * matrix[1], scale * matrix[2]); };
+        const metal_working_gamut gamut = working();
+        const metal::float3x3 leaving = transform(gamut.from_xyz);
+        const float3 white = bare[0].y > 0.0F ? leaving * bare[0] / bare[0].y : float3(1.0F);
         return {
-            printed.exposing,
-            leaving * scaled(gain, cones) * safe_div(1.0F, bare[0].y),
-            leaving * scaled(unadapted, entering) * (metal::exp2(settings->projection.stops) * safe_div(bare[0].y, bare[1].y)),
-            printed.pivot,
-            printed.aim,
-            printed.lights,
-            printed.grade
+            .exposing = exposing,
+            .transmitting = white_conversion(white, float3(1.0F), 1.0F, gamut) * leaving * safe_div(1.0F, bare[0].y),
+            .casting = white_conversion(float3(1.0F), white, 1.0F - settings->projection.adaptation, gamut) * (metal::exp2(settings->projection.stops) * safe_div(bare[0].y, bare[1].y)),
+            .aim = positive.pivot,
+            .reciprocity = kept,
+            .center = float2(settings->projection.center),
+            .falloff = settings->projection.falloff,
+            .flare = settings->projection.flare / (1.0F + settings->projection.flare)
         };
     }
 
@@ -440,26 +429,16 @@ struct Film_pipeline {
         return {.inhibition = film.released(), .dyes = film.forming(), .flash = flash, .fullest = film.dyes(film.ceiling()), .span = film.span() - unit};
     }
 
-    [[gnu::always_inline]] auto values() const -> Film_process_values {
-        const Film_calibration held = basis->calibration[0];
-        return {
-            .exposing = held.exposing,
-            .transmitting = held.transmitting,
-            .casting = held.casting,
-            .aim = held.aim,
-            .reciprocity = reciprocity(negative, settings->camera.seconds),
-            .center = float2(settings->projection.center),
-            .falloff = settings->projection.falloff,
-            .flare = flare_fraction()
-        };
-    }
-
     [[gnu::always_inline]] auto value(const uint at) const -> float4 {
         constexpr uint shared = Film_texels<Film_process_values>::count;
         constexpr uint own = Film_texels<Film_stage_values>::count;
+        const auto process = [&] {
+            const Film_process_values held = basis->calibration[0].values;
+            return Film_texels<Film_process_values>{held}.texels[at];
+        };
         const auto camera = [&] { return Film_texels<Film_stage_values>{developing(negative, float4(settings->camera.flash), negative.stock->middle_exposure)}.texels[at - shared]; };
         const auto print = [&] { return Film_texels<Film_stage_values>{developing(positive, settings->print.flash * metal::exp10(positive.pivot), 0.0F)}.texels[at - shared - own]; };
-        return at < shared ? Film_texels<Film_process_values>{values()}.texels[at] : at < shared + own ? camera() : at < shared + 2U * own ? print() : float4(0.0F);
+        return at < shared ? process() : at < shared + own ? camera() : at < shared + 2U * own ? print() : float4(0.0F);
     }
 
     [[gnu::always_inline]] auto curve(const uint2 at) const -> float4 {
@@ -478,8 +457,8 @@ struct Film_pipeline {
             const float4 light = metal::log10(metal::exp10(printing(dye)) + settings->print.flash * metal::exp10(positive.pivot));
             return positive.dyes(tracked(positive, light - positive.released() * positive.developed(light)));
         };
-        const Film_calibration held = basis->calibration[0];
-        const float3 light = held.casting * (held.transmitting * projected_xyz(prints() ? printed() : dye)) * (1.0F - flare_fraction()) + flare_fraction();
+        const Film_process_values held = basis->calibration[0].values;
+        const float3 light = held.casting * (held.transmitting * projected_xyz(prints() ? printed() : dye)) * (1.0F - held.flare) + held.flare;
         return metal::copysign(metal::powr(metal::abs(light), 1.0F / 3.0F), light);
     }
 
@@ -602,7 +581,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     };
     const bool spectrum_moved = is_function_constant_defined(moved_stated) && moved_stated;
     const Film_picture seen = spectrum_moved ? passing() : Film_picture{float2(0.0F), 1.0F};
-    const auto light = [&](const uint slice) { return spectrum_moved ? slices.sample(linear_clamp, seen.texel, slice).r : slices.read(at, slice).r; };
+    const auto light = [&](const uint slice) { return spectrum_moved ? slices.sample(edge_linear, seen.texel, slice).r : slices.read(at, slice).r; };
     const auto integrated = [&] {
         return seen.share * fold(Steps<most_slices>(count), float4(0.0F), [&](const uint slice, const float4 sum) { return sum + metal::max(light(slice), 0.0F) * responses[slice]; });
     };
@@ -670,7 +649,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     const uint2 at = grid_position();
     const Film_table film{table};
     const auto pixels = [&](const uint index) { return float2(float(spanned[index].x), float(spanned[index].y)); };
-    const auto halo = [&] { return returned.sample(linear_clamp, (pixels(0U) + shading::sample_position(at)) * (float2(texture_extent(returned)) / pixels(1U))); };
+    const auto halo = [&] { return returned.sample(edge_linear, (pixels(0U) + shading::sample_position(at)) * (float2(texture_extent(returned)) / pixels(1U))); };
     output.write(film.developed(frame.stage, light.read(at) + (metal::is_null_texture(returned) ? float4(0.0F) : halo()), inhibitor.read(at)), at);
 }
 

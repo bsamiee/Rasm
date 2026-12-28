@@ -23,12 +23,6 @@ inline auto worn(const metal::texture2d<float> dose, constant Display_screen& sc
     return metal::is_null_texture(dose) ? float3(1.0F) : display::unworn(screen.life, dose.sample(smooth, place, metal::level(0.0F)).rgb);
 }
 
-inline auto area_seen(const metal::texture2d<float> picture, const float2 center, const float2 extent) -> float3 {
-    return area_sum(center, extent, float3(0.0F), [&](const int2 at, const float2 shares) {
-        return shares.x * picture.read(edge_texels, at, int2(0)).rgb + shares.y * picture.read(edge_texels, at, int2(1, 0)).rgb;
-    });
-}
-
 inline auto pictured_wall(const metal::texture2d<float> surface) {
     return [surface](const float2 share) { return metal::is_null_texture(surface) ? float3(1.0F) : surface.sample(smooth, share, metal::level(0.0F)).rgb; };
 }
@@ -96,18 +90,18 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
 
 // --- [BEAM]
 
-[[kernel, required_threads_per_threadgroup(display_group_lanes, 1, 1)]] void imaging_tube_supply(metal::texture2d<float, metal::access::write> load [[texture(0)]],
+[[kernel]] void imaging_tube_supply(metal::texture2d<float, metal::access::write> load [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     constant imaging_display& machine [[buffer(0)]],
-    const uint2 index [[threadgroup_position_in_grid]],
-    const uint lane [[thread_index_in_simdgroup]]) {
+    const uint2 index [[threadgroup_position_in_grid]]) {
+    const Worker worker = Worker::active();
     const uint2 count = imaging_display_pictures(machine.screen.wall);
     const uint2 extent = texture_extent(picture);
     const uint2 first = index * extent / count;
     const uint2 size = metal::max((index + 1U) * extent / count - first, 1U);
     const auto current = [&](const uint row) {
         const auto lit = [&](const uint column, const float held) { return held + luminance(picture.read(first + uint2(column, row)).rgb); };
-        return metal::simd_sum(fold_share<grid_longest_side / display_group_lanes>(size.x, {lane, display_group_lanes}, 0.0F, lit)) / float(size.x);
+        return metal::simd_sum(fold_share<grid_longest_side / least_lanes>(size.x, worker, 0.0F, lit)) / float(size.x);
     };
     const float share = -expm1(-1.0F / metal::max(machine.screen.rate * machine.beam.supply_time * float(size.y), FLT_EPSILON));
     const auto followed = [&](const uint row, const float2 held) {
@@ -117,7 +111,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const float2 settled = fold(Steps<grid_longest_side>(size.y), float2(0.0F), followed);
     fold(Steps<grid_longest_side>(size.y), settled, [&](const uint row, const float2 held) {
         const float2 next = float2(followed(row, held).x, settled.y);
-        lane == 0U ? load.write(float4(next, 0.0F, 1.0F), uint2(index.x, first.y + row)) : void();
+        worker.lane == 0U ? load.write(float4(next, 0.0F, 1.0F), uint2(index.x, first.y + row)) : void();
         return next;
     });
 }
@@ -165,7 +159,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
 
 // --- [CELLS]
 
-[[kernel, required_threads_per_threadgroup(display_group_lanes, 1, 1)]] void imaging_panel_zones(
+[[kernel]] void imaging_panel_zones(
     metal::texture2d<float, metal::access::write> zones [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], const uint2 at [[threadgroup_position_in_grid]]) {
     const uint2 count = texture_extent(zones);
     const uint2 extent = texture_extent(picture);
@@ -225,7 +219,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
         const float2 texels = float2(texture_extent(picture));
         const auto read = [&](const display::Wall_face on, const display::Footprint cell, const bool older) {
             const auto source = older && !metal::is_null_texture(prior) ? prior : picture;
-            return worn(dose, machine.screen, on.index, cell.center / size) * area_seen(source, on.place(cell.center) * texels, cell.extent / on.span * texels);
+            return worn(dose, machine.screen, on.index, cell.center / size) * area_average(source, on.place(cell.center) * texels, cell.extent / on.span * texels).rgb;
         };
         const auto dimmed = [&](const float2 place) { return metal::is_null_texture(supply) ? 1.0F : metal::saturate(cubic_bspline(supply, place * float2(texture_extent(supply))).r); };
         return display::cell_light(&machine, view, sight, shown, mask, read, dimmed);
