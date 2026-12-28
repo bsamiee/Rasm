@@ -1,4 +1,4 @@
-"""Outputs of MaterialX node graphs that lead to each other."""
+"""Forwarded outputs in MaterialX node graphs."""
 
 from MaterialX.PyMaterialXCore import createDocument
 from MaterialX.PyMaterialXFormat import readFromXmlString
@@ -11,8 +11,8 @@ from rasm.textures.materialx.evaluation import graph_samples
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_a_cycle_is_refused_and_spoils_no_output_beside_it() -> None:
-    """Read both components of one vector through a second graph, before and after an output that leads back to itself."""
+def test_cycle_does_not_alias_or_poison_forwarded_materialx_outputs() -> None:
+    """A cycle in one branch leaves both components of a shared vector available in the others."""
     document = createDocument()
     document.setDataLibrary(data_library())
     readFromXmlString(

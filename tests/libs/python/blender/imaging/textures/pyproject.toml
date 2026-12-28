@@ -12,6 +12,7 @@ dependencies = [
     "openimageio",
     "pytest",
     "rasm-bindings",
+    "rasm-rasters",
     "rasm-records",
     "rasm-testing",
     "rasm-textures[materialx,metal]",
