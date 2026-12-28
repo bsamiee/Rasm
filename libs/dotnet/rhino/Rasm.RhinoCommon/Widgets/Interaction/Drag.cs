@@ -119,7 +119,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                     .ToFin(Fault.Of(RhinoReason.Unavailable, at.Viewport))))).As()
             select drag.Request(held with { Scope = pressed.Scope }, doc, onMouseUp, start, placement, inverse, path, snaps.Somes().Strict(), scrub)).OnMainThread;
 
-    internal Seq<PartMotion> Carriers(Seq<PartMotion> motions)
+    private Seq<PartMotion> Carriers(Seq<PartMotion> motions)
         => motions.Filter(held => !Motions.Exists(motion => motion.By.Key == held.By.Key) && !Joins.Exists(joined => joined.Of.Key == held.By.Key)).Strict();
 
     private static IO<GuideConstraint> WorldGuide(GuideConstraint constraint, Transform placement) {
