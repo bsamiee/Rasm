@@ -117,7 +117,9 @@ typedef struct SUBJECT(pattern) material_zone {
         return (struck() ? centered() : stated()) * float3(span, span, 1.0F);
     }
 
-    auto framed(const Surface_location wall) const -> Surface_location;
+    auto side_length(const uint side) const -> float { return curve_side_length(corner(side + 1U).xy - corner(side).xy, corner(side).z); }
+
+    auto framed(const Surface_location& wall) const -> Surface_location;
 
     auto placed(const Surface_location& at) const -> struct Curve_place;
 
@@ -143,7 +145,7 @@ typedef struct SUBJECT(pattern) material_zone {
         });
     }
 
-    auto cut(const Surface_location wall, const float2 pitch) const -> struct Zone_cut;
+    auto cut(const Surface_location& wall, const float2 pitch) const -> struct Zone_cut;
 #endif
 } material_zone;
 
@@ -314,7 +316,7 @@ MEANING("A place in a frame turned about the face of its wall, as a piece has on
     return with<&Surface_location::sides>(turned, metal::array<metal::packed_float3, 2>{});
 }
 
-inline auto material_zone::framed(const Surface_location wall) const -> Surface_location { return turned_by(metal::transpose(rotation(turn)), wall.shifted(float3(-float2(place), 0.0F))); }
+inline auto material_zone::framed(const Surface_location& wall) const -> Surface_location { return turned_by(metal::transpose(rotation(turn)), wall.shifted(float3(-float2(place), 0.0F))); }
 
 // --- [CURVES]
 
@@ -380,7 +382,7 @@ inline auto material_zone::along_side(const uint side, const float share) const 
     const float turned = curve_side_turn(from.z);
     const float2 heading = safe_normalize(chord);
     const float half_way = 0.5F * turned * share;
-    const float reach = curve_side_length(chord, from.z) * share * (metal::abs(half_way) > 0x1p-10F ? metal::sin(half_way) / half_way : 1.0F);
+    const float reach = curve_side_length(chord, from.z) * share * sinc(half_way * M_1_PI_F);
     const float2 way = rotation(turn + half_way - 0.5F * turned) * heading;
     const float2 onward = rotation(turn + 2.0F * half_way - 0.5F * turned) * heading;
     return {float2(place) + rotation(turn) * from.xy + reach * way, float2(-onward.y, onward.x)};
@@ -393,15 +395,14 @@ inline auto material_zone::station(const float along) const -> Curve_station {
         float run;
     };
 
-    const auto run = [&](const uint side) { return curve_side_length(corner(side + 1U).xy - corner(side).xy, corner(side).z); };
-    const auto passed = [&](const uint, const Walk held) { return Walk{held.side + 1U, held.left - held.run, run(held.side + 1U)}; };
-    const Walk found = fold(Steps<field_rows_limit>(metal::max(sides(), 1U) - 1U), Walk{0U, along, run(0U)}, passed, [](const Walk held) { return held.left > held.run; });
+    const auto passed = [&](const uint, const Walk held) { return Walk{held.side + 1U, held.left - held.run, side_length(held.side + 1U)}; };
+    const Walk found = fold(Steps<field_rows_limit>(metal::max(sides(), 1U) - 1U), Walk{0U, along, side_length(0U)}, passed, [](const Walk held) { return held.left > held.run; });
     return along_side(found.side, safe_div(found.left, found.run));
 }
 
 inline auto material_zone::bedded(const Curve_station at) const -> Curve_station {
     const float2 ray = at.place - float2(place) + rotation(turn) * float2(-aim_along, aim) * span;
-    return {at.place, aim > 0.0F ? ray / metal::dot(ray, at.outward) : at.outward};
+    return {at.place, aim > 0.0F ? safe_div(ray, float2(metal::dot(ray, at.outward)), at.outward) : at.outward};
 }
 
 inline auto material_zone::homed(const float2 near, const float2 period, const float2 pitch) const -> Placed_zone {
@@ -426,7 +427,7 @@ inline auto material_zone::homed(const float2 near, const float2 period, const f
     return sides() > 0U && (metal::any(period > 0.0F) || metal::any(count > 1U)) ? moved() : Placed_zone{*this, uint2(0U)};
 }
 
-[[gnu::always_inline]] inline auto material_zone::cut(const Surface_location wall, const float2 pitch) const -> Zone_cut {
+[[gnu::always_inline]] inline auto material_zone::cut(const Surface_location& wall, const float2 pitch) const -> Zone_cut {
     return by_reference([&]() __attribute__((always_inline)) -> Zone_cut {
         const Surface_location local = framed(wall);
         const Dual<2> above = plane_axis(local, float2(0.0F, 1.0F));
@@ -439,7 +440,7 @@ inline auto material_zone::homed(const float2 near, const float2 period, const f
             const Dual_vector<3, 2> springing{{{foot * way.x + place[0], foot * way.y + place[1], Dual<2>()}}};
             return with<&Curve_place::along>(placed(wall), placed(Surface_location::of(springing, wall.outward)).along);
         };
-        const Curve_place at = aim > 0.0F ? aimed() : placed(wall);
+        const Curve_place at = depth > 0.0F ? aimed() : placed(wall);
         const Zone_rings laid{*this, pitch, at.length};
         const Dual<2> under = closed != 0U || above.value >= 0.0F ? at.outward : abs(across) - 0.5F * span;
         const auto beyond = [&](const float side) {

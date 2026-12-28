@@ -60,18 +60,17 @@ MEANING("Line the units around a zone are cut to, clockwise as an opening is: th
     }
 
     auto corner(const uint index) const -> float3 {
-        const material_zone zone = rings.zone;
+        const auto& zone = rings.zone;
         const uint sides = zone.sides();
         const bool open = zone.closed == 0U;
-        const auto run = [&](const uint side) { return curve_side_length(zone.corner(side + 1U).xy - zone.corner(side).xy, zone.corner(side).z); };
         const auto back = [&](const uint next) {
             const uint side = next / 2U;
             const float share = float(next % 2U);
-            const float length = run(side);
+            const float length = zone.side_length(side);
             const float past = open && next == 0U ? -gap : open && next + 1U == 2U * sides ? gap : 0.0F;
-            const float before = fold(Steps<field_rows_limit>(side), 0.0F, [&](const uint passed, const float held) { return held + run(passed); });
+            const float before = fold(Steps<field_rows_limit>(side), 0.0F, [&](const uint passed, const float held) { return held + zone.side_length(passed); });
             const float slant = metal::length(zone.bedded(zone.along_side(side, share)).outward);
-            const Curve_station at = zone.along_side(side, share + past * slant / length);
+            const Curve_station at = zone.along_side(side, share + safe_div(past * slant, length));
             const float2 outward = zone.along_side(following_corner(side, sides), 0.0F).outward;
             const float kink = metal::precise::atan2(wedge(at.outward, outward), metal::dot(at.outward, outward));
             const bool ends = open && side + 1U == sides;
@@ -257,14 +256,15 @@ static inline auto bond_listed(const material_units& laid,
             const float2 face = whole.zw - whole.xy;
             const bool level = face.x >= face.y;
             const bool homes = turned && metal::any(grid.tile.period > 0.0F);
-            const Unit_place home = homes ? with<&Unit_place::address>(unit, set.at(float3(grid.tile.homed(0.5F * (whole.xy + whole.zw)), 0.0F)).address) : unit;
-            const Unit_draw drawn = laid.drawn(home, wall, object, rows.instance, grid.period, placed(0.5F * (whole.xy + whole.zw)));
+            const float2 center = 0.5F * (whole.xy + whole.zw);
+            const Unit_place home = homes ? with<&Unit_place::address>(unit, set.at(float3(grid.tile.homed(center), 0.0F)).address) : unit;
+            const Unit_draw drawn = laid.drawn(home, wall, object, rows.instance, grid, placed(center));
             const float2 along = level ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
             const float4 splay = level ? unit.splay : unit.splay.zwyx;
             rows.write(
                 search,
                 unit.covered > 0.0F ? float3(face.x, face.y + unit.covered, laid.sides(unit.size).z) : laid.sides(unit.size),
-                {placed(0.5F * (whole.xy + whole.zw)),
+                {placed(center),
                     turned ? safe_normalize(grid.tile.laid * along) : along,
                     level ? face : face.yx,
                     drawn.element,
@@ -379,7 +379,7 @@ static inline auto outlines_listed(const material_units& laid,
                 };
                 rows.outlined(search,
                     {frame_of.joint, start, grid.tile.laid[0], grid.tile.laid[1], grid.tile.period, 2.0F * frame_of.half_extent, frame_of.axis, own, 0U, 0.0F},
-                    laid.drawn(place, wall, object, rows.instance, grid.period, middle_of),
+                    laid.drawn(place, wall, object, rows.instance, grid, middle_of),
                     with<&Unit_place::projection>(place, row_at(laid.bond.kinds, place.kind).projection),
                     on_wall,
                     0U,
@@ -460,7 +460,7 @@ static inline auto zones_listed(const material_units& laid,
                 const bool solid = row.mortar == 0U && row_at(laid.bond.kinds, place.kind).vacancy == material_vacancy_none;
                 solid&& frame.holds(wedge.middle) ? rows.outlined(search,
                                                         {joint, laid.start(wall), float2(1.0F, 0.0F), float2(0.0F, 1.0F), grid.tile.period, 2.0F * half_extent, wedge.axis, wedge.count, 0U, 0.0F},
-                                                        laid.drawn(place, wall, object, rows.instance, grid.period, wedge.middle),
+                                                        laid.drawn(place, wall, object, rows.instance, grid, wedge.middle),
                                                         place,
                                                         {wedge.middle, half_extent, wedge.axis, joint, own.rings.kind(ring, voussoir, voussoirs)},
                                                         row.joint,
