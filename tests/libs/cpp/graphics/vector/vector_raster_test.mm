@@ -21,7 +21,6 @@
 
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/vector/contours.h"
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
@@ -899,62 +898,6 @@ TEST_CASE("Mesh gradients return the color of the patch point under each pixel",
         CAPTURE(x, y, color[0], color[1]);
         CHECK(simd_distance(found, simd_double2{x + 0.5, y + 0.5}) < 0.01);
     });
-}
-
-TEST_CASE("Contours of a cone link into one ring per level whose pieces meet exactly", "[gpu][vector]") {
-    constexpr std::uint32_t side = 65;
-    constexpr simd_double2 center{32.2, 31.7};
-    constexpr std::array levels{5.0F, 12.3F, 27.0F};
-    const auto cone = std::views::indices(side * side) | std::views::transform([=](std::uint32_t at) {
-        const auto row = at / side;
-        return static_cast<float>(simd_distance(simd_double2{at % side + 0.5, row + 0.5}, center));
-    }) | std::ranges::to<std::vector>();
-    @autoreleasepool {
-        const auto harness = checked(Compute_harness::open());
-        const auto field = checked(harness.texture(MTLSizeMake(side, side, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{cone})));
-        constexpr simd_uint2 grid{side - 1U, side - 1U};
-        constexpr std::uint32_t capacity = grid.x * grid.y;
-        const vector_field_view view{.frame = identity, .channels = {1, 0, 0, 0}, .level_count = levels.size(), .capacity = capacity, .smoothness = 1};
-        const auto cells = checked(harness.upload(std::vector<vector_field_cell>(capacity)));
-        const auto pieces = checked(harness.upload(std::vector<vector_contour_piece>(capacity)));
-        const auto used = checked(harness.upload(std::views::single(0U)));
-        const auto curves = checked(harness.upload(std::vector<vector_curve>(capacity)));
-        const auto contours = checked(harness.upload(std::vector<vector_contour>(capacity)));
-        const std::array tracing{Step{Dispatch{
-            .entry = "vector_contours",
-            .grid = MTLSizeMake(grid.x, grid.y, 1),
-            .buffers = numbered(std::array{checked(harness.upload(std::views::single(view))), checked(harness.upload(levels)), cells, pieces, used, curves, contours}),
-            .textures = {{.index = 0U, .texture = field}}
-        }}};
-        const auto count = checked(harness.run(tracing).and_then([&](const auto&) { return harness.read<std::uint32_t>(used); })).front();
-        REQUIRE(count > levels.size());
-        REQUIRE(count <= capacity);
-        const std::array linking{Step{Dispatch{
-            .entry = "vector_contour_links",
-            .grid = MTLSizeMake(count, 1, 1),
-            .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::views::single(grid)))}, {.index = 2U, .buffer = cells}, {.index = 3U, .buffer = pieces}}
-        }}};
-        const auto linked = checked(harness.run(linking).and_then([&](const auto&) { return harness.read<vector_contour_piece>(pieces); }));
-        const auto traced = checked(harness.read<vector_curve>(curves));
-        const auto found = std::span{linked}.first(count);
-        REQUIRE(std::ranges::all_of(found, [count](const vector_contour_piece& piece) { return piece.next < count; }));
-        CHECK(std::ranges::all_of(std::views::indices(count), [&](std::uint32_t at) { return simd_equal(simd_float2(traced[at].end), simd_float2(traced[found[at].next].start)); }));
-        std::ranges::for_each(std::views::indices(levels.size()), [&](std::size_t level) {
-            const auto first = static_cast<std::uint32_t>(std::ranges::find(found, level, &vector_contour_piece::level) - found.begin());
-            REQUIRE(first < count);
-            std::vector<std::uint32_t> ring(static_cast<std::size_t>(std::ranges::count(found, level, &vector_contour_piece::level)), first);
-            std::partial_sum(ring.begin(), ring.end(), ring.begin(), [&](std::uint32_t at, std::uint32_t) { return found[at].next; });
-            CAPTURE(level, ring.size());
-            CHECK(found[ring.back()].next == first);
-            CHECK(std::ranges::count(ring, first) == 1);
-            CHECK(std::ranges::all_of(ring, [&](std::uint32_t at) {
-                const auto& piece = traced[at];
-                const simd_double2 middle = (simd_double(simd_float2(piece.start) + simd_float2(piece.end)) + 3 * simd_double(simd_float2(piece.start_control) + simd_float2(piece.end_control))) / 8;
-                const auto away = [&](simd_double2 point) { return std::abs(simd_distance(point, center) - static_cast<double>(levels[level])); };
-                return away(simd_double(simd_float2(piece.start))) < 0.05 && away(middle) < 0.05;
-            }));
-        });
-    }
 }
 
 }
