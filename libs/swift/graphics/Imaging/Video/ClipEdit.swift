@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Encoding
 public import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
@@ -70,7 +71,7 @@ public struct ClipSpeed: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
 }
 
 @MemberwiseInit(.public) public struct ClipCut: Editable, Hashable, Sendable {
-    public enum Between: Hashable, Sendable {
+    public enum Between: String, Codable, Hashable, Sendable {
         case held
         case mixed
         case moved
@@ -87,7 +88,7 @@ public struct ClipSpeed: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
 }
 
 public struct ClipEdit: ExpressibleByArrayLiteral, Hashable, Sendable {
-    public enum Ending: Hashable, Sendable {
+    public enum Ending: String, Codable, Hashable, Sendable {
         case hold
         case loop
     }
@@ -126,6 +127,69 @@ public struct ClipEdit: ExpressibleByArrayLiteral, Hashable, Sendable {
     public init(arrayLiteral cuts: ClipCut...) { self.init(cuts) }
 
     public init(_ clip: ClipDecoder, ending: Ending = .loop) { self.init([ClipCut(clip)], ending: ending) }
+}
+
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension ClipSpeed: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let stated = try decoder.singleValueContainer()
+        switch try stated.decodeIfMatching([SIMD2<Double>].self) {
+        case let keys?: self.init(keys: keys.map { key in (after: .seconds(key.x), speed: key.y) })
+        case nil: self.init(try stated.decode(Double.self))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var stated = encoder.singleValueContainer()
+        switch keys.count {
+        case 1: try stated.encode(keys[0].speed)
+        case _: try stated.encode(keys.map { key in SIMD2(key.time, key.speed) })
+        }
+    }
+}
+
+extension ClipCut: Codable {
+    private enum CodingKeys: CodingKey { case clip, start, length, speed, between, flow, volume, keepsPitch }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let stated = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(try DesignParts.of(decoder.userInfo).opened(stated.decode(forKey: .clip), as: ClipDecoder.self))
+        start = try stated.decode(Seconds<Duration?>.self, forKey: .start).wrappedValue
+        length = try stated.decode(Seconds<Duration?>.self, forKey: .length).wrappedValue
+        speed = try stated.decode(forKey: .speed, default: speed)
+        between = try stated.decode(forKey: .between, default: between)
+        flow = try stated.decode(forKey: .flow, default: flow)
+        volume = try stated.decode(forKey: .volume, default: volume)
+        keepsPitch = try stated.decode(forKey: .keepsPitch, default: keepsPitch)
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var stated = encoder.container(keyedBy: CodingKeys.self)
+        try stated.encode(DesignParts.of(encoder.userInfo).path(of: clip.url), forKey: .clip)
+        try stated.encodeIfPresent(start.map { start in Seconds(wrappedValue: start) }, forKey: .start)
+        try stated.encodeIfPresent(length.map { length in Seconds(wrappedValue: length) }, forKey: .length)
+        try stated.encode(speed, forKey: .speed)
+        try stated.encode(between, forKey: .between)
+        try stated.encode(flow, forKey: .flow)
+        try stated.encode(volume, forKey: .volume)
+        try stated.encode(keepsPitch, forKey: .keepsPitch)
+    }
+}
+
+extension ClipEdit: Codable {
+    private enum CodingKeys: CodingKey { case cuts, ending }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let stated = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(try stated.decode(forKey: .cuts), ending: try stated.decode(forKey: .ending, default: .loop))
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var stated = encoder.container(keyedBy: CodingKeys.self)
+        try stated.encode(cuts, forKey: .cuts)
+        try stated.encode(ending, forKey: .ending)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

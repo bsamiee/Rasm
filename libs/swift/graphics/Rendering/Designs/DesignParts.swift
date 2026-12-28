@@ -173,7 +173,7 @@ package final class DesignParts: Sendable {
         return .object(source.merging(["content": picture.holds.stated, "region": region].compactMapValues(\.self)) { source, _ in source })
     }
 
-    private func path(of url: URL) -> String {
+    package func path(of url: URL) -> String {
         let (parts, home) = (url.standardizedFileURL.pathComponents, directory?.standardizedFileURL.pathComponents ?? [])
         let shared = zip(parts, home).prefix { one, other in one == other }.count
         return shared > 1 ? (Array(repeating: "..", count: home.count - shared) + parts.dropFirst(shared)).joined(separator: "/") : url.path(percentEncoded: false)
@@ -200,7 +200,7 @@ package final class DesignParts: Sendable {
         let source: FieldPicture.Source =
             switch (known, entries["source"], kind(of: entries, by: "source")) {
             case (let held?, _, _): held.source
-            case (nil, nil, _): path.isEmpty ? .content : .file(URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).absoluteURL)
+            case (nil, nil, _): path.isEmpty ? .content : .file(URL(naming: path, relativeTo: directory))
             case (nil, .some, let source as any (PictureSource & Decodable).Type): try made(source)
             case (nil, let name?, _): throw .refused(.init(.unknown, at: name.text, stating: "\(name.text) names no source of pictures this build knows"))
             }
@@ -208,6 +208,15 @@ package final class DesignParts: Sendable {
         let region = entries["region"]?.list?.compactMap(\.stated) ?? []
         picture.region = region.count == 4 ? CGRect(x: region[0], y: region[1], width: region[2], height: region[3]) : nil
         return picture
+    }
+
+    // --- [FILES]
+
+    package func opened<File>(_ path: String, as _: File.Type = File.self) throws(RenderingError) -> File {
+        switch try catalog.file(at: URL(naming: path, relativeTo: directory)) as? File {
+        case let file?: return file
+        case nil: throw .refused(.init(.absent, at: path, stating: "\(path) is not open, so nothing reads it"))
+        }
     }
 
     // --- [NAMES]
@@ -218,6 +227,8 @@ package final class DesignParts: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension URL { internal init(naming path: String, relativeTo directory: URL?) { self = URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).standardizedFileURL } }
 
 extension Field {
     fileprivate var stem: String {

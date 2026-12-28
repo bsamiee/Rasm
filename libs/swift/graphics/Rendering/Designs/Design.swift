@@ -176,14 +176,18 @@ extension Design {
 
 extension Design {
     public var pictures: [Picture] {
-        content.paths().compactMap { place, path in
+        content.files(under: "path").compactMap { place, path in
             let picture = try? parts(knowing: [:]).picture(content.value(at: DesignPlace(place).steps[...]) ?? .null)
-            return path.isEmpty ? nil : picture.map { picture in Picture(place: place, path: path, picture: picture) }
+            return picture.map { picture in Picture(place: place, path: path, picture: picture) }
         }
     }
 
+    public var clips: [String: URL] {
+        Dictionary(content.files(under: "clip").map { file in (file.path, URL(naming: file.path, relativeTo: directory)) }) { first, _ in first }
+    }
+
     package func naming(_ paths: [String: String], relativeTo directory: URL) throws(RenderingError) -> Self {
-        let moved = pictures.compactMap { shown in paths[shown.path].map { path in (place: "\(shown.place).path", path: path) } }
+        let moved = ["path", "clip"].flatMap { key in content.files(under: key).compactMap { file in paths[file.path].map { path in (place: DesignPlace.inner(key, of: file.place), path: path) } } }
         let content = try moved.reduce(Result<JSONValue, RenderingError>.success(content)) { held, move in
             held.flatMap { held in Result { () throws(RenderingError) in try writing(.string(move.path), at: move.place, in: held) } }
         }.get()
@@ -203,16 +207,16 @@ extension Design {
 extension JSONValue {
     fileprivate func stating(_ name: String, _ entries: [String: Self]) -> Self { .object((self.entries ?? [:]).merging([name: .object(entries)]) { _, stated in stated }) }
 
-    fileprivate func paths(at place: String = "") -> [(place: String, path: String)] {
+    fileprivate func files(under key: String, at place: String = "") -> [(place: String, path: String)] {
         switch self {
         case .object(let entries):
             let own: [(place: String, path: String)] =
-                switch (entries["path"], entries["content"]) {
-                case (.string(let path)?, .some): [(place, path)]
-                case (_, _): []
+                switch entries[key] {
+                case .string(let path)? where !path.isEmpty && (key != "path" || entries["content"] != nil): [(place, path)]
+                case .some, nil: []
                 }
-            return own + entries.sorted { one, other in one.key < other.key }.flatMap { name, value in value.paths(at: DesignPlace.inner(name, of: place)) }
-        case .array(let list): return list.enumerated().flatMap { index, value in value.paths(at: "\(place)[\(index)]") }
+            return own + entries.sorted { one, other in one.key < other.key }.flatMap { name, value in value.files(under: key, at: DesignPlace.inner(name, of: place)) }
+        case .array(let list): return list.enumerated().flatMap { index, value in value.files(under: key, at: "\(place)[\(index)]") }
         case .null, .bool, .integer, .unsignedInteger, .number, .string: return []
         }
     }
