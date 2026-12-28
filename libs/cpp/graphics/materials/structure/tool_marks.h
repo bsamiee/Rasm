@@ -1035,8 +1035,9 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 }
 
 [[gnu::always_inline]] inline auto material_abrasion::lost(const Surface_state held) const -> Dual<2> {
-    const Abraded own = worked(held, met(held).whole(held));
-    return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, own.relief.height.variance, own.relief.height.slope_covariance);
+    const Tool_contact face = met(held).whole(held);
+    const Abraded own = worked(held, face);
+    return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, metal::fdim(own.relief.height.variance, face.relief.height.variance), own.relief.height.slope_covariance);
 }
 
 [[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
