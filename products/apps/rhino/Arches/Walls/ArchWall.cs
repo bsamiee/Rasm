@@ -82,7 +82,7 @@ internal sealed record ArchWall(double Top, double Depth) {
         => Read(wall, solid => toSeq(solid.Brep.Faces).Choose(static face => face.TryGetPlane(out Rhino.Geometry.Plane plane) && double.Abs(plane.ZAxis.Z) <= Rhino.RhinoMath.SqrtEpsilon
                     ? Some((Index: face.ComponentIndex(), Plane: face.OrientationIsReversed ? new Rhino.Geometry.Plane(plane.Origin, plane.YAxis, plane.XAxis) : plane, Size: face.GetBoundingBox(plane).Diagonal))
                     : None)
-                .OrderBy(row => double.Round(double.Abs(row.Plane.DistanceTo(near)), 6)).ThenByDescending(static row => row.Size.X * row.Size.Y).AsIterable().Head)
+                .OrderBy(row => double.Round(double.Abs(row.Plane.DistanceTo(near)), 6, MidpointRounding.ToEven)).ThenByDescending(static row => row.Size.X * row.Size.Y).AsIterable().Head)
             .Map(row => {
                 Rhino.Geometry.Plane placed = row.Plane with { Origin = row.Plane.ClosestPoint(near) };
                 return new FaceHit(wall, row.Index, placed) { Plane = placed };

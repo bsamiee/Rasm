@@ -118,7 +118,7 @@ internal static class SolvedMatter {
     [Description("What a person reads at the effect: how far its solve is, why it was left out, or that its water lies level")]
     internal static Option<(string Text, bool Refused)> Note(Effect effect, QuantityFormat format)
         => s_states.Value.Find(effect).Map(state => state.Match(
-                Succ: share => (Wording.Write(format.Culture, "Solved.Under", ("percent", (int)double.Round(100d * share))), false),
+                Succ: share => (Wording.Write(format.Culture, "Solved.Under", ("percent", (int)double.Round(100d * share, MidpointRounding.ToEven))), false),
                 Fail: error => (Wording.Write(format.Culture, "Solved.LeftOut", ("reason", Reason(error, format))), true)))
             || Conversions.Present(effect is Effect<Sea> { State.Waves.IsNone: true }, (Wording.Write(format.Culture, "Solved.Level"), false));
 

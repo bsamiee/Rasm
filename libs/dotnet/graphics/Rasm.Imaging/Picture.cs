@@ -285,7 +285,7 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
     [Description("A picture of it by number, cut to the shape of another size and scaled to it")]
     internal Picture Covering(int index, PixelExtent extent) {
         double scale = double.Max((double)extent.Width / Extent.Width, (double)extent.Height / Extent.Height);
-        Size kept = new(int.Clamp((int)double.Round(extent.Width / scale), 1, Extent.Width), int.Clamp((int)double.Round(extent.Height / scale), 1, Extent.Height));
+        Size kept = new(int.Clamp((int)double.Round(extent.Width / scale, MidpointRounding.ToEven), 1, Extent.Width), int.Clamp((int)double.Round(extent.Height / scale, MidpointRounding.ToEven), 1, Extent.Height));
         Picture whole = Picture(index);
         Picture cut = kept == new Size(Extent.Width, Extent.Height)
             ? whole

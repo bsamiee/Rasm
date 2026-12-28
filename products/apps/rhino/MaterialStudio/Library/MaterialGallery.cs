@@ -356,8 +356,8 @@ internal static class MaterialGallery {
                 new SearchFact("color") { Share = Alike(color.Distance) },
                 .. texture.Map(static held => new SearchFact("texture") { Share = Alike(held.Distance) }).ToSeq(),
                 .. texture.Bind(static held => held.Coarseness).Bind(static times => times switch {
-                    >= 1.3f => Some(LocalText.Write("about {times, number} times coarser", ("times", double.Round(times, 1)))),
-                    <= 1f / 1.3f => Some(LocalText.Write("about {times, number} times finer", ("times", double.Round(1d / times, 1)))),
+                    >= 1.3f => Some(LocalText.Write("about {times, number} times coarser", ("times", double.Round(times, 1, MidpointRounding.ToEven)))),
+                    <= 1f / 1.3f => Some(LocalText.Write("about {times, number} times finer", ("times", double.Round(1d / times, 1, MidpointRounding.ToEven)))),
                     _ => Option<string>.None,
                 }).Map(static size => new SearchFact(size)).ToSeq(),
                 .. texture.Bind(static held => held.ImpliedWidth).Map(width => new SearchFact($"if the photo is {state.Units.Format(width)} wide")).ToSeq(),

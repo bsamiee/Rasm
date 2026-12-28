@@ -154,7 +154,7 @@ internal static class ThrustSolutions {
         Readout head = Readout.Of($"{Status(standing, bay)} · Safety factor {Factor(standing.SafetyFactor)}") + "\n";
         return !standing.Stands ? head + basis + "\n" + limits
             : head + Push(standing, bay)
-                + previous.Filter(old => old.Stands && double.Round(100d * old.Push) != double.Round(100d * standing.Push)).Map(static old => Readout.Of($" · Was {Percent(old.Push)}")).IfNone(new Readout())
+                + previous.Filter(old => old.Stands && double.Round(100d * old.Push, MidpointRounding.ToEven) != double.Round(100d * standing.Push, MidpointRounding.ToEven)).Map(static old => Readout.Of($" · Was {Percent(old.Push)}")).IfNone(new Readout())
                 + standing.PushRange.Map(static range => "\n" + range.Greatest.Match(
                     Some: high => Readout.Of($"Any push from {Percent(range.Least)} to {Percent(high)} keeps it up"),
                     None: () => Readout.Of($"Any push from {Percent(range.Least)} up keeps it up"))).IfNone(new Readout())

@@ -213,7 +213,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         (double across, double down) = ((double)source.Width / extent.Width, (double)source.Height / extent.Height);
         Rectangle part = Rectangle.FromLTRB(int.Max(0, (int)(window.Left / across) - 1), int.Max(0, (int)(window.Top / down) - 1),
             int.Min(extent.Width, (int)double.Ceiling(window.Right / across) + 1), int.Min(extent.Height, (int)double.Ceiling(window.Bottom / down) + 1));
-        Rectangle covered = Rectangle.FromLTRB((int)double.Round(part.Left * across), (int)double.Round(part.Top * down), (int)double.Round(part.Right * across), (int)double.Round(part.Bottom * down));
+        Rectangle covered = Rectangle.FromLTRB((int)double.Round(part.Left * across, MidpointRounding.ToEven), (int)double.Round(part.Top * down, MidpointRounding.ToEven), (int)double.Round(part.Right * across, MidpointRounding.ToEven), (int)double.Round(part.Bottom * down, MidpointRounding.ToEven));
         return PixelExtent.Validated(covered.Width, covered.Height).Map(size => Cut(new Picture.Filtered(Cut(whole, part), new ImageFilter.Scale(size, Resampling.Linear)), window with { X = window.X - covered.X, Y = window.Y - covered.Y }));
     }
 

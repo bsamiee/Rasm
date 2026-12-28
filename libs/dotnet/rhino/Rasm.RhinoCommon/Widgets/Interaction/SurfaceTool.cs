@@ -79,7 +79,7 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
         private Option<FaceHit> Under(MouseState mouse)
             => mouse.At((site, viewport, client) => {
                 Point2d parent = Viewports.ToParent(viewport.Bounds, client);
-                return Conversions.Present(site.Document == doc.RuntimeSerialNumber, new System.Drawing.Point((int)double.Round(parent.X), (int)double.Round(parent.Y)))
+                return Conversions.Present(site.Document == doc.RuntimeSerialNumber, new System.Drawing.Point((int)double.Round(parent.X, MidpointRounding.ToEven), (int)double.Round(parent.Y, MidpointRounding.ToEven)))
                     .Bind(at => Session.Run(Picks.Face(viewport, at, tool.Accepts)).ToOption().Flatten());
             });
 

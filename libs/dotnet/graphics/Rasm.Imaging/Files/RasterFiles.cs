@@ -370,7 +370,7 @@ internal static class RasterFiles {
         stream.Write(chunk);
         stream.Position = end;
 
-        static uint Units(double? nits) => uint.CreateSaturating(double.Round((nits ?? 0d) * 10_000d));
+        static uint Units(double? nits) => uint.CreateSaturating(double.Round((nits ?? 0d) * 10_000d, MidpointRounding.ToEven));
     }
 
     private static IO<Unit> Filled<TPixel>(Raster<TPixel> raster, PixelFrame frame, (int Top, int Bottom) band, int top, OutputDepth depth) where TPixel : unmanaged, IPixelType<TPixel>

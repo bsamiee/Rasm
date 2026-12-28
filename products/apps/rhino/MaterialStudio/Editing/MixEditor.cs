@@ -214,7 +214,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
             from held in Open.Read(design)
             from laid in PerSquareMeter(design)
             let open = int.Max(1, (int)held)
-            select usual with { Open = open, Size = int.Max(1, (int)double.Round((double)pack.X * pack.Y * laid / open)) }).IfNone(usual);
+            select usual with { Open = open, Size = int.Max(1, (int)double.Round((double)pack.X * pack.Y * laid / open, MidpointRounding.ToEven)) }).IfNone(usual);
 
     private MaterialEdit Packed(MaterialDesign design, PackOrder order)
         => PerSquareMeter(design).Map(order.Reach).Map(reach => Pack.Set(new Vector2((float)reach.Along.Meters.ToDouble(), (float)reach.Up.Meters.ToDouble())) + Open.Set((uint)order.Open)).IfNone(MaterialEdit.Empty);

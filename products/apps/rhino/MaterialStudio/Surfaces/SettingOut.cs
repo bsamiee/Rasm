@@ -172,12 +172,12 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
 
     internal Option<(double Joint, int Count)> Fitted(LaidBond bond, (double At, bool Below) ledge) {
         double rise = ledge.At - Up - (ledge.Below ? bond.Brick.Height : 0d);
-        int count = (int)double.Round(rise / (bond.Brick.Height + bond.Joint.Above));
+        int count = (int)double.Round(rise / (bond.Brick.Height + bond.Joint.Above), MidpointRounding.ToEven);
         return Conversions.Present(count > 1 && rise > count * bond.Brick.Height, (rise / int.Max(count, 1) - bond.Brick.Height, count + (ledge.Below ? 1 : 0)));
     }
 
     internal Seq<(double At, bool Below)> Ledges
-        => toSeq(Faces.Bind(face => face.Ledges).DistinctBy(ledge => (double.Round(ledge.At / Tolerance), ledge.Below)).OrderBy(static ledge => ledge.At)).Strict();
+        => toSeq(Faces.Bind(face => face.Ledges).DistinctBy(ledge => (double.Round(ledge.At / Tolerance, MidpointRounding.ToEven), ledge.Below)).OrderBy(static ledge => ledge.At)).Strict();
 
     // --- [CUTS]
 
@@ -192,7 +192,7 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
     internal IO<LaidRun> Laid(MaterialFinish finish, LaidBond bond) => LaidRun.Read(finish, Placed(finish, bond));
 
     internal IO<Seq<(string Name, double Along, double Narrowest, int Bought)>> Starts(MaterialFinish finish, LaidBond bond)
-        => toSeq(Uprights(Some(bond)).DistinctBy(line => double.Round(Wrapped((this with { Along = line.At }).Start(0, bond.Lead).X, bond.Side) / double.Max(Tolerance, bond.Joint.Beside / 2d)))).Strict()
+        => toSeq(Uprights(Some(bond)).DistinctBy(line => double.Round(Wrapped((this with { Along = line.At }).Start(0, bond.Lead).X, bond.Side) / double.Max(Tolerance, bond.Joint.Beside / 2d), MidpointRounding.ToEven))).Strict()
             .MapM(line => (this with { Along = line.At }).Laid(finish, bond).Map(run => (line.Name, Along: line.At, run.Narrowest, run.Bought)))
             .Map(static starts => toSeq(starts.OrderByDescending(static start => start.Narrowest)).Strict());
 }

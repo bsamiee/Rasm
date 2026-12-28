@@ -180,7 +180,7 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
             let two = doc.Objects.AddBrep(second)
             let prior = RhinoDoc.ActiveDoc?.RuntimeSerialNumber
             from cuts in ObjectEdits.Sections(doc, new ObjectTarget.Ids([two, one]), Plane.WorldXY, nameof(Plane.WorldXY))
-            select (prior, cuts.Map(static cut => double.Round(Assert.IsType<Curve>(cut.Geometry, exactMatch: false).GetLength(), 3)).ToArray(),
+            select (prior, cuts.Map(static cut => double.Round(Assert.IsType<Curve>(cut.Geometry, exactMatch: false).GetLength(), 3, MidpointRounding.ToEven)).ToArray(),
                 RhinoDoc.ActiveDoc?.RuntimeSerialNumber)).Bracket().OnMainThread);
 
         Assert.Equal(before, after);

@@ -99,7 +99,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
             float texel = Size.X / Pixels.Width;
             return PixelExtent.Validated(Across(Print.Sheet.Paper.SizeWidth), Across(Print.Sheet.Paper.SizeHeight)).Map(extent => new SheetView(extent, texel));
 
-            int Across(UnitsNet.Length side) => int.CreateSaturating(double.Round(side.Meters.ToDouble() / texel));
+            int Across(UnitsNet.Length side) => int.CreateSaturating(double.Round(side.Meters.ToDouble() / texel, MidpointRounding.ToEven));
         }
     }
 
@@ -239,7 +239,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     private static void Unpacked(ReadOnlySpan<Vector4> packed, int first, Span<Vector4> dots) {
         for (int i = 0; i < dots.Length; i++) {
             (int at, int bit) = int.DivRem(first + i, 8);
-            dots[i] = new Vector4(new Vector3(((int)float.Round(packed[at].X * byte.MaxValue) >> (7 - bit)) & 1), 1f);
+            dots[i] = new Vector4(new Vector3(((int)float.Round(packed[at].X * byte.MaxValue, MidpointRounding.ToEven) >> (7 - bit)) & 1), 1f);
         }
     }
 }

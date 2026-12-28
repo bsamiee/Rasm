@@ -115,7 +115,7 @@ public closed record CoverageSource {
         public bool Frames { get; init; }
 
         internal ImageFilter.Defects Search(EffectContext context) {
-            float radius = float.Max(1f, float.Round((float)Radius.Pixels(context.Canvas)));
+            float radius = float.Max(1f, float.Round((float)Radius.Pixels(context.Canvas), MidpointRounding.ToEven));
             return new(Threshold, context.Working) { Spots = radius, Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = 5f * radius, Growth = float.Max(1f, radius / 2f) };
         }
 

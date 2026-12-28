@@ -31,7 +31,7 @@ public closed record FaceDivisions {
         (int Around, int Along) least = (HalfTurns(sweep) + 1, HalfTurns(turn) + 1);
         Fin<(int Around, int Along, int Through)> faces = this switch {
             Counts { Around: var around, Along: var along, Through: var through } =>
-                (around, along.IfNone(() => int.Max(least.Along, (int)double.Round(around * turn / sweep))), through),
+                (around, along.IfNone(() => int.Max(least.Along, (int)double.Round(around * turn / sweep, MidpointRounding.ToEven))), through),
             Edges { Longest: > 0d and < double.PositiveInfinity and var longest } => (
                 int.Max(least.Around, Spans(region.Outer.Reach * sweep, longest)),
                 int.Max(least.Along, Spans(region.Outer.Length, longest)),

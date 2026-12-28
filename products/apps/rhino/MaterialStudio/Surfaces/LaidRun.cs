@@ -157,7 +157,7 @@ internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope 
 
             (long, long, long) Rounded(Point3d at) => (Whole(at.X), Whole(at.Y), Whole(at.Z));
 
-            long Whole(double length) => long.CreateSaturating(double.Round(length / tolerance));
+            long Whole(double length) => long.CreateSaturating(double.Round(length / tolerance, MidpointRounding.ToEven));
         }
 
         internal Seq<Polyline> Drawn(STRtree<LineString> lines) {

@@ -88,7 +88,7 @@ public sealed class RingSectionTests {
         Assert.Equal(next, Lengths(-5));
         Assert.Equal(atFoot, Lengths(6));
 
-        Seq<int> Lengths(int place) => units.Filter(unit => unit.Address.Place == place).Map(unit => (int)double.Round(Complex.Abs(unit.Beds[0].Span) * headers / 0.3)).Strict();
+        Seq<int> Lengths(int place) => units.Filter(unit => unit.Address.Place == place).Map(unit => (int)double.Round(Complex.Abs(unit.Beds[0].Span) * headers / 0.3, MidpointRounding.ToEven)).Strict();
     }
 
     [Fact]

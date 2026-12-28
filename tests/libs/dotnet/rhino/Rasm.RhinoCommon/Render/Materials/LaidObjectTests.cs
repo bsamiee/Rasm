@@ -27,7 +27,7 @@ public sealed class LaidObjectTests {
             from measured in Scopes.Acquired(measurement.Measure(doc, placed.Map(static row => new ReachedSurface(row, [])).Strict()))
             from laid in LaidObject.Of(doc, DesignMaterial.Definition.Default, measured[0], measurement.Measures.Reach)
             from compared in IO.lift(() => Assert.All(laid.Stroked(Front(measured[0].Mesh))["repair"],
-                static point => Assert.Equal((0f, -1f), (float.Round(point.position.Z, 4), float.Round(point.facing.Z, 4)))))
+                static point => Assert.Equal((0f, -1f), (float.Round(point.position.Z, 4, MidpointRounding.ToEven), float.Round(point.facing.Z, 4, MidpointRounding.ToEven)))))
             select unit).Bracket()));
 
         static int[] Front(Mesh wall) {

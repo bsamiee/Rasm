@@ -186,7 +186,7 @@ public closed record GivenOutline {
         public Fin<MaterialDomain.Tile> Tile(int texels)
             => from box in Around(Units.Map(static unit => unit.Outline)).ToFin(Fault.Of(MaterialReason.Invalid, nameof(Units)))
                let texel = double.Max(box.Size.X, box.Size.Y) / texels
-               from extent in PixelExtent.Validated((int)double.Round(box.Size.X / texel), (int)double.Round(box.Size.Y / texel))
+               from extent in PixelExtent.Validated((int)double.Round(box.Size.X / texel, MidpointRounding.ToEven), (int)double.Round(box.Size.Y / texel, MidpointRounding.ToEven))
                select new MaterialDomain.Tile(extent) {
                    Width = UnitsNet.Length.FromMeters(texel * extent.Width), Edges = (WrapMode.Clamp, WrapMode.Clamp), OriginMeters = new Vector3((float)box.Min.X, (float)-box.Max.Y, 0f),
                    Surroundings = new() { Outline = this },

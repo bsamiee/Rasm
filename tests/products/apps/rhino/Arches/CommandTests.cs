@@ -426,7 +426,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from stated in IO.lift(() => {
                 Placed<MasonryOpening> opening = Assert.Single(WallOpening.Openings.Read(ArchDocument.Live(doc, cut.Wall)).ThrowIfFail().IfNone([]));
                 Assert.Equal(18d * double.Pi, opening.Value.Outline.Area / (metres * metres), 1e-6);
-                Assert.Equal((0.5, -0.1), (double.Round(opening.Value.Depth / metres, 9), double.Round(opening.Value.Units[0].Kind.Projection / metres, 9)));
+                Assert.Equal((0.5, -0.1), (double.Round(opening.Value.Depth / metres, 9, MidpointRounding.ToEven), double.Round(opening.Value.Units[0].Kind.Projection / metres, 9, MidpointRounding.ToEven)));
                 Assert.Equal(Parts(doc, cut.Arch).Count, opening.Value.Units.Map(static unit => unit.Element).Distinct().Count);
                 RhinoHost.PointsClose(new(1d, 6d, -0.5), opening.ToModel * new Point3d(metres, 6d * metres, 0.5 * metres), doc.ModelAbsoluteTolerance);
             })

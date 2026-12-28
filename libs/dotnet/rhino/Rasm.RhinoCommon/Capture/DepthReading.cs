@@ -109,7 +109,7 @@ public sealed class DepthReading {
                 (false, _) => 0d,
                 (true, > 0d and var span) => (far - depth) / span,
                 (true, _) => 1d,
-            });
+            }, MidpointRounding.ToEven);
         return new PixelView(Area.Size, Area.Width * sizeof(uint), DisplayPixelFormat.Bgra8, MemoryMarshal.AsBytes(shades.AsSpan())).ToBitmap();
     }
 

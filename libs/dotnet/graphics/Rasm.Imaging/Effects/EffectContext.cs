@@ -252,7 +252,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     }
 
     [Description("Times a whole picture was halved to one of this size")]
-    internal static int Halvings(PixelExtent whole, PixelExtent size) => (int)double.Round(double.Log2((double)int.Max(whole.Width, whole.Height) / int.Max(size.Width, size.Height)));
+    internal static int Halvings(PixelExtent whole, PixelExtent size) => (int)double.Round(double.Log2((double)int.Max(whole.Width, whole.Height) / int.Max(size.Width, size.Height)), MidpointRounding.ToEven);
 
     [Description("All of the picture as the effect drawn finds it, with what is known of it and the times it was halved: the one in hand, or in a window its overview")]
     public Fin<(Picture Input, EffectContext Context, int Halvings)> Entire(Picture input)

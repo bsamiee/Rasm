@@ -55,7 +55,7 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
     // --- [REPEAT]
 
     public MaterialPlacement Closing(UnitsNet.Length around, Option<UnitsNet.Length> repeat = default)
-        => (Width || repeat).Map(width => this with { Width = Some(around / double.Max(1d, double.Round((around.Meters / width.Meters).ToDouble()))) }).IfNone(this);
+        => (Width || repeat).Map(width => this with { Width = Some(around / double.Max(1d, double.Round((around.Meters / width.Meters).ToDouble(), MidpointRounding.ToEven))) }).IfNone(this);
 
     protected Vector2d Size(Option<UnitsNet.Length> repeat, LengthUnit units) {
         double width = Quantities.As((Width || repeat).IfNone(static () => UnitsNet.Length.FromMeters(1d)), units);
@@ -116,7 +116,7 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
                sheet.Vertices.UseDoublePrecisionVertices = true;
                sheet.Vertices.AddVertices(corners.Map(corner => local * corner.At));
                _ = sheet.TextureCoordinates.SetTextureCoordinates([.. corners.Map(corner =>
-                   new Point2f(grain * double.Round(corner.Lengths.X / grain), grain * double.Round(corner.Lengths.Y / grain)))]);
+                   new Point2f(grain * double.Round(corner.Lengths.X / grain, MidpointRounding.ToEven), grain * double.Round(corner.Lengths.Y / grain, MidpointRounding.ToEven)))]);
                _ = sheet.Faces.AddFaces(faces.Zip(faces.Scan(0, static (at, face) => at + face.Count), static (face, at) => new MeshFace(at, at + 1, at + 2, at + face.Count - 1)));
                return sheet.Vertices.CombineIdentical(ignoreNormals: true, ignoreAdditional: false);
            })

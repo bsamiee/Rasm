@@ -158,7 +158,7 @@ internal static class Wording {
                 select Write(culture, "Files.Light", ("peak", Nits(peak)), ("average", Nits(average)))).ToSeq()
             + file.Mastered.Map(display => Write(culture, "Files.GradedOn", ("peak", Nits(display.Peak)))).ToSeq();
 
-        static double Nits(UnitsNet.Luminance level) => double.Round(level.Nits.ToDouble());
+        static double Nits(UnitsNet.Luminance level) => double.Round(level.Nits.ToDouble(), MidpointRounding.ToEven);
     }
 
     public static string FormatBytes(long bytes, CultureInfo culture) => bytes.Bytes().Humanize(culture);

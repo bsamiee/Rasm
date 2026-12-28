@@ -113,13 +113,13 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                    .Rows(wanted.Faces, static (rows, face) => rows.Integer((int)face.ComponentIndexType).Integer(face.Index)));
                Seq<UInt128> others = toSeq(keys.Filter(other => other.Path != row.Path && neighbors.Roles(tolerances, row.Body.Bounds, other.Body.Bounds) is not NeighborRoles.None)
                    .Map(static other => other.Key).Order()).Strict();
-               return new Wall(row.Body, wanted.Faces, texel, alone, ContentKeys.Of("Neighbors", hash => hash.Integer(alone).Rows(ground.ToSeq(), (rows, altitude) => rows.Number(double.Round(altitude / tolerances.Absolute))).Rows(others, static (rows, key) => rows.Integer(key))));
+               return new Wall(row.Body, wanted.Faces, texel, alone, ContentKeys.Of("Neighbors", hash => hash.Integer(alone).Rows(ground.ToSeq(), (rows, altitude) => rows.Number(double.Round(altitude / tolerances.Absolute, MidpointRounding.ToEven))).Rows(others, static (rows, key) => rows.Integer(key))));
            })).Strict());
 
     private static UInt128 Key(BoundedObject body)
         => ContentKeys.Of("BoundedObject", hash => body.Object.Path.Fold(hash, static (rows, id) => rows.Id(id))
             .Integer(body.Object.Object.Geometry.DataCRC(0u))
-            .Rows(toSeq(Range(0, 12)), (rows, entry) => rows.Number(double.Round(body.Object.Placement[entry / 4, entry % 4], 9))));
+            .Rows(toSeq(Range(0, 12)), (rows, entry) => rows.Number(double.Round(body.Object.Placement[entry / 4, entry % 4], 9, MidpointRounding.ToEven))));
 
     // --- [MEASURES]
 
@@ -199,7 +199,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             : Fault.Unless(placement.DecomposeAffine(out Vector3d _, out Transform turn, out Transform basis, out Vector3d sizes), RhinoReason.Invalid, placement).Map(_ => {
                 Transform stretch = basis * Transform.Diagonal(sizes) * basis.Transpose();
                 return (Enumerable.Range(0, 9).Aggregate(Transform.Identity, (rounded, entry) => {
-                    rounded[entry / 3, entry % 3] = double.Round(stretch[entry / 3, entry % 3], 9);
+                    rounded[entry / 3, entry % 3] = double.Round(stretch[entry / 3, entry % 3], 9, MidpointRounding.ToEven);
                     return rounded;
                 }), turn);
             });

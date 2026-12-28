@@ -71,7 +71,7 @@ internal static class AppleMovies {
                 return new Movie(new AVAssetImageGenerator(asset) {
                     AppliesPreferredTrackTransform = true, RequestedTimeToleranceBefore = CMTime.Zero, RequestedTimeToleranceAfter = CMTime.Zero,
                     DynamicRangePolicy = AVAssetImageGeneratorDynamicRangePolicy.DynamicRangePolicyMatchSource,
-                }, track.TimeRange.Start.Seconds, rate, int.Max(1, (int)double.Round(track.TimeRange.Duration.Seconds * rate)),
+                }, track.TimeRange.Start.Seconds, rate, int.Max(1, (int)double.Round(track.TimeRange.Duration.Seconds * rate, MidpointRounding.ToEven)),
                     toSeq(track.FormatDescriptions).Head.Map(Stated).IfNone(FileMetadata.Empty));
             });
         }).Run().Flatten();
