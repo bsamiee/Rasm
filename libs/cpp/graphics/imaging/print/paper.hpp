@@ -18,6 +18,16 @@ namespace graphics::imaging {
 
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t {
+    rip_table_steps = 256U,
+    rip_table_run = 16U,
+    rip_table_runs = rip_table_steps / rip_table_run,
+    rip_table_width MEANING("Points of the path, then the circle around each run of them, then the length of the whole, the side torn away and whether it starts inside the sheet") = rip_table_steps
+        + rip_table_runs + 1U
+};
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sheet_lighting {

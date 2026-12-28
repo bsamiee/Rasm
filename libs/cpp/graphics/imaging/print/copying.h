@@ -9,11 +9,7 @@
 #include "graphics/shading/random/hash.h"
 #include "sheet_light.h"
 #include "variation.h"
-#ifdef __METAL_VERSION__
-#include "graphics/imaging/filters/downsampling.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/textures.h"
-#else
+#ifndef __METAL_VERSION__
 #include <stddef.h>
 #endif
 
@@ -96,7 +92,7 @@ typedef struct SUBJECT(tone) Imaging_page_photograph {
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Lean of the phone from looking straight down");
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Side of the page the phone leans toward");
     float roll PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the photograph around the line of sight");
-    shading_camera_lens projection MEANING("Lens as it draws the page. The plan takes the pixels from the photograph asked for, and the image plane from the focus where its size is 0");
+    shading_camera_lens projection SUPPLIED("Lens as it draws the page. The plan takes the pixels from the photograph asked for, and the image plane from the focus where its size is 0");
     Lens_focus focus MEANING("Sharp at the place the lens looks at where its distance is 0");
     float spine PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Place of the spine, in widths of the spread from its middle");
     float rise PARAMETER(parameter_unit_meter, 0.0F, 0.08F, "Height of the hump each page makes beside the spine, 0 for a loose sheet") USUAL(0.0F, 0.02F);
@@ -177,38 +173,5 @@ typedef struct Photographed_page {
 #ifdef __cplusplus
 }
 #endif
-
-#endif
-
-#ifdef __METAL_VERSION__
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto softened(const metal::texture2d<float, metal::access::sample> picture, const float2 uv, const float deviation) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::nearest, metal::address::clamp_to_edge);
-    constexpr float spline = 1.0F / 3.0F;
-    const float variance = deviation * deviation;
-    const float level = metal::min(cubic_bspline_level(variance, imaging_downsample_variance), float(picture.get_num_mip_levels() - 1U));
-    const auto smoothed = [&](const float held) {
-        const float2 size = float2(texture_extent(picture, uint(held)));
-        return cubic_bspline_taps([&](const float2 at, const float weight) { return picture.sample(linear, at / size, metal::level(held)) * weight; }, uv * size - 0.5F, bool2(true));
-    };
-    const float finer = metal::floor(level);
-    const float share = variance < spline ? variance / spline : level - finer;
-    const float4 near = variance < spline ? picture.sample(linear, uv, metal::level(0.0F)) : smoothed(finer);
-    return share > 0.0F ? metal::mix(near, smoothed(variance < spline ? 0.0F : finer + 1.0F), share) : near;
-}
-
-static inline auto settled_debris(const Scan_debris debris, const float2 point, const float texel, const uint field) -> float {
-    const auto settled = [&](const Scattered_marks marks, const uint stream) { return scattered(marks, point, texel, branch(field, stream)).covered; };
-    return metal::max3(settled(debris.dust, 9U), settled(debris.hairs, 10U), settled(debris.flakes, 17U));
-}
-
-static inline auto page_picture(const metal::texture2d<float, metal::access::sample> picture, const float2 uv, const float deviation) -> float4 {
-    constexpr float box = 0.29F;
-    const float2 past = (metal::abs(uv - 0.5F) - 0.5F) * float2(texture_extent(picture));
-    const float width = metal::max(deviation, box);
-    return metal::all(past < 4.0F * width) ? softened(picture, uv, deviation) * (normal_survival(past.x / width) * normal_survival(past.y / width)) : float4(0.0F);
-}
 
 #endif

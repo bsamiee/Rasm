@@ -5,7 +5,6 @@
 #include "inks.h"
 #include "paper.h"
 #include "processes.h"
-#include "tearing.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
