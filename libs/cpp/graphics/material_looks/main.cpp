@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -68,32 +69,35 @@ template <auto Destroy, typename Made>
 auto made_by(std::invocable<Made**, const material_error**> auto call) -> std::expected<std::unique_ptr<Made, std::constant_wrapper<Destroy>>, std::string> {
     Made* made{};
     const material_error* error{};
-    call(&made, &error);
+    const auto status = call(&made, &error);
     const std::unique_ptr<const material_error, std::constant_wrapper<material_error_destroy>> held{error};
     std::unique_ptr<Made, std::constant_wrapper<Destroy>> owned{made};
-    return held == nullptr ? std::expected<decltype(owned), std::string>{std::move(owned)} : std::unexpected{std::format("{} {}", held->place, held->message)};
+    return status == material_status_done ? std::expected<decltype(owned), std::string>{std::move(owned)}
+                                          : std::unexpected{held ? std::format("{} {}", held->place, held->message) : std::format("Material request failed ({})", std::to_underlying(status))};
 }
 
 auto done_by(std::invocable<const material_error**> auto call) -> std::expected<void, std::string> {
     const material_error* error{};
-    call(&error);
+    const auto status = call(&error);
     const std::unique_ptr<const material_error, std::constant_wrapper<material_error_destroy>> held{error};
-    return held == nullptr ? std::expected<void, std::string>{} : std::unexpected{std::string{held->message}};
+    return status == material_status_done ? std::expected<void, std::string>{}
+                                          : std::unexpected{held ? std::string{held->message} : std::format("Material request failed ({})", std::to_underlying(status))};
 }
 
 auto design_of(const material_library& library, std::string_view text) {
-    return made_by<material_design_destroy, material_design>([&](material_design** design, const material_error** error) { material_design_read(&library, text.data(), text.size(), design, error); });
+    return made_by<material_design_destroy, material_design>(
+        [&](material_design** design, const material_error** error) { return material_design_read(&library, text.data(), text.size(), design, error); });
 }
 
 auto program_of(const material_design& design) {
     return made_by<material_program_destroy, material_program>(
-        [&](material_program** program, const material_error** error) { material_design_compile(&design, nullptr, 0U, nullptr, program, error); });
+        [&](material_program** program, const material_error** error) { return material_design_compile(&design, nullptr, 0U, nullptr, program, error); });
 }
 
 auto bake_of(material_program& program, const material_domain& domain) {
     constexpr scheduling_pace whole{.share = 1.0F};
     return made_by<material_bake_destroy, material_bake>(
-        [&](material_bake** bake, const material_error** error) { material_bake_create(&program, nullptr, &domain, nullptr, 0.0F, whole, bake, error); });
+        [&](material_bake** bake, const material_error** error) { return material_bake_create(&program, nullptr, &domain, nullptr, 0.0F, whole, bake, error); });
 }
 
 // --- [LISTING]
@@ -128,7 +132,7 @@ auto closed(float side, material_tile_sizes sizes) -> float {
 auto domain_of(material_program& program) -> std::expected<material_domain, std::string> {
     const material_spacing* first{};
     std::size_t count{};
-    return done_by([&](const material_error** error) { material_program_spacings_read(&program, &first, &count, error); }).transform([&] {
+    return done_by([&](const material_error** error) { return material_program_spacings_read(&program, &first, &count, error); }).transform([&] {
         const auto steps = data::outcomes::borrowed(first, count) | std::views::transform(&material_spacing::steps) | std::ranges::to<std::vector>();
         const auto stated = material_program_domain_read(&program, 0.0F, columns, columns);
         const auto side = stated.placement.texel * static_cast<float>(columns);
@@ -140,9 +144,7 @@ auto domain_of(material_program& program) -> std::expected<material_domain, std:
 
 // --- [PICTURE]
 
-auto encoded(float linear) -> std::uint8_t {
-    return static_cast<std::uint8_t>(std::lround(255.0F * shading_srgb_encoded(std::clamp(linear, 0.0F, 1.0F))));
-}
+auto encoded(float linear) -> std::uint8_t { return static_cast<std::uint8_t>(std::lround(255.0F * shading_srgb_encoded(std::clamp(linear, 0.0F, 1.0F)))); }
 
 auto stored(std::span<const packed_float4> texels, std::uint32_t rows, const std::filesystem::path& file) -> std::expected<void, std::string> {
     const auto lanes = texels
@@ -220,13 +222,13 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
         const material_plane plane{.texture = &memory, .lanes = {color(0U), color(1U), color(2U), {.property = material_property_coverage}}, .lane_count = 4U};
         const material_window window{.planes = &plane, .plane_count = 1U};
         return bake_of(*program, domain)
-            .and_then([&](const auto& bake) { return done_by([&](const material_error** error) { material_bake_write(bake.get(), &window, nullptr, 0U, nullptr, nullptr, error); }); })
+            .and_then([&](const auto& bake) { return done_by([&](const material_error** error) { return material_bake_write(bake.get(), &window, nullptr, 0U, nullptr, nullptr, error); }); })
             .and_then([&] {
                 const auto name = std::format("{}.webp", shown.key());
                 const auto width = domain.placement.texel * static_cast<float>(columns);
                 Appearance_measurement seen{};
                 return done_by([&](const material_error** error) {
-                    material_appearance_measure(texels.data(), columns, rows, width, &seen, error);
+                    return material_appearance_measure(texels.data(), columns, rows, width, &seen, error);
                 }).and_then([&] {
                       return stored(texels, rows, pictures / name);
                   }).transform([&] {
@@ -291,14 +293,16 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-auto main(int count, char** words) -> int {
+auto main(int count, char** words) -> int try {
     const auto arguments = data::outcomes::borrowed(words, static_cast<std::size_t>(count));
     std::ifstream shaders{arguments[2]};
-    material_library* opened{};
-    material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, &opened, nullptr);
-    const std::unique_ptr<material_library, std::constant_wrapper<material_library_destroy>> library{opened};
+    const auto library = graphics::materials::made_by<material_library_destroy, material_library>(
+        [](material_library** opened, const material_error** error) static { return material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, opened, error); });
     const auto chosen = arguments.subspan(3U) | std::ranges::to<std::vector<std::string>>();
-    const auto refused = graphics::materials::write_looks(*library, arguments[1], std::string{std::istreambuf_iterator<char>{shaders}, {}}, chosen);
+    const auto refused = library ? graphics::materials::write_looks(**library, arguments[1], std::string{std::istreambuf_iterator<char>{shaders}, {}}, chosen) : std::vector{library.error()};
     std::ranges::for_each(refused, [](const std::string& reason) static { std::println(stderr, "{}", reason); });
-    return EXIT_SUCCESS;
+    return library ? EXIT_SUCCESS : EXIT_FAILURE;
+} catch (const std::exception& caught) {
+    std::fputs(caught.what(), stderr);
+    return EXIT_FAILURE;
 }
