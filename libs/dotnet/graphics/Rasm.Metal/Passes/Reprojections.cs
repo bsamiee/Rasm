@@ -5,6 +5,7 @@ using Rasm.Imaging.Depth;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Reconstruction;
 using static Rasm.Metal.Pictures.KernelRecord;
 
 namespace Rasm.Metal.Passes;
@@ -54,8 +55,7 @@ internal static class Reprojections {
                 select (Work)(record.motion.reach is 0f || blur.Taps is 1
                     ? Dispatch(new KernelRecord(ShaderFunction.PresentCopy), [blur.Picture])
                     : Dispatch(KernelRecord.Of(record).Called(ShaderFunction.CameraMotionBlur) with { Constants = DepthPicture }, [blur.Picture, blur.Motion, maxima, depth])),
-            Reprojection.Velocity moved =>
-                Dispatch(new Frame_motion { current = moved.Current.Metric(), previous = moved.Previous.Parameters() }, [moved.Depth]),
+            Reprojection.Velocity moved => Work.Transform(moved.Depth, moved, AccumulatedPicture.Moved),
             Reprojection.Flow { Settings: var settings } flow =>
                 from valid in Fault.Unless(settings is {
                     Contrast: > 0f and <= 1f, Outlier: > 0f and <= 1f, Steps: > 0 and <= (int)InternalMetalTypes.imaging_flow_most_steps,

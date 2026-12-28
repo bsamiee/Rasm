@@ -3,6 +3,8 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Depth;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
@@ -19,13 +21,18 @@ internal static unsafe class AccumulatedPicture {
                .MapM(rows => Rows(scope, rows))
            from stream in scope.Step(ReconstructedPicture.Layer(pass), GraphicsStream.Create)
            from cleared in when(!stream.Continues, IO.lift(stream.State.Cleared)).As()
-           let operation = new PlannedOperation(
-               BundledNativeLibrary.Export(nameof(Planners.reconstruction_history_plan)), pins => (nint)pins.Of<Frame_history>(new[] { Record(layer) }), extent,
-               [Given(history_role.light, source.Texture), .. guides, .. objects, Given(history_role.picture, destination.Texture) with { Filled = false }]) {
-               Wanted = 1UL << (int)history_role.picture, Stream = Some(stream.State),
-           }
-           from recorded in scope.Record([operation], pass)
+           from recorded in scope.Record([Planned(layer, extent, history_role.picture, destination, [Given(history_role.light, source.Texture), .. guides, .. objects]) with { Stream = Some(stream.State) }], pass)
            select unit;
+
+    internal static IO<Unit> Moved(CommandScope scope, Reprojection.Velocity moved, MPSImage depth, MPSImage motion)
+        => from extent in IO.lift(motion.Dimensions)
+           let layer = new ViewReconstruction.Accumulated(moved.Depth, new CameraMotion(moved.Current, moved.Previous), NodaTime.Duration.Zero)
+           from recorded in scope.Record([Planned(layer, extent, history_role.motion, motion, [Given(history_role.depth, depth.Texture)])], moved)
+           select unit;
+
+    private static PlannedOperation Planned(ViewReconstruction.Accumulated layer, PixelExtent extent, history_role wanted, MPSImage destination, Seq<PlannedResource> given)
+        => new(BundledNativeLibrary.Export(nameof(Planners.reconstruction_history_plan)), pins => (nint)pins.Of<Frame_history>(new[] { Record(layer) }), extent,
+            given.Add(Given(wanted, destination.Texture) with { Filled = false })) { Wanted = 1UL << (int)wanted };
 
     // --- [INPUTS]
 
