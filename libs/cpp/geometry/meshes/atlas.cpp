@@ -335,13 +335,13 @@ auto followed(const Atlas& atlas, const Beside& beside, const Eigen::Vector2f& c
         return Continued{
             .place = place,
             .chart = atlas.charts->stated(triangle),
-            .site = {.body = body, .triangle = end.triangle, .weights = {.x = end.weights.y(), .y = end.weights.z()}, .coverage = -1.0F},
+            .site = {.body = body, .triangle = end.triangle, .weights = {end.weights.y(), end.weights.z()}, .coverage = -1.0F},
             .row =
                 {.column = static_cast<std::uint32_t>(center.x()),
                     .row = static_cast<std::uint32_t>(center.y()),
-                    .texel = {.x = texel.x(), .y = texel.y()},
-                    .right = {.x = turn(0, 0), .y = turn(1, 0)},
-                    .down = {.x = turn(0, 1), .y = turn(1, 1)}},
+                    .texel = {texel.x(), texel.y()},
+                    .right = {turn(0, 0), turn(1, 0)},
+                    .down = {turn(0, 1), turn(1, 1)}},
             .ways = end.axes * Eigen::Vector2f{1.0F, -1.0F}.asDiagonal()
         };
     };
@@ -491,7 +491,7 @@ auto Atlas::draw(std::size_t index, const mesh_window& window, std::uint32_t bod
             site = {
                 .body = nearer ? body : site.body,
                 .triangle = nearer ? triangle : site.triangle,
-                .weights = nearer ? packed_float2{.x = inner.y(), .y = inner.z()} : site.weights,
+                .weights = nearer ? packed_float2{inner.y(), inner.z()} : site.weights,
                 .coverage = std::min(1.0F, site.coverage + area)
             };
             held = std::max(held, claim);
