@@ -1,5 +1,6 @@
 """Compare captured or formed visual work with a reference and keep each study."""
 
+from collections.abc import AsyncIterable
 from contextlib import nullcontext
 from importlib import metadata
 from itertools import chain
@@ -8,6 +9,7 @@ import sys
 from typing import Annotated, Final
 from uuid import uuid4
 
+import anyio
 from anyio import CapacityLimiter, run_process
 from cyclopts import App, config, Parameter
 from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
@@ -32,6 +34,27 @@ from rasm.records.fields import Name
 
 RECORD: Final = Path("tests/libs/cpp/graphics/materials/grades.jsonl")
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def written(outcomes: AsyncIterable[Outcome[object]] | None, /) -> int:
+    """Writes each result as one JSON line and each fault as one line of its own as they arrive, and answers 1 after a fault."""
+
+    async def lines(outcomes: AsyncIterable[Outcome[object]], /) -> int:
+        status = 0
+        async for outcome in outcomes:
+            match outcome:
+                case Ok(value):
+                    sys.stdout.buffer.write(msgspec.json.encode(value, enc_hook=str) + b"\n")
+                    sys.stdout.flush()
+                case Error(faults):
+                    sys.stderr.writelines(f"{fault.message}\n" for fault in faults)
+                    status = 1
+        return status
+
+    return 0 if outcomes is None else anyio.run(lines, outcomes)
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _DISTRIBUTION: Final = metadata.distribution(__name__.rpartition(".")[0])
@@ -39,6 +62,7 @@ _DISTRIBUTION: Final = metadata.distribution(__name__.rpartition(".")[0])
 app = App(
     name=_CONSOLE.name, help=_DISTRIBUTION.metadata["Summary"], version=_DISTRIBUTION.version, default_parameter=Parameter(negative=()), config=config.Env(f"{_CONSOLE.name.upper()}_", command=False)
 )
+app.command(f"{__name__.rpartition('.')[0]}.rendering.pictures:draw", help="Draw subjects square on at any width and light.", result_action=(written, "sys_exit"))
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
