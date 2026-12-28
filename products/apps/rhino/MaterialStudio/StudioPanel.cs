@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using MaterialStudio.Delivery;
 using MaterialStudio.Editing;
 using MaterialStudio.Library;
+using MaterialStudio.Repairs;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -31,6 +32,7 @@ namespace MaterialStudio;
 internal static class StudioTools {
     internal static Key Find { get; } = new Key.Named(nameof(Find));
     internal static Key Edit { get; } = new Key.Named(nameof(Edit));
+    internal static Key Paint { get; } = new Key.Named(nameof(Paint));
     internal static Key Place { get; } = new Key.Named(nameof(Place));
 
     internal static StateScope<StudioState, MaterialFinish> Finished { get; } = new(static state => state.Finish) {
@@ -66,6 +68,7 @@ internal static class StudioTools {
         new Tool<StudioState>(nameof(Edit), [s_material, StateEditor.Library, StateEditor.States, .. PhysicalEditor.Groups, MixEditor.Mix, JointEditor.Joints, HistoryEditor.Age, Building.Guide, Controls]) {
             Key = Edit, Help = "Find a control", Shown = static state => state.Appearance.IsSome,
         },
+        new Tool<StudioState>(nameof(Paint), RepairBrush.Groups) { Key = Paint, Shown = static state => state.Stored.IsSome && state.Finish.IsSome },
         new Tool<StudioState>("Compare", Comparison.Groups) { Shown = static state => state.Appearance.IsSome },
         new Tool<StudioState>(nameof(Place), Placement.Groups) { Key = Place, Shown = static state => state.Appearance.IsSome },
         new Tool<StudioState>("Send", MaterialFiles.Groups),
@@ -105,7 +108,7 @@ internal static class StudioPanel {
         Presentation = new(nameof(MaterialStudio)) { Caption = "Material Studio" },
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
-        Model = static state => Placement.Model(state) + Reach.Outlined(state),
+        Model = static state => Placement.Model(state) + RepairBrush.Outlined(state) + Reach.Outlined(state),
         Subjects = static state => state.Selected.Map(static row => row.Bounds),
         Drafted = Some(StudioState.Drafted),
         Observe = StudioState.Observe,

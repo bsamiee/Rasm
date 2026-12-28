@@ -1,3 +1,4 @@
+using MaterialStudio.Repairs;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -87,9 +88,13 @@ internal static class HistoryEditor {
 
     private static Option<AgedHistory> Read(MaterialDesign design)
         => design.Step(Years).Bind(static step => step.Record<field_value>())
-            .Map(value => new AgedHistory(value.value.X, value.most, Amounts(design).Choose(member => member.Read(design)
+            .Map(value => new AgedHistory(value.value.X, value.most, (Amounts(design).Choose(member => member.Read(design)
                 .Filter(static amount => amount.Following.Exists(static held => !held.Response.Knots.IsEmpty))
-                .Map(amount => new AgedEvent(member.Key, member.Section.Head.IfNone(member.Name), amount))).Strict()));
+                .Map(amount => new AgedEvent(member.Key, member.Section.Head.IfNone(member.Name), amount))) + Repaired(design)).Strict()));
+
+    private static Seq<AgedEvent> Repaired(MaterialDesign design)
+        => RepairEvent.Of(design).Choose(static held => held.Dated.Map(dated => new AgedEvent(new Key.Named(held.Strokes), held.Name,
+            new Driven<double>(1d).Follow(new Key.Named(Years), Some(new Response<double>(new Knot<double>(dated.Date, 0d), new Knot<double>(dated.Date, 1d)))))));
 
     private static Seq<Property<MaterialDesign, Driven<double>>> Amounts(MaterialDesign design)
         => design.Followers(Years).Choose(static field => Optional(field as Field<MaterialDesign, Driven<double>>)).Map(static field => field.Member);
@@ -97,7 +102,12 @@ internal static class HistoryEditor {
     private static Fin<MaterialDesign> Written(MaterialDesign design, AgedHistory next)
         => from held in Read(design).ToFin(Fault.Of(RhinoReason.Missing, Years))
            from dated in next.Years.Equals(held.Years) ? design : design.Edit(MaterialEdit.Set($"{Years}.{nameof(field_value.value)}", Seq(next.Years, next.Years, next.Years, next.Years)))
-           from changed in next.Events.Filter(aged => !held.Events.Exists(earlier => earlier == aged)).FoldM(dated, static (made, aged) =>
-               Amounts(made).Find(member => member.Key == aged.Control).ToFin(Fault.Of(RhinoReason.Missing, aged.Name)).Bind(member => member.Written(made, aged.Amount))).As()
+           from changed in next.Events.Filter(aged => !held.Events.Exists(earlier => earlier == aged)).FoldM(dated, static (made, aged) => Changed(made, aged)).As()
            select changed;
+
+    private static Fin<MaterialDesign> Changed(MaterialDesign design, AgedEvent aged)
+        => (from held in RepairEvent.Of(design).Find(held => aged.Control == new Key.Named(held.Strokes))
+            from knot in aged.Amount.Following.Bind(static course => course.Response.Knots.Head)
+            select held.At(design, knot.At)).IfNone(() =>
+                Amounts(design).Find(member => member.Key == aged.Control).ToFin(Fault.Of(RhinoReason.Missing, aged.Name)).Bind(member => member.Written(design, aged.Amount)));
 }
