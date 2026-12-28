@@ -206,7 +206,7 @@
         },
         "travertine_azarshahr": {
             "base": "travertine_classico",
-            "source": "Red travertine of Azarshahr, East Azerbaijan. Bands of brown and light-brown calcite alternate with porous layers, and its open porosity is above that of the gray kind (doi 10.1007/s12665-018-7284-1 as abstracted). Iron raises it from the classico. Colors are estimates",
+            "source": "Red travertine of Azarshahr, East Azerbaijan. Bands of brown and light-brown calcite alternate with porous layers, and its open porosity is above that of the gray kind (Durability assessment of Gerdoi and red travertines from Azarshahr, researchgate 323612058, read in a search excerpt). Iron raises it from the classico. Colors are estimates",
             "layering": { "beds": { "thickness": 0.016, "extent": 26.0 }, "laminae": { "thickness": 0.0014 } },
             "minerals": {
                 "calcite": { "body": { "color": [0.5, 0.2, 0.12] } },
