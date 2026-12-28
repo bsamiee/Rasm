@@ -49,7 +49,9 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_specular MEANING("Light its face mirrors straight on, then its roughness"),
     print_role_transmission MEANING("Light it passes from behind, then the share of metal in its face"),
     print_role_sheet MEANING("Printed sheet in the light it hangs in, premultiplied"),
-    print_role_inks MEANING("Solved inks, a row for each plate, as a halftone drawn in a color step reads them beside films and thresholds")
+    print_role_inks MEANING("Solved inks, a row for each plate, as a halftone drawn in a color step reads them beside films and thresholds"),
+    print_role_passed MEANING("Light the inks of a print pass once, without their sheet"),
+    print_role_back MEANING("Print on the back of the sheet, as print_role_passed of its own plan holds it for the place seen from behind, whose center lies across from this one")
 } print_role;
 
 typedef struct Print_head {
@@ -65,7 +67,7 @@ typedef struct Print_proof {
     uint32_t columns SUPPLIED("Pixels of the picture and its separations, over the whole printed size");
     uint32_t rows SUPPLIED("Rows of them");
     uint32_t exposed_rows SUPPLIED("Rows of dots in one image of the setter, 0 for all from its first row on");
-    const Print_head* _Nullable head MEANING("Print head that sets fixed marks in place of the screens, null for plates");
+    Print_head head MEANING("Print head that sets fixed marks in place of the screens. Plates print where its resolution is 0");
     const Plate_setter* _Nullable setter MEANING("Setter whose dots the plates are exposed at, read where they are asked for");
     Viewing_lamp lamp;
     Whole_sheet sheet MEANING("The plan counts its rows");

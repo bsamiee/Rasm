@@ -32,7 +32,7 @@ struct Plate_steps {
         const uint shared = plates[index].shared;
         const auto first = [&] {
             return fold(Steps<plate_limit_count>(index), index, [&](const uint at, const uint held) {
-                return held == index && plates[at].source == plate_source_color && plates[at].shared == shared ? at : held;
+                return held == index && plates[at].tones == plate_source_color && plates[at].shared == shared ? at : held;
             });
         };
         return shared > 0U ? first() : index;
@@ -40,7 +40,7 @@ struct Plate_steps {
 
     template <typename Step>
     auto each_color(const float start, const Step step) const -> float {
-        return fold(Steps<plate_limit_count>(count), start, [&](const uint index, const float held) { return plates[index].source == plate_source_color ? step(index, held) : held; });
+        return fold(Steps<plate_limit_count>(count), start, [&](const uint index, const float held) { return plates[index].tones == plate_source_color ? step(index, held) : held; });
     }
 };
 
@@ -83,7 +83,7 @@ struct Separation {
     template <typename Tones>
     auto tone(const uint index, const Tones tones, const float cover) const -> float {
         const device Print_plate& plate = job.plates[index];
-        switch (plate.source) {
+        switch (plate.tones) {
         case plate_source_color:
             return tones(index);
         case plate_source_inks:
@@ -166,7 +166,7 @@ inline auto constrained(const metal::float3x3 normal, const float4 edge, const f
 }
 
 inline auto plate_tone(const device Print_plate& plate, const float solved, const float alpha, const metal::texture2d_array<float, metal::access::sample> artwork, const float2 uv) -> float {
-    switch (plate.source) {
+    switch (plate.tones) {
     case plate_source_color:
     case plate_source_inks:
         return solved * alpha;
@@ -225,12 +225,12 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const float limit = metal::max(settings.ink_limit, 0.0F);
 
     metal::array<uint, plate_limit_count> leads;
-    each(Steps<plate_limit_count>(count), [&](const uint index) { leads[index] = plates[index].source == plate_source_color ? job.lead(index) : index; });
+    each(Steps<plate_limit_count>(count), [&](const uint index) { leads[index] = plates[index].tones == plate_source_color ? job.lead(index) : index; });
 
     const auto kept_within = [&](const auto tones) {
         const float2 totals = fold(Steps<plate_limit_count>(count), float2(0.0F), [&](const uint index, const float2 held) {
             const bool dark = plates[index].neutral > 0.0F;
-            return plates[index].source == plate_source_color ? held + tones(index) * float2(float(dark), float(!dark)) : held;
+            return plates[index].tones == plate_source_color ? held + tones(index) * float2(float(dark), float(!dark)) : held;
         });
         return float2(metal::min(1.0F, safe_div(limit, totals.x, 1.0F)), metal::saturate(safe_div(limit - metal::min(totals.x, limit), totals.y, 1.0F)));
     };
@@ -278,18 +278,18 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
             const uint index = count - 1U - above;
             const Layer_rate rate = rates[index];
             const float3 change = perceived(traced.kept * rate.changed + traced.thinned * rate.refused);
-            each(Steps<1U>(uint(plates[index].source == plate_source_color)), [&](const uint) { changes[leads[index]] += float4(change, 1.0F) * slope(index); });
-            each(Steps<1U>(uint(plates[index].source == plate_source_inks)), [&](const uint) {
+            each(Steps<1U>(uint(plates[index].tones == plate_source_color)), [&](const uint) { changes[leads[index]] += float4(change, 1.0F) * slope(index); });
+            each(Steps<1U>(uint(plates[index].tones == plate_source_inks)), [&](const uint) {
                 const float turn = curved(plates[index].curve, metal::min(cover + step, 1.0F)) - curved(plates[index].curve, metal::max(cover - step, 0.0F));
                 each(Steps<plate_limit_count>(count), [&](const uint color) {
-                    const float share = plates[color].source == plate_source_color ? (1.0F - cover) / metal::max(1.0F - tones(color), step) * slope(color) : 0.0F;
+                    const float share = plates[color].tones == plate_source_color ? (1.0F - cover) / metal::max(1.0F - tones(color), step) * slope(color) : 0.0F;
                     changes[leads[color]] += float4(change * (share * turn / (2.0F * step)), 0.0F);
                 });
             });
             return Traced_light{traced.kept * rate.kept, traced.kept * rate.thinned + traced.thinned * rate.held};
         });
 
-        const auto leading = [&](const uint index) { return plates[index].source == plate_source_color && leads[index] == index; };
+        const auto leading = [&](const uint index) { return plates[index].tones == plate_source_color && leads[index] == index; };
         const float total = job.each_color(0.0F, [&](const uint index, const float held) { return held + tones(index); });
         const auto solved = [&](const bool full, const auto open) {
             struct System {
@@ -373,7 +373,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const auto darkness = [&](const float2 step) {
         const auto tones_at = [&](const uint group) { return toned(step, group); };
         return fold_plates(process, 0.0F, tones_at, [&](const uint index, const uint lane, const float4 tones, const float held) {
-            return plates[index].source == plate_source_color ? held + tones[lane] * inks.read(uint2(ink_table_facing, index)).w : held;
+            return plates[index].tones == plate_source_color ? held + tones[lane] * inks.read(uint2(ink_table_facing, index)).w : held;
         });
     };
     const float trap = process.separation.trap;
@@ -394,7 +394,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
                 return growth > 0.0F ? metal::max(held, tone) : metal::min(held, tone);
             });
         };
-        const auto changed = [&] { return plates[index].growth != 0.0F ? reached(plates[index].growth) : plates[index].source == plate_source_color ? under[lane] : own[lane]; };
+        const auto changed = [&] { return plates[index].growth != 0.0F ? reached(plates[index].growth) : plates[index].tones == plate_source_color ? under[lane] : own[lane]; };
         return index < count ? changed() : 0.0F;
     };
     output.write(float4(grown(0U), grown(1U), grown(2U), grown(3U)), position.xy, position.z);

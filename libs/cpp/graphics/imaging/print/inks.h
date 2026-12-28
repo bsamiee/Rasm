@@ -100,6 +100,10 @@ PRESET metal_sampled_spectrum reflectance_cream_paper SOURCE("zenodo.org/records
 PRESET metal_sampled_spectrum reflectance_white_board SOURCE("zenodo.org/records/3269922 paper400_700_10.tar.gz cardboardsce.asc line 112: unnamed white board") = {
     .shortest = 0.38F, .interval = 0.025F, .values = {0.6712F, 0.7114F, 0.8409F, 0.8628F, 0.8729F, 0.8826F, 0.8888F, 0.8968F, 0.9033F, 0.911F, 0.917F, 0.9225F, 0.9255F, 0.9286F, 0.9286F, 0.9286F}
 };
+PRESET metal_sampled_spectrum reflectance_rag_paper SOURCE(
+    "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: bare sheet of cotton rag") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.415F, 0.7048F, 0.8682F, 0.8869F, 0.9044F, 0.9096F, 0.9122F, 0.9127F, 0.9257F, 0.9322F, 0.9342F, 0.9374F, 0.938F, 0.9398F, 0.9381F, 0.9381F}
+};
 
 // --- [INK_SPECTRA]
 

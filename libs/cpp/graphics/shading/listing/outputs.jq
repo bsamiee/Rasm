@@ -103,12 +103,15 @@ def reached($book; $record): reduce (.[] | strings) as $step ({part: $record}; $
 
 def entries($member): [.counted | range(0; length; $member.lanes) as $first | .[$first:$first + $member.lanes]];
 
+def in_order($book; $record): if type != "object" then . else . as $held | [$book.fields[$record] | to_entries[] | select($held[.key] != null) | .value.part as $part
+    | {key, value: ($held[.key] | if type == "array" then map(in_order($book; $part)) else in_order($book; $part) end)}] | from_entries end;
+
 def declared($book; $record; $symbol): [.rows // {} | to_entries[] | (.key | steps) as $path | "\($symbol)_\(.key | gsub("\\W+"; "_"))" as $name | ($path | reached($book; $record).part) as $part
         | [.value | to_entries[] | .key as $index | .value | declared($book; $part; "\($name)_\($index)")]
         | {$path, text: "{\($name), \(length)}", before: [.[].before[], "PRESET \($part) \($name)[] = {\(map(.text) | join(", "))};"]}] as $lists
     | {before: [$lists[].before[]], text: (reduce (.values | to_entries[]) as $value (null; ($value.key | steps) as $path | ($path | reached($book; $record)) as $member
         | setpath($path; $value.value | if type == "array" then literal($member) elif .counted then [entries($member)[] | literal($member)] else .constant end))
-        | reduce $lists[] as $list (.; setpath($list.path; $list.text)) | braced)};
+        | reduce $lists[] as $list (.; setpath($list.path; $list.text)) | in_order($book; $record) | braced)};
 
 def shipped(made): (.symbolic = true) as $book | looks($book; .record as $record | .name | IN($book.chosen[$record][]?);
     .record as $record | "\($record | ascii_downcase)_\(.name)" as $symbol | preset | if [.. | objects | .follows?, .responses?, .pictures? | select(. != null)] == [] then . + {$book, $record, $symbol} | made

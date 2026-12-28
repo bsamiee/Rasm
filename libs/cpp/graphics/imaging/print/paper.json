@@ -125,6 +125,13 @@
             "roughness": 1.0,
             "relaxation": 0.05,
             "flecks": { "base": "shives", "scattered": { "spacing": 0.005, "size": 0.0011, "width": 7.5e-5 } }
+        },
+        "cotton_rag": {
+            "source": "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: bare sheet. Weight 250 g/m2 and caliper 13.5 mil from the product page of Aurora Art Natural 250. The rest estimated",
+            "base": "cotton",
+            "reflectance": "reflectance_rag_paper",
+            "weight": 0.25,
+            "density": 729.0
         }
     },
     "synonyms": { "Whole_sheet": ["paper", "poster", "page"], "Paper_stock": ["paper"], "Paper_marks": ["stains", "spots", "drops"], "Paper_waves": ["cockle", "corrugation"] }

@@ -216,17 +216,19 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     metal::texture2d<float, metal::access::write> relief [[texture(1)]],
     metal::texture2d<float, metal::access::write> specular [[texture(2)]],
     metal::texture2d<float, metal::access::write> transmission [[texture(3)]],
-    metal::texture2d<float, metal::access::read> form [[texture(4)]],
-    metal::texture2d<float, metal::access::read> place [[texture(5)]],
-    metal::texture2d<float, metal::access::read> stain [[texture(6)]],
-    metal::texture2d_array<float, metal::access::sample> impressions [[texture(7)]],
-    metal::texture2d_array<float, metal::access::sample> scattered [[texture(8)]],
-    metal::texture2d<float, metal::access::read> inks [[texture(9)]],
-    metal::texture2d<float, metal::access::sample> tooth_relief [[texture(10)]],
-    metal::texture2d<float, metal::access::sample> ink_relief [[texture(11)]],
-    metal::texture2d<float, metal::access::read> lamp [[texture(12)]],
-    metal::texture2d<float, metal::access::read> beneath [[texture(13)]],
-    metal::texture2d<float, metal::access::read> beneath_relief [[texture(14)]],
+    metal::texture2d<float, metal::access::write> passed [[texture(4)]],
+    metal::texture2d<float, metal::access::read> form [[texture(5)]],
+    metal::texture2d<float, metal::access::read> place [[texture(6)]],
+    metal::texture2d<float, metal::access::read> stain [[texture(7)]],
+    metal::texture2d_array<float, metal::access::sample> impressions [[texture(8)]],
+    metal::texture2d_array<float, metal::access::sample> scattered [[texture(9)]],
+    metal::texture2d<float, metal::access::read> inks [[texture(10)]],
+    metal::texture2d<float, metal::access::sample> tooth_relief [[texture(11)]],
+    metal::texture2d<float, metal::access::sample> ink_relief [[texture(12)]],
+    metal::texture2d<float, metal::access::read> lamp [[texture(13)]],
+    metal::texture2d<float, metal::access::read> beneath [[texture(14)]],
+    metal::texture2d<float, metal::access::read> beneath_relief [[texture(15)]],
+    metal::texture2d<float, metal::access::sample> back [[texture(16)]],
     const device Print_process& process [[buffer(0)]],
     const device Paper_sheet& sheet [[buffer(2)]]) {
     const uint2 position = grid_position();
@@ -291,18 +293,22 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     constexpr float water_index = 1.333F;
     const Paper_body body{dry.absorption, dry.scattering * Band_spectrum(metal::mix(1.0F, scattering_ratio(cellulose_index, 1.0F, water_index), dose.w))};
     const Band_spectrum pile = sheet_bands(stock);
-    const auto backed = [&] {
-        const float behind = fold(Steps<(plate_limit_count + 3U) / 4U>(groups), 0.0F, [&](const uint group, const float held) {
-            return held + metal::dot(films_at(impressions, float2(-point.x, point.y), group).share, float4(1.0F));
-        });
-        return metal::pow(1.0F - sheet.duplex * metal::saturate(behind), 2.0F);
+    const float2 turned = float2(-1.0F, 1.0F);
+    const auto repeated = [&] {
+        return 1.0F - sheet.duplex * metal::saturate(fold(Steps<(plate_limit_count + 3U) / 4U>(groups), 0.0F, [&](const uint group, const float held) {
+            return held + metal::dot(films_at(impressions, turned * point, group).share, float4(1.0F));
+        }));
     };
-    const Band_spectrum ground = (stacked ? Band_spectrum::reflecting(below.rgb) * Band_spectrum(below.a) : pile) * Band_spectrum(sheet.contact * (sheet.duplex > 0.0F && front ? backed() : 1.0F));
+    const auto printed_behind = [&] { return Band_spectrum::reflecting(back.sample(smooth, Sheet_window{turned * center, float2(texture_extent(back)) * texel}(turned * point)).rgb); };
+    const Band_spectrum behind = !metal::is_null_texture(back) ? printed_behind() : Band_spectrum(sheet.duplex > 0.0F && front ? repeated() : 1.0F);
+    const Band_spectrum twice = behind * behind;
+    const Band_spectrum ground = (stacked ? Band_spectrum::reflecting(below.rgb) * Band_spectrum(below.a) : pile) * Band_spectrum(sheet.contact) * (front ? twice : Band_spectrum(1.0F));
 
     const Print_face face = print_face(process, inks, look);
     const Lamp_response seen{lamp, inks, metal::min(process.count, uint(plate_limit_count))};
-    const float3 color = seen(printed_reflectance(body.reflected(ground), face.light), [&](const uint plate) { return looked(impressions, plate / 4U)[plate % 4U]; });
-    const Band_spectrum through = body.passed() * face.light.passed.mapped([](const float4 returned) { return metal::sqrt(metal::saturate(returned)); });
+    const float3 color =
+        seen(printed_reflectance(body.reflected(ground) * (front ? Band_spectrum(1.0F) : twice), face.light), [&](const uint plate) { return looked(impressions, plate / 4U)[plate % 4U]; });
+    const Band_spectrum once = face.light.passed.mapped([](const float4 returned) { return metal::sqrt(metal::saturate(returned)); });
     const float binder = dielectric_fresnel(1.0F, print_binder_index);
     const float caliper_here = caliper(stock) * metal::abs(origin.w);
     const Sheet_face bare_face{
@@ -312,7 +318,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
         binder * (1.0F - face.mirrored) + face.facing,
         face.mirrored,
         metal::max(metal::mix(face.roughness, face.scatter, face.mirrored) * metal::mix(0.65F, 1.0F, pressed), 0.02F),
-        through.color(),
+        (body.passed() * once * behind).color(),
         shape.w
     };
     const float whole = shape.w + below.a * (1.0F - shape.w);
@@ -336,6 +342,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     write_bound(relief, float4(finished.height, finished.slope, finished.opacity), position);
     write_bound(specular, float4(finished.specular, finished.roughness), position);
     write_bound(transmission, float4(finished.transmitted, finished.mirrored), position);
+    write_bound(passed, float4(once.color(), 1.0F), position);
 }
 
 // --- [LIGHT]
