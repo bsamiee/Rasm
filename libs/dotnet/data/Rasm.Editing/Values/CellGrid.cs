@@ -64,21 +64,21 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
         return Arranged(columns, rows, at => this[transform.Source(at, Whole)]);
     }
 
-    [Description("Shows columns and rows in the order two lists name them, as a draft shows its tie-up through threading and treadling. An empty list shows every line once")]
-    public CellGrid<T> Through(Seq<int> columns, Seq<int> rows) {
+    [Description("Shows columns and rows in the order two lists name them, as a draft shows its tie-up through threading and treadling. An empty list shows every line once, and a line this drawing lacks shows the ground")]
+    public CellGrid<T> Through(Seq<int> columns, Seq<int> rows, T ground) {
         (ImmutableArray<int> across, ImmutableArray<int> down) = (Lines(columns, Columns), Lines(rows, Rows));
-        return Arranged(across.Length, down.Length, at => this[new(across[at.Column], down[at.Row])]);
+        return Arranged(across.Length, down.Length, at => new CellPlace(across[at.Column], down[at.Row]) is var source && Holds(source) ? this[source] : ground);
     }
 
-    [Description("Takes back what was drawn on the squares those lists show. A square that shows in several places changes in all of them")]
+    [Description("Takes back what was drawn on the squares those lists show. A square that shows in several places changes in all of them, and what was drawn where no square shows is left out")]
     public CellGrid<T> Returned(CellGrid<T> shown, Seq<int> columns, Seq<int> rows) {
         (ImmutableArray<int> across, ImmutableArray<int> down) = (Lines(columns, Columns), Lines(rows, Rows));
         T[] cells = [.. Cells];
         _ = toSeq(shown.Cells.Select((kind, at) => (Kind: kind, At: new CellPlace(at % shown.Columns, at / shown.Columns)))
                 .Where(square => square.At.Column < across.Length && square.At.Row < down.Length)
-                .Select(square => (square.Kind, Index: Index(new(across[square.At.Column], down[square.At.Row]))))
-                .Where(square => !EqualityComparer<T>.Default.Equals(square.Kind, Cells[square.Index])))
-            .Iter(square => cells[square.Index] = square.Kind);
+                .Select(square => square with { At = new(across[square.At.Column], down[square.At.Row]) })
+                .Where(square => Holds(square.At) && !EqualityComparer<T>.Default.Equals(square.Kind, this[square.At])))
+            .Iter(square => cells[Index(square.At)] = square.Kind);
         return new(Columns, ImmutableCollectionsMarshal.AsImmutableArray(cells));
     }
 
@@ -109,7 +109,7 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
         => toSeq(Range(0, line.Along(Whole.Last) + 1)).Map(along => line.At(line.Of(at), along));
 
     private static ImmutableArray<int> Lines(Seq<int> lines, int count)
-        => count is 0 ? [] : lines.IsEmpty ? [.. Enumerable.Range(0, count)] : [.. lines.Map(line => int.Clamp(line, 0, count - 1))];
+        => lines.IsEmpty ? [.. Enumerable.Range(0, count)] : [.. lines];
 
     private int Index(CellPlace at) => at.Row * Columns + at.Column;
 
