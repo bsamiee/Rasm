@@ -380,7 +380,7 @@ struct Hatcher {
         const auto last = std::floor((drawn.high - phase + reach) / pitch());
         return std::views::indices(std::max(static_cast<std::int64_t>(last - first) + 1, std::int64_t{0})) | std::views::transform([&](std::int64_t turn) {
             const auto cell = first + static_cast<double>(turn);
-            const auto index = draws.word(row, Lane::path) + static_cast<std::uint32_t>(static_cast<std::int64_t>(cell));
+            const auto index = draws.word(row, Lane::path) + static_cast<std::uint32_t>(static_cast<std::int64_t>(cell) + hatch.family.repeat);
             const auto strayed = [&](Lane lane) { return double{marks.jitter} * (draws.unit(index, lane) - 0.5); };
             const auto center = phase + (cell + strayed(Lane::along)) * pitch();
             const auto length = half * (1 - double{marks.shortening} * draws.unit(index, Lane::length));
@@ -411,7 +411,7 @@ struct Hatcher {
 
     auto line_at(double number, double middle) const -> Ruled_line {
         const auto row = row_of(number);
-        const auto turned = double{hatch.family.marks.leaning} * (2 * draws.unit(row, Lane::turn) - 1) + double{hatch.drift} * draws.drift(number / 10, Lane::drift);
+        const auto turned = double{hatch.family.marks.leaning} * (2 * draws.unit(row, Lane::turn) - 1) + double{hatch.drift} * draws.drift((number + hatch.family.line) / 10, Lane::drift);
         const auto place = spacing * (number + double{hatch.family.marks.unevenness} * (draws.unit(row, Lane::row) - 0.5));
         const auto angle = double{hatch.family.angle} + turned;
         const simd_double2 way{std::cos(angle), std::sin(angle)};
@@ -465,7 +465,7 @@ struct Hatcher {
         });
     }
 
-    static auto row_of(double number) -> std::uint32_t { return static_cast<std::uint32_t>(static_cast<std::int64_t>(number)); }
+    auto row_of(double number) const -> std::uint32_t { return static_cast<std::uint32_t>(static_cast<std::int64_t>(number) + hatch.family.line); }
 };
 
 auto ruled(const vector_hatch& hatch, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
