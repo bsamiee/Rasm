@@ -37,7 +37,7 @@ internal sealed record MaterialSurfaces(MaterialAppearance Appearance, bool Rais
     private sealed record Sheet(MaterialPlacement At, Option<GeometryBase> Alone, Option<(Guid Output, Option<PartBlock> Block, Option<string> Worn)> Joined);
 
     private sealed record Row(PlacedShape Shape, SurfacePiece Piece, MaterialAppearance Appearance, bool Raised, bool Shown, Option<Sheet> Sheet) {
-        internal Option<UnitsNet.Length> Width { get; } = Sheet.Bind(static sheet => sheet.At.Width) || Appearance.Repeat;
+        internal Option<UnitsNet.Length> Width { get; } = Sheet.Bind(static sheet => sheet.At.Width) || Appearance.Repeat || Shape.Repeat;
     }
 
     internal Seq<TextureLayout> Layouts => Surfaces.Choose(static surface => surface.Layout).Distinct().Strict();

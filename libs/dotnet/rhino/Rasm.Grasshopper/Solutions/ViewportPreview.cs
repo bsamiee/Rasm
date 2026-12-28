@@ -10,10 +10,8 @@ using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
@@ -34,7 +32,7 @@ internal static class DocumentVisibility {
             && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
 }
 
-public static class ViewportPreview {
+internal static class ViewportPreview {
     private readonly record struct DrawPass(nint Pipeline, int Render, int Eye, uint Projection, uint? Serial);
     private sealed record Observation(PreviewFrame? Ready = null, DrawPass? Entered = null, bool Drawn = false);
 
@@ -59,35 +57,9 @@ public static class ViewportPreview {
 
     private sealed record PreviewFrame(Guises Guises, DisplayRules Rules, bool Wires, bool Faces, bool OnlySelected, Seq<PreviewOwner> Owners);
 
-    // --- [PREVIEWS]
-
-    extension(Document document) {
-        public IO<Option<BoundingBox>> PreviewBounds(RhinoDoc model, Guid viewport, bool selectedOnly = false)
-            => IO.lift(() => Fault.Unless(Visible(document, model), RhinoReason.Unavailable, viewport)).OnMainThread
-                >> BoundsOf(document, model, viewport, selectedOnly).Map(Conversions.Present);
-
-        public IO<Seq<Guid>> FramePreview(RhinoDoc model, ViewportSet targets, bool selectedOnly = false)
-            => IO.lift(() => Fault.Unless(Visible(document, model), RhinoReason.Unavailable, document.Identity)).OnMainThread
-                >> Viewports.Edit(model, targets, viewport =>
-                    from space in IO.lift(() => Fault.Unless(Viewports.SpaceIn(Some(viewport)) == Space.Model, RhinoReason.Unsupported, viewport.Id))
-                    from box in BoundsOf(document, model, viewport.Id, selectedOnly)
-                    from valid in IO.lift(Fault.Unless(box.IsValid, RhinoReason.Nothing, viewport.Id))
-                    from framed in box.Diagonal.IsTiny()
-                        ? IO.lift(() => viewport.SetCameraTarget(box.Center, updateCameraLocation: true))
-                        : Calls.Accepted(() => viewport.ZoomBoundingBox(box))
-                    select unit, new Redraw.AllViews(Deferred: true));
-
-        public IO<ViewportRef> Present(SolutionReport solution, RhinoDoc model, ViewportTarget target, TimeProvider clock, NodaTime.Duration timeout)
-            => from valid in IO.lift(() => Fault.Unless(timeout > NodaTime.Duration.Zero, RhinoReason.OutOfRange, timeout))
-               from accepted in IO.lift(solution.Valid())
-               from view in Viewports.Resolve(model, target)
-               from drawn in Drawn(clock, document, accepted.Id, model, view, timeout.ToTimeSpan())
-               select view;
-    }
-
     // --- [FRAMING]
 
-    private static IO<BoundingBox> BoundsOf(Document document, RhinoDoc model, Guid viewport, bool selectedOnly)
+    internal static IO<BoundingBox> BoundsOf(Document document, RhinoDoc model, Guid viewport, bool selectedOnly)
         => IO.lift(() => document.Objects.DisplayableObjects()
             .Where(owner => DocumentVisibility.IsDrawn(owner, document.Display) && (!selectedOnly || owner.Selected))
             .FoldM(BoundingBox.Empty, (bounds, owner) => (owner is Component component and IDeclaredHost declared
@@ -99,7 +71,7 @@ public static class ViewportPreview {
 
     // --- [DRAWING]
 
-    private static IO<Unit> Drawn(TimeProvider clock, Document document, SolutionId solution, RhinoDoc model, ViewportRef view, TimeSpan timeout)
+    internal static IO<Unit> Drawn(TimeProvider clock, Document document, SolutionId solution, RhinoDoc model, ViewportRef view, TimeSpan timeout)
         => (from visible in IO.lift(() => Active(document, solution, model)).OnMainThread
             from reached in IO.lift(static () => new TaskCompletionSource<Fin<Unit>>(TaskCreationOptions.RunContinuationsAsynchronously))
             let viewport = view.Id
@@ -205,7 +177,7 @@ public static class ViewportPreview {
 
     // --- [VISIBILITY]
 
-    private static bool Visible(Document document, RhinoDoc model)
+    internal static bool Visible(Document document, RhinoDoc model)
         => !model.IsClosing && !model.IsHeadless && DocumentVisibility.Enabled(document.Display);
 
     internal static IEnumerable<IParameter> DisplayParameters(Component component) {
