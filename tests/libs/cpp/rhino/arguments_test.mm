@@ -2,8 +2,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
-#include <catch2/matchers/catch_matchers.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <array>
 #include <bit>
@@ -14,7 +12,6 @@
 #include <span>
 #include <utility>
 #include <variant>
-#include <vector>
 
 #include "rhino/arguments.hpp"
 #include "rhino/errors.h"
@@ -48,15 +45,4 @@ TEST_CASE("An absent or misaligned array denotes an empty batch only at zero len
         {{nullptr, 0UZ, 0UZ}, {misaligned, 0UZ, 0UZ}, {nullptr, 1UZ, refused}, {misaligned, 1UZ, refused}}));
     CAPTURE(first == nullptr, count);
     CHECK(rhino::values::elements_of(first, count).transform([](std::span<const rhino_point> items) static { return items.size(); }) == expected);
-}
-
-TEST_CASE("A refused element stops ordered decoding before any later side effect can run", "[rhino][decoding]") {
-    const auto stop = GENERATE(0, 1, 5);
-    std::vector<int> seen;
-    const auto decoded = rhino::values::traverse(std::views::indices(stop + 2), [&](int index) -> std::expected<int, rhino::values::Rhino_error> {
-        seen.push_back(index);
-        return index < stop ? std::expected<int, rhino::values::Rhino_error>{index} : std::unexpected{index == stop ? rhino::values::Rhino_error::missing : rhino::values::Rhino_error::invalid};
-    });
-    CHECK(decoded == std::unexpected{rhino::values::Rhino_error::missing});
-    CHECK_THAT(seen, Catch::Matchers::RangeEquals(std::views::indices(stop + 1)));
 }

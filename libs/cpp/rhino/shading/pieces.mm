@@ -17,6 +17,8 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "engine.hpp"
 #include "graphics/scheduling/transients.hpp"
@@ -26,7 +28,10 @@
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 
+using data::outcomes::borrowed;
 using data::outcomes::iterate;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 
 namespace rhino::shading {
 
@@ -61,10 +66,10 @@ struct Triangulation {
 auto fragments_of(const ON_SubDMesh& mesh) -> std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> {
     std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> fragments;
     fragments.reserve(mesh.FragmentCount());
-    std::ranges::for_each(values::borrowed(mesh.FirstFragment()), [&fragments](const ON_SubDMeshFragment& first) {
+    std::ranges::for_each(borrowed(mesh.FirstFragment()), [&fragments](const ON_SubDMeshFragment& first) {
         iterate(std::cref(first), [&fragments](std::reference_wrapper<const ON_SubDMeshFragment> fragment) {
             fragments.push_back(fragment);
-            return values::borrowed(static_cast<const ON_SubDMeshFragment*>(fragment.get().m_next_fragment)).transform([](const ON_SubDMeshFragment& next) static { return std::cref(next); });
+            return borrowed(static_cast<const ON_SubDMeshFragment*>(fragment.get().m_next_fragment)).transform([](const ON_SubDMeshFragment& next) static { return std::cref(next); });
         });
     });
     return fragments;
@@ -100,16 +105,16 @@ auto add(Triangulation& into, const ON_SubDMeshFragment& fragment) -> void {
     into.normals.append_range(std::views::indices(count) | std::views::transform([&](unsigned int index) { return ON_3fVector{ON_3dVector{strided(fragment.m_N, fragment.m_N_stride, index)}}; }));
     std::ranges::for_each(std::views::indices(static_cast<unsigned int>(fragment.m_grid.m_F_count)), [&](unsigned int index) { into.add_quad(base, quad_at(index)); });
     into.end_part();
-    into.labels.push_back(values::borrowed(fragment.m_face).transform([](const ON_SubDFace& face) static { return face.m_id; }).value_or(0U));
+    into.labels.push_back(borrowed(fragment.m_face).transform([](const ON_SubDFace& face) static { return face.m_id; }).value_or(0U));
 }
 
 auto triangulated(const std::variant<Render_meshes, Limit_mesh>& source) -> Triangulation {
     Triangulation made;
-    source.visit(values::Overloaded{
+    source.visit(Overloaded{
         [&](const Render_meshes& held) {
             const bool own = held.face == ON_COMPONENT_INDEX::TYPE::mesh_face;
             std::ranges::for_each(held.meshes, [&](const std::shared_ptr<const ON_Mesh>& mesh) {
-                std::ranges::for_each(values::borrowed(mesh.get()), [&](const ON_Mesh& face) { add(made, face, own); });
+                std::ranges::for_each(borrowed(mesh.get()), [&](const ON_Mesh& face) { add(made, face, own); });
                 made.end_part(!own);
             });
         },
@@ -158,8 +163,8 @@ auto source_of(const CRhinoObject& object) -> std::expected<std::variant<Render_
         const bool mesh = ON_Mesh::Cast(geometry) != nullptr;
         return drawn({.meshes = object.GetMeshes(ON::render_mesh), .face = mesh ? ON_COMPONENT_INDEX::TYPE::mesh_face : ON_COMPONENT_INDEX::TYPE::invalid_type});
     };
-    const auto brep = values::borrowed(ON_Brep::Cast(geometry));
-    const auto subd = values::borrowed(ON_SubD::Cast(geometry));
+    const auto brep = borrowed(ON_Brep::Cast(geometry));
+    const auto subd = borrowed(ON_SubD::Cast(geometry));
     return brep ? of_brep(*brep) : subd ? of_subd(*subd) : of_meshes();
 }
 
@@ -193,13 +198,13 @@ auto Piece::part(std::size_t index) const -> rhino_range { return {.first = star
 
 auto Piece::parts(ON_COMPONENT_INDEX face) const -> std::expected<std::vector<rhino_range>, values::Rhino_error> {
     const auto at = [this](std::size_t index) { return values::require(index + 1UZ < starts.size(), values::Rhino_error::out_of_range).transform([&] { return std::vector{part(index)}; }); };
-    return source.visit<std::expected<std::vector<rhino_range>, values::Rhino_error>>(values::Overloaded{
+    return source.visit<std::expected<std::vector<rhino_range>, values::Rhino_error>>(Overloaded{
         [&](const Render_meshes& held) {
             const auto of_mesh = [&](const ON_Mesh& mesh) {
                 ON_MeshNgonBuffer buffer;
                 return values::present(mesh.NgonFromComponentIndex(buffer, face), values::Rhino_error::missing).and_then([&](const ON_MeshNgon& ngon) {
                     const auto one = [&](unsigned int index) { return at(index).transform([](const std::vector<rhino_range>& found) static { return found.front(); }); };
-                    return values::traverse(std::views::counted(ngon.m_fi, static_cast<std::ptrdiff_t>(ngon.m_Fcount)), one);
+                    return traverse(std::views::counted(ngon.m_fi, static_cast<std::ptrdiff_t>(ngon.m_Fcount)), one);
                 });
             };
             const bool own = held.face == ON_COMPONENT_INDEX::TYPE::mesh_face && held.meshes.size() == 1UZ;
@@ -222,7 +227,7 @@ auto Piece::parts(ON_COMPONENT_INDEX face) const -> std::expected<std::vector<rh
 
 auto Piece::triangles(std::span<const ON_COMPONENT_INDEX> faces) const -> std::expected<std::vector<rhino_range>, values::Rhino_error> {
     const auto all = [this] { return std::vector{rhino_range{.first = 0U, .count = starts.back()}}; };
-    return faces.empty() ? std::expected<std::vector<rhino_range>, values::Rhino_error>{all()} : values::traverse(faces, [this](ON_COMPONENT_INDEX face) {
+    return faces.empty() ? std::expected<std::vector<rhino_range>, values::Rhino_error>{all()} : traverse(faces, [this](ON_COMPONENT_INDEX face) {
         return parts(face);
     }).transform([](const std::vector<std::vector<rhino_range>>& found) static { return merged(found | std::views::join | std::ranges::to<std::vector>()); });
 }
@@ -235,18 +240,18 @@ auto Piece::coordinates(const ON_TextureMapping& mapping) const -> std::expected
         }).transform([&](const ON_SimpleArray<ON_3fPoint>& at) { return at | std::views::transform(packed) | std::ranges::to<std::vector>(); });
     };
     const auto of_fragment = [&](const ON_SubDMeshFragment& fragment) {
-        return values::traverse(std::views::indices(fragment.PointCount()), [&](unsigned int index) {
+        return traverse(std::views::indices(fragment.PointCount()), [&](unsigned int index) {
             return values::filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& at) {
                 return mapping.Evaluate(strided(fragment.m_P, fragment.m_P_stride, index), ON_3dVector{strided(fragment.m_N, fragment.m_N_stride, index)}, &at) != 0;
             }).transform(packed);
         });
     };
-    const auto laid = source.visit<std::expected<std::vector<std::vector<packed_float3>>, values::Rhino_error>>(values::Overloaded{
+    const auto laid = source.visit<std::expected<std::vector<std::vector<packed_float3>>, values::Rhino_error>>(Overloaded{
         [&](const Render_meshes& held) {
             const auto present = [](const std::shared_ptr<const ON_Mesh>& mesh) static { return mesh != nullptr; };
-            return values::traverse(held.meshes | std::views::filter(present), [&](const std::shared_ptr<const ON_Mesh>& mesh) { return of_mesh(*mesh); });
+            return traverse(held.meshes | std::views::filter(present), [&](const std::shared_ptr<const ON_Mesh>& mesh) { return of_mesh(*mesh); });
         },
-        [&](const Limit_mesh& held) { return values::traverse(fragments_of(held.mesh), [&](const ON_SubDMeshFragment& fragment) { return of_fragment(fragment); }); }
+        [&](const Limit_mesh& held) { return traverse(fragments_of(held.mesh), [&](const ON_SubDMeshFragment& fragment) { return of_fragment(fragment); }); }
     });
     return laid.and_then([this](const std::vector<std::vector<packed_float3>>& rows) {
         return graphics::scheduling::buffer(vertices.device, std::as_bytes(std::span{rows | std::views::join | std::ranges::to<std::vector>()})).transform_error(refusal_of);

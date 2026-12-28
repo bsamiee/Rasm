@@ -65,8 +65,10 @@ auto across_pieces(benchmark::State& state, const std::invocable<std::size_t> au
 
 [[gnu::aligned(128)]] auto mesh_difference(benchmark::State& state) -> void {
     const ON_3dVector brick{215.0, 102.5, 65.0};
-    const auto origins = std::views::indices(piece_count)
-                         | std::views::transform([](std::size_t index) static { return ON_3dPoint{225.0 * static_cast<double>(index % 8U), 0.0, 75.0 * static_cast<double>(index / 8U)}; });
+    const auto origins = std::views::indices(piece_count) | std::views::transform([](std::size_t index) static {
+        const auto course = index / 8U;
+        return ON_3dPoint{225.0 * static_cast<double>(index % 8U), 0.0, 75.0 * static_cast<double>(course)};
+    });
     const auto bricks = origins | std::views::transform([&brick](const ON_3dPoint& origin) { return box_mesh(ON_BoundingBox{origin, origin + brick}); }) | std::ranges::to<std::vector>();
     const auto openings =
         origins | std::views::transform([&brick](const ON_3dPoint& origin) { return box_mesh(ON_BoundingBox{origin + 0.5 * brick, origin + 1.5 * brick}); }) | std::ranges::to<std::vector>();

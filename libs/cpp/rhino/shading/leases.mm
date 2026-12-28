@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "engine.hpp"
 #include "graphics/materials/texel.h"
 #include "graphics/scheduling/outcome.hpp"
@@ -34,6 +36,10 @@
 #include "rhino/errors.hpp"
 #include "sights.hpp"
 #include "surfaces.h"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::traverse;
 
 namespace rhino::shading {
 
@@ -273,7 +279,7 @@ namespace rhino::shading {
 extern "C" rhino_status rhino_shading_lease_areas(rhino_shading_lease* lease, rhino_rows areas) noexcept {
     return values::boundary([](rhino_shading_lease& held,
                                 const rhino_rows& receiver) static { return held.pixels().transform([&](const std::shared_ptr<const Pixels>& pixels) { values::deliver(receiver, pixels->areas); }); },
-        values::borrowed(lease),
+        borrowed(lease),
         values::receiver_of(areas));
 }
 
@@ -282,15 +288,15 @@ extern "C" rhino_status rhino_shading_lease_read(rhino_shading_lease* lease, con
         [](rhino_shading_lease& held, const rhino_shading_pixels& wanted) static {
             return held.pixels().and_then([&](const std::shared_ptr<const Pixels>& drawn) { return drawn->read(*held.engine, wanted); });
         },
-        values::borrowed(lease),
-        values::borrowed(pixels));
+        borrowed(lease),
+        borrowed(pixels));
 }
 
 extern "C" rhino_status rhino_shading_lease_finish(rhino_shading_lease* lease, const rhino_shading_finish* finishes, size_t count) noexcept {
     return values::boundary(
         [=](rhino_shading_lease& held) {
             const auto decode = [&](const std::shared_ptr<const Pixels>& pixels, std::span<const rhino_shading_finish> rows) {
-                return values::traverse(rows, [&](const rhino_shading_finish& row) { return Finish::of(pixels, row); });
+                return traverse(rows, [&](const rhino_shading_finish& row) { return Finish::of(pixels, row); });
             };
             const auto prepare = [&](const Finish& finish) {
                 const auto compile = [&](bool cut) {
@@ -302,10 +308,10 @@ extern "C" rhino_status rhino_shading_lease_finish(rhino_shading_lease* lease, c
                 return compile(std::ranges::any_of(held.sight->draws, cuts));
             };
             return values::build_from(decode, held.pixels(), values::elements_of(finishes, count)).and_then([&](std::vector<Finish> decoded) {
-                return values::each(decoded, prepare).transform([&] { held.show(std::move(decoded)); });
+                return each(decoded, prepare).transform([&] { held.show(std::move(decoded)); });
             });
         },
-        values::borrowed(lease));
+        borrowed(lease));
 }
 
 extern "C" void rhino_shading_lease_close(rhino_shading_lease* _Nullable lease) noexcept {

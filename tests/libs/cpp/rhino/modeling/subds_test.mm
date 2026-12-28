@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "geometry.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/buffers.h"
@@ -79,7 +80,7 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         const auto original = existing | std::views::transform(&ON_SubDComponentPtr::ComponentIndex) | std::ranges::to<std::vector>();
         auto faces = original
                      | std::views::filter([](ON_COMPONENT_INDEX id) static { return id.m_type == ON_COMPONENT_INDEX::subd_face; })
-                     | std::views::transform([&subd](ON_COMPONENT_INDEX id) { return rhino::values::borrowed(subd.FaceFromComponentIndex(id)); });
+                     | std::views::transform([&subd](ON_COMPONENT_INDEX id) { return data::outcomes::borrowed(subd.FaceFromComponentIndex(id)); });
         std::ranges::for_each(faces, [](const auto& face) static {
             REQUIRE(face);
             REQUIRE(face->SubdivisionPoint().IsValid());

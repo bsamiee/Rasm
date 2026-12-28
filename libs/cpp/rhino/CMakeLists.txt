@@ -18,7 +18,7 @@ add_library(${PROJECT_NAME}-objects OBJECT ${units})
 target_interface(${PROJECT_NAME}-objects)
 target_link_libraries(
     ${PROJECT_NAME}-objects
-    PUBLIC rhino_sdk_cpp::RhCore Boost::scope magic_enum::magic_enum unordered_dense::unordered_dense
+    PUBLIC rasm-outcomes rhino_sdk_cpp::RhCore Boost::scope magic_enum::magic_enum unordered_dense::unordered_dense
     PRIVATE rasm-scheduling rasm-shading rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor
 )
 target_frameworks(

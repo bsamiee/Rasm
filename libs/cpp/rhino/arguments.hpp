@@ -17,17 +17,10 @@
 #include <type_traits>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "errors.hpp"
 
 namespace rhino::values {
-
-using data::outcomes::borrowed;
-using data::outcomes::each;
-using data::outcomes::Overloaded;
-using data::outcomes::traverse;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
