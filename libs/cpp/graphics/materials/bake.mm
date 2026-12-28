@@ -232,7 +232,7 @@ auto Formation::run(Progress progress) -> std::expected<void, Failure> { return 
 
 auto Formation::ask(Wanted_measures more) -> bool {
     const bool changed = surveys.ask(more);
-    std::ranges::for_each(std::views::indices(changed ? 1 : 0), [this](int) { stages.drop(stages.program->surfaces.formed); });
+    std::ranges::for_each(std::views::indices(changed ? 1 : 0), [this](int) { stages.drop(stages.program->surfaces.graph.formed); });
     return changed;
 }
 
