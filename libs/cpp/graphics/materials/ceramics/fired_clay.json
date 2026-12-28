@@ -630,7 +630,6 @@
             "fields": { "years": { "stage": "field_value", "value": 80, "unit": "year", "least": 0, "most": 1000 } },
             "stages": [
                 { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "storms": "years" } } },
-                { "stage": "material_rising_damp", "base": "old_wall", "years": "years" },
                 { "stage": "material_frost_damage", "base": "soft_brick", "years": "years", "frosts": 10 },
                 { "stage": "material_dust", "base": "open_ledge", "matter": "lampblack", "fall": 3, "years": "years", "settling": 0.5, "preference": { "seam": 0.65, "pit": 1.2, "runoff": -1.0, "clustering": 0 } }
             ]

@@ -1,5 +1,14 @@
 {
     "chains": {
+        "rising_damp": {
+            "width": 2,
+            "source": "The foot of a wall, with its height measured down from the material origin. Exposure and ground level are estimates.",
+            "fields": {
+                "foot": { "stage": "field_value", "value": 1.5, "unit": "meter" },
+                "years": { "stage": "field_value", "value": 80, "unit": "year", "least": 0, "most": 1000 }
+            },
+            "stages": [{ "stage": "material_rising_damp", "base": "old_wall", "foot": "foot", "years": "years" }]
+        },
         "aged_face": {
             "synonyms": ["old face", "aged under a roof"],
             "width": 2.4,
