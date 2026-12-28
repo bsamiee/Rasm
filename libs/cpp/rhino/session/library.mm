@@ -21,6 +21,7 @@
 #include <utility>
 
 #include "interface.h"
+#include "interface_digest.h"
 #include "rhino/document/history.h"
 #include "rhino/document/leases.hpp"
 #include "rhino/document/snapshots.h"
@@ -37,7 +38,6 @@
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/render/contents.h"
 #include "rhino/render/holds.hpp"
-#include "rhino/session/interface_digest.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
