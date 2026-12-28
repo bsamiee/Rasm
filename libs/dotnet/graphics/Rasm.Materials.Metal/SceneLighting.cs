@@ -144,12 +144,11 @@ internal sealed unsafe class NativeLighting : IDisposable {
     // --- [STATING]
 
     internal static IO<NativeLighting> Of(MetalMaterials library, MetalRenderer renderer, SceneLighting rig)
-        => (from pictures in Pictured(renderer, rig, HashMap<Picture, TextureLease>())
-            from lighting in IO.lift(() => Stated(rig, pictures, stated => library.Created((native, error) => {
+        => Pictured(renderer, rig, HashMap<Picture, TextureLease>())
+            .Bind(pictures => IO.lift(() => Stated(rig, pictures, stated => library.Created((native, error) => {
                 material_lighting* made = null;
                 return (MetalMaterials.Interface->lighting_create(native, stated, &made, error), (nint)made);
-            }, nameof(SceneLighting), made => new NativeLighting(library, renderer, made, rig, pictures))))
-            select lighting).BracketFail();
+            }, nameof(SceneLighting), made => new NativeLighting(library, renderer, made, rig, pictures))))).BracketFail();
 
     [Description("Takes another rig. A map of the same surroundings stays, so a lamp that moves costs next to nothing")]
     internal IO<Unit> Edited(SceneLighting rig)
@@ -185,29 +184,38 @@ internal sealed unsafe class NativeLighting : IDisposable {
         using PinnedMemory pins = new();
         Seq<LampEmitter> spectra = rig.Lamps.Choose(static lamp => lamp.Emitter).Distinct().Strict();
         HashMap<LampEmitter, uint> places = toHashMap(spectra.Map(static (spectrum, at) => (spectrum, (uint)at + 1u)));
-        shading_light[] lamps = [.. rig.Lamps.Map(lamp => lamp.Lamp.Parameters() with { picture = Bound(lamp.Picture), profile = Bound(lamp.Profile), emitter = lamp.Emitter.Bind(places.Find).IfNone(0u) })];
-        shading_light_mask[] masks = [.. rig.Masks.Map(mask => mask.Mask.Parameters() with { picture = Bound(mask.Picture) })];
         shading_lamp[] emitters = [.. spectra.Map(static spectrum => spectrum.Parameters)];
-        material_surroundings light = Map(rig.Surroundings);
-        material_light_sources shared = new() {
-            panorama = light.panorama, radiance = light.radiance, backdrop = light.backdrop, turn = light.turn,
-            sun = rig.Surroundings is SceneSurroundings.Panorama panorama ? panorama.Sun : 0f,
-            reflection = rig.Reflection.Map(Map).IfNone(default(material_surroundings)),
-            background = rig.Background.Map(Map).IfNone(default(material_surroundings)),
-            lights = new() { first = pins.Of<shading_light>(lamps), count = (uint)lamps.Length },
-            masks = new() { first = pins.Of<shading_light_mask>(masks), count = (uint)masks.Length },
-            emitters = new() { first = pins.Of<shading_lamp>(emitters), count = (uint)emitters.Length },
-            gain = rig.Gain, size = rig.Unit.Map(static unit => (float)unit.Meters).IfNone(0f), side = rig.Side.IfNone(0u), filtered_side = rig.FilteredSide.IfNone(0u),
-        };
-        return call(pins.Of<material_light_sources>([shared]));
+        return (from lamps in rig.Lamps.Traverse(Lamp).As()
+                from masks in rig.Masks.Traverse(mask => Bound(mask.Picture).Map(picture => mask.Mask.Parameters() with { picture = picture })).As()
+                from light in Map(rig.Surroundings)
+                from reflection in rig.Reflection.Traverse(Map).As()
+                from background in rig.Background.Traverse(Map).As()
+                select new material_light_sources {
+                    panorama = light.panorama, radiance = light.radiance, backdrop = light.backdrop, turn = light.turn,
+                    sun = rig.Surroundings is SceneSurroundings.Panorama panorama ? panorama.Sun : 0f,
+                    reflection = reflection.IfNone(default(material_surroundings)),
+                    background = background.IfNone(default(material_surroundings)),
+                    lights = new() { first = pins.Of<shading_light>(lamps.ToArray()), count = (uint)lamps.Count },
+                    masks = new() { first = pins.Of<shading_light_mask>(masks.ToArray()), count = (uint)masks.Count },
+                    emitters = new() { first = pins.Of<shading_lamp>(emitters), count = (uint)emitters.Length },
+                    gain = rig.Gain, size = rig.Unit.Map(static unit => (float)unit.Meters).IfNone(0f), side = rig.Side.IfNone(0u), filtered_side = rig.FilteredSide.IfNone(0u),
+                }).Bind(shared => call(pins.Of<material_light_sources>(new[] { shared })));
 
-        material_surroundings Map(SceneSurroundings scene) => scene switch {
-            SceneSurroundings.Backdrop backdrop => new() { backdrop = backdrop.Light.Parameters(), gain = rig.Gain, enabled = 1 },
-            SceneSurroundings.Radiance sky => new() { radiance = (void*)(nint)pictures[sky.Map].Texture.Handle, turn = sky.Turn, gain = rig.Gain, enabled = 1 },
-            SceneSurroundings.Panorama map => new() { panorama = (void*)(nint)pictures[map.Map].Texture.Handle, turn = map.Turn, gain = rig.Gain, enabled = 1 },
+        Fin<material_surroundings> Map(SceneSurroundings scene) => scene switch {
+            SceneSurroundings.Backdrop backdrop => new material_surroundings { backdrop = backdrop.Light.Parameters(), gain = rig.Gain, enabled = 1 },
+            SceneSurroundings.Radiance sky => Handle(sky.Map).Map(address => new material_surroundings { radiance = (void*)address, turn = sky.Turn, gain = rig.Gain, enabled = 1 }),
+            SceneSurroundings.Panorama map => Handle(map.Map).Map(address => new material_surroundings { panorama = (void*)address, turn = map.Turn, gain = rig.Gain, enabled = 1 }),
         };
 
-        shading_texture_picture Bound(Option<Picture> picture) => new() { handle = picture.Map(held => (ulong)(nint)pictures[held].Texture.Handle).IfNone(0UL) };
+        Fin<shading_light> Lamp(SceneLamp lamp)
+            => from picture in Bound(lamp.Picture)
+               from profile in Bound(lamp.Profile)
+               select lamp.Lamp.Parameters() with { picture = picture, profile = profile, emitter = lamp.Emitter.Bind(places.Find).IfNone(0u) };
+
+        Fin<shading_texture_picture> Bound(Option<Picture> picture)
+            => picture.Traverse(Handle).As().Map(address => new shading_texture_picture { handle = (ulong)address.IfNone(0) });
+
+        Fin<nint> Handle(Picture picture) => pictures.Find(picture).ToFin(Fault.Of(MetalReason.Missing, picture)).Map(static lease => (nint)lease.Texture.Handle);
     }
 
     // --- [READING]
