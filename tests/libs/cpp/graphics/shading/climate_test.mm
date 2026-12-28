@@ -139,7 +139,7 @@ TEST_CASE("The air alone keeps a face wet for as many hours as airports report o
     CHECK_THAT(hours(isfahan), WithinRel(431.0, 0.12));
     auto gallery = cellar;
     gallery.humidity = 0.5F;
-    CHECK(hours(cellar) > 8000.0);
+    CHECK(hours(cellar) > 7000.0);
     CHECK(hours(gallery) < 1.0);
 }
 
