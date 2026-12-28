@@ -147,7 +147,7 @@ internal sealed class Building {
         from selection in SurfaceTarget.Selected(run.Document)
         from ready in IO.lift(Fault.Unless(!selection.IsEmpty, RhinoReason.Missing, nameof(SurfaceTarget)))
         from file in run.Ask("Material design file", new FileRequest(new FileRules(FileChoice.Open)))
-        from finish in MaterialFinish.Open(file).OffMainThread
+        from finish in MaterialFinish.Open(file)
         from forming in Forming(run.Document)
         let target = new MaterialTarget.Surfaces(selection)
         from applied in run.Commit("Apply Material Design",
@@ -174,7 +174,7 @@ internal sealed class Building {
 
     private IO<Unit> Renewed
         => _asked.ValueIO.Bind(walls => walls.IsEmpty ? Settled(BuildingReading.Empty) : Measured(walls)).OnMainThread
-            | @catch(static error => !error.Is(Errors.Cancelled), error => Told(held => held with { IsMeasuring = false, Refusal = Some(error) }));
+            | @catch(static error => !error.WasCancelled, error => Told(held => held with { IsMeasuring = false, Refusal = Some(error) }));
 
     private IO<Unit> Measured(Seq<SurfaceTarget> walls)
         => from reached in ObjectForming.Walls(_document, new MaterialTarget.Surfaces(walls))
@@ -246,7 +246,7 @@ internal sealed class Building {
         IO<Seq<ReachedSurface>> unformed = Shared(state, walls.Filter(static wall => wall.Overrides != new MaterialOverrides(wall.Overrides.Usual)).Map(static wall => wall.Placed).Strict());
         return unformed.Bind(shared => shared.IsEmpty ? alone
             : Form(state.Document, shared, (label, edit))
-                | @catch(static error => !error.IsCancellation, error => unformed.Bind(left => unless(left.IsEmpty, alone).As()).Map(_ => Session.Failed(error, nameof(ObjectForming)))));
+                | @catch(static error => !error.WasCancelled, error => unformed.Bind(left => unless(left.IsEmpty, alone).As()).Map(_ => Session.Failed(error, nameof(ObjectForming)))));
     }
 
     private static IO<Unit> Form(RhinoDoc doc, Seq<ReachedSurface> surfaces, Option<(string Name, IO<Unit> Change)> edit = default)
@@ -260,7 +260,7 @@ internal sealed class Building {
             from formed in IO.lift(Fault.Unless(!made.IsEmpty, RhinoReason.Missing, nameof(DesignMaterial)))
             from changed in blocks.FilterM(row => Instances.Current(doc, row.Owner, row.Part).Map(piece => row.Definitions != piece.Within.Map(static block => block.InstanceDefinition.Id).Strict()))
             let separate = changed.Map(static row => row.Owner).Distinct().Count
-            from told in when(count > 0, Notice.Tell(LocalText.Write("{count, number} block instances now have separate definitions and no longer follow edits to the original blocks.", ("count", separate)))).As()
+            from told in when(separate > 0, Notice.Tell(LocalText.Write("{count, number} block instances now have separate definitions and no longer follow edits to the original blocks.", ("count", separate)))).As()
             select unit).Bracket().OnMainThread;
 
     // --- [CONTROLS]

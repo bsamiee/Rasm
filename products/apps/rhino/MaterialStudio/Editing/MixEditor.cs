@@ -129,9 +129,8 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
 
     // --- [COLORS]
 
-    internal Option<Unicolour> Colored(StudioState state, string lot)
-        => Names.Map(static (name, index) => (name.Entry, Index: index)).Find(row => string.Equals(row.Entry, lot, StringComparison.Ordinal))
-            .Bind(row => state.Bench.Colors.Bind(held => held.Colors.Find(KeyOf(row.Index))));
+    internal static Func<string, Option<Unicolour>> Colors(StudioState state, MaterialDesign design)
+        => memoUnsafe((string lot) => state.Bench.Colors.Bind(held => Of(design).Choose(blend => held.Colors.Find(blend.KeyOf(lot))).Head));
 
     internal Fin<MaterialDesign> Alone(MaterialDesign design, Option<int> lot = default)
         => Shares.Of(Names.Map((_, index) => lot.ForAll(held => held == index) ? 1d : 0d).Strict()).Bind(shares => design.Edit(Lots.Weigh(shares)));
@@ -408,14 +407,14 @@ internal static class MixEditor {
     private static Widget Colored(StudioState state, MaterialFinish finish, Seq<Blend> blends)
         => blends.FoldM(finish.Design, static (design, blend) => blend.Alone(design)).As().ToOption()
             .Filter(even => DesignMaterial.Forming.IsSucc && state.Bench.Colors.ForAll(held => held.Design != even)).Map(even => state.Brought(even,
-                blends.MapM(blend => blend.Colored(state.Document, finish)).Map(static rows => toHashMap(rows.Flatten())) | @catch(static error => !error.IsCancellation, static _ => IO.pure(HashMap<Key, Unicolour>())),
+                blends.MapM(blend => blend.Colored(state.Document, finish)).Map(static rows => toHashMap(rows.Flatten())) | @catch(static error => !error.WasCancelled, static _ => IO.pure(HashMap<Key, Unicolour>())),
                 (bench, colors) => bench with { Colors = Some(new LotColors(even, colors)) })).IfNone(Widget.Empty);
 
     private static Widget Ordered(StudioState state, MaterialFinish finish) {
         SelectedWalls walls = SelectedWalls.Of(state, finish);
         return state.Bench.Order.Exists(held => held.Of == walls) ? Widget.Empty : state.Brought(walls,
             new MaterialTarget.Surfaces(state.Targets).Reached(state.Document).Bind(reached => Placement.Laid(state, finish, reached)).Map(static run => Fin.Succ((run.Orders, run.Left)))
-                | @catch(static error => !error.IsCancellation, static error => IO.pure(Fin.Fail<(Seq<MaterialOrder> Orders, int Left)>(error))),
+                | @catch(static error => !error.WasCancelled, static error => IO.pure(Fin.Fail<(Seq<MaterialOrder> Orders, int Left)>(error))),
             (bench, found) => bench with { Order = Some(new WallOrder(walls, found)) });
     }
 }

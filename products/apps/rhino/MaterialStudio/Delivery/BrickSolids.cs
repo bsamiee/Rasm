@@ -23,6 +23,7 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino.DocObjects;
+using Wacton.Unicolour;
 
 namespace MaterialStudio.Delivery;
 
@@ -50,8 +51,9 @@ internal static class BrickSolids {
 
     private static IO<Unit> Model(StudioState state, MaterialFinish finish)
         => (from walls in state.Laid.MapM(held => Read(state, finish, held.Placed))
+            let colors = Blend.Colors(state, finish.Design)
             from made in walls.MapM(wall => Scopes.Acquired(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid(state.Units.Tolerances)).Strict()).OffMainThread)
-                .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Some(Drawn(state, finish.Design, brick.Piece)))).Strict())))
+                .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Some(Drawn(brick.Piece, colors)))).Strict())))
             from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, walls.Map(static wall => wall.Wall), made))
             from told in Notice.Tell(LocalText.Write(
                 "{count, plural, =0 {There is no brick to model on these walls.} one {{count, number} brick is on the layer Bricks. Hide the wall to see it alone.} other {{count, number} bricks are on the layer Bricks. Hide the walls to see them alone.}}", ("count", written))
@@ -74,7 +76,7 @@ internal static class BrickSolids {
                ? WallFace.Read(placed.Object, SurfaceTarget.Whole(placed.Object.Id), state.Units.Tolerances.Absolute)
                    .Map(static rows => rows.Choose(static row => row.Flat).Strict()).Bracket().OnMainThread
                : IO.pure(Seq<WallFace>()))
-           let fronts = modeled.Filter((row) => !modeled.TakeWhile(other => !ReferenceEquals(row.Face, other.Face))
+           let fronts = modeled.Filter(row => !modeled.TakeWhile(other => !ReferenceEquals(row.Face, other.Face))
                .Exists(other => Opposite(other.Face.Face, row.Face.Face))).Strict()
            from bricks in fronts.MapM(row => Laid(finish, row.Face, placed.Placement, row.Openings, state.Bench.Delivery.Units,
                backs.Filter(back => Opposite(row.Face.Face, back)).Map(back => -row.Face.Face.Frame.DistanceTo(back.Frame.Origin)
@@ -184,9 +186,9 @@ internal static class BrickSolids {
             .IfNone(() => header.IsSome && piece.Kind.Map(static kind => kind.Number) == header ? length : breadth);
     }
 
-    private static Action<ObjectAttributes> Drawn(StudioState state, MaterialDesign design, MaterialPiece piece) {
+    private static Action<ObjectAttributes> Drawn(MaterialPiece piece, Func<string, Option<Unicolour>> colors) {
         Option<string> lot = piece.Lot.Bind(static held => held.Name);
-        Option<System.Drawing.Color> color = lot.Bind(name => Blend.Of(design).Choose(blend => blend.Colored(state, name)).Head).Map(RhinoTheme.ToColor);
+        Option<System.Drawing.Color> color = lot.Bind(colors).Map(RhinoTheme.ToColor);
         return attributes => {
             attributes.Name = Conversions.Unset(piece.Kind.Bind(static kind => kind.Name) || lot);
             _ = color.Iter(held => (attributes.ColorSource, attributes.ObjectColor) = (ObjectColorSource.ColorFromObject, held));
