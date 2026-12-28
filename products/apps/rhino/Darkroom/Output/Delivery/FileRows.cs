@@ -217,7 +217,7 @@ internal static class FileRows {
         };
 
     internal static string LookName(Workspace workspace)
-        => workspace.Now.LookName(workspace.Looks, workspace.ActiveLook, workspace.Stack).IfNone(static () => Wording.Write(LocalText.Culture, "Files.Lut.Default"));
+        => workspace.Now.LookName(workspace.Looks, workspace.Grade.ActiveLook, workspace.Grade.Stack).IfNone(static () => Wording.Write(LocalText.Culture, "Files.Lut.Default"));
 
     public static Command<Workspace> Deliver { get; } = Row.Run<Workspace>(nameof(Deliver), static workspace =>
         workspace.Delivery.Plan.Filter(plan => workspace.Delivery.Active.IsNone && !plan.Files.IsEmpty && !workspace.Delivery.AllWritten(plan))

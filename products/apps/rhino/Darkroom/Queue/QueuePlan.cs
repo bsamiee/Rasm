@@ -84,9 +84,9 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
            from targeted in IO.lift(Fault.Unless(!set.Output.Delivers || framed || set.Output.ExportLut, FinishingReason.Unplanned, nameof(OutputCapture.Targets)))
            from naming in !set.Output.Delivers || !framed ? IO.pure(Option<Func<QueuedRender, Fin<FileOutput>>>.None) :
                set.Output.Scoped(doc, current.Looks, grade.ActiveLook, grade.Stack, set.Date, set.Document).Map(static names => Some(names.Name))
-           let views = set.Entries.Map((entry, index) => (Entry: entry, Index: index, Look: (entry.Look, Frozen: set.Grades.Find(entry.Id)))).Strict()
+           let views = set.Entries.Map((entry, index) => (Entry: entry, Index: index, Look: (entry.Look, entry.Grade, Frozen: set.Grades.Find(entry.Id)))).Strict()
            from grades in views.Map(static row => row.Look).Distinct().MapM(key =>
-               Recover(from resolved in IO.lift(key.Frozen.Match(Some: ViewWork.Decoded, None: () => current.Looks.Resolve(key.Look, grade.Stack)))
+               Recover(from resolved in IO.lift(key.Frozen.Match(Some: ViewWork.Decoded, None: () => current.Looks.Resolve(key.Look, grade.Stack, key.Grade)))
                        from ready in LookLibrary.Ready(doc, resolved)
                        from frozen in IO.lift(key.Frozen.Match(Some: Fin.Succ, None: () => ViewWork.Encoded(resolved)))
                        select Fin.Succ((Grade: resolved, Frozen: frozen)), static error => error)

@@ -111,7 +111,7 @@ internal static class ViewRows {
     [Description("Gives a view a look of its own, or without one the look of the document, as one undo step")]
     internal static IO<Unit> Dressed(Workspace workspace, Guid id, Option<Looks.Look.Stack> look)
         => IO.lift(workspace.Queue.Entries.Find(entry => entry.Id == id).ToFin(Fault.Of(FinishingReason.Missing, id)))
-            .Bind(view => Changed(workspace.Document, id, Dressing(view, look), entry => entry with { Look = look.Map(static held => held.Id) }));
+            .Bind(view => Changed(workspace.Document, id, Dressing(view, look), entry => entry.Wearing(look.Map(static held => held.Id))));
 
     private static string Dressing(QueuedRender entry, Option<Looks.Look.Stack> look)
         => look.Map(held => Wording.Write(LocalText.Culture, "Undo.View.Look", ("view", entry.Label), ("look", held.DisplayName(LocalText.Culture))))
@@ -284,7 +284,7 @@ internal static class ViewRows {
             let moment = Moment(view, current, frame)
             from print in historical ? Printed(workspace, current.Id, moment).Bind(LocatedPrint)
                 : IO.pure(Option<(KeptGeneration Kept, Option<CameraView> Camera)>.None)
-            from pictured in print.Traverse(stored => IO.lift(workspace.Run.Grade(current, workspace.Looks, workspace.Stack))
+            from pictured in print.Traverse(stored => IO.lift(workspace.Run.Grade(current, workspace.Looks, workspace.Grade.Stack))
                 .Map(grade => (stored.Kept, Grade: grade))).As()
             from camera in print.Bind(static stored => stored.Camera).Match(Some: IO.pure, None: () => current.Camera(workspace.Document, moment))
             from stood in Land(workspace.Document, camera, workspace.Picture.Viewer.Map(static viewer => viewer.Viewport))
@@ -329,7 +329,7 @@ internal static class ViewRows {
 
     internal static ItemPicture.Live Picture(Workspace workspace, QueuedRender entry) {
         int moment = workspace.View.Entry == Some(entry.Id) ? workspace.View.Moment : 0;
-        return new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry, moment,
+        return new((workspace.Grade.Stack, workspace.Looks, workspace.View.Preview, entry, moment,
             Revision: workspace.Picture.SourceId == entry.Id ? workspace.Picture.Revision : 0L, Kept: KeptFrames.Revision(entry.Id)),
             size => RenderPicture.Entry(workspace, entry, moment, KeptFrames.At(entry.Id, moment),
                 workspace.View.Preview.Filter(static preview => preview is not PicturePreview.Layer).Map(preview => preview.Applied(workspace.Stack)), size));

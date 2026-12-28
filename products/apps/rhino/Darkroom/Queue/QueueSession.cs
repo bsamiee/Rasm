@@ -160,7 +160,7 @@ internal static class QueueSession {
         bool available = results && IsPrint(workspace, entry);
         int frames = job.Map(static held => held.Job.Saved).IfNone(0);
         bool active = run.Rendering == Some(entry.Id);
-        Fin<EffectChain> grade = run.Grade(entry, workspace.Looks, workspace.Stack);
+        Fin<EffectChain> grade = run.Grade(entry, workspace.Looks, workspace.Grade.Stack);
         Option<string> failure = run.Skipped(entry.Id)
             || Conversions.Present(results && !available && frames is not 0, Wording.Write(LocalText.Culture, "Results.Missing"))
             || (results && available ? grade.Match(Succ: static _ => None,
@@ -296,7 +296,7 @@ internal static class QueueSession {
                     .Bind(selected => selected.Flatten().Match(Some: value => IO.pure(Some(value)), None: () =>
                         ViewRows.LocatedPrint(workspace.Run.AvailablePrints.Find(entry.Id))))
             from stored in IO.lift(kept.ToFin(Fault.Of(FinishingReason.Missing, entry.Label)))
-            from grade in IO.lift(workspace.Run.Grade(entry, workspace.Looks, workspace.Stack))
+            from grade in IO.lift(workspace.Run.Grade(entry, workspace.Looks, workspace.Grade.Stack))
             from stood in stored.Camera.Traverse(held => ViewRows.Land(workspace.Document, held, workspace.Picture.Viewer.Map(static viewer => viewer.Viewport))).As()
             from shown in FinishingPanel.Page(workspace, PanelInterface.Views, view => ViewRows.Located(workspace, view, entry, stored.Kept.Moment.To(), Some((stored.Kept, grade))) with {
                 ShowViewport = false,

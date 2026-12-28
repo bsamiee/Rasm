@@ -135,16 +135,16 @@ internal closed record OutputExport {
     // --- [RUNS]
 
     public IO<Unit> Run(RhinoDoc doc)
-        => EffectList.State<GradeEffect, EffectChain>(doc).Bind(stack => this switch {
+        => DocumentGrade.WorkedStack(doc).Bind(stack => this switch {
             Legend { Choice: var choice } => Printed(doc, stack, choice),
             Proof =>
                 from workspace in Workspace.Read(doc)
                 from entry in IO.lift(workspace.Chosen.ToFin(Fault.Of(FinishingReason.Missing, nameof(QueuedRender))))
-                from grade in IO.lift(entry.Stack(workspace.Looks, stack))
+                from grade in IO.lift(entry.Stack(workspace.Looks, workspace.Grade.Stack))
                 from newest in KeptFrames.At(entry.Id, 0)
                 from kept in IO.lift(newest.ToFin(Fault.Of(FinishingReason.Missing, entry.Label)))
                 from written in Saved(doc, stream => KeptFrames.Reading(doc, kept, KeptSize.Print, print =>
-                    Encoded(print, grade, stream, entry.Print, entry.Caption(workspace.Looks, workspace.ActiveLook, stack))))
+                    Encoded(print, grade, stream, entry.Print, entry.Caption(workspace.Looks, workspace.Grade.ActiveLook, workspace.Grade.Stack))))
                 select written,
             Lut or StMap or Reference => Saved(doc, stream => Encoded(doc, stack, stream, report: Some<Func<Seq<string>, IO<Unit>>>(
                 static effects => IO.lift(() => RhinoApp.WriteLine(Wording.LutOmitted(effects, LocalText.Culture))).OnMainThread))),

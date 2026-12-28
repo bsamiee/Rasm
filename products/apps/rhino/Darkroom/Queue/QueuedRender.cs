@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq.Expressions;
 using System.Numerics;
 using System.Text.Json.Serialization;
+using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Pictures;
 using NodaTime;
@@ -48,6 +49,10 @@ internal sealed record AnimationSeries(AnimationSequence Sequence, [property: Ra
 internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Option<string> Name { get; init; }
     public Option<Guid> Look { get; init; }
+
+    [Description("What a person graded this view to, in place of its look or of the document")]
+    public Option<EffectChain> Grade { get; init; }
+
     public bool Active { get; init; } = true;
     public RenderSize Size { get; init; } = new();
     [JsonIgnore]
@@ -66,6 +71,9 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     internal QueuedRender RenderIdentity() => this with { Series = Series.Map(static series => series with { Sequence = series.Sequence.Canonical() }) };
 
     public int Frames => Series.Map(static series => series.Count).IfNone(1);
+
+    [Description("Whether it prints with a grade of its own and not with the document's")]
+    internal bool Graded => Look.IsSome || Grade.IsSome;
 
     internal Option<CameraView> Opening => Series.Filter(static series => series.Moves).Bind(static series => series.Opening);
 
@@ -173,7 +181,16 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public string Label
         => Name.IfNone(() => View == RenderView.Active ? nameof(RenderView.Active) : View.Name);
 
-    public Fin<EffectChain> Stack(LookLibrary looks, EffectChain documentStack) => looks.Resolve(Look, documentStack);
+    public Fin<EffectChain> Stack(LookLibrary looks, EffectChain documentStack) => looks.Resolve(Look, documentStack, Grade);
+
+    [Description("This view in a look as it was saved, or without one in the grade of the document")]
+    internal QueuedRender Wearing(Option<Guid> look) => this with { Look = look, Grade = None };
+
+    [Description("This view in a grade of its own. One that is its look again is let go, so the view follows the look")]
+    internal QueuedRender Regraded(DocumentGrade next, LookLibrary looks, EffectChain documentStack) {
+        QueuedRender worn = Wearing(next.ActiveLook);
+        return worn.Stack(looks, documentStack).ToOption() == Some(next.Stack) ? worn : worn with { Grade = Some(next.Stack) };
+    }
 
     public Option<string> LookName(LookLibrary looks, Option<Guid> activeLook, EffectChain documentStack)
         => (Look.Bind(looks.FindStack) || activeLook.Bind(looks.FindStack) || looks.Matching(documentStack)).Map(static look => look.Name);

@@ -311,7 +311,7 @@ internal static class RenderPreview {
            let entry = queue.Equivalent(draft).Map(existing => draft with { Id = existing.Id }).IfNone(draft)
            from view in Workspace.ViewOf(doc).Read
            from current in LookLibrary.ReadWithGrade(doc)
-           from grade in current.Looks.Resolve(doc, entry.Look, current.Grade.Stack)
+           from grade in current.Looks.Resolve(doc, entry, current.Grade.Stack)
            let moment = int.Clamp(view.Head.Filter(held => held.Entry == Some(entry.Id)).Map(static held => held.Moment).IfNone(0), 0, int.Max(0, entry.Frames - 1))
            from job in entry.JobFor(doc)
            from selected in entry.PreviewMoment(doc, moment, job.Camera)

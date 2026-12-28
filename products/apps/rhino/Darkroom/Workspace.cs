@@ -27,7 +27,6 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Lighting;
-using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport.Cameras;
@@ -106,7 +105,7 @@ internal sealed record WorkspaceView {
 }
 
 internal sealed record Workspace(
-    RhinoDoc Document, EffectChain Stack, Option<Guid> ActiveLook, LookLibrary Looks, ViewList Queue,
+    RhinoDoc Document, DocumentGrade Grade, LookLibrary Looks, ViewList Queue,
     RunReading Run, DeliveryReading Delivery, PictureReading Picture, WorkspaceView View) {
     private static readonly ConditionalWeakTable<RhinoDoc, StateSource<WorkspaceView>> s_views = [];
     private static readonly Unicolour s_outline = new(ColourSpace.Rgb, 1d, 1d, 1d);
@@ -116,10 +115,20 @@ internal sealed record Workspace(
 
     // --- [READINGS]
 
+    [Description("The chosen view where it prints with a grade of its own. The panel, the tools in the picture and the commands change that grade then, and else the document's")]
+    internal Option<QueuedRender> Own => Chosen.Filter(static entry => entry.Graded);
+
+    internal DocumentGrade Worked {
+        get => Grade.For(Chosen, Looks);
+        init => (Grade, Queue) = Own.Match(
+            Some: entry => (Grade, Queue.Replaced(entry.Regraded(value, Looks, Grade.Stack))),
+            None: () => (value, Queue));
+    }
+
+    public EffectChain Stack { get => Worked.Stack; init => Worked = Worked with { Stack = value }; }
+    public Option<Guid> ActiveLook => Worked.ActiveLook;
     public Option<Effect> LastOpen => View.Open.Rev().Choose(Stack.Find).Head;
-    public Option<Looks.Look.Stack> BaseLook => ActiveLook.Match(
-        Some: Looks.FindStack,
-        None: () => Looks.Matching(Stack));
+    public Option<Looks.Look.Stack> BaseLook => Looks.LookOf(Worked);
     public bool LookChanged => BaseLook.Exists(look => !look.Matches(Stack));
     internal Option<Guid> WornLook => BaseLook.Filter(_ => !LookChanged).Map(static look => look.Id);
 
@@ -132,8 +141,8 @@ internal sealed record Workspace(
     public EffectChain EffectiveStack => View.DisplayGrade(Stack);
 
     public Fin<EffectChain> ViewStack => Chosen.Match(
-        Some: entry => entry.Stack(Looks, Stack),
-        None: () => Stack);
+        Some: entry => entry.Stack(Looks, Grade.Stack),
+        None: () => Grade.Stack);
 
     public Option<QueuedRender> Chosen => View.Entry.Bind(id => Queue.Entries.Find(entry => entry.Id == id));
 
@@ -246,7 +255,8 @@ internal sealed record Workspace(
         };
 
     public Fin<EffectChain> StackFor(SessionView session)
-        => View.Plain || session.Tool == PanelInterface.Picture ? EffectiveStack
+        => View.Plain ? EffectChain.Empty
+            : session.Tool == PanelInterface.Picture ? ViewStack.Map(View.DisplayGrade)
             : View.Pinned.Filter(held => held.Prints.Find(View.Moment).Exists(print => View.Entry == Some(print.Entry))).Bind(static held => held.Grade)
                 .Match(Some: Fin.Succ, None: () => ViewStack);
 
@@ -298,8 +308,8 @@ internal sealed record Workspace(
         };
 
     internal IO<Unit> Apply(EffectEdit edit)
-        => EffectList.Source<GradeEffect, EffectChain>(Document).Write(new Commit<EffectChain>(Wording.Undo(edit,
-            Stack, Document, RhinoQuantities.Of(Document)), stack => stack.Applied(edit)));
+        => DocumentGrade.Worked(Document).Write(new Commit<DocumentGrade>(Wording.Undo(edit,
+            Stack, Document, RhinoQuantities.Of(Document)), held => held.Stack.Applied(edit).Map(stack => held with { Stack = stack })));
 
     public Fin<IO<Unit>> Taking(Seq<FilePath> files) => files.Traverse(Took).As().Map(static takes => takes.MapM(static take => take).Map(unit));
 
@@ -344,9 +354,9 @@ internal sealed record Workspace(
             StateSource.Join(editable, checks, static (editable, checks) => (editable.Grade, editable.Queue, editable.View, checks.Looks, checks.Run),
                 static current => (current.Grade, current.Queue, current.View)),
             PictureReading.Of(doc, view),
-            (held, picture) => new Workspace(doc, held.Grade.Stack, held.Grade.ActiveLook, held.Looks,
+            (held, picture) => new Workspace(doc, held.Grade, held.Looks,
                 held.Queue, held.Run, DeliveryReading.Idle, picture, held.View),
-            static workspace => (new DocumentGrade(workspace.Stack, workspace.ActiveLook), workspace.Queue, workspace.View, workspace.Looks, workspace.Run));
+            static workspace => (workspace.Grade, workspace.Queue, workspace.View, workspace.Looks, workspace.Run));
         state = StateSource.Join(state, new StateReading<DeliveryReading>(delivery.Read.Map(static states => states.Head.IfNone(DeliveryReading.Idle)), Source.merge(delivery.Changed, SolvedMatter.Changed.Feed)),
             static (workspace, current) => workspace with { Delivery = current }, static workspace => workspace);
         return state.Displayed(PictureCache.Of(doc).Standing);

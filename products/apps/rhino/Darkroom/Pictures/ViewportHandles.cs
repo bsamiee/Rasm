@@ -274,7 +274,7 @@ internal static class ViewportHandles {
         => new(state.Queue.Entries.Filter(entry => entry.Id != state.Picture.SourceId && state.Run.Kept.ContainsKey(entry.Id))
             .Choose(entry =>
                 from print in state.Picture.Prints.Find(entry.Id)
-                from stack in entry.Stack(state.Looks, state.Stack).ToOption()
+                from stack in entry.Stack(state.Looks, state.Grade.Stack).ToOption()
                 let camera = print.Camera
                 let behind = state.Picture.Viewer.Exists(viewer => camera.Sheet.Plane.DistanceTo(viewer.Camera.Frame.Origin) < 0d)
                 select new WidgetPart(new CameraPicture(camera, entry.Id, (print, stack), size =>

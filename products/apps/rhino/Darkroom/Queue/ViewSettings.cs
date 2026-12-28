@@ -22,7 +22,9 @@ namespace Darkroom.Queue;
 [Description("What a person sets on a view. The panel asks for one of them at a time, the command and a macro list them all")]
 internal static class ViewSettings {
     internal static Field<QueuedRender, Option<Guid>> Look(LookLibrary looks)
-        => Held("Views.Look", Property.Of(static (QueuedRender entry) => entry.Look), looks.Stacks.Map(static look => look.Id),
+        => Held("Views.Look", Property.Of(static (QueuedRender entry) => entry.Look) with {
+            Write = Some<Func<QueuedRender, Option<Guid>, Fin<QueuedRender>>>(static (entry, look) => entry.Wearing(look)),
+        }, looks.Stacks.Map(static look => look.Id),
             id => looks.FindStack(id).Map(static look => look.DisplayName(LocalText.Culture)), (Document: "Views.DocumentLook", Missing: "Views.UnavailableLook"));
 
     internal static Field<QueuedRender, Option<Guid>> Environment(Seq<RenderContent> environments)

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO.Hashing;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -22,6 +23,7 @@ public closed record EffectEdit {
     public sealed record Replace(Effect Effect) : EffectEdit;
 }
 
+[JsonConverter(typeof(StandardChainJson))]
 public sealed record EffectChain {
     internal EffectChain(Seq<Effect> effects, Seq<StoredEffect> unread) {
         Effects = toSeq(effects.OrderBy(static effect => effect.Kind.Stage)).Strict();

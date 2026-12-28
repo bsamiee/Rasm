@@ -53,6 +53,13 @@ file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
            select supported;
 }
 
+[Description("Reads and writes a chain that stands in another record by the standard catalog")]
+internal sealed class StandardChainJson : JsonConverter<EffectChain> {
+    public override EffectChain? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => JsonSerializer.Deserialize(ref reader, EffectCatalog.Standard.Info);
+
+    public override void Write(Utf8JsonWriter writer, EffectChain value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, EffectCatalog.Standard.Info);
+}
+
 file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectChain> {
     public override bool HandleNull => true;
 

@@ -274,15 +274,15 @@ internal static class Filmstrip {
                         _ => ViewRows.Dressed(workspace, entry.Id, Some(held)))).ToSeq(),
                     Row.Run<TestBand>(Wording.Write(culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, new StripSource.LookSettings(held.Id))),
                     Row.Run<TestBand>(Wording.Write(culture, "Strip.Compare"), _ => TestStrip.Open(workspace, new StripSource.Looks(), Some(held.Id))),
-                    Row.Run<TestBand>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held)
+                    Row.Run<TestBand>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held, everyView: true)
                         >> workspace.Write(static live => live.Tooled(Some<PictureTool>(new PictureTool.Sheet())))),
                     Row.Run<TestBand>(Wording.Write(culture, "Strip.Copy"), _ =>
                         from page in FinishingPanel.Page(workspace, PanelInterface.Picture)
                         from applied in EffectGallery.ApplyLook(workspace, held)
-                        from snapshot in DocumentGrade.Read(workspace.Document)
+                        from stack in DocumentGrade.WorkedStack(workspace.Document)
                         from drafted in Workspace.Write(workspace.Document, view => view with {
                             Preview = None, Naming = Some(new Looks.Look.Stack(Guid.CreateVersion7(), Wording.Write(culture, "Look.Copy", ("look", held.DisplayName(culture))),
-                                RenderSettingsSource.Stored, snapshot.Stack) { Controls = held.Controls }),
+                                RenderSettingsSource.Stored, stack) { Controls = held.Controls }),
                         })
                         select unit),
                     Row.Run<TestBand>(Wording.Write(culture, "Look.Export"), _ => GradeCommands.Export(workspace.Document, held)),

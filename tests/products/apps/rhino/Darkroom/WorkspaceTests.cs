@@ -101,7 +101,7 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
     // --- [PICTURES]
 
     [Fact]
-    public async Task LeavingALookPreviewRestoresTheDocumentGradeInLookAndKeepsTheViewOverrideForDelivery() {
+    public async Task AViewWithALookOfItsOwnShowsItAfterAPreviewAndKeepsAnEditFromTheDocument() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         EffectChain document = EffectCatalog.Standard.Initial;
         EffectChain Printed(float mix) => document.Applied(new EffectEdit.Insert(EffectSamples.Entry(Posterize.Default) with { Mix = mix })).ThrowIfFail();
@@ -115,11 +115,14 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
         };
         Workspace released = plain with { View = plain.View with { Plain = false } };
         Workspace left = released with { View = released.View with { Preview = None } };
+        Workspace edited = left with { Stack = hovered };
         SessionView picture = Docked(PanelInterface.Picture);
 
         Assert.Equal(new PictureKind.Graded(EffectChain.Empty), plain.Shown(picture));
         Assert.Equal(new PictureKind.Graded(hovered), released.Shown(picture));
-        Assert.Equal(new PictureKind.Graded(document), left.Shown(picture));
+        Assert.Equal(new PictureKind.Graded(look.Effects), left.Shown(picture));
+        Assert.Equal((hovered, document, Some(look.Id)), (edited.ViewStack.ThrowIfFail(), edited.Grade.Stack, edited.ActiveLook));
+        Assert.Equal([view], (edited with { Stack = look.Effects }).Queue.Entries);
         Assert.Equal(new PictureKind.Graded(look.Effects), released.Shown(Docked(PanelInterface.Views)));
         Assert.Equal(look.Effects.Effects, plain.ViewStack.ThrowIfFail().Effects);
         Assert.Equal(document.Effects, (left with { View = left.View with { Entry = None } }).ViewStack.ThrowIfFail().Effects);
