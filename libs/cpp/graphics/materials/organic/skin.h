@@ -374,10 +374,9 @@ static inline auto sample_creases(const material_creases& set, const Skin_place&
     };
     const Crease_relief found = frame.fractures(lines, Crease_relief{}, creased).state;
     const auto unseen = [&](const float width, const float apart) { return width > 0.0F ? metal::min(width / apart, 1.0F) * (1.0F - frequency_clamp(pixel.value / width)) : 0.0F; };
-    const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.finest / metal::sqrt(lines.spacing * lines.length), lines.scaling) : 0.0F;
+    const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.youngest(), lines.scaling) : 0.0F;
     const float crowd = fold(Steps<material_fracture_sheets>(lines.sheets), unseen(youngest, 0.5F * lines.finest), [&](const uint generation, const float held) {
-        const float scale = lines.ratio > 0.0F ? metal::powr(lines.ratio, float(generation)) : 1.0F;
-        return held + unseen(lines.aperture * metal::powr(scale, lines.scaling), lines.spacing * scale);
+        return held + unseen(lines.aperture * metal::powr(lines.scale(generation), lines.scaling), lines.spacing * lines.scale(generation));
     });
     const Dual<2> deepened = set.regions(skin);
     const Dual<2> steep = deepened * set.steepness;
