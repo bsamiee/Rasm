@@ -1260,11 +1260,11 @@
                         [0.051, 0]
                     ]
                 },
-                "thickness": 0.00026,
-                "leveling": 0.5,
+                "thickness": 0.0015,
+                "leveling": 0.28,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 0.00018, "hurst": 0.8, "seed": 5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             },
@@ -1272,17 +1272,17 @@
                 "stage": "material_layer",
                 "name": "stripe",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M.25 6H1", "width": 1, "reach": 0.055, "period": [1.5, 12] },
+                    "field": { "stage": "field_stroke", "waypoints": "M.1 6H1.6", "width": 1, "reach": 0.09, "period": [3, 12] },
                     "knots": [
-                        [0.044, 1],
-                        [0.046, 0]
+                        [0.061, 1],
+                        [0.064, 0]
                     ]
                 },
-                "thickness": 0.00026,
-                "leveling": 0.5,
+                "thickness": 0.0015,
+                "leveling": 0.28,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 0.00018, "hurst": 0.8, "seed": 5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             }
