@@ -86,6 +86,7 @@ internal closed record Change(string Place) {
 
             MaterialEdit Connected(FieldPart part, MaterialPlace member, string place)
                 => part switch {
+                    FieldPart.Listing => MaterialEdit.Empty,
                     FieldPart.Reading read => MaterialEdit.Set(place, keys[read.Field.Source]),
                     FieldPart.Showing shown => shown.Picture.Map(picture => Files.Find(picture).Match(Some: path => MaterialEdit.Set(place, path),
                         None: () => picture is Picture.Image { Source: PixelSource.Frame frame } ? MaterialEdit.Set(place, frame.Data) : Unsupported(place))).IfNone(() => Unsupported(place)),
