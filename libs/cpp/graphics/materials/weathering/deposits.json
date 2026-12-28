@@ -1,8 +1,9 @@
 {
     "material_deposit": {
         "brochantite": {
-            "fresh": { "color": [0.3, 0.41, 0.37], "roughness": 0.66 },
-            "aged": { "color": [0.165, 0.235, 0.212], "roughness": 0.6 },
+            "source": "Natural patina by spectrophotometer, Hayez and others 2005, art'05 Lecce, table 1: aged is the mean of the roof of the Madeleine and a bronze in Paris, L*a*b* 58/-11/11 and 55/-15/6, fresh the lighter roof of the Opera Garnier, 67/-14/10. All of it was old, so how the first green looks, the colors of dry and closed matter and every time are estimates",
+            "fresh": { "color": [0.27, 0.4, 0.28], "roughness": 0.66 },
+            "aged": { "color": [0.18, 0.27, 0.19], "roughness": 0.6 },
             "dried": { "color": [0.31, 0.345, 0.31], "roughness": 0.7 },
             "sealed": { "color": [0.125, 0.185, 0.195], "roughness": 0.55 },
             "turning": 20.0,
@@ -40,21 +41,7 @@
             "cloud": 0.12,
             "seed": 8
         },
-        "city_sill": {
-            "synonyms": ["dirty", "grimy", "sooty"],
-            "base": "household",
-            "lint": { "density": 0.002 },
-            "matter": "city_grit",
-            "fall": 150.0,
-            "years": 10.0,
-            "settling": 0.95,
-            "reach": 0.008,
-            "grain": 0.0003,
-            "specks": 0.5,
-            "clouding": 0.4,
-            "cloud": 0.05,
-            "seed": 9
-        },
+        "city_sill": { "synonyms": ["dirty", "grimy", "sooty"], "base": "household", "lint": { "density": 0.002 }, "matter": "city_grit", "fall": 150.0, "years": 10.0, "settling": 0.95, "reach": 0.008, "grain": 0.0003, "specks": 0.5, "clouding": 0.4, "cloud": 0.05, "seed": 9 },
         "open_ledge": { "synonyms": ["street dust"], "base": "city_sill", "rains": 110.0, "washed": 0.98, "blown": 10.0, "seed": 11 },
         "attic_beam": { "base": "household", "fall": 10.0, "years": 60.0, "clouding": 0.5, "seed": 10 }
     },
