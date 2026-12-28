@@ -65,6 +65,16 @@ public sealed class StackRunTests(Fixtures fixtures) {
     private static readonly PixelExtent s_large = PixelExtent.Validated(16_384, 16_384).ThrowIfFail();
     private static readonly Rectangle s_window = new(133, 71, 60, 44);
 
+    [Fact]
+    public async Task AModelStoringNoChainRendersUntouchedWhileAnEditBeginsFromTheCatalogsOpeningChain() {
+        EffectDefinition<EffectChain> definition = StackRun.Effect(EffectCatalog.Standard);
+        EffectChain running = await definition.Restored(None).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(definition.Runs(running));
+        Assert.True(definition.Runs(definition.Start));
+        Assert.Equal(EffectCatalog.Standard.Initial, definition.Start);
+    }
+
     // --- [PARTS]
 
     [Theory]
@@ -166,7 +176,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
         => EffectChain.Validated(EffectCatalog.Standard.Kinds.Filter(kind => kind.StateType == effect).Map(static kind => kind.First).Strict()).ThrowIfFail();
 
     private static PixelFrame Light(Func<(int X, int Y, int Index), Vector4> sample)
-        => new(default, s_extent, s_extent, FramePlanes.Light(Gamut.StandardRgb), PixelSamples.Fill(s_extent.Width, s_extent.Height, sample));
+        => new(default, s_extent, s_extent, FrameImaging.Light(Gamut.StandardRgb), PixelSamples.Fill(s_extent.Width, s_extent.Height, sample));
 
     private static void Matches(PixelFrame whole, PixelFrame part)
         => Expect.Close(whole.Cut(new Rectangle(s_window.X + part.Window.X, s_window.Y + part.Window.Y, part.Window.Width, part.Window.Height)).ThrowIfFail().Block, part.Block, 1e-3f);

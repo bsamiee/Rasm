@@ -45,7 +45,6 @@ internal static class KeptFrames {
     private static readonly NamePart s_kept = NamePart.Create("Kept");
     private static readonly StoreCodec<ViewFrames> s_choices = RhinoJson.Info<ViewFrames>();
     private static readonly Atom<HashMap<Guid, KeptGeneration>> s_latest = Atom(HashMap<Guid, KeptGeneration>());
-    private static readonly FileCache<FrameMetadata> s_metadata = new(static path => IO.lift(FilePath.From(path)).Bind(static file => FrameMetadata.Read(file)));
 
     private static readonly Atom<Option<KeptGeneration>> s_published = Atom(Option<KeptGeneration>.None);
 
@@ -74,7 +73,7 @@ internal static class KeptFrames {
 
     internal static IO<KeptGeneration> Capture(RenderedView view, Guid entry, SequenceNumber moment, int side, EffectChain grade, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default)
         => from captured in stamp.Map(IO.pure).IfNone(() => DocumentStamp.Of(view.Document))
-           from run in GradeEffect.Definition.Run(Some(view.Document), grade)
+           from run in GradeEffect.Run(Some(view.Document), grade)
            from kept in Save(entry, moment, view, run.Working, side, Some(captured), attempt)
            select kept;
 
@@ -86,8 +85,8 @@ internal static class KeptFrames {
             => IO.lift(() => FolderPath.From(Directory.CreateDirectory(Path.Join(folder.To(), $".{Guid.CreateVersion7():N}")).FullName))
                 .Using(staging =>
                     from size in view.Frame.Size
-                    from kept in FrameArchive.Keep(view, working, DarkroomPlugIn.Clock, (Layers: staging[KeptSize.Print.File, s_layers], LongSide: Option<int>.None)
-                        .Cons(Conversions.Present(side < int.Max(size.Width, size.Height), (Layers: staging[KeptSize.Picture.File, s_layers], LongSide: Some(side))).ToSeq()), stamp)
+                    from kept in FrameArchive.Keep(view with { Stamp = stamp }, working, DarkroomPlugIn.Clock, (Layers: staging[KeptSize.Print.File, s_layers], LongSide: Option<int>.None)
+                        .Cons(Conversions.Present(side < int.Max(size.Width, size.Height), (Layers: staging[KeptSize.Picture.File, s_layers], LongSide: Some(side))).ToSeq()))
                     from recorded in attempt.Traverse(id => IO.lift(NamePart.From(id.ToString("N")))
                         .Bind(name => FilePublication.Write(staging[name, s_attempt], static _ => unitIO))).As()
                     from scope in IO.lift(NamePart.From(entry.ToString("N")))
@@ -250,14 +249,17 @@ internal static class KeptFrames {
 
     internal static IO<Option<GradedFrame>> Find(RhinoDoc doc, KeptGeneration kept, KeptSize size)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(path =>
-            GradeEffect.Definition.Run(Some(doc), EffectChain.Empty).Bind(run => GradedFrame.Read(run with { Shot = Shot(doc, kept) }, path))).As());
+            from run in GradeEffect.Run(Some(doc), EffectChain.Empty)
+            from archive in FrameArchive.Read(path)
+            from frame in GradedFrame.Open(run, archive.Rendered(doc) with { Shot = Shot(doc, kept) })
+            select frame).As());
 
     internal static IO<T> Reading<T>(RhinoDoc doc, KeptGeneration kept, KeptSize size, Func<RenderedView, IO<T>> read)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => IO.lift(located.ToFin(Fault.Of(FinishingReason.Missing, kept))))
-            .Bind(path => FrameArchive.Open(path, archive => read(archive.Rendered(doc) with { Shot = Shot(doc, kept) }), document: Some(doc)));
+            .Bind(FrameArchive.Read).Bind(archive => read(archive.Rendered(doc) with { Shot = Shot(doc, kept) }));
 
-    internal static IO<Option<FrameMetadata>> Metadata(KeptGeneration kept, KeptSize size)
-        => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(static path => s_metadata.Read(path.To())).As());
+    internal static IO<Option<FrameArchive>> Metadata(KeptGeneration kept, KeptSize size)
+        => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(FrameArchive.Read).As());
 
     internal static IO<(HashMap<Guid, KeptGeneration> Kept, HashMap<Guid, KeptGeneration> RunPrints)> ReadIndex(
         Seq<Guid> entries, HashMap<Guid, HashMap<int, KeptGeneration>> committed = default)
@@ -287,7 +289,7 @@ internal static class KeptFrames {
     public static IO<Option<PushAttachment>> PhonePicture(RhinoDoc doc, KeptGeneration print, EffectChain stack)
         => Find(doc, print, KeptSize.Picture).Bind(found => found.Traverse(frame =>
             (from kept in use(() => frame)
-             from run in GradeEffect.Definition.Run(Some(doc), stack)
+             from run in GradeEffect.Run(Some(doc), stack)
              from pixels in kept.Proxy(1280, proxy => (run with { Depth = Some(OutputDepth.UInt8), Camera = Some(kept.Camera) }).Rendered(proxy))
              from codec in IO.lift(JpegCodec.Validated(82, JpegColor.Ratio420))
              from metadata in OutputTarget.Metadata(doc, Some(frame.Camera))
@@ -345,7 +347,7 @@ internal static class RenderPreview {
                from accepted in Accept(doc, job.At(moment), settings)
                from stamp in DocumentStamp.Of(doc)
                from merged in job.At(moment).Render(doc, view =>
-                   GradeEffect.Definition.Run(Some(doc), EffectChain.Empty)
+                   GradeEffect.Run(Some(doc), EffectChain.Empty)
                        .Bind(run => use(GradedFrame.Open(run with { Working = prior.Working }, view)))
                        .Bind(rendered => KeptFrames.Patch(source, prior, rendered, region, settings.PreviewSide, Some(stamp))))
                from chosen in run.Traverse(id => KeptFrames.Choose(id, merged)).As()

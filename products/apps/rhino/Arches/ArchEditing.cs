@@ -12,6 +12,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -76,8 +77,7 @@ internal static class ArchEditing {
         => IO.lift(() => ids.Choose(id => Optional(doc.Objects.FindId(id))).Bind(ArchObjects.Definition.ObjectIds).Strict())
             .Bind(parts => Selection.OfObjects(parts).Select(doc, SelectionChange.Replaced));
 
-    internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source,
-        Func<Commit<ArchState>, IO<Unit>> written) => [
+    internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source, Func<Commit<ArchState>, IO<Unit>> written) => [
         new Command<ArchState>.Run(_ =>
             from targets in source.Targets.Map(static rows => toHashSet(rows.Map(static row => row.Key)))
             from rail in Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
@@ -136,9 +136,9 @@ internal static class ArchEditing {
                    .Previewed(move => move.ObjectTransform.Map(transform => preview(transform, row.Viewport)).IfNone(Widget.Empty)) with { Steps = None }).Ask(doc))
                from changed in moved.ObjectTransform.Filter(static transform => !transform.IsIdentity).Traverse(transform =>
                    from accepted in GumballFrames.Resolve(doc, subjects, placement)
-                   from placed in WallOpening.Following(doc, name, ObjectEdits.Transform(doc,
+                   from placed in Commits.Commit(doc, name, ObjectEdits.Transform(doc,
                        new ObjectTarget.Serials(accepted.Subjects.Choose(static subject => subject.RuntimeSerial)), transform,
-                       deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)))
+                       deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)), new Redraw.AllViews(Deferred: true))
                    select placed).As()
                select unit;
     }
@@ -191,16 +191,13 @@ internal static class ArchEditing {
     };
 
     private static string Said(int count)
-        => count switch {
-            1 => "1 stone, grouped and numbered",
-            _ => string.Create(CultureInfo.InvariantCulture, $"{count} stones, grouped and numbered"),
-        };
+        => count is 1 ? "1 stone, grouped and numbered" : string.Create(CultureInfo.InvariantCulture, $"{count} stones, grouped and numbered");
 
     private static IO<(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Members)> Cut(
         RhinoDoc doc, Tolerances tolerances, Guid id, bool keep, Func<double, string> measured)
         => from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
-           from arch in IO.lift(() => ArchObjects.Definition.State(owner)).OnMainThread
-           from linked in IO.lift(() => Fault.Unless(keep || !WallOpening.CutExists(doc, id, arch), ArchReason.OpeningHeld, id)).OnMainThread
+           from arch in IO.lift(() => ArchObjects.Definition.State(owner).Bind(held =>
+               Fault.Unless(keep || !WallOpening.CutExists(doc, id, held), ArchReason.OpeningHeld, id).Map(_ => held))).OnMainThread
            from members in IO.lift(() => keep ? Seq<RhinoObject>() : ArchObjects.Definition.ObjectIds(owner)
                .Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece).Bind(member =>
                    Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))

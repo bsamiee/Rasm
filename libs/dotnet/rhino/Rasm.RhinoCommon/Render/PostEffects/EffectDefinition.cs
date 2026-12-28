@@ -20,7 +20,8 @@ namespace Rasm.RhinoCommon.Render.PostEffects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public record EffectDefinition<TState>(TState Default) where TState : notnull {
+[Description("What an effect of Rhino's render window draws, reads and shows a person. Its state is saved with the document")]
+public sealed record EffectDefinition<TState>(TState Default) where TState : notnull {
     private readonly Option<TState> _start;
 
     public TState Start {

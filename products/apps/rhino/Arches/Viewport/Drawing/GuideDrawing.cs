@@ -226,7 +226,7 @@ internal static class GuideDrawing {
         }).IfNone(Widget.Empty);
 
     public static Widget Plan(Arch arch)
-        => arch.Footprint().Map(plan => {
+        => arch.Ring.Map(_ => arch.Footprint()).Map(plan => {
             WidgetStyle edge = s_ink.Faded(0.8d) with { Width = Some<Scalar>(1.2d) };
             return new WidgetPart(new Primitive.Path(plan.Front.From, plan.Front.To, plan.Back.To, plan.Back.From) { Closed = true }) {
                 Role = WidgetRole.Sweep,

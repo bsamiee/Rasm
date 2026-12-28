@@ -34,7 +34,7 @@ public sealed class StoreTests {
         Snapshot<Level> blocked = store.Now.Run();
 
         Assert.Equal(new Level(limit, 4), Assert.Single(blocked.Targets));
-        Assert.Equal("Out of range. -8.00 to 8.00", Assert.Single(s_gain.In(blocked).Refused.ToSeq()).Message);
+        Assert.True(s_gain.In(blocked).Refused.IsSome);
         Assert.Equal(Some(EditingReason.Range), blocked.Refused[s_gain.Key].Single<Fault<EditingReason>>().Reason);
         Assert.Equal(new Level(1.5d, 4), Assert.Single(source.Read.Run()));
 

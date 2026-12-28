@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -19,10 +20,12 @@ namespace Rasm.RhinoCommon.Render.Frames;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("A render Rhino saved with its channels and effects, read a part at a time")]
 public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects) : IRenderedFrame, IDisposable {
     private readonly AsyncSemaphore _gate = new(1);
     private FileStream? Source { get; init; }
     private DateTime Written { get; init; }
+    public static FileExtension Extension { get; } = FileExtension.Create(".rimage");
     public FilePath Path { get; } = path;
     public Size Size { get; } = size;
     public Seq<EffectEntry> Effects { get; } = effects;
@@ -108,14 +111,11 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
                 });
         })).MapFail(error => error.IsExceptional ? Fault.Of(RhinoReason.Unreadable, path, inner: error) : error);
 
-    public IO<Unit> Write(FrameSave save, FilePath path)
-        => save switch {
-            FrameSave.Frame => FilePublication.Write(path, target => OnFile(source => IO.liftAsync(scope => {
-                source.Position = 0;
-                return source.CopyToAsync(target, scope.Token).ToUnit();
-            })), FileWriteMode.CreateNew),
-            _ => save.Written(this, path),
-        };
+    public IO<Unit> Write(FilePath path)
+        => FilePublication.Write(path, target => OnFile(source => IO.liftAsync(scope => {
+            source.Position = 0;
+            return source.CopyToAsync(target, scope.Token).ToUnit();
+        })), FileWriteMode.CreateNew);
 
     private IO<T> OnFile<T>(Func<FileStream, IO<T>> read)
         => (from entered in use(IO.liftAsync(scope => _gate.EnterAsync(scope.Token)))

@@ -33,7 +33,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         ImageFile.Document document = await ImageFile.Document.From(depth, [
             new DocumentLayer.Raster("Base", baseFrame, BlendingMode.Normal, 1f, Visible: true),
             new DocumentLayer.Folder("Group α", Some(BlendingMode.Multiply), 0.5f, Visible: true, Open: true, [
-                new DocumentLayer.Raster("Masked", topFrame, BlendingMode.Screen, 0.8f, Visible: true) { Mask = Some(SolidFrame(extent, new(0f, 0f, 0f, 0.75f))) },
+                new DocumentLayer.Raster("Masked", topFrame, BlendingMode.Screen, 0.8f, Visible: true) { Mask = Some<PixelStream>(SolidFrame(extent, new(0f, 0f, 0f, 0.75f))) },
                 new DocumentLayer.Raster("Hidden", topFrame, BlendingMode.Normal, 1f, Visible: false),
             ]),
         ], static (_, size) => IO.pure(SolidFrame(size, new(0.5f, 0.5f, 0.5f, 1f)))).RunAsync(cancellation);
@@ -71,7 +71,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
     public async Task ReopeningKeepsTheEditableMaskAndInkApartFromTheMergedPixels() {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         PixelFrame mask = PixelFrame.Row([new(0f, 0f, 0f, 0.25003f), Vector4.UnitW], new PixelContent.Values()).ThrowIfFail();
-        DocumentLayer.Raster ink = new("Ink", SolidFrame(extent, new(1f, 0f, 0f, 1f)), BlendingMode.Multiply, 1f, Visible: true) { Mask = Some(mask) };
+        DocumentLayer.Raster ink = new("Ink", SolidFrame(extent, new(1f, 0f, 0f, 1f)), BlendingMode.Multiply, 1f, Visible: true) { Mask = Some<PixelStream>(mask) };
         DocumentLayer.Raster hidden = new("Draft", SolidFrame(extent, Vector4.UnitW), BlendingMode.Normal, 1f, Visible: false);
         DocumentLayer.Folder group = new("試し", None, 1f, Visible: true, Open: false, [ink, hidden]);
         PixelFrame preview = PixelFrame.Row([new(1f, 0.74997f, 0.74997f, 1f), new(1f, 0f, 0f, 1f)],
@@ -86,7 +86,8 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         ImageFile.Document reopened = await ImageFile.Document.Read(path).RunAsync(cancellation);
         DocumentLayer.Folder folderLayer = Assert.IsType<DocumentLayer.Folder>(reopened.Layers[1]);
         DocumentLayer.Raster painted = Assert.IsType<DocumentLayer.Raster>(folderLayer.Children[0]);
-        PixelFrame coverage = Assert.Single(painted.Mask.ToSeq());
+        (PixelFrame coverage, PixelFrame color, PixelFrame merged) = (await Assert.Single(painted.Mask.ToSeq()).Cut().RunAsync(cancellation),
+            await painted.Pixels.Cut().RunAsync(cancellation), await reopened.Merged.Cut().RunAsync(cancellation));
 
         Assert.Equal(["Paper", "Ink", "Draft", "試し"], await ImageFile.Layers(path).RunAsync(cancellation), StringComparer.Ordinal);
         Assert.Equal("試し", folderLayer.Name);
@@ -96,8 +97,8 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         Assert.Equal(BlendingMode.Multiply, painted.Mode);
         Assert.Equal(0.25003f, coverage.View.Span[0, 0].W);
         Assert.Equal(1f, coverage.View.Span[0, 1].W);
-        Assert.Equal(0f, painted.Frame.View.Span[0, 0].Y);
-        Assert.Equal(0.74997f, reopened.Merged.View.Span[0, 0].Y);
+        Assert.Equal(0f, color.View.Span[0, 0].Y);
+        Assert.Equal(0.74997f, merged.View.Span[0, 0].Y);
     }
 
     public static TheoryData<OutputDepth, int, ImagingReason> Refused { get; } = new() {
@@ -113,7 +114,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         DocumentLayer.Raster layer = new("Ink", SolidFrame(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One), BlendingMode.Normal, 1f, Visible: true);
 
         _ = await Expect.FailReasonAsync(ImageFile.Document.From(depth, toSeq(Enumerable.Repeat<DocumentLayer>(layer, count)),
-            static (_, _) => IO.pure(SolidFrame(PixelExtent.Validated(3, 2).ThrowIfFail(), Vector4.One))), reason);
+            static (_, _) => IO.pure(SolidFrame(PixelExtent.Validated(3, 2).ThrowIfFail(), Vector4.One))).Bind(static document => document.Merged.Cut()), reason);
     }
 
     private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color)

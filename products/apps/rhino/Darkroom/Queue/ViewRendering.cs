@@ -200,7 +200,8 @@ internal static partial class ViewRendering {
                 >> queue.Now.Bind(now => Told(settings, job, forecast.Bind(jobs => Run(jobs, job)).Bind(static run => run.Finishes)
                     .Map<QueueNotice>(finish => new QueueNotice.Estimate(finish - now, finish)))),
             QueueEvent.Settled settled => Run(settled.Queue, settled.Job).Filter(static run => run.Ended).Traverse(run => Ended(queue, settings, settled, run)).As().Map(unit),
-            QueueEvent.Failed { Again: true, Reason: var reason } lost when StorageReason.Fenced.IsCauseOf(reason) => Told(settings, lost.Job, Some<QueueNotice>(new QueueNotice.Failed(reason))),
+            QueueEvent.Failed { Again: true, Reason: var reason } lost when StorageReason.Fenced.IsCauseOf(reason) => Told(settings, lost.Job, Some<QueueNotice>(
+                new QueueNotice.Failed(Error.New(Wording.Write(LocalText.Culture, "Notice.Queue.TakenOver", ("view", lost.Job.Title)), reason)))),
             QueueEvent.Rendering or QueueEvent.Failed => unitIO,
         }).Ensuring(Signal);
 

@@ -253,20 +253,20 @@ internal closed record OutputTarget {
     // --- [PUBLICATION]
 
     public Fin<StagedFile> Staged(RenderedView print, EffectChain stack, Seq<NamePart> parts = default, Option<PrintResolution> resolution = default)
-        => Encoder(print, stack, resolution).Map(encoded => (encoded with { Parts = parts }).Staged(print.Frame));
+        => Encoder(print, stack, resolution).Map(file => StagedFile.Encoded(file.Extension, file.Encode, parts));
 
     internal Fin<BlobSource> Source(RenderedView print, EffectChain stack, PrintResolution resolution)
-        => Encoder(print, stack, Some(resolution)).Map<BlobSource>(encoded => new BlobSource.Writer(stream => encoded.Encode(print.Frame, stream)));
+        => Encoder(print, stack, Some(resolution)).Map<BlobSource>(static file => new BlobSource.Writer(file.Encode));
 
-    private Fin<FrameSave.Encoded> Encoder(RenderedView print, EffectChain stack, Option<PrintResolution> stated)
+    private Fin<(FileExtension Extension, Func<Stream, IO<Unit>> Encode)> Encoder(RenderedView print, EffectChain stack, Option<PrintResolution> stated)
         => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), FinishingReason.ColorDepth, BitDepth)
            from extension in Extension
            from camera in print.Window.Map(print.Camera.Cropped).IfNone(() => print.Camera)
-           select new FrameSave.Encoded(extension, (_, stream) =>
+           select (extension, fun((Stream stream) =>
                from resolution in stated.Match(Some: IO.pure, None: () => Resolution(print.Document))
                from metadata in Metadata(print.Document, Some(camera), Some(resolution))
                from written in Write(print, stack, resolution.Paper(print.Camera.Pixels).Map(static paper => paper.Width), metadata, stream)
-               select written);
+               select written));
 
     private static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
 
@@ -323,7 +323,7 @@ internal closed record OutputTarget {
 
     private static IO<(Seq<PixelStream> Pictures, T Value)> Drawn<T>(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, OutputDepth depth,
         Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose, Option<DisplayDevice> display = default)
-        => GradeEffect.Definition.Run(Some(print.Document), stack)
+        => GradeEffect.Run(Some(print.Document), stack)
             .Bind(run => (run with { PrintWidth = width, Depth = depth, Display = display.IfNone(run.Display) }).Streams(print, choose));
 
     private static Fin<(Picture Pass, ColorEncoding Encoding)> Formed(Picture pass, EffectContext context, ImageFormation formation)
@@ -358,15 +358,12 @@ internal closed record OutputTarget {
         };
 
         IO<PixelFrame> GuideProof()
-            => from run in GradeEffect.Definition.Run(Some(print.Document), stack)
+            => from run in GradeEffect.Run(Some(print.Document), stack)
                let working = print.Frame.Working.IfNone(run.Working)
                from guides in GuidePictures(print, working, [key])
-               from layer in IO.lift(guides.Head.Bind(static row => row.Planes.Head.Map(static plane => plane.Layer) | row.Mattes.Head).ToFin(Fault.Of(FinishingReason.Missing, key)))
-               from pixels in Whole(layer.Pixels)
-               let source = new ColorEncoding(working, new Transfer.Linear())
-               from shown in this is Layered layered
-                   ? TiffGuidePixels(pixels, source, TiffEncoding(layered, stack.Formation, run.Display, source))
-                   : IO.pure(pixels.Content is PixelContent.Colors { Stated.IsNone: true } ? pixels.As(pixels.Content.Encoded(source)) : pixels)
+               from guide in IO.lift(guides.Head.ToFin(Fault.Of(FinishingReason.Missing, key)))
+               from shown in Whole(this is Layered layered
+                   ? guide.Layer.Converted(TiffEncoding(layered, stack.Formation, run.Display, ColorEncoding.Linear(working))) : guide.Layer.Layer.Pixels)
                select shown;
     }
 
@@ -378,7 +375,7 @@ internal closed record OutputTarget {
                    ? new ExrLayer<PixelStream>(row.First.Title(stack, CultureInfo.InvariantCulture), row.Second, ExrChannels.Rgba)
                    : exr.HasLayers ? naming.Beauty(row.Second, exr.Alpha) : new ExrLayer<PixelStream>(None, row.Second, exr.Alpha ? ExrChannels.Rgba : ExrChannels.Rgb))
                from guides in exr.AvailableGuides(print, stack, drawn.Value)
-               let extra = guides.Bind(static row => row.Planes.Map(static plane => plane.Layer) + row.Mattes)
+               let extra = guides.Map(static row => row.Layer.Layer)
                select (Rasm.Imaging.Files.ImageFile)new Rasm.Imaging.Files.ImageFile.Exr((pictures + extra).Strict(), exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);
     }
 
@@ -394,10 +391,10 @@ internal closed record OutputTarget {
                 .Map(pictures => (pictures.Strict(), (Keys: images.Map(static row => row.Key).Strict(), graph.Start, Encoding: encoding)));
         })
                let visible = TiffCover(layered, stack, drawn.Value.Keys)
-               from pictures in drawn.Value.Keys.Zip(drawn.Pictures).MapM(row => Whole(row.Second).Map<DocumentLayer>(pixels =>
-                   new DocumentLayer.Raster(row.First.Title(stack, CultureInfo.InvariantCulture), pixels, BlendingMode.Normal, 1f, visible == Some(row.First))))
+               let pictures = drawn.Value.Keys.Zip(drawn.Pictures).Map(DocumentLayer (row) =>
+                   new DocumentLayer.Raster(row.First.Title(stack, CultureInfo.InvariantCulture), row.Second, BlendingMode.Normal, 1f, visible == Some(row.First))).Strict()
                from guides in layered.AvailableGuides(print, stack, drawn.Value.Start.Working)
-               from sheets in TiffGuides(guides, drawn.Value.Start.Encoding, drawn.Value.Encoding)
+               let sheets = TiffGuides(guides, drawn.Value.Encoding)
                from renderer in GradeEffect.Renderer
                from file in Rasm.Imaging.Files.ImageFile.Document.From(layered.Depth, pictures + sheets, (pass, extent) => renderer.Rendered(pass, extent))
                select (Rasm.Imaging.Files.ImageFile)file;
@@ -432,59 +429,41 @@ internal closed record OutputTarget {
         LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage => None,
     };
 
-    private static LayerKey PlaneKey(RenderChannel.Standard source, FramePlaneKind kind)
-        => kind switch {
-            FramePlaneKind.InverseDepth => new LayerKey.InverseDepth(),
-            FramePlaneKind.Position => new LayerKey.Position(),
-            FramePlaneKind.Sample => new LayerKey.Channel(source),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, message: null),
+    private static LayerKey Keyed(FrameLayer layer)
+        => layer.Kind switch {
+            FrameLayerKind.InverseDepth => new LayerKey.InverseDepth(),
+            FrameLayerKind.Position => new LayerKey.Position(),
+            FrameLayerKind.Matte => new LayerKey.Matte(MatteKind.Items.First(kind => kind.Channel == layer.Source.Channel)),
+            FrameLayerKind.Sample => new LayerKey.Channel(layer.Source),
+            _ => throw new ArgumentOutOfRangeException(nameof(layer), layer.Kind, message: null),
         };
 
-    private IO<Seq<FrameChannelLayers>> AvailableGuides(RenderedView print, EffectChain stack, Gamut working)
+    private IO<Seq<(LayerKey Key, FrameLayer Layer)>> AvailableGuides(RenderedView print, EffectChain stack, Gamut working)
         => SupportsLayers ? print.Frame.Channels.Bind(available => GuidePictures(print, working, IncludedLayers(stack, Some(s_auxiliary.Filter(available.Holds)))))
-            : IO.pure(Seq<FrameChannelLayers>());
+            : IO.pure(Seq<(LayerKey, FrameLayer)>());
 
-    private IO<Seq<FrameChannelLayers>> GuidePictures(RenderedView print, Gamut working, Seq<LayerKey> keys) {
+    private IO<Seq<(LayerKey Key, FrameLayer Layer)>> GuidePictures(RenderedView print, Gamut working, Seq<LayerKey> keys) {
         LayerReader reader = this is Exr exr ? exr.Reader.IfNone(LayerReader.Blender) : LayerReader.Blender;
         Seq<RenderChannel> channels = keys.Choose(Supplies).Distinct().Strict();
-        Seq<LayerKey.Matte> mattes = toSeq(keys.OfType<LayerKey.Matte>()).Strict();
         HashSet<LayerKey> selected = toHashSet(keys);
-        return channels.IsEmpty ? IO.pure(Seq<FrameChannelLayers>()) : new FrameLayers(print.Document, print.Camera) {
+        return channels.IsEmpty ? IO.pure(Seq<(LayerKey, FrameLayer)>()) : new FrameLayers {
+            Channels = Some(channels),
             Naming = reader.Naming,
             ViewSpace = reader.View,
             Position = selected.Contains(new LayerKey.Position()),
-            Mattes = mattes.Map(static matte => matte.Kind.Channel),
+            Mattes = toSeq(keys.OfType<LayerKey.Matte>()).Map(static matte => matte.Kind.Channel).Strict(),
             Working = working,
-            Region = print.Window,
-        }.Read(print.Frame, Some(channels), (source, kind) => selected.Contains(PlaneKey(source, kind))).Bind(static rows => IO.lift(rows.Traverse(static row =>
-            (row.Planes.Traverse(static plane => Rebased(plane.Layer).Map(layer => plane with { Layer = layer })).As(), row.Mattes.Traverse(Rebased).As())
-                .Apply((planes, held) => row with { Planes = planes.Strict(), Mattes = held.Strict() }).As()).As()));
+        }.Read(print).Map(layers => layers.Map(static layer => (Key: Keyed(layer), Layer: layer)).Filter(row => selected.Contains(row.Key)).Strict());
     }
 
-    private static Fin<ExrLayer<PixelStream>> Rebased(ExrLayer<PixelStream> layer) => layer.Pixels.Rebased().Map(pixels => layer with { Pixels = pixels });
+    private static Seq<DocumentLayer> TiffGuides(Seq<(LayerKey Key, FrameLayer Layer)> guides, ColorEncoding encoding) {
+        return toSeq(guides.GroupBy(static row => row.Layer.Source)).Bind(rows =>
+            toSeq(rows).Filter(static row => row.Key is not LayerKey.Matte).Map(Raster)
+            + toSeq(rows.Where(static row => row.Key is LayerKey.Matte).GroupBy(static row => row.Key)).Map(DocumentLayer (mattes) =>
+                new DocumentLayer.Folder(mattes.Key.Title(EffectChain.Empty, CultureInfo.InvariantCulture), None, 1f, Visible: false, Open: false, toSeq(mattes).Map(Raster).Strict()))).Strict();
 
-    private static IO<Seq<DocumentLayer>> TiffGuides(Seq<FrameChannelLayers> guides, ColorEncoding source, ColorEncoding encoding)
-        => guides.MapM(row =>
-            from mattes in toSeq(MatteKind.Items).Find(kind => !row.Mattes.IsEmpty && kind.Channel == row.Source.Channel)
-                .Map(static kind => new LayerKey.Matte(kind)).Traverse(matte => row.Mattes.MapM(layer => TiffGuide(layer, matte, source, encoding)).Map<DocumentLayer>(layers =>
-                    new DocumentLayer.Folder(matte.Title(EffectChain.Empty, CultureInfo.InvariantCulture), None, 1f, Visible: false, Open: false, layers))).As()
-            from planes in row.Planes.MapM(plane => TiffGuide(plane.Layer, PlaneKey(row.Source, plane.Kind), source, encoding))
-            select planes + mattes.ToSeq()).Map(static layers => layers.Flatten());
-
-    private static IO<DocumentLayer> TiffGuide(ExrLayer<PixelStream> layer, LayerKey key, ColorEncoding source, ColorEncoding encoding)
-        => Whole(layer.Pixels).Bind(pixels => TiffGuidePixels(pixels, source, encoding))
-            .Map<DocumentLayer>(pixels => new DocumentLayer.Raster(key is LayerKey.Channel {
-                Source: RenderChannel.Standard {
-                    Channel: RenderWindow.StandardChannels.DistanceFromCamera
-                }
-            }
-                ? key.Title(EffectChain.Empty, CultureInfo.InvariantCulture)
-                : layer.Name.IfNone(() => key.Title(EffectChain.Empty, CultureInfo.InvariantCulture)),
-                pixels, BlendingMode.Normal, 1f, Visible: false));
-
-    private static IO<PixelFrame> TiffGuidePixels(PixelFrame source, ColorEncoding input, ColorEncoding output)
-        => source.Content is not PixelContent.Colors ? IO.pure(source)
-            : input == output ? IO.pure(source.As(source.Content.Encoded(output)))
-            : MetalRenderer.Default.Bind(renderer => renderer.Rendered(Picture.Of(source).Converted(input, output), source.Size))
-                .Map(pixels => pixels.As(pixels.Content.Encoded(output)));
+        DocumentLayer Raster((LayerKey Key, FrameLayer Layer) row)
+            => new DocumentLayer.Raster(row.Layer.Layer.Name.Filter(_ => row.Key is not LayerKey.Channel || row.Layer.Source != RenderGuide.Depth.Channel)
+                .IfNone(() => row.Key.Title(EffectChain.Empty, CultureInfo.InvariantCulture)), row.Layer.Converted(encoding), BlendingMode.Normal, 1f, Visible: false);
+    }
 }

@@ -113,7 +113,7 @@ internal static class ArchParameters {
         Rises);
 
     public static Option<Property<ArchState, double>> Radius(ArchState state, Scale rises, int index)
-        => state.Type.Own.Map(own => own.ToScale().Rescaled(state.Span)).Bind(own => RadiusOn(state, rises, own, index));
+        => state.Type.Own.Bind(own => RadiusOn(state, rises, own.ToScale().Rescaled(state.Span), index));
 
     private static Option<Property<ArchState, double>> RadiusOn(ArchState state, Scale rises, Scale own, int index) {
         ArchShape shape = state.Arch.Shape;

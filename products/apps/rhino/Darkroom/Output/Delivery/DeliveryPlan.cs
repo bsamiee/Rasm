@@ -91,8 +91,8 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
 
         internal static IO<Frame> Read(KeptGeneration saved)
             => (KeptFrames.Metadata(saved, KeptSize.Print) | @catch(static error => error.IsExpected && !error.IsCancellation && !error.Is(Errors.Cancelled),
-                   static error => IO.lift(() => Session.Failed(error)).Map(Option<FrameMetadata>.None)))
-               .Map(found => found.Match(Some: info => new Frame(saved, info.Camera, info.Region, info.Channels), None: () => new Frame(saved, None, None, None)));
+                   static error => IO.lift(() => Session.Failed(error)).Map(Option<FrameArchive>.None)))
+               .Map(found => found.Match(Some: info => new Frame(saved, Some(info.Camera), Some(info.Window), Some(FrameSource.ChannelsFor(info.Guides))), None: () => new Frame(saved, None, None, None)));
     }
 
     private sealed record Quote((NamePart Stem, OutputName Name) Name, Func<FilePath, PlannedFile> File) {

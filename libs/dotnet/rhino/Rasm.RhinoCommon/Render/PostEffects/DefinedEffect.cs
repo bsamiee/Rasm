@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -25,10 +26,12 @@ namespace Rasm.RhinoCommon.Render.PostEffects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("What the shell of a plug-in looks for to register an effect")]
 public interface IEffectRegistration {
     public static abstract IO<Unit> Prepare();
 }
 
+[Description("The class Rhino makes for an effect. A plug-in derives one for each, with its id and what it draws in its definition")]
 public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistration
     where TSelf : DefinedEffect<TSelf, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull {
     private static readonly Atom<Option<EffectDefinition<TState>>> s_prepared = Atom(Option<EffectDefinition<TState>>.None);

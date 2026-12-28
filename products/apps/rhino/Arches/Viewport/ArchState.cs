@@ -19,6 +19,8 @@ namespace Arches.Viewport;
 
 internal sealed record ProfileMenu(ArchFamily Family, Option<Guid> Viewport = default, int Row = 0);
 
+internal sealed record ArchesShown(Seq<(Guid Owner, Arch Arch)> All, double Metres, HashMap<Guid, (Arch Arch, Seq<Guid> Parts)> Selected, Option<(Guid Owner, ArchFamily Family)> Primary);
+
 internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, double Metres, Arch Placed) {
     private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashSet<Guid>>> s_pinned = [];
 
@@ -121,8 +123,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     public static StateSource<ArchState> Selected(RhinoDoc doc, Option<Guid> touched = default) {
         Atom<HashSet<Guid>> pinned = Pinned(doc);
-        StateSource<(Guid Owner, Arch State)> owned = ArchObjects.Definition.Owned(doc, touched);
-        StateSource<(Guid Owner, Arch State)> arches = owned with { Write = commit => WallOpening.Following(doc, commit.Name, owned.Write(commit), echo: true) };
+        StateSource<(Guid Owner, Arch State)> arches = ArchObjects.Definition.Owned(doc, touched);
         HostEvent<Unit> nearby = (HostEvent.Of(ArchObjects.Definition.States(doc).Changed) + ArchSnap.Changed
             + DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
             + DocumentEvents.UnitsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()).PerTurn().Signal();
@@ -137,7 +138,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
         return StateSource.Join(
             StateSource.Join(arches, thrust, StateSource.Held(Option<ProfileMenu>.None),
                 static (owned, shown, menu) => (Owned: owned, Thrust: shown, Menu: menu), static held => held),
-            new StateReading<(Seq<(Guid Owner, Arch Arch)> All, double Metres, HashMap<Guid, (Arch Arch, Seq<Guid> Parts)> Selected, Option<(Guid Owner, ArchFamily Family)> Primary)>(Read(doc), nearby.Feed),
+            new StateReading<ArchesShown>(Read(doc), nearby.Feed),
             (one, read) => {
                 (Arch current, Seq<Guid> parts) = read.Selected.Find(one.Owned.Owner).IfNone((one.Owned.State, Seq(one.Owned.Owner)));
                 return new ArchState(current, Nearest(current, read.All), read.Metres) {
@@ -166,7 +167,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
         => new ObjectTarget.Selected(GripTargets.Owners, IncludeSubObjects: true).In(doc)
             .Map(static selected => OwnersOf(selected).Map(static owner => owner.Id).Strict());
 
-    public static IO<(Seq<(Guid Owner, Arch Arch)> All, double Metres, HashMap<Guid, (Arch Arch, Seq<Guid> Parts)> Selected, Option<(Guid Owner, ArchFamily Family)> Primary)> Read(RhinoDoc doc, bool includeSelected = false)
+    public static IO<ArchesShown> Read(RhinoDoc doc, bool includeSelected = false)
         => (from all in ArchObjects.Definition.States(doc).Read
             from owners in SelectedOwners(doc)
             let selectedIds = toHashSet(owners)
@@ -174,9 +175,8 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
                 .Map(row => (row.Owner, Arch: WallOpening.Current(doc, row.Owner.Id, row.State))).Strict()
             let selected = toHashMap(rows.Filter(row => selectedIds.Contains(row.Owner.Id))
                 .Map(static row => (row.Owner.Id, (row.Arch, Parts: ArchObjects.Definition.ObjectIds(row.Owner)))))
-            select (
-                All: rows.Filter(row => includeSelected || !selectedIds.Contains(row.Owner.Id)).Map(static row => (Owner: row.Owner.Id, row.Arch)).Strict(),
-                Metres: LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters),
-                Selected: selected,
-                Primary: owners.Choose(owner => selected.Find(owner).Map(held => (Owner: owner, held.Arch.Shape.Type.Family))).Head)).OnMainThread;
+            select new ArchesShown(
+                rows.Filter(row => includeSelected || !selectedIds.Contains(row.Owner.Id)).Map(static row => (Owner: row.Owner.Id, row.Arch)).Strict(),
+                LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters), selected,
+                owners.Choose(owner => selected.Find(owner).Map(held => (Owner: owner, held.Arch.Shape.Type.Family))).Head)).OnMainThread;
 }

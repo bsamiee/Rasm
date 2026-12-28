@@ -1,5 +1,6 @@
 using System.Globalization;
 using Darkroom.Looks;
+using Darkroom.Pictures;
 using NodaTime.Text;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -12,6 +13,7 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -24,6 +26,8 @@ namespace Darkroom.Queue;
 internal static class QueueCommands {
     private sealed record Menu(QueuedRender Draft, ViewList Queue, RunReading Run) {
         public Option<Func<RhinoDoc, IO<Unit>>> Act { get; init; }
+        public Option<System.Drawing.Size> Viewport { get; init; }
+        public Option<System.Drawing.Size> Pixels => Draft.Size is RenderSize.Fixed { Pixels: var pixels } ? Some(pixels) : Viewport;
     }
 
     public static CommandDefinition Queue { get; } = new("DarkroomQueue", static run => Queued(run.Document));
@@ -53,7 +57,7 @@ internal static class QueueCommands {
                            ? Fin.Succ(parsed.Value) : Fault.Of(RhinoReason.Invalid, typed)).As(),
                        Some<Func<Menu, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules()))),
                ],
-               Rows = [.. Commands(doc, looks, environments)],
+               Rows = [.. Settings(menu, looks, environments), .. Commands(doc)],
                Changed = (menu, commit) => Changed(doc, menu, commit),
                Executed = menu => Refreshed(doc, menu.Draft),
            }.Ask(doc).Map(static chosen => Some(chosen))
@@ -73,7 +77,9 @@ internal static class QueueCommands {
     private static IO<Menu> Reload(RhinoDoc doc, Option<QueuedRender> draft)
         => from queue in ViewList.Read(doc)
            from reading in QueueRun.Reading.Read(doc)
-           select new Menu(draft.IfNone(() => queue.Draft(new RenderView.Active())), queue, reading);
+           let entry = draft.IfNone(() => queue.Draft(new RenderView.Active()))
+           from camera in QueuePlan.Recover(entry.SourceCamera(doc).Map(Some), static _ => Option<CameraView>.None)
+           select new Menu(entry, queue, reading) { Viewport = camera.Map(static view => view.Pixels) };
 
     private static IO<StageStep<Menu, Func<RhinoDoc, IO<Unit>>>> Refreshed(RhinoDoc doc, QueuedRender draft)
         => from menu in Reload(doc, Some(draft))
@@ -82,23 +88,28 @@ internal static class QueueCommands {
 
     // --- [COMMANDS]
 
-    private static Seq<Command<Menu>> Commands(RhinoDoc doc, LookLibrary looks, Seq<RenderContent> environments)
+    private static Seq<Row<Menu>> Settings(Menu menu, LookLibrary looks, Seq<RenderContent> environments) {
+        StateScope<Menu, QueuedRender> draft = StateScope.Of(Property.Of(static (Menu held) => held.Draft));
+        StateScope<Menu, System.Drawing.Size> pixels = new(static held => held.Pixels) {
+            Write = Some<Func<Menu, System.Drawing.Size, Fin<Menu>>>(static (held, size) => held with { Draft = held.Draft with { Size = new RenderSize.Fixed(size) } }),
+        };
+        return [
+            ViewSettings.Look(looks).Under(draft), ViewSettings.Environment(environments).Under(draft),
+            ViewSettings.Sizes(menu.Queue.Sizes, static _ => None).Under(draft), .. ViewSettings.Sides.Map(side => side.Under(pixels)),
+            ViewSettings.Subject(None).Under(draft),
+            Row.Choose<Menu, FrameRatio>("Format", static _ => FrameRatio.Formats, static (held, ratio) => held.Pixels.ToFin(Fault.Of(RhinoReason.Unavailable, held.Draft.Label))
+                    .Map(size => held.Draft.InFormats(size, ratio)).Map(copies => held with {
+                        Queue = held.Queue.Entries.Exists(entry => entry.Id == held.Draft.Id) ? held.Queue.Inserted(held.Draft.Id, copies)
+                            : held.Queue.Added(copies.Map(static copy => copy with { Id = Guid.CreateVersion7() })),
+                    })) with {
+                Face = static (_, ratio) => new Item<FrameRatio>(ratio is FrameRatio.Proportion { Wide: var wide, Tall: var tall }
+                    ? string.Create(CultureInfo.InvariantCulture, $"{wide}x{tall}") : ratio.Title(CultureInfo.InvariantCulture)),
+            },
+        ];
+    }
+
+    private static Seq<Command<Menu>> Commands(RhinoDoc doc)
         => [
-            Row.Choose<Menu, Option<Guid>>(nameof(QueuedRender.Look), _ => [None, .. looks.Stacks.Map(static look => Some(look.Id))],
-                static (menu, id) => menu with { Draft = menu.Draft with { Look = id } }) with {
-                Face = (_, id) => new Item<Option<Guid>>(id.Bind(looks.Find).Map(static look => look.Name).IfNone("Document")),
-            },
-            Row.Choose<Menu, Option<Guid>>(nameof(QueuedRender.Environment), _ => [None, .. environments.Map(static content => Some(content.Id))],
-                static (menu, id) => menu with { Draft = menu.Draft with { Environment = id } }) with {
-                Face = (_, id) => new Item<Option<Guid>>(id.Bind(key => environments.Find(content => content.Id == key)).Map(static content => content.Name).IfNone("Document")),
-            },
-            Row.Choose<Menu, RenderSize>(nameof(QueuedRender.Size), static menu => menu.Queue.Sizes,
-                static (menu, size) => menu with { Draft = menu.Draft with { Size = size } }) with {
-                Face = static (_, size) => new Item<RenderSize>(size switch {
-                    RenderSize.Viewport => nameof(RenderSize.Viewport),
-                    RenderSize.Fixed { Pixels: var pixels } => string.Create(CultureInfo.InvariantCulture, $"{pixels.Width}x{pixels.Height}"),
-                }),
-            },
             Row.Choose<Menu, RenderView>("Add", static menu => menu.Queue.Offered,
                     static (menu, view) => menu with { Queue = menu.Queue.Added(Selected(menu, view) with { Id = Guid.CreateVersion7() }) }) with {
                 Face = static (menu, view) => new Item<RenderView>((menu.Draft with { View = view }).Label),

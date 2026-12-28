@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
 using Metal;
+using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -16,11 +16,13 @@ using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
+using Rhino.Render.PostEffects;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
@@ -45,31 +47,10 @@ public sealed partial class RenderGuide {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class FramePlanes {
-    public static PixelContent Light(Gamut working) => new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(working, new Transfer.Linear()));
+public static class FrameImaging {
+    public static PixelContent Light(Gamut working) => new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Linear(working));
 
-    extension(ChannelReader reader) {
-        [Description("Part of a channel read straight into the frame. A lone value fills all three colors, and what holds no alpha is opaque")]
-        public Fin<PixelFrame> Plane(RenderChannel.Standard channel, PixelContent content, Rectangle area)
-            => from whole in PixelExtent.Validated(reader.Size.Width, reader.Size.Height)
-               from part in PixelExtent.Validated(area.Width, area.Height)
-               from read in Try.lift(() => new PixelFrame(area.Location, part, whole, content, block => {
-                   int lanes = channel.PixelBytes / sizeof(float);
-                   int count = area.Width * area.Height;
-                   using MemoryOwner<float>? packed = lanes is 4 ? null : MemoryOwner<float>.Allocate(count * lanes);
-                   Span<float> samples = packed is null ? block : packed.Span;
-                   ignore(reader.Read(channel, area, samples.AsSpan2D(area.Height, area.Width * lanes)).ThrowIfFail());
-                   if (packed is not null) Woven(samples.AsSpan2D(count, lanes), block.AsSpan2D(count, 4));
-               })).Run()
-               select read;
-    }
-
-    private static void Woven(Span2D<float> samples, Span2D<float> rgba) {
-        samples.GetColumn(0).CopyTo(rgba.GetColumn(0));
-        samples.GetColumn(samples.Width is 1 ? 0 : 1).CopyTo(rgba.GetColumn(1));
-        samples.GetColumn(samples.Width - 1).CopyTo(rgba.GetColumn(2));
-        rgba.GetColumn(3).Fill(1f);
-    }
+    // --- [FRAMES]
 
     extension(IRenderedFrame frame) {
         [Description("Gamut the light was saved or captured in, none for one Rhino still holds")]
@@ -86,7 +67,7 @@ public static class FramePlanes {
                        : new PixelFrame(area.Location, part, extent, content, pixels => plane.View.Span.Slice(area.Y, area.X, area.Height, area.Width)
                            .CopyTo(MemoryMarshal.Cast<float, Vector4>(pixels))))),
                    FrameArchive archive => archive.Plane(channel, area).Map(plane => plane.As(content)),
-                   RenderFrame live => live.Read(reader => reader.Plane(channel, content, area)),
+                   RenderFrame live => live.Read(channel.Channel, area, fill => new PixelFrame(area.Location, part, extent, content, fill)),
                    _ => from pixels in frame.Read(channel.Channel, area)
                         from aligned in guard<Error>(pixels.Height == area.Height && pixels.Width == 4 * area.Width,
                             () => Fault.Of(RhinoReason.Mismatched, (channel, area, pixels.Width, pixels.Height)))
@@ -104,20 +85,18 @@ public static class FramePlanes {
                from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                select PixelStream.Declared(extent, content) with { Read = region => frame.Plane(channel, content, region) };
     }
-}
 
-[SupportedOSPlatform("macos")]
-public static class PixelUploads {
+    // --- [VIEWS]
+
     extension(PixelView view) {
+        [SupportedOSPlatform("macos")]
         public Fin<TextureLease> Upload(TexturePool textures)
             => textures.Leased(new TextureShape(PixelExtent.Validated(view.Size.Width, view.Size.Height).ThrowIfFail(), view.Format.Map(
                 rgba32f: MTLPixelFormat.RGBA32Float, rgba16f: MTLPixelFormat.RGBA16Float,
                 rgba8: MTLPixelFormat.RGBA8Unorm, bgra8: MTLPixelFormat.BGRA8Unorm), MTLTextureUsage.ShaderRead),
                 view.Bytes.AsSpan2D(0, view.Size.Height, view.Size.Width * view.Format.Bytes, view.Stride - view.Size.Width * view.Format.Bytes), view.BottomUp);
     }
-}
 
-public static class CameraViewImaging {
     extension(CameraView view) {
         public Fin<Camera> Imaging {
             get {
@@ -139,25 +118,47 @@ public static class CameraViewImaging {
             }
         }
     }
-}
 
-[SupportedOSPlatform("macos")]
-public static class ViewTileImaging {
     extension(ViewTile tile) {
         [Description("Light of the tile where it lies in the whole picture, with the samples a renderer took")]
+        [SupportedOSPlatform("macos")]
         public IO<(PixelFrame Frame, Option<int> Samples)> Frame(Gamut gamut)
             => from size in IO.lift(PixelExtent.Validated(tile.Area.Width, tile.Area.Height))
                from extent in IO.lift(PixelExtent.Validated(tile.FrameSize.Width, tile.FrameSize.Height))
                from read in tile.Light(static (light, samples) => (Light: light.ToArray(), Samples: samples))
-               select (new PixelFrame(tile.Area.Location, size, extent, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Linear(gamut)),
+               select (new PixelFrame(tile.Area.Location, size, extent, Light(gamut),
                    block => read.Light.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))), read.Samples);
     }
-}
 
-public static class EffectGuides {
+    // --- [EFFECTS]
+
     extension(EffectChain stack) {
         public Seq<RenderGuide> Guides => stack.Needs.RequestedGuides.Choose(RenderGuide.For).Strict();
         public Seq<RenderChannel> Channels => stack.Guides.Map<RenderChannel>(static guide => guide.Channel);
         internal bool Runs => stack.Effects.Exists(static effect => effect.Runs) || stack.Unread.Exists(static effect => effect.Runs);
     }
+
+    extension(PipelinePosition position) {
+        internal bool Forms => position.Stage is not PostEffectType.Early || position.ToneMapper == Some(PostEffectUuids.ToneMapper_Clamp);
+
+        internal Fin<EffectChain> Sliced(EffectChain stack) {
+            EffectStage from = position.Stage is PostEffectType.Late ? EffectStage.Display : EffectStage.SceneLight;
+            EffectStage through = position.Forms ? EffectStage.Display : EffectStage.SceneLight;
+            Seq<Effect> held = stack.Effects.Filter(effect => effect.Kind.Stage >= from && effect.Kind.Stage <= through).Strict();
+            return held.Count == stack.Effects.Count ? stack : EffectChain.Validated(held, stack.Unread);
+        }
+
+        internal Fin<EffectContext> Entered(EffectContext context)
+            => Signal(position.Applied).Map(applied => applied.Match(
+                Some: signal => context with { Signal = signal, DisplayReferred = true },
+                None: () => context with { DisplayReferred = position.Stage is PostEffectType.Late }));
+
+        internal Fin<Picture> Left(EffectGraph graph)
+            => (Signal(position.Applied), Signal(position.Pending)).Apply((applied, pending) => applied.Match(
+                Some: signal => graph.Root.Converted(graph.Context.Encoding, graph.Context.Encoding with { Transfer = signal }),
+                None: () => pending.Filter(_ => graph.Context.Signal is not Transfer.Linear)
+                    .Fold(graph.Root, static Picture (root, gamma) => new Picture.Point(root, gamma.Decode)))).As();
+    }
+
+    private static Fin<Option<Transfer.Gamma>> Signal(Option<float> gamma) => gamma.Traverse(static exponent => Transfer.Gamma.Of(exponent)).As();
 }

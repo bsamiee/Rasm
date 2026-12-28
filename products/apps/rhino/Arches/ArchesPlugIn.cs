@@ -67,11 +67,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     private static Atom<HashSet<Guid>> Drafts(RhinoDoc doc) => s_drafted.GetValue(doc, static _ => Atom(HashSet<Guid>()));
 
     private static IO<Unit> ShowDraft(RhinoDoc doc, Guid owner, Option<ArchState> draft)
-        => Drafts(doc).SwapMaybeIO(active => (draft.IsSome, active.Contains(owner)) switch {
-            (true, false) => Some(active.Add(owner)),
-            (false, true) => Some(active.Remove(owner)),
-            _ => None,
-        }).Map(unit);
+        => Drafts(doc).SwapMaybeIO(active => draft.IsSome == active.Contains(owner) ? None : Some(draft.IsSome ? active.Add(owner) : active.Remove(owner))).Map(unit);
 
     private static IO<Unit> RetainLooks(RhinoDoc doc) {
         Atom<HashSet<Guid>> drafted = Drafts(doc);

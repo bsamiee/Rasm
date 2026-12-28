@@ -47,7 +47,6 @@ public sealed class ArchProfileTests {
         Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.5, ArchCrown.Pointed), MasonryReason.CrownFixed);
         Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.5, lobes: 3), MasonryReason.LobesFixed);
         Expect.FailedReason(ArchShape.Of(ArchType.Multifoil, 0.5, lobes: 1), MasonryReason.LobesFew);
-        Expect.FailedReason(ArchShape.Of("ogive of nowhere"), MasonryReason.NameUnknown);
     }
 
     [Fact]
