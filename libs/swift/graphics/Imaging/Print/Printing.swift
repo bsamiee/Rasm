@@ -63,7 +63,7 @@ public import ShadingLayout
             thresholds = try table(tile, tile * count, .r32Float)
         }
 
-        fileprivate var planes: [print_role: any MTLTexture] { [.films: films, .inks: inks, .thresholds: thresholds] }
+        fileprivate var planes: [imaging_print_role: any MTLTexture] { [.films: films, .inks: inks, .thresholds: thresholds] }
 
         func step(at corner: SIMD2<Float>?) -> ImageColorStep {
             ImageColorStep(
@@ -98,12 +98,12 @@ public import ShadingLayout
     // --- [PLANS]
 
     public func plan(
-        of picture: (any MTLTexture)? = nil, reading held: [print_role: any MTLTexture] = [:], writing planes: [print_role: any MTLTexture], window: SIMD2<Int>? = nil,
+        of picture: (any MTLTexture)? = nil, reading held: [imaging_print_role: any MTLTexture] = [:], writing planes: [imaging_print_role: any MTLTexture], window: SIMD2<Int>? = nil,
         on stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
         let reading = held.merging([picture].compactMap(\.self).map { (.picture, $0) }) { stated, _ in stated }
-        let drawn = [print_role.picture, .toner, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
-        let shown = planes.first { role, _ in (print_role.bare_sheet.rawValue..<print_role.rows.rawValue).contains(role.rawValue) && role != .inks }?.value ?? drawn
+        let drawn = [imaging_print_role.picture, .toner, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
+        let shown = planes.first { role, _ in (imaging_print_role.bare_sheet.rawValue..<imaging_print_role.rows.rawValue).contains(role.rawValue) && role != .inks }?.value ?? drawn
         return Pass.Plan(
             size: window ?? SIMD2(shown?.width ?? 1, shown?.height ?? 1), reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging
         ) { [self] request, storage, size, refusal in

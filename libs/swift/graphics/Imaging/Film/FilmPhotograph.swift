@@ -75,7 +75,7 @@ public import ShadingLayout
     public var taking: Passage = .init()
     public var showing: Passage = .init()
     public var leaks: [Light_leak] = []
-    public var pictures: [film_role: any MTLTexture] = [:]
+    public var pictures: [imaging_film_role: any MTLTexture] = [:]
 
     public mutating func hold(in holder: inout RecordHolder) {
         holder.hold(&process)
@@ -101,7 +101,7 @@ public import ShadingLayout
     public func passes(from source: any MTLTexture, into target: any MTLTexture) -> [Pass] { [.plan(plan(reading: [.scene: .texture(source)], writing: [.picture: .texture(target)]))] }
 
     public func plan(
-        size: SIMD2<Int>? = nil, reading: [film_role: Pass.Plan.Resource?], writing: [film_role: Pass.Plan.Resource] = [:], making: Set<film_role> = [], stream: Pass.Plan.Stream? = nil,
+        size: SIMD2<Int>? = nil, reading: [imaging_film_role: Pass.Plan.Resource?], writing: [imaging_film_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_role> = [], stream: Pass.Plan.Stream? = nil,
         after before: Double = .infinity
     ) -> Pass.Plan {
         let held = pictures.mapValues { picture in Pass.Plan.Resource?.some(.texture(picture)) }
