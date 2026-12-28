@@ -1,4 +1,5 @@
 {
+    "synonyms": {"material_pile": ["plush"]},
     "material_pile": {
         "velvet": {
             "source": "Pile yarn of 33 tex in 288 filaments, 2 mm high, and 200 tufts per cm2 after two studies of upholstery velvet (dergipark.org.tr/en/download/article-file/3160113, researchgate.net/publication/339654571). Fiber lobe after Khungurn 2015, table IV",
