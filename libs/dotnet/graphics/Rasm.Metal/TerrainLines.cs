@@ -59,11 +59,11 @@ public sealed record TerrainLines(Picture Heights, PixelExtent Extent, Vector2 C
                 .Run(Extent, None, KernelOutput.Rows.Of<vector_ribbon_path>(rows.Length), KernelOutput.Rows.Of<vector_joint>(checked(rows.Length * (pen.Steps + 1))));
             return renderer.Measured((run.Rows(0).Read<vector_ribbon_path>(), run.Rows(1).Read<vector_joint>()).Apply((paths, joints) =>
                 (VectorDrawing)new VectorDrawing.Group(toSeq(MemoryMarshal.ToEnumerable(paths)).Filter(static path => path.joint_count > 1u)
-                    .Map(path => Stroke(pen.Stroke, joints.Slice((int)path.first_joint, (int)path.joint_count))).Strict())).As());
+                    .Map<VectorDrawing>(path => Stroke(pen.Stroke, joints.Slice((int)path.first_joint, (int)path.joint_count))).Strict())).As());
         }
     }
 
-    private static VectorDrawing Stroke(VectorStroke stroke, ReadOnlyMemory<vector_joint> joints) {
+    private static VectorDrawing.Shape Stroke(VectorStroke stroke, ReadOnlyMemory<vector_joint> joints) {
         float length = joints.Span[^1].values.X;
         Seq<vector_joint> points = toSeq(MemoryMarshal.ToEnumerable(joints));
         Seq<VectorStation> widths = points.Map(joint => new VectorStation(Fraction.Clamped(joint.values.X / length), joint.width, joint.width)).Strict();
