@@ -207,11 +207,13 @@ template <typename Read>
 
 inline auto field_combination::rates(const float4 a, const float4 b, const float4 hidden) const -> Joined_rates {
     const auto cornered = [&](const float side) {
+        constexpr float normal_mean = 8.0F / M_PI_F;
+        const float4 rounding = metal::sqrt(softness * softness + normal_mean * hidden);
         const float4 apart = side * (a - b);
-        const float4 overlap = softness > 0.0F ? metal::saturate(1.0F - metal::abs(apart) / softness) : float4(0.0F);
+        const float4 overlap = metal::select(float4(0.0F), metal::saturate(1.0F - safe_div(metal::abs(apart), rounding)), rounding > 0.0F);
         const float4 taken = metal::select(0.5F * overlap, 1.0F - 0.5F * overlap, apart < 0.0F);
-        const float4 bend = -side * metal::select(float4(0.0F), float4(safe_div(0.5F, softness)), overlap > 0.0F);
-        return Joined_rates{side * (metal::min(side * a, side * b) - 0.25F * softness * overlap * overlap), taken, 1.0F - taken, bend, bend, -bend};
+        const float4 bend = -side * metal::select(float4(0.0F), safe_div(float4(0.5F), rounding), overlap > 0.0F);
+        return Joined_rates{side * (metal::min(side * a, side * b) - 0.25F * rounding * overlap * overlap), taken, 1.0F - taken, bend, bend, -bend};
     };
     const auto compared = [&] {
         const float4 width = metal::sqrt(softness * softness + 12.0F * hidden) + FLT_MIN;
