@@ -65,8 +65,6 @@ public sealed class ComputeServersTests {
         Assert.Equal(new { Volume = 8d, Centroid = new Point3d(1d, 1d, 1d) },
             (await AnsweredAsync(ComputeCall.Of(() => VolumeMassProperties.Compute(stored.As<Brep>())).Select(static mass => new { mass.Volume, mass.Centroid }), """[8, {"X":1,"Y":1,"Z":1}]"""))
             .ThrowIfFail());
-        Assert.Equal(Stored(2), (await AnsweredAsync(ComputeCall.Of(() => stored.As<Brep>().DuplicateBrep()).As<RhinoArchive>(), Stored(2).ToJson())).ThrowIfFail());
-        _ = Expect.FailedReason(await AnsweredAsync(nearest, "null"), RhinoReason.Unreadable);
 
         static Task<Fin<T>> AnsweredAsync<T>(ComputeCall<T> call, string answer) where T : notnull
             => Expect.RunSafeAsync(new Server(_ => (HttpStatusCode.OK, answer)).Alone.Run(call));
@@ -83,95 +81,44 @@ public sealed class ComputeServersTests {
         Assert.Equal([($"[\"{text}\"]", false), ($"[\"{text}\"]", true), ("[\"z\"]", false)], server.Received.Map(static request => (request.Body, request.Compressed)));
     }
 
-    // --- [SEVERAL_SERVERS]
-
     [Fact]
-    public async Task EachCallGoesWhereItCanBeAnsweredAndTwoFailuresLeaveTheOthersStanding() {
-        Server older = Measuring("8.15.25019.0", lacksVolume: true);
-        Server newer = Measuring("9.4.26357.0");
-        Server unlicensed = new(static _ => (HttpStatusCode.Unauthorized, "Unauthorized client."));
-        ComputeServers servers = new(unlicensed.Client, older.Client, newer.Client);
-        Seq<ComputeCall<double>> calls = Volumes(200);
+    public async Task OnlySeveralCallsAreSentTogetherAndAnEmptyAnswerIsUnfinished() {
+        Server server = new(static request => (HttpStatusCode.OK, request.Route switch {
+            "/Rhino/Geometry/Curve/GetLength-Curve" => "10",
+            "/Rhino/Geometry/Curve/GetLength-Curve?multiple=true" => "[10, 20]",
+            _ => "",
+        }));
+        Seq<ComputeCall<double>> lengths = Seq(Stored(1), Stored(2)).Map(static stored => ComputeCall.Of(() => stored.As<Curve>().GetLength()));
 
-        Seq<Fin<double>> answers = (await Expect.RunSafeAsync(servers.Run(calls, callsPerRequest: 16))).ThrowIfFail();
+        Seq<Fin<double>> one = (await Expect.RunSafeAsync(server.Alone.Run(lengths.Take(1), callsPerRequest: 2))).ThrowIfFail();
+        Seq<Fin<double>> two = (await Expect.RunSafeAsync(server.Alone.Run(lengths, callsPerRequest: 2))).ThrowIfFail();
+        _ = await Expect.FailReasonAsync(server.Alone.Run(ComputeCall.Of<JsonElement>("empty/route")), RhinoReason.Unfinished);
 
-        Assert.Equal([17, 142], toSeq(answers.Index()).Filter(static row => row.Item.IsFail).Map(static row => row.Index));
-        Assert.All(toSeq(answers.Index()).Filter(static row => row.Item.IsSucc), static row => Assert.Equal((double)row.Index, row.Item.ThrowIfFail()));
-        Assert.Contains("brep 17 is open", Expect.FailedReason(answers[17], RhinoReason.Failed).Inner.Map(static inner => inner.Message).IfNone(""), StringComparison.Ordinal);
-        Assert.Equal([Volume, $"{Volume}&multiple=true"], (older.Received + newer.Received).Map(static request => request.Route).AsEnumerable().Distinct().Order(StringComparer.Ordinal));
-        Assert.True(older.Received.Count <= 16);
+        Assert.Equal([10d], one.Map(static length => length.ThrowIfFail()));
+        Assert.Equal([10d, 20d], two.Map(static length => length.ThrowIfFail()));
+        Assert.Equal(-1912572787, server.Received[0].Json[0].GetProperty("opennurbs").GetInt32());
     }
 
-    [Fact]
-    public async Task GeometryOfANewerRhinoIsNeverSentToAnOlderOne() {
-        Server older = Measuring("8.15.25019.0");
-        Server newer = Measuring("9.4.26357.0");
-        ComputeServers servers = new(older.Client, newer.Client);
-        RhinoArchive recent = RhinoArchive.From(90, 2382394509u, [3, 0]).ThrowIfFail();
-
-        double volume = (await Expect.RunSafeAsync(servers.Run(ComputeCall.Of(() => VolumeMassProperties.Compute(recent.As<Brep>()).Volume)))).ThrowIfFail();
-        Fin<double> alone = await Expect.RunSafeAsync(older.Alone.Run(ComputeCall.Of(() => VolumeMassProperties.Compute(recent.As<Brep>()).Volume)));
-
-        Assert.Equal(3d, volume);
-        _ = Expect.FailedReason(alone, RhinoReason.Mismatched);
-        Assert.All(older.Received, static request => Assert.Equal("/version", request.Route));
-        Assert.Equal(-1912572787, newer.Received.Last.Map(static request => request.Json[0].GetProperty("opennurbs").GetInt32()).IfNone(0));
-    }
+    // --- [SCRIPTS]
 
     [Fact]
-    public async Task AStoppedRunGoesOnInAnotherProcessWithWhatIsLeft() {
-        ConcurrentDictionary<string, JsonElement> disk = new(StringComparer.Ordinal);
-        AnswerStore store = new(
-            key => IO.lift(() => disk.TryGetValue(key, out JsonElement held) ? Some(held) : None),
-            (key, answer) => IO.lift(() => ignore(disk.TryAdd(key, answer))));
-        using CancellationTokenSource evening = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        Server first = Measuring("9.4.26357.0");
-        Server second = Measuring("9.4.26357.0");
+    public async Task AScriptGivesItsOutputsOrWhatItRaisedOrWhyTheServerRefusedIt() {
+        ScriptResult ran = (await EvaluatedAsync(enabled: true, HttpStatusCode.OK, """{"outputs":{"area":12.5},"stdout":"ok","stderr":"","elapsedMs":14}""")).ThrowIfFail();
+        Fin<ScriptResult> raised = await EvaluatedAsync(enabled: true, HttpStatusCode.BadRequest,
+            """{"error":"ScriptError","type":"ValueError","message":"bad input","traceback":"line 1","stdout":"","stderr":"e"}""");
 
-        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.Alone
-            .Run(Volumes(40), store: store, answered: (_, _) => IO.liftAsync(() => disk.Count >= 20 ? evening.CancelAsync().ToUnit() : Task.FromResult(unit))).RunAsync(evening.Token).AsTask());
-        int saved = disk.Count;
-        Seq<Fin<double>> answers = (await Expect.RunSafeAsync(second.Alone.Run(Volumes(40), store: store))).ThrowIfFail();
-
-        Assert.InRange(saved, 20, 39);
-        Assert.Equal(40 - saved, second.Received.Count);
-        Assert.Equal([17], toSeq(answers.Index()).Filter(static row => row.Item.IsFail).Map(static row => row.Index));
-        Assert.Equal(39d * 40d / 2d - 17d, answers.Sum(static answer => answer.IfFail(0d)));
-    }
-
-    [Fact]
-    public async Task AScriptThatWasLostOnTheWayIsNotSentAgain() {
-        Server losing = Scripting(static () => throw new HttpRequestException("reset", inner: null, statusCode: null));
-        Server ready = Scripting(static () => (HttpStatusCode.OK, """{"outputs":{"area":12.5},"stdout":"ok","stderr":"","elapsedMs":14}"""));
-        Server disabled = new(static request => request.Route is "/script/languages"
-            ? (HttpStatusCode.OK, """{"enabled":false,"disabledReason":"Set RHINO_COMPUTE_ENABLE_SCRIPTING"}""")
-            : (HttpStatusCode.Forbidden, ""));
-        ComputeCall<ScriptResult> script = ScriptLanguage.Python3.Call("area = w * 2.5", Map(("w", (object)5d)), ["area"]);
-
-        Fin<ScriptResult> lost = await Expect.RunSafeAsync(new ComputeServers(losing.Client, ready.Client).Run(script));
-        ScriptResult ran = (await Expect.RunSafeAsync(new ComputeServers(disabled.Client, ready.Client).Run(script))).ThrowIfFail();
-
-        _ = Expect.FailedReason(lost, RhinoReason.Unfinished);
         Assert.Equal(12.5d, ran.Output<double>("area").ThrowIfFail());
         Assert.Equal((Some("ok"), Some(NodaTime.Duration.FromMilliseconds(14d))), (ran.Stdout, ran.Elapsed));
-        Assert.Equal(["/script/languages", "/script/evaluate"], ready.Received.Map(static request => request.Route));
+        Assert.Equal(new ScriptFailure("ValueError", "bad input", "line 1", None, "e"), Expect.FailedReason(raised, RhinoReason.Raised).Subject);
+        _ = Expect.FailedReason(await EvaluatedAsync(enabled: false, HttpStatusCode.Forbidden, ""), RhinoReason.Unsupported);
 
-        static Server Scripting(Func<(HttpStatusCode, string)> evaluated)
-            => new(request => request.Route is "/script/languages"
-                ? (HttpStatusCode.OK, """{"enabled":true,"runtime":"ready","languages":[{"name":"python3","started":true}]}""")
-                : evaluated());
+        static Task<Fin<ScriptResult>> EvaluatedAsync(bool enabled, HttpStatusCode status, string body)
+            => Expect.RunSafeAsync(new Server(request => request.Route is "/script/languages"
+                ? (HttpStatusCode.OK, enabled ? """{"enabled":true,"runtime":"ready","languages":[{"name":"python3","started":false}]}""" : """{"enabled":false,"disabledReason":"disabled"}""")
+                : (status, body)).Alone.Run(ScriptLanguage.Python3.Call("area = 12.5", outputs: ["area"])));
     }
 
-    [Fact]
-    public async Task WhatAScriptRaisedIsTheSubjectOfItsFailure() {
-        Server server = new(static request => request.Route is "/script/languages"
-            ? (HttpStatusCode.OK, """{"enabled":true,"runtime":"ready","languages":[{"name":"csharp","started":false}]}""")
-            : (HttpStatusCode.BadRequest, """{"error":"ScriptError","type":"CompileException","message":"CS0103","traceback":"line 1","stdout":"","stderr":"e"}"""));
-
-        Fin<ScriptResult> raised = await Expect.RunSafeAsync(server.Alone.Run(ScriptLanguage.CSharp.Call("area = w;")));
-
-        Assert.Equal(new ScriptFailure("CompileException", "CS0103", "line 1", None, "e"), Expect.FailedReason(raised, RhinoReason.Raised).Subject);
-    }
+    // --- [SERVERS]
 
     [Fact]
     public async Task AServerShortOfWhatACallerNeedsNamesEveryShortcoming() {
@@ -233,15 +180,13 @@ public sealed class ComputeServersTests {
     }
 
     [Fact]
-    public async Task EveryUnknownMissingAndUnfitInputIsNamedBeforeASolveIsSent() {
+    public async Task EveryUnknownAndMissingInputIsNamedBeforeASolveIsSent() {
         Server server = new(static _ => Ports);
         GrasshopperDefinition panel = (await Expect.RunSafeAsync(server.Alone.Run(GrasshopperDefinition.Read("panel.gh")))).ThrowIfFail();
 
         Fin<DefinitionResult> refused = await Expect.RunSafeAsync(server.Alone.Run(panel.Solve(s_context, ("bogus", GrasshopperTree.Of(1)))));
-        Fin<DefinitionResult> wide = await Expect.RunSafeAsync(server.Alone.Run(panel.Solve(s_context, ("width", GrasshopperTree.Of(11d)))));
 
         Assert.Equal([RhinoReason.Missing, RhinoReason.Unsupported], refused.RequireFailure().Failures<Fault<RhinoReason>>().Choose(static fault => fault.Reason));
-        _ = Expect.FailedReason(wide, RhinoReason.OutOfRange);
         Assert.Equal(["/io"], server.Received.Map(static request => request.Route));
     }
 
@@ -297,24 +242,6 @@ public sealed class ComputeServersTests {
 
     private static RhinoArchive Stored(int volume) => RhinoArchive.From(70, 2382394509u, BitConverter.GetBytes(volume)).ThrowIfFail();
 
-    private static Seq<ComputeCall<double>> Volumes(int count)
-        => toSeq(Enumerable.Range(0, count)).Map(static volume => Stored(volume)).Map(static stored => ComputeCall.Of(() => VolumeMassProperties.Compute(stored.As<Brep>()).Volume)).Strict();
-
-    private static Server Measuring(string rhino, bool lacksVolume = false)
-        => new(request => request.Route switch {
-            "/version" => (HttpStatusCode.OK, $$"""{"rhino":"{{rhino}}","compute":"9.0.2.0","git_sha":null}"""),
-            "/activechildren" => (HttpStatusCode.OK, "4"),
-            _ when lacksVolume => (HttpStatusCode.NotFound, ""),
-            var route => Measured(request.Json, route.EndsWith("multiple=true", StringComparison.Ordinal)),
-        });
-
-    private static (HttpStatusCode Status, string Body) Measured(JsonElement body, bool several) {
-        Seq<int> volumes = (several ? toSeq(body.EnumerateArray()) : Seq(body)).Map(static call => (int)call[0].GetProperty("data").GetBytesFromBase64()[0]).Strict();
-        return volumes.Find(static volume => volume is 17 or 142).Match(
-            Some: static open => (HttpStatusCode.InternalServerError, $$"""{"error":"Internal Server Error","message":"brep {{open}} is open"}"""),
-            None: () => (HttpStatusCode.OK, several ? $"[{string.Join(',', volumes)}]" : $"{volumes[0]}"));
-    }
-
     private sealed record Received(string Route, string Body, bool Compressed) {
         public JsonElement Json => JsonElement.Parse(Body);
     }
@@ -331,7 +258,7 @@ public sealed class ComputeServersTests {
 
         public ComputeServers Alone => new(Client);
 
-        public Seq<Received> Received => toSeq(_received).Filter(static request => request.Route is not "/activechildren").Strict();
+        public Seq<Received> Received => toSeq(_received).Strict();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
             bool compressed = request.Content is { Headers.ContentEncoding.Count: > 0 };

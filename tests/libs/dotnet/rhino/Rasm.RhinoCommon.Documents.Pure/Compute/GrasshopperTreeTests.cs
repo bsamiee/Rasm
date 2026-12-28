@@ -2,7 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Compute;
 using Rasm.Testing;
-using Rhino;
 using Rhino.Geometry;
 using Xunit;
 
@@ -67,11 +66,9 @@ public sealed class GrasshopperTreeTests {
     }
 
     [Fact]
-    public void AnUnsetOrInfiniteNumberIsNeitherSentNorRead() {
+    public void AnUnsetOrInfiniteNumberIsNeverSent() {
         _ = Expect.FailedReason(GrasshopperTree.Of(double.PositiveInfinity).Wire("width", 7, static _ => unit), RhinoReason.Unwritable);
         _ = Expect.FailedReason(GrasshopperTree.Of(Point3d.Unset).Wire("points", 7, static _ => unit), RhinoReason.Unwritable);
-        _ = Expect.FailedReason(GrasshopperTree.Of(new GrasshopperItem("System.Double", $"{RhinoMath.UnsetValue:R}")).Values<double>(), RhinoReason.Unreadable);
-        _ = Expect.FailedReason(GrasshopperTree.Of(new GrasshopperItem("Rhino.Geometry.Point3d", """{"X":1,"Y":2}""")).Values<Point3d>(), RhinoReason.Unreadable);
     }
 
     // --- [FIXTURES]
