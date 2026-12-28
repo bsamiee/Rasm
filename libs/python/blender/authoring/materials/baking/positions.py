@@ -547,10 +547,20 @@ def rendered_materials(context: bpy.types.Context, receiver: bpy.types.Object, /
     def read() -> Outcome[tuple[bpy.types.Material | None, ...]]:
         with ExitStack() as scope:
             evaluate_as_rendered(scope, context, receiver)
-            graph = context.evaluated_depsgraph_get()
-            return scope.enter_context(evaluated_mesh(receiver, graph)).map(partial(_slot_materials, receiver.evaluated_get(graph)))
+            return as_evaluated(context, receiver).map(fst)
 
     return bpy_call(receiver, read).bind(identity)
+
+
+def as_evaluated(context: bpy.types.Context, receiver: bpy.types.Object, /) -> Outcome[tuple[tuple[bpy.types.Material | None, ...], str]]:
+    """Material of each slot of an object as it stands evaluated, and the name of its UV map, that of a first one where it has none."""
+
+    def read(mesh: bpy.types.Mesh, /) -> tuple[tuple[bpy.types.Material | None, ...], str]:
+        layer = _uv_layer(mesh)
+        return _slot_materials(receiver.evaluated_get(graph), mesh), "UVMap" if layer is None else layer.name
+
+    with evaluated_mesh(receiver, graph := context.evaluated_depsgraph_get()) as held:
+        return held.map(read)
 
 
 def _slot_materials(evaluated: bpy.types.Object, mesh: bpy.types.Mesh, /) -> tuple[bpy.types.Material | None, ...]:
