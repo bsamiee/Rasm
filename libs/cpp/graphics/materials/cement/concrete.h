@@ -252,7 +252,7 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         const Dual<2> uptake = timber ? saturate(wood.softness() + wood.pore.share) : Dual<2>();
         const auto slipped = [&] {
             const float drift = 0.5F * folds.width * metal::sin(metal::min(folds.orientation_spread, M_PI_2_F));
-            const Dual<2> sag = ruggedness(held.site, folds.length, brownian, branch(folds.seed, 1U)) * drift;
+            const Dual<2> sag = ruggedness(held.site, folds.length, metal::exp2(-brownian), branch(folds.seed, 1U)) * drift;
             return folds.drawn<material_strand_tooled, Tooled_relief>(straight_guide(held.site, 0.0F).steered(sag));
         };
         const Tooled_relief pleats = folds.active() ? slipped() : Tooled_relief{};

@@ -10,9 +10,9 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/structure/solids.h"
-#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/surfaces/substances.h"
 #endif
 
@@ -252,7 +252,7 @@ inline auto material_treads::operator()(const Surface_location at, const metal::
     const float heel = heel_width * width - 0.5F * size;
     const float stretch = metal::max(size - (heel_width + ball_width) * width, 0.0F);
     const bool active = spacing * width * size * share > 0.0F;
-    const Dual<2> strayed = active && crumbling > 0.0F ? ruggedness(at, width, 0.5F, branch(seed, 1U), bend) * crumbling : Dual<2>();
+    const Dual<2> strayed = active && crumbling > 0.0F ? ruggedness(at, width, metal::exp2(-brownian), branch(seed, 1U), bend) * crumbling : Dual<2>();
     const auto barred = [&, bars = wave_form(flank, flank, flank)](const Dual<2> across) {
         const Place<2, 2, true> sole{.pixel = metal::float2x2(1.0F)};
         return sole.averaged(bars, across - metal::rint(across.value)) * tread;
@@ -296,7 +296,7 @@ inline auto material_ruts::operator()(const Surface_location at, const metal::fl
     const auto driven = [&] {
         constexpr float lightest = 0.6F;
         const float2 heading = bearing(direction);
-        const Dual<2> broken = crumbling > 0.0F ? ruggedness(at, width, 0.5F, branch(seed, 1U), bend) * crumbling : Dual<2>();
+        const Dual<2> broken = crumbling > 0.0F ? ruggedness(at, width, metal::exp2(-brownian), branch(seed, 1U), bend) * crumbling : Dual<2>();
         const float strayed = metal::min(metal::sqrt(reach > 0.0F ? 6.0F : 12.0F) * wander, spacing);
         const float sway = metal::sqrt(metal::max(wander * wander - strayed * strayed / 12.0F, 0.0F));
         const Dual<2> across = ground_axis(at, bend, float2(-heading.y, heading.x)) + (sway * reach > 0.0F ? undulation(at, float3(reach), branch(seed, 2U)) * sway : Dual<2>());
