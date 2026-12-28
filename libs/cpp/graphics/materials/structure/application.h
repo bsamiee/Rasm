@@ -401,7 +401,13 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
     const auto unpassed = [&] {
         const auto bounded = [&] {
             const Dual<2> beyond = -area(at);
-            const auto sprayed = [&] { return patches(rough(at, drops, brownian, branch(seed, 1U)), 1.0F / (1.0F + squared(max(beyond, 0.0F) * (2.0F / metal::max(feather, finest_relief))))); };
+            const auto sprayed = [&] {
+                constexpr float falloff = 1.8937F;
+                constexpr float middle = 1.5F;
+                const Dual<2> out = max(beyond * (2.0F / metal::max(feather, finest_relief)), -middle);
+                const Dual<2> layers = M_LN2_F * exp(falloff - out * (out + 2.0F * middle) * (falloff / (1.0F + 2.0F * middle)));
+                return patches(rough(at, drops, brownian, branch(seed, 1U)), -expm1(-layers));
+            };
             return drops > 0.0F ? sprayed() : shape_coverage(beyond, feather);
         };
         const Application_sample hand = marked(straight_guide(at, direction, period).steered(stray), leveling, 0U);
