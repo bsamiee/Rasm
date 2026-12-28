@@ -177,7 +177,7 @@ extension PassGraph {
     }
 }
 
-extension [AuthoredRecord] { func framed(over extent: SIMD2<Float>) -> [Field] { Array(flatMap { record in record.reads.flatMap { field in field.framed(over: extent) } }.uniqued()) } }
+extension [AuthoredRecord] { func framed(over extent: SIMD2<Float>) -> [Field] { .init(flatMap { record in record.reads.flatMap { field in field.framed(over: extent) } }.uniqued()) } }
 
 extension AuthoredRecord {
     func stated<Record: BitwiseCopyable>(as _: Record.Type = Record.self) -> Record { unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }

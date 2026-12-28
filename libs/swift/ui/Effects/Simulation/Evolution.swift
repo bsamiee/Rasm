@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import CoreGraphics
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout

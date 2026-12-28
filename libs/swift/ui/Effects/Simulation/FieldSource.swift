@@ -3,6 +3,7 @@ internal import Encoding
 @unsafe @preconcurrency internal import Metal
 public import ParametersLayout
 public import Rendering
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

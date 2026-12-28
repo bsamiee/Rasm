@@ -31,7 +31,7 @@ public struct SimulationStep: Hashable, Sendable {
 
     fileprivate func place(of time: Double) -> Double { max(0, time) * stepsPerSecond }
 
-    fileprivate func tick(reaching time: Double) -> Double { max(0, (place(of: time) - 1e-6).rounded(.up)) }
+    func tick(reaching time: Double) -> Double { max(0, (place(of: time) - 1e-6).rounded(.up)) }
 
     fileprivate func tick(of step: SimulationStep) -> Double { (step.time * stepsPerSecond).rounded() }
 
