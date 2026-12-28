@@ -346,18 +346,16 @@ MEANING("Radius in um of the blur of film that stands off the plane in focus") s
 
 #ifndef __METAL_VERSION__
 
-MEANING("Gate while film stands in it. The film creeps on and the lamp flickers through the frames it would have shown")
-
-static inline Film_gate imaging_film_gate_stopped(const Film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
+MEANING("Gate while film stands in it. The film creeps on and the lamp flickers through the frames it would have shown") static inline Film_gate imaging_film_gate_stopped(
+    const Film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
     Film_gate stopped = gate;
     stopped.shift.y -= imaging_film_crawled(stop, seconds);
     stopped.stood += (int32_t)(imaging_film_stood(stop, seconds) * (double)rate + 0.5);
     return stopped;
 }
 
-MEANING("Um across and down the picture from a place on the screen to the farthest film that lights it, infinite once the frame leaves for the next")
-
-static inline packed_float2 imaging_film_gate_reach(const Film_gate gate) {
+MEANING("Um across and down the picture from a place on the screen to the farthest film that lights it, infinite once the frame leaves for the next") static inline packed_float2
+imaging_film_gate_reach(const Film_gate gate) {
     const Film_gauge gauge = gate.marking.frame.gauge;
     const imaging_film_gate_motion motion = imaging_film_gate_moved(gate);
     const float lifted = __builtin_fabsf(motion.lifted);
@@ -758,7 +756,8 @@ struct Film_mark {
 // --- [SEARCH]
 
 struct Nearby_marks {
-    Poisson_points strewn;
+    Poisson_points<2> points;
+    float2 place;
     uint order;
     bool scattered;
     float2 center;
@@ -794,18 +793,20 @@ struct Film_marked {
         const float2 center = turned * point;
         const float2 reach = Film_mark::reach(kind, median(kind), drawings.tall(kind));
         const float2 margin = reach + metal::float2x2(metal::abs(turned[0]), metal::abs(turned[1])) * half_box + Film_mark::softness(kind, marking);
-        const float2 cell = Poisson_points::cell_of(reach, narrowest);
+        const float2 cell = Poisson_points<2>::cell_of(reach, narrowest);
         const float lifted = fold(Steps<film_damage_limit_events>(marking.events), 1.0F, [&](const uint event, const float held) { return held + metal::max(rows.events[event].lift, 0.0F); });
         const Film_place at = strip && scattered ? frame.strip(point, cell.y) : Film_place{strip ? frame.after(kind.span.first, point) : center, 0};
         const float2 place_of = scattered ? at.at : at.at - float2(kind.across, pitch() * (kind.along + (kind.size > 0.0F ? 0.0F : 0.5F * float(metal::max(kind.span.count, 1U) - 1U))));
         const uint field = pcg(uint4(frame.draws(kind.seed), uint(kind.shape), uint(kind.place), 0U)).x;
-        const Poisson_points strewn = Poisson_points::around(place_of, int2(0, at.turn), cell, margin, lifted * density(kind) * bursts(kind).strongest(), film_damage_limit_crowd, field);
+        const Lattice<2> lattice = lattice_at(place_of / cell);
+        const auto points = Poisson_points<2>::around(
+            with<&Lattice<2>::cell>(lattice, lattice.neighbor(int2(0, at.turn))), cell, margin, lifted * density(kind) * bursts(kind).strongest() * cell.x * cell.y, film_damage_limit_crowd, field);
         const float step = strip ? kind.interval * pitch() : 0.0F;
         const float last = kind.span.count > 0U ? metal::ceil(float(kind.span.count) / metal::max(kind.interval, FLT_MIN)) - 1.0F : INFINITY;
         const float2 copies(metal::max(metal::ceil((place_of.y - margin.y) / step), 0.0F), metal::min(metal::floor((place_of.y + margin.y) / step), last));
         const uint repeated = step > 0.0F ? uint(metal::clamp(copies.y - copies.x + 1.0F, 0.0F, float(film_damage_limit_crowd))) : 1U;
         const bool shown = kind.place == place && (strip || kind.span.level(float(frame.index)) > 0.0F);
-        return {strewn, order, scattered, center, step, step > 0.0F ? copies.x : 0.0F, !shown ? 0U : scattered ? strewn.count() : repeated};
+        return {points, place_of, order, scattered, center, step, step > 0.0F ? copies.x : 0.0F, !shown ? 0U : scattered ? points.count() : repeated};
     }
 
     [[gnu::always_inline]] auto candidate(const thread Nearby_marks& held, const uint step) const -> Film_candidate { return held.scattered ? scattered(held, step) : set(held, step); }
@@ -850,7 +851,7 @@ private:
     [[gnu::always_inline]] auto scattered(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
         const Film_marks kind = rows.marks[held.order];
         const Film_frame frame = marking.frame;
-        const Poisson_point mark = held.strewn(step);
+        const Poisson_point<2> mark = held.points(step);
         const float2 at = held.center - mark.apart;
         const auto wanted = [&] {
             const float frames = float(frame.index) + (kind.place == film_place_code_strip ? at.y / pitch() : 0.0F);
@@ -859,20 +860,21 @@ private:
                 return sum + risen.lift * risen.span.level(frames);
             });
             const float2 picture = (metal::transpose(axes()) * at) / float2(frame.gauge.picture) + 0.5F;
-            return held.strewn.wanted(density(kind) * kind.span.level(frames) * metal::max(events, 0.0F) * bursts(kind)(mark.site, branch(held.strewn.field, 1U)) * drawings.wanted(picture));
+            return held.points.wanted(
+                density(kind) * kind.span.level(frames) * metal::max(events, 0.0F) * bursts(kind)(held.points.site(mark), branch(held.points.field, 1U)) * drawings.wanted(picture));
         };
-        return {{at, mark.key, held.order}, mark.near && mark.rank < wanted()};
+        return {{at, mark.words.w, held.order}, held.points.near(mark) && mark.rank() < wanted()};
     }
 
     [[gnu::always_inline]] auto set(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
         const Film_marks kind = rows.marks[held.order];
         const float copy = held.first_copy + float(step);
-        const uint key = pcg(uint3(held.strewn.field, uint(copy), 1U)).x;
+        const uint key = pcg(uint3(held.points.field, uint(copy), 1U)).x;
         const auto strayed = [&] { return normal_quantile(unit_draws(key, 2U)).xy; };
         const auto trembling = [&] { return float2(marking.frame.drift(key, kind.pace), marking.frame.drift(key + 1U, kind.pace)); };
         const float2 moved = kind.place == film_place_code_gate ? trembling() : held.step > 0.0F ? strayed() : float2(0.0F);
-        const float2 apart = held.strewn.place - float2(0.0F, copy * held.step) - kind.wander * moved;
-        return {{held.center - apart, key, held.order}, metal::all(metal::abs(apart) < held.strewn.margin + 3.0F * kind.wander)};
+        const float2 apart = held.place - float2(0.0F, copy * held.step) - kind.wander * moved;
+        return {{held.center - apart, key, held.order}, metal::all(metal::abs(apart) < held.points.margin + 3.0F * kind.wander)};
     }
 };
 

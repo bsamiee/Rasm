@@ -123,45 +123,71 @@ struct Mark_bursts {
 
 // --- [POINTS]
 
+template <int L>
 struct Poisson_point {
-    float2 apart MEANING("Way from it to the place asked about");
-    float2 site MEANING("Its place on the whole field");
-    uint key;
-    float rank MEANING("Points its cell must want for this one to be there. A higher density adds points and moves none");
-    bool near;
+    metal::vec<float, L> apart MEANING("Way from it to the place asked about");
+    metal::vec<int, L> cell;
+    uint4 words;
+    float4 draw;
+    uint slot;
+
+    MEANING("Points its cell must want for this one to be there. A higher density adds points and moves none") auto rank() const -> float { return float(slot) + draw[L]; }
 };
 
+template <int L>
 struct Poisson_points {
-    float2 place;
-    float2 margin;
-    float2 cell;
-    int2 shift;
-    Cell_window<2> window;
-    uint slots;
+    Lattice<L> lattice;
+    Cell_window<L> window;
+    metal::vec<float, L> side MEANING("Size of a cell");
+    metal::vec<float, L> margin MEANING("Farthest a point is felt along each axis");
+    uint slots MEANING("Points a cell can hold");
     uint field;
 
-    static auto cell_of(const float2 reach, const float least) -> float2 { return metal::exp2(metal::ceil(metal::log2(metal::max(2.0F * reach, least)))); }
+    static auto cell_of(const metal::vec<float, L> reach, const float least) -> metal::vec<float, L> { return metal::exp2(metal::ceil(metal::log2(metal::max(2.0F * reach, least)))); }
 
-    static auto around(const float2 place, const int2 shift, const float2 cell, const float2 margin, const float most, const uint crowd, const uint field) -> Poisson_points {
+    static auto around(const Lattice<L> lattice,
+        const metal::vec<float, L> side,
+        const metal::vec<float, L> margin,
+        const float most,
+        const uint crowd,
+        const uint field,
+        const metal::vec<float, L> aside = metal::vec<float, L>(0.0F)) -> Poisson_points {
         constexpr uint widest = 256U;
-        const Cell_window<2> window = Cell_window<2>::between(int2(metal::floor((place - margin) / cell)), int2(metal::floor((place + margin) / cell)), widest);
-        return {place, margin, cell, shift, window, uint(metal::clamp(metal::ceil(most * cell.x * cell.y), 0.0F, float(crowd))), field};
+        const auto reach = margin / side;
+        const auto window = Cell_window<L>::between(metal::vec<int, L>(metal::floor(lattice.local - reach - aside)), metal::vec<int, L>(metal::floor(lattice.local + reach)), widest);
+        return {lattice, window, side, margin, uint(metal::clamp(metal::ceil(most), 0.0F, float(crowd))), field};
     }
 
     auto count() const -> uint { return window.count() * slots; }
 
     static auto mean_share(const float density, const float area, const float seen) -> float { return -expm1(-density * area) * (1.0F - seen); }
 
-    auto wanted(const float density) const -> float { return density * cell.x * cell.y; }
+    auto wanted(const float density) const -> float {
+        return unrolled<0, L>(density, [&](const int axis, const float held) { return held * side[axis]; });
+    }
 
-    auto operator()(const uint step) const -> Poisson_point {
-        const uint slot = step % slots;
-        const int2 beside = window[step / slots];
-        const int2 whole = beside + shift;
-        const uint4 words = pcg(uint4(uint2(whole), slot, field));
-        const float4 where = unit_draws(words);
-        const float2 apart = place - (float2(beside) + where.xy) * cell;
-        return {apart, (float2(whole) + where.xy) * cell, words.w, float(slot) + where.z, metal::all(metal::abs(apart) < margin)};
+    auto site(const Poisson_point<L> found) const -> metal::vec<float, L> { return (metal::vec<float, L>(found.cell) + standing(found.draw)) * side; }
+
+    auto near(const Poisson_point<L> found) const -> bool { return metal::all(metal::abs(found.apart) < margin); }
+
+    template <typename Stand>
+    auto operator()(const uint step, const Stand stand) const -> Poisson_point<L> {
+        const uint place = step / slots;
+        const uint slot = step - place * slots;
+        const auto corner = window[place];
+        const auto cell = lattice.template neighbor<true>(corner);
+        const uint4 words = hashed(int4(cell[0], cell[1], L > 2 ? cell[L - 1] : 0, int(slot)), field);
+        const float4 draw = unit_draws(words);
+        return {(lattice.local - metal::vec<float, L>(corner) - stand(cell, draw)) * side, cell, words, draw, slot};
+    }
+
+    auto operator()(const uint step) const -> Poisson_point<L> {
+        return (*this)(step, [](const metal::vec<int, L>, const float4 draw) { return standing(draw); });
+    }
+
+private:
+    static auto standing(const float4 draw) -> metal::vec<float, L> {
+        return lanes_of<L, float>([&](const int axis) { return draw[axis]; });
     }
 };
 
@@ -199,13 +225,8 @@ static inline auto boolean_fold(const Boolean_model law,
 
     struct Opened {
         Boolean_level sieve;
-        Lattice<L> lattice;
-        Cell_window<L> window;
-        metal::vec<float, L> side;
-        metal::vec<float, L> lead;
+        Poisson_points<L> points;
         float chance;
-        uint stream;
-        uint members;
         uint count;
         uint below;
         uint left;
@@ -234,49 +255,31 @@ static inline auto boolean_fold(const Boolean_model law,
         const float count = law.staggered ? 1.0F : unrolled<0, L>(share / filled, [&](const int axis, const float held) { return held * side[axis] / room; });
         const float radius = widest * size;
         const float crossing = law.staggered ? metal::max(unrolled<0, L>(1.0F, [&](const int axis, const float held) { return held * (law.scatter + 2.0F * radius / side[axis]); }), 1.0F) : 0.0F;
-        const uint members = Steps<boolean_members>(metal::ceil(count * (1.0F - 0x1p-20F))).count;
-        const auto reach = seen > 0.0F ? (0.5F * size * widened + margin) / side : metal::vec<float, L>(0.0F);
-        const auto lead = reach + aside;
-        const uint most = Cell_window<L>{metal::vec<int, L>(0), metal::vec<uint, L>(metal::ceil(lead + reach)) + 1U}.count() * members + 2U;
+        const auto reach = seen > 0.0F ? 0.5F * size * widened + margin : metal::vec<float, L>(0.0F);
+        const auto lattice = Lattice<L>::at(point * axes / side, lanes_of<L, int>([&](const int axis) { return axis < 2 ? repeat.count[axis] : 0.0F; }));
+        const auto points = Poisson_points<L>::around(lattice, side, reach, count * (1.0F - 0x1p-20F), boolean_members, branch(field, level), aside);
+        const uint most = Cell_window<L>{metal::vec<int, L>(0), metal::vec<uint, L>(metal::ceil(2.0F * reach / side + aside)) + 1U}.count() * points.slots + 2U;
         const bool drawn = seen > 0.0F && most + 2U * below <= above.left;
         const Boolean_level sieve{share, size, drawn ? seen : 0.0F, radius, spread, crossing};
-        const auto lattice = Lattice<L>::at(point * axes / side - lead, lanes_of<L, int>([&](const int axis) { return axis < 2 ? repeat.count[axis] : 0.0F; }));
-        const Cell_window<L> window{metal::vec<int, L>(0), metal::vec<uint, L>(lattice.local + lead + reach) + 1U};
-        return Opened{
-            sieve,
-            lattice,
-            window,
-            side,
-            lead,
-            metal::saturate(safe_div(count, float(members))),
-            branch(field, level),
-            members,
-            drawn ? window.count() * members + 1U : 1U,
-            below,
-            above.left - (drawn ? most : 2U)
-        };
+        return Opened{sieve, points, metal::saturate(safe_div(count, float(points.slots))), drawn ? points.count() + 1U : 1U, below, above.left - (drawn ? most : 2U)};
     };
     const auto visited = [&](const Opened open, const uint index, const Laid laid) {
         const auto placed = [&] {
-            const uint place = index / open.members;
-            const auto corner = open.window[place];
-            const auto cell = open.lattice.template neighbor<true>(corner);
-            const uint4 words = hashed(int4(cell[0], cell[1], L > 2 ? cell[L - 1] : 0, int(index - place * open.members)), open.stream);
-            const float4 draw = unit_draws(words);
-            const float odd = float(cell[L - 1] & 1);
-            const auto stood = lanes_of<L, float>([&](const int axis) { return law.staggered ? 0.5F + law.scatter * (draw[axis] - 0.5F) + odd * aside[axis] : draw[axis]; });
-            const auto offset = (open.lattice.local + open.lead - metal::vec<float, L>(corner) - stood) * open.side;
-            const float distance = metal::length_squared(metal::max(metal::abs(offset) - margin, 0.0F));
+            const Poisson_point<L> found = open.points(index, [&](const metal::vec<int, L> cell, const float4 draw) {
+                const float odd = float(cell[L - 1] & 1);
+                return lanes_of<L, float>([&](const int axis) { return law.staggered ? 0.5F + law.scatter * (draw[axis] - 0.5F) + odd * aside[axis] : draw[axis]; });
+            });
+            const float distance = metal::length_squared(metal::max(metal::abs(found.apart) - margin, 0.0F));
             const float reach = 0.5F * open.sieve.size * widened;
             const auto reached = [&] {
-                const float4 own = unit_draws(pcg(words));
-                const float radius = 0.5F * open.sieve.size * sizes(draw.w);
+                const float4 own = unit_draws(pcg(found.words));
+                const float radius = 0.5F * open.sieve.size * sizes(found.draw.w);
                 const float edge = radius * widened;
                 const auto painted = [&] {
                     const float inverse = 1.0F / radius;
-                    const auto apart = axes * offset;
+                    const auto apart = axes * found.apart;
                     const auto local = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(apart[axis] * inverse, float2(steps[0][axis], steps[1][axis]) * inverse); });
-                    return Laid{laid.held, paint(laid.drawn, Boolean_element<L>{local, radius, float4(own.x / open.chance, own.yzw), words})};
+                    return Laid{laid.held, paint(laid.drawn, Boolean_element<L>{local, radius, float4(own.x / open.chance, own.yzw), found.words})};
                 };
                 return own.x < open.chance && distance < edge * edge ? painted() : laid;
             };
