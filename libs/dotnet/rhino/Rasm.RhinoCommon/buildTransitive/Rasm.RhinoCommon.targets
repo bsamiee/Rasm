@@ -96,12 +96,24 @@
         <Exec Condition="'$(PlugInId)' != '' and Exists('icons/mark.svg')" Command="resvg -w 64 &quot;$(_IconDir)plugin.svg&quot; &quot;$(_PackageIcon)&quot;" />
     </Target>
 
-    <Target Name="BuildPlugInShell" AfterTargets="CoreCompile" Condition="'$(PlugInId)' != '' and '$(DesignTimeBuild)' != 'true'"
-        Inputs="$(MSBuildAllProjects);@(_ShellSource);$(MSBuildThisFileDirectory)Body.cs;$(GeneratedAssemblyInfoFile);$(_PlugInIcon);@(ReferencePath)" Outputs="$(_Shell)">
-        <Csc Sources="@(_ShellSource);$(MSBuildThisFileDirectory)Body.cs;$(GeneratedAssemblyInfoFile);$(TargetFrameworkMonikerAssemblyAttributesPath)"
-            OutputAssembly="$(_Shell)" TargetType="Library" References="@(ReferencePath)" Resources="$(_PlugInIcon)" DefineConstants="RHINO_SHELL;$(_ShellMode)"
-            NoConfig="true" NoStandardLib="true" Deterministic="$(Deterministic)" LangVersion="$(LangVersion)" Nullable="enable" Optimize="$(Optimize)"
-            PathMap="$(PathMap)" UseSharedCompilation="$(UseSharedCompilation)" ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" />
+    <Target Name="PreparePlugInShell" BeforeTargets="CoreCompile" Condition="'$(RhinoShellProject)' == '$(MSBuildProjectFullPath)'">
+        <PropertyGroup>
+            <DefineConstants>$(DefineConstants);RHINO_SHELL</DefineConstants>
+        </PropertyGroup>
+        <ItemGroup>
+            <Compile Remove="@(Compile)" />
+            <Compile Include="@(_ShellSource);$(MSBuildThisFileDirectory)Body.cs;$(GeneratedAssemblyInfoFile);$(TargetFrameworkMonikerAssemblyAttributesPath)" />
+            <_CoreCompileResourceInputs Remove="@(_CoreCompileResourceInputs)" />
+            <_CoreCompileResourceInputs Include="$(_PlugInIcon)" />
+            <IntermediateAssembly Remove="@(IntermediateAssembly)" />
+            <IntermediateAssembly Include="$(_Shell)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="BuildPlugInShell" AfterTargets="CoreCompile" Condition="'$(PlugInId)' != '' and '$(DesignTimeBuild)' != 'true' and '$(RhinoShellProject)' == ''"
+        Inputs="$(MSBuildAllProjects);@(_ShellSource);$(MSBuildThisFileDirectory)Body.cs;$(GeneratedAssemblyInfoFile);$(_PlugInIcon);@(ReferencePathWithRefAssemblies)" Outputs="$(_Shell)">
+        <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Compile"
+            Properties="RhinoShellProject=$(MSBuildProjectFullPath);BuildProjectReferences=false;ProduceReferenceAssembly=false;GenerateDocumentationFile=false;DebugType=embedded" />
         <ItemGroup>
             <FileWrites Include="$(_Shell)" />
         </ItemGroup>
