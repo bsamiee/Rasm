@@ -5,7 +5,7 @@ from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
 from functools import partial
 from inspect import getattr_static
-from typing import Final, Protocol
+from typing import Protocol, runtime_checkable
 
 import bpy
 from expression import Error, Ok
@@ -19,6 +19,7 @@ from rasm.records.faults import Fault, Outcome
 type Listener = Callable[[*tuple[object, ...]], None]
 
 
+@runtime_checkable
 class Handlers(Protocol):
     """One event list of `bpy.app.handlers`."""
 
@@ -38,8 +39,6 @@ class _Named(Protocol):
 
 FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
-RELEASED: Final[list[Callable[[], None]]] = []
-"""What modules of the package forget once the extension has unregistered, each adding its own as it loads."""
 
 
 @dataclass(slots=True)

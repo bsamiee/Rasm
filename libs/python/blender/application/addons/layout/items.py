@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Content = LayoutItem | Draw[BpyStruct]
-type ContextMember = Callable[[Addon, bpy.types.Context, BpyStruct], Option[BpyStruct | str]]
 
 
 @runtime_checkable
@@ -63,7 +62,7 @@ class LayoutOptions(LayoutStyle, total=False):
     """Style, visibility and context members of a layout, items it builds for one extension and what they reach besides themselves."""
 
     build: Callable[[Addon], Outcome[tuple[Content, ...]]]
-    context: Mapping[str, ContextMember]
+    context: Mapping[str, Callable[[Addon, bpy.types.Context, BpyStruct], Option[BpyStruct | str]]]
     prerequisites: tuple[Declaration, ...]
     visible: Condition
 
