@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/scheduling/queue.h"
 #include "graphics/vector/drawing.hpp"
 #include "graphics/vector/drawings.h"
@@ -237,7 +238,7 @@ TEST_CASE("A drawing is refused by the row that cannot be drawn", "[vector]") {
     scheduling_refusal refusal{};
     CHECK(vector_drawing_write(&stated, nullptr, nullptr, nullptr, 0U, &refusal) == 0U);
     REQUIRE(refusal.control != nullptr);
-    CHECK(std::string_view{refusal.control} == control);
+    CHECK(graphics::scheduling::spelled(refusal.control) == control);
     CHECK(refusal.row == row);
 }
 
