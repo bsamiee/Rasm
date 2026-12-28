@@ -101,6 +101,7 @@ function told_apart(line, called, at, repeats) {
     sub(/ *->[^()]*$/, "", called)
     gsub(/constant_space/, "const", called)
     gsub(/ +/, " ", called)
+    gsub(/\( /, "(", called)
     gsub(/const const/, "const", called)
     for (repeats = defined[place[nested], head, called]++; repeats > 0; --repeats) {
         at = after_head(line)
