@@ -6,7 +6,7 @@
         "formed": [
             { "stage": "material_compound", "base": "natural_rubber", "body": { "color": [0.062, 0.06, 0.059], "roughness": 0.6 } },
             { "stage": "material_marks", "base": "vdi_36" },
-            { "stage": "material_bosses", "base": "studs" },
+            { "stage": "material_stamping", "base": "studs" },
             { "stage": "material_bloom", "base": "wax", "name": "wax" },
             { "stage": "material_dust", "base": "household", "years": 0.146, "up": [0.0, 0.0, 1.0] }
         ]

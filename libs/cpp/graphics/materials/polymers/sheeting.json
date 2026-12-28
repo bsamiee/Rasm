@@ -99,7 +99,7 @@
             "seed": 11
         },
         "shrink_film": { "source": "Polyolefin of 19 um, assumed. material_tension shrunk_box draws it over its load", "body": "clear_plastic", "thickness": 1.9e-5, "roughness": 0.03, "pocket": 0.008, "loose": 1, "seed": 6 },
-        "bubble_film": { "source": "Two skins of 40 um, assumed. material_bosses bubbles gives them their air", "body": "stretch_polyethylene", "thickness": 4e-5, "roughness": 0.08, "pocket": 0.008, "loose": 1, "behind": 1, "seed": 7 },
+        "bubble_film": { "source": "Two skins of 40 um, assumed. material_stamping bubbles gives them their air", "body": "stretch_polyethylene", "thickness": 4e-5, "roughness": 0.08, "pocket": 0.008, "loose": 1, "behind": 1, "seed": 7 },
         "mylar": {
             "source": "Polyester of 12.7 um under evaporated aluminum",
             "body": "polyester_film",

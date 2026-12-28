@@ -188,7 +188,7 @@
         "formed": [
             { "stage": "material_drawn_cloth", "stitching": "eyelet" },
             { "base": "poplin", "stage": "material_weave", "warp": { "yarn": { "color": [0.78, 0.77, 0.78], "diameter": 0.00019 }, "pitch": 0.00034 }, "weft": { "yarn": { "color": [0.78, 0.77, 0.78], "diameter": 0.00019 }, "pitch": 0.00034 } },
-            { "stage": "material_cutwork", "base": "eyelet" },
+            { "stage": "material_stamping", "base": "eyelet" },
             { "stage": "material_stitching", "base": "eyelet" }
         ]
     },
@@ -410,7 +410,12 @@
     },
     { "name": "cable-knit", "title": "Cable Knit Fabric_13559_Poliigon", "width": 0.4, "formed": [{ "stage": "material_knit", "base": "cable", "yarn": { "color": [0.14, 0.36, 0.17] } }] },
     { "name": "polyhaven-faux-fur-geometric", "title": "Faux Fur Geometric_Poly Haven", "width": 0.3019999563694, "formed": [{ "stage": "material_pile", "base": "sheared_fur" }] },
-    { "name": "knitted-blanket", "title": "Knitted Blanket_Textures", "width": 0.22, "formed": [{ "stage": "material_knit", "base": "purl", "yarn": { "color": [0.55, 0.55, 0.55], "diameter": 0.0013 }, "loop": { "gauge": [0.0026, 0.0021] }, "chart": { "stitches": [{ "purled": 12 }, { "purled": 12 }, { "purled": 3 }, { "purled": 3 }], "wales": 4 } }] },
+    {
+        "name": "knitted-blanket",
+        "title": "Knitted Blanket_Textures",
+        "width": 0.22,
+        "formed": [{ "stage": "material_knit", "base": "purl", "yarn": { "color": [0.55, 0.55, 0.55], "diameter": 0.0013 }, "loop": { "gauge": [0.0026, 0.0021] }, "chart": { "stitches": [{ "purled": 12 }, { "purled": 12 }, { "purled": 3 }, { "purled": 3 }], "wales": 4 } }]
+    },
     {
         "name": "polyhaven-knitted-fleece",
         "title": "Knitted Fleece_Poly Haven",

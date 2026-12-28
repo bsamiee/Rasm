@@ -1,4 +1,3 @@
-#include "cutwork.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/stated_steps.h"
 #include "laid_work.h"
@@ -10,7 +9,6 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_beadwork);
-MATERIAL_STAGE(material_cutwork);
 MATERIAL_STAGE(material_drawn_cloth);
 MATERIAL_STAGE(material_laid_work);
 MATERIAL_STAGE(material_netting);
@@ -19,7 +17,6 @@ MATERIAL_STAGE(material_quilting);
 MATERIAL_STAGE(material_sequins);
 MATERIAL_STAGE(material_stitching);
 
-MATERIAL_SPACINGS(material_cutwork);
 MATERIAL_SPACINGS(material_laid_work);
 MATERIAL_SPACINGS(material_netting);
 MATERIAL_SPACINGS(material_plaiting);

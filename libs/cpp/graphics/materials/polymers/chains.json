@@ -207,7 +207,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "polyethylene_black" },
                 { "stage": "material_marks", "base": "vdi_18" },
-                { "stage": "material_bosses", "base": "dimples" }
+                { "stage": "material_stamping", "base": "dimples" }
             ]
         },
         "bubble_wrap": {
@@ -215,7 +215,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "polyethylene" },
-                { "stage": "material_bosses", "base": "bubbles" },
+                { "stage": "material_stamping", "base": "bubbles" },
                 { "stage": "material_tire_face", "tread": { "depth": 0.0012, "draft": 0.0016, "spacing": 0.0273, "width": [0.0006, 0.0006] } }
             ]
         },
@@ -274,7 +274,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "natural_rubber" },
                 { "stage": "material_marks", "base": "vdi_36" },
-                { "stage": "material_bosses", "base": "studs" },
+                { "stage": "material_stamping", "base": "studs" },
                 { "stage": "material_bloom", "base": "wax", "name": "wax" }
             ]
         },

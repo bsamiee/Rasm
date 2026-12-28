@@ -6,7 +6,7 @@
         "formed": [
             { "stage": "material_compound", "base": "polyethylene_black", "body": { "color": [0.016, 0.016, 0.016], "roughness": 0.3 } },
             { "stage": "material_marks", "base": "vdi_18" },
-            { "stage": "material_bosses", "base": "dimples" }
+            { "stage": "material_stamping", "base": "dimples" }
         ]
     },
     {
@@ -58,7 +58,7 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_compound", "base": "polyethylene", "body": { "color": [0.537, 0.513, 0.526] } },
-            { "stage": "material_bosses", "base": "bubbles" },
+            { "stage": "material_stamping", "base": "bubbles" },
             { "stage": "material_tire_face", "tread": { "depth": 0.0012, "draft": 0.0016, "spacing": 0.0273, "width": [0.0006, 0.0006] } }
         ]
     },

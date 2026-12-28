@@ -1,4 +1,7 @@
 {
+    "material_stamping": {
+        "eyelet": { "source": "Round eyelets in every other place, which the rings of the stitching of that name bind. The spacing is an estimate", "rows": { "spacing": [0.012, 0.012], "stagger": 0.5, "seed": 1 }, "gauge": 0.0002, "extent": [0.0052, 0.0052], "open": 1.0, "raggedness": 8e-5, "finished": 1 }
+    },
     "synonyms": { "material_stitching": ["embroidery"] },
     "material_course": {
         "running": { "points": [{ "at": [-0.02, 0.0, -1.6] }, { "at": [0.0, 0.0, -1.2] }, { "at": [0.02, 0.0, 0.3] }, { "at": [0.12, 0.0, 0.5] }, { "at": [0.31, 0.0, 0.5] }, { "at": [0.5, 0.0, 0.5] }, { "at": [0.6, 0.0, 0.3] }, { "at": [0.62, 0.0, -1.2] }, { "at": [0.64, 0.0, -1.6] }] },
@@ -424,7 +427,7 @@
             "seed": 9
         },
         "eyelet": {
-            "source": "Rings that bind the round openings of material_cutwork. Their spacing is an estimate",
+            "source": "Rings that bind the round openings of material_stamping. Their spacing is an estimate",
             "cord": { "strand": { "fiber": "cotton", "color": [0.8, 0.79, 0.79], "diameter": 0.0002, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.05, "reach": 0.012, "drift": 5.3, "looseness": 0.1, "shade": 0.02, "wander": 0.05 }, "compression": 0.3 },
             "stitch": "satin",
             "path": {
