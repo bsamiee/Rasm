@@ -23,19 +23,21 @@ lazy from rasm.fonts.scripts.languages import Tashkil
 lazy from rasm.fonts.sources.glyphs import Anchor, Glyph, Role, Side, Source
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
+lazy from rasm.records.iterables import grouped
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def anchored(source: Source, face: Face, /) -> Outcome[Source]:
-    """Anchors every letter, ligature and mark, sets composite marks on their bases, and moves dots off a joined neighbor under `calt`.
+    """Anchors every letter, ligature and mark, sets composite marks on their bases, and moves dots off a joined neighbor under `calt`. Letters that join on several lines keep the anchors and dots they are drawn with.
 
     Returns:
         Ok(source), `ABSENT` for a face without a drawn stem.
     """
+    level = measures.line(source)
 
     def finished(_: Glyph, stem: Box, scale: Transform, /) -> Source:
-        return parted(_attached(source, face, stem, scale.xx), face)
+        return _supplied(source) if level is None else parted(_attached(source, face, stem, scale.xx), face, level)
 
     return measures.placement(source, face.script.stem).map(lambda placed: finished(*placed))
 
@@ -70,7 +72,10 @@ def _attached(source: Source, face: Face, stem: Box, scale: float, /) -> Source:
     widths = {tier: max((box.width for name, held in tiers.items() if held == tier and (box := source.bounds(name))), default=vowel) for tier in ("", "wide", "sign")}
     anchorable = {*(glyph.name.text for glyph in source.glyphs if glyph.role in {Role.LETTER, Role.LIGATURE, Role.MARK}), *(source.key(code) for code in (script.dotted_circle,) if code is not None)}
     seat = measures.naming(partial(_seated, max(above, math.ceil(clearance)), max(below, math.ceil(clearance)), face.proportions.mark_gap * source.upem, clearance, widths, tiers, stem))
-    placed = source.replaced(*(seat(glyph) for glyph in source.glyphs if glyph.name.text in anchorable and not glyph.components))
+    seated = source.replaced(*(seat(glyph) for glyph in source.glyphs if glyph.name.text in anchorable and not glyph.components))
+    feet = {anchor.name for glyph in seated.glyphs for anchor in glyph.anchors if anchor.name.startswith(MARK_PREFIX)}
+    unused = {anchor.name for glyph in seated.glyphs for anchor in glyph.seats if f"{MARK_PREFIX}{anchor.name.partition(LIGA_SEPARATOR)[0]}" not in feet}
+    placed = seated.replaced(*(copy.replace(glyph, anchors=tuple(anchor for anchor in glyph.anchors if anchor.name not in unused)) for glyph in seated.glyphs if glyph.seats))
     seats = tuple(
         anchor
         for side, code in ((Side.ABOVE, script.stem), (Side.BELOW, script.kashida))
@@ -91,8 +96,29 @@ def _attached(source: Source, face: Face, stem: Box, scale: float, /) -> Source:
     )
 
 
+def _supplied(source: Source, /) -> Source:
+    """Gives each mark without an anchor the point of every class of its side, as far off its foot or head as the marks of the class hold theirs at the median, and carries anchors through components."""
+    drawn = tuple((glyph, Side.of(glyph.name.codes[0]), box) for glyph in source.by_role(Role.MARK) if (box := source.bounds(glyph.name.text)))
+
+    def edge(name: str, side: Side, box: Box, /) -> float:
+        return box.ymin if (side is Side.ABOVE) is name.startswith(MARK_PREFIX) else box.ymax
+
+    held = grouped((anchor.name, anchor.y - edge(anchor.name, side, box)) for glyph, side, box in drawn for anchor in glyph.anchors if anchor.name.endswith(side))
+    return _propagated(
+        lambda glyph: glyph,
+        frozenset[str](),
+        source.replaced(
+            *(
+                copy.replace(glyph, anchors=tuple(Anchor(name=name, x=box.middle[0], y=edge(name, side, box) + measures.middle(away)) for name, away in held.items() if name.endswith(side)))
+                for glyph, side, box in drawn
+                if not glyph.anchors
+            )
+        ),
+    )
+
+
 def _seated(above: float, below: float, stack: float, clearance: float, widths: Mapping[str, float], tiers: Mapping[str, str], stem: Box, glyph: Glyph, /) -> Glyph:
-    """Anchors a mark at its foot by the tier of its width, with one name for the marks stacked on it a gap past its head, and a base over and under its outline column of each width, inside its advance where that keeps the height and every vowel on one line.
+    """Anchors a mark at its foot by the tier of its width, with one name for the marks stacked on it a gap past its head, last of its anchors, and a base over and under its outline column of each width, inside its advance where that keeps the height and every vowel on one line.
 
     Returns:
         The glyph with its anchors, a ligature's per component arm above 0.8 of the stem, half a stem joined, or per equal strip where it draws fewer, carets between, and a blank one as it is.
@@ -115,6 +141,7 @@ def _seated(above: float, below: float, stack: float, clearance: float, widths: 
                 anchors=(
                     Anchor(name=f"{MARK_PREFIX}{side}{tiers.get(glyph.name.text, '')}", x=x, y=foot),
                     Anchor(name=f"{MARK_PREFIX}{side}stack", x=x, y=foot),
+                    *glyph.seats,
                     Anchor(name=f"{side}stack", x=x, y=head),
                 ),
             )
@@ -134,7 +161,7 @@ def _seated(above: float, below: float, stack: float, clearance: float, widths: 
             seats = {(tier, f"{LIGA_SEPARATOR}{index}"): span.middle[0] for tier in widths for index, span in enumerate(spans, 1)}
             carets = tuple(Anchor(name=f"caret_{index}", x=(right.xmin + left.xmax) / 2, y=0.0) for index, (right, left) in enumerate(pairwise(spans), 1))
         case box, _:
-            x = glyph.anchor(Side.ABOVE).map(lambda anchor: anchor.x).default_value(box.middle[0])
+            x = next((anchor.x for anchor in (*glyph.anchor(Side.ABOVE).to_list(), *glyph.seats) if anchor.name.endswith(Side.ABOVE)), box.middle[0])
             held, middle = min(max(x, box.xmin, 0.0), box.xmax, glyph.advance), glyph.advance / 2
             seats = {
                 (tier, ""): inside if inside_top >= held_top - stem.width / 2 else held
@@ -156,6 +183,7 @@ def _seated(above: float, below: float, stack: float, clearance: float, widths: 
                 for side, y in ((Side.ABOVE, line.ymax + above), (Side.BELOW, min(line.ymin, 0.0) - below))
             ),
             *glyph.joints,
+            *glyph.seats,
             *carets,
         ),
     )

@@ -338,7 +338,7 @@ class Outline(msgspec.Struct, frozen=True, dict=True):
 
     def densities(self, box: Box, columns: int, /, axis: Axis = 0) -> tuple[float, ...]:
         """Returns the filled share of each of `columns` equal strips laid across a box along an axis, left to right or bottom to top."""
-        return tuple((self & strip.outline).area / (strip.width * strip.height) for strip in box.strips(columns, axis))
+        return tuple(self.region.intersection(strip.outline.region).area / (strip.width * strip.height) for strip in box.strips(columns, axis))
 
     # --- [CHANGES]
 

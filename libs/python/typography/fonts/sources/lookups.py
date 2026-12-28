@@ -82,9 +82,15 @@ class Adjustment(_Lookup, frozen=True, kw_only=True):
     def without(self, names: Container[str], /) -> Adjustment:
         """Returns the changes of the glyphs and pairs that hold none of some glyphs."""
 
+        def left(group: Group, /) -> Group | None:
+            """Glyphs of a group apart from the names, `None` where none is left."""
+            if isinstance(group, str):
+                return None if group in names else group
+            return tuple(name for name in group if name not in names) or None
+
         def kept(rules: Mapping[tuple[Group, ...], ValueRecord], /) -> frozendict[tuple[Group, ...], ValueRecord]:
-            rows = ((tuple(part if isinstance(part, str) else tuple(name for name in part if name not in names) for part in parts), change) for parts, change in rules.items())
-            return frozendict({parts: change for parts, change in rows if all(part and part not in names for part in parts)})
+            rows = ((tuple(held for group in groups if (held := left(group)) is not None), len(groups), change) for groups, change in rules.items())
+            return frozendict({groups: change for groups, count, change in rows if len(groups) == count})
 
         return msgspec.structs.replace(self, rules=kept(self.rules), following=kept(self.following))
 

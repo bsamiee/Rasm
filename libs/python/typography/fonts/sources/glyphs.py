@@ -22,6 +22,10 @@ from rasm.fonts.sources.names import Form, GlyphName
 from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.fonts.scripts.joining import cursive
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SEAT_ANCHOR = "seat"
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 # --- [GLYPHS]
@@ -40,10 +44,11 @@ class Side(StrEnum):
 
 
 class Role(StrEnum):
-    """Part a glyph plays in text. A sign is any spacing glyph no other role holds: punctuation, symbols, mathematical letters and letters of scripts that never join."""
+    """Part a glyph plays in text. A sign is any spacing glyph no other role holds: punctuation, symbols, mathematical letters and letters of scripts that never join. A part is a dot or spacer a font sets on its letters as a mark of its own, which no character names."""
 
     LETTER = auto()
     MARK = auto()
+    PART = auto()
     LIGATURE = auto()
     DIGIT = auto()
     SIGN = auto()
@@ -57,6 +62,8 @@ class Role(StrEnum):
         match self:
             case Role.MARK | Role.LIGATURE:
                 return self.value
+            case Role.PART:
+                return Role.MARK.value
             case Role.CONTROL:
                 return "unassigned"
             case _:
@@ -79,7 +86,7 @@ class Component(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Glyph with the code points that map to it, its advance, outline, components and anchors."""
+    """Glyph with the code points that map to it, its advance, outline, components and anchors, and whether it attaches to others as a mark though no character names it."""
 
     name: GlyphName
     advance: float
@@ -87,6 +94,7 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     outline: Outline = Outline()
     components: tuple[Component, ...] = ()
     anchors: tuple[Anchor, ...] = ()
+    attached: bool = False
 
     @classmethod
     def of(cls, name: GlyphName, advance: float, /, *, outline: Outline | None = None, components: tuple[Component, ...] = ()) -> Self:
@@ -102,7 +110,7 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         head = next(iter(codes), 0)
         match len(codes), self.name.form, unicodedata.category(chr(head)):
             case 0, _, _:
-                return Role.SIGN if self.name.stem == ".notdef" else Role.ORNAMENT
+                return Role.SIGN if self.name.stem == ".notdef" else Role.PART if self.attached else Role.ORNAMENT
             case 1, Form.INIT | Form.MEDI | Form.FINA, _:
                 return Role.LETTER
             case 1, _, "Mn" | "Me":
@@ -139,6 +147,11 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def joints(self) -> tuple[Anchor, ...]:
         """Points the glyph joins its neighbors at, `entry` toward the letter before it and `exit` toward the one after, none for one that joins at the edges of its advance."""
         return tuple(anchor for anchor in self.anchors if anchor.name in {"entry", "exit"})
+
+    @property
+    def seats(self) -> tuple[Anchor, ...]:
+        """Points the classes of marks of the original sit at that `top` and `bottom` do not hold, those of parts among them."""
+        return tuple(anchor for anchor in self.anchors if anchor.name.startswith(SEAT_ANCHOR))
 
 
 # --- [SOURCES]

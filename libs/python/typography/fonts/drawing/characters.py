@@ -1,7 +1,7 @@
 """Characters a face needs and its original lacks: composed from its own glyphs, digits on one pen, and words Unicode encodes as one sign."""
 
 import sys
-lazy from collections.abc import Collection, Mapping
+lazy from collections.abc import Callable, Collection, Mapping
 lazy import copy
 lazy from functools import reduce
 lazy from heapq import nsmallest
@@ -50,12 +50,13 @@ def completed(source: Source, face: Face, /) -> Outcome[Source]:
         if (code in script.spaces or unicodedata.category(chr(code)) not in {"Cn", "Zs"}) and coverage.exclusion(code) is None
     )
     based = _bodied(drawn, face, frozenset(ord(spelled[0]) for code in wanted if (spelled := unicodedata.normalize("NFD", chr(code))) != chr(code)))
+    substituted = _substituted(based)
     composed = tuple(
         copy.replace(parts[0], codes=parts[0].codes | {code}) if keys == (name.text,) else Glyph.of(name, parts[0].advance, components=tuple(Component(name=key) for key in keys))
         for code in wanted
         for form in Form.of(code)
         for name in (GlyphName(stem=(code,), form=form),)
-        for keys in (_resolved(based, code, form),)
+        for keys in (_resolved(based, substituted, code, form),)
         for parts in (tuple(based.named[key] for key in keys),)
         if len(parts) in {1, 2} and all(part.role is Role.MARK for part in parts[1:]) and (form is Form.ISOL or keys != (name.text,))
     )
@@ -177,7 +178,7 @@ def _recentered(source: Source, stem: Box, code: int, /) -> tuple[Glyph, ...]:
 
 
 def _bodied(source: Source, face: Face, bases: frozenset[int], /) -> Source:
-    """Gives each letter the source maps or a wanted character decomposes to the forms it lacks, each the body of its joining group's form without its dots."""
+    """Gives each letter the source maps or a wanted character decomposes to the forms no glyph of its own and no substitution sets for it, each the body of its joining group's form without its dots."""
     donors = {
         (group, form): held
         for code in reversed(tuple(source.encoded))
@@ -185,23 +186,39 @@ def _bodied(source: Source, face: Face, bases: frozenset[int], /) -> Source:
         for form in Form
         if (held := source.named.get(source.key(code, form))) is not None and held.outline
     }
-    nuqta = measures.nuqta(source, face.dotted).area
+    nuqta, substituted = measures.nuqta(source, face.dotted).area, _substituted(source)
     return source.replaced(
         *(
             copy.replace(Glyph.of(GlyphName(stem=(code,), form=form), model.advance, outline=measures.dotted(model, nuqta)[0]), anchors=model.joints)
             for code in sorted({*source.encoded, *bases})
             if not unicodedata.decomposition(chr(code)) and (group := joining_group(code)) is not None
             for form in Form.of(code)
-            if source.key(code, form) not in source.named and (model := donors.get((group, form))) is not None
+            if source.key(code, form) not in source.named and not substituted(source.key(code), form) and (model := donors.get((group, form))) is not None
         )
     )
 
 
-def _resolved(source: Source, code: int, form: Form, /) -> tuple[str, ...]:
-    """Names of the glyphs drawing a character in a form: its own glyph, else the parts its canonical, positional, or no-break decomposition names resolved alike, empty where a part has none."""
-    own = source.key(code, form if form in Form.of(code)[1:] else None)
+def _substituted(source: Source, /) -> Callable[[str, Form], tuple[str, ...]]:
+    """Glyphs the substitutions of a source set for a glyph in a form, past the ones `ccmp` splits it into first, empty where they set none."""
+    rules = tuple((tag, parts[0], targets) for lookup in source.lookups if isinstance(lookup, Substitution) for tag in lookup.features for parts, targets in lookup.rules.items() if len(parts) == 1)
+    composed = {glyph: targets for tag, glyph, targets in rules if tag == "ccmp"}
+    formed = {(glyph, tag): targets for tag, glyph, targets in rules if tag in Form}
+
+    def targets(glyph: str, form: Form, /) -> tuple[str, ...]:
+        head, *rest = composed.get(glyph, (glyph,))
+        return (*held, *rest) if (held := formed.get((head, form.value), ())) else ()
+
+    return targets
+
+
+def _resolved(source: Source, substituted: Callable[[str, Form], tuple[str, ...]], code: int, form: Form, /) -> tuple[str, ...]:
+    """Names of the glyphs drawing a character in a form: its own glyph, else the ones substituted for it, else the parts its canonical, positional, or no-break decomposition names resolved alike, empty where a part has none."""
+    shaped = form if form in Form.of(code)[1:] else None
+    own = source.key(code, shaped)
     if own in source.named:
         return (own,)
+    if shaped and (held := substituted(source.key(code), shaped)):
+        return held
     match unicodedata.decomposition(chr(code)).split():
         case [tag, head, *rest] if tag[1:5] in Form:
             shape = Form(tag[1:5])
@@ -209,8 +226,8 @@ def _resolved(source: Source, code: int, form: Form, /) -> tuple[str, ...]:
             shape = form
         case _:
             return ()
-    held = (_resolved(source, int(head, 16), shape), *(_resolved(source, int(part, 16), Form.ISOL) for part in rest))
-    return tuple(*keys for keys in held) if all(held) else ()
+    parts = (_resolved(source, substituted, int(head, 16), shape), *(_resolved(source, substituted, int(part, 16), Form.ISOL) for part in rest))
+    return tuple(*keys for keys in parts) if all(parts) else ()
 
 
 # --- [LOOKUPS]

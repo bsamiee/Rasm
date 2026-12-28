@@ -19,8 +19,10 @@ lazy from unicodedata import decimal
 import msgspec
 lazy from expression.extra.result import catch
 lazy from fontTools.ttLib.tables.otTables import LigatureSubst
+lazy import numpy
 lazy import ots
 lazy from pathops import PathOpsError
+lazy import shapely
 
 lazy from rasm.fonts.corpora import Corpus
 lazy from rasm.fonts.drawing import measures
@@ -404,18 +406,20 @@ def _join_kerning(subject: _Subject, /) -> Iterable[_Breach]:
 
 
 def _joins(subject: _Subject, /) -> Iterable[_Breach]:
-    """Lowest and highest density of a pixel column over a join, composited glyph by glyph against the joined outline, abutting edges short under it and overlaps twice over it. That outline counts for no less than its fuller part, as skia-pathops can lose area where parts nearly coincide."""
+    """Lowest and highest density of a pixel column over a join, composited glyph by glyph against the joined outline, abutting edges short under it and overlaps twice over it."""
     font, (least, most) = subject.font, subject.face.proportions.join_density
 
-    def ratios(line: tuple[tuple[str, Outline, Box], ...], size: int, /) -> Iterator[tuple[float, str]]:
+    def ratios(line: tuple[tuple[str, shapely.Geometry, Box], ...], size: int, /) -> Iterator[tuple[float, str]]:
         unit, box = font.upem / size, reduce(Box.__or__, (extent for _, _, extent in line))
         left, bottom, right, top = math.floor(box.xmin / unit), math.floor(box.ymin / unit), math.ceil(box.xmax / unit), math.ceil(box.ymax / unit)
+        rows = unit * numpy.arange(bottom, top)
         return (
-            (math.fsum(1 - math.prod(1 - cell for cell in row) for row in zip(*rows, strict=True)) / whole, " ".join(name for name, _ in parts))
+            (float((1 - numpy.prod(1 - shares, axis=0)).sum()) * unit * unit / whole, " ".join(name for name, _ in parts))
             for column in Box(xmin=left * unit, ymin=bottom * unit, xmax=right * unit, ymax=top * unit).strips(right - left)
-            if len(parts := tuple((name, part) for name, outline, extent in line if extent & column and (part := outline & column.outline))) > 1
-            for joined, *rows in ([outline.densities(column, top - bottom, axis=1) for outline in (Outline.union(*(part for _, part in parts)), *(part for _, part in parts))],)
-            if (whole := max(map(math.fsum, (joined, *rows))))
+            for frame in (shapely.box(*msgspec.structs.astuple(column)),)
+            if len(parts := tuple((name, part) for name, region, extent in line if extent & column and (part := region.intersection(frame)).area)) > 1
+            if (whole := shapely.union_all([part for _, part in parts]).area)
+            for shares in (shapely.area(shapely.intersection(numpy.array([part for _, part in parts])[:, None], shapely.box(column.xmin, rows, column.xmax, rows + unit))) / (unit * unit),)
         )
 
     return (
@@ -423,7 +427,7 @@ def _joins(subject: _Subject, /) -> Iterable[_Breach]:
         for text in subject.face.coverage.corpus.joins
         for lines in (
             tuple(
-                tuple((glyph.name, font.outline(glyph.name).shifted(glyph.x, glyph.y), extent) for glyph, extent in line)
+                tuple((glyph.name, shapely.transform(font.outline(glyph.name).region, lambda points, at=(glyph.x, glyph.y): points + at), extent) for glyph, extent in line)
                 for line in dict.fromkeys(font.inked(text, language) for language in subject.face.coverage.corpus.languages)
                 if line
             ),

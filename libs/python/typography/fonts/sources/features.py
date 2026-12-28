@@ -239,7 +239,7 @@ def _packed[L: (Substitution, Adjustment)](slots: tuple[L, ...], applied: L, /) 
         (
             index
             for index, held in enumerate(slots)
-            if msgspec.structs.replace(held, rules=frozendict()) == blank and all(held.rules.get(glyphs, change) == change for glyphs, change in applied.rules.items())
+            if msgspec.structs.replace(held, rules=frozendict()) == blank and all(glyphs not in held.rules or (glyphs, change) in held.rules.items() for glyphs, change in applied.rules.items())
         ),
         len(slots),
     )
