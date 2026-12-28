@@ -28,6 +28,26 @@ AUTHORED: Final[Mapping[type[bpy.types.Node], Mapping[str, float | tuple[float, 
     bpy.types.ShaderNodeBump: {'inputs["Distance"].default_value': 0.01},
 }
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def lanes(node: bpy.types.Node, path: str) -> NDArray[numpy.float64]:
+    """Read a member of a node by its data path."""
+    return numpy.ravel(numpy.asarray(node.path_resolve(path), numpy.float64))
+
+
+def assert_as_authored(material: bpy.types.Material) -> None:
+    """Find every value and label a person set on the nodes behind a surface, whose color and normal are still linked."""
+    tree = settled(tree_of(material))
+    for kind, values in AUTHORED.items():
+        node = next(node for node in tree.nodes if isinstance(node, kind))
+        assert node.label == kind.__name__
+        for path, value in values.items():
+            numpy.testing.assert_allclose(lanes(node, path), numpy.ravel(value), atol=5e-5, err_msg=f"{kind.__name__}.{path}")
+    linked = {link.to_socket.name for link in tree.links if isinstance(link.to_node, bpy.types.ShaderNodeBsdfPrincipled) and link.to_socket is not None}
+    assert linked - {"Tangent"} == {"Base Color", "Normal"}
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -54,26 +74,6 @@ def worn(scene: bpy.types.Scene) -> tuple[bpy.types.Object, bpy.types.Material]:
     ):
         tree.links.new(source, target)
     return receiver, material
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def lanes(node: bpy.types.Node, path: str) -> NDArray[numpy.float64]:
-    """Read a member of a node by its data path."""
-    return numpy.ravel(numpy.asarray(node.path_resolve(path), numpy.float64))
-
-
-def assert_as_authored(material: bpy.types.Material) -> None:
-    """Find every value and label a person set on the nodes behind a surface, whose color and normal are still linked."""
-    tree = settled(tree_of(material))
-    for kind, values in AUTHORED.items():
-        node = next(node for node in tree.nodes if isinstance(node, kind))
-        assert node.label == kind.__name__
-        for path, value in values.items():
-            numpy.testing.assert_allclose(lanes(node, path), numpy.ravel(value), atol=5e-5, err_msg=f"{kind.__name__}.{path}")
-    linked = {link.to_socket.name for link in tree.links if isinstance(link.to_node, bpy.types.ShaderNodeBsdfPrincipled) and link.to_socket is not None}
-    assert linked - {"Tangent"} == {"Base Color", "Normal"}
 
 
 # --- [TESTS] ----------------------------------------------------------------------------

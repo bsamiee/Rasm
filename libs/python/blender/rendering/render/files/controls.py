@@ -107,8 +107,6 @@ class Recoloring(bpy.types.PropertyGroup):
     mode: Annotated[str, bpy.props.EnumProperty(name="Colors", description="Evenly spaced hues, or the held colors shuffled among names", items=enum_items(Recolor))]
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
 ROUTING: Final = Attachment(key=PASS_FILES.key, form=Routing, owner=bpy.types.ViewLayer)
 
 

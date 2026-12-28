@@ -15,6 +15,14 @@ from hatchling.builders.wheel import WheelBuilder
 import PyOpenColorIO
 import pytest
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _results(overloads: tuple[ast.FunctionDef, ...], /) -> set[str]:
+    """Returns the result types the overloads of a method state."""
+    return {ast.unparse(node.returns) for node in overloads if node.returns is not None}
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -83,14 +91,6 @@ def members(hook_module: ModuleType, tmp_path_factory: pytest.TempPathFactory) -
         key=lambda row: row[0],
     )
     return {name: tuple(node for _, node in rows) for name, rows in groupby(methods, key=lambda row: row[0])}
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _results(overloads: tuple[ast.FunctionDef, ...], /) -> set[str]:
-    """Returns the result types the overloads of a method state."""
-    return {ast.unparse(node.returns) for node in overloads if node.returns is not None}
 
 
 # --- [TESTS] ----------------------------------------------------------------------------

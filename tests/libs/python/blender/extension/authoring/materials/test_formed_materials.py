@@ -32,6 +32,24 @@ from rasm.testing.outcomes import settled
 
 LEAK: Final[Mapping[str, float]] = {"rain": 0.0, "source_rate": 1.0e-6, "moment": 600.0}
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def received(wall: bpy.types.Object, name: str) -> NDArray[numpy.float32]:
+    """Read what each face of a wall took in, for each square meter of it."""
+    with evaluated_mesh(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
+        return member_values(settled(held).attributes[f"water_received_{name}"], "data").astype(numpy.float32)
+
+
+def panel(origin: Vector, along: Vector, away: Vector, across: int = 1, up: int = 1) -> bpy.types.Mesh:
+    """Divide a flat piece evenly along both of its sides."""
+    mesh = bpy.data.meshes.new("Panel")
+    rows = [origin + along * (column / across) + away * (row / up) for row in range(up + 1) for column in range(across + 1)]
+    faces = [(first, first + 1, first + across + 2, first + across + 1) for row in range(up) for first in range(row * (across + 1), row * (across + 1) + across)]
+    mesh.from_pydata(rows, [], faces)
+    return mesh
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -66,24 +84,6 @@ def lit_wall(camera_scene: bpy.types.Scene) -> bpy.types.Object:
     camera_scene.world = sky
     settled(write(camera_scene, {"view_settings.view_transform": "Standard"}))
     return wall
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def received(wall: bpy.types.Object, name: str) -> NDArray[numpy.float32]:
-    """Read what each face of a wall took in, for each square meter of it."""
-    with evaluated_mesh(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
-        return member_values(settled(held).attributes[f"water_received_{name}"], "data").astype(numpy.float32)
-
-
-def panel(origin: Vector, along: Vector, away: Vector, across: int = 1, up: int = 1) -> bpy.types.Mesh:
-    """Divide a flat piece evenly along both of its sides."""
-    mesh = bpy.data.meshes.new("Panel")
-    rows = [origin + along * (column / across) + away * (row / up) for row in range(up + 1) for column in range(across + 1)]
-    faces = [(first, first + 1, first + across + 2, first + across + 1) for row in range(up) for first in range(row * (across + 1), row * (across + 1) + across)]
-    mesh.from_pydata(rows, [], faces)
-    return mesh
 
 
 # --- [TESTS] ----------------------------------------------------------------------------

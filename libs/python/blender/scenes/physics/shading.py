@@ -13,8 +13,8 @@ import PyOpenColorIO
 from scipy import constants
 
 from rasm.bindings.values import Records
+from rasm.nodes.expressions import values
 from rasm.nodes.expressions.values import combine_xyz, elementwise, Expr, vector_math
-from rasm.nodes.expressions.values import math as computed
 from rasm.nodes.geometry.fields import shader_attribute
 from rasm.physics.grids import GRIDS
 from rasm.physics.settings import FluidFuel, SmokeLook
@@ -85,10 +85,10 @@ def _glow(absorption: Expr, /) -> Expr:
     """Light hot soot gives, which is what it takes times that of a black body as hot, in the watts Blender's lights are stated in."""
     kelvin = shader_attribute(GRIDS["temperature"])
     constant, *slopes = glow_curve()
-    warmth = computed("MAXIMUM", kelvin, 1.0)
-    power = sum((slope / warmth**order for order, slope in enumerate(slopes, 1)), start=computed("ADD", constant, 0.0))
+    warmth = values.math("MAXIMUM", kelvin, 1.0)
+    power = sum((slope / warmth**order for order, slope in enumerate(slopes, 1)), start=values.math("ADD", constant, 0.0))
     color = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", kelvin),), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    seen = computed("EXPONENT", power) * (kelvin > _GLOWS[0])
+    seen = values.math("EXPONENT", power) * (kelvin > _GLOWS[0])
     return vector_math("SCALE", vector_math("MULTIPLY", absorption, color), seen)
 
 
@@ -129,7 +129,7 @@ def _burning(records: Records, fuel: FluidFuel, config: PyOpenColorIO.Config, /)
 
 def _absorbing(tint: Expr, /) -> Expr:
     """What a dye takes of each color so that its own is left after one length."""
-    channels = (elementwise("MULTIPLY", computed("LOGARITHM", computed("MAXIMUM", tint[axis], _DARKEST), math.e), -1.0) for axis in ("X", "Y", "Z"))
+    channels = (elementwise("MULTIPLY", values.math("LOGARITHM", values.math("MAXIMUM", tint[axis], _DARKEST), math.e), -1.0) for axis in ("X", "Y", "Z"))
     return combine_xyz(*channels)
 
 
