@@ -339,7 +339,7 @@ public closed record VectorDrawing {
         Func<double, double> start = LengthOf(static tip => tip.StartTaper);
         Func<double, double> end = LengthOf(static tip => tip.EndTaper);
         Seq<double> inside = stroke.Stations.Map(row => row.At * whole).Filter(at => at > 0d && at < whole).Strict();
-        Seq<double> spans = inside.Cons(0d).Add(whole);
+        Seq<double> spans = 0d.Cons(inside).Add(whole);
         return (inside + Crossings(on => on - start(on / whole)) + Crossings(on => whole - on - end(on / whole)), At);
 
         Seq<double> Crossings(Func<double, double> gap)
