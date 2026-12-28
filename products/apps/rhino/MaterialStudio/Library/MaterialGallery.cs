@@ -20,7 +20,6 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
-using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
@@ -391,7 +390,7 @@ internal static class MaterialGallery {
         };
 
     private static View Chip(Seq<View> face, string help, IO<Unit> remove)
-        => new View.Flex(PhysicalAxis.Horizontal, face.Add(Buttons.Dismiss(new Key.Named(help), help, remove))) { Align = UnitPoint.Center, Style = StyleRole.Chip };
+        => new View.Flex(PhysicalAxis.Horizontal, face.Add(Form.Button("×", Some(remove), help: Some(help)))) { Align = UnitPoint.Center, Style = StyleRole.Chip };
 
     // --- [CONTENTS]
 

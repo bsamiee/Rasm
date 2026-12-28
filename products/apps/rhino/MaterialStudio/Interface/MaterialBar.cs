@@ -111,7 +111,7 @@ internal static class MaterialBar {
                 View.Divider(PhysicalAxis.Horizontal),
                 Cell(ApplyTo, [], state.Reach.Caption(state), state.Reach.Count(state).ToString(LocalText.Culture), s_extent,
                     () => new Menu<StudioState>(Offered(ApplyTo, snapshot), snapshot))) : [],
-            .. Apply.Shown(state) ? Seq(Apply.Button(snapshot)) : [],
+            .. Apply.Shown(state) ? Seq(Form.Button(Apply, snapshot)) : [],
         ]) {
             Align = UnitPoint.Center,
             Gap = Gap.Inner,

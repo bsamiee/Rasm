@@ -1,9 +1,9 @@
+using System.Drawing;
+using System.Text.Json;
 using MaterialStudio.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Imaging.Files;
-using Rasm.Imaging.Pixels;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
@@ -16,6 +16,7 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Views;
@@ -33,66 +34,48 @@ namespace MaterialStudio.Delivery;
 internal static class MaterialFiles {
     private static FileExtension DesignExtension { get; } = FileExtension.Named("json").ThrowIfFail();
     private static FileExtension LibraryExtension { get; } = FileExtension.Named("rmtl").ThrowIfFail();
+    private static FileExtension SurfaceExtension { get; } = FileExtension.Named("mtlx").ThrowIfFail();
 
-    private static readonly Seq<MaterialFormat> s_surfaces = MaterialFormat.Listed.Filter(static format => format is not (MaterialExr or TextureSet)).Strict();
+    // --- [DESIGNS]
 
-    // --- [OPENING]
+    private static IO<MaterialAppearance> Open(RhinoDoc doc, FilePath file)
+        => Matches(file, SurfaceExtension)
+            ? MaterialBake.InBackground(TextureSet.Read(file.To())).Bind(maps => MaterialBake.Import(maps, Some(doc))).Map<MaterialAppearance>(static material => material)
+            : MaterialFinish.Open(file).Map<MaterialAppearance>(static finish => finish);
+
+    private static bool IsAppearance(FilePath file) => Matches(file, DesignExtension) || Matches(file, SurfaceExtension);
 
     private static bool Matches(FilePath file, FileExtension extension)
         => file.Extension.Exists(held => string.Equals(held.Name, extension.Name, StringComparison.OrdinalIgnoreCase));
-
-    private static IO<Seq<(string Name, IO<RenderContent> Content, Option<MaterialAppearance> Appearance)>> Opened(RhinoDoc doc, FilePath file) {
-        string stem = Path.GetFileNameWithoutExtension(file.To());
-        return (Matches(file, LibraryExtension), s_surfaces.Find(format => format.Holds(file.To()))) switch {
-            (true, _) => IO.pure(Seq((stem, Contents.Create(doc, new ContentSource.Library(file)), Option<MaterialAppearance>.None))),
-            (_, { IsSome: true } format) => format.Traverse(held => MaterialBake.InBackground(held.Read(file.To()))).As().Bind(read =>
-                read.IfNone([]).MapM(material => from surface in MaterialBake.Import(material.Maps, Some(doc))
-                                                 from told in unless(material.Unread.IsEmpty, CommandRun.Tell($"{material.Name}: {string.Join(", ", material.Unread)} could not be read")).As()
-                                                 select Stated(material.Name, surface))),
-            _ => MaterialFinish.Open(file).Map(finish => Seq(Stated(stem, finish))),
-        };
-
-        (string, IO<RenderContent>, Option<MaterialAppearance>) Stated(string name, MaterialAppearance appearance)
-            => (name, appearance.Create(doc, Some(name)).Map(static material => (RenderContent)material), Some(appearance));
-    }
 
     internal static Fin<IO<Unit>> Dropped(StudioState state, Seq<FileSystemInfo> files)
         => files.Traverse(static file => FilePath.From(file.FullName)).As().Map(paths => Import(state, paths));
 
     private static IO<Unit> Browse(StudioState state)
-        => new ValueDialog<Seq<FilePath>>(LocalText.Of("Open Materials"), ValueKind.Files(new FileRules(FileChoice.Open) {
-            Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), .. MaterialFormat.Listed.Bind(static format => format.Extensions)])],
-        })).Ask(Some(state.Document)).Bind(paths => Import(state, paths));
+        => StockDialog.Files("Open Materials", new FileRules(FileChoice.Open) {
+            Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), SurfaceExtension.To(), Rasm.Imaging.Files.ImageFormat.Exr.Extension, ".zip"])],
+        }, state.Document).Bind(paths => Import(state, paths));
 
     private static IO<Unit> Import(StudioState state, Seq<FilePath> paths) {
-        (Seq<FilePath> materials, Seq<FilePath> textures) = paths.Partition(static file =>
-            Matches(file, DesignExtension) || Matches(file, LibraryExtension) || s_surfaces.Exists(format => format.Holds(file.To())));
+        (Seq<FilePath> materials, Seq<FilePath> textures) = paths.Partition(static file => IsAppearance(file) || Matches(file, LibraryExtension));
         return Added(state.Document, materials.Strict()) >> TextureImport.Choose(state, textures);
     }
 
     private static IO<Unit> Added(RhinoDoc doc, Seq<FilePath> files)
-        => files.MapM(file => Opened(doc, file)).Bind(opened => opened.Flatten().Strict() switch {
+        => files switch {
             [] => unitIO,
-            [{ Appearance.IsSome: true } only] => only.Appearance.Traverse(appearance => StudioState.Draft(doc, appearance, Some(only.Name))).As().Map(unit),
-            var rows => (from materials in rows.MapM(static row => Contents.Pending(row.Content))
-                         from added in Contents.Attach(doc, materials)
-                         select materials.Choose(static content => Optional(content as RenderMaterial)).Map(static material => material.Id).Strict())
+            [var file] when IsAppearance(file) => Open(doc, file).Bind(appearance => StudioState.Draft(doc, appearance, Some(Path.GetFileNameWithoutExtension(file.To())))),
+            _ => (from materials in files.MapM(file => Contents.Pending(IsAppearance(file) switch {
+                true => Open(doc, file).Bind(appearance => appearance.Create(doc, Some(Path.GetFileNameWithoutExtension(file.To())))).Map(static material => (RenderContent)material),
+                false => Contents.Create(doc, new ContentSource.Library(file)),
+            }))
+                  from added in Contents.Attach(doc, materials)
+                  select materials.Choose(static content => Optional(content as RenderMaterial)).Map(static material => material.Id).Strict())
                 .Bracket().Bind(materials => materials.Head.Map(id => StudioState.Open(doc, id)).IfNone(unitIO)).OnMainThread,
-        });
+        };
 
-    // --- [QUESTIONS]
-
-    internal static IO<FilePath> Ask(RhinoDoc doc, FileChoice choice, string title, params Seq<string> extensions)
-        => new ValueDialog<FilePath>(LocalText.Of(title), ValueKind.File(new FileRules(choice) { Kinds = [(title, extensions)] })).Ask(Some(doc));
-
-    internal static Fin<IO<Unit>> Formed(StudioState state, Func<MaterialFinish, IO<Unit>> run)
-        => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(run);
-
-    internal static Fin<IO<Unit>> OnTarget(StudioState state, Func<StudioState, MaterialFinish, MaterialTarget, IO<Unit>> run)
-        => (state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))), state.Reach.Target(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget))))
-            .Apply((finish, target) => run(state, finish, target)).As();
-
-    // --- [DESIGNS]
+    private static IO<FilePath> Ask(RhinoDoc doc, FileChoice choice, string title, params Seq<string> extensions)
+        => StockDialog.File(title, new FileRules(choice) { Kinds = [(title, extensions)] }, doc);
 
     private static IO<Unit> Save(RhinoDoc doc, MaterialFinish finish)
         => from file in Ask(doc, FileChoice.Save, "Save Design", DesignExtension.To())
@@ -106,15 +89,22 @@ internal static class MaterialFiles {
             from saved in Contents.Save(material, file)
             select unit).Bracket().OnMainThread;
 
+    private static IO<Unit> Environment(RhinoDoc doc)
+        => (from file in Ask(doc, FileChoice.Open, "Use Lighting Environment", ".hdr", Rasm.Imaging.Files.ImageFormat.Exr.Extension)
+            from applied in Commits.Commit(doc, "Use Lighting Environment", Contents.Add(doc, Contents.Create(doc, new ContentSource.Panorama(file)))
+                .Bind(environment => RenderSettingsSource.Edit(doc, RenderEnvironments.Throughout(environment.Id))), new Redraw.AllViews())
+            select unit).OnMainThread;
+
     // --- [MODEL]
 
     private static IO<RenderMaterial> Physical(RhinoDoc doc, MaterialFinish finish, Option<string> name)
         => MaterialBake.Of(finish, Some(doc)).Bind(bake => bake.Physical(doc, finish, name));
 
     internal static Fin<IO<Unit>> BakedCopy(StudioState state)
-        => OnTarget(state, static (held, finish, target) => Contents.Pending(Physical(held.Document, finish, held.Name))
-            .Bind(material => target.Assign(held.Document, new StoredMaterial(material)))
-            .Bind(material => held.Bring(bench => bench.With(new Subject.Stored(material.Id)))).Bracket().OnMainThread);
+        => (state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))), state.Reach.Target(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget))))
+            .Apply((finish, target) => Contents.Pending(Physical(state.Document, finish, state.Name))
+                .Bind(material => target.Assign(state.Document, new StoredMaterial(material)))
+                .Bind(material => state.Bring(bench => bench.With(new Subject.Stored(material.Id)))).Bracket().OnMainThread).As();
 
     private static IO<Unit> Portable(RhinoDoc doc)
         => from designs in IO.lift(() => toSeq(doc.RenderMaterials).Choose(static material => Optional(material as DesignMaterial))
@@ -123,68 +113,106 @@ internal static class MaterialFiles {
                              from committed in Commits.Commit(doc, "Make This Model Portable",
                                  baked.IterM(static row => Contents.Replace(row.Material, new ContentReplacement.With(row.Surface)).Map(static _ => unit)))
                              select unit).Bracket().OnMainThread
-           from told in CommandRun.Tell($"{designs.Count} materials are now Physically Based.")
+           from told in Notice.Tell($"{designs.Count} materials are now Physically Based.")
            select unit;
 
-    private static IO<Unit> Environment(RhinoDoc doc)
-        => (from file in Ask(doc, FileChoice.Open, "Use Lighting Environment", ".hdr", ImageFormat.Exr.Extension)
-            from applied in Commits.Commit(doc, "Use Lighting Environment", Contents.Add(doc, Contents.Create(doc, new ContentSource.Panorama(file)))
-                .Bind(environment => RenderSettingsSource.Edit(doc, RenderEnvironments.Throughout(environment.Id))), new Redraw.AllViews())
-            select unit).OnMainThread;
+    // --- [TILES]
 
-    // --- [REPEATS]
-
-    private static IO<Unit> Repeat(StudioState state, OfferedFile offered)
-        => offered.Format.Match(
-            None: () => Library(state.Document, Physical(state.Document, offered.Finish, state.Name)),
-            Some: format => from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Extensions)
-                            from saved in (format, offered.Finish.Width == offered.Finish.Formed) switch {
-                                (MaterialExr, true) => Streamed(state.Document, offered.Finish, state.Bench.Delivery.Texels, file),
-                                _ => Tiled(state.Document, offered.Finish, state.Bench.Delivery.Texels, format, file),
-                            }
-                            select saved);
-
-    private static IO<Unit> Tiled(RhinoDoc doc, MaterialFinish finish, int texels, MaterialFormat format, FilePath file)
-        => from source in finish.Maps(Some(doc))
-           from maps in MaterialBake.InBackground(source.Read(texels, format.Properties))
-           from laid in IO.lift(() => maps.At(finish.Width))
-           from saved in MaterialBake.InBackground(format.Write(laid, file.To()))
-           select unit;
-
-    private static IO<Unit> Streamed(RhinoDoc doc, MaterialFinish finish, int texels, FilePath file)
+    private static IO<MaterialMaps> Baked(RhinoDoc doc, MaterialFinish finish, int texels, TextureProfile profile)
         => from design in DesignMaterial.Resolve(finish.Design, doc)
            from library in IO.lift(design.Library)
-           from extent in IO.lift(PixelExtent.Validated(texels, texels))
-           from saved in MaterialBake.InBackground((from program in use(library.Compile(design))
-                                                    from raster in use(program.Raster(new MaterialDomain.Tile(extent) { Width = Some(finish.Formed) }))
-                                                    from written in FilePublication.Write(file, stream => raster.Archive(stream), durability: Durability.Atomic)
-                                                    select written).Bracket())
-           select saved;
+           from maps in MaterialBake.InBackground(library.Baked(design, profile, texels, width: finish.Formed))
+           select maps with { Span = finish.Width };
+
+    private static IO<Unit> Archive(RhinoDoc doc, MaterialFinish finish, int texels)
+        => from file in Ask(doc, FileChoice.Save, "Save All Channels", Rasm.Imaging.Files.ImageFormat.Exr.Extension)
+           from design in DesignMaterial.Resolve(finish.Design, doc)
+           from library in IO.lift(design.Library)
+           from saved in MaterialBake.InBackground(FilePublication.Write(file,
+               stream => library.Archive(design, stream, texels, span: finish.Width, width: finish.Formed), durability: Durability.Atomic))
+           select unit;
+
+    private static IO<Unit> Pack(RhinoDoc doc, MaterialFinish finish, int texels, TextureProfile profile)
+        => from file in Ask(doc, FileChoice.Save, "Save MaterialX and Textures", SurfaceExtension.To())
+           from maps in Baked(doc, finish, texels, profile)
+           from saved in MaterialBake.InBackground(IO.lift(() => profile.Pack(maps)).Bind(set =>
+               set.Written(file.Folder.To(), Path.GetFileNameWithoutExtension(file.To()))))
+           select unit;
+
+    private static IO<Unit> Zip(RhinoDoc doc, MaterialFinish finish, int texels)
+        => from file in Ask(doc, FileChoice.Save, "Save Rhino Textures", ".zip")
+           from maps in Baked(doc, finish, texels, TextureProfile.Separate)
+           let stem = Path.GetFileNameWithoutExtension(file.To())
+           from saved in MaterialBake.InBackground(IO.lift(() => TextureProfile.Separate.Pack(maps)).Bind(set =>
+               FilePublication.Write(file, stream => set.Zip(stream, stem), durability: Durability.Atomic)))
+           select unit;
 
     // --- [OBJECTS]
 
-    private static IO<Unit> OnObject(StudioState state, OfferedFile offered)
-        => state.Selected.Map(static row => row.Target).Strict() switch {
-            [var only] => Calls.Of(() => state.Document.Objects.FindId(only.Object)).Bind(found => Baked(state, offered, found, only.Face)),
-            _ => Prompt.Of("Select an object or a face to bake its assigned textures", new ObjectRequest(SurfaceTarget.Shapes) {
-                Scope = Some(SelectionScope.SubObjects),
-                Filter = Some<GetObjectGeometryFilter>((_, _, component) => !component.IsSet || (state.Bench.Delivery.Side is BakeSide.Front && SurfaceTarget.IsFace(component))),
-            }, rows => Calls.Of(rows[0].Object).Bind(found => Baked(state, offered, found, rows[0].GeometryComponentIndex))).Ask(state.Document),
+    private static IO<Unit> ObjectTextures(RhinoDoc doc, int texels, BakeSide side)
+        => Prompt.Of("Select an object or a face to bake its assigned textures", new ObjectRequest(SurfaceTarget.Shapes) {
+            Scope = Some(SelectionScope.SubObjects),
+            Filter = Some<GetObjectGeometryFilter>((_, _, component) => !component.IsSet || (side is BakeSide.Front && SurfaceTarget.IsFace(component))),
+        },
+            rows => from found in Calls.Of(rows[0].Object)
+                    let part = rows[0].GeometryComponentIndex
+                    from material in new SurfaceTarget(found.Id, part).Material(doc, side)
+                    from target in Ask(doc, FileChoice.Save, "Save Object Texture Manifest", DesignExtension.To())
+                    from slots in Slots(material)
+                    let bake = new TextureBake(new BakeSurface(found) { Material = Some(material) }, new Size(texels, texels), side) { AllowCancel = true }
+                    from baked in Placed(bake, part, material, slots, target)
+                    select unit).Ask(doc);
+
+    private static IO<Seq<MaterialSlot>> Slots(RenderMaterial material)
+        => material switch {
+            DesignMaterial formed => from finish in IO.lift(formed.Binding.Read)
+                                     from render in formed.Baked()
+                                     select render.SlotsFor(finish),
+            _ => (from surface in Scopes.Acquired(Calls.Of(() => material.ToMaterial(RenderTexture.TextureGeneration.Allow)))
+                  from textures in Scopes.Acquired(IO.lift(() => Conversions.Rows(surface.GetTextures())))
+                  select textures.Filter(static texture => texture.Enabled).Map(static texture => texture.TextureType).Distinct()
+                      .Map(static role => new MaterialSlot(role, [], Textured: true)).Strict()).Bracket().OnMainThread,
         };
 
-    private static IO<Unit> Baked(StudioState state, OfferedFile offered, RhinoObject found, ComponentIndex part)
-        => from format in IO.lift(offered.Format.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFormat))))
-           from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Extensions)
-           from maps in ObjectMaps.Read(state.Document, found, part, state.Bench.Delivery)
-           from saved in MaterialBake.InBackground(format.Write(maps, file.To()))
-           from told in CommandRun.Tell($"{Path.GetFileName(file.To())} holds the maps of this object, in its own texture space.")
+    private static IO<Unit> Placed(TextureBake bake, ComponentIndex part, RenderMaterial material, Seq<MaterialSlot> slots, FilePath destination)
+        => from images in slots.Filter(static slot => slot.Textured).MapM(slot => bake.Run(slot.Role).Bind(result => result switch {
+            BakedTexture.Written { Path: var source } => IO.pure((slot.Role, Source: source)),
+            BakedTexture.Canceled => IO.fail<(TextureType Role, FilePath Source)>(Errors.Cancelled),
+            BakedTexture.Submitted => IO.fail<(TextureType Role, FilePath Source)>(Fault.Of(RhinoReason.Declined, slot.Role)),
+        }))
+           let stem = Path.GetFileNameWithoutExtension(destination.To())
+           let files = images.Map(map => (map.Role, map.Source, Name: $"{stem}_{map.Role}{Path.GetExtension(map.Source.To())}")).Strict()
+           from textures in IO.lift(files.Traverse(row => FilePath.From(Path.Join(destination.Folder.To(), row.Name)).Map(path =>
+               (Target: path, Source: (BlobSource)new BlobSource.File(row.Source)))).As())
+           let library = destination.With(LibraryExtension)
+           let description = new {
+               ObjectId = bake.Surface.Owner.Id,
+               Component = new { Kind = part.ComponentIndexType.ToString(), part.Index },
+               Material = Path.GetFileName(library.To()),
+               Side = bake.Side.ToString(),
+               Pixels = bake.Size.Width,
+               Slots = slots.Select(slot => new {
+                   Name = slot.Role.ToString(),
+                   slot.Level,
+                   Texture = Conversions.Unset(files.Find(row => row.Role == slot.Role).Map(static row => row.Name)),
+               }),
+           }
+           let manifest = new BlobSource.Bytes(JsonSerializer.SerializeToUtf8Bytes(description))
+           from saved in FilePublication.Together([
+               .. textures,
+               (library, new BlobSource.PathWriter(file => Contents.Save(material, file), library.Extension)),
+               (destination, manifest),
+           ], FileWriteMode.Overwrite)
            select unit;
 
     // --- [CONTROLS]
 
+    private static Fin<IO<Unit>> Formed(StudioState state, Func<MaterialFinish, IO<Unit>> run)
+        => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(run);
+
     internal static Seq<Command<StudioState>> Sources { get; } = [
         Row.Run<StudioState>("Open…", static state => Browse(state)) with {
-            Help = "A design, a Rhino material, a MaterialX, glTF or USD file, an EXR with every channel, or a ZIP of maps.",
+            Help = "A design, a Rhino material, a MaterialX set, an EXR with every channel, or a ZIP of maps.",
         },
         Row.Run<StudioState>("From Maps…", static state => TextureImport.Browse(state)) with { Help = "Make a Physically Based material from image files." },
         Row.Run<StudioState>("New Physically Based", static state => IO.lift(static () => new PhysicalMaterial())
@@ -192,9 +220,6 @@ internal static class MaterialFiles {
     ];
 
     internal static Seq<Group<StudioState>> Groups { get; } = [
-        RenderCheck.Rows,
-        BondDrawing.Rows,
-        SampleSheet.Rows,
         new Group<StudioState>(
             Row.Run<StudioState>("Save Design", static state => Formed(state, finish => Save(state.Document, finish))) with {
                 Shown = static state => state.Finish.IsSome,
@@ -203,32 +228,38 @@ internal static class MaterialFiles {
             Row.Run<StudioState>("Save Rhino Material", static state => state.Held.Wearable(state.Document)
                 .Bind(appearance => Library(state.Document, appearance.Create(state.Document, state.Name)))) with {
                 Help = "Editable, with its images. Opening it needs Material Studio when it holds a design.",
-            }) { Name = "Design", Help = "The material itself, to go on editing.", Shown = static state => state.Appearance.IsSome },
+            },
+            Row.Run<StudioState>("Save as Physically Based", static state => Formed(state, finish => Library(state.Document, Physical(state.Document, finish, state.Name)))) with {
+                Shown = static state => state.Finish.IsSome,
+                Help = "Baked, with its images. Opens in any Rhino.",
+            }) { Name = "Material", Shown = static state => state.Appearance.IsSome },
         new Group<StudioState>(
-            Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Texels) with {
+            Row.Of(Property.Of(static (StudioState state) => state.Bench.Texels) with {
                 Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(1d)),
             }) with {
                 Name = "Pixels per side",
-                Presets = [("1K", 1_024), ("2K", 2_048), ("4K", 4_096), ("8K", 8_192)],
+                Presets = [("1K", 1024), ("2K", 2048), ("4K", 4096), ("8K", 8192)],
             },
-            Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Profile) with {
+            Row.Of(Property.Of(static (StudioState state) => state.Bench.Profile) with {
                 Domain = static _ => new Domain<TextureProfile>.Offered(toSeq(TextureProfile.Listed.Values.OrderBy(static profile => profile.Name, StringComparer.Ordinal)).Strict()),
             }) with {
                 Name = "Texture packing",
                 Face = static (_, profile) => new Item<TextureProfile>(profile.Name) { Note = Some(string.Join(", ", profile.Files.Map(static file => file.Suffix))) },
             },
-            OfferedFile.Listed("Formats for a repeat", OfferedFile.Repeating, "Save…", Repeat)) {
+            Row.Run<StudioState>("MaterialX and PNGs", static state => Formed(state, finish => Pack(state.Document, finish, state.Bench.Texels, state.Bench.Profile))),
+            Row.Run<StudioState>("Every Channel in One EXR", static state => Formed(state, finish => Archive(state.Document, finish, state.Bench.Texels))),
+            Row.Run<StudioState>("ZIP for Rhino", static state => Formed(state, finish => Zip(state.Document, finish, state.Bench.Texels))) with {
+                Help = "One PNG per channel, as Rhino’s Create Physically Based Material from Texture Files reads them.",
+            }) {
             Name = "Repeating maps",
             Help = "One repeat at its placed width. What the building does to the material is left out.",
             Shown = static state => state.Finish.IsSome,
         },
         new Group<StudioState>(
-            Row.Of(static (StudioState state) => state.Bench.Delivery.Side) with { Name = "Side" },
-            OfferedFile.Listed("Formats for an object", OfferedFile.OfObject, "Bake…", OnObject)) {
-            Name = "This object",
-            Help = "The selected object or face with everything the building does to it, in its own texture space. It fits that object alone.",
-            Shown = static state => state.Finish.IsSome,
-        },
+            Row.Of(static (StudioState state) => state.Bench.Side),
+            Row.Run<StudioState>("Bake an Object", static state => ObjectTextures(state.Document, state.Bench.Texels, state.Bench.Side)) with {
+                Help = "Pick an object or a face. Its material is baked in its own texture space, with a list of the files.",
+            }) { Name = "Maps of an object" },
         new Group<StudioState>(
             Row.Run<StudioState>("Make This Model Portable", static state => Portable(state.Document)) with {
                 Shown = static state => state.Materials.Exists(static entry => entry.Finish.IsSome),
