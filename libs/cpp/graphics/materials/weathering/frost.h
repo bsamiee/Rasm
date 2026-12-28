@@ -30,6 +30,9 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost {
     float rime PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face between branches under fine rime");
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Rise of a stem above the face") USUAL(0.0001F, 0.002F);
     float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cover lost by the tips");
+    material_nucleation_sites fog MEANING("Grains of fog freezing in the space between crystals, none at zero spacing");
+    float margin PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Width of the strip kept clear of fog around each crystal, over its diameter. Narrower in damper air") USUAL(0.0F, 3.0F);
+    float grain_height PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of a grain of frozen fog at its crown");
     material_deposit matter MEANING("Its ice, which hides the more of the face the higher a stem rises at its nucleus");
     STAGE
 } material_frost;
@@ -166,10 +169,26 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         const float dusted = metal::saturate(rime * uneven(held.site, 0.25F * pitch, 0.5F, branch(growth.seed, 9U)).value);
         const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), frequency_clamp(pixel / pitch));
         const Dual<2> thin = 1.0F - taper * thinning;
-        const float returned = height * matter.scattering;
-        const material_tone tone = matter.tone({height, front.age.value / hours_a_year, {}, 0.0F});
+        const auto frozen = [&]() __attribute__((always_inline)) {
+            const Front grains = growth.within(fog, 10U)(held, hours);
+            const float spread = 1.0F + 2.0F * margin;
+            const Dual<2> outside = shape_coverage(front.depth + max(front.depth + front.radius, 0.0F) * (2.0F * margin));
+            const float seen = front.size > 0.0F ? frequency_clamp(pixel / front.size) : 1.0F;
+            const Dual<2> room = mix(powr(saturate(1.0F - front.covered), spread * spread), outside, seen);
+            const Dual<2> inward = saturate(grains.depth / max(grains.depth + grains.radius, FLT_EPSILON));
+            const Dual<2> crown = inward * (2.0F - inward);
+            const Dual<2> share = min(room, 1.0F - front.covered) * grains.covered;
+            return Dual_vector<2, 2>{{{share, share * crown * grain_height}}};
+        };
+        const auto mist = metal::min3(fog.spacing, fog.speed, grain_height) > 0.0F ? frozen() : Dual_vector<2, 2>{};
+        const Dual<2> branches = front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered));
+        const Dual<2> total = branches + mist[0];
+        const float fraction = safe_div(mist[0].value, total.value);
+        const float thickness = metal::mix(height, grain_height, fraction);
+        const float returned = thickness * matter.scattering;
+        const material_tone tone = matter.tone({thickness, front.age.value / hours_a_year, {}, 0.0F});
         const float3 color(tone.color);
-        const float stopped = metal::min(returned / (1.0F + returned) * thin.value, densest);
+        const float stopped = metal::min(returned / (1.0F + returned) * metal::mix(thin.value, 1.0F, fraction), densest);
         const float returning = stopped / (1.0F - stopped);
         const auto iced = with<&shading_surface_properties::ior, &shading_surface_properties::roughness>(held.surface, matter.ior, tone.roughness);
         const auto seen_through = [&]() __attribute__((always_inline)) {
@@ -180,8 +199,8 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         };
         const auto solid = [&]() __attribute__((always_inline)) { return shade_deposit(held.surface, matter, {safe_div(returning, matter.scattering), front.age.value / hours_a_year, {}, 0.0F}); };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
-        const Dual<2> rise = ((grown.ridge + grown.hidden) * thin * height + thinnest) * front.covered;
-        const Dual<2> cover = front.covered * ((1.0F - (1.0F - dusted) * (1.0F - feathered)) * (1.0F - held.surroundings.bared(rise.value)));
+        const Dual<2> rise = ((grown.ridge + grown.hidden) * thin * height + thinnest) * front.covered + mist[1];
+        const Dual<2> cover = total * (1.0F - held.surroundings.bared(rise.value));
         return held.strewn(max(rise - held.surroundings.worn, 0.0F), crystal, cover, matter.porosity);
     };
     return hours > 0.0F && growth.active() ? crystallized() : held;
