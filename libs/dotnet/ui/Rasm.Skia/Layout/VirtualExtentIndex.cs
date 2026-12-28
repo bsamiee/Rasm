@@ -26,18 +26,17 @@ internal sealed class VirtualExtentIndex {
     private readonly float _fallback;
     private readonly float _gap;
     private readonly Dictionary<Key, int> _positions;
-    private readonly float[] _expected;
-    private readonly float[] _measured;
-    private readonly float[] _extents;
+    private readonly (float Expected, float Extent)[] _items;
+    private readonly float[] _grouped;
     private readonly double[] _starts;
 
     internal int PerLine { get; }
 
-    private VirtualExtentIndex(View.List list, int perLine, float cross, float fallback, float gap, Dictionary<Key, int> positions, float[] expected, float[] measured) {
-        (_list, PerLine, _cross, _fallback, _gap, _positions, _expected, _measured) = (list, perLine, cross, fallback, gap, positions, expected, measured);
-        float[] extents = [.. expected.Select((stated, index) => float.IsNaN(measured[index]) ? stated : measured[index])];
-        _extents = perLine is 1 ? extents : [.. extents.Chunk(perLine).Select(static line => line.Max())];
-        _starts = [.. toSeq(_extents).Scan(0d, (start, extent) => start + extent + gap)];
+    private VirtualExtentIndex(View.List list, int perLine, float cross, float fallback, float gap, Dictionary<Key, int> positions, (float Expected, float Extent)[] items) {
+        (_list, PerLine, _cross, _fallback, _gap, _positions, _items) = (list, perLine, cross, fallback, gap, positions, items);
+        IEnumerable<float> extents = items.Select(static item => item.Extent);
+        _grouped = perLine is 1 ? [] : [.. extents.Chunk(perLine).Select(static line => line.Max())];
+        _starts = [.. toSeq(perLine is 1 ? extents : _grouped).Scan(0d, (start, extent) => start + extent + gap)];
     }
 
     internal static VirtualExtentIndex Of(View.List list, int perLine, float cross, float extent, float gap, Option<VirtualExtentIndex> prior) {
@@ -48,23 +47,28 @@ internal sealed class VirtualExtentIndex {
             && ViewComparison.SameReference(held._list.Estimate, list.Estimate) && ViewComparison.SameReference(held._list.ExactExtent, list.ExactExtent)).IfNone(() => {
                 Dictionary<Key, int> positions = listed.Map(static held => held._positions).IfNone(() => list.Keys.AsIterable()
                     .Select(static (key, index) => (key, index)).DistinctBy(static held => held.key).ToDictionary(static held => held.key, static held => held.index));
-                float[] expected = [.. list.Keys.Map(key => (Exact(list, key) || list.Estimate.Map(read => read(key)).Filter(Usable)).IfNone(fallback))];
                 Option<VirtualExtentIndex> alike = prior.Filter(held => held.PerLine == perLine && held._cross.CompareTo(cross) is 0);
-                return new(list, perLine, cross, fallback, space, positions, expected, [.. list.Keys.Map((key, index) => alike
-                    .Bind(held => held.Position(key).Filter(at => held._expected[at] == expected[index]).Map(at => held._measured[at])).IfNone(float.NaN))]);
+                return new(list, perLine, cross, fallback, space, positions, [.. list.Keys.Map(Size)]);
+
+                (float Expected, float Extent) Size(Key key) {
+                    Option<float> exact = Exact(list, key);
+                    float expected = (exact || list.Estimate.Map(read => read(key)).Filter(Usable)).IfNone(fallback);
+                    return exact.IsSome ? (expected, expected) : alike.Bind(held => held.Position(key).Map(at => held._items[at]))
+                        .Filter(item => item.Expected == expected).IfNone((expected, expected));
+                }
             });
     }
 
     internal VirtualExtentIndex Measured(Seq<(Key Key, float Extent)> found) {
         Seq<(int At, float Extent)> changed = found.Filter(held => Exact(_list, held.Key).IsNone)
-            .Choose(held => Position(held.Key).Filter(at => _measured[at].CompareTo(held.Extent) is not 0).Map(at => (at, held.Extent))).Strict();
+            .Choose(held => Position(held.Key).Filter(at => _items[at].Extent.CompareTo(held.Extent) is not 0).Map(at => (at, held.Extent))).Strict();
         return changed.IsEmpty ? this : Updated();
 
         VirtualExtentIndex Updated() {
-            float[] measured = [.. _measured];
+            (float Expected, float Extent)[] items = [.. _items];
             foreach ((int at, float extent) in changed)
-                measured[at] = extent;
-            return new(_list, PerLine, _cross, _fallback, _gap, _positions, _expected, measured);
+                items[at].Extent = extent;
+            return new(_list, PerLine, _cross, _fallback, _gap, _positions, items);
         }
     }
 
@@ -74,15 +78,17 @@ internal sealed class VirtualExtentIndex {
 
     private Option<int> Position(Key key) => _positions.TryGetValue(key, out int index) ? Some(index) : None;
 
-    internal int LineCount => _extents.Length;
+    private float Extent(int line) => PerLine is 1 ? _items[line].Extent : _grouped[line];
 
-    internal float Total => LineCount is 0 ? 0f : (float)(_starts[^2] + _extents[^1]);
+    internal int LineCount => PerLine is 1 ? _items.Length : _grouped.Length;
+
+    internal float Total => LineCount is 0 ? 0f : (float)(_starts[^2] + Extent(LineCount - 1));
 
     internal (float Start, float Extent) LineSpan(int line)
-        => line >= 0 && line < LineCount ? ((float)_starts[line], _extents[line]) : (0f, 0f);
+        => line >= 0 && line < LineCount ? ((float)_starts[line], Extent(line)) : (0f, 0f);
 
     internal Option<(int Track, float Start, float Extent)> SlotOf(Key key)
-        => Position(key).Map(index => int.DivRem(index, PerLine)).Map(slot => (slot.Remainder, (float)_starts[slot.Quotient], _extents[slot.Quotient]));
+        => Position(key).Map(index => int.DivRem(index, PerLine)).Map(slot => (slot.Remainder, (float)_starts[slot.Quotient], Extent(slot.Quotient)));
 
     private int LineAt(float offset)
         => LineCount <= 1 || float.IsNaN(offset) || offset <= 0f ? 0

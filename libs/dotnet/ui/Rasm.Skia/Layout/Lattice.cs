@@ -239,7 +239,8 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
             PerLine(layout, list.Across.IfNone(s_singleTrack), list.Axis.Cross, list.Keys.Count));
 
     internal Seq<(Key Key, int Index)> Visible(LayoutPass pass, View.List list) {
-        SKRect shown = Layout.Flowed(pass.Shown.Find(Layout.Path).IfNone(SKRect.Create(pass.Width, pass.Width)), pass.Mirrors);
+        SKRect shown = Layout.Flowed(pass.Shown.Find(Layout.Path).IfNone(() =>
+            SKRect.Create(pass.Width, float.IsFinite(pass.Height) ? pass.Height : pass.Width)), pass.Mirrors);
         Vector2 offset = shown.Location - Layout.ContentBox.Location;
         Vector2 viewport = shown.Size.ToPoint();
         Vector2 low = offset - viewport;
