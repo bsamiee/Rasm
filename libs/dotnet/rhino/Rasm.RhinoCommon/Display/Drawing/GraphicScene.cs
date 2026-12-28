@@ -13,16 +13,16 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class FigureScene : IDisposable {
-    private sealed class Frame(Scoped<EnvIO> resources, Seq<Figure> figures,
-        FrozenDictionary<DisplayImage, Image> images, FrozenDictionary<FigureStage, Painting> stages) {
-        private readonly BoundingBox _still = Figure.Joined(figures.Filter(static figure => !figure.ReadsBounds), Transform.Identity);
-        private readonly Seq<Figure> _moving = figures.Filter(static figure => figure.ReadsBounds).Strict();
+internal sealed class GraphicScene : IDisposable {
+    private sealed class Frame(Scoped<EnvIO> resources, Seq<Graphic> graphics,
+        FrozenDictionary<DisplayImage, Image> images, FrozenDictionary<GraphicStage, Painting> stages) {
+        private readonly BoundingBox _still = Graphic.Joined(graphics.Filter(static graphic => !graphic.ReadsBounds), Transform.Identity);
+        private readonly Seq<Graphic> _moving = graphics.Filter(static graphic => graphic.ReadsBounds).Strict();
 
         internal Scoped<EnvIO> Resources { get; } = resources;
-        internal BoundingBox Bounds => BoundingBox.Union(_still, Figure.Joined(_moving, Transform.Identity));
+        internal BoundingBox Bounds => BoundingBox.Union(_still, Graphic.Joined(_moving, Transform.Identity));
         internal FrozenDictionary<DisplayImage, Image> Images { get; } = images;
-        internal FrozenDictionary<FigureStage, Painting> Stages { get; } = stages;
+        internal FrozenDictionary<GraphicStage, Painting> Stages { get; } = stages;
     }
 
     private sealed class Painting(Func<DisplayPipeline, Fin<Unit>> paint) {
@@ -40,7 +40,7 @@ internal sealed class FigureScene : IDisposable {
             }
 
             if (next is { } failure)
-                _ = Session.Failed(failure.Item3, nameof(Figure.Drawn));
+                _ = Session.Failed(failure.Item3, nameof(Graphic.Drawn));
         }
     }
 
@@ -64,34 +64,34 @@ internal sealed class FigureScene : IDisposable {
     private Frame? _frame;
     private bool _closed;
 
-    internal static IO<FigureScene> Open(Seq<Figure> figures)
-        => from scene in Scopes.Acquired(IO.lift(static () => new FigureScene()), static held => IO.lift(held.Dispose).OnMainThread)
-           from prepared in scene.Update(figures)
+    internal static IO<GraphicScene> Open(Seq<Graphic> graphics)
+        => from scene in Scopes.Acquired(IO.lift(static () => new GraphicScene()), static held => IO.lift(held.Dispose).OnMainThread)
+           from prepared in scene.Update(graphics)
            select scene;
 
     internal BoundingBox Bounds => Volatile.Read(ref _frame)?.Bounds ?? BoundingBox.Empty;
 
     internal bool Draws => Volatile.Read(ref _frame) is { Stages.Count: > 0 };
 
-    internal void Draw(DisplayPipeline pipeline, params ReadOnlySpan<FigureStage> stages) {
+    internal void Draw(DisplayPipeline pipeline, params ReadOnlySpan<GraphicStage> stages) {
         (Frame? frame, Lifetime<EnvIO>? lifetime) = Read();
         using (lifetime)
-            foreach (FigureStage stage in stages)
+            foreach (GraphicStage stage in stages)
                 frame?.Stages.GetValueOrDefault(stage)?.Draw(pipeline);
     }
 
-    internal IO<Unit> Update(Seq<Figure> figures)
-        => IO.lift(Read).Using(held => Prepare(figures, held.Frame), static held => IO.lift(() => held.Lifetime?.Dispose())).Uninterrupted.OnMainThread;
+    internal IO<Unit> Update(Seq<Graphic> graphics)
+        => IO.lift(Read).Using(held => Prepare(graphics, held.Frame), static held => IO.lift(() => held.Lifetime?.Dispose())).Uninterrupted.OnMainThread;
 
     private (Frame? Frame, Lifetime<EnvIO>? Lifetime) Read() {
         lock (_gate)
             return (_frame, _frame?.Resources.CreateLifetime());
     }
 
-    private IO<Unit> Prepare(Seq<Figure> figures, Frame? prior) {
-        static Seq<DisplayImage> Pictures(Seq<Figure> nodes) => nodes.Bind(static node => node switch {
-            Figure.Picture picture => Seq(picture.Image),
-            Figure.Held held => Pictures(held.Figures),
+    private IO<Unit> Prepare(Seq<Graphic> graphics, Frame? prior) {
+        static Seq<DisplayImage> Pictures(Seq<Graphic> nodes) => nodes.Bind(static node => node switch {
+            Graphic.Picture picture => Seq(picture.Image),
+            Graphic.Held held => Pictures(held.Graphics),
             _ => Seq<DisplayImage>(),
         });
         IEqualityComparer<DisplayImage> identity = ReferenceEqualityComparer.Instance;
@@ -102,13 +102,13 @@ internal sealed class FigureScene : IDisposable {
                 .Map(image => (source, image));
 
         return Retained(
-                from loaded in toSeq(Pictures(figures).AsEnumerable().Distinct(identity)).MapM(PrepareImage)
+                from loaded in toSeq(Pictures(graphics).AsEnumerable().Distinct(identity)).MapM(PrepareImage)
                 let images = loaded.ToFrozenDictionary(static row => row.Source, static row => row.Image, identity)
                 let drawing = new FigureDrawing(source => IO.pure(images[source].Draw))
-                from stages in toSeq(figures.Bind(static figure => figure.Staged(FigureStage.AfterObjects)).GroupBy(static row => row.Stage))
-                    .MapM(stage => drawing.Compile(toSeq(stage).Map(static row => row.Figure).Strict()).Map(paint => (stage.Key, Painting: new Painting(paint))))
+                from stages in toSeq(graphics.Bind(static graphic => graphic.Staged(GraphicStage.AfterObjects)).GroupBy(static row => row.Stage))
+                    .MapM(stage => drawing.Compile(toSeq(stage).Map(static row => row.Graphic).Strict()).Map(paint => (stage.Key, Painting: new Painting(paint))))
                 select (Images: images, Stages: stages.ToFrozenDictionary(static row => row.Key, static row => row.Painting)),
-                (scene, resources) => new Frame(new Scoped<EnvIO>(resources), figures, scene.Images, scene.Stages))
+                (scene, resources) => new Frame(new Scoped<EnvIO>(resources), graphics, scene.Images, scene.Stages))
             .Bind(next => IO.lift(() => {
                 Frame? retired;
                 lock (_gate)
@@ -137,7 +137,7 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
 
     // --- [COMMANDS]
 
-    internal IO<Func<DisplayPipeline, Fin<Unit>>> Compile(Seq<Figure> figures) => Batch(figures, Compile);
+    internal IO<Func<DisplayPipeline, Fin<Unit>>> Compile(Seq<Graphic> graphics) => Batch(graphics, Compile);
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Batch<T>(Seq<T> items, Func<T, IO<Func<DisplayPipeline, Fin<Unit>>>> compile)
         => items.MapM(compile).Map(static Func<DisplayPipeline, Fin<Unit>> (draws) => {
@@ -162,33 +162,33 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Unsupported(object subject) => IO.fail<Func<DisplayPipeline, Fin<Unit>>>(Fault.Of(RhinoReason.Unsupported, subject));
 
-    private IO<Func<DisplayPipeline, Fin<Unit>>> Compile(Figure figure)
-        => figure switch {
-            Figure.Geometry drawn => Geometry(drawn),
-            Figure.Points { At.IsEmpty: true } or Figure.Arrows { Along.IsEmpty: true } or Figure.Sprites { Places.IsEmpty: true } => IO.pure<Func<DisplayPipeline, Fin<Unit>>>(static _ => unit),
-            Figure.Points points => Scopes.Acquired(Calls.Of(() => DisplayPointSet.Create(points.At.Map(static point => new DisplayPoint(point)))))
+    private IO<Func<DisplayPipeline, Fin<Unit>>> Compile(Graphic graphic)
+        => graphic switch {
+            Graphic.Geometry drawn => Geometry(drawn),
+            Graphic.Points { At.IsEmpty: true } or Graphic.Arrows { Along.IsEmpty: true } or Graphic.Sprites { Places.IsEmpty: true } => IO.pure<Func<DisplayPipeline, Fin<Unit>>>(static _ => unit),
+            Graphic.Points points => Scopes.Acquired(Calls.Of(() => DisplayPointSet.Create(points.At.Map(static point => new DisplayPoint(point)))))
                 .Bind(set => Paint(pipeline => pipeline.DrawPoints(set, Scaled(points.Mark, pipeline), Scaled(points.Overrides, pipeline)))),
-            Figure.Arrows arrows => Arrows(arrows),
-            Figure.Words words => Words(words),
-            Figure.Dot dot => Paint(pipeline => pipeline.DrawDot(dot.Value, dot.Fill, dot.Text, dot.Border)),
-            Figure.Panel panel => Paint(pipeline => Panel(pipeline, panel, panel.Area(pipeline))),
-            Figure.Picture image => picture(image.Image).Map<Func<DisplayPipeline, Fin<Unit>>>(draw => pipeline => draw(pipeline, image.Destination(pipeline))),
-            Figure.Sprites sprites => Sprites(sprites),
-            Figure.Object obj => Paint(pipeline => pipeline.DrawObject(obj.Value)),
-            Figure.Block block => block.Material.Match(
+            Graphic.Arrows arrows => Arrows(arrows),
+            Graphic.Words words => Words(words),
+            Graphic.Dot dot => Paint(pipeline => pipeline.DrawDot(dot.Value, dot.Fill, dot.Text, dot.Border)),
+            Graphic.Panel panel => Paint(pipeline => Panel(pipeline, panel, panel.Area(pipeline))),
+            Graphic.Picture image => picture(image.Image).Map<Func<DisplayPipeline, Fin<Unit>>>(draw => pipeline => draw(pipeline, image.Destination(pipeline))),
+            Graphic.Sprites sprites => Sprites(sprites),
+            Graphic.Object obj => Paint(pipeline => pipeline.DrawObject(obj.Value)),
+            Graphic.Block block => block.Material.Match(
                 Some: material => Paint(pipeline => pipeline.DrawInstanceDefinitionShaded(block.Value, material)),
                 None: () => Paint(pipeline => pipeline.DrawInstanceDefinition(block.Value))),
-            Figure.Outlined { Width: var width, Pattern: var pattern } outlined => Traced(outlined.Subject, outlined.Color, rhino_preview_kind.silhouette,
+            Graphic.Outlined { Width: var width, Pattern: var pattern } outlined => Traced(outlined.Subject, outlined.Color, rhino_preview_kind.silhouette,
                 pixels => new() { silhouette = new() { thickness = width.Map(pixels).IfNone(ModeWidth), pattern = pattern } }),
-            Figure.TechnicalWires wires => Traced(wires.Subject, wires.Color, rhino_preview_kind.technical_wires,
+            Graphic.TechnicalWires wires => Traced(wires.Subject, wires.Color, rhino_preview_kind.technical_wires,
                 pixels => new() { technical_wires = new() { border = pixels(wires.Border), silhouette = pixels(wires.Contour), crease = pixels(wires.Crease) } }),
-            Figure.Held held => Compile(held.Figures).Map(held.State.Around),
-            Figure.Custom custom => IO.pure(custom.Draw),
+            Graphic.Held held => Compile(held.Graphics).Map(held.State.Around),
+            Graphic.Custom custom => IO.pure(custom.Draw),
         };
 
     // --- [GEOMETRY]
 
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Geometry(Figure.Geometry drawn)
+    private static IO<Func<DisplayPipeline, Fin<Unit>>> Geometry(Graphic.Geometry drawn)
         => drawn.Finish switch {
             Color color => Stroked(drawn, new DisplayPen { Color = color }),
             DisplayPen pen => Stroked(drawn, pen),
@@ -239,7 +239,7 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
 
     // --- [STROKES]
 
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Stroked(Figure.Geometry drawn, DisplayPen pen)
+    private static IO<Func<DisplayPipeline, Fin<Unit>>> Stroked(Graphic.Geometry drawn, DisplayPen pen)
         => drawn.Gradient.Match(
             Some: gradient => IO.lift(drawn.Shapes.Traverse(static piece => piece is LineCurve line
                     ? Fin.Succ(line.Line) : Fault.Of(RhinoReason.Unsupported, piece.GetType())).As())
@@ -250,7 +250,7 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
                 }),
             None: () => Batch(drawn.Shapes, piece => piece.DuplicateFaces(drawn.Faces).Bind(part => Wires(part, pen, drawn))));
 
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Wires(GeometryBase piece, DisplayPen pen, Figure.Geometry drawn) {
+    private static IO<Func<DisplayPipeline, Fin<Unit>>> Wires(GeometryBase piece, DisplayPen pen, Graphic.Geometry drawn) {
         Color color = pen.Color;
         float Pixels(DisplayPipeline pipeline) => pipeline.PixelsOf(pen, drawn.Width, piece.GetBoundingBox(accurate: false).Center);
 
@@ -292,7 +292,7 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
                 pipeline.DrawCurve(curve, pen);
         });
 
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Arrows(Figure.Arrows arrows) {
+    private static IO<Func<DisplayPipeline, Fin<Unit>>> Arrows(Graphic.Arrows arrows) {
         Line[] lines = [.. arrows.Along];
         return Paint(pipeline => {
             pipeline.DrawLines(lines, pipeline.PenOf(arrows.Pen, arrows.Width));
@@ -313,7 +313,7 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
         };
     }
 
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Words(Figure.Words words)
+    private static IO<Func<DisplayPipeline, Fin<Unit>>> Words(Graphic.Words words)
         => words.At switch {
             Point2d at => Paint(pipeline => pipeline.PixelsOf(words.Height, Point3d.Origin).Iter(height => pipeline.Draw2dText(
                 words.Text, words.Color, at, words.Align.Across, words.Align.Down, (float)height, words.Face,
@@ -326,14 +326,14 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
                 words.Text, words.Color, plane, height, words.Face, words.Style.Bold, words.Style.Italic, words.Align.Across, words.Align.Down))),
         };
 
-    private static void Panel(DisplayPipeline pipeline, Figure.Panel panel, RectangleF area) {
+    private static void Panel(DisplayPipeline pipeline, Graphic.Panel panel, RectangleF area) {
         float scale = (float)pipeline.Scale.Pixel;
         pipeline.DrawRoundedRectangle(new PointF(area.X + area.Width / 2f, area.Y + area.Height / 2f), area.Width, area.Height,
             panel.Radius.TopLeft * scale, panel.Radius.TopRight * scale, panel.Radius.BottomRight * scale, panel.Radius.BottomLeft * scale,
             panel.Edge, (float)pipeline.PixelsOf(panel.Border, Point3d.Origin).IfNone(0d), panel.Fill);
     }
 
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Sprites(Figure.Sprites sprites) {
+    private static IO<Func<DisplayPipeline, Fin<Unit>>> Sprites(Graphic.Sprites sprites) {
         DisplayBitmapDrawList list = new();
         list.SetPoints(sprites.Places.Map(static place => place.At), sprites.Places.Map(static place => place.Tint));
         Point3d middle = sprites.Extent.Center;

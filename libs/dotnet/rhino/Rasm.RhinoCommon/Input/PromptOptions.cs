@@ -66,7 +66,7 @@ internal static class PromptOptions {
                 (true, [var item]) => Some(Labeled(offer, (getter, name) =>
                     Plain(getter, name, Some(offer.Face(State, item).Name), hidden: false,
                         () => Changed(new Commit<TState>(name.English, state => offer.Apply(state, item)))))),
-                (true, var items) => Some(Labeled(offer, (getter, name) => IO.lift(items.Map(item => offer.Face(State, item).Name).Traverse(static word => Valued(word)).As())
+                (true, var items) => Some(Labeled(offer, (getter, name) => IO.lift(items.Map(item => offer.Face(State, item).Name).Traverse(static word => ScriptWord.OptionValue(word)).As())
                     .Bind(words => Listed(getter, name, words, None, index =>
                         IO.lift(Conversions.Required(items.At(index))).Bind(item => Changed(new Commit<TState>(name.English, state => offer.Apply(state, item)))))))),
             };
@@ -140,7 +140,7 @@ internal static class PromptOptions {
                 [] => None,
                 [var only] when current.Exists(held => held.Equals(only)) => None,
                 [var only] => Some(Row((getter, doc, name) =>
-                    IO.lift(Valued(Named([only], named)[0])).Bind(word => Plain(getter, name, Some(word.Local), hidden: false, () => Committed(property, state, only, doc, changed))))),
+                    IO.lift(ScriptWord.OptionValue(Named([only], named)[0])).Bind(word => Plain(getter, name, Some(word.Local), hidden: false, () => Committed(property, state, only, doc, changed))))),
                 [var cleared, var set] => Some(Row((getter, doc, name) =>
                     Toggled(getter, name, (Cleared: cleared, Set: set), current.Exists(held => held.Equals(set)), value => Committed(property, state, value, doc, changed), named))),
                 var items => Some(Row((getter, doc, name) => ListedValues(getter, name, items, current, item => Committed(property, state, item, doc, changed), named))),
@@ -188,14 +188,14 @@ internal static class PromptOptions {
     private static IO<(int Option, IO<T> Then)> Toggled<TValue, T>(
         GetBaseClass getter, LocalizeStringPair name, (TValue Cleared, TValue Set) values, bool current, Func<TValue, IO<T>> chosen, Func<TValue, string>? named)
         where TValue : notnull
-        => IO.lift(Named([values.Cleared, values.Set], named).Traverse(static word => Valued(word)).As())
+        => IO.lift(Named([values.Cleared, values.Set], named).Traverse(static word => ScriptWord.OptionValue(word)).As())
             .Bind(words => use(() => new OptionToggle(current, words[0], words[1])))
             .Bind(holder => Held(name, () => getter.AddOptionToggle(name, ref holder),
                 IO.lift(() => holder.CurrentValue).Bind(flag => chosen(flag ? values.Set : values.Cleared))));
 
     private static IO<(int Option, IO<T> Then)> ListedValues<TValue, T>(GetBaseClass getter, LocalizeStringPair name, Seq<TValue> items, Option<TValue> current,
         Func<TValue, IO<T>> chosen, Func<TValue, string>? named = null) where TValue : notnull
-        => from words in IO.lift(Named(items, named).Traverse(static word => Valued(word)).As())
+        => from words in IO.lift(Named(items, named).Traverse(static word => ScriptWord.OptionValue(word)).As())
            let at = current.Bind(held => items.Map(static (item, index) => (Item: item, Index: index)).Find(row => row.Item.Equals(held)).Map(static row => row.Index))
            from option in Listed(getter, name, words, at, index => IO.lift(Conversions.Required(items.At(index))).Bind(chosen))
            select option;
@@ -265,12 +265,10 @@ internal static class PromptOptions {
             .IfNone(() => named?.Invoke(item) ?? Item.Named(unit, item).Name)).Strict();
     }
 
-    internal static Fin<LocalizeStringPair> Worded<TValue>(TValue value) where TValue : notnull => Valued(NameOf(value));
+    internal static Fin<LocalizeStringPair> Worded<TValue>(TValue value) where TValue : notnull => ScriptWord.OptionValue(NameOf(value));
 
     private static string NameOf<TValue>(TValue value) where TValue : notnull
         => ScriptValue.Of(value).Word.IfNone(() => Item.Named(unit, value).Name);
-
-    private static Fin<LocalizeStringPair> Valued(string word) => ScriptWord.OptionValue(word, LocalText.Value(word).Local);
 }
 
 internal static class TypedInput {

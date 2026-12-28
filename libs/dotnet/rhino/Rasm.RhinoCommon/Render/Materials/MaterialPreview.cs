@@ -132,21 +132,21 @@ public sealed class MaterialPreview {
            from shading in use(() => new DisplayMaterial(surface))
            let split = rows.Map(row => (Row: row, Restyled: laid.IsEmpty && row.Faces.IsEmpty && row.Placed.Within.IsEmpty)).Strict()
            let whole = split.Filter(static held => held.Restyled).Map(static held => held.Row.Placed.Object.Id).Strict()
-           from figures in Shaded(split.Filter(static held => !held.Restyled && held.Row.Placed.Shows()).Map(static held => held.Row).Strict(), shading, laid)
-           let raised = new Figure.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, figures)
+           from graphics in Shaded(split.Filter(static held => !held.Restyled && held.Row.Placed.Shows()).Map(static held => held.Row).Strict(), shading, laid)
+           let raised = new Graphic.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, graphics)
            select new ViewConduit(_document) {
                Presence = ConduitPresence.LiveOnly,
-               Figures = Atom(figures.IsEmpty ? [] : Seq<Figure>(raised)),
+               Graphics = Atom(graphics.IsEmpty ? [] : Seq<Graphic>(raised)),
                Looks = Atom(whole.IsEmpty ? [] : Seq(new ObjectLook(new ObjectScope { Objects = whole }) { Material = surface })),
            };
 
-    private static IO<Seq<Figure>> Shaded(Seq<ReachedSurface> rows, DisplayMaterial shading, HashMap<Guid, TexturePlacement> laid)
+    private static IO<Seq<Graphic>> Shaded(Seq<ReachedSurface> rows, DisplayMaterial shading, HashMap<Guid, TexturePlacement> laid)
         => toSeq(rows.DistinctBy(static row => (row.Placed.Object.RuntimeSerialNumber, row.Faces)))
             .MapM(row => Drawable(row, laid.Find(row.Placed.Object.Id)).Map(shapes => ((row.Placed.Object.RuntimeSerialNumber, row.Faces), shapes)))
             .Map(static drawn => toHashMap(drawn))
             .Map(shapes => toSeq(rows.GroupBy(static row => row.Placed.Placement)).Map(placed => {
-                Figure figure = new Figure.Geometry(shading, toSeq(placed).Bind(row => shapes[(row.Placed.Object.RuntimeSerialNumber, row.Faces)]).Strict());
-                return placed.Key.IsIdentity ? figure : new Figure.Held(new DrawState { ModelTransform = placed.Key }, [figure]);
+                Graphic graphic = new Graphic.Geometry(shading, toSeq(placed).Bind(row => shapes[(row.Placed.Object.RuntimeSerialNumber, row.Faces)]).Strict());
+                return placed.Key.IsIdentity ? graphic : new Graphic.Held(new DrawState { ModelTransform = placed.Key }, [graphic]);
             }).Strict());
 
     private static IO<Seq<GeometryBase>> Drawable(ReachedSurface row, Option<TexturePlacement> mapping)

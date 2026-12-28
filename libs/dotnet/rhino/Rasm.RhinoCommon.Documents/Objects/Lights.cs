@@ -339,7 +339,7 @@ public static class Lights {
             .OnMainThread;
 
     public static StateSource<Seq<LightState>> State(RhinoDoc doc)
-        => new(Read(doc).Map(static lights => Seq(lights)),
+        => StateSource.Of<Seq<LightState>>(Read(doc),
             (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
                 + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit))).PerTurn().Signal().Feed,
             commit => from before in Read(doc)

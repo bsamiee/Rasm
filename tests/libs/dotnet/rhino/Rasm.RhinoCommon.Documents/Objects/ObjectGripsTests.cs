@@ -9,12 +9,12 @@ namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class GripsTests(Fixtures fixtures) {
+public sealed class ObjectGripsTests(Fixtures fixtures) {
     [Fact]
     public Task AnUnknownGripCommitIsRefusedBeforeResolvingAnyOwners()
         => Gen.Int.Where(static value => !Enum.IsDefined((GripCommit)value)).SampleAsync(static async value => {
             GripCommit commit = (GripCommit)value;
-            Fault<RhinoReason> fault = await Expect.FailReasonAsync(RhinoHost.Headless(doc => Grips.Commit(doc, new ObjectTarget.Ids([Guid.NewGuid()]), commit)), RhinoReason.Unsupported);
+            Fault<RhinoReason> fault = await Expect.FailReasonAsync(RhinoHost.Headless(doc => ObjectGrips.Commit(doc, new ObjectTarget.Ids([Guid.NewGuid()]), commit)), RhinoReason.Unsupported);
             Assert.Equal(commit, Assert.IsType<GripCommit>(fault.Subject));
         });
 
@@ -32,11 +32,11 @@ public sealed class GripsTests(Fixtures fixtures) {
             let moved = placed.Take(2).Strict()
             let idle = doc.Objects.FindId(placed[2]).RuntimeSerialNumber
             let before = moved.Map(Bounds).Strict()
-            from shown in Grips.Show(doc, owners, new GripSet.ControlPoints())
-            from grips in Grips.Read(doc, owners)
+            from shown in ObjectGrips.Show(doc, owners, new GripSet.ControlPoints())
+            from grips in ObjectGrips.Read(doc, owners)
             let highest = moved.Map(id => grips.Filter(grip => grip.OwnerId == id).Last).Somes().Strict()
-            from raised in Grips.Move(doc, highest, new Vector3d(0, 0, 3))
-            from published in Grips.Publish(doc, owners, GripCommit.InPlace, "Drag points", new Redraw.Silent())
+            from raised in ObjectGrips.Move(doc, highest, new Vector3d(0, 0, 3))
+            from published in ObjectGrips.Publish(doc, owners, GripCommit.InPlace, "Drag points", new Redraw.Silent())
             from observed in IO.lift(() => {
                 Assert.True(published.Value.Refusal.IsNone);
                 Assert.Equal(toHashSet(moved), toHashSet(published.Value.Updated));
