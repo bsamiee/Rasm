@@ -4,6 +4,7 @@ public import Foundation
 internal import Imaging
 internal import Interface
 internal import MemberwiseInit
+public import Rendering
 public import SwiftUI
 internal import simd
 

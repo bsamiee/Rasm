@@ -189,7 +189,7 @@ extension ChartPage {
         descriptor.attach(rows, at: 1, storing: .store)
         let shader = Pass.RenderShader.functions(
             vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle),
-            constants: FunctionConstants(constants.values.merging([Int(chart_constant_identified.rawValue): .bool(isPicked)]) { stated, _ in stated }), blendModes: [.premultipliedAlpha, .disabled])
+            constants: FunctionConstants(constants.values.merging([Int(chart_constant.identified.rawValue): .bool(isPicked)]) { stated, _ in stated }), blendModes: [.premultipliedAlpha, .disabled])
         return .render(descriptor: descriptor, label: label) { Pass.RenderCommand.draw(shader, .primitives(.triangleStrip, vertexCount: 4, instances: instances), sharedBindings: bindings) }
     }
 }

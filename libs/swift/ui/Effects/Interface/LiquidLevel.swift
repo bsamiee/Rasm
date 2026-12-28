@@ -6,6 +6,7 @@ public import Interface
 internal import MemberwiseInit
 internal import Rendering
 public import SwiftUI
+internal import Vector
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------

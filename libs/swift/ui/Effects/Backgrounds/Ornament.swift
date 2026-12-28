@@ -2,6 +2,7 @@ internal import Containers
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Interface
 internal import MemberwiseInit
 public import ShadingLayout
 public import SwiftUI

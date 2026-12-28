@@ -110,7 +110,7 @@ extension MarkLayer {
         let bindings: [Pass.Binding: Pass.Argument] = unsafe [.buffer(0): .value(record, accesses: read), .buffer(1): .array(shapes.isEmpty ? [.disk] : shapes)].merging(
             binned.map { binned in [.buffer(2): binned.bins] } ?? [:]
         ) { stated, _ in stated }
-        let constants: FunctionConstants = [Int(chart_constant_crowded.rawValue): .bool(binned != nil)]
+        let constants: FunctionConstants = [Int(chart_constant.crowded.rawValue): .bool(binned != nil)]
         let drawn = page.pass("chart_marks_vertex", "chart_marks_fragment", instances: count, bindings: bindings, constants: constants, label: "Chart.Marks")
         return count == 0 ? [] : (binned?.passes ?? []) + [drawn]
     }
