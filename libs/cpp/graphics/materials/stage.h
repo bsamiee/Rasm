@@ -375,9 +375,9 @@ struct Surface_state {
         return metal::dot(spread, float4(uint4(material_property_oxide, material_property_deposit, material_property_wear, material_property_heat) == property));
     }
 
-    auto opened() const -> Dual<2> {
+    MEANING("Share of the face its open pores take, past the cells too fine for a filler. What a texel hides of that share stands in the depth of those pores") auto opened() const -> Dual<2> {
         const Dual<2> fine = cells.field();
-        return cells.value > 0.0F ? saturate((pores - fine) / max(1.0F - fine, FLT_EPSILON)) : pores;
+        return cells.value > 0.0F ? saturate((pores - fine) / max(1.0F - fine, FLT_EPSILON)).without_unresolved_variance() : pores;
     }
 
     auto metal_bands() const -> Band_spectrum { return conductor.total() > 0.0F ? conductor : Band_spectrum::reflecting(surface.conductor.rgb); }

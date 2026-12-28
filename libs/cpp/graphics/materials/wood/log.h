@@ -426,7 +426,7 @@ struct Wood_sample {
 
     [[gnu::always_inline]] auto in(const Surface_state held) const -> Surface_state {
         return held.with<&Surface_state::pores, &Surface_state::cells, &Surface_state::pore_depth, &Surface_state::pore_light, &Surface_state::hardness>(
-            mix(1.0F - solid, 1.0F, pore.share), 1.0F - solid, safe_div(pore.depth, pore.share), pore.light, wood_hardness.x + solid * wood_hardness.y);
+            mix(1.0F - solid, 1.0F, pore.share), 1.0F - solid, safe_div(pore.depth, pore.share.without_unresolved_variance()), pore.light, wood_hardness.x + solid * wood_hardness.y);
     }
 
     auto softness() const -> Dual<2> {
