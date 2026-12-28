@@ -223,7 +223,7 @@ typedef struct scheduling_request {
 } scheduling_request;
 
 typedef struct scheduling_refusal {
-    const char* _Nullable control MEANING("Place of the refused value in the operation's record, null where memory ran out");
+    const char* _Nullable control MEANING("Place of the refused value in the operation's record, as text of the library that refuses. Null where memory ran out");
     double value;
     double least;
     double most;
@@ -231,7 +231,10 @@ typedef struct scheduling_refusal {
     uint32_t reserved;
 } scheduling_refusal;
 
-typedef size_t (*scheduling_planner)(const void* record, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+typedef size_t (*scheduling_planner MEANING("Answers the bytes a plan takes, and 0 where it refuses. Storage that holds them gets the plan at its start, with every list, record and name it leads to, "
+                                            "so the plan outlives the library that wrote it. "
+                                            "Equal requests write equal bytes into storage at one address"))(
+    const void* record, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 static_assert(sizeof(scheduling_resource) == 64U && sizeof(scheduling_argument) == 56U && sizeof(scheduling_constant) == 12U && sizeof(scheduling_target) == 40U);
 static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_chain) == 40U && sizeof(scheduling_pass) == 136U && sizeof(scheduling_plan) == 40U && sizeof(scheduling_request) == 32U

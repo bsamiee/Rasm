@@ -14,6 +14,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -36,8 +37,11 @@ struct Record {
 
 private:
     auto append(const std::ranges::contiguous_range auto& items) -> void {
-        const auto added = std::as_bytes(std::span{items});
-        bytes.insert(bytes.end(), added.begin(), added.end());
+        std::vector held(std::from_range, items);
+#if __has_builtin(__builtin_clear_padding)
+        std::ranges::for_each(held, [](auto& item) static { __builtin_clear_padding(&item); });
+#endif
+        bytes.append_range(std::as_bytes(std::span{held}));
     }
 
     template <typename Value>
@@ -175,6 +179,7 @@ public:
         });
         steps_.push_back(
             {.pass = pass,
+                .function = pass.function,
                 .linked = {std::from_range, listed(pass.linked, pass.linked_count)},
                 .chain = pass.chain != nullptr ? std::optional{Chained{*pass.chain}} : std::nullopt,
                 .constants = {std::from_range, listed(pass.constants, pass.constant_count)},
@@ -202,24 +207,33 @@ public:
 private:
     struct Drawn {
         scheduling_draw draw;
+        std::string vertex;
+        std::string object;
         std::vector<scheduling_target> targets;
         std::vector<scheduling_target> depth;
 
         explicit Drawn(const scheduling_draw& stated)
-            : draw{stated}, targets{std::from_range, listed(stated.targets, stated.target_count)}, depth{std::from_range, listed(stated.depth, 1UZ)} {}
+            : draw{stated},
+              vertex{stated.vertex},
+              object{stated.object != nullptr ? stated.object : ""},
+              targets{std::from_range, listed(stated.targets, stated.target_count)},
+              depth{std::from_range, listed(stated.depth, 1UZ)} {}
     };
 
     struct Chained {
         scheduling_chain chain;
-        std::vector<const char*> steps;
+        std::string name;
+        std::vector<std::string> steps;
+        std::string advance;
 
         explicit Chained(const scheduling_chain& stated)
-            : chain{stated}, steps{std::from_range, listed(stated.steps, stated.step_count)} {}
+            : chain{stated}, name{stated.name}, steps{std::from_range, listed(stated.steps, stated.step_count)}, advance{stated.advance != nullptr ? stated.advance : ""} {}
     };
 
     struct Step {
         scheduling_pass pass;
-        std::vector<const char*> linked;
+        std::string function;
+        std::vector<std::string> linked;
         std::optional<Chained> chain;
         std::vector<scheduling_constant> constants;
         std::vector<scheduling_argument> arguments;
@@ -247,11 +261,25 @@ private:
         template <std::ranges::contiguous_range Items, typename Item = std::ranges::range_value_t<Items>>
         auto store(const Items& items, std::size_t alignment = alignof(Item)) -> const Item* _Nullable {
             const auto bytes = std::as_bytes(std::span{items});
-            const auto first = (used_ + alignment - 1U) / alignment * alignment;
+            const auto before = used_;
+            const auto first = (before + alignment - 1U) / alignment * alignment;
             used_ = first + bytes.size();
-            const auto place = !bytes.empty() && used_ <= room_.size() ? room_.subspan(first, bytes.size()) : std::span<std::byte>{};
+            const bool fits = used_ <= room_.size();
+            const auto place = fits ? room_.subspan(first, bytes.size()) : std::span<std::byte>{};
+            std::ranges::fill(fits ? room_.subspan(before, first - before) : std::span<std::byte>{}, std::byte{});
             std::ranges::copy(bytes.first(place.size()), place.begin());
             return place.empty() ? nullptr : static_cast<const Item*>(static_cast<const void*>(place.data()));
+        }
+
+        auto name(std::string_view text) -> const char* {
+            std::vector<char> letters(std::from_range, text);
+            letters.push_back('\0');
+            const auto* const place = store(letters);
+            return place != nullptr ? place : "";
+        }
+
+        auto names(const std::vector<std::string>& texts) -> const char* _Nonnull const* _Nullable {
+            return store(texts | std::views::transform([this](const std::string& text) { return name(text); }) | std::ranges::to<std::vector>());
         }
 
     private:
@@ -370,16 +398,21 @@ private:
         };
         const auto drawing = [&](const Drawn& drawn) {
             auto draw = drawn.draw;
+            draw.vertex = arena.name(drawn.vertex);
+            draw.object = drawn.object.empty() ? nullptr : arena.name(drawn.object);
             draw.targets = targets(drawn.targets);
             draw.depth = targets(drawn.depth);
             return arena.store(std::array{draw});
         };
         const auto chained = [&](const Chained& stitched) {
             auto chain = stitched.chain;
-            chain.steps = arena.store(stitched.steps);
+            chain.name = arena.name(stitched.name);
+            chain.steps = arena.names(stitched.steps);
+            chain.advance = stitched.advance.empty() ? nullptr : arena.name(stitched.advance);
             return arena.store(std::array{chain});
         };
-        pass.linked = arena.store(step.linked);
+        pass.function = arena.name(step.function);
+        pass.linked = arena.names(step.linked);
         pass.chain = step.chain ? chained(*step.chain) : nullptr;
         pass.constants = arena.store(step.constants);
         pass.arguments = arena.store(arguments);
@@ -415,17 +448,17 @@ private:
                 std::uint32_t{pass.cut},
                 pass.counted
             };
-            held.add(std::string_view{pass.function}).add(pass.counted_offset).add(std::as_bytes(std::span{numbers}));
+            held.add(std::string_view{step.function}).add(pass.counted_offset).add(std::as_bytes(std::span{numbers}));
             held.add(std::as_bytes(std::span{step.constants})).add(std::as_bytes(std::span{step.arguments}));
-            std::ranges::for_each(step.linked, [&](const char* function) { held.add(std::string_view{function}); });
+            held.add(std::uint64_t{step.linked.size()});
+            std::ranges::for_each(step.linked, [&](const std::string& function) { held.add(std::string_view{function}); });
             std::ranges::for_each(step.chain ? std::vector{*step.chain} : std::vector<Chained>{}, [&](const Chained& stitched) {
-                held.add(std::string_view{stitched.chain.name}).add(std::string_view{stitched.chain.advance != nullptr ? stitched.chain.advance : ""}).add(std::uint64_t{stitched.chain.inputs});
-                held.add(std::uint64_t{stitched.steps.size()});
-                std::ranges::for_each(stitched.steps, [&](const char* function) { held.add(std::string_view{function}); });
+                held.add(std::string_view{stitched.name}).add(std::string_view{stitched.advance}).add(std::uint64_t{stitched.chain.inputs}).add(std::uint64_t{stitched.steps.size()});
+                std::ranges::for_each(stitched.steps, [&](const std::string& function) { held.add(std::string_view{function}); });
             });
             std::ranges::for_each(with_records ? step.records : std::vector<Record>{}, [&](const Record& record) { held.add(std::span{std::as_const(record.bytes)}); });
             std::ranges::for_each(step.draw ? std::vector{*step.draw} : std::vector<Drawn>{}, [&](const Drawn& drawn) {
-                held.add(std::string_view{drawn.draw.vertex}).add(std::string_view{drawn.draw.object != nullptr ? drawn.draw.object : ""});
+                held.add(std::string_view{drawn.vertex}).add(std::string_view{drawn.object});
                 held.add(std::as_bytes(std::span{drawn.targets})).add(std::as_bytes(std::span{drawn.depth})).add(std::uint64_t{drawn.draw.primitive}).add(std::uint64_t{drawn.draw.comparison});
             });
         });
