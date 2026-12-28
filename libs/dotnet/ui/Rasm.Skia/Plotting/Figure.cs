@@ -22,7 +22,7 @@ namespace Rasm.Skia.Plotting;
 
 public sealed record Marker(Icon Icon, float Size);
 
-public sealed record Nearest(Seq<Key> Plot, HashMap<Key, (int Index, Vector2 Value)> Data) {
+public sealed record Nearest(Seq<Key> Plot, HashMap<Key, DataPoint> Data) {
     public Option<Vector2> Position { get; init; }
     public Option<PlotChannel> Channel { get; init; }
 }
@@ -70,8 +70,8 @@ public closed partial record Figure : IInterpolated<Figure> {
         public Option<AxisRange> First { get; init; }
         public Option<AxisRange> Second { get; init; }
 
-        public static Option<Region> Spanning(float left, float right, float low, float high)
-            => (AxisRange.Validated(left, right), AxisRange.Validated(low, high))
+        public static Option<Region> Spanning(SKRect bounds)
+            => (AxisRange.Validated(bounds.Left, bounds.Right), AxisRange.Validated(bounds.Top, bounds.Bottom))
                 .Apply(static (across, up) => new Region { First = across, Second = up }).As().ToOption();
 
         internal override Reach Reached(PhysicalAxis along) => along.Map(horizontal: First, vertical: Second).Map(static range => Reach.Of(range.From, range.To)).IfNone(Reach.Empty);
@@ -94,7 +94,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
         internal bool UsesSprites => Marker.IsSome || Sizes.IsSome || Values.IsSome || Opacity.IsSome;
 
-        public override Seq<(int Index, Vector2 Value)> Data => At.Map(static (at, index) => (Index: index, Value: at));
+        public override Seq<DataPoint> Data => At.Map(static (at, index) => new DataPoint(index, at));
 
         internal override Seq<Marker> Art => Marker.ToSeq();
 
@@ -128,14 +128,14 @@ public closed partial record Figure : IInterpolated<Figure> {
                 });
         }
 
-        private protected override Option<(int Index, Vector2 Value)> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
+        private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
             => (along.IsNone && frame.IsIsotropicLinear
                 ? from at in frame.Valued(local).Filter(Placeable)
                   from corners in frame.Valued([frame.Box.Location, new SKPoint(frame.Box.Right, frame.Box.Bottom)])
                   from index in s_dataPoints.GetValue(this, static points => new PointIndex(points.At.Map<SKPoint>(static point => point)))
                       .Closest(at, None, new SKRect(corners[0].X, corners[0].Y, corners[1].X, corners[1].Y), held => admitted(At[held]))
                   select index
-                : ClosestDisplayed(At, frame, local, along, admitted)).Map(index => (index, Value: At[index]));
+                : ClosestDisplayed(At, frame, local, along, admitted)).Map(index => new DataPoint(index, At[index]));
 
         private Seq<(SKPoint At, Option<float> Size)> Dots(PlotFrame frame)
             => Marker.IsSome ? [] : frame.Points(At).Map((at, index) => (At: at, Size: Sizes.Bind(sizes => sizes.At(index)))).Filter(static held => Placeable(held.At));
@@ -168,17 +168,16 @@ public closed partial record Figure : IInterpolated<Figure> {
         }
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
-            => ColumnAt(frame, local).Choose(static bar => Region.Spanning(bar.Rect.Left, bar.Rect.Right, bar.Rect.Top, bar.Rect.Bottom))
+            => ColumnAt(frame, local).Choose(static bar => Region.Spanning(bar.Rect))
                 .Exists(region => region.Hits(frame, local, reach)) || (reach > 0f && base.Hits(frame, local, reach));
 
-        private protected override Option<(int Index, Vector2 Value)> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted) {
+        private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted) {
             (int first, int count, int stride) = Columns(frame);
             return stride is 1 ? base.Closest(frame, local, along, reach, admitted) : Dense();
 
-            Option<(int Index, Vector2 Value)> Dense() {
+            Option<DataPoint> Dense() {
                 PhysicalAxis axis = along.IfNone(PhysicalAxis.Horizontal);
-                Option<(int Start, int End)> limits = axis == PhysicalAxis.Horizontal && float.IsFinite(reach)
-                    && frame.Matrix is { SkewX: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f }
+                Option<(int Start, int End)> limits = axis == PhysicalAxis.Horizontal && float.IsFinite(reach) && frame.Rectilinear
                         ? frame.Valued([new SKPoint(local.X - reach, local.Y), new SKPoint(local.X + reach, local.Y)])
                             .Filter(static points => points.ForAll(Placeable)).Map(points => {
                                 int left = Values.IndexAt(Domain, points[0].X) / stride;
@@ -208,7 +207,7 @@ public closed partial record Figure : IInterpolated<Figure> {
             return (first, start == end ? 0 : (end - 1) / stride - first + 1, stride);
         }
 
-        private Seq<(SKRect Rect, (int Index, Vector2 Value) Datum)> ColumnAt(PlotFrame frame, SKPoint local) {
+        private Seq<(SKRect Rect, DataPoint Datum)> ColumnAt(PlotFrame frame, SKPoint local) {
             (int first, int count, int stride) = Columns(frame);
             return frame.Valued(local).Filter(Placeable).Map(at => (at.Y, Group: Values.IndexAt(Domain, at.X) / stride))
                 .Filter(held => held.Group >= first && held.Group - first < count)
@@ -216,7 +215,7 @@ public closed partial record Figure : IInterpolated<Figure> {
                     float.Abs(held.Y - float.Clamp(held.Y, float.Min(bar.Rect.Top, bar.Rect.Bottom), float.Max(bar.Rect.Top, bar.Rect.Bottom)))))).IfNone([]);
         }
 
-        private Seq<(SKRect Rect, (int Index, Vector2 Value) Datum)> Column(PlotPlane plane, int index, int stride) {
+        private Seq<(SKRect Rect, DataPoint Datum)> Column(PlotPlane plane, int index, int stride) {
             int count = int.Min(stride, Values.Items.Length - index);
             float half = (float)(count * (double)(float)Width * plane.Bandwidth * double.Abs(Values.Slot(Domain)) / 2d);
             float center = float.Lerp(Values.Across(Domain, index), Values.Across(Domain, index + count - 1), 0.5f);
@@ -225,14 +224,14 @@ public closed partial record Figure : IInterpolated<Figure> {
                    from peak in Values.PeakAt(index, index + count, minimum: side < 0).ToSeq()
                    let bar = new SKRect(center - half, floor, center + half, peak.Value)
                    where bar.Width is > 0f and < float.PositiveInfinity && float.IsFinite(bar.Height) && MathF.Sign(bar.Height) == side
-                   select (bar, (peak.Index, new Vector2(Values.Across(Domain, peak.Index), peak.Value)));
+                   select (bar, new DataPoint(peak.Index, new Vector2(Values.Across(Domain, peak.Index), peak.Value)));
         }
     }
 
     public sealed record Box(float At, Summary Summary) : Figure {
         public Fraction Width { get; init; } = Fraction.MaxValue;
 
-        public override Seq<(int Index, Vector2 Value)> Data => [(0, new Vector2(At, Summary.Median))];
+        public override Seq<DataPoint> Data => [new(0, new Vector2(At, Summary.Median))];
 
         internal override Reach Reached(PhysicalAxis along)
             => along.Switch(this, horizontal: static box => Reach.Of(box.At - (float)box.Width / 2f, box.At + (float)box.Width / 2f),
@@ -248,7 +247,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) {
             float half = Half(frame);
-            Region.Spanning(At - half, At + half, Summary.Lower, Summary.Upper).Iter(body => body.Interior(path, frame, pen));
+            Region.Spanning(new SKRect(At - half, Summary.Lower, At + half, Summary.Upper)).Iter(body => body.Interior(path, frame, pen));
         }
 
         private float Half(PlotFrame frame) => (float)Width * frame.Plane.Bandwidth / 2f;
@@ -282,7 +281,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
         internal override bool Walks(PhysicalAxis along) => true;
 
-        internal override Option<(int Index, Vector2 Value)> Walked(PlotPlane plane, Bearing toward, Option<(int Index, Vector2 Value)> from) {
+        internal override Option<DataPoint> Walked(PlotPlane plane, Bearing toward, Option<DataPoint> from) {
             bool across = toward.Along == PhysicalAxis.Horizontal;
             int length = across ? Columns : Rows;
             int sign = across ? toward.Sign : -toward.Sign;
@@ -301,19 +300,19 @@ public closed partial record Figure : IInterpolated<Figure> {
             }).Head || from;
         }
 
-        internal override string Spoken(PlotPlane plane, (int Index, Vector2 Value) datum, QuantityFormat format)
+        internal override string Spoken(PlotPlane plane, DataPoint datum, QuantityFormat format)
             => format.Culture.TextInfo.Listed(Seq(plane.Spoken(datum.Value, format))
                 + Cell(datum.Index).Map(value => format.Write(Intensity.Bind(static axis => axis.Notation).IfNone(s_scalar), value)).ToSeq());
 
-        private protected override Option<(int Index, Vector2 Value)> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
+        private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
             => frame.Valued(local).Filter(at => frame.Plane.Contains(PhysicalAxis.Horizontal, None, at.X) && frame.Plane.Contains(PhysicalAxis.Vertical, None, at.Y)).Bind(at => {
                 int column = GridIndex(frame.Plane.Fraction(PhysicalAxis.Horizontal, at.X), Columns);
                 int row = GridIndex(frame.Plane.Fraction(PhysicalAxis.Vertical, at.Y), Rows);
                 return Reading(frame.Plane, row * Columns + column);
             });
 
-        private Option<(int Index, Vector2 Value)> Reading(PlotPlane plane, int index)
-            => Cell(index).Map(_ => (index, new Vector2(plane.Value(PhysicalAxis.Horizontal, (index % Columns + 0.5f) / Columns),
+        private Option<DataPoint> Reading(PlotPlane plane, int index)
+            => Cell(index).Map(_ => new DataPoint(index, new Vector2(plane.Value(PhysicalAxis.Horizontal, (index % Columns + 0.5f) / Columns),
                 plane.Value(PhysicalAxis.Vertical, (index / Columns + 0.5f) / Rows))));
 
         private static int GridIndex(float share, int count) => int.Clamp(int.CreateSaturating(float.Floor(share * count)), 0, count - 1);
@@ -367,7 +366,7 @@ public closed partial record Figure : IInterpolated<Figure> {
             Region or Grid or Points or Bars or Box or Field or Label => false,
         };
 
-    public virtual Seq<(int Index, Vector2 Value)> Data => Sampled.Map(static held => held.Values.Data(held.Domain)).IfNone([]);
+    public virtual Seq<DataPoint> Data => Sampled.Map(static held => held.Values.Data(held.Domain)).IfNone([]);
 
     internal virtual Seq<Marker> Art => [];
 
@@ -385,7 +384,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
     internal virtual Reach Reached(PhysicalAxis along) => Reach.Empty;
 
-    internal virtual string Spoken(PlotPlane plane, (int Index, Vector2 Value) datum, QuantityFormat format) => plane.Spoken(datum.Value, format);
+    internal virtual string Spoken(PlotPlane plane, DataPoint datum, QuantityFormat format) => plane.Spoken(datum.Value, format);
 
     public virtual Seq<TabularDatum> Tabular(PlotPlane plane, QuantityFormat format)
         => Data.Map(datum => new TabularDatum(datum.Index, datum.Value, None, Spoken(plane, datum, format))).Strict();
@@ -518,7 +517,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
     // --- [NAVIGATION]
 
-    public Option<(int Index, Vector2 Value)> Nearest(
+    public Option<DataPoint> Nearest(
         PlotFrame frame, SKPoint local, Option<PhysicalAxis> along = default, float reach = float.PositiveInfinity, Option<Func<SKPoint, bool>> clip = default) {
         Option<PhysicalAxis> measured = along || Some(PhysicalAxis.Horizontal).Filter(_ => Sampled.IsSome || this is Graph);
         return Closest(frame, local, along, reach, value => {
@@ -529,13 +528,12 @@ public closed partial record Figure : IInterpolated<Figure> {
         });
     }
 
-    private protected virtual Option<(int Index, Vector2 Value)> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
+    private protected virtual Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
         => Sampled.Filter(_ => !along.Exists(static axis => axis == PhysicalAxis.Vertical)).Match(
             Some: held => frame.Valued(local).Filter(Placeable).Bind(at => held.Values.Nearest(held.Domain, at.X, frame.Plane.Ruler(PhysicalAxis.Horizontal),
-                frame.Plane.Separable && frame.Matrix is { SkewX: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f } ? float.BitIncrement(reach / float.Abs(frame.Matrix.ScaleX))
-                    : float.PositiveInfinity, admitted)),
+                frame.Rectilinear ? float.BitIncrement(reach / float.Abs(frame.Matrix.ScaleX)) : float.PositiveInfinity, admitted)),
             None: () => {
-                Seq<(int Index, Vector2 Value)> data = Data.Strict();
+                Seq<DataPoint> data = Data.Strict();
                 return ClosestDisplayed(data.Map(static datum => datum.Value), frame, local, along, admitted).Map(index => data[index]);
             });
 
@@ -551,7 +549,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
     internal virtual bool Walks(PhysicalAxis along) => along == PhysicalAxis.Horizontal;
 
-    internal virtual Option<(int Index, Vector2 Value)> Walked(PlotPlane plane, Bearing toward, Option<(int Index, Vector2 Value)> from) {
+    internal virtual Option<DataPoint> Walked(PlotPlane plane, Bearing toward, Option<DataPoint> from) {
         Option<AxisRange> visible = plane.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain);
         return toward.Along != PhysicalAxis.Horizontal ? None : Sampled.Match(
             Some: sampled => {
@@ -561,7 +559,7 @@ public closed partial record Figure : IInterpolated<Figure> {
                 return sampled.Values.Settled(sampled.Domain, start, sign, low, high);
             },
             None: () => {
-                Seq<(int Index, Vector2 Value)> data = visible.Map(window => toSeq(Data.Filter(datum => window.Contains(datum.Value.X))
+                Seq<DataPoint> data = visible.Map(window => toSeq(Data.Filter(datum => window.Contains(datum.Value.X))
                     .OrderBy(datum => MathF.Sign(window.Span) * datum.Value.X))).IfNone(() => Data).Strict();
                 Option<int> current = from.Bind(held => toSeq(data.Index()).Find(entry => entry.Item.Index == held.Index).Map(static entry => entry.Index));
                 return data.IsEmpty ? None : data.At(Target(current, Stride(data.Count), toward.Sign, 0, data.Count - 1));

@@ -34,12 +34,12 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../ui/Rasm.Eto/Rasm.Eto.csproj" />
-        <ProjectReference Include="../../mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
+        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" PrivateAssets="none" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

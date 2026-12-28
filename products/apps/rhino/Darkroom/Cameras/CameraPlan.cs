@@ -79,7 +79,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
 
     internal Seq<int> Cuts(Guid entry) => Selection.Filter(held => held.Entry == entry).Map(static held => held.Track.CutFrames).IfNone([]);
 
-    internal Seq<KeyPlanCamera> Displayed(DarkroomView view) {
+    internal Seq<KeyPlanCamera> Displayed(WorkspaceView view) {
         Option<KeyPlanCamera> current =
             from frame in view.CameraPlayback.Bind(live => live.Camera.Map(camera => (live.Entry, Camera: camera)))
                 || (from held in Selection
@@ -94,40 +94,40 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
 
     private static float Reach => Points.Height / 8f;
 
-    internal static Request KeyOf(DarkroomState room)
-        => room.View.CameraPlayback.Bind(_ => For(room.Document).Plan.Value.Ready.Map(static held => held.Key))
-            .IfNone(() => new Request(room.Picture.PlanRevision, room.Queue.Entries.Map(entry => new Source(
+    internal static Request KeyOf(Workspace workspace)
+        => workspace.View.CameraPlayback.Bind(_ => For(workspace.Document).Plan.Value.Ready.Map(static held => held.Key))
+            .IfNone(() => new Request(workspace.Picture.PlanRevision, workspace.Queue.Entries.Map(entry => new Source(
                 entry.Id, entry.View, entry.SourceId, entry.Series.Filter(static series => series.Moves), entry.Framing,
                 entry.Size is RenderSize.Fixed { Pixels: var pixels } ? Some(pixels) : None,
-                entry.Opening.IsNone && entry.View is RenderView.Specific ? entry.SourceId.Bind(room.Picture.PlanPorts.Find) : None)).Strict(),
-                room.Queue.Entries.IsEmpty ? room.View.ShowViewport ? room.Picture.LiveCamera || room.Picture.Frame.Map(static frame => frame.Camera)
-                    : room.Picture.Frame.Map(static frame => frame.Camera) || room.Picture.LiveCamera
-                    : room.Queue.Entries.Exists(static entry => entry.Opening.IsNone && entry.View is RenderView.Active) ? room.Picture.LiveCamera : None,
-                room.Chosen.Filter(entry => entry.Series.Exists(static series => series.Moves)).Map(static entry => entry.Id)));
+                entry.Opening.IsNone && entry.View is RenderView.Specific ? entry.SourceId.Bind(workspace.Picture.PlanPorts.Find) : None)).Strict(),
+                workspace.Queue.Entries.IsEmpty ? workspace.View.ShowViewport ? workspace.Picture.LiveCamera || workspace.Picture.Frame.Map(static frame => frame.Camera)
+                    : workspace.Picture.Frame.Map(static frame => frame.Camera) || workspace.Picture.LiveCamera
+                    : workspace.Queue.Entries.Exists(static entry => entry.Opening.IsNone && entry.View is RenderView.Active) ? workspace.Picture.LiveCamera : None,
+                workspace.Chosen.Filter(entry => entry.Series.Exists(static series => series.Moves)).Map(static entry => entry.Id)));
 
-    internal static IO<KeyPlanSnapshot> Read(DarkroomState room, Request key) {
-        Cache cache = For(room.Document);
+    internal static IO<KeyPlanSnapshot> Read(Workspace workspace, Request key) {
+        Cache cache = For(workspace.Document);
         return cache.Plan.ValueIO.Bind(prior => prior.Ready.Filter(held => held.Key == key).Map(static held => IO.pure(held.Plan))
             .IfNone(() => from started in cache.Plan.SwapIO(static state => (state.Generation + 1L, state.Ready))
-                          from plan in Capture(room, cache, key)
+                          from plan in Capture(workspace, cache, key)
                           from published in cache.Plan.SwapIO(state => state.Generation == started.Generation ? (state.Generation, Some((key, plan))) : state)
                           select plan));
     }
 
-    internal static Option<KeyPlanSnapshot> Held(DarkroomState room) => Held(room.Document, KeyOf(room));
+    internal static Option<KeyPlanSnapshot> Held(Workspace workspace) => Held(workspace.Document, KeyOf(workspace));
 
     internal static Option<KeyPlanSnapshot> Held(RhinoDoc doc, Request key)
         => For(doc).Plan.Value.Ready.Filter(held => held.Key == key).Map(static held => held.Plan);
 
     private static Cache For(RhinoDoc doc) => s_plans.GetValue(doc, static _ => new());
 
-    private static IO<KeyPlanSnapshot> Capture(DarkroomState room, Cache cache, Request key) {
-        RhinoDoc doc = room.Document;
+    private static IO<KeyPlanSnapshot> Capture(Workspace workspace, Cache cache, Request key) {
+        RhinoDoc doc = workspace.Document;
         long revision = key.Revision.Model;
         IO<Site> survey = cache.Site.ValueIO.Bind(found => found.Filter(site => site.Revision == revision)
             .Map(IO.pure).IfNone(() => ReadSite(doc, revision).Bind(site => cache.Site.SwapIO(prior =>
                 prior.Exists(held => held.Revision > site.Revision) ? prior : Some(site)).Map(_ => site))));
-        return from cameras in room.Queue.Entries.MapM(entry => Available(ReadCamera(doc, entry))
+        return from cameras in workspace.Queue.Entries.MapM(entry => Available(ReadCamera(doc, entry))
                    .Map(found => found.Map(camera => (Entry: Some(entry.Id), camera.View, camera.Track)))).Map(static rows => rows.Somes().Strict())
                from site in survey
                let units = site.Units
@@ -136,7 +136,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
                    .Map(station => (station.Entry, Camera: In(station.View, units.Length))).Strict()
                let selected = from row in cameras.Find(row => row.Entry == key.Moving)
                               from track in row.Track
-                              from entry in room.Chosen
+                              from entry in workspace.Chosen
                               select (entry.Id, Track: track.Map(entry.OutputCamera),
                                   Aim: entry.Series.Exists(static series => series.Sequence.Kind is AnimationKind.CameraAndTarget),
                                   row.View.Unit)
@@ -243,7 +243,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
     }
 }
 
-internal sealed record CameraPlan(DarkroomState Room) : View.Component {
+internal sealed record CameraPlan(Workspace Room) : View.Component {
     internal Option<Key> Hover { get; init; }
     internal static Sizing Width { get; } = new Sizing.Fixed(new Metric.Controls(2.5f));
 
@@ -377,7 +377,7 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
     private bool Pointed(KeyPlanCamera camera)
         => Hover.Exists(held => held.Within(KeyOf(camera)));
 
-    private static Key KeyOf(KeyPlanCamera camera) => camera.Entry.Map(DarkroomInterface.KeyOf).IfNone(s_liveStation);
+    private static Key KeyOf(KeyPlanCamera camera) => camera.Entry.Map(PanelInterface.KeyOf).IfNone(s_liveStation);
 
     private Pinned Inked(KeyPlanCamera camera, Figure figure, Key key, StyleRole role, ViewStyle style, (Behavior Behavior, Accessible Spoken) details)
         => new(s_plane.Center, new Mark(figure) {
@@ -449,14 +449,14 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
         const float Tick = 3f;
         float baseline = KeyPlanSnapshot.Points.Height - Inset;
         Seq<Pinned> compass = snapshot.NorthUp
-            ? [new(new Vector2(Inset, Inset / 2f), Note(DarkroomWords.Write(LocalText.Culture, "Views.North"))) { Align = UnitPoint.Top },
+            ? [new(new Vector2(Inset, Inset / 2f), Note(Wording.Write(LocalText.Culture, "Views.North"))) { Align = UnitPoint.Top },
                 Linework([new(Inset - Tick, Inset * 2.5f), new(Inset, Inset * 2f), new(Inset + Tick, Inset * 2.5f)], 0.65f),
                 Linework([new(Inset, Inset * 2f), new(Inset, Inset * 3f)], 0.65f)]
             : [];
         Pinned mode = new(new Vector2(KeyPlanSnapshot.Points.Width - Inset, baseline), PanelLayout.Button(
-            DarkroomWords.Write(LocalText.Culture, measured ? "Views.CameraFields" : "Views.CameraDirections"),
-            Some(DarkroomState.Write(Room.Document, static view => view with { CameraFields = !view.CameraFields })),
-            Some(DarkroomWords.Write(LocalText.Culture, measured ? "Views.ShowCameraDirections" : "Views.ShowCameraFields")))) { Align = UnitPoint.BottomTrailing };
+            Wording.Write(LocalText.Culture, measured ? "Views.CameraFields" : "Views.CameraDirections"),
+            Some(Workspace.Write(Room.Document, static view => view with { CameraFields = !view.CameraFields })),
+            Some(Wording.Write(LocalText.Culture, measured ? "Views.ShowCameraDirections" : "Views.ShowCameraFields")))) { Align = UnitPoint.BottomTrailing };
         return compass + Conversions.Present(!snapshot.Cameras.IsEmpty, mode).ToSeq() + (from width in snapshot.ModelWidth
                                                                                          where !LengthUnit.IsNone(snapshot.Units.Length)
                                                                                          from domain in AxisRange.Validated(0f, (float)width).ToOption()
@@ -470,7 +470,7 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
 
     private (Behavior, Accessible) Inspection(KeyPlanCamera camera, Option<QueuedRender> entry,
         Seq<(QueuedRender Entry, KeyPlanCamera Camera)> group, DocumentUnits units, bool station) {
-        string caption = DarkroomPanes.CameraName(Room, entry);
+        string caption = Overlays.CameraName(Room, entry);
         IO<Unit> Visit(QueuedRender queued) => ViewRows.Stand(Room, queued,
             Room.View.CameraFrame.Filter(frame => frame.Entry == queued.Id).Map(static frame => frame.Frame), showViewport: true);
         Seq<(QueuedRender Entry, string Caption)> choices = group.Count < 2 ? [] : group.Map(choice => (choice.Entry, Caption(choice.Entry, choice.Camera))).Strict();
@@ -479,14 +479,14 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
             .Map(row => (row.item.Entry, Name: duplicates.Contains(row.item.Caption)
                 ? string.Create(LocalText.Culture, $"{row.item.Caption} ({row.index + 1})") : row.item.Caption)).Strict();
         Seq<Command<Unit>> options = names.Map(choice => (Command<Unit>)Row.Run<Unit>(choice.Name, _ => Visit(choice.Entry)) with {
-            Key = DarkroomInterface.KeyOf(choice.Entry.Id),
+            Key = PanelInterface.KeyOf(choice.Entry.Id),
         }).Strict();
-        string label = !choices.IsEmpty ? DarkroomWords.Write(LocalText.Culture, "Views.OverlappingCameras",
+        string label = !choices.IsEmpty ? Wording.Write(LocalText.Culture, "Views.OverlappingCameras",
             ("count", choices.Count)) : caption;
         IO<Unit> Open(QueuedRender queued) => !choices.IsEmpty
             ? ViewRows.Chosen(Room, "Views.ChooseCamera", queued, group.Map(static choice => choice.Entry),
                 candidate => new Item<QueuedRender>(names.Find(choice => choice.Entry.Id == candidate.Id).Map(static found => found.Name)
-                    .IfNone(() => DarkroomPanes.CameraName(Room, Some(candidate)))) {
+                    .IfNone(() => Overlays.CameraName(Room, Some(candidate)))) {
                     Note = group.Find(choice => choice.Entry.Id == candidate.Id).Map(choice => string.Join(" · ",
                         Details(choice.Camera, units, new QuantityFormat(LocalText.Culture)))),
                 }, Visit)
@@ -500,8 +500,8 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
             ]) { Gap = Gap.Inner }),
         }, station ? Accessible.Derived with { Role = entry.IsSome ? AccessRole.Button : AccessRole.Image, Label = label } : Accessible.Derived);
 
-        string Caption(QueuedRender queued, KeyPlanCamera station) => string.Join(" · ", Seq(DarkroomWords.Write(LocalText.Culture, "Views.CameraEntry",
-            ("view", DarkroomPanes.CameraName(Room, Some(queued))), ("size", ViewRows.SizeOf(queued.Size, Some(station.Camera)))))
+        string Caption(QueuedRender queued, KeyPlanCamera station) => string.Join(" · ", Seq(Wording.Write(LocalText.Culture, "Views.CameraEntry",
+            ("view", Overlays.CameraName(Room, Some(queued))), ("size", ViewRows.SizeOf(queued.Size, Some(station.Camera)))))
             + queued.LookName(Room.Looks, Room.ActiveLook, Room.Stack).ToSeq());
     }
 
@@ -510,12 +510,12 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
         double distance = camera.Pose.Frame.Origin.DistanceTo(camera.Pose.Target);
         string lens = located.HorizontalAngle.Map(angle => {
             (string figure, Option<string> unit) = format.Parts(new Notation.Angle { Places = Some(1) }, angle);
-            return DarkroomWords.Write(format.Culture, "Views.CameraAngle", ("angle", unit.Fold(figure, static (text, symbol) => text + symbol)));
-        }).IfNone(() => DarkroomWords.Write(format.Culture, "Views.CameraWidth", ("width", units.Format(camera.HorizontalWidth))));
+            return Wording.Write(format.Culture, "Views.CameraAngle", ("angle", unit.Fold(figure, static (text, symbol) => text + symbol)));
+        }).IfNone(() => Wording.Write(format.Culture, "Views.CameraWidth", ("width", units.Format(camera.HorizontalWidth))));
         return [CameraRows.Projection(camera), lens,
-            .. camera.EquivalentFocalLength.Map(focal => DarkroomWords.Write(format.Culture, "Views.CameraFocal",
+            .. camera.EquivalentFocalLength.Map(focal => Wording.Write(format.Culture, "Views.CameraFocal",
                 ("lens", format.Write(new Notation.Physical(UnitsNet.UnitKey.ForUnit(UnitsNet.Units.LengthUnit.Millimeter)) { Places = Some(1) }, focal.Meters.ToDouble())))).ToSeq(),
-            DarkroomWords.Write(format.Culture, "Views.CameraTarget", ("distance", units.Format(distance)))];
+            Wording.Write(format.Culture, "Views.CameraTarget", ("distance", units.Format(distance)))];
     }
 
     private static Fin<ImageSource> Painted(SKSizeI size, KeyPlanSnapshot snapshot, double light) {

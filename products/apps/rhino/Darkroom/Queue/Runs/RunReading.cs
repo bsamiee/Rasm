@@ -188,17 +188,17 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
     public Option<string> Summary(DateTimeZone zone, Instant now)
         => Work.Bind(item => (item.Status, item.Detail) switch {
-            (WorkStatus.Ready, _) when WaitingForParent => Some(DarkroomWords.Write(LocalText.Culture, "Run.WaitForExit")),
-            (WorkStatus.Ready, { IsSome: true } detail) when item.VisibleAt > now => detail.Map(reason => DarkroomWords.Write(LocalText.Culture, "Run.Retries",
-                ("clock", DarkroomWords.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("reason", reason))),
+            (WorkStatus.Ready, _) when WaitingForParent => Some(Wording.Write(LocalText.Culture, "Run.WaitForExit")),
+            (WorkStatus.Ready, { IsSome: true } detail) when item.VisibleAt > now => detail.Map(reason => Wording.Write(LocalText.Culture, "Run.Retries",
+                ("clock", Wording.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("reason", reason))),
             (WorkStatus.Ready, _) when item.VisibleAt <= now && OtherDocument.IsSome
-                => OtherDocument.Map(other => DarkroomWords.Write(LocalText.Culture, "Run.WaitingFor", ("doc", other.DocumentName))),
+                => OtherDocument.Map(other => Wording.Write(LocalText.Culture, "Run.WaitingFor", ("doc", other.DocumentName))),
             (WorkStatus.Ready, var detail) when item.VisibleAt <= now => detail.Map(reason =>
-                DarkroomWords.Write(LocalText.Culture, "Run.RetryAfter", ("reason", reason))) || Some(DarkroomWords.Write(LocalText.Culture, "Run.Queued")),
-            (WorkStatus.Ready, _) => Some(DarkroomWords.Write(LocalText.Culture, "Run.Starts",
-                ("clock", DarkroomWords.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("priority", item.Priority))),
-            (WorkStatus.DeadLettered, var detail) => Some(DarkroomWords.Write(LocalText.Culture, "Notice.Queue.Exhausted",
-                ("retries", item.Attempts), ("reason", detail.IfNone(() => DarkroomWords.Write(LocalText.Culture, "Run.Stop"))))),
+                Wording.Write(LocalText.Culture, "Run.RetryAfter", ("reason", reason))) || Some(Wording.Write(LocalText.Culture, "Run.Queued")),
+            (WorkStatus.Ready, _) => Some(Wording.Write(LocalText.Culture, "Run.Starts",
+                ("clock", Wording.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("priority", item.Priority))),
+            (WorkStatus.DeadLettered, var detail) => Some(Wording.Write(LocalText.Culture, "Notice.Queue.Exhausted",
+                ("retries", item.Attempts), ("reason", detail.IfNone(() => Wording.Write(LocalText.Culture, "Run.Stop"))))),
             (WorkStatus.Leased or WorkStatus.Completed or WorkStatus.Cancelled, _) => None,
         });
 

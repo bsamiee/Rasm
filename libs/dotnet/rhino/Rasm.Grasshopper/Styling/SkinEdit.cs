@@ -1,7 +1,7 @@
 using Eto.Drawing;
 using Grasshopper2.Types.Colour;
 using Grasshopper2.UI.Skinning;
-using Rasm.Grasshopper.Types;
+using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;

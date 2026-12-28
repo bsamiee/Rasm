@@ -187,7 +187,7 @@ public closed record ImageMark {
             Region region => new Part.Drag<UnitRect>(region.Value,
                 region.Aspect.Bind(wide => Factor.Validated((float)((double)(float)wide * extent.Y / extent.X)).ToOption())
                     .Map(static aspect => Grips.Rect(aspect)).IfNone(s_freeRect)).Drawn(ImageView.Normalized,
-                region.Value.Value.Bind(static held => Figure.Region.Spanning(held.Low.X, held.High.X, held.Low.Y, held.High.Y))
+                region.Value.Value.Bind(static held => Figure.Region.Spanning(new SKRect(held.Low.X, held.Low.Y, held.High.X, held.High.Y)))
                     .Map<View>(static figure => new View.Mark(figure) { Style = new(StyleRole.Ring) }).ToSeq()),
             Compare compare => new View.Layers(new View.Plotted(ImageView.Normalized, compare.At.Value.ToSeq().Bind(at =>
                 compare.BeforeLayer(compare.Along.Spanned(ImageRegistration.Unit, 0f, at), rules, registration))).Grown(), compare.HandleLayer()),

@@ -52,35 +52,35 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
     internal Option<ViewportComparison> Back => Editing.Map(_ => this with { Editing = None, Filling = None });
 
-    internal bool Stands(DarkroomState room) => room.Picture.LiveViewport == Some(ViewportId);
+    internal bool Stands(Workspace workspace) => workspace.Picture.LiveViewport == Some(ViewportId);
 
     internal Option<ComparisonPage> Comparison => Session.Map(id => new ComparisonPage(id, Page));
 
-    internal int PageCount(DarkroomState room) => ComparisonPage.Count(List(room).Count);
+    internal int PageCount(Workspace workspace) => ComparisonPage.Count(List(workspace).Count);
 
     internal bool IsSaved(Guid id) => SavedStyles.Exists(style => style.Id == id);
 
-    internal Seq<ViewportStyleChoice> Choices(DarkroomState room)
-        => Editing.Bind(id => Variations(room).Find(draft => draft.Id == id)).Map(draft => {
+    internal Seq<ViewportStyleChoice> Choices(Workspace workspace)
+        => Editing.Bind(id => Variations(workspace).Find(draft => draft.Id == id)).Map(draft => {
             ViewportStyleChoice live = Choice(draft);
             return live.Id == Current.Id ? live with { Id = draft.Id } : live;
         })
             .Match(
-                Some: draft => Current.Cons(draft.Cons(ComparisonPage.Of(List(room), Page).Filter(choice => choice.Id != draft.Id))),
-                None: () => Current.Cons(ComparisonPage.Of(List(room), Page)));
+                Some: draft => Current.Cons(draft.Cons(ComparisonPage.Of(List(workspace), Page).Filter(choice => choice.Id != draft.Id))),
+                None: () => Current.Cons(ComparisonPage.Of(List(workspace), Page)));
 
-    internal Seq<ViewportStyleChoice> List(DarkroomState room) {
-        Seq<ViewportStyleChoice> variations = Variations(room).Map(Choice).Strict();
+    internal Seq<ViewportStyleChoice> List(Workspace workspace) {
+        Seq<ViewportStyleChoice> variations = Variations(workspace).Map(Choice).Strict();
         HashSet<Guid> ids = toHashSet(variations.Map(static style => style.Id));
         return (variations + Styles.Filter(style => !ids.Contains(style.Id))).Filter(style => style.Id != Current.Id).Strict();
     }
 
-    internal Option<StyleVariation> Active(DarkroomState room)
-        => Editing.Bind(id => Variations(room).Find(draft => draft.Id == id));
+    internal Option<StyleVariation> Active(Workspace workspace)
+        => Editing.Bind(id => Variations(workspace).Find(draft => draft.Id == id));
 
-    private Seq<StyleVariation> Variations(DarkroomState room) {
-        HashSet<Guid> drafts = toHashSet(room.View.StyleVariations.Map(static style => style.Id));
-        return room.View.StyleVariations + SavedStyles.Filter(style => !drafts.Contains(style.Id));
+    private Seq<StyleVariation> Variations(Workspace workspace) {
+        HashSet<Guid> drafts = toHashSet(workspace.View.StyleVariations.Map(static style => style.Id));
+        return workspace.View.StyleVariations + SavedStyles.Filter(style => !drafts.Contains(style.Id));
     }
 
     private ViewportStyleChoice Choice(StyleVariation draft) {
@@ -99,48 +99,48 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
     // --- [AUTHORING]
 
-    internal IO<Unit> Edit(DarkroomState room, ViewportStyleChoice choice)
+    internal IO<Unit> Edit(Workspace workspace, ViewportStyleChoice choice)
         => (from opened in Session.IsSome ? IO.pure(Session) : IO.lift(static () => Some(Guid.CreateVersion7()))
-            from draft in Variations(room).Find(variation => Choice(variation).Id == choice.Id || variation.Id == choice.Id).Match(
+            from draft in Variations(workspace).Find(variation => Choice(variation).Id == choice.Id || variation.Id == choice.Id).Match(
                 Some: IO.pure,
                 None: () => choice.Style.Match(Some: IO.pure, None: () => VisualStyle.Registered(choice.Id, choice.Name))
                     .Map(style => new StyleVariation(Guid.CreateVersion7(), style, new StyleEdits(choice.Name))))
-            from edited in DarkroomState.Write(room.Document, view => view with {
+            from edited in Workspace.Write(workspace.Document, view => view with {
                 ViewportComparison = Some(this with { Session = opened, Editing = Some(draft.Id), Filling = None }),
                 StyleVariations = view.StyleVariations.Exists(held => held.Id == draft.Id) ? view.StyleVariations : draft.Cons(view.StyleVariations),
                 ShowViewport = true,
             })
             select edited).OnMainThread;
 
-    internal IO<Unit> Duplicate(DarkroomState room, StyleVariation active) {
+    internal IO<Unit> Duplicate(Workspace workspace, StyleVariation active) {
         StyleVariation clean = active.Named();
         StyleVariation copy = new(Guid.CreateVersion7(), clean.Source,
-            clean.Edits with { Name = DarkroomWords.Write(LocalText.Culture, "Style.Copy", ("name", clean.Edits.Name)) });
-        return DarkroomState.Write(room.Document, view => view.ViewportComparison.Filter(Owns)
+            clean.Edits with { Name = Wording.Write(LocalText.Culture, "Style.Copy", ("name", clean.Edits.Name)) });
+        return Workspace.Write(workspace.Document, view => view.ViewportComparison.Filter(Owns)
             .Map(held => view with {
                 ViewportComparison = Some(held with { Editing = Some(copy.Id), Filling = None }),
                 StyleVariations = copy.Cons(view.StyleVariations),
             }).IfNone(view));
     }
 
-    internal static IO<Unit> Reset(DarkroomState room, StyleVariation active)
-        => DarkroomState.Write(room.Document, view => view with {
+    internal static IO<Unit> Reset(Workspace workspace, StyleVariation active)
+        => Workspace.Write(workspace.Document, view => view with {
             StyleVariations = view.StyleVariations.Exists(draft => draft.Id == active.Id)
                 ? view.StyleVariations.Map(draft => draft.Id == active.Id ? draft.Reset() : draft).Strict()
                 : active.Reset().Cons(view.StyleVariations),
         });
 
-    internal IO<Unit> Discard(DarkroomState room, StyleVariation active)
-        => DarkroomState.Write(room.Document, view => view.ViewportComparison.Filter(Owns)
+    internal IO<Unit> Discard(Workspace workspace, StyleVariation active)
+        => Workspace.Write(workspace.Document, view => view.ViewportComparison.Filter(Owns)
             .Map(held => view with {
                 ViewportComparison = Some(held with { Editing = None, Filling = None }),
                 StyleVariations = view.StyleVariations.Filter(draft => draft.Id != active.Id).Strict(),
             }).IfNone(view));
 
-    internal IO<Unit> Forget(DarkroomState room, StyleVariation active)
+    internal IO<Unit> Forget(Workspace workspace, StyleVariation active)
         => DisplayModes.Remove(Owner, Choice(active).Id)
             >> StyleVariation.Forget(Owner, active.Id)
-            >> DarkroomState.Write(room.Document, view => view.ViewportComparison.Filter(Owns)
+            >> Workspace.Write(workspace.Document, view => view.ViewportComparison.Filter(Owns)
             .Map(held => view with {
                 ViewportComparison = Some(held with {
                     SavedStyles = held.SavedStyles.Filter(prior => prior.Id != active.Id).Strict(),
@@ -150,42 +150,42 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
                 StyleVariations = view.StyleVariations.Filter(prior => prior.Id != active.Id).Strict(),
             }).IfNone(view));
 
-    internal IO<Unit> Save(DarkroomState room, StyleVariation draft) {
+    internal IO<Unit> Save(Workspace workspace, StyleVariation draft) {
         StyleVariation clean = draft.Named();
         ViewportStyleChoice choice = Choice(clean);
         return from id in choice.Registered(Owner)
                from saved in clean.Save(Owner)
-               from refreshed in DarkroomState.Write(room.Document, view => view.ViewportComparison.Filter(Owns)
+               from refreshed in Workspace.Write(workspace.Document, view => view.ViewportComparison.Filter(Owns)
                    .Map(held => view with {
                        ViewportComparison = Some(held with {
                            SavedStyles = clean.Cons(held.SavedStyles.Filter(prior => prior.Id != clean.Id)).Strict(),
                        }),
                        StyleVariations = view.StyleVariations.Filter(prior => prior.Id != clean.Id).Strict(),
                    }).IfNone(view))
-               from published in Apply(room, choice, Some(id))
+               from published in Apply(workspace, choice, Some(id))
                select published;
     }
 
-    internal static IO<Unit> Export(DarkroomState room, StyleVariation active) {
+    internal static IO<Unit> Export(Workspace workspace, StyleVariation active) {
         StyleVariation clean = active.Named();
-        return StyleFile(room.Document, FileChoice.Save, Some(clean.Edits.Name))
+        return StyleFile(workspace.Document, FileChoice.Save, Some(clean.Edits.Name))
             .Bind(file => DisplayModes.Temporary(clean.Style.Mode, id => DisplayModes.Export(id, file)))
             .OnMainThread;
     }
 
-    internal IO<Unit> Import(DarkroomState room)
-        => (from file in StyleFile(room.Document, FileChoice.Open)
+    internal IO<Unit> Import(Workspace workspace)
+        => (from file in StyleFile(workspace.Document, FileChoice.Open)
             from id in DisplayModes.Import(file)
             from name in DisplayModes.With(id, static mode => IO.pure(mode.LocalName))
             from style in VisualStyle.Registered(id, name)
-            from opened in Edit(room, new ViewportStyleChoice(id, name, Some(style)))
+            from opened in Edit(workspace, new ViewportStyleChoice(id, name, Some(style)))
             select opened).OnMainThread;
 
     private static IO<FilePath> StyleFile(RhinoDoc doc, FileChoice choice, Option<string> suggested = default) {
         const string Suffix = ".ini";
-        string prompt = DarkroomWords.Write(LocalText.Culture, choice == FileChoice.Open ? "Style.Import" : "Style.Export");
+        string prompt = Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Style.Import" : "Style.Export");
         return Prompt.Of(prompt, new ValueRequest<string>(new Domain<string>.File(new FileRules(choice) {
-            Kinds = [(DarkroomWords.Write(LocalText.Culture, "Views.ViewportStyle"), [Suffix])],
+            Kinds = [(Wording.Write(LocalText.Culture, "Views.ViewportStyle"), [Suffix])],
         })) {
             Default = suggested.Map(static name => name + Suffix),
         }).Ask(doc)
@@ -196,10 +196,10 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
     // --- [LIFECYCLE]
 
-    internal static IO<Unit> Open(DarkroomState room)
+    internal static IO<Unit> Open(Workspace workspace)
         => (from opened in IO.lift(Guid.CreateVersion7)
-            from comparison in Read(room.Document, Some(opened))
-            from shown in DarkroomState.Write(room.Document, view => (room with { View = view }).ShutWall().Tooled(None).View with {
+            from comparison in Read(workspace.Document, Some(opened))
+            from shown in Workspace.Write(workspace.Document, view => (workspace with { View = view }).ShutWall().Tooled(None).View with {
                 ViewportComparison = Some(comparison),
             })
             select shown).OnMainThread;
@@ -246,7 +246,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
         => (SavedStyles.Map(Choice).Find(held => held.Id == current.Id)
             || Styles.Find(held => held.Id == current.Id)).IfNone(current);
 
-    internal static IO<Unit> Watch(RhinoDoc doc, StateSource<DarkroomView> view)
+    internal static IO<Unit> Watch(RhinoDoc doc, StateSource<WorkspaceView> view)
         => (DisplayModes.Changed.Choose(static mode => Some((Viewport: Option<Guid>.None, Mode: mode)))
             + ViewEvent.Events.Of<ViewEvent.DisplayModeWritten>().Choose(static change => Some((Viewport: Option<Guid>.None, change.Mode)))
             + DisplayModes.Switches.In(doc).Choose(static change => Optional(change.Viewport)
@@ -259,7 +259,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             from current in CurrentOf(doc, Target)
             let ids = events.Filter(static change => change.Viewport.IsNone).Map(static change => change.Mode).Distinct().Strict()
             from catalog in ids.IsEmpty && current.Mode.Id == Current.Id ? IO.pure(Styles) : Listed(Owner, Session.IsSome)
-            from updated in DarkroomState.Write(doc, view => view.ViewportComparison.Filter(Owns)
+            from updated in Workspace.Write(doc, view => view.ViewportComparison.Filter(Owns)
                 .Map(held => held.Refreshed(current.Mode, catalog, ids)).Filter(next => view.ViewportComparison != Some(next))
                 .Map(next => view with { ViewportComparison = Some(next) }).IfNone(view))
             select unit).As().OnMainThread | @catch(static error => error.Only(RhinoReason.Missing), _ => Cancel(doc));
@@ -275,20 +275,20 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
     }
 
     internal IO<Unit> Cancel(RhinoDoc doc)
-        => DarkroomState.Write(doc, view => view.ViewportComparison.Exists(Owns)
+        => Workspace.Write(doc, view => view.ViewportComparison.Exists(Owns)
             ? view with { ViewportComparison = Back } : view);
 
     private bool Owns(ViewportComparison held) => held.Session == Session && held.ViewportId == ViewportId;
 
-    internal IO<Unit> Apply(DarkroomState room, ViewportStyleChoice choice, Option<Guid> registered = default) {
-        RhinoDoc doc = room.Document;
+    internal IO<Unit> Apply(Workspace workspace, ViewportStyleChoice choice, Option<Guid> registered = default) {
+        RhinoDoc doc = workspace.Document;
         bool OwnsPage(Option<ViewportComparison> current) => Session.IsSome
             ? current.Exists(held => Owns(held) && held.Page == Page)
-            : current == room.View.ViewportComparison;
+            : current == workspace.View.ViewportComparison;
         IO<Unit> Ready()
-            => from view in DarkroomState.ViewOf(doc).Read
+            => from view in Workspace.ViewOf(doc).Read
                let current = view.Head.Bind(static held => held.ViewportComparison)
-               let latest = view.Head.Map(held => room with { View = held }).IfNone(room)
+               let latest = view.Head.Map(held => workspace with { View = held }).IfNone(workspace)
                let same = OwnsPage(current) && (registered.IsSome
                    ? current.Exists(held => held.Current.Id == Current.Id)
                    : Session.IsNone || current.Exists(held => held.Current.Id == Current.Id
@@ -309,7 +309,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
                     : DisplayModes.Concept.Map(concept => concept == mode || concept == Current.Id || choice.Style.Exists(style => style.Basis == concept))
                         .Bind(refresh => when(refresh, DisplayModes.RefreshPipelines(doc)).As().Map(unit))
                         | @catch(static error => error.Only(RhinoReason.Missing) || error.Only(RhinoReason.Unsupported), static _ => unitIO))
-                from shown in DarkroomState.Write(doc, view => OwnsPage(view.ViewportComparison) ? view with {
+                from shown in Workspace.Write(doc, view => OwnsPage(view.ViewportComparison) ? view with {
                     ViewportComparison = None,
                     ShowViewport = true,
                     Tool = None,

@@ -35,9 +35,9 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    internal static DarkroomState Room(RhinoDoc doc)
+    internal static Workspace Room(RhinoDoc doc)
         => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, RenderQueue.Empty, new RunReading(None, Alive: false, None, new RenderFindings([]), []),
-            DeliveryReading.Idle, new PictureReading(None), new DarkroomView());
+            DeliveryReading.Idle, new PictureReading(None), new WorkspaceView());
 
     internal static WorkItem<QueueJob, QueueProgress> Work(WorkStatus status, Seq<QueuedRender> shots, Option<QueueProgress> checkpoint = default) {
         QueueJob job = new(None, 1, shots, OutputCapture.Default, 9);

@@ -210,13 +210,13 @@ public sealed class KeptFrameTests(Studio studio) {
                     .Bind(_ => use(original.Patched(canvas, area, feather: 0))))
             from tolerances in Tolerances.Read(doc)
             let picture = new PictureReading(Some(colors[0])) { Previous = Some(colors[1]), Tolerance = Some(tolerances) }
-            let session = new SessionView(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, DarkroomInterface.Picture, Hidden: false)
+            let session = new SessionView(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false)
             from pairs in Seq(0.25f, 0.75f).MapM(position =>
                 from x in IO.lift(Fraction.Validated(position))
                 let split = new FrameKey.Line(new UnitLine(UnitPoint.Bottom with { X = x }, UnitPoint.Top with { X = x }))
-                let view = new DarkroomView { Entry = Some(entry.Id), Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) }
-                let room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
-                from shown in use(RenderPicture.Shown(PictureCache.Of(doc), room, colors[0], room.Shown(session))(size))
+                let view = new WorkspaceView { Entry = Some(entry.Id), Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) }
+                let workspace = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
+                from shown in use(RenderPicture.Shown(PictureCache.Of(doc), workspace, colors[0], workspace.Shown(session))(size))
                 from source in use(IO.lift(MetalImages.Backed(shown.Texture)))
                 from image in use(IO.lift(Assert.IsType<ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
                 from pixels in use(() => SKBitmap.FromImage(image))

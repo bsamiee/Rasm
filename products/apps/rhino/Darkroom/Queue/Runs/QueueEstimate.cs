@@ -56,10 +56,10 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTim
 
     public string Description(DateTimeZone zone, CultureInfo culture)
         => Prediction.Match(
-            Some: prediction => DarkroomWords.Write(culture, "Night.Ready",
-                ("span", DarkroomWords.FormatSpan(prediction.Remaining, culture)),
-                ("clock", DarkroomWords.FormatClock(prediction.Finish, zone, culture))),
-            None: () => DarkroomWords.Write(culture, "Morning.Headline", ("done", Completed), ("total", Total)));
+            Some: prediction => Wording.Write(culture, "Night.Ready",
+                ("span", Wording.FormatSpan(prediction.Remaining, culture)),
+                ("clock", Wording.FormatClock(prediction.Finish, zone, culture))),
+            None: () => Wording.Write(culture, "Morning.Headline", ("done", Completed), ("total", Total)));
 
     private static Option<NodaTime.Duration> Mean(Seq<(int Count, NodaTime.Duration Total, NodaTime.Duration Sample)> samples)
         => samples.Sum(static held => (long)held.Count) switch {

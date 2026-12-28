@@ -21,7 +21,7 @@ public sealed record Guide(PhysicalAxis Along) {
     public Option<Axis> Axis { get; init; }
     public Option<string> Title { get; init; }
     public Option<Func<float, string>> Format { get; init; }
-    public Option<Seq<(float Value, bool Major)>> Ticks { get; init; }
+    public Option<Seq<Tick>> Ticks { get; init; }
     public Seq<Datum> Datums { get; init; }
     public Option<Metric> Stem { get; init; }
     public bool Grid { get; init; } = true;
@@ -128,7 +128,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         private Figure.Grid Drawn(Seq<(float Value, bool Major, float Share)> ticks)
             => new(Guide.Along) {
                 Positions = ticks.Map(static tick => (tick.Share, tick.Major)).Strict(),
-                Ticks = Guide.Axis.IsNone ? ticks.Map(static tick => (tick.Value, tick.Major)).Strict() : None,
+                Ticks = Guide.Axis.IsNone ? ticks.Map(static tick => new Tick(tick.Value, tick.Major)).Strict() : None,
             };
 
         private Placement Beside(Rail rail, float share, LayoutNode label, float gap) {
@@ -277,9 +277,12 @@ public closed partial record Figure {
     public sealed record Grid(PhysicalAxis Along) : Figure {
         public bool Major { get; init; } = true;
         public Option<float> Spacing { get; init; }
-        public Option<Seq<(float Value, bool Major)>> Ticks { get; init; }
+        public Option<Seq<Tick>> Ticks { get; init; }
         public AxisRange Across { get; init; } = AxisRange.Unit;
         internal Option<Seq<(float Share, bool Major)>> Positions { get; init; }
+
+        public static Grid At(PhysicalAxis along, params Seq<float> values)
+            => new(along) { Ticks = values.Map(static value => new Tick(Samples.Canonical(value), Major: true)).Strict() };
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen)
             => Placed(frame, pen).Filter(tick => tick.Major == Major).Iter(tick => frame.Plane.GridLine(path, frame, pen, Along, tick.Share, Across));

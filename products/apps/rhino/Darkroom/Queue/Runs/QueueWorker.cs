@@ -2,7 +2,7 @@ using Darkroom.Looks;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using NodaTime;
-using Rasm.Hosting;
+using Rasm.Processes;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Sessions;
@@ -88,14 +88,14 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
     internal static IO<Unit> Resume(WorkId id, string partition, QueueSettings settings)
         => QueueStore.Use(settings, store => store.Run(Operation.Transaction(scoped =>
                from read in scoped.Run(QueueStore.Summaries(new WorkFilter(Id: Some(id))))
-               from current in IO.lift(read.Head.ToFin(Fault.Of(DarkroomReason.Missing, id)))
+               from current in IO.lift(read.Head.ToFin(Fault.Of(FinishingReason.Missing, id)))
                from released in current.Status switch {
                    WorkStatus.Cancelled or WorkStatus.DeadLettered => scoped.Run(Work.Release(QueueStore.Name, id, new ReleaseAction.Requeue(None))),
                    WorkStatus.Leased => scoped.Run(Work.Release(QueueStore.Name, id, new ReleaseAction.Reclaim(Some(settings.Heartbeat.Silence)))),
                    WorkStatus.Ready => IO.pure(value: true),
                    WorkStatus.Completed => IO.pure(value: false),
                }
-               from accepted in IO.lift(Fault.Unless(released, DarkroomReason.Busy, id))
+               from accepted in IO.lift(Fault.Unless(released, FinishingReason.Busy, id))
                select unit)))
             >> IO.lift(() => ignore(Session.StartAsync(Start(partition, settings))));
 
@@ -248,7 +248,7 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
         IO<Unit> Checkpoint(Func<QueueProgress, QueueProgress> change)
             => Save(scope, change).Bind(progress => IO.lift(() => meter.Report((progress.Batch.Completed, progress.Rendering
                 .Bind(id => Job.Entries.Find(entry => entry.Id == id))
-                .Map(entry => DarkroomWords.Write(LocalText.Culture, "Run.StatusBar", ("owner", nameof(Darkroom)), ("view", entry.Label)))
+                .Map(entry => Wording.Write(LocalText.Culture, "Run.StatusBar", ("owner", nameof(Darkroom)), ("view", entry.Label)))
                 .IfNone(nameof(Darkroom))))).OnMainThread);
 
         return happened => happened switch {
@@ -292,7 +292,7 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
 
     private Option<(string Caption, IO<Unit> Run)> ResumeAction(Option<WorkSummary> work)
         => work.Filter(static item => item.Status is WorkStatus.DeadLettered || item.HasCheckpoint)
-            .Map(item => (DarkroomWords.Write(LocalText.Culture, "Run.Resume"), Resume(item.Id, item.Partition, settings)));
+            .Map(item => (Wording.Write(LocalText.Culture, "Run.Resume"), Resume(item.Id, item.Partition, settings)));
 
     private IO<Unit> Succeeded(Option<RhinoDoc> origin, QueueProgress progress) {
         return from released in Job.ReleaseSnapshot | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)))
@@ -306,8 +306,8 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
 
         IO<Unit> Announce(int ready, Seq<(string Entry, string Reason)> skipped, Option<TaskCompletionSource<bool>> power)
             => NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Complete(ready, Job.Entries.Count, skipped, _picture),
-                power.Map(static _ => (Caption: DarkroomWords.Write(LocalText.Culture, "Picture.Cancel"), Run: After(None)))
-                    || origin.Map(doc => (Caption: DarkroomWords.Write(LocalText.Culture, "Morning.Review"), Run: QueueSession.Review(doc))), origin)
+                power.Map(static _ => (Caption: Wording.Write(LocalText.Culture, "Picture.Cancel"), Run: After(None)))
+                    || origin.Map(doc => (Caption: Wording.Write(LocalText.Culture, "Morning.Review"), Run: QueueSession.Review(doc))), origin)
                 .Bind(_ => power.Match(Some: Enable, None: () => unitIO))
                 .Ensuring(IO.lift(() => power.Iter(static enable => ignore(enable.TrySetResult(result: false)))));
 

@@ -28,36 +28,36 @@ namespace Darkroom.Grading.Masks;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class VariationTool {
-    internal static Fin<IO<Unit>> Open(DarkroomState room, Effect effect, Key setting)
-        => EffectVariation.Of(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting)).Bind(slots =>
+    internal static Fin<IO<Unit>> Open(Workspace workspace, Effect effect, Key setting)
+        => EffectVariation.Of(effect, setting).ToFin(Fault.Of(FinishingReason.Missing, setting)).Bind(slots =>
             (slots.Layers(effect).IsEmpty && !EffectVariation.HasMotion(effect, slots.Value.Key) && slots.Mode(effect) != VaryBy.Unlike
                 ? EffectVariation.Switched(effect, setting, VaryBy.Place, None)
-                : effect).Map(next => when(next != effect, room.Apply(new EffectEdit.Replace(next))).As()
-                    >> DarkroomState.Write(room.Document, view => view with { Tool = Some<PictureTool>(new PictureTool.Vary(effect.Id, setting)), Preview = None })));
+                : effect).Map(next => when(next != effect, workspace.Apply(new EffectEdit.Replace(next))).As()
+                    >> Workspace.Write(workspace.Document, view => view with { Tool = Some<PictureTool>(new PictureTool.Vary(effect.Id, setting)), Preview = None })));
 
-    internal static Seq<Row<DarkroomState>> Rows(DarkroomState room, PictureTool.Vary tool, Effect effect) {
+    internal static Seq<Row<Workspace>> Rows(Workspace workspace, PictureTool.Vary tool, Effect effect) {
         Option<EffectVariation> setting = EffectVariation.Of(effect, tool.Setting);
         VaryBy mode = setting.Map(slots => slots.Mode(effect)).IfNone(VaryBy.Place);
-        QuantityFormat format = RhinoQuantities.Of(room.Document);
-        Option<AnimationSeries> series = room.Chosen.Bind(static entry => entry.Series).Filter(static take => take.Count > 1 && take.Rate is > 0d and < double.PositiveInfinity);
+        QuantityFormat format = RhinoQuantities.Of(workspace.Document);
+        Option<AnimationSeries> series = workspace.Chosen.Bind(static entry => entry.Series).Filter(static take => take.Count > 1 && take.Rate is > 0d and < double.PositiveInfinity);
         Option<NodaTime.Duration> length = series.Map(static take => NodaTime.Duration.FromSeconds((take.Count - 1d) / take.Rate));
-        Option<UnitsNet.Length> depth = room.Picture.Sample(room.View.Spot).Bind(static result => result.Distance);
+        Option<UnitsNet.Length> depth = workspace.Picture.Sample(workspace.View.Spot).Bind(static result => result.Distance);
         Seq<Property<Effect, float>> scatter = EffectVariation.ScatterSettings(effect, tool.Setting);
         Option<string> range = setting.Bind(slots => slots.Range(effect, format));
-        Seq<Row<DarkroomState>> frames = (from take in series
-                                          from keys in setting.Bind(slots => EffectVariation.KeysAt(effect, slots.Value.Key))
-                                          select EndpointRows(effect.Id, tool.Setting).Add(FrameTrack(tool.Setting, take.Count, take.Rate, keys))).IfNone([]);
-        Option<string> Refusal(VaryBy choice) => (choice == VaryBy.Frames && length.IsNone, choice == VaryBy.Distance && !MaskTool.Available(room, PartBy.Distance)) switch {
-            (true, _) => Some(DarkroomWords.Write(format.Culture, "Refusal.Vary.Single")),
-            (_, true) => Some(DarkroomWords.Write(format.Culture, "Refusal.Vary.Depth")),
+        Seq<Row<Workspace>> frames = (from take in series
+                                      from keys in setting.Bind(slots => EffectVariation.KeysAt(effect, slots.Value.Key))
+                                      select EndpointRows(effect.Id, tool.Setting).Add(FrameTrack(tool.Setting, take.Count, take.Rate, keys))).IfNone([]);
+        Option<string> Refusal(VaryBy choice) => (choice == VaryBy.Frames && length.IsNone, choice == VaryBy.Distance && !MaskTool.Available(workspace, PartBy.Distance)) switch {
+            (true, _) => Some(Wording.Write(format.Culture, "Refusal.Vary.Single")),
+            (_, true) => Some(Wording.Write(format.Culture, "Refusal.Vary.Depth")),
             _ => None,
         };
         return [
             CoverageControls.Title(nameof(PictureTool.Vary), string.Join(' ', effect.Kind.Name, setting.Map(static slots => slots.Value.Name).IfNone(tool.Setting.Identifier)), range),
             .. toSeq(VaryBy.Items).Filter(choice => choice != VaryBy.Unlike || !scatter.IsEmpty)
-                .Map(Row<DarkroomState> (choice) => {
+                .Map(Row<Workspace> (choice) => {
                     Option<string> refusal = Refusal(choice);
-                    return Row.Change<DarkroomState>(DarkroomWords.Write(format.Culture, choice.Caption),
+                    return Row.Change<Workspace>(Wording.Write(format.Culture, choice.Caption),
                         state => refusal.Match(Some: static reason => Error.New(reason),
                             None: () => state.Edited(effect.Id, current => EffectVariation.Switched(current, tool.Setting, choice, depth, length)))) with {
                         Emphasis = choice == mode ? Emphasis.Primary : Emphasis.Standard,
@@ -65,41 +65,41 @@ internal static class VariationTool {
                     };
                 }),
             .. mode == VaryBy.Unlike ? ScatterRows(effect.Id, scatter) : mode == VaryBy.Frames ? frames : [],
-            Row.Change<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Vary.Swap"), state => state.Edited(effect.Id, current => EffectVariation.Swapped(current, tool.Setting))) with {
+            Row.Change<Workspace>(Wording.Write(LocalText.Culture, "Vary.Swap"), state => state.Edited(effect.Id, current => EffectVariation.Swapped(current, tool.Setting))) with {
                 Shown = _ => range.IsSome && mode != VaryBy.Unlike && (mode != VaryBy.Frames || length.IsSome),
             },
-            Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Vary.One"), state => CoverageControls.Leaving(state, effect.Id, current => EffectVariation.Flattened(current, tool.Setting))),
+            Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Vary.One"), state => CoverageControls.Leaving(state, effect.Id, current => EffectVariation.Flattened(current, tool.Setting))),
             CoverageControls.Done,
         ];
     }
 
-    internal static Widget Drawn(WidgetState<DarkroomState> room, GradedFrame frame, Key setting, Effect effect)
+    internal static Widget Drawn(WidgetState<Workspace> workspace, GradedFrame frame, Key setting, Effect effect)
         => EffectVariation.Of(effect, setting).Filter(slots => slots.Mode(effect) != VaryBy.Frames && slots.Mode(effect) != VaryBy.Unlike)
             .Bind(slots => slots.Layers(effect).Head).Map(layer => layer.Source switch {
-                CoverageSource.Ramp ramp => Ramp(room, frame.Camera.Sheet, effect, setting, ramp),
-                CoverageSource.Distance range when MaskTool.Available(room.Value, PartBy.Distance) => CoverageControls.FloorLines(frame, room.Of(VaryingSource(
+                CoverageSource.Ramp ramp => Ramp(workspace, frame.Camera.Sheet, effect, setting, ramp),
+                CoverageSource.Distance range when MaskTool.Available(workspace.Value, PartBy.Distance) => CoverageControls.FloorLines(frame, workspace.Of(VaryingSource(
                     effect.Id, setting, new Key.Named(nameof(CoverageSource.Distance)), nameof(CoverageSource.Distance), CoverageControls.DistanceScale, range,
                     static (_, source) => Some((source.Near, source.Far)), static (current, _, pair) => CoverageControls.DistanceEnded(current, pair))),
-                    (at, first) => DarkroomWords.Write(LocalText.Culture, "Vary.AtDistance", ("value",
-                        EndText(room.Value, effect, setting, first)), ("distance", MaskTool.Distance(room.Value, at)))),
-                CoverageSource.Light light => Lights(room, frame.Camera.Sheet, effect.Id, setting, light),
-                CoverageSource.Clouds clouds => Patches(room, frame.Camera.Sheet, effect.Id, setting, clouds),
+                    (at, first) => Wording.Write(LocalText.Culture, "Vary.AtDistance", ("value",
+                        EndText(workspace.Value, effect, setting, first)), ("distance", MaskTool.Distance(workspace.Value, at)))),
+                CoverageSource.Light light => Lights(workspace, frame.Camera.Sheet, effect.Id, setting, light),
+                CoverageSource.Clouds clouds => Patches(workspace, frame.Camera.Sheet, effect.Id, setting, clouds),
                 CoverageSource.Shape or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Elevation or CoverageSource.Distance
                     or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
             }).IfNone(Widget.Empty);
 
-    private static Widget Ramp(WidgetState<DarkroomState> room, Rectangle3d sheet, Effect effect, Key setting, CoverageSource.Ramp initial) {
-        Bound<UnitLine> line = room.Of(VaryingSource(effect.Id, setting, new Key.Named(nameof(CoverageSource.Ramp.Along)),
-            DarkroomWords.Write(RhinoQuantities.Of(room.Document).Culture, "Vary.Place"), Scale.Free, initial,
+    private static Widget Ramp(WidgetState<Workspace> workspace, Rectangle3d sheet, Effect effect, Key setting, CoverageSource.Ramp initial) {
+        Bound<UnitLine> line = workspace.Of(VaryingSource(effect.Id, setting, new Key.Named(nameof(CoverageSource.Ramp.Along)),
+            Wording.Write(RhinoQuantities.Of(workspace.Document).Culture, "Vary.Place"), Scale.Free, initial,
             static (_, source) => Some(source.Along), static (layer, source, along) => layer with { Source = source with { Along = along } }));
         UnitLine place = line.Value.IfNone(initial.Along);
         bool firstStrong = EffectVariation.Of(effect, setting).Bind(slots => slots.EndValues(effect)).Exists(ends => double.Abs(ends.First) > double.Abs(ends.Second));
-        return CoverageControls.RampAxis(sheet, line, place, firstStrong) + ViewEnds(room, sheet, effect.Id, setting, place);
+        return CoverageControls.RampAxis(sheet, line, place, firstStrong) + ViewEnds(workspace, sheet, effect.Id, setting, place);
     }
 
-    private static Widget ViewEnds(WidgetState<DarkroomState> room, Rectangle3d sheet, Guid id, Key setting, UnitLine line)
+    private static Widget ViewEnds(WidgetState<Workspace> workspace, Rectangle3d sheet, Guid id, Key setting, UnitLine line)
         => Monoid.combine(Seq(line.From, line.To).Map((point, index) => {
-            Bound<double> value = room.Of(Endpoint(id, setting, index));
+            Bound<double> value = workspace.Of(Endpoint(id, setting, index));
             Point3d at = sheet.PointAt(point);
             Plane plane = sheet.Plane with { Origin = at };
             Readout field = new(new ReadoutRun.Field(value, value.Domain is Domain<double>.Measured measured ? measured.Scale.Notation : Scale.Free.Notation));
@@ -112,16 +112,16 @@ internal static class VariationTool {
             };
         }));
 
-    private static Seq<Row<DarkroomState>> ScatterRows(Guid id, Seq<Property<Effect, float>> fields)
-        => fields.Map(Row<DarkroomState> (property) => new Field<DarkroomState, float>(property.Under<DarkroomState>(
-            room => room.Stack.Find(id),
-            (room, next) => room.Stack.Applied(new EffectEdit.Replace(next)).Map(stack => room with { Stack = stack }))));
+    private static Seq<Row<Workspace>> ScatterRows(Guid id, Seq<Property<Effect, float>> fields)
+        => fields.Map(Row<Workspace> (property) => new Field<Workspace, float>(property.Under<Workspace>(
+            workspace => workspace.Stack.Find(id),
+            (workspace, next) => workspace.Stack.Applied(new EffectEdit.Replace(next)).Map(stack => workspace with { Stack = stack }))));
 
-    private static Seq<Row<DarkroomState>> EndpointRows(Guid id, Key setting)
-        => Seq<Row<DarkroomState>>(new Field<DarkroomState, double>(Endpoint(id, setting, 0)), new Field<DarkroomState, double>(Endpoint(id, setting, 1)));
+    private static Seq<Row<Workspace>> EndpointRows(Guid id, Key setting)
+        => Seq<Row<Workspace>>(new Field<Workspace, double>(Endpoint(id, setting, 0)), new Field<Workspace, double>(Endpoint(id, setting, 1)));
 
-    private static Field<DarkroomState, int> FrameTrack(Key setting, int count, double rate, MotionCurve.Keys keys)
-        => Row.Of(static (DarkroomState state) => state.View.Moment) with {
+    private static Field<Workspace, int> FrameTrack(Key setting, int count, double rate, MotionCurve.Keys keys)
+        => Row.Of(static (Workspace state) => state.View.Moment) with {
             Control = new FieldForm<int>.Drawn(bound => {
                 int last = count - 1;
                 Key key = new Key.Named(nameof(VaryBy.Frames)).Under(setting);
@@ -138,35 +138,35 @@ internal static class VariationTool {
             }),
         };
 
-    private static Property<DarkroomState, double> Endpoint(Guid id, Key setting, int index)
-        => DarkroomState.Control(id, setting.Under(new Key.Ordinal((uint)index)), index is 0 ? "A" : "B", Scale.Free,
+    private static Property<Workspace, double> Endpoint(Guid id, Key setting, int index)
+        => Workspace.Control(id, setting.Under(new Key.Ordinal((uint)index)), index is 0 ? "A" : "B", Scale.Free,
             effect => EffectVariation.Of(effect, setting).Bind(slots => slots.EndValues(effect)).Map(pair => index is 0 ? pair.First : pair.Second),
-            (effect, value) => from slots in EffectVariation.Of(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
+            (effect, value) => from slots in EffectVariation.Of(effect, setting).ToFin(Fault.Of(FinishingReason.Missing, setting))
                                from prior in slots.EndValues(effect).ToFin(Fault.Of(SkiaReason.Unfit, setting))
                                from next in slots.WrittenEnds(effect, index is 0 ? (value, prior.Second) : (prior.First, value))
                                select next) with {
-            Domain = room => new Domain<double>.Measured(room.Stack.Find(id).Bind(effect => EffectVariation.Of(effect, setting)
+            Domain = workspace => new Domain<double>.Measured(workspace.Stack.Find(id).Bind(effect => EffectVariation.Of(effect, setting)
                 .Map(slots => slots.Value.Measure(effect).IfNone(Scale.Free))).IfNone(Scale.Free)),
         };
 
-    private static string EndText(DarkroomState room, Effect effect, Key setting, bool first)
+    private static string EndText(Workspace workspace, Effect effect, Key setting, bool first)
         => (from slots in EffectVariation.Of(effect, setting)
             from ends in slots.EndValues(effect)
-            select RhinoQuantities.Of(room.Document).Write(slots.Value.Measure(effect).IfNone(Scale.Free).Notation, first ? ends.First : ends.Second)).IfNone(setting.Identifier);
+            select RhinoQuantities.Of(workspace.Document).Write(slots.Value.Measure(effect).IfNone(Scale.Free).Notation, first ? ends.First : ends.Second)).IfNone(setting.Identifier);
 
-    private static Widget Lights(WidgetState<DarkroomState> room, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Light initial)
+    private static Widget Lights(WidgetState<Workspace> workspace, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Light initial)
         => CoverageControls.LightBar(sheet, Seq<(string Label, Func<LevelRange, float> Read)>(("A", static range => range.Low), ("B", static range => range.High))
-            .Map((end, index) => room.Of(VaryingSource(id, setting, new Key.Ordinal((uint)index), end.Label, CoverageControls.LightStops, initial,
+            .Map((end, index) => workspace.Of(VaryingSource(id, setting, new Key.Ordinal((uint)index), end.Label, CoverageControls.LightStops, initial,
                 (_, light) => Some(CoverageControls.StopsAt(end.Read(light.Levels))), (layer, light, stops) => CoverageControls.LightEnded(layer, light, index, stops)))));
 
-    private static Widget Patches(WidgetState<DarkroomState> room, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Clouds initial) {
-        CultureInfo culture = RhinoQuantities.Of(room.Document).Culture;
-        Bound<float> size = room.Of(VaryingSource(id, setting, new Key.Named(nameof(NoiseSource.ScaleX)),
-            DarkroomWords.Write(culture, "Vary.PatchSize"), Scale.Percent.Within(0.01d, 1d), initial,
+    private static Widget Patches(WidgetState<Workspace> workspace, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Clouds initial) {
+        CultureInfo culture = RhinoQuantities.Of(workspace.Document).Culture;
+        Bound<float> size = workspace.Of(VaryingSource(id, setting, new Key.Named(nameof(NoiseSource.ScaleX)),
+            Wording.Write(culture, "Vary.PatchSize"), Scale.Percent.Within(0.01d, 1d), initial,
             static (_, clouds) => Some((float)clouds.Noise.ScaleX),
             static (layer, clouds, next) => Resized(clouds, next).Map(source => layer with { Source = source })));
-        Bound<float> softness = room.Of(VaryingSource(id, setting, new Key.Named(nameof(Octaves.Roughness)),
-            DarkroomWords.Write(culture, "Vary.Softness"), Scale.Percent, initial,
+        Bound<float> softness = workspace.Of(VaryingSource(id, setting, new Key.Named(nameof(Octaves.Roughness)),
+            Wording.Write(culture, "Vary.Softness"), Scale.Percent, initial,
             static (_, clouds) => clouds.Noise.Basis is NoiseBasis.Perlin perlin ? Some(1f - perlin.Noise.Octaves.Roughness) : None,
             static (layer, clouds, next) => Softened(clouds, next).Map(source => layer with { Source = source })));
         Plane plane = sheet.Plane with { Origin = sheet.PointAt(0.5d, 0.5d) };
@@ -185,13 +185,13 @@ internal static class VariationTool {
             ? noise.WithRoughness(1f - share).Map(basis => clouds with { Noise = clouds.Noise with { Basis = new NoiseBasis.Perlin(basis) } })
             : clouds;
 
-    private static Property<DarkroomState, TValue> VaryingSource<TSource, TValue>(
+    private static Property<Workspace, TValue> VaryingSource<TSource, TValue>(
         Guid id, Key setting, Key control, string name, Scale scale, TSource initial,
         Func<CoverageLayer, TSource, Option<TValue>> read, Func<CoverageLayer, TSource, TValue, Fin<CoverageLayer>> write)
         where TSource : CoverageSource where TValue : notnull
-        => DarkroomState.Control(id, control.Under(setting), name, scale,
+        => Workspace.Control(id, control.Under(setting), name, scale,
             effect => ReadSource(EffectVariation.Layers(effect, setting), initial, read),
-            (effect, value) => from slots in EffectVariation.Of(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
+            (effect, value) => from slots in EffectVariation.Of(effect, setting).ToFin(Fault.Of(FinishingReason.Missing, setting))
                                let layers = slots.Layers(effect)
                                from current in layers.Head.Bind(static layer => layer.Source is TSource source ? Some((Layer: layer, Source: source)) : None)
                                    .ToFin(Fault.Of(SkiaReason.Unfit, setting))

@@ -14,10 +14,12 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
-using Rasm.Storage.Files;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.Solutions;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -119,7 +121,7 @@ public closed record DocumentEdit {
             target.OnLayoutChanged();
             target.Attributes?.InvalidateLayout();
         }, static document => Optional(Editor.Instance?.Canvas).Filter(canvas => ReferenceEquals(canvas.Document, document)).Iter(static canvas => canvas.Invalidate())),
-        (Effects.ExpireSolution, Effects.ExpireSolution | Effects.InvalidateSolution, static target => target.Expire(), Solutions.Schedule),
+        (Effects.ExpireSolution, Effects.ExpireSolution | Effects.InvalidateSolution, static target => target.Expire(), DocumentSolutions.Schedule),
         (Effects.ExpireDisplay, Effects.ExpireDisplay | Effects.InvalidateDisplay, static target => target.OnDisplayChanged(), static document => document.Display.UpdateDisplay()),
     ];
 

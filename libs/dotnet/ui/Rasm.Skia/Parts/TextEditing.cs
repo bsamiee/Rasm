@@ -111,7 +111,7 @@ public closed partial record Part {
                 TextMove.Left or TextMove.Right when !extend && start < end => (forward ? end : start, CaretAffinity.Leading),
                 TextMove.DocumentStart => (0, CaretAffinity.Leading),
                 TextMove.DocumentEnd => (current.Length, CaretAffinity.Trailing),
-                TextMove.LineStart or TextMove.LineEnd => Within(),
+                TextMove.LineLeft or TextMove.LineRight or TextMove.LineStart or TextMove.LineEnd => Within(),
                 TextMove.Up or TextMove.Down when caret.Exists(held => forward ? held.Caret.Line < held.Leaf.Set.Lines.Count - 1 : held.Caret.Line > 0) => Within(),
                 TextMove.Up or TextMove.Down => Facing(leaves.Filter(held => forward ? held.Start > high : held.End < low), 0f),
                 TextMove.PageUp or TextMove.PageDown => Facing(leaves, (forward ? 1f : -1f) * aim.Owner.Path.Inits.Rev().Choose(aim.Tree.ScrollerAt)

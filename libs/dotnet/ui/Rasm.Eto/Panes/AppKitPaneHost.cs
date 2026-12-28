@@ -39,13 +39,15 @@ public sealed record KeyGuardContext(NSEvent Event, Option<NSResponder> FirstRes
         ((char)NSFunctionKey.DownArrow, ConsoleKey.DownArrow));
 
     public static Option<(KeyName Key, KeyModifiers Modifiers)> Keyed(NSEvent theEvent)
-        => (Keypad(theEvent) || (theEvent.CharactersIgnoringModifiers switch {
-            [var written, ..] => Some((NSFunctionKey)written switch {
-                >= NSFunctionKey.F1 and <= NSFunctionKey.F24 => ConsoleKey.F1 + (written - (char)NSFunctionKey.F1),
-                _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
-            }),
-            _ => Option<KeyName>.None,
-        })).Map(key => (key, AppKitPaneView.Modifiers(theEvent.ModifierFlags)));
+        => (Keypad(theEvent) || ((theEvent.ModifierFlags.HasFlag(NSEventModifierMask.CommandKeyMask)
+            ? theEvent.GetCharacters(NSEventModifierFlags.Command | (NSEventModifierFlags)(theEvent.ModifierFlags & NSEventModifierMask.ShiftKeyMask))
+            : theEvent.CharactersIgnoringModifiers) switch {
+                [var written, ..] => Some((NSFunctionKey)written switch {
+                    >= NSFunctionKey.F1 and <= NSFunctionKey.F24 => ConsoleKey.F1 + (written - (char)NSFunctionKey.F1),
+                    _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
+                }),
+                _ => Option<KeyName>.None,
+            })).Map(key => (key, AppKitPaneView.Modifiers(theEvent.ModifierFlags)));
 
     internal static Option<KeyName> Keypad(NSEvent theEvent)
         => theEvent.KeyCode switch {

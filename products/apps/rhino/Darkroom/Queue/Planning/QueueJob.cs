@@ -118,7 +118,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
             };
         }).OnMainThread;
 
-    public static IO<QueueJob> Read(FilePath path) => FilePublication.Read(path, Codec).Bind(found => IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path))));
+    public static IO<QueueJob> Read(FilePath path) => FilePublication.Read(path, Codec).Bind(found => IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, path))));
 
     internal HashMap<Guid, EncodedBytes> GradesAt(Option<QueueProgress> checkpoint)
         => checkpoint.Fold(Grades, static (grades, progress) => grades.AddOrUpdateRange(progress.Grades.AsIterable()));
@@ -177,7 +177,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
            ])
            from paths in IO.lift(placed.Map(static row => row.Path) switch {
                [var model, var job, var schema] => Fin.Succ((Model: model, Job: job, Schema: schema)),
-               var other => Fault.Of(DarkroomReason.Missing, other),
+               var other => Fault.Of(FinishingReason.Missing, other),
            })
            let packed = this with { Model = Some(paths.Model), Origin = Origin || Model, Output = delivery, Author = Some(author) }
            from staged in new FolderAddress(paths.Job.Folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store =>

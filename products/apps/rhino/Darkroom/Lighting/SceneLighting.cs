@@ -36,15 +36,15 @@ internal sealed record LightPlacement(Point3d Origin, Func<Point3d, Fin<LightSha
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SceneLighting {
-    internal static Command<DarkroomState> AimAtSample { get; } = Row.Run<DarkroomState>(Word(LocalText.Culture, "AimSample"), static room =>
-        Picking(room, from sample in IO.lift(Sample(room).ToFin(Fault.Of(RhinoReason.Unavailable, nameof(AimAtSample))))
-                      from lamp in Selected(room, aiming: true)
-                      from changes in DocumentEvents.Diff(room.Document, sample.Stamp)
-                      from current in IO.lift(() => Fault.Unless(Aligned(changes, sample.Ray, room.Document.ModelAbsoluteTolerance)
-                          && sample.Unit == room.Document.ModelUnits, RhinoReason.Mismatched, sample.Ray.To)).OnMainThread
-                      from aimed in Committed(room.Document, "Aim", Lights.AimAt(room.Document, lamp.Id, sample.Ray.To))
-                      select unit))
-        with { Shown = static room => CanEdit(room) && Sample(room).IsSome };
+    internal static Command<Workspace> AimAtSample { get; } = Row.Run<Workspace>(Word(LocalText.Culture, "AimSample"), static workspace =>
+        Picking(workspace, from sample in IO.lift(Sample(workspace).ToFin(Fault.Of(RhinoReason.Unavailable, nameof(AimAtSample))))
+                           from lamp in Selected(workspace, aiming: true)
+                           from changes in DocumentEvents.Diff(workspace.Document, sample.Stamp)
+                           from current in IO.lift(() => Fault.Unless(Aligned(changes, sample.Ray, workspace.Document.ModelAbsoluteTolerance)
+                               && sample.Unit == workspace.Document.ModelUnits, RhinoReason.Mismatched, sample.Ray.To)).OnMainThread
+                           from aimed in Committed(workspace.Document, "Aim", Lights.AimAt(workspace.Document, lamp.Id, sample.Ray.To))
+                           select unit))
+        with { Shown = static workspace => CanEdit(workspace) && Sample(workspace).IsSome };
 
     internal static StateSource<Seq<LightState>> Source(RhinoDoc doc)
         => new(Lights.Read(doc).Map(static lights => Seq(lights)), (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
@@ -59,16 +59,16 @@ internal static class SceneLighting {
                           >> when(lamp.Old.Solo != lamp.Next.Solo, Lights.Solo(doc, lamp.Next.Id, lamp.Next.Solo)).As()), new Redraw.AllViews()).Map(unit)).As()
                       select unit);
 
-    internal static Option<LightState> Focused(DarkroomState room)
-        => room.View.SceneLight.Bind(id => room.SceneLights.Find(light => light.Id == id));
+    internal static Option<LightState> Focused(Workspace workspace)
+        => workspace.View.SceneLight.Bind(id => workspace.SceneLights.Find(light => light.Id == id));
 
     internal static IO<Unit> Focus(RhinoDoc doc, Option<Guid> light)
-        => DarkroomState.Write(doc, view => view with {
+        => Workspace.Write(doc, view => view with {
             SceneLight = light,
             ViewportComparison = light.IsSome ? None : view.ViewportComparison,
         });
 
-    internal static bool CanEdit(DarkroomState room) => room.CanRender && !room.Run.Paused && InModel(room.Document);
+    internal static bool CanEdit(Workspace workspace) => workspace.CanRender && !workspace.Run.Paused && InModel(workspace.Document);
 
     internal static bool InModel(RhinoDoc doc)
         => Optional(doc.Views.ActiveView?.ActiveViewport).Exists(static port => Viewports.SpaceIn(Some(port)) == Space.Model);
@@ -79,38 +79,38 @@ internal static class SceneLighting {
             || mode.DisplayAttributes.LightingScheme is DisplayPipelineAttributes.LightingSchema.SceneLighting);
     }
 
-    internal static IO<Unit> Preview(DarkroomState room)
-        => Viewports.With(room.Document, new ViewportTarget.Active(), view =>
-            Commits.Drawn(room.Document, new Redraw.View(view.View), DisplayModes.Select(view.Viewport, DisplayModeDescription.RenderedId)));
+    internal static IO<Unit> Preview(Workspace workspace)
+        => Viewports.With(workspace.Document, new ViewportTarget.Active(), view =>
+            Commits.Drawn(workspace.Document, new Redraw.View(view.View), DisplayModes.Select(view.Viewport, DisplayModeDescription.RenderedId)));
 
-    internal static bool HasOlderPicture(DarkroomState room)
-        => room.Picture.Frame.IsSome && room.Picture.Active.IsNone && (room.Picture.Changes.Scene &
+    internal static bool HasOlderPicture(Workspace workspace)
+        => workspace.Picture.Frame.IsSome && workspace.Picture.Active.IsNone && (workspace.Picture.Changes.Scene &
             (SceneInvalidation.Light | SceneInvalidation.Environment | SceneInvalidation.Sun | SceneInvalidation.Skylight)) is not SceneInvalidation.None;
 
-    internal static string Word(CultureInfo culture, string key) => DarkroomWords.Write(culture, $"SceneLight.{key}");
+    internal static string Word(CultureInfo culture, string key) => Wording.Write(culture, $"SceneLight.{key}");
 
-    internal static IO<Unit> Find(DarkroomState room)
-        => Picking(room, Selected(room, aiming: false).Bind(lamp => Focus(room.Document, Some(lamp.Id))));
+    internal static IO<Unit> Find(Workspace workspace)
+        => Picking(workspace, Selected(workspace, aiming: false).Bind(lamp => Focus(workspace.Document, Some(lamp.Id))));
 
-    internal static IO<Unit> Edit(DarkroomState room, LightState lamp, string label,
+    internal static IO<Unit> Edit(Workspace workspace, LightState lamp, string label,
         Func<LightShape, double, Option<LightPlacement>> locate)
-        => Picking(room, Manipulate(room.Document, lamp, label, locate));
+        => Picking(workspace, Manipulate(workspace.Document, lamp, label, locate));
 
-    internal static IO<Unit> Change(DarkroomState room, LightState lamp, string key, Step<Light> change)
-        => Committed(room.Document, key, Lights.Edit(room.Document, lamp.Id, change with {
+    internal static IO<Unit> Change(Workspace workspace, LightState lamp, string key, Step<Light> change)
+        => Committed(workspace.Document, key, Lights.Edit(workspace.Document, lamp.Id, change with {
             Run = light => IO.lift(Fault.Unless(light.LightStyle == lamp.Spec.Shape.Style, RhinoReason.Mismatched, lamp.Id)) >> change.Run(light),
             Holds = change.Holds.Map<Func<Light, bool>>(holds => light => light.LightStyle == lamp.Spec.Shape.Style && holds(light)),
         }));
 
-    internal static IO<Unit> Number(DarkroomState room, LightState lamp, string key, Scale scale, double initial, Func<double, Step<Light>> change)
-        => Picking(room, Prompt.Of(Word(LocalText.Culture, key), new ValueRequest<double>(new Domain<double>.Measured(scale)) { Default = Some(initial) },
-            entered => entered.GotDefault ? unitIO : Change(room, lamp, key, change(entered.Value))).Ask(room.Document));
+    internal static IO<Unit> Number(Workspace workspace, LightState lamp, string key, Scale scale, double initial, Func<double, Step<Light>> change)
+        => Picking(workspace, Prompt.Of(Word(LocalText.Culture, key), new ValueRequest<double>(new Domain<double>.Measured(scale)) { Default = Some(initial) },
+            entered => entered.GotDefault ? unitIO : Change(workspace, lamp, key, change(entered.Value))).Ask(workspace.Document));
 
-    internal static IO<Unit> SetColor(DarkroomState room, LightState lamp, Color initial)
+    internal static IO<Unit> SetColor(Workspace workspace, LightState lamp, Color initial)
         => IO.lift(() => {
             Color color = initial;
             return Rhino.UI.Dialogs.ShowColorDialog(ref color, includeButtonColors: false, dialogTitle: Word(LocalText.Culture, "Color")) ? Some(color) : None;
-        }).OnMainThread.Bind(chosen => chosen.Map(color => Change(room, lamp, "Color",
+        }).OnMainThread.Bind(chosen => chosen.Map(color => Change(workspace, lamp, "Color",
             Step.Set(static (Light light) => light.Diffuse, static (light, diffuse) => light.Diffuse = diffuse, color))).IfNone(unitIO));
 
     internal static Wacton.Unicolour.Temperature Correlated(Color color) => new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B).Temperature;
@@ -123,36 +123,36 @@ internal static class SceneLighting {
             light.Diffuse = Color.FromArgb(emission.R, emission.G, emission.B);
         }));
 
-    internal static IO<Unit> Rename(DarkroomState room, LightState lamp)
-        => Picking(room, Prompt.Of(Word(LocalText.Culture, "Rename"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
+    internal static IO<Unit> Rename(Workspace workspace, LightState lamp)
+        => Picking(workspace, Prompt.Of(Word(LocalText.Culture, "Rename"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
             Default = lamp.Spec.Name,
             Entry = TextEntry.Literal,
-        }, entered => entered.GotDefault ? unitIO : Change(room, lamp, "Rename",
-            Step.Set(static (Light light) => light.Name, static (light, name) => light.Name = name, entered.Value.Trim()))).Ask(room.Document));
+        }, entered => entered.GotDefault ? unitIO : Change(workspace, lamp, "Rename",
+            Step.Set(static (Light light) => light.Name, static (light, name) => light.Name = name, entered.Value.Trim()))).Ask(workspace.Document));
 
-    internal static IO<Unit> Duplicate(DarkroomState room, LightState lamp)
-        => Picking(room, from plan in IO.lift(() => Move(lamp.Spec.Shape, room.Document.ModelAbsoluteTolerance)
+    internal static IO<Unit> Duplicate(Workspace workspace, LightState lamp)
+        => Picking(workspace, from plan in IO.lift(() => Move(lamp.Spec.Shape, workspace.Document.ModelAbsoluteTolerance)
                              .ToFin(Fault.Of(RhinoReason.Unavailable, lamp.Id))).OnMainThread
-                         from shape in Pick(room.Document, "Duplicate", plan, Some(lamp.Id), Hue(lamp))
-                         from copy in Commits.Commit(room.Document, Word(LocalText.Culture, "Duplicate"), Lights.Duplicate(room.Document, lamp.Id,
-                             Unchanged(lamp, shape.Written())))
-                         from focused in Focus(room.Document, Some(copy.Value))
-                         select unit);
+                              from shape in Pick(workspace.Document, "Duplicate", plan, Some(lamp.Id), Hue(lamp))
+                              from copy in Commits.Commit(workspace.Document, Word(LocalText.Culture, "Duplicate"), Lights.Duplicate(workspace.Document, lamp.Id,
+                                  Unchanged(lamp, shape.Written())))
+                              from focused in Focus(workspace.Document, Some(copy.Value))
+                              select unit);
 
-    internal static IO<Unit> Remove(DarkroomState room, LightState lamp)
-        => Committed(room.Document, "Remove", Lights.Remove(room.Document, lamp.Id)) >> Focus(room.Document, None);
+    internal static IO<Unit> Remove(Workspace workspace, LightState lamp)
+        => Committed(workspace.Document, "Remove", Lights.Remove(workspace.Document, lamp.Id)) >> Focus(workspace.Document, None);
 
-    internal static IO<Unit> Add(DarkroomState room, LightStyle style)
-        => Picking(room, from defaults in use(() => new Light { LightStyle = style })
+    internal static IO<Unit> Add(Workspace workspace, LightStyle style)
+        => Picking(workspace, from defaults in use(() => new Light { LightStyle = style })
                              .Bind(light => IO.lift(() => LightSpec.Of(light).Bind(found => found.ToFin(Fault.Of(RhinoReason.Unsupported, style)))))
                              .Bracket().OnMainThread
-                         from source in PickPoint(room.Document, "PlaceSource")
-                         from tolerance in IO.lift(() => room.Document.ModelAbsoluteTolerance).OnMainThread
-                         from shape in Place(room.Document, defaults.Shape, source, tolerance)
-                         from created in Commits.Commit(room.Document, Word(LocalText.Culture, "Add"), Lights.Put(room.Document, None,
-                             defaults with { Shape = shape, Enabled = true }))
-                         from focused in Focus(room.Document, Some(created.Value))
-                         select unit);
+                              from source in PickPoint(workspace.Document, "PlaceSource")
+                              from tolerance in IO.lift(() => workspace.Document.ModelAbsoluteTolerance).OnMainThread
+                              from shape in Place(workspace.Document, defaults.Shape, source, tolerance)
+                              from created in Commits.Commit(workspace.Document, Word(LocalText.Culture, "Add"), Lights.Put(workspace.Document, None,
+                                  defaults with { Shape = shape, Enabled = true }))
+                              from focused in Focus(workspace.Document, Some(created.Value))
+                              select unit);
 
     internal static Color Hue(LightState lamp) => lamp.Spec.Color is Color diffuse ? diffuse : Color.White;
 
@@ -172,7 +172,7 @@ internal static class SceneLighting {
            from saved in when(shape != lamp.Spec.Shape, Committed(doc, label, Lights.Edit(doc, lamp.Id, Unchanged(lamp, shape.Written())))).As()
            select unit;
 
-    private static IO<LightState> Selected(DarkroomState room, bool aiming)
+    private static IO<LightState> Selected(Workspace workspace, bool aiming)
         => Prompt.Of(Word(LocalText.Culture, aiming ? "PickAimable" : "PickLight"), new ObjectRequest(ObjectType.Light) {
             Scope = SelectionScope.None,
             PreSelect = false,
@@ -182,22 +182,22 @@ internal static class SceneLighting {
                 IsReference: false, IsLocked: false, Attributes.Space: ActiveSpace.ModelSpace,
             } && geometry is Light light && (!aiming || LightAim.Of(light).IsSome)),
         }, refs => from id in IO.lift(refs.Head.Map(static held => held.ObjectId).ToFin(Fault.Of(RhinoReason.Missing, nameof(LightObject))))
-                   from current in Lights.Read(room.Document)
+                   from current in Lights.Read(workspace.Document)
                    from light in IO.lift(current.Find(candidate => candidate.Id == id && candidate.Editable)
                        .ToFin(Fault.Of(RhinoReason.Unwritable, id)))
-                   select light).Ask(room.Document);
+                   select light).Ask(workspace.Document);
 
-    private static IO<T> Picking<T>(DarkroomState room, IO<T> work)
-        => DarkroomState.PickingCamera(room.Document, MainLoop.Turn
-            >> IO.lift(() => Fault.Unless(RhinoDoc.ActiveDoc?.RuntimeSerialNumber == room.Document.RuntimeSerialNumber
-                && CanEdit(room), RhinoReason.Unavailable, room.Document.RuntimeSerialNumber)).OnMainThread
-            >> IO.lift(() => RhinoApp.SetFocusToMainWindow(room.Document)).OnMainThread >> work);
+    private static IO<T> Picking<T>(Workspace workspace, IO<T> work)
+        => Workspace.PickingCamera(workspace.Document, MainLoop.Turn
+            >> IO.lift(() => Fault.Unless(RhinoDoc.ActiveDoc?.RuntimeSerialNumber == workspace.Document.RuntimeSerialNumber
+                && CanEdit(workspace), RhinoReason.Unavailable, workspace.Document.RuntimeSerialNumber)).OnMainThread
+            >> IO.lift(() => RhinoApp.SetFocusToMainWindow(workspace.Document)).OnMainThread >> work);
 
-    private static Option<(Line Ray, DocumentStamp Stamp, LengthUnit Unit)> Sample(DarkroomState room)
-        => from frame in room.Picture.Frame
+    private static Option<(Line Ray, DocumentStamp Stamp, LengthUnit Unit)> Sample(Workspace workspace)
+        => from frame in workspace.Picture.Frame
            from stamp in frame.Stamp
-           where !room.Walking && InModel(room.Document)
-           from target in frame.SurfaceAt(room.View.Spot)
+           where !workspace.Walking && InModel(workspace.Document)
+           from target in frame.SurfaceAt(workspace.View.Spot)
            let camera = frame.Camera
            let fromCamera = target - camera.Pose.Frame.Origin
            let depth = -(fromCamera * camera.Pose.Frame.ZAxis)
@@ -205,8 +205,8 @@ internal static class SceneLighting {
                ? target + (depth - camera.Window.Near) * camera.Pose.Frame.ZAxis
                : camera.Pose.Frame.Origin + fromCamera * (camera.Window.Near / depth)
            let ray = new Line(near, target)
-           where depth > 0d && ray.IsValid && Aligned(room.Picture.Changes, ray, room.Document.ModelAbsoluteTolerance)
-               && camera.Unit == room.Document.ModelUnits
+           where depth > 0d && ray.IsValid && Aligned(workspace.Picture.Changes, ray, workspace.Document.ModelAbsoluteTolerance)
+               && camera.Unit == workspace.Document.ModelUnits
            select (ray, stamp, camera.Unit);
 
     private static bool Aligned(DocumentChanges changes, Line ray, double tolerance)

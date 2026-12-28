@@ -7,10 +7,10 @@ using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Ports;
+using Rasm.Grasshopper.Files;
+using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
-using Rasm.Grasshopper.Types;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -107,7 +107,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from stream in use(() => new MemoryStream(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null)))
             from reopened in new GrasshopperSource.Content(stream).Open(new Opening())
             let restored = Assert.IsType<ModularComponent>(reopened.Objects.Find(graph.Component.InstanceId), exactMatch: false)
-            from solved in Solutions.Solve(reopened, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve(reopened, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Tree<double> output = Definition.Output<double>(restored);
                 Assert.Equal(paths, output.Paths);
@@ -124,17 +124,17 @@ public sealed class WidgetTests(Fixtures fixtures) {
             let link = Assert.Single(Assert.IsType<ModularComponent>(graph.Component, exactMatch: false).ModularInputs.OptionalParameters)
             from shown in DocumentEdit.Apply(graph.Document, ("Show", link.Nomen.Name), new DocumentEdit.Sides(graph.Component, new SideEdit.Show(link, Shown: true)))
             from assigned in DocumentEdit.Apply(graph.Document, ("Set", link.Nomen.Name), new DocumentEdit.Assign(link, Garden.TreeFromList([17d])))
-            from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from first in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from undo in IO.lift(() => {
                 Assert.Equal([34d, 14d], Definition.Output<double>(graph.Component).AllItems);
                 graph.Document.Undo.Undo();
             }).OnMainThread
-            from original in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from original in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from redo in IO.lift(() => {
                 Assert.Equal([4d, 14d], Definition.Output<double>(graph.Component).AllItems);
                 graph.Document.Undo.Redo();
             }).OnMainThread
-            from overridden in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from overridden in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => Assert.Equal([34d, 14d], Definition.Output<double>(graph.Component).AllItems))
             select unit).Bracket());
 

@@ -94,7 +94,7 @@ internal closed record PicturePreview {
         => this switch {
             Chain chain => chain.Stack,
             Layer layer => (layer.Mode is LayerProof.Enabled ? stack.Through(layer.Id) : stack)
-                .Bind(visible => visible.Find(layer.Id).ToFin(Fault.Of(DarkroomReason.Missing, layer.Id)).Bind(effect =>
+                .Bind(visible => visible.Find(layer.Id).ToFin(Fault.Of(FinishingReason.Missing, layer.Id)).Bind(effect =>
                     visible.Applied(new EffectEdit.Replace(effect with { On = layer.Mode is not LayerProof.Bypassed }))))
                 .IfFail(stack),
         };

@@ -97,12 +97,12 @@ internal sealed class PictureCache : IDisposable {
 
     internal IO<T> KeptProxy<T>(RhinoDoc doc, KeptGeneration kept, Func<GradedFrame, IO<T>> read)
         => use(Lease(_kept, kept, () => KeptFrames.Find(doc, kept, KeptSize.Picture)
-                .Bind(frame => IO.lift(frame.ToFin(Fault.Of(DarkroomReason.Missing, kept))))))
+                .Bind(frame => IO.lift(frame.ToFin(Fault.Of(FinishingReason.Missing, kept))))))
             .Bind(held => read(held.Value)).Bracket();
 
     private IO<Unit> Displaying(RhinoDoc doc)
         => Serialized(_displaying,
-                from shown in DarkroomState.ViewOf(doc).Read
+                from shown in Workspace.ViewOf(doc).Read
                 let view = shown.Head
                 let page = view.Bind(static held => held.ViewportComparison.Bind(static mode => mode.Comparison)
                     || held.Held<PictureTool.Strip>().Map(static strip => strip.Bands.Comparison))
@@ -117,14 +117,14 @@ internal sealed class PictureCache : IDisposable {
                     })).Scoped(Some(Lifetime))).As()
                 select unit).Scoped(Some(Lifetime));
 
-    internal IO<DarkroomState> Standing(DarkroomState room)
-        => Displaying(room.Document) >> ((!room.Walking && !room.MorningWall) ? IO.pure(room) :
-            toSeq((room.MorningWall ? room.Run.AvailablePrints : room.Run.Kept).Values).MapM(static kept =>
+    internal IO<Workspace> Standing(Workspace workspace)
+        => Displaying(workspace.Document) >> ((!workspace.Walking && !workspace.MorningWall) ? IO.pure(workspace) :
+            toSeq((workspace.MorningWall ? workspace.Run.AvailablePrints : workspace.Run.Kept).Values).MapM(static kept =>
                 KeptFrames.Metadata(kept, KeptSize.Picture).Map(held => held.Bind(static metadata => metadata.Camera)
                         .Map(camera => (kept.Entry, new KeptCamera(kept, camera))))
                     | @catch(static error => !error.Is(Errors.Cancelled),
                         static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, KeptCamera)>.None)))
-            .Map(found => room with { Picture = room.Picture with { Prints = toHashMap(found.Somes()) } }));
+            .Map(found => workspace with { Picture = workspace.Picture with { Prints = toHashMap(found.Somes()) } }));
 
     internal HashMap<Guid, MeasuredValue.Reach> Reaches(Guid source, long revision, EffectChain stack)
         => toHashMap(stack.Effects.Choose(effect => (effect.On
