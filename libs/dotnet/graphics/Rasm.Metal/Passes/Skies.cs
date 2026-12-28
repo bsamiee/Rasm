@@ -100,7 +100,8 @@ internal static class Atmospheres {
                 decks = pins.Of<effect_cloud_deck>(decks.Map(deck => {
                     Option<VolumeGrid> grid = deck.Grid.Bind(number => Grid(sky, number));
                     field_picture reading = grid.Map(static held => held.Reading).IfNone(default(field_picture));
-                    uint world = deck.WorldMap.Map(path => (uint)(sky.CloudGrids.Count + sky.CloudMaps.FindIndex(map => map.Path == path) + 1)).IfNone(0u);
+                    uint world = deck.WorldMap.Bind(path => sky.CloudMaps.Map((map, index) => (map.Path, Slot: (uint)(sky.CloudGrids.Count + index + 1)))
+                        .Find(map => map.Path == path).Map(static map => map.Slot)).IfNone(0u);
                     return deck.Parameters(world: world, working: Gamut.StandardRgb, pins: pins, volume_lane: reading.first, volume_scale: reading.scale, volume_z_up: grid.Exists(static held => held.Up.Z > 0.5f) ? 1u : 0u, paint_look_colors: default, paint_look_glow: default);
                 }).ToArray()),
             })),
