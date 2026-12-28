@@ -6,7 +6,17 @@
         "ribbed": { "rise": [0.012, 0.0], "fullness": 2.5, "share": 0.2, "rolls": 4 },
         "combed": { "rise": [-0.0025, 0.0], "fullness": 2.0, "share": 0.3, "rolls": 20 }
     },
-    "material_zone": { "segmental": { "curve": [{ "place": [-0.5, 0], "bulge": -0.5316456 }, { "place": [0.5, 0] }], "rings": [{ "kind": "voussoir" }], "place": [1.25, -1.57], "span": 1.58 } },
+    "material_zone": {
+        "segmental": { "curve": [{ "place": [-0.5, 0], "bulge": -0.5316456 }, { "place": [0.5, 0] }], "rings": [{ "kind": "voussoir" }], "place": [1.25, -1.57], "span": 1.58 },
+        "panj_o_haft": {
+            "synonyms": ["five-and-seven arch", "four-centered Persian arch", "پنج‌وهفت"],
+            "source": "Steep panj-o-haft: haunches of 45 degrees and 1 - √½ of the span, then arcs struck from √½ of the span below the far feet, rise 0.4852. Hayaty and others 2025, https://doi.org/10.22059/jfaup.2025.369628.672932, studies/evidence/masonry/arches.md",
+            "curve": [{ "place": [-0.5, 0], "bulge": -0.1989124 }, { "place": [-0.4142136, 0.2071068], "bulge": -0.097383 }, { "place": [0, 0.4851905], "bulge": -0.097383 }, { "place": [0.4142136, 0.2071068], "bulge": -0.1989124 }, { "place": [0.5, 0] }],
+            "rings": [{ "kind": "voussoir" }],
+            "place": [1.5, -2.1],
+            "span": 2.0
+        }
+    },
     "material_tolerance": {
         "machined": { "shift": [0.0012, 0.0006], "size": [0.0012, 0.0006], "tilt": [0.006, 0.016], "turn": 0.002, "thickness": 0.0008, "wander": 0.0003, "reach": 0.03, "raggedness": 0.5, "drift": 0.001, "span": 1.5 },
         "molded": { "shift": [0.002, 0.0012], "size": [0.003, 0.0013], "tilt": [0.018, 0.028], "turn": 0.006, "thickness": 0.0013, "wander": 0.0009, "reach": 0.045, "raggedness": 0.58, "drift": 0.002, "span": 1.0 },
