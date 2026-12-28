@@ -143,8 +143,8 @@ struct Region_shape {
     }
 
     auto place(const float2 local, const Shape_contour contour) const -> Outline_place {
-        const float outer = metal::abs(shape_sample(whole, local).distance);
-        const float inner = hole > 0.0F ? metal::abs(shape_sample(opening(), local).distance) : INFINITY;
+        const float outer = metal::abs(whole(local.x, local.y).distance);
+        const float inner = hole > 0.0F ? metal::abs(opening()(local.x, local.y).distance) : INFINITY;
         const auto swept = [&]() -> Outline_place {
             const float radius = metal::min(whole.half_size.x, whole.half_size.y);
             const float opened = hole * radius;
