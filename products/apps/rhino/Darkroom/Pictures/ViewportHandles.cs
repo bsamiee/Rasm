@@ -132,7 +132,7 @@ internal static class ViewportHandles {
                             .Map(frame => Picture(workspace, session, frame)).IfNone(Widget.Empty);
                         return session.Hidden || workspace.Value.View.CornerHeld
                             ? active
-                            : active + (lighting ? SceneLightHandles.Of(workspace) : SunPath(workspace))
+                            : active + (lighting ? SceneLighting.Handles(workspace) : SunPath(workspace))
                                 + (session.Tool == PanelInterface.Views ? Assets(workspace.Value) + CameraPath(workspace) : Widget.Empty);
                     })).IfNone(Widget.Empty);
 

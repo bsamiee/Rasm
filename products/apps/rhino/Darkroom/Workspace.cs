@@ -370,7 +370,7 @@ internal sealed record Workspace(
     }
 
     internal static StateSource<Workspace> Mounted(RhinoDoc doc) {
-        StateSource<Workspace> state = StateSource.Join(Of(doc), SceneLighting.Source(doc),
+        StateSource<Workspace> state = StateSource.Join(Of(doc), Lights.State(doc),
             static (workspace, lights) => workspace with { SceneLights = lights }, static workspace => (workspace with { SceneLights = [] }, workspace.SceneLights));
         return state.Displayed(DeliveryReading.Displayed) with {
             Changed = Source.merge(state.Changed, DeliveryReading.Changed(doc)),
