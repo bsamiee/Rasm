@@ -170,7 +170,7 @@ Functions a manifest calls:
 | [INDEX] | [CALL]                                  | [EFFECT]                                                                        |
 | :-----: | :-------------------------------------- | :------------------------------------------------------------------------------ |
 |  [01]   | `target_interface(<target>)`            | Publishes headers, kernels and Clang module of the folder, with the C standard  |
-|  [02]   | `target_exports(<target> <prefix>)`     | Limits a shared library to C functions opening with the prefix, on every system |
+|  [02]   | `target_exports(<target> <prefix>…)`    | Limits a shared library to C functions opening with a prefix, on every system   |
 |  [03]   | `target_frameworks(<target> <scope> …)` | Links Apple frameworks by path in the tree and by name once installed           |
 |  [04]   | `target_metallib(<target> …)`           | Compiles the shader library of a target, after `include(metallib)`              |
 
@@ -178,10 +178,11 @@ Functions a manifest calls:
 
 `target_interface` reads the package's folder, so a new `.h` or `.metal` needs no manifest edit:
 - Every `.h` enters `HEADERS`, every `.metal` enters `kernels`, and `module.modulemap` with its API notes enters `clang_module`
-- Shared libraries keep every `.hpp` of the folder in `private_headers`
+- Every `.hpp` a kernel or published header includes enters `kernel_headers`, and installs with the kernels consumers compile
+- Shared libraries keep every other `.hpp` of the folder in `private_headers`
 - Shader-only headers hold their body behind `#ifdef __METAL_VERSION__`, which leaves C and Swift nothing to read
 - Folders with a `CMakeLists.txt` hold no other one below them, as the outer package would publish the inner one's files
-- Packages C++ alone reads hold no module map and list their `.hpp` files in `HEADERS`
+- Packages no C importer reads hold no module map, and packages C++ alone reads list their `.hpp` files in `HEADERS`
 
 Module maps cover their folder and name what a C importer cannot read:
 
