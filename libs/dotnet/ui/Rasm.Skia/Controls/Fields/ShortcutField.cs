@@ -12,7 +12,7 @@ namespace Rasm.Skia.Controls.Fields;
 public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
     public Option<string> Placeholder { get; init; }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Option<string> label = Value.Value.Map(chord => chord.Spell(context.Theme.Host.Modifiers, culture, Readout.Words));
         return new FieldFrame(Value, label.Map<View>(static text => new Text(text) { Role = TypeRole.Code, Style = StyleRole.Keycap })

@@ -12,14 +12,14 @@ public closed partial record Interaction {
     public sealed record Browse(FileRules Rules, Option<string> Current, Func<string, IO<Unit>> Chosen) : Interaction;
 }
 
-public closed record Transfer {
-    public sealed record Keys(Seq<Seq<Key>> Paths) : Transfer;
+public closed record DataTransfer {
+    public sealed record Keys(Seq<Seq<Key>> Paths) : DataTransfer;
 
-    public sealed record Files(Seq<FileSystemInfo> Entries) : Transfer;
+    public sealed record Files(Seq<FileSystemInfo> Entries) : DataTransfer;
 
-    public sealed record Text(string Value) : Transfer;
+    public sealed record Text(string Value) : DataTransfer;
 
-    public sealed record Color(Unicolour Value) : Transfer;
+    public sealed record Color(Unicolour Value) : DataTransfer;
 }
 
 [SmartEnum]
@@ -33,17 +33,17 @@ public sealed partial class Placement {
             : (int)((float)along * Items.Count) switch { 0 => Before, 1 => Inside, _ => After };
 }
 
-public sealed record Lift(Func<Seq<Key>, IO<Transfer>> Payload) {
+public sealed record Lift(Func<Seq<Key>, IO<DataTransfer>> Payload) {
     public Option<Func<Vector2, View>> Preview { get; init; }
 
-    public static Lift Of(Func<Seq<Key>, Transfer> payload) => new(keys => IO.pure(payload(keys)));
+    public static Lift Of(Func<Seq<Key>, DataTransfer> payload) => new(keys => IO.pure(payload(keys)));
 
-    public static Lift Text(Func<Key, Option<string>> text) => Of(keys => new Transfer.Text(string.Join('\n', keys.Choose(text))));
+    public static Lift Text(Func<Key, Option<string>> text) => Of(keys => new DataTransfer.Text(string.Join('\n', keys.Choose(text))));
 }
 
-public sealed record Drop(Func<Transfer, Option<Key>, Placement, Fin<IO<Unit>>> Accepted) {
+public sealed record Drop(Func<DataTransfer, Option<Key>, Placement, Fin<IO<Unit>>> Accepted) {
     public bool Nests { get; init; }
 
-    public static Drop Of<TCase>(Func<TCase, Option<Key>, Placement, Fin<IO<Unit>>> accepted) where TCase : Transfer
+    public static Drop Of<TCase>(Func<TCase, Option<Key>, Placement, Fin<IO<Unit>>> accepted) where TCase : DataTransfer
         => new((transfer, target, placement) => transfer is TCase held ? accepted(held, target, placement) : Fault.Of(SkiaReason.Unfit, transfer));
 }

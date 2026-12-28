@@ -42,7 +42,7 @@ public closed record Legend : View.Component {
 
         public Selection Visible => Shown.Bind(static shown => shown.Value).IfNone(() => new Selection.Many(Entries.Map(static entry => entry.Key).Distinct().Strict()));
 
-        public override View Drawn(Context context) {
+        public override View Build(BuildContext context) {
             Selection visible = Visible;
             return new Flex(PhysicalAxis.Vertical, Entries.Map((entry, ordinal) => (View)new Flex(PhysicalAxis.Horizontal,
                 new Plotted(PlotPlane.Cartesian.Unit, new Mark(entry.Figure switch {
@@ -77,7 +77,7 @@ public closed record Legend : View.Component {
                 Style = StyleRole.Well,
             };
 
-        public override View Drawn(Context context) {
+        public override View Build(BuildContext context) {
             PlotPlane.Track plane = new(PhysicalAxis.Horizontal, Axis.Axis);
             return new Plotted(plane, Axis.Filter.Match<View>(
                 Some: filter => new Interaction.Drag<AxisRange>(filter, s_filter).Drawn(plane, s_strip),

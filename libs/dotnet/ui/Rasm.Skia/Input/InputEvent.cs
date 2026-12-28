@@ -45,9 +45,9 @@ public sealed partial class CursorShape {
 }
 
 public closed record InputEvent {
-    public closed record Positioned(EditPhase Phase, SKPoint At) : InputEvent;
+    public closed record Located(EditPhase Phase, SKPoint At) : InputEvent;
 
-    public sealed record Pointer(EditPhase Phase, SKPoint At, PointerButton Button, int Clicks) : Positioned(Phase, At) {
+    public sealed record Pointer(EditPhase Phase, SKPoint At, PointerButton Button, int Clicks) : Located(Phase, At) {
         public int Clicks { get; init => field = int.Max(0, value); } = int.Max(0, Clicks);
         public Option<Stylus> Stylus { get; init; }
     }
@@ -56,7 +56,7 @@ public closed record InputEvent {
         public Option<SKPoint> At { get; init => field = InputCoordinates.OptionalFinite(value); } = InputCoordinates.OptionalFinite(At);
     }
 
-    public sealed record Scroll(EditPhase Phase, SKPoint At, Vector2 Delta) : Positioned(Phase, At) {
+    public sealed record Scroll(EditPhase Phase, SKPoint At, Vector2 Delta) : Located(Phase, At) {
         public Vector2 Delta { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Delta);
         public bool Coasting { get; init; }
         public bool Precise { get; init; }
@@ -67,9 +67,9 @@ public closed record InputEvent {
         public EditPhase EffectivePhase => Phase == EditPhase.Step && Coasting ? EditPhase.Preview : Phase;
     }
 
-    public sealed record Magnify(EditPhase Phase, SKPoint At, float Amount) : Positioned(Phase, At);
+    public sealed record Magnify(EditPhase Phase, SKPoint At, float Amount) : Located(Phase, At);
 
-    public sealed record Rotate(EditPhase Phase, SKPoint At, float Radians) : Positioned(Phase, At) {
+    public sealed record Rotate(EditPhase Phase, SKPoint At, float Radians) : Located(Phase, At) {
         public float Radians { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Radians);
     }
 
@@ -113,13 +113,13 @@ public closed record InputEvent {
 
     public sealed record Assign(Key Element, AssignedValue Value) : InputEvent;
 
-    public sealed record Drop(EditPhase Phase, SKPoint At, Transfer Transfer) : Positioned(Phase, At);
+    public sealed record Drop(EditPhase Phase, SKPoint At, DataTransfer Transfer) : Located(Phase, At);
 
     public sealed record Perform(InputAction Action, EventTarget Target) : InputEvent;
 
     public sealed record Invoke(Key Element, Key Command) : InputEvent;
 
-    public sealed record Pasted(Transfer Transfer, uint Request) : InputEvent;
+    public sealed record Pasted(DataTransfer Transfer, uint Request) : InputEvent;
 
     public sealed record Picked(Key Field, Option<string> Path) : InputEvent;
 
@@ -127,7 +127,7 @@ public closed record InputEvent {
 
     public Option<SKPoint> Location
         => this switch {
-            Positioned positioned => InputCoordinates.OptionalFinite(positioned.At),
+            Located located => InputCoordinates.OptionalFinite(located.At),
             Hover hover => hover.At,
             Perform perform => perform.Target.Location,
             Keystroke or TextInput or Unfocused or FocusRequested
@@ -139,23 +139,23 @@ public closed record InputEvent {
         return matrix.IsIdentity || !InputCoordinates.IsFinite(matrix)
             ? this
             : this switch {
-                Positioned positioned => Reproject(positioned, Vector4.Transform((Vector2)positioned.At, transform)),
+                Located located => Reproject(located, Vector4.Transform((Vector2)located.At, transform)),
                 Hover hover => hover with { At = hover.At.Map(at => InputCoordinates.Projected(Vector4.Transform((Vector2)at, transform))) },
                 Perform { Target: EventTarget.At } perform => perform with { Target = perform.Target.Transformed(matrix) },
                 Keystroke or TextInput or Unfocused or FocusRequested
                     or SelectText or ScrollPosition or Assign or Perform or Invoke or Pasted or Picked => this,
             };
 
-        Positioned Reproject(Positioned positioned, Vector4 origin) {
+        Located Reproject(Located located, Vector4 origin) {
             SKPoint at = InputCoordinates.Projected(origin);
-            return (positioned, Figure.Placeable(at)) switch {
+            return (located, Figure.Placeable(at)) switch {
                 (Scroll scroll, true) => scroll with { At = at, Delta = InputCoordinates.ProjectedVector(transform, origin, scroll.Delta, !scroll.Precise) },
                 (Pointer pointer, true) => pointer with {
                     At = at,
                     Stylus = pointer.Stylus.Map(pen => pen with { Tilt = InputCoordinates.ProjectedVector(transform, origin, pen.Tilt, keepLength: true) }),
                 },
                 (Rotate rotate, true) => rotate with { At = at, Radians = (double)transform.GetDeterminant() * origin.W < 0d ? -rotate.Radians : rotate.Radians },
-                (Pointer or Scroll or Rotate, false) or (Magnify or Drop, _) => positioned with { At = at },
+                (Pointer or Scroll or Rotate, false) or (Magnify or Drop, _) => located with { At = at },
             };
         }
     }

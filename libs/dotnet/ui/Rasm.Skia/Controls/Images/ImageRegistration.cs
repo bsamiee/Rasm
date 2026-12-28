@@ -205,7 +205,7 @@ public sealed record ImageRegistration {
                 let span = new Vector2(raw.Width, raw.Height)
                 from plane in PlotPlane.Cartesian.FromBounds(SKRect.Create(shown), PhysicalAxis.Vertical).ToOption()
                 select (View)new View.Plotted(plane with { FrameAspect = plane.Proportion },
-                    new Pinned((new Vector2(shown.Width, shown.Height) - span) / 2f, turned) { Span = span }) { Style = Clipped })
+                    new Positioned((new Vector2(shown.Width, shown.Height) - span) / 2f, turned) { Span = span }) { Style = Clipped })
             .IfNone(() => Transform.IsNone && !Transposed ? turned : new View.Layers(turned.Grown()) { Style = Clipped });
     }
 }

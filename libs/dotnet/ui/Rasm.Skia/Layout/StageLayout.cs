@@ -24,7 +24,7 @@ internal sealed record LaidPane(PaneFrame Frame, PaneContent Content, PaneTree T
     internal Key Pane => Frame.Pane;
 }
 
-internal sealed record PaneFade(Seq<Seq<Key>> Kept, Morph<Fraction> Opacity);
+internal sealed record PaneFade(Seq<Seq<Key>> Kept, Animation<Fraction> Opacity);
 
 internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollection Fonts) {
     internal object Identity { get; init; } = new();
@@ -108,7 +108,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     }
 
     internal bool IsConservativelyVisible(Seq<Key> path)
-        => Stage.Activity != Activity.Hidden && path.Head.Exists(pane => Closing.ContainsKey(pane)
+        => Stage.Phase != StagePhase.Hidden && path.Head.Exists(pane => Closing.ContainsKey(pane)
             || Openings.Open.Keys.Any(anchor => anchor.StartsWith(path))
             || Map.Frame(pane).Exists(target =>
                 Trees.Find(pane).Exists(tree => VisibleIn(tree, target, path))
@@ -131,14 +131,14 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     }
 
     internal bool IsExitVisible(Seq<Key> path, Exit exit)
-        => Stage.Activity != Activity.Hidden && path.Head.Exists(pane => Closing.ContainsKey(pane)
+        => Stage.Phase != StagePhase.Hidden && path.Head.Exists(pane => Closing.ContainsKey(pane)
             || Map.PresentedFrame(pane).Exists(frame => Damage.Extents(exit.Last, exit.Place)
                 .Exists(extents => NodePlace.Absolute(extents, frame.Frame.Location)
                     .IntersectsWith(VisibleBounds(frame)))));
 
     private bool IsPaneVisible(PaneFrame frame, NodaTime.Duration now) {
         SKRect stageBounds = VisibleBounds(frame);
-        return Stage.Activity != Activity.Hidden && (frame.Frame.IntersectsWith(stageBounds)
+        return Stage.Phase != StagePhase.Hidden && (frame.Frame.IntersectsWith(stageBounds)
             || Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now).Bounds().IntersectsWith(stageBounds));
     }
 
@@ -509,7 +509,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
             Option<PaneFade> open = Fading.Find(pane.Pane);
             Fraction rest = Some(pane.Pane).Filter(_ => holding).Bind(Remaining).IfNone(Fraction.MaxValue);
             TimingCurve curve = Tweens.Timed(pane.Tree.Layout).Fade;
-            Morph<Fraction> opacity = open.Map(fade => fade.Opacity.Retargeted(rest, now, curve)).IfNone(() => new Morph<Fraction>(Fraction.MaxValue, rest, now, curve));
+            Animation<Fraction> opacity = open.Map(fade => fade.Opacity.Retargeted(rest, now, curve)).IfNone(() => new Animation<Fraction>(Fraction.MaxValue, rest, now, curve));
             return rest == Fraction.MaxValue && opacity.Settled(now) ? None
                 : new PaneFade(holding ? held.Filter(path => path.Head == Some(pane.Pane)).Map(Kept).IfNone([]) : open.Map(static fade => fade.Kept).IfNone([]), opacity);
 
@@ -609,7 +609,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
                 Leaving = Tweens.Departures(shown.Pane, now).Filter(departure => !closing || !ReferenceEquals(departure.Last, tree.Layout)),
                 Overlays = toHashMap(toSeq(shown.Fragments.AsIterable()).Choose(entry => shown.At(entry.Key).Map(plot => (entry.Key, (plot, entry.Value))))),
                 Tones = Tweens.Tones(shown.Pane, active, now),
-                Ring = focus.Filter(held => held.Traversed && held.Node.Head == Some(shown.Pane) && Stage.Activity == Activity.Active)
+                Ring = focus.Filter(held => held.Traversed && held.Node.Head == Some(shown.Pane) && Stage.Phase == StagePhase.Active)
                     .Bind(held => shown.FocusRing(held.Node)
                         .Map(ring => (ring, Tweens.Fades.Find(new LiveState(held.Node, StyleState.Focused)).Map(fade => (float)fade.At(now)).IfNone(1f)))),
                 Pointer = from at in pointers.At(shown.Pane) from path in pointers.Hover.Head select (path, at),

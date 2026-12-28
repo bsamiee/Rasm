@@ -11,7 +11,7 @@ namespace Rasm.Skia.Rendering;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties) : IDisposable {
+public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties) : IDisposable {
     private sealed record Extent(bool Still, bool Snaps, int Nodes);
 
     private const int StaticSubtreeThreshold = 8;

@@ -23,7 +23,7 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
     public PickerField(Bound<T> value, Func<SKRect, IO<Option<T>>> pick)
         : this(value.Mapped(static current => Some(current), chosen => chosen.ToFin(Fault.Of(EditingReason.Missing, value.Key))), pick) => Clears = false;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Option<T> held = Value.Mixed ? None : Value.Value.Flatten();
         Option<Item<T>> face = held.Map(item => Face(item).In(culture));

@@ -16,7 +16,7 @@ namespace Rasm.Skia.Controls.Collections;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Sheets<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Arrangement.Sheets Layout) where T : notnull {
-    internal View Drawn(Context context) {
+    internal View Build(BuildContext context) {
         SolvedTheme theme = context.Theme;
         float rail = theme.Points(Gap.Cell);
         float labelRoom = 7f * theme.Control;
@@ -26,10 +26,10 @@ internal sealed record Sheets<T>(CollectionView<T> Collection, CollectionRows<T>
         float width = float.Min(theme.Points(Layout.Width), beside ? float.Min(offered, context.Width - labelRoom - rail) : offered);
         return ProjectedCard.Fit(Layout.Aspect, Layout.Tilt, new SKSize(width, float.PositiveInfinity))
             .Map(projected => Stacked(context, projected, callout))
-            .IfNone(() => new ListRows<T>(Collection, Rows, new Arrangement.List()).Drawn(context));
+            .IfNone(() => new ListRows<T>(Collection, Rows, new Arrangement.List()).Build(context));
     }
 
-    private View Stacked(Context context, ProjectedCard projected, Option<Side> callout) {
+    private View Stacked(BuildContext context, ProjectedCard projected, Option<Side> callout) {
         SolvedTheme theme = context.Theme;
         CultureInfo culture = context.Format.Culture;
         float footprint = projected.Size.Height;

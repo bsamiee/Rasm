@@ -117,7 +117,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
     private Parsed Prepared => s_references.GetOrAdd(Markdown, static _ => []).GetOrAdd(Pipeline.IfNone(s_pipeline),
         static (pipeline, text) => s_documents.GetOrAdd((text, pipeline), static key => Parse(key.Text, key.Pipeline)), Markdown);
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Parsed parsed = Prepared;
         CultureInfo culture = context.Format.Culture;
         StyleSheet styles = context.Sheet;

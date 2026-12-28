@@ -58,12 +58,12 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     [Description("The control and its tools without a label to be seen, as a sentence or a strip of frames shows them")]
     internal View Inline => Tools.IsEmpty ? Shown(Control, None) : Tooled(Shown(Control, None));
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Tracks columns = Columns(context, SharedColumns, None);
         return Laid(Rows(columns, context), columns);
     }
 
-    internal Seq<Seq<View>> Rows(Tracks columns, Context context) {
+    internal Seq<Seq<View>> Rows(Tracks columns, BuildContext context) {
         Option<ISlider> named = Control is ISlider slider && slider.ShowsName(context) ? Some(slider) : None;
         bool within = named.IsSome || Placement == LabelPlacement.Within;
         bool replaced = !within && Validation == ValidationPlacement.Inline && Refused.IsSome;
@@ -107,14 +107,14 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
 
     // --- [COLUMNS]
 
-    internal static Tracks Columns(Context context, Option<Key> shared, Option<float> sized)
+    internal static Tracks Columns(BuildContext context, Option<Key> shared, Option<float> sized)
         => new(sized.Match(Some: static width => new Sizing.Fixed(new StyleLength(width)), None: () => Sizing.Content with {
             Limits = new Limits(None, StyleLength.Validated(Rest(context)).ToOption().Filter(static width => width.Points > 0f)),
         }), Sizing.Fill) { Shared = shared };
 
-    internal static float Rest(Context context) => context.Width * (float)context.Theme.Theme.Metrics.Label;
+    internal static float Rest(BuildContext context) => context.Width * (float)context.Theme.Theme.Metrics.Label;
 
-    internal static Option<Axis> Reach(Context context) {
+    internal static Option<Axis> Reach(BuildContext context) {
         (float near, float far) = (context.Theme.Control, context.Width - context.Theme.Control);
         return far > near
             ? (context.RightToLeft ? AxisRange.Validated(far, near) : AxisRange.Validated(near, far)).ToOption().Map<Axis>(static range => range)

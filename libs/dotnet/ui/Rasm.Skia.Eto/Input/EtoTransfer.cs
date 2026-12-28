@@ -16,8 +16,8 @@ public static class EtoTransfer {
 
     // --- [CLIPBOARD]
 
-    public static Unit Copy(Transfer transfer) {
-        return UiThread.Run(() => transfer is Transfer.Files { Entries.IsEmpty: true }
+    public static Unit Copy(DataTransfer transfer) {
+        return UiThread.Run(() => transfer is DataTransfer.Files { Entries.IsEmpty: true }
             ? Fault.Of(SkiaReason.Missing, transfer)
             : Publish(Clipboard.Instance)).ThrowIfFail();
 
@@ -36,32 +36,32 @@ public static class EtoTransfer {
     }
 
     [SupportedOSPlatform("macos")]
-    private static Fin<Unit> PublishAppKit(Transfer transfer) => AppKitPasteboard.Copy(transfer);
+    private static Fin<Unit> PublishAppKit(DataTransfer transfer) => AppKitPasteboard.Copy(transfer);
 
     [SupportedOSPlatform("windows")]
-    private static bool PublishWpf(DataObject data, Transfer transfer, Option<string> token) {
+    private static bool PublishWpf(DataObject data, DataTransfer transfer, Option<string> token) {
         if (data.ControlObject is not System.Windows.IDataObject native) return false;
         _ = Write(data, transfer, token);
         System.Windows.Clipboard.SetDataObject(native, copy: true);
         return true;
     }
 
-    public static Option<Transfer> Read(IDataObject source)
+    public static Option<DataTransfer> Read(IDataObject source)
         => (OperatingSystem.IsMacOS() ? ReadAppKit(source) : None)
             || LocalTransfer.Resolve(Optional(source.GetString(LocalTransfer.Format)), source is Clipboard)
             || ReadFiles(source)
-            || Optional(source.Text).Map(static Transfer (text) => new Transfer.Text(text));
+            || Optional(source.Text).Map(static DataTransfer (text) => new DataTransfer.Text(text));
 
     [SupportedOSPlatform("macos")]
-    private static Option<Transfer> ReadAppKit(IDataObject source)
+    private static Option<DataTransfer> ReadAppKit(IDataObject source)
         => Optional((source as Widget)?.ControlObject as NSPasteboard).Bind(board => AppKitPasteboard.Read(board, source is Clipboard));
 
-    private static Option<Transfer> ReadFiles(IDataObject source)
+    private static Option<DataTransfer> ReadFiles(IDataObject source)
         => LocalTransfer.Files(toSeq(source.Uris ?? []).Where(static uri => uri.IsAbsoluteUri && uri.IsFile).Select(static uri => uri.LocalPath));
 
     // --- [DRAGGING]
 
-    public static async Task DragAsync(Control source, Transfer transfer, DragEffects effects, Image? image = null, PointF? imageOffset = null) {
+    public static async Task DragAsync(Control source, DataTransfer transfer, DragEffects effects, Image? image = null, PointF? imageOffset = null) {
         using DataObject data = new();
         Option<string> token = LocalTransfer.Carry(transfer);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -84,13 +84,13 @@ public static class EtoTransfer {
         void Unloaded(object? sender, EventArgs args) => ended.TrySetResult();
     }
 
-    private static Unit Write(IDataObject target, Transfer transfer, Option<string> token) {
+    private static Unit Write(IDataObject target, DataTransfer transfer, Option<string> token) {
         token.Iter(identity => target.SetString(identity, LocalTransfer.Format));
         return transfer switch {
-            Transfer.Keys => unit,
-            Transfer.Text text => ignore(target.Text = text.Value),
-            Transfer.Files files => ignore(target.Uris = [.. files.Entries.Map(static entry => new Uri(entry.FullName))]),
-            Transfer.Color color => Colored(color.Value),
+            DataTransfer.Keys => unit,
+            DataTransfer.Text text => ignore(target.Text = text.Value),
+            DataTransfer.Files files => ignore(target.Uris = [.. files.Entries.Map(static entry => new Uri(entry.FullName))]),
+            DataTransfer.Color color => Colored(color.Value),
         };
 
         Unit Colored(Unicolour color) {

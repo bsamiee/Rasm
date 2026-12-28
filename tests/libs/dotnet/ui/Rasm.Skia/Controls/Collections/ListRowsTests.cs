@@ -97,7 +97,7 @@ public sealed class ListRowsTests(RasterFixture ui) {
             Arrangement = new Arrangement.List { Thumbnail = Some(new BoxSizing(new Sizing.Fixed(new StyleLength(60f)), new Sizing.Fixed(new StyleLength(40f)))) },
             Hover = Some(linked),
         };
-        Seq<View> drawn = Flattened(list.Drawn(ui.Context), ui.Context);
+        Seq<View> drawn = Flattened(list.Build(ui.Context), ui.Context);
 
         Assert.Equal(toHashSet(Seq(StyleState.Refused)), Assert.Single(drawn, view => view.Key == Some(failed)).Style.States);
         Assert.Equal(toHashSet(Seq(StyleState.Muted)), Assert.Single(drawn, view => view.Key == Some(omitted)).Style.States);
@@ -111,8 +111,8 @@ public sealed class ListRowsTests(RasterFixture ui) {
             Arrangement = new Arrangement.List { Separators = true },
         };
 
-        Assert.Equal(2, Flattened(list.Drawn(ui.Context), ui.Context).Count(static view => view.Style.Role == Some(StyleRole.Divider)));
-        Assert.Equal(0, Flattened((list with { Arrangement = new Arrangement.List() }).Drawn(ui.Context), ui.Context)
+        Assert.Equal(2, Flattened(list.Build(ui.Context), ui.Context).Count(static view => view.Style.Role == Some(StyleRole.Divider)));
+        Assert.Equal(0, Flattened((list with { Arrangement = new Arrangement.List() }).Build(ui.Context), ui.Context)
             .Count(static view => view.Style.Role == Some(StyleRole.Divider)));
     }
 
@@ -126,7 +126,7 @@ public sealed class ListRowsTests(RasterFixture ui) {
         CollectionView<Key> list = new(new Bound<Seq<Key>>(s_current, "Night", Some(Seq(s_current)), static _ => unitIO), _ => face, static key => key) {
             Arrangement = new Arrangement.List { Thumbnail = Some(new BoxSizing(new Sizing.Fixed(new StyleLength(70f)), new Sizing.Fixed(new StyleLength(48f)))) },
         };
-        Seq<View> drawn = Flattened(list.Drawn(ui.Context), ui.Context);
+        Seq<View> drawn = Flattened(list.Build(ui.Context), ui.Context);
         View well = Assert.Single(drawn, static view => view.Style.Role == Some(StyleRole.Well));
         Figure.Region share = Assert.Single(Flattened(well, ui.Context).OfType<View.Mark>().Select(static mark => mark.Figure).OfType<Figure.Region>());
 

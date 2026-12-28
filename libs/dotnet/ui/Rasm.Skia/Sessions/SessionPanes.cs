@@ -168,7 +168,7 @@ internal sealed class SessionPanes<TState>(
 
     private static Seq<PaneContent> Received(Interface<TState> declared, Snapshot<TState> snapshot, Seq<PaneContent> contents)
         => declared.Dropped
-            .Map(dropped => Drop.Of<Transfer.Files>((files, _, _) =>
+            .Map(dropped => Drop.Of<DataTransfer.Files>((files, _, _) =>
                 CommandState.Resolve(new Command<TState>.Run(state => dropped(state, files.Entries)), snapshot) switch {
                     CommandState<TState>.Executable { Run: var run } => run,
                     CommandState<TState>.Refused { Reason: var reason } => reason,

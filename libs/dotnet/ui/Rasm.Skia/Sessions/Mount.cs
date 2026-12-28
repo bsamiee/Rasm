@@ -68,7 +68,7 @@ public sealed record Mount {
     public Option<Key> Captured => Pointers.Capture.Map(static capture => (Key)new Key.Path(capture.Owner));
 
     internal Option<Seq<Key>> HelpTarget
-        => Pointers.Capture.IsSome ? None : (Keys.Focus.Filter(focus => focus.Traversed && Stage.Activity == Activity.Active)
+        => Pointers.Capture.IsSome ? None : (Keys.Focus.Filter(focus => focus.Traversed && Stage.Phase == StagePhase.Active)
             .Map(static focus => focus.Node).ToSeq() + Pointers.Hover.Head.ToSeq())
             .Find(path => path.Head.Exists(pane => !Laid.Map.Inert(pane)) && Pointers.Helped(Laid, path).IsSome);
 
@@ -95,7 +95,7 @@ public sealed record Mount {
 
         (Mount Next, Dispatch Dispatch) Rearranged() {
             bool reduced = theme.Motion == MotionLevel.None;
-            bool resumed = Stage.Activity == Activity.Hidden && stage.Activity != Activity.Hidden;
+            bool resumed = Stage.Phase == StagePhase.Hidden && stage.Phase != StagePhase.Hidden;
             StageLayout laid = Laid with { Stage = stage, Theme = theme, Fonts = ReferenceEquals(theme.Host, Theme.Host) ? Laid.Fonts : theme.Host.Fonts };
             Mount staged = Begun with {
                 Laid = reduced || resumed ? laid.Revealed : laid,
@@ -104,7 +104,7 @@ public sealed record Mount {
                     Flung = reduced ? None : Pointers.Flung,
                 },
             };
-            Mount settled = Stage.Activity == Activity.Active && stage.Activity != Activity.Active
+            Mount settled = Stage.Phase == StagePhase.Active && stage.Phase != StagePhase.Active
                 ? staged.EndInput(unfocused: false)
                 : staged;
             return Completed(settled.Arranged(now, Stage.Bounds.Size != stage.Bounds.Size).IfFail(settled), now);
@@ -255,10 +255,10 @@ public sealed record Mount {
                 ? repeat.Map(action => helped.WithEffects([action(owner.Bounds)]).Handled)
                 : helped.Performed(map, owner, node, new Gesture.Perform(InputAction.Press)))).IfNone(helped);
         Mount shown = pressing.Bind(anchor => map.Triggers.Find(view => view.Anchor == anchor)).Map(view => pressed.Toggled(map, view, None)).Map(static held => held with {
-            Pointers = held.Pointers with { Capture = held.Pointers.Interaction.Map(static part => (PointerCapture)(part with { Opened = true })) | held.Pointers.Capture },
+            Pointers = held.Pointers with { Capture = held.Pointers.Tracking.Map(static tracking => (PointerCapture)(tracking with { Opened = true })) | held.Pointers.Capture },
         }).IfNone(pressed);
-        Mount held = holding.Bind(_ => shown.Pointers.Interaction).Map(part => shown with {
-            Pointers = shown.Pointers with { Capture = part with { Rested = true } },
+        Mount held = holding.Bind(_ => shown.Pointers.Tracking).Map(tracking => shown with {
+            Pointers = shown.Pointers with { Capture = tracking with { Rested = true } },
         }).IfNone(shown);
         return (held with { Laid = held.Laid with { Openings = held.Laid.Openings.OpenedByHover(opened) } }).Coasted(now);
 
@@ -271,7 +271,7 @@ public sealed record Mount {
         HashSet<LiveState> active = Active(Laid);
         Seq<MountedPane> panes = Laid.Mounted(active, Keys.Focus, Pointers, Keys.Entering, now);
         CursorShape cursor = Pointers.Pointing(Laid);
-        FrameSchedule schedule = (Laid.Stage.Activity != Activity.Hidden && Theme.Motion != MotionLevel.None
+        FrameSchedule schedule = (Laid.Stage.Phase != StagePhase.Hidden && Theme.Motion != MotionLevel.None
             && (Laid.HasVisibleMotion || Laid.IsFading(now) || !Laid.Clocks.IsEmpty || !Laid.Closing.IsEmpty || !Pointers.Coasts.IsEmpty || !Busy.IsEmpty)) switch {
                 true => new FrameSchedule.Frame(),
                 false => Timers.Next(Keys),
@@ -281,8 +281,8 @@ public sealed record Mount {
     }
 
     internal Presentation Presenting(Mount prior, Presentation before, HashMap<Key, Damage> damaged, bool animates) {
-        bool shown = Stage.Activity != Activity.Hidden;
-        bool revealed = shown && prior.Stage.Activity == Activity.Hidden;
+        bool shown = Stage.Phase != StagePhase.Hidden;
+        bool revealed = shown && prior.Stage.Phase == StagePhase.Hidden;
         return new Presentation(Panes.Map(Presented).Strict()) {
             Cursor = Pointers.Cursor,
             Focused = Keys.Pane,
@@ -320,9 +320,9 @@ public sealed record Mount {
                 + laid.Panes.Bind(static pane => pane.Tree.Highlighted)).Map(static path => new LiveState(path, StyleState.Hovered))
             + Pointers.Pressed.Map(static path => new LiveState(path, StyleState.Pressed)).ToSeq()
             + toSeq(Busy).Map(static path => new LiveState(path, StyleState.Busy))
-            + Pointers.Interaction.Filter(static part => part.Press.Dragged.IsSome).Map(static part => new LiveState(part.Owner, StyleState.Dragged)).ToSeq()
-            + Keys.Focus.Filter(focus => focus.Traversed && laid.Stage.Activity == Activity.Active).Map(static focus => new LiveState(focus.Node, StyleState.Focused)).ToSeq()
-            + (laid.Stage.Activity == Activity.Inactive) switch {
+            + Pointers.Tracking.Filter(static tracking => tracking.Press.Dragged.IsSome).Map(static tracking => new LiveState(tracking.Owner, StyleState.Dragged)).ToSeq()
+            + Keys.Focus.Filter(focus => focus.Traversed && laid.Stage.Phase == StagePhase.Active).Map(static focus => new LiveState(focus.Node, StyleState.Focused)).ToSeq()
+            + (laid.Stage.Phase == StagePhase.Inactive) switch {
                 true => laid.Panes.Map(static pane => new LiveState(Seq(pane.Pane), StyleState.Inactive)),
                 false => [],
             });
@@ -332,7 +332,7 @@ public sealed record Mount {
         HitMap map = laid.Map;
         return toHashSet(Pointers.Rejected(map).Map(static refused => new LiveState(refused.Node, StyleState.Refused)).ToSeq()
             + (Pointers.Hover.Head.Map(static path => new LiveState(path, StyleState.HoverWithin)).ToSeq()
-                + Keys.Focus.Filter(_ => laid.Stage.Activity == Activity.Active).Map(static focus => new LiveState(focus.Node, StyleState.FocusWithin)).ToSeq())
+                + Keys.Focus.Filter(_ => laid.Stage.Phase == StagePhase.Active).Map(static focus => new LiveState(focus.Node, StyleState.FocusWithin)).ToSeq())
             .Bind(held => held.Path.Inits
                 .Filter(prefix => map.Node(prefix).Exists(static layout => layout.View.Style.Role.IsSome))
                 .Map(prefix => held with { Path = prefix })));

@@ -20,7 +20,7 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
     public Option<int> Units { get; init; }
     public bool Lists { get; init; } = true;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         QuantityFormat format = Value.Formatted(context.Format);
         Seq<TrackSegment> segments = Value.Value.Map(held => Faced(held, format)).IfNone([]);
         View bar = Value.Value.Map(held => new Interaction.Drag<Shares>(Value, Grips.Shares(PhysicalAxis.Horizontal))

@@ -87,6 +87,6 @@ public closed partial record Interaction {
             Choose or Navigate or Trace => aim.Performed(this, new Gesture.Perform(act)).IsSome,
         };
 
-    private static Reply Carried(IO<Transfer> lifted, CursorShape cursor)
+    private static Reply Carried(IO<DataTransfer> lifted, CursorShape cursor)
         => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Cursor = cursor, Lifted = Some(lifted) }));
 }

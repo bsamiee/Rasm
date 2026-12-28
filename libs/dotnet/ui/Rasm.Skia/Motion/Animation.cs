@@ -4,7 +4,7 @@ namespace Rasm.Skia.Motion;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCurve Curve) where T : IInterpolated<T> {
+public sealed record Animation<T>(T From, T To, NodaTime.Duration Start, TimingCurve Curve) where T : IInterpolated<T> {
     private const double Probe = 1d / 256d;
 
     public NodaTime.Duration Elapsed(NodaTime.Duration now) => NodaTime.Duration.Max(NodaTime.Duration.Zero, now - Start);
@@ -17,7 +17,7 @@ public sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCurve
 
     public bool Settled(NodaTime.Duration now) => From.Equals(To) || Curve.Settled(now - Start);
 
-    public Morph<T> Retargeted(T to, NodaTime.Duration now, TimingCurve curve, bool retime = false)
+    public Animation<T> Retargeted(T to, NodaTime.Duration now, TimingCurve curve, bool retime = false)
         => To.Equals(to) && !retime ? this : Curve.At(now - Start)
             .Filter(_ => !From.Equals(To))
             .Bind(sample => From.Toward(To, (float)sample.Progress).Map(here => {
@@ -28,6 +28,6 @@ public sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCurve
                         .Map(ahead => sample.Rate * (remaining - ahead.Distance(to)) / (step * remaining))
                         .Filter(double.IsFinite).IfNone(0d)
                     : 0d;
-                return new Morph<T>(here, to, now, curve.WithVelocity(velocity));
-            })).IfNone(() => new Morph<T>(To, to, now, curve.WithVelocity(0d)));
+                return new Animation<T>(here, to, now, curve.WithVelocity(velocity));
+            })).IfNone(() => new Animation<T>(To, to, now, curve.WithVelocity(0d)));
 }

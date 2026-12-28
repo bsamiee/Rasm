@@ -75,7 +75,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) => Panned(Rowed(context, Structured().Keys), None, None);
+    public override View Build(BuildContext context) => Panned(Rowed(context, Structured().Keys), None, None);
 
     internal View Panned(CodeRows rows, Option<Key> follows, Option<float> extent) {
         View vertical = new Scroll(PhysicalAxis.Vertical, rows.List with {
@@ -88,7 +88,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
         Option<Seq<Key>> Shared(PhysicalAxis axis) => follows.Map(key => Seq<Key>(key, new Key.Ordinal((uint)axis.Key)));
     }
 
-    internal CodeRows Rowed(Context context, Seq<Key> keys, Option<Func<Option<int>, (Seq<View> Before, Seq<View> After)>> beside = default) {
+    internal CodeRows Rowed(BuildContext context, Seq<Key> keys, Option<Func<Option<int>, (Seq<View> Before, Seq<View> After)>> beside = default) {
         Structure structure = Structured();
         CultureInfo culture = context.Format.Culture;
         Func<Option<int>, Seq<View>> numbers = Numbering(culture);

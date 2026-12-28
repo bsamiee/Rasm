@@ -13,7 +13,7 @@ namespace Rasm.Skia.AppKit.Input;
 [Register]
 internal sealed class AppKitDragging : NSObject, INSDraggingSource {
     private HashMap<nint, string> _carried;
-    private Option<(nint Sequence, nint ChangeCount, Option<Transfer> Value)> _read;
+    private Option<(nint Sequence, nint ChangeCount, Option<DataTransfer> Value)> _read;
 
     internal AppKitDragging() { }
 
@@ -21,14 +21,14 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
 
     // --- [DESTINATION]
 
-    internal Option<Transfer> Read(INSDraggingInfo sender) {
+    internal Option<DataTransfer> Read(INSDraggingInfo sender) {
         nint sequence = sender.DraggingSequenceNumber;
         NSPasteboard board = sender.DraggingPasteboard;
         nint count = board.ChangeCount;
         return _read.Filter(held => held.Sequence == sequence && held.ChangeCount == count).Match(
             Some: static held => held.Value,
             None: () => {
-                Option<Transfer> resolved = AppKitPasteboard.Read(board);
+                Option<DataTransfer> resolved = AppKitPasteboard.Read(board);
                 _read = Some((sequence, count, resolved));
                 return resolved;
             });
@@ -62,7 +62,7 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
             NSDraggingContext.WithinApplication => NSDragOperation.Copy | NSDragOperation.Move,
             NSDraggingContext.OutsideApplication => LocalTransfer.Resolve(_carried.Find(session.DraggingSequenceNumber)
                     || Optional(session.DraggingPasteboard.GetStringForType(LocalTransfer.Format)))
-                .Exists(static transfer => transfer is Transfer.Keys) ? NSDragOperation.None : NSDragOperation.Copy,
+                .Exists(static transfer => transfer is DataTransfer.Keys) ? NSDragOperation.None : NSDragOperation.Copy,
         };
 
     [Export("draggingSession:endedAtPoint:operation:")]

@@ -35,13 +35,13 @@ internal static class ViewTimeline {
     private static View.Flex Progress(Workspace workspace, RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans,
         CultureInfo culture, float width) {
         HashMap<Guid, RunTimeline.Row> rows = toHashMap(timeline.Rows.Map(static row => (row.Entry.Id, row)));
-        Seq<Pinned> bars = spans.Bind(span => rows.Find(span.Item.Id).Map(row => {
+        Seq<Positioned> bars = spans.Bind(span => rows.Find(span.Item.Id).Map(row => {
             Fraction share = Fraction.Clamped(row.Share);
-            Pinned bar = new(new Vector2(span.Start / width, 0.375f), QueueSession.Bar(workspace, span.Item, Sizing.Fill, share, workspace.Run.Rendering)) {
+            Positioned bar = new(new Vector2(span.Start / width, 0.375f), QueueSession.Bar(workspace, span.Item, Sizing.Fill, share, workspace.Run.Rendering)) {
                 Span = new Vector2((span.End - span.Start) / width, 0.25f),
             };
             return row.Active
-                ? Seq(bar, new Pinned(new Vector2(float.Lerp(span.Start, span.End, (float)share) / width, 0.5f), new View.Layers {
+                ? Seq(bar, new Positioned(new Vector2(float.Lerp(span.Start, span.End, (float)share) / width, 0.5f), new View.Layers {
                     BoxSizing = new BoxSizing(PanelInterface.Fixed(Needle), PanelInterface.Fixed(Needle)),
                     Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Shape = new Shape.Capsule() })]) },
                 }) { Align = UnitPoint.Center })
@@ -79,7 +79,7 @@ internal static class ViewTimeline {
                     float spacing = float.Min(0.5f, (labelWidth + context.Theme.Control) / width);
                     Option<float> actual = timeline.Started.Map(_ => (float)((timeline.CompletedAt.IfNone(timeline.Now) - first).TotalSeconds / domain.Span));
                     Func<float, float> placed = projection.IfNone(static value => value);
-                    Pinned Label(Instant instant, float x, UnitPoint align) {
+                    Positioned Label(Instant instant, float x, UnitPoint align) {
                         ZonedDateTime local = instant.InZone(zone);
                         string clock = Wording.FormatClock(instant, zone, culture);
                         string day = local.Date == first.InZone(zone).Date ? "" : local.Date.ToString("MMM d", culture) + " ";
@@ -87,16 +87,16 @@ internal static class ViewTimeline {
                         return new(new Vector2(placed(x), 0.65f), new View.Text(day + clock + offset) { Role = TypeRole.Note, MaxLines = 1 }) { Align = align };
                     }
 
-                    Pinned Stroke(float x, float width, StyleRole role) => new(new Vector2(placed(x), 0.1f), new View.Layers { Style = role }) {
+                    Positioned Stroke(float x, float width, StyleRole role) => new(new Vector2(placed(x), 0.1f), new View.Layers { Style = role }) {
                         Span = new Vector2(float.Max(0f, placed(float.Min(1f, x + width)) - placed(x)), 0.08f),
                     };
                     float measured = float.Clamp(actual.IfNone(0f), 0f, 1f);
-                    Seq<Pinned> forecast = timeline.Finish.Exists(at => timeline.CompletedAt != Some(at)) && measured < 1f
+                    Seq<Positioned> forecast = timeline.Finish.Exists(at => timeline.CompletedAt != Some(at)) && measured < 1f
                         ? toSeq(Range(0, int.Max(1, int.CreateSaturating(width * (1f - measured) / 8f))))
                             .Map(index => measured + index * 8f / width)
                             .Filter(x => x < 1f).Map(x => Stroke(x, float.Min(1f - x, 4f / width), StyleRole.Well))
                         : [];
-                    Seq<Pinned> hours = axis.Ticks(spacing).Filter(tick => tick.Major && tick.Value / domain.Span > spacing
+                    Seq<Positioned> hours = axis.Ticks(spacing).Filter(tick => tick.Major && tick.Value / domain.Span > spacing
                             && tick.Value / domain.Span < 1f - spacing && actual.ForAll(x => float.Abs(x - tick.Value / domain.Span) > spacing))
                         .Map(tick => Label(first + NodaTime.Duration.FromSeconds(tick.Value), tick.Value / domain.Span, UnitPoint.Center));
                     return new View.Plotted(PlotPlane.Cartesian.Unit, [

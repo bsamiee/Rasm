@@ -294,7 +294,7 @@ internal static class ToneScope {
         };
         string Words(string key) => Wording.Write(format.Culture, key);
         PlotPlane.Cartesian axes = scope is VideoScope.Waveform ? read.Plane : read.Plane with { FrameAspect = Factor.Unit };
-        Seq<Pinned> reference = scope switch {
+        Seq<Positioned> reference = scope switch {
             VideoScope.Vectorscope vector => Targets(vector),
             VideoScope.Chromaticity xy => Primaries(xy.Signal.Gamut).Map(Reference),
             VideoScope.Waveform => [],
@@ -385,7 +385,7 @@ internal static class ToneScope {
 
     // --- [MARKS]
 
-    private static Seq<Pinned> Targets(VideoScope.Vectorscope scope) {
+    private static Seq<Positioned> Targets(VideoScope.Vectorscope scope) {
         const float ReferenceSignal = 0.75f;
         Seq<(Vector2 At, string Label)> points = Seq(
             (Vector3.UnitX, "R"), (Vector3.One - Vector3.UnitZ, "Ye"), (Vector3.UnitY, "G"), (Vector3.One - Vector3.UnitX, "Cy"),
@@ -396,7 +396,7 @@ internal static class ToneScope {
         return [
             new View.Mark(new Figure.Path(points.Map(static target => target.At)) { Closed = true }) { Style = s_targetGamut, Inspect = false },
             Reference(new Figure.Points(points.Map(static target => target.At).Add(Vector2.Zero))),
-            .. points.Map(static target => new Pinned(target.At, new View.Text(target.Label) { Role = TypeRole.Note, Style = s_target }) {
+            .. points.Map(static target => new Positioned(target.At, new View.Text(target.Label) { Role = TypeRole.Note, Style = s_target }) {
                 Align = target.At.X >= 0f ? UnitPoint.BottomTrailing : UnitPoint.BottomLeading,
             }),
         ];
@@ -419,14 +419,14 @@ internal static class ToneScope {
         Vector2 corner = new(x.Value(trailing ? 0.98f : 0.02f), y.Value(0.94f));
         return new View.Plotted(plane, [
             Grid(PhysicalAxis.Horizontal, at.X, s_probe),
-            .. horizontal ? Seq<Pinned>(Grid(PhysicalAxis.Vertical, at.Y, s_probe)) : [],
-            new Pinned(corner, value) {
+            .. horizontal ? Seq<Positioned>(Grid(PhysicalAxis.Vertical, at.Y, s_probe)) : [],
+            new Positioned(corner, value) {
                 Align = trailing ? UnitPoint.TopTrailing : UnitPoint.Start,
             },
         ]) { Style = new(None) { Rules = s_styles } }.Grown();
     }
 
-    private static Pinned Reference(Figure shape) => new View.Mark(shape) { Style = s_reference, Inspect = false };
+    private static Positioned Reference(Figure shape) => new View.Mark(shape) { Style = s_reference, Inspect = false };
 
     private static View.Mark Grid(PhysicalAxis axis, float at, StyleRole role)
         => new(Figure.Grid.At(axis, at)) { Style = role, Inspect = false };

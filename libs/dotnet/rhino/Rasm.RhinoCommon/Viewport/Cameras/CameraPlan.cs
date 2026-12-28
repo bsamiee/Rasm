@@ -71,7 +71,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         PlotPlane plane = new PlotPlane.Cartesian(AxisRange.Validated(0f, Extent.Width).ThrowIfFail(),
             AxisRange.Validated(Extent.Height, 0f).ThrowIfFail());
         TimingCurve timing = context.Theme.Timing.Tone;
@@ -90,7 +90,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
                 Behaving(camera.Key, Cameras.Filter(peer => Near(peer.Position, camera.Position)).Map(static peer => peer.Key))));
         return new Layers([
             .. Model.Map<View>(static image => new Image(image).Grown()).ToSeq(),
-            new Plotted(plane, (fields + traces + keyed + cameras).Map<Pinned>(static view => view) + Legend()) { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) },
+            new Plotted(plane, (fields + traces + keyed + cameras).Map<Positioned>(static view => view) + Legend()) { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) },
             .. Stations.Map<View>(stations => new Interaction.Drag<Seq<Vector2>>(OnPlan(stations), Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(plane).Grown()).ToSeq(),
         ]).Grown();
 
@@ -146,25 +146,25 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
 
     // --- [LEGEND]
 
-    private Seq<Pinned> Legend() {
+    private Seq<Positioned> Legend() {
         const float Inset = 10f;
         const float Tick = 3f;
         float baseline = Extent.Height - Inset;
         double width = Projection.Camera.Window.Width;
         return North.Map(north => Seq(
-                new Pinned(new Vector2(Inset, Inset / 2f), Note(north)) { Align = UnitPoint.Top },
+                new Positioned(new Vector2(Inset, Inset / 2f), Note(north)) { Align = UnitPoint.Top },
                 Line(new(Inset - Tick, Inset * 2.5f), new(Inset, Inset * 2f), new(Inset + Tick, Inset * 2.5f)),
                 Line(new(Inset, Inset * 2f), new(Inset, Inset * 3f)))).IfNone([])
-            + Corner.Map(view => new Pinned(new Vector2(Extent.Width - Inset, baseline), view) { Align = UnitPoint.BottomTrailing }).ToSeq()
+            + Corner.Map(view => new Positioned(new Vector2(Extent.Width - Inset, baseline), view) { Align = UnitPoint.BottomTrailing }).ToSeq()
             + (from units in Units.Filter(static held => !LengthUnit.IsNone(held.Length))
                from domain in AxisRange.Validated(0f, (float)width).ToOption()
                from length in new Axis.Continuous(domain).Ticks(0.18f).Find(static item => item.Major && item.Value > 0f)
                let end = Inset + (float)(length.Value / width * Extent.Width)
                select Seq(
                    Line(new(Inset, baseline - Tick), new(Inset, baseline), new(end, baseline), new(end, baseline - Tick)),
-                   new Pinned(new Vector2(Inset, baseline - Tick * 2f), Note(units.Format(length.Value))) { Align = UnitPoint.BottomLeading })).IfNone([]);
+                   new Positioned(new Vector2(Inset, baseline - Tick * 2f), Note(units.Format(length.Value))) { Align = UnitPoint.BottomLeading })).IfNone([]);
 
-        static Pinned Line(params Seq<Vector2> points) => Linework(points, 0.65f);
+        static Positioned Line(params Seq<Vector2> points) => Linework(points, 0.65f);
 
         static Text Note(string text) => new(text) { Role = TypeRole.Note };
     }

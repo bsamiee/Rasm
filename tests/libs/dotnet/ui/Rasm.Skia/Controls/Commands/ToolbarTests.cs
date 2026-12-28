@@ -22,7 +22,7 @@ public sealed class ToolbarTests(RasterFixture ui) {
     public void AToolbarButtonRefusedByAnyTargetSpeaksTheRefusalInPlaceOfItsHelpAndOffersNoAction(Command<int> command, int[] targets) {
         Toolbar<int> strip = new([command], new Snapshot<int>([.. targets], static (_, _) => unitIO));
 
-        View button = Assert.Single(Assert.IsType<View.Overflowing>(strip.Drawn(ui.Context)).Views);
+        View button = Assert.Single(Assert.IsType<View.Overflowing>(strip.Build(ui.Context)).Views);
         Assert.Equal(Some(s_refusal.Message), button.Spoken.Help);
         Assert.Empty(button.Behavior.Interaction.ToSeq());
     }

@@ -55,7 +55,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             ]),
         };
 
-        ChartDescription description = Assert.Single(chart.Drawn(ui.Context).Spoken.Chart.ToSeq());
+        ChartDescription description = Assert.Single(chart.Build(ui.Context).Spoken.Chart.ToSeq());
 
         Assert.Equal([Some("Time"), Some("Temperature")], description.Axes.Map(static axis => axis.Title));
     }
@@ -90,7 +90,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
         };
 
         Assert.Equal(fitted, chart.Fitted.ThrowIfFail());
-        Assert.Equal(plane, Assert.IsType<View.Plotted>(chart.Drawn(ui.Context)).Plane);
+        Assert.Equal(plane, Assert.IsType<View.Plotted>(chart.Build(ui.Context)).Plane);
 
         Mount mounted = Mount.Over(new Stage(SKRect.Create(400f, 280f), 1f), ui.Solved, ui.Host.Fonts)
             .Show([new PaneContent(s_pane, new Place.Floating(UnitPoint.Start), Tier.Panel, chart.Grown()) { Width = Sizing.Fill }], Duration.Zero).ThrowIfFail().Next;

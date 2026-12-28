@@ -25,10 +25,10 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
 
     private static readonly FastConcurrentLru<(Seq<(System.Range Original, System.Range Modified)> Hunks, int Originals, int Modifieds, bool Unified), Alignment>
         s_alignments = new(capacity: 32);
-    private static readonly FastConcurrentLru<(string Original, string Modified, Func<Context, string, Seq<int>> Breaks, CultureInfo Culture),
+    private static readonly FastConcurrentLru<(string Original, string Modified, Func<BuildContext, string, Seq<int>> Breaks, CultureInfo Culture),
         (Seq<System.Range> Original, Seq<System.Range> Modified)> s_refined = new(capacity: 1024);
 
-    public Func<Context, string, Seq<int>> Breaks { get; init; } = static (context, text) => TextBoundaries.Words(text, context.Format.Culture);
+    public Func<BuildContext, string, Seq<int>> Breaks { get; init; } = static (context, text) => TextBoundaries.Words(text, context.Format.Culture);
     public bool Unified { get; init; }
     public Option<(int Context, Bound<HashSet<Key>> Opened)> Collapsed { get; init; }
 
@@ -83,7 +83,7 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
             => unified && part.Changed ? Zipped(part.Original, 0..0) + Zipped(0..0, part.Modified) : Zipped(part.Original, part.Modified);
     }
 
-    private static (Seq<System.Range> Original, Seq<System.Range> Modified) Refined(Context context, string original, string modified, Func<Context, string, Seq<int>> breaks) {
+    private static (Seq<System.Range> Original, Seq<System.Range> Modified) Refined(BuildContext context, string original, string modified, Func<BuildContext, string, Seq<int>> breaks) {
         Seq<int> before = breaks(context, original);
         Seq<int> after = breaks(context, modified);
         Seq<(System.Range Original, System.Range Modified)> changes = Compare(Chunks(original, before), Chunks(modified, after));
@@ -96,7 +96,7 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
                 .Map(range => stops[range.Start.Value]..stops[range.End.Value]).Strict();
     }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Alignment aligned = Aligned;
         Seq<(int Row, int Count, Key Original, Key Modified)> folds = Collapsed.Map(held => aligned.Kept.Choose(kept => Folded(kept, int.Max(1, held.Context)))).IfNone([]).Strict();
         Func<HashSet<Key>, Seq<(int Row, int Count, Key Original, Key Modified)>> closing = revealed => folds.Filter(fold => !revealed.Contains(fold.Modified)

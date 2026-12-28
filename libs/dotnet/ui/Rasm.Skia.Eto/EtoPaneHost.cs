@@ -43,7 +43,7 @@ public sealed class EtoPaneHost : IOverlayHost {
     private readonly TimeProvider _clock;
     private readonly EnvIO _observing = EnvIO.New(token: CancellationToken.None);
     private readonly CancellationTokenSource _prefetching = new();
-    private readonly Painter _painter;
+    private readonly PaneRenderer _renderer;
     private readonly Seat _docked;
     private readonly EventHandler _rendered;
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
@@ -51,7 +51,7 @@ public sealed class EtoPaneHost : IOverlayHost {
     private HashMap<Key, HeldUnderlay> _underlays;
     private Option<CoveredWindows> _covered;
     private Option<Window> _window;
-    private Option<(Seat Seat, Transfer Transfer)> _dropping;
+    private Option<(Seat Seat, DataTransfer Transfer)> _dropping;
     private HashMap<Keys, (Seat Seat, Option<Key> Pane, KeyEquivalent Name)> _struck;
     private Option<(Seat Seat, PointF At)> _pointed;
     private Option<Seat> _pressed;
@@ -78,7 +78,7 @@ public sealed class EtoPaneHost : IOverlayHost {
         _clock = clock;
         using (Bitmap probe = new(1, 1, PixelFormat.Format32bppRgba))
         using (BitmapData data = probe.Lock())
-            _painter = new Painter(new PaintDevice.Raster(), RasterSurface.Format(data), new SKSurfaceProperties(SKPixelGeometry.Unknown));
+            _renderer = new PaneRenderer(new PaintDevice.Raster(), RasterSurface.Format(data), new SKSurfaceProperties(SKPixelGeometry.Unknown));
         _rendered = (_, _) => Ticked();
         _docked = Seated(None, None);
         EventHandler<EventArgs> staged = (_, _) => Staged();
@@ -185,12 +185,12 @@ public sealed class EtoPaneHost : IOverlayHost {
                 Window = Some(held.Root).Filter(own => root != Some(own)).Map(own => Local(Union(regions.Filter(other => other.Root == own).Map(static other => other.Frame)))),
             }).Strict(),
             Window = Docked.Parent is Window,
-            Activity = (!regions.IsEmpty || visible, Application.Instance.IsActive && (_window.Exists(static window => window.HasFocus)
+            Phase = (!regions.IsEmpty || visible, Application.Instance.IsActive && (_window.Exists(static window => window.HasFocus)
                 || regions.Exists(static held => OperatingSystem.IsWindows() && CoveredWindows.IsForeground(held.Root))
                 || Seats.Exists(static seat => seat.Form.Exists(static form => form.HasFocus)))) switch {
-                    (false, _) => Activity.Hidden,
-                    (true, false) => Activity.Inactive,
-                    (true, true) => Activity.Active,
+                    (false, _) => StagePhase.Hidden,
+                    (true, false) => StagePhase.Inactive,
+                    (true, true) => StagePhase.Active,
                 },
         };
 
@@ -363,7 +363,7 @@ public sealed class EtoPaneHost : IOverlayHost {
         => held with { Live = held.Seat.Form.Exists(form => EtoAppearance.Wpf(form) && WpfBackdrop.Apply(form, held.Pane.Frame.Size, held.Pane.Backdrops)) };
 
     private void Prefetch(Held held)
-        => _painter.Prefetch(held.Pane.Painting, Scale, () => ignore(UiThread.Post(() => _panes.Find(held.Pane.Key).Filter(current => ReferenceEquals(current.Seat, held.Seat))
+        => _renderer.Prefetch(held.Pane.Painting, Scale, () => ignore(UiThread.Post(() => _panes.Find(held.Pane.Key).Filter(current => ReferenceEquals(current.Seat, held.Seat))
                 .Iter(current => ignore(Invalidated(current, [SKRect.Create(current.Pane.Frame.Size)]))))),
             error => ignore(UiThread.Recorded(nameof(Prefetch), error, Some(ReportFailure))), _prefetching.Token);
 
@@ -572,7 +572,7 @@ public sealed class EtoPaneHost : IOverlayHost {
                      from picture in underlay.Behind(held.Pane, Viewed(region) - Origin, new PaintDevice.Raster())
                      select picture,
         };
-        _ = UiThread.Observed(_painter.Render(canvas, held.Pane.Painting, beneath, opacity: floated ? 1f : held.Pane.Opacity).Map(static lease => fun(lease.Dispose)()).RunSafe(),
+        _ = UiThread.Observed(_renderer.Render(canvas, held.Pane.Painting, beneath, opacity: floated ? 1f : held.Pane.Opacity).Map(static lease => fun(lease.Dispose)()).RunSafe(),
             nameof(Drawn), Some(ReportFailure));
     }
 
@@ -603,7 +603,7 @@ public sealed class EtoPaneHost : IOverlayHost {
             Bitmap made = new(Size.Max(new Size(1, 1), Size.Ceiling(new SizeF(preview.Bounds.Width, preview.Bounds.Height))), PixelFormat.Format32bppRgba);
             return RasterSurface.Paint(made, SKRectI.Create(made.Width, made.Height), 1f, canvas => {
                 canvas.Translate(-preview.Bounds.Left, -preview.Bounds.Top);
-                _painter.Render(canvas, preview, PaneBackdrop.Empty).Run().Dispose();
+                _renderer.Render(canvas, preview, PaneBackdrop.Empty).Run().Dispose();
             }).MapFail(error => fun(made.Dispose)().Return(error)).Map(_ => made);
         }).As().Map(image => OperatingSystem.IsMacOS() && seat.Surface.Platform.IsMac ? Begun(image) : UiThread.Post(() => ignore(Begun(image))));
 
@@ -744,7 +744,7 @@ public sealed class EtoPaneHost : IOverlayHost {
         };
 
     private DragEffects Dropped(Seat seat, EditPhase phase, DragEventArgs args) {
-        Option<Transfer> transfer = _dropping.Filter(held => ReferenceEquals(held.Seat, seat)).Map(static held => held.Transfer) || (phase == EditPhase.Cancel ? None : EtoTransfer.Read(args.Data));
+        Option<DataTransfer> transfer = _dropping.Filter(held => ReferenceEquals(held.Seat, seat)).Map(static held => held.Transfer) || (phase == EditPhase.Cancel ? None : EtoTransfer.Read(args.Data));
         _dropping = transfer.Filter(_ => phase == EditPhase.Step).Map(held => (seat, held));
         return transfer.Exists(held => Sent(seat.Pane, new InputEvent.Drop(phase, At(seat, args.Location), held) { Modifiers = args.Modifiers.KeyModifiers }))
             ? args.AllowedEffects : DragEffects.None;
@@ -773,7 +773,7 @@ public sealed class EtoPaneHost : IOverlayHost {
                         if (OperatingSystem.IsWindows()) held.Dispose();
                     })),
                     IO.lift(_observing.Dispose),
-                    IO.lift(_painter.Dispose),
+                    IO.lift(_renderer.Dispose),
                     IO.lift(Fonts.Dispose),
                     _docked.Released)).RunEvery().RunSafe(), nameof(Dispose), Some(ReportFailure));
         }));

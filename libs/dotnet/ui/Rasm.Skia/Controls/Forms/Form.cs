@@ -47,7 +47,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
     public Option<Key> SharedColumns { get; init; }
     internal HashSet<Type> Within { get; init; } = [typeof(TState)];
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         bool root = Within.Count is 1;
         Option<Bound<SessionLayout>> layout = context.Layout.Filter(static held => held.Settable);
@@ -121,7 +121,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
     }
 
     [Description("Runs the first choice or item that answers the filter, in the order a person sees them")]
-    internal Option<IO<Unit>> First(Context context) {
+    internal Option<IO<Unit>> First(BuildContext context) {
         Seq<Field<TState>> pinned = PinnedFields(Groups.Filter(Shown), context.Layout.Bind(static held => held.Value).Map(static held => held.Pinned).IfNone([]));
         return new FirstResult<TState>(this, Filter, context.Format.Culture).Of(pinned.Map(static Row<TState> (field) => field) + Groups.Map(static Row<TState> (group) => group));
     }
@@ -162,7 +162,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
         internal Seq<Line> Details { get; init; }
     }
 
-    private sealed record Drawing(Form<TState> Owner, Context Context, Option<Bound<SessionLayout>> Layout, SessionLayout Saved, Tracks Columns, Search Filter) {
+    private sealed record Drawing(Form<TState> Owner, BuildContext Context, Option<Bound<SessionLayout>> Layout, SessionLayout Saved, Tracks Columns, Search Filter) {
         private FormStyle Style { get; } = Context.Style<FormStyle>();
         private Snapshot<TState> State => Owner.State;
         private CultureInfo Culture => Context.Format.Culture;

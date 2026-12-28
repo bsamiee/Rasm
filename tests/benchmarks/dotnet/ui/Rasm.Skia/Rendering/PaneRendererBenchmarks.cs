@@ -18,13 +18,13 @@ public enum PaintRegime {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory(nameof(Rendering))]
-public class PainterBenchmarks : IDisposable {
+public class PaneRendererBenchmarks : IDisposable {
     private const uint TargetRow = 6u;
 
     private MountedPanel? _panel;
     private SKSurfaceProperties? _properties;
     private SKSurface? _surface;
-    private Painter? _painter;
+    private PaneRenderer? _renderer;
     private IO<Unit>? _paint;
     private SKRect _row;
     private ulong _expected;
@@ -51,16 +51,16 @@ public class PainterBenchmarks : IDisposable {
                 ?? throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
                     $"Skia could not allocate a {format.Width} × {format.Height} raster surface."));
             _surface = surface;
-            Painter painter = new(new PaintDevice.Raster(), format, properties);
-            _painter = painter;
+            PaneRenderer renderer = new(new PaintDevice.Raster(), format, properties);
+            _renderer = renderer;
             SKCanvas canvas = surface.Canvas;
-            painter.Render(canvas, painting, PaneBackdrop.Empty, Some(Seq<SKRect>())).Run().Dispose();
+            renderer.Render(canvas, painting, PaneBackdrop.Empty, Some(Seq<SKRect>())).Run().Dispose();
             ulong full = PixelDigest(surface);
             Seq<SKRect> damage = Regime switch {
                 PaintRegime.FullPane => [],
                 PaintRegime.OneRow => [_row],
             };
-            _paint = painter.Render(canvas, painting, PaneBackdrop.Empty, Some(damage)).Map(static lease => fun(lease.Dispose)());
+            _paint = renderer.Render(canvas, painting, PaneBackdrop.Empty, Some(damage)).Map(static lease => fun(lease.Dispose)());
             ulong erased = EraseRow(surface, _row);
             _ = Draw();
             _expected = PixelDigest(surface);
@@ -108,7 +108,7 @@ public class PainterBenchmarks : IDisposable {
     }
 
     protected virtual void Dispose(bool disposing) {
-        using Painter? painter = disposing ? Interlocked.Exchange(ref _painter, value: null) : null;
+        using PaneRenderer? renderer = disposing ? Interlocked.Exchange(ref _renderer, value: null) : null;
         using SKSurface? surface = disposing ? Interlocked.Exchange(ref _surface, value: null) : null;
         using SKSurfaceProperties? properties = disposing ? Interlocked.Exchange(ref _properties, value: null) : null;
         using MountedPanel? panel = disposing ? Interlocked.Exchange(ref _panel, value: null) : null;

@@ -32,7 +32,7 @@ public sealed class TimelineTests(RasterFixture raster) {
 
     [Fact]
     public void MovingBothClipEndsTogetherUsesNeitherOldEndAsALimit() {
-        Context context = raster.Context;
+        BuildContext context = raster.Context;
         PlotPlane.Track plane = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
         Lens<ClipItem, Cue> timed = Lens<ClipItem, Cue>.New(static item => item.Cue, static value => item => item with { Cue = value });
         ClipItem clip = new("c1", new Cue.Clip(AxisRange.Validated(10f, 20f).ThrowIfFail()));
@@ -41,7 +41,7 @@ public sealed class TimelineTests(RasterFixture raster) {
         Timeline<ClipItem> timeline = new(plane, new Bound<Seq<Lane<ClipItem>>>(new Key.Named("lanes"), "Lanes", Some(Seq(lane)), static _ => unitIO) { Settable = true },
             static item => new Key.Named(item.Id), timed);
 
-        Interaction.Drag<Seq<ClipItem>> handles = Flattened(timeline.Drawn(context), context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<Seq<ClipItem>>>().First();
+        Interaction.Drag<Seq<ClipItem>> handles = Flattened(timeline.Build(context), context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<Seq<ClipItem>>>().First();
 
         (Seq<ClipItem> simultaneousRight, _) = handles.Grips.Moved(
             [clip, mark],
@@ -65,7 +65,7 @@ public sealed class TimelineTests(RasterFixture raster) {
 
     [Fact]
     public void AnUnnamedReadOnlyTimelineSharesTheStripScrollWithoutAddingAVerticalScroller() {
-        Context context = raster.Context;
+        BuildContext context = raster.Context;
         Seq<Key> strip = [new Key.Ordinal(1u), new Key.Ordinal(2u)];
         Timeline<ClipItem> timeline = new(new Key.Named("track"), "Lane", PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
             Seq(new ClipItem("beat", new Cue.Point(0.5f))), static item => new Key.Named(item.Id), static item => item.Cue) with {

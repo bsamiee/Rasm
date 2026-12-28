@@ -51,7 +51,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
     public bool Wrap { get; init; }
     public bool Follows { get; init; } = true;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         Search asked = Find.With(Query);
         Option<LocalTimePattern> stamp = Stamp.Map(pattern => pattern.WithCulture(culture));

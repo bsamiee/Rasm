@@ -25,15 +25,15 @@ public static class AppKitPasteboard {
 
     // --- [READING]
 
-    public static Option<Transfer> Read(NSPasteboard board, bool clipboard = false)
+    public static Option<DataTransfer> Read(NSPasteboard board, bool clipboard = false)
         => LocalTransfer.Resolve(Optional(board.GetStringForType(LocalTransfer.Format)), clipboard)
             || ReadFiles(board)
             || ReadColor(board)
-            || Written(board).Map(static Transfer (text) => new Transfer.Text(text));
+            || Written(board).Map(static DataTransfer (text) => new DataTransfer.Text(text));
 
     internal static Option<string> Written(NSPasteboard board) => Optional(board.GetStringForType(TextType));
 
-    private static Option<Transfer> ReadFiles(NSPasteboard board) {
+    private static Option<DataTransfer> ReadFiles(NSPasteboard board) {
         if (board.GetAvailableTypeFromArray([FileType]) is null) return None;
         Seq<NSObject> items = toSeq(board.ReadObjectsForClasses([s_url], options: null)).Strict();
         try {
@@ -45,15 +45,15 @@ public static class AppKitPasteboard {
         }
     }
 
-    private static Option<Transfer> ReadColor(NSPasteboard board) {
+    private static Option<DataTransfer> ReadColor(NSPasteboard board) {
         if (board.GetAvailableTypeFromArray([ColorType]) is null) return None;
         using NSColor? color = NSColor.FromPasteboard(board);
-        return Optional(color).Bind(AppKitAppearance.Tone).Map(static Transfer (tone) => new Transfer.Color(tone));
+        return Optional(color).Bind(AppKitAppearance.Tone).Map(static DataTransfer (tone) => new DataTransfer.Color(tone));
     }
 
     // --- [WRITING]
 
-    public static Fin<Unit> Copy(Transfer transfer)
+    public static Fin<Unit> Copy(DataTransfer transfer)
         => LocalTransfer.Copied(transfer, token => WithWriters(transfer, token, static writers => {
             NSPasteboard board = NSPasteboard.GeneralPasteboard;
             _ = board.ClearContents();
@@ -65,14 +65,14 @@ public static class AppKitPasteboard {
         return board.SetStringForType(text, TextType);
     }
 
-    internal static Fin<T> WithWriters<T>(Transfer transfer, Option<string> token, Func<Seq<INSPasteboardWriting>, Fin<T>> consume) {
+    internal static Fin<T> WithWriters<T>(DataTransfer transfer, Option<string> token, Func<Seq<INSPasteboardWriting>, Fin<T>> consume) {
         return transfer switch {
-            Transfer.Keys => WithItem(static _ => true),
-            Transfer.Text text => WithItem(item => item.SetStringForType(text.Value, TextType)),
-            Transfer.Files { Entries.IsEmpty: true } => Fault.Of(SkiaReason.Missing, transfer),
-            Transfer.Files files => Owned(files.Entries.Map(static entry => new Func<NSUrl>(() => NSUrl.FromFilename(entry.FullName))),
+            DataTransfer.Keys => WithItem(static _ => true),
+            DataTransfer.Text text => WithItem(item => item.SetStringForType(text.Value, TextType)),
+            DataTransfer.Files { Entries.IsEmpty: true } => Fault.Of(SkiaReason.Missing, transfer),
+            DataTransfer.Files files => Owned(files.Entries.Map(static entry => new Func<NSUrl>(() => NSUrl.FromFilename(entry.FullName))),
                 urls => consume(urls.Map(static INSPasteboardWriting (url) => url))),
-            Transfer.Color color => WithItem(item => ColorItem(item, color.Value)),
+            DataTransfer.Color color => WithItem(item => ColorItem(item, color.Value)),
         };
 
         Fin<T> WithItem(Func<NSPasteboardItem, bool> fill) {

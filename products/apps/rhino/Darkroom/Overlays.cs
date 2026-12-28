@@ -164,8 +164,8 @@ internal static class Overlays {
         Vector2 run = side == UnitPoint.Top || side == UnitPoint.Bottom ? new(0f, end.Y - start.Y) : new(end.X - start.X, 0f);
         Figure.Path path = new(Seq(start, start + 0.36f * run, end - 0.36f * run, end).Map(Unit)) { Interpolation = Interpolation.Natural };
         PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
-        Pinned StrokeOf(StyleRole role) => new View.Mark(path) { Style = role };
-        Pinned Ring(StyleRole role) => new(Unit(target), new View.Layers {
+        Positioned StrokeOf(StyleRole role) => new View.Mark(path) { Style = role };
+        Positioned Ring(StyleRole role) => new(Unit(target), new View.Layers {
             Style = role,
             BoxSizing = new BoxSizing(PanelInterface.Fixed(2f * radius), PanelInterface.Fixed(2f * radius)),
         }) { Align = UnitPoint.Center };

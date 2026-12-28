@@ -65,7 +65,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
     [Description("Whether the tools stand above the drawing. Several drawings with one pen show them once")]
     public bool Tools { get; init; } = true;
 
-    public override View Drawn(Context context)
+    public override View Build(BuildContext context)
         => Value.Value.Filter(static grid => grid.Rows > 0).Map(grid => {
             View canvas = Canvas(grid, context);
             return Tools && Value.Settable ? new Flex(PhysicalAxis.Vertical, Bar(context.Format.Culture), canvas) {
@@ -121,22 +121,22 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
 
     // --- [CANVAS]
 
-    private View Canvas(CellGrid<T> grid, Context context) {
+    private View Canvas(CellGrid<T> grid, BuildContext context) {
         PlotPlane fit = CellEditor.Plane(grid, Aspect);
         PlotPlane plane = Navigation.Bind(static navigate => navigate.Plane.Value).IfNone(fit);
         Option<CellPen<T>> pen = Pen.Value.Filter(_ => Value.Settable);
         ImageSource cells = context.Remembered(new CellColors(grid, Color, Ground, context.Theme.Over(context.Tier, None).Inked(Ink.Strong)), CellColors.Drawn);
-        Seq<Pinned> ground = Seq<Pinned>(
-                new Pinned(Vector2.Zero, new Image(cells) { Rules = ImageRules.Default with { Rendering = ImageRendering.Pixelated } }) { Span = new Vector2(grid.Columns, grid.Rows) })
-            + toSeq(PhysicalAxis.Items).Bind(static axis => Seq<Pinned>(
+        Seq<Positioned> ground = Seq<Positioned>(
+                new Positioned(Vector2.Zero, new Image(cells) { Rules = ImageRules.Default with { Rendering = ImageRendering.Pixelated } }) { Span = new Vector2(grid.Columns, grid.Rows) })
+            + toSeq(PhysicalAxis.Items).Bind(static axis => Seq<Positioned>(
                 new Mark(new Figure.Grid(axis) { Major = false }) { Style = StyleRole.GridFine, Inspect = false },
                 new Mark(new Figure.Grid(axis)) { Style = StyleRole.Grid, Inspect = false }))
-            + Pointed.Filter(grid.Holds).ToSeq().Bind(static at => Seq<Pinned>(
+            + Pointed.Filter(grid.Holds).ToSeq().Bind(static at => Seq<Positioned>(
                 Marked(new Figure.Region { First = new AxisRange(at.Column, at.Column + 1) }), Marked(new Figure.Region { Second = new AxisRange(at.Row, at.Row + 1) })))
-            + pen.Bind(static held => held.Part).ToSeq().Map(static Pinned (part) => Marked(new Figure.Region {
+            + pen.Bind(static held => held.Part).ToSeq().Map(static Positioned (part) => Marked(new Figure.Region {
                 First = new AxisRange(part.First.Column, part.First.Column + part.Columns), Second = new AxisRange(part.First.Row, part.First.Row + part.Rows),
             }));
-        return new Plotted(plane, ground + pen.ToSeq().Map(held => (Pinned)Active(held, grid, plane).Grown())) {
+        return new Plotted(plane, ground + pen.ToSeq().Map(held => (Positioned)Active(held, grid, plane).Grown())) {
             Style = StyleRole.Well,
             Behavior = Behavior.None with {
                 Interaction = Navigation.Map<Interaction>(navigate => navigate with {

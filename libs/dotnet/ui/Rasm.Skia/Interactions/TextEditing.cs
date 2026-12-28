@@ -65,7 +65,7 @@ public closed partial record Interaction {
                             .Bind(move => held.Select.Moved(held.Aim, held.Flow, held.Leaves, move.Direction, move.Extend)),
                         copy: static held => held.Select.Secret ? Some(new Reply([], None))
                             : Some(held.Flow.Selected).Filter(static copied => copied.Length > 0)
-                                .Map(static copied => Carried(IO.pure<Transfer>(new Transfer.Text(copied)), CursorShape.Text)),
+                                .Map(static copied => Carried(IO.pure<DataTransfer>(new DataTransfer.Text(copied)), CursorShape.Text)),
                         selectAll: static held => held.Select.Spanning(held.Flow).Stepped(static current => Some(WholeSelection(current.Text)))),
                     Gesture.EditText { Command: TextEditCommand.Move move } => Moved(aim, flow, leaves, move.Direction, move.Extend),
                     Gesture.EditText { Command: TextEditCommand.Selection selection } when !Secret && selection.Matches(0)
@@ -245,7 +245,7 @@ public closed partial record Interaction {
             TextEditorState draft = cut ? state.Settle(commit: true, Rules) : state;
             return Rules.Secret || (cut && !Text.Settable) || !draft.Selection.HasSelection ? None
                 : Some(Preview(aim, state, cut ? draft.Delete(forward: false) : state,
-                    Some(IO.pure<Transfer>(new Transfer.Text(draft.Selection.Selected)))));
+                    Some(IO.pure<DataTransfer>(new DataTransfer.Text(draft.Selection.Selected)))));
         }
 
         private Reply Confirmed(HitTarget aim, TextEditorState state, bool command) {
@@ -289,7 +289,7 @@ public closed partial record Interaction {
                 .IfNone(() => TextEditorState.From(Selection.Bind(static selection => selection.Value).Filter(selection => Text.Value == Some(selection.Text))
                     .IfNone(() => Text.Value.Map(static text => new TextSelection(text)).IfNone(static () => new TextSelection("")))))) with { Limits = Limits };
 
-        private Reply Preview(HitTarget aim, TextEditorState before, TextEditorState next, Option<IO<Transfer>> lifted = default, Option<TextLayout> laid = default)
+        private Reply Preview(HitTarget aim, TextEditorState before, TextEditorState next, Option<IO<DataTransfer>> lifted = default, Option<TextLayout> laid = default)
             => Session(aim, next, Previewed(before, next), lifted: lifted, laid: laid, notifySelection: Editor.IsNone || before.Selection != next.Selection);
 
         private Seq<IO<Unit>> Previewed(TextEditorState before, TextEditorState next)
@@ -297,7 +297,7 @@ public closed partial record Interaction {
                 ? [Text.Write(EditPhase.Preview, next.Selection.Text)] : [];
 
         private Reply Session(HitTarget aim, TextEditorState state, Seq<IO<Unit>> effects, Option<Error> refused = default,
-            Option<IO<Transfer>> lifted = default, Option<Func<HitTarget, SKPoint, Option<TextSelection>>> selecting = default,
+            Option<IO<DataTransfer>> lifted = default, Option<Func<HitTarget, SKPoint, Option<TextSelection>>> selecting = default,
             Option<TextLayout> laid = default, bool notifySelection = true) {
             TextSession session = new(aim.Tree.Pane, new Key.Path(aim.Owner.Path), state.Selection, Rules) {
                 Frame = aim.Owner.Bounds,

@@ -10,11 +10,11 @@ namespace Rasm.Skia.Hosting;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record HostRequest {
-    public sealed record Drag(Key Pane, Transfer Transfer, SKPoint At) : HostRequest {
+    public sealed record Drag(Key Pane, DataTransfer Transfer, SKPoint At) : HostRequest {
         public Option<Painting> Preview { get; init; }
     }
 
-    public sealed record Copy(Transfer Transfer) : HostRequest;
+    public sealed record Copy(DataTransfer Transfer) : HostRequest;
 
     public sealed record Paste(Key Pane, uint Request) : HostRequest;
 

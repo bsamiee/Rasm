@@ -30,7 +30,7 @@ public sealed record ReferenceLine {
     internal Option<View> Handle(PlotPlane.Track track)
         => from bound in Bound.Filter(static held => held.Settable)
            from value in Value
-           select (View)new View.Plotted(track, new Pinned(track.Along.With(Vector2.Zero, value), new View.Layers {
+           select (View)new View.Plotted(track, new Positioned(track.Along.With(Vector2.Zero, value), new View.Layers {
                Key = bound.Key,
                Style = s_handle,
                Behavior = Behavior.None with { Interaction = Some<Interaction>(new Interaction.Drag<float>(bound, Grips.Along(track.Along, Lens.identity<float>()).Grasped())) },

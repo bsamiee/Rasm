@@ -20,7 +20,7 @@ public sealed record EdgeHandle : View.Component {
 
     public EdgeHandle(Bound<PanelState> panel, Side side) => (Panel, Side, Style) = (panel, side, new ElementStyle(StyleRole.Flex));
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         PanelState state = Panel.Value.IfNone(PanelState.Docked);
         bool collapsed = state == PanelState.Collapsed;
         float turn = Side.Map(near: 180f, far: 0f, top: -90f, bottom: 90f) + (collapsed ? 180f : 0f);

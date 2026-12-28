@@ -29,7 +29,7 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
 
     internal Option<(IO<Unit> Run, string Name)> Inspection { get; init; }
 
-    public override View Drawn(Context context)
+    public override View Build(BuildContext context)
         => Picture.Map(picture => {
             float gap = context.Theme.Points(Gap.Inset);
             float cap = context.Theme.Points(new StyleLength { Controls = 7f });
@@ -60,7 +60,7 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
 }
 
 internal sealed record Film(Workspace Room, Effect Effect, bool Emphasized) : View.Component {
-    public override View Drawn(Context context) => new LivePicture(Pictured(Room, Effect, Emphasized, light: !context.Theme.Dark)) {
+    public override View Build(BuildContext context) => new LivePicture(Pictured(Room, Effect, Emphasized, light: !context.Theme.Dark)) {
         Rules = ImageRules.Default with { Fit = ImageFit.Contain },
     }.Grown();
 

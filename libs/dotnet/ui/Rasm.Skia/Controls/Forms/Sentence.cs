@@ -14,7 +14,7 @@ internal sealed record Sentence<TState>(Group<TState> Group, Arrangement.Sentenc
     where TState : notnull {
     private const char Slot = '\uFFFC';
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         HashMap<string, View> faces = toHashMap(Words.Map(static word => (Token(word.Index), word.Face.WithState(StyleState.Borderless) with { BoxSizing = BoxSizing.Content })));
         ElementStyle style = ElementStyle.Styled(StyleRole.Sentence, new ViewStyle { Type = Arrangement.Role, Lengths = [(LengthProperty.Gap, new StyleLength(0f))] });

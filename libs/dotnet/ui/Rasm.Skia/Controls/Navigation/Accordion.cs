@@ -15,7 +15,7 @@ public sealed record Accordion(Seq<Destination> Destinations, Bound<HashSet<Key>
     public bool Collapsible { get; init; } = true;
     public ElementStyle HeaderStyle { get; init; } = StyleRole.Header;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Seq<Destination> sections = toSeq(Destinations.DistinctBy(static section => section.Key)).Strict();
         Bound<HashSet<Key>> opened = Open with { Value = Open.Value.IfNone([]) };
         return new Flex(PhysicalAxis.Vertical, sections.Map((section, index) => {

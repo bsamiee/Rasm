@@ -274,19 +274,19 @@ internal sealed class ViewportArea : IDisposable {
         bool framed = panes.Exists(static pane => pane.Plane == PanePlane.Framed);
         return panes.IsEmpty ? unitIO
             : (from printed in framed && OperatingSystem.IsMacOS() ? Printed(display) : IO.pure(framed && display.IsPrinting)
-               from painter in use(PaneRaster.OpenPainter)
+               from renderer in use(PaneRaster.OpenRenderer)
                from drawn in panes.Filter(pane => (pane.Plane == PanePlane.Above && Window(pane.Region) == region.Window) || (pane.Plane == PanePlane.Framed && printed))
                    .Map(pane => (Pane: pane, Frame: SKRect.Create(
                        (pane.Frame.Left - region.Frame.Left) * scale - corner.X,
                        (pane.Frame.Top - region.Frame.Top) * scale - corner.Y,
                        pane.Frame.Width * scale, pane.Frame.Height * scale)))
                    .Filter(placed => placed.Frame.IntersectsWith(window))
-                   .IterM(placed => Drawn(display, painter, placed.Pane, SKRectI.Ceiling(placed.Frame, outwards: true), scale))
+                   .IterM(placed => Drawn(display, renderer, placed.Pane, SKRectI.Ceiling(placed.Frame, outwards: true), scale))
                select drawn).Bracket();
     }
 
-    private static IO<Unit> Drawn(DisplayPipeline display, Painter painter, PresentedPane pane, SKRectI pixels, float scale)
-        => use(PaneRaster.Of(painter, pane, scale))
+    private static IO<Unit> Drawn(DisplayPipeline display, PaneRenderer renderer, PresentedPane pane, SKRectI pixels, float scale)
+        => use(PaneRaster.Of(renderer, pane, scale))
             .Bind(raster => IO.lift(() => display.DrawBitmap(raster.Image, pixels.Left, pixels.Top, pixels.Width, pixels.Height)))
             .Bracket();
 

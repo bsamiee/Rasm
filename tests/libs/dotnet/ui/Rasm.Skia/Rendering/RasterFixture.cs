@@ -25,7 +25,7 @@ public sealed class RasterFixture : IDisposable {
 
     internal HostAppearance Host => _views.Host;
     internal SolvedTheme Solved => _views.Solved;
-    internal Context Context => _views.Context;
+    internal BuildContext Context => _views.Context;
     internal SKImageInfo Format => new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, _srgb);
 
     internal static Key Pane { get; } = new Key.Named(nameof(Pane));

@@ -20,7 +20,7 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
     public Option<Icon> Icon { get; init; }
     public Seq<View> Content { get; init; }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         bool momentary = Kind == ControlKind.Momentary;
         Check check = Check.Of(Value.Value);
         HashSet<StyleState> states = toHashSet(check.State.ToSeq()).Union(Value.States).Union(Value.Settable ? [] : [StyleState.Disabled]);

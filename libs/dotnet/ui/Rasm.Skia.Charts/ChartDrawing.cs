@@ -82,11 +82,11 @@ internal sealed class ChartDrawing {
 
     // --- [PLOT]
 
-    internal View Drawn(Context context) {
+    internal View Build(BuildContext context) {
         Option<LinkedCursor> cursor = Cursor;
         Seq<Guide> guides = _chart.Guides.IfNone(() => _layers.IsEmpty || _layers.Exists(static layer => layer.Series.Placement.ForAll(static placement => placement.Measured))
             ? _plane.Dimensions.Map(static held => new Guide(held.Along)) : []);
-        Seq<Pinned> interior = _chart.Backgrounds
+        Seq<Positioned> interior = _chart.Backgrounds
             + Covering(Stacked().Cons(_shown.Choose(static layer => layer.Series.LabelAt.Map(at => new View.Plotted(layer.Plane, Labeled(at, new View.Text(layer.Series.Name) { Role = TypeRole.Label })).Grown()))))
             + _chart.Annotations
             + Covering(Scrubber.Needle(_chart.Playhead, _primary.Along))
@@ -94,7 +94,7 @@ internal sealed class ChartDrawing {
                 Brush brush => [brush.Drawn(_plane)],
                 Measurement measurement => [Measured(measurement)],
                 ImageMark mark => [Covered(mark)],
-                null or Interaction or Scrub => Seq<Pinned>(),
+                null or Interaction or Scrub => Seq<Positioned>(),
             })
             + Covering(Ranged(_plane).Map(range => range.Edit.Settable ? Brushed(range.Range, range.Edit).Drawn(_plane) : Spanned(range.Range)).ToSeq()
                 + cursor.Map(held => Read(Near(held), linked: true)).ToSeq());
@@ -132,9 +132,9 @@ internal sealed class ChartDrawing {
 
     private StyleSheet Rules => _color.Map(static color => color.Rules).IfNone(StyleSheet.Empty);
 
-    private static Seq<Pinned> Covering(Seq<View> views) => views.Map<Pinned>(static view => view);
+    private static Seq<Positioned> Covering(Seq<View> views) => views.Map<Positioned>(static view => view);
 
-    private static Pinned Labeled(Vector2 at, View label) => new(at, label) { Align = UnitPoint.Center };
+    private static Positioned Labeled(Vector2 at, View label) => new(at, label) { Align = UnitPoint.Center };
 
     // --- [LAYERS]
 
@@ -150,12 +150,12 @@ internal sealed class ChartDrawing {
 
     private View Layered(Layer layer, Marks marks, Func<View, Key, View> member) {
         Series series = layer.Series;
-        View plotted = new View.Plotted(layer.Plane, marks.Traced.Map(figure => States(layer, series.Key, series.Value).Map<Pinned>(states => member(Traced(layer, figure, states, series.Value) with {
+        View plotted = new View.Plotted(layer.Plane, marks.Traced.Map(figure => States(layer, series.Key, series.Value).Map<Positioned>(states => member(Traced(layer, figure, states, series.Value) with {
             Key = series.Key,
             Inspect = layer.Shown,
             Spoken = Accessible.Derived with { Label = series.Name },
         }, series.Key)).ToSeq()).IfNone(() => Seen(layer, marks.Observations).Bind(held => States(layer, held.Key, held.Value).ToSeq().Bind(states =>
-            new Pinned(held.Center.IfNone(layer.Plane.Center), member(Faced(layer, held, states), held.Key))
+            new Positioned(held.Center.IfNone(layer.Plane.Center), member(Faced(layer, held, states), held.Key))
                 .Cons((from label in series.Labels from at in held.Center select Labeled(at, label(held))).ToSeq()))))) {
             Style = ElementStyle.None with { Opacity = series.Opacity, States = series.Marks.States },
         }.Grown();
@@ -335,15 +335,15 @@ internal sealed class ChartDrawing {
                             new View.Mark(new Figure.Label(new Figure.Path([ends.First, ends.Second]), [_format.Write(Lengths, length)])) { Inspect = false, Style = StyleRole.Label }));
             }).IfNone([])).Grown();
 
-    private Pinned Covered(ImageMark mark) {
+    private Positioned Covered(ImageMark mark) {
         (Vector2 low, Vector2 extent) = _rest.Dimensions.Fold((Low: Vector2.Zero, Extent: Vector2.One), static (area, held) =>
             (held.Along.With(area.Low, held.Axis.Domain.Low), held.Along.With(area.Extent, float.Abs(held.Axis.Domain.Span))));
-        return new Pinned(low, mark.Drawn(extent)) { Span = extent };
+        return new Positioned(low, mark.Drawn(extent)) { Span = extent };
     }
 
     // --- [PANELS]
 
-    private Seq<View> Panels(Context context, Option<LinkedCursor> cursor) {
+    private Seq<View> Panels(BuildContext context, Option<LinkedCursor> cursor) {
         Seq<(UnitPoint At, View View)> legend = _chart.Legend.Map(at => Legends.Map(view => (at, view))).IfNone([]);
         Seq<(UnitPoint At, View View)> held = (from at in _chart.Zooms from navigation in _navigation select (at, navigation.Zooms)).ToSeq()
             + _chart.Controls
@@ -390,7 +390,7 @@ internal sealed class ChartDrawing {
 
     // --- [OVERVIEW]
 
-    private View Overview(Context context, Interaction.Navigate navigation, Option<LinkedCursor> cursor)
+    private View Overview(BuildContext context, Interaction.Navigate navigation, Option<LinkedCursor> cursor)
         => navigation.Overview(_shown.Map(layer => new View.Plotted(layer.Series.Plane.IfNone(_rest), Covering(Outlined(context, layer).Map(static mark => (View)(mark with {
             Style = mark.Style with { Rules = mark.Figure is Figure.Points ? s_points : StyleSheet.Empty },
         })))) { Key = layer.Series.Key, Style = ElementStyle.None with { Opacity = layer.Series.Opacity, States = layer.Series.Marks.States } }.Grown())
@@ -405,7 +405,7 @@ internal sealed class ChartDrawing {
             },
         };
 
-    private Seq<View.Mark> Outlined(Context context, Layer layer) {
+    private Seq<View.Mark> Outlined(BuildContext context, Layer layer) {
         Seq<(Observation Of, HashSet<StyleState> States)> rows = layer.Marks.Observations.Choose(held => States(layer, held.Key, held.Value).Map(states => (held, states))).Strict();
         return (layer.Marks.Traced || layer.Series.Overview.Filter(_ => !rows.IsEmpty).Map(draw => draw(rows.Map(static row => row.Of))))
             .Map(figure => Seq(Traced(layer, figure, [], layer.Series.Value)))

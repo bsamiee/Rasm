@@ -21,19 +21,19 @@ internal sealed record PaneRaster(DisplayBitmap Image, ResourceLease Lease) : ID
     private static readonly SKImageInfo s_format = new(0, 0, SKColorType.Bgra8888, SKAlphaType.Premul);
     private static readonly SKSurfaceProperties s_properties = new(SKPixelGeometry.Unknown);
 
-    internal static Painter OpenPainter() => new(new PaintDevice.Raster(), s_format, s_properties);
+    internal static PaneRenderer OpenRenderer() => new(new PaintDevice.Raster(), s_format, s_properties);
 
-    internal static IO<PaneRaster> Of(Painter painter, PresentedPane pane, float scale)
+    internal static IO<PaneRaster> Of(PaneRenderer renderer, PresentedPane pane, float scale)
         => SKRectI.Ceiling(SKRect.Create(pane.Frame.Width * scale, pane.Frame.Height * scale), outwards: true).Size switch {
             { Width: > 0, Height: > 0 } pixels =>
                 (from bitmap in use(() => new System.Drawing.Bitmap(pixels.Width, pixels.Height, PixelFormat.Format32bppPArgb))
-                 from raster in Painted(bitmap, painter, pane, scale).Transferring(
+                 from raster in Painted(bitmap, renderer, pane, scale).Transferring(
                      lease => IO.lift(() => new PaneRaster(new DisplayBitmap(bitmap), lease)), static lease => IO.lift(lease.Dispose))
                  select raster).Bracket(),
             var pixels => IO.fail<PaneRaster>(Fault.Of(RhinoReason.OutOfRange, pixels)),
         };
 
-    private static IO<ResourceLease> Painted(System.Drawing.Bitmap bitmap, Painter painter, PresentedPane pane, float scale)
+    private static IO<ResourceLease> Painted(System.Drawing.Bitmap bitmap, PaneRenderer renderer, PresentedPane pane, float scale)
         => (from rows in use(IO.lift(() => bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.WriteOnly, bitmap.PixelFormat)),
                 rows => IO.lift(() => bitmap.UnlockBits(rows)))
             let info = s_format.WithSize(bitmap.Width, bitmap.Height)
@@ -42,7 +42,7 @@ internal sealed record PaneRaster(DisplayBitmap Image, ResourceLease Lease) : ID
                 surface.Canvas.Clear(SKColors.Transparent);
                 surface.Canvas.Scale(scale);
             })
-            from lease in painter.Render(surface.Canvas, Seq(pane), pane.Frame)
+            from lease in renderer.Render(surface.Canvas, Seq(pane), pane.Frame)
             select lease).Bracket();
 
     public void Dispose() {
@@ -63,7 +63,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
 
     private sealed class Tag(Key key, Func<RhinoView, bool> viewports, Func<HostSignal, IO<bool>> sent)
         : UserInterfaceControl(System.Drawing.Point.Empty, System.Drawing.Size.Empty), IDisposable {
-        private readonly Painter _painter = PaneRaster.OpenPainter();
+        private readonly PaneRenderer _renderer = PaneRaster.OpenRenderer();
         private Option<Placement> _placed;
         private HashMap<float, PaneRaster> _rasters;
 
@@ -89,7 +89,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
             float per = Client(scale);
             return _rasters.Find(scale).Match(
                     Some: IO.pure,
-                    None: () => PaneRaster.Of(_painter, placed.Pane, scale).Bind(raster => IO.lift(() => {
+                    None: () => PaneRaster.Of(_renderer, placed.Pane, scale).Bind(raster => IO.lift(() => {
                         _rasters = _rasters.AddOrUpdate(scale, raster);
                         return raster;
                     })))
@@ -150,7 +150,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
         public void Dispose() {
             _placed = None;
             Cleared();
-            _painter.Dispose();
+            _renderer.Dispose();
         }
     }
 

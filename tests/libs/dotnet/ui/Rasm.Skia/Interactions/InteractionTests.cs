@@ -199,7 +199,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Atom<Seq<(Seq<StrokePoint> Trail, EditPhase Phase)>> strokes = Atom(Seq<(Seq<StrokePoint>, EditPhase)>());
         Key key = new Key.Named(nameof(strokes));
         Func<(Seq<StrokePoint>, EditPhase), IO<Unit>> record = Observe(strokes);
-        View plotted = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(Vector2.Zero, new View.Layers())) {
+        View plotted = new View.Plotted(PlotPlane.Cartesian.Unit, new Positioned(Vector2.Zero, new View.Layers())) {
             Key = key,
             BoxSizing = new(Fixed(200f), Fixed(200f)),
             Behavior = Behavior.None with { Interaction = new Interaction.Trace((points, phase) => record((points, phase))) { Closed = true } },
@@ -421,7 +421,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Boxed = true,
             Free = HashSet(PhysicalAxis.Horizontal),
         };
-        View plotted = new View.Plotted(unit, new Pinned(Vector2.Zero, new View.Layers())) {
+        View plotted = new View.Plotted(unit, new Positioned(Vector2.Zero, new View.Layers())) {
             Key = plot,
             BoxSizing = new(Fixed(200f), Fixed(200f)),
             Behavior = Behavior.None with { Interaction = navigate },

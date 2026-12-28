@@ -16,7 +16,7 @@ namespace Rasm.Skia.Controls.Images;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union ImageOverlay(View, ImageMark, Pinned);
+public readonly union ImageOverlay(View, ImageMark, Positioned);
 
 public sealed record ImageView(ItemPicture Picture) : View.Component {
     private static readonly ImageRules s_defaultRules = ImageRules.Default with { Fit = ImageFit.Contain, Rendering = ImageRendering.Pixelated };
@@ -46,7 +46,7 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
            where zoom is > 0f and < float.PositiveInfinity
            select zoom;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         View content = Picture switch {
             ItemPicture.Loaded { Content: var loaded } => Loaded(loaded, context),
             ItemPicture.Live live => new LivePicture(live) {
@@ -64,11 +64,11 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
         };
     }
 
-    private View Loaded(Content<ImageSource> content, Context context)
+    private View Loaded(Content<ImageSource> content, BuildContext context)
         => content is Content<ImageSource>.Empty or Content<ImageSource>.Failed ? Backing.Stated(content)
             : content.Drawn(source => Placed(content, source.Info.Size, context).IfNone(Empty));
 
-    private Option<View> Placed(ItemPicture shown, SKSizeI size, Context context) {
+    private Option<View> Placed(ItemPicture shown, SKSizeI size, BuildContext context) {
         return from extent in Registration.DisplayExtent(size, Rules)
                from fit in Framed(extent)
                select Staged(fit, extent);
@@ -86,12 +86,12 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
                 Shown = compared.Shown is ComparisonMode.Wipe wipe && (Navigation.IsSome || Overlays.Exists(static overlay => overlay is ImageMark)) ? wipe with { FollowsPress = false } : compared.Shown,
             }).Staged(context, fit.Proportion, mirrors: false, (picture, rendering) => picture.Placed(shared, inherited, rendering), Stage);
 
-            Pinned Covered(View view) => new(Vector2.Zero, view) { Span = extent };
-            Pinned Scaled(Pinned pin) => pin with { At = pin.At * extent, Span = pin.Span.Map(span => span * extent) };
+            Positioned Covered(View view) => new(Vector2.Zero, view) { Span = extent };
+            Positioned Scaled(Positioned pin) => pin with { At = pin.At * extent, Span = pin.Span.Map(span => span * extent) };
 
             View Stage(Func<Option<ImageRendering>, View> pictured, Seq<View> dividers, Seq<View> captions) {
                 View pictures = pictured(None);
-                Option<Pinned> lens = from loupe in Loupe
+                Option<Positioned> lens = from loupe in Loupe
                                       from sample in loupe.Drawn(loupe.Rendering.IsSome ? pictured(loupe.Rendering) : pictures)
                                       from pin in InWindow(ImageRegistration.Bounds(loupe.Frame.IfNone(loupe.Lens)), () => sample)
                                       select Scaled(pin);
@@ -100,11 +100,11 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
                     + Overlays.Choose(overlay => overlay switch {
                         View view => Some(Covered(view)),
                         ImageMark mark => Some(Covered(mark.Drawn(extent))),
-                        null or Pinned => None,
+                        null or Positioned => None,
                     })
                     + dividers.Map(Covered)
                     + lens.ToSeq()
-                    + Overlays.Choose(overlay => overlay is Pinned pin ? Some(Scaled(pin)) : None)) {
+                    + Overlays.Choose(overlay => overlay is Positioned pin ? Some(Scaled(pin)) : None)) {
                     Style = lens.IsSome ? ImageRegistration.Isolated : ImageRegistration.Clipped,
                     Behavior = Behavior.None with {
                         Interaction = Navigation.Map<Interaction>(navigate => navigate with {
@@ -138,11 +138,11 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
 
     internal static Option<View> Projected(View image, SKRect bounds)
         => PlotPlane.Cartesian.FromBounds(bounds.Standardized, PhysicalAxis.Vertical).ToOption()
-            .Map<View>(plane => new Plotted(plane, new Pinned(Vector2.Zero, image.Grown()) { Span = Vector2.One }) { Style = ImageRegistration.Clipped });
+            .Map<View>(plane => new Plotted(plane, new Positioned(Vector2.Zero, image.Grown()) { Span = Vector2.One }) { Style = ImageRegistration.Clipped });
 
-    internal static Option<Pinned> InWindow(SKRect bounds, Func<View> draw)
+    internal static Option<Positioned> InWindow(SKRect bounds, Func<View> draw)
         => ImageRules.FinitePositive(bounds.Size)
-            ? new Pinned(bounds.Location, draw().Grown()) { Span = new Vector2(bounds.Width, bounds.Height) }
+            ? new Positioned(bounds.Location, draw().Grown()) { Span = new Vector2(bounds.Width, bounds.Height) }
             : None;
 }
 
@@ -169,7 +169,7 @@ public closed record ImageMark {
                     View path = new View.Mark(new Figure.Path([start, end])) { Style = StyleRole.Needle };
                     return line.Measure.Map(measure => new View.Plotted(ImageView.Plane,
                         path,
-                        new Pinned(Vector2.Lerp(start, end, Fraction.Half), measure((end - start) * extent)) { Align = UnitPoint.Center }).Grown()).IfNone(path);
+                        new Positioned(Vector2.Lerp(start, end, Fraction.Half), measure((end - start) * extent)) { Align = UnitPoint.Center }).Grown()).IfNone(path);
                 }).ToSeq()),
             Region region => new Interaction.Drag<UnitRect>(region.Value,
                 region.Aspect.Bind(wide => Factor.Validated((float)((double)(float)wide * extent.Y / extent.X)).ToOption())

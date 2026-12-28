@@ -29,7 +29,7 @@ public sealed class TableTests(RasterFixture ui) {
 
     [Fact]
     public void NumericCollationBreaksTiesWithinEachGroup() {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         Key nameCol = new Key.Named("name");
         Key groupCol = new Key.Named("group");
         Seq<TableRow> items = [
@@ -46,7 +46,7 @@ public sealed class TableTests(RasterFixture ui) {
                 Some(Seq((groupCol, ListSortDirection.Ascending), (nameCol, ListSortDirection.Ascending))), static _ => unitIO),
         };
 
-        Seq<View> drawn = Flattened(table.Drawn(context), context);
+        Seq<View> drawn = Flattened(table.Build(context), context);
         View.List body = Assert.Single(drawn.OfType<View.List>());
         Assert.Equal<Key>([items[1].Key, items[2].Key, items[0].Key], body.Keys);
     }

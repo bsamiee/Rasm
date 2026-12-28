@@ -113,8 +113,8 @@ internal sealed class CameraPresentation(
     private readonly Ref<HashMap<SlotKey, Page>> _pages = Ref(HashMap<SlotKey, Page>());
     private readonly Ref<HashMap<CameraPicture.ReadinessKey, uint>> _outside = Ref(HashMap<CameraPicture.ReadinessKey, uint>());
     private readonly Atom<HashMap<NativeHandle, MetalRenderer>> _renderers = Atom(HashMap<NativeHandle, MetalRenderer>());
-    private readonly Atom<HashMap<CropKey, (TimeProvider Clock, TimingCurve Curve, Morph<UnitRect> Motion, NodaTime.Duration Viewed)>> _clips
-        = Atom(HashMap<CropKey, (TimeProvider, TimingCurve, Morph<UnitRect>, NodaTime.Duration)>());
+    private readonly Atom<HashMap<CropKey, (TimeProvider Clock, TimingCurve Curve, Animation<UnitRect> Motion, NodaTime.Duration Viewed)>> _clips
+        = Atom(HashMap<CropKey, (TimeProvider, TimingCurve, Animation<UnitRect>, NodaTime.Duration)>());
 
     internal static IO<Ref<HashMap<uint, CameraSample>>> Shown(
         Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> ready, RhinoDoc document)
@@ -323,7 +323,7 @@ internal sealed class CameraPresentation(
                     .Map(prior => ReferenceEquals(prior.Clock, transition.Clock)
                         ? prior.Motion.Retargeted(target, now, transition.Curve, retime: prior.Curve != transition.Curve)
                         : prior.Motion.Retargeted(target, prior.Viewed, transition.Curve, retime: true) with { Start = now })
-                    .IfNone(() => new Morph<UnitRect>(target, target, now, transition.Curve)), now)))
+                    .IfNone(() => new Animation<UnitRect>(target, target, now, transition.Curve)), now)))
                     .Map(held => held[key].Motion).Map(motion => !motion.Settled(now)
                         ? (picture with { Clip = Some(motion.At(now)) }, true) : (picture, false)))
                 .IfNone(() => IO.pure((picture, false)));
