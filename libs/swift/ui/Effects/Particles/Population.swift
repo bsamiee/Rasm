@@ -49,9 +49,7 @@ public import SwiftUI
 extension metal_packed_float3x2 { internal static let identity = Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) }
 
 extension population_sprite {
-    public static let disc = Self(
-        frame: .identity, within: .identity, extent: .zero, program: .init(), style: .init(), lens: .init(), wind: .init(), radius: 1, softness: 0, thinness: 0.04, additivity: 0, crowding: 0,
-        colors: 0, whole: 0)
+    public static let disc = Self(program: .init(), style: .init(), lens: .init(), wind: .init(), radius: 1, softness: 0, thinness: 0.04, additivity: 0, crowding: 0, colors: 0, whole: 0)
 }
 
 extension Population {
