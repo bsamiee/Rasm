@@ -85,7 +85,7 @@ template <typename Read>
 static inline auto stroke_coverage(const float2 across, const float distance, const float width) -> float {
     const float length = metal::length(across);
     const float2 pixel = length > 0.0F ? metal::abs(across / length) : float2(1.0F, 0.0F);
-    const auto passed = [&](const float bound) { return uniform_cdf(bound - distance + 0.5F * (pixel.x + pixel.y), pixel); };
+    const auto passed = [&](const float bound) { return trapezoid_cdf(bound - distance + 0.5F * (pixel.x + pixel.y), pixel); };
     return metal::saturate(passed(0.5F * width) - passed(-0.5F * width));
 }
 

@@ -71,7 +71,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
         return (octave(0U) + octave(1U) + octave(2U)) / metal::sqrt(3.0F);
     };
     const float gain = metal::exp(scan.streaks * line(point.x, scan.streak_width, 1U) + scan.banding * line(point.y, scan.drag_length, 5U));
-    const float drift = scan.debris.drift > 0.0F ? uniform_cdf(gradient_noise(point / scan.debris.drift, branch(field, 13U)) / noise_deviation, float2(1.0F, 2.0F)) : 1.0F;
+    const float drift = scan.debris.drift > 0.0F ? trapezoid_cdf(gradient_noise(point / scan.debris.drift, branch(field, 13U)) / noise_deviation, float2(1.0F, 2.0F)) : 1.0F;
     const Boolean_model grains{.size = scan.debris.size, .least = 0.25F, .falloff = 2.0F, .levels = 3U, .spacing = scan.debris.spacing};
     const Boolean_model threads{.size = scan.debris.hair_length, .least = 0.25F, .spacing = scan.debris.hair_spacing};
     const float dust = scan.debris.spacing > 0.0F ? drift * specks(grains, point, texel, branch(field, 9U)) : 0.0F;

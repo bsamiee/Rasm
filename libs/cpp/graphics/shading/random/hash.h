@@ -237,7 +237,7 @@ template <int Rank, int Spread = Rank, typename T, typename Step>
 
 // --- [DISTRIBUTIONS]
 
-static inline auto uniform_cdf(const float level, const float2 widths) -> float {
+static inline auto trapezoid_cdf(const float level, const float2 widths) -> float {
     const float end = widths.x + widths.y;
     const float wide = metal::max(widths.x, widths.y);
     const float narrow = metal::min(widths.x, widths.y);
