@@ -248,11 +248,6 @@ static inline auto listed(const device Cloud_row& row, const uint offset) -> con
     return reinterpret_cast<const device Item*>(reinterpret_cast<const device uchar*>(&row) + offset);
 }
 
-template <typename T>
-static inline auto signed_draw(const T draw) -> T {
-    return 2.0F * draw - 1.0F;
-}
-
 static inline auto stream_of(const device Cloud_row& row, const Cloud_stream stream) -> uint { return row.deck.seed + uint(stream); }
 
 static inline auto cloud_site(const int2 cell, const float2 draw) -> float2 { return float2(cell) + 0.25F + 0.5F * draw; }

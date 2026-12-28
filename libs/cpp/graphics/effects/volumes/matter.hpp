@@ -166,11 +166,11 @@ struct Volume_spans {
         };
 
         const Between around = over(Between{float2(-INFINITY, 0.0F), float2(INFINITY, 0.0F)}, [&](const shading::Ray_interval span, const Between before) {
-            return unrolled<0, 2>(before, [&](const int end, const Between held) {
+            return unrolled<0, 2>(before, [&](const int end, const Between bounds) {
                 const float edge = end == 0 ? span.first : span.last;
                 const float2 met(edge, reached(edge));
                 const bool passed = met.y <= shared;
-                return Between{passed && edge > held.below.x ? met : held.below, !passed && edge < held.above.x ? met : held.above};
+                return Between{passed && edge > bounds.below.x ? met : bounds.below, !passed && edge < bounds.above.x ? met : bounds.above};
             });
         });
         const float2 step = around.above - around.below;

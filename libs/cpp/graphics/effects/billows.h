@@ -33,6 +33,11 @@ struct Lobe {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <typename T>
+static inline auto signed_draw(const T draw) -> T {
+    return 2.0F * draw - 1.0F;
+}
+
 static inline auto lobes(const float3 point, const uint field) -> Lobe {
     constexpr float narrowest = 0.45F;
     const Lattice<3> lattice = lattice_at(point);

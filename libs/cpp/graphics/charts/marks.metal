@@ -80,8 +80,8 @@ struct Placed_mark {
         };
         const auto drawn = [&] {
             const float size = answered<&chart_rows::radius>(settings, knots, between, row).x;
-            const chart_column shape = between.progress <= 0.0F ? settings.earlier.shape : settings.rows.shape;
-            const uint figure = uint(metal::max(column_value(shape, row), 0.0F)) % settings.shapes;
+            const chart_column figures = between.progress <= 0.0F ? settings.earlier.shape : settings.rows.shape;
+            const uint figure = uint(metal::max(column_value(figures, row), 0.0F)) % settings.shapes;
             const float2 extent = size * shape_extent(shapes[figure]);
             const float farthest = metal::max(extent.x, extent.y) * (shapes[figure].arm > 0.0F ? M_SQRT2_F : 1.0F) + 0.5F * settings.outline_width;
             const float ink = between.shown * metal::saturate(answered<&chart_rows::opacity>(settings, knots, between, row).x);
