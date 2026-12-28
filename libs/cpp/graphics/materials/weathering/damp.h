@@ -94,7 +94,6 @@ struct Risen_damp {
     const material_rising_damp& damp;
     bool wet MEANING("False where no year reached");
     float swing MEANING("Share the squared height gains by midwinter");
-    float drying MEANING("Times a year the air takes all the water the wall holds");
     Dual<2> above MEANING("Meters over the foot");
     metal::array<Dual<2>, 3> draws;
     Dual<2> supply MEANING("Meters of solid salt a year leaves on each meter of line and face");
@@ -109,7 +108,7 @@ struct Risen_damp {
 
     auto reached(const Dual<2>& depth, const float edge) const -> Dual<2> { return smootherstep(saturate(depth * (1.0F / edge) + 1.0F)); }
 
-    auto saturated(const float elapsed) const -> float { return metal::min(damp.salinity / damp.solubility * (1.0F + 0.5F * drying * elapsed), 1.0F); }
+    auto saturated(const float elapsed) const -> float { return metal::min(damp.salinity / damp.solubility * (1.0F + 0.5F * material_capillary_drying(damp.wall, 0.0F) * elapsed), 1.0F); }
 
     auto deposited(const Dual<2>& depth, const float height, const float strong, const float edge) const -> Dual<2> {
         const float band = height * (1.0F - metal::sqrt((1.0F - swing) / (1.0F + swing))) + strong + damp.fringe;
@@ -136,7 +135,6 @@ struct Risen_damp {
         .damp = *this,
         .wet = wet,
         .swing = swing,
-        .drying = material_capillary_drying(wall, 0.0F),
         .above = above,
         .draws = wet && unevenness > 0.0F ? collected<3U>(strayed) : metal::array<Dual<2>, 3>{},
         .supply = wet ? min(held.pores / wall.water_content, 1.0F) * (uneven(at, patch, patchiness, branch(seed, 3U)) * salted) : Dual<2>()
@@ -199,10 +197,11 @@ struct Risen_damp {
         };
 
         const uint now = uint(years);
-        const float lag = metal::precise::atan2(math_tau, found.drying);
+        const float drying = material_capillary_drying(wall, 0.0F);
+        const float lag = metal::precise::atan2(math_tau, drying);
         const float height = material_capillary_height(wall, years, normal_quantile(year_draws(now).x), found.swing * metal::cos(math_tau * metal::fract(years) - lag));
         const Dual<2> depth = beneath(height, now);
-        const float risen_still = height * metal::exp(-0.5F * found.drying * dry);
+        const float risen_still = height * metal::exp(-0.5F * drying * dry);
         const Dual<2> standing = beneath(risen_still, now);
         const Dual<2> wet = found.reached(standing, fringe) * (metal::min(risen_still / fringe, 1.0F) * (1.0F - (1.0F - surface_dry) * saturate(found.above / max(standing + found.above, fringe))));
         const Tide_marks marks = fold(Steps<material_tide_years + 1>(metal::ceil(years)), Tide_marks{.kept = 1.0F - found.reached(depth - height * found.saturated(years), fringe)}, passed);

@@ -118,7 +118,7 @@ typedef struct SUBJECT(age) material_run {
         USUAL(0.0F, 2.0F);
     float rim PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of that edge") USUAL(0.0005F, 0.004F);
 #ifdef __METAL_VERSION__
-    enum { most_steps = 12 };
+    enum { most_steps = 24 };
 
     auto farthest() const -> float { return 1.5F * length; }
 
@@ -395,6 +395,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
     };
 
     constexpr float smallest = 0.3F;
+    constexpr float smoothness = 0.65F;
     const Surface_location at = held.stock;
     const float pixel = at.footprint();
     const auto dried = [&](const Dried_matter first, const float inside, const float radius) {
@@ -406,7 +407,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
             return {before.kept * undissolved + washing * radius / (2.0F * rim) * line, before.left * undissolved + strength * reached + tide * line, metal::max(before.reached, reached)};
         });
     };
-    const float stray = raggedness > 0.0F ? raggedness * rough(at, size, brownian, branch(seed, 1U)).value : 0.0F;
+    const float stray = raggedness > 0.0F ? raggedness * rough(at, size, smoothness, branch(seed, 1U)).value : 0.0F;
     const Dried_matter spilled = boolean_fold<2>(
         Boolean_model{.size = 2.0F * size, .least = smallest, .spacing = spacing, .stray = raggedness},
         at,
@@ -513,6 +514,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
     const float started = ground.started();
     const float longest = run.farthest() * metal::sqrt(safe_div(field.sites.speed * metal::exp2(field.sites.speed_spread), mean_speed, 1.0F));
     const Steps<most_steps> rows(2.0F + metal::ceil(longest / row_pitch.value));
+    const float walked = (float(rows.count) - 2.0F) * row_pitch.value;
     const Dual<2> pixel = field.footprint();
     const auto drainage_age = [&](const float pace) { return exposure - safe_div(retention, pace); };
     const auto average_load = [&](const float pace) {
@@ -533,7 +535,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
         const float3 place = field.place(int(generation));
         const auto resolved = [&] {
             const Dual<2> outline = ground.strayed(int(generation));
-            return fold(rows, mean * exp(-squared(squared(row_pitch * ((float(rows.count) - 2.0F) / run.length)))), [&](const uint row, const Dual<2> summed) {
+            return fold(rows, mean * metal::exp(-metal::pow(walked / run.length, 4.0F)), [&](const uint row, const Dual<2> summed) {
                 const int3 center = field.corner(place - (float(row) - 1.0F) * row_pitch.value * rate);
                 const auto joined = [&](const uint column, const Dual<2> sum) -> Dual<2> {
                     const Colony spring = ground.colony(int4(center + beside * (int(column % 3U) - 1) + (field.flat ? int3(0) : behind * (int(column / 3U) - 1)), int(generation)));
@@ -546,7 +548,8 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
                     const Dual<2> radius = field.sites.raggedness > 0.0F && grown.value > 0.0F ? Front_outline(field.away(along, y, int(generation)), outline).radius(grown) : grown;
                     const Dual<2> down = x * heading[0] + y * heading[1] - saturating_growth(radius, row_pitch * size);
                     const Dual<2> aside = y * heading[0] - x * heading[1];
-                    return sum + filled(drainage_age(spring.pace) - spring.wait) * run.below(down, aside, scale, radius.value) * spring.near;
+                    const Dual<2> seen = 1.0F - smoothstep(0.9F * walked * size, walked * size, down);
+                    return sum + filled(drainage_age(spring.pace) - spring.wait) * run.below(down, aside, scale, radius.value) * seen * spring.near;
                 };
                 return fold(Steps<9U>(field.flat ? 3U : 9U), summed, joined);
             });

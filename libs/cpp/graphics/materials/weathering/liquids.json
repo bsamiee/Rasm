@@ -30,8 +30,19 @@
     "material_stain": {
         "coffee": { "color": [0.34, 0.17, 0.06], "spacing": 0.12, "size": 0.035, "strength": 0.25, "tide": 0.7, "rim": 0.0012, "raggedness": 0.18, "seed": 6 },
         "tea": { "base": "coffee", "color": [0.62, 0.4, 0.17], "strength": 0.3, "tide": 0.5, "rewettings": 1, "shrinking": 0.75, "seed": 7 },
-        "water": { "source": "Plain water on aged paper or cloth, whose own browning makes the line. Share dissolved estimated", "color": [1.0, 1.0, 1.0], "spacing": 0.3, "size": 0.09, "washing": 0.3, "rim": 0.0014, "inset": 0.0006, "raggedness": 0.12, "seed": 8 },
-        "water_spots": { "base": "water", "spacing": 0.09, "size": 0.012 },
+        "water": {
+            "source": "Tide lines on three maps in the public domain (Library of Congress 2012585020, 97689769, 2015585060): their matter fades inward over 2.0 to 3.6 mm from a crest 0.5 mm inside the front, and a lobed front strays 1.2 mm from its mean over 20 mm. Share dissolved estimated",
+            "color": [1.0, 1.0, 1.0],
+            "spacing": 0.3,
+            "size": 0.09,
+            "washing": 0.3,
+            "rim": 0.0023,
+            "inset": 0.0002,
+            "raggedness": 0.045,
+            "seed": 8
+        },
+        "water_spots": { "source": "One quick wetting leaves a line of 0.5 mm (nps.gov, 3D Analysis and Visualization of Tideline Changes)", "base": "water", "spacing": 0.09, "size": 0.012, "rim": 0.0005 },
+        "tide_line": { "synonyms": ["flooded paper"], "source": "The same maps: absorption over scattering of 0.18, 0.40 and 1 in red, green and blue, and 8 to 45% of the crest left inside. Its dose is an estimate", "base": "water", "color": [0.554, 0.42, 0.268], "strength": 0.2, "tide": 0.8 },
         "rewetted": { "base": "water", "rewettings": 2, "shrinking": 0.7 }
     },
     "material_leaks": {
@@ -78,16 +89,7 @@
             "springs": [{ "place": [0.55, 0.16], "size": 1.0, "load": 1.0, "length": 1.0, "piece": 0.5, "band": 0.05, "fall": 0.6 }]
         },
         "rain_streaks": { "base": "sill", "synonyms": ["soot streaks"], "source": "After a storm, whose water it follows. Its best flow is an estimate", "passing": 0.02, "springs": [] },
-        "dried_drip": {
-            "synonyms": ["grease run", "coffee run", "drip that dried halfway"],
-            "source": "A drop of fat that set 0.2 m down a wall. Every number is an estimate",
-            "matter": "kitchen_grease",
-            "sources": { "sites": { "spacing": 0.0 } },
-            "run": { "length": 0.2, "width": 0.0035, "spreading": 0.01, "fall": 1.5708, "filling": 0.01, "tide": 1.2, "rim": 0.002 },
-            "age": 0.1,
-            "thickness": 6e-5,
-            "springs": [{ "place": [0.1, 0.05], "size": 1.0, "load": 1.0 }]
-        },
+        "dried_drip": { "synonyms": ["grease run"], "source": "An estimate", "base": "fixings", "matter": "kitchen_grease", "run": { "length": 0.2, "width": 0.0035, "spreading": 0.01, "drip": 0.0, "tide": 1.2, "rim": 0.002 }, "thickness": 6e-5, "springs": [{ "place": [0.1, 0.05], "size": 1.0, "load": 1.0 }] },
         "fixings": { "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 12.0, "springs": [{ "place": [0.5, 0.05], "size": 1.0, "load": 1.0, "length": 0.8, "piece": 0.4 }] }
     }
 }

@@ -229,6 +229,7 @@ static inline auto stained(const Surface_state held, const material_deposit matt
 [[gnu::always_inline]] inline auto material_dust::operator()(const Surface_state held) const -> Surface_state {
     constexpr float kilograms_a_year = 365.2425e-6F;
     constexpr float mineral = 2650.0F;
+    constexpr float buried = 8.0F;
     const auto& around = held.surroundings;
     const float3 above = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) : held.upright()[1];
     const float facing = metal::saturate(metal::dot(slope_normal(held.shape(preference.reach).slope), above));
@@ -245,7 +246,7 @@ static inline auto stained(const Surface_state held, const material_deposit matt
         const auto lying = rotation(math_tau * place.draw.z) * place.local;
         return clear * (1.0F - shape_coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
     };
-    const float bare = boolean_fold<2>(Boolean_model{.share = specks * shadow / M_LN2_F, .size = grain, .least = 0.0F},
+    const float bare = boolean_fold<2>(Boolean_model{.share = metal::min(specks * shadow / M_LN2_F, buried), .size = grain, .least = 0.0F},
         held.site,
         branch(seed, 2U),
         1.0F,
