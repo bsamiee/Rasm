@@ -60,6 +60,9 @@ typedef struct effect_sky_body {
     float angular_radius PARAMETER(parameter_unit_radian, 0.0F, 0.8F, "Half the angle it covers. 0.00465 for the sun and 0.0045 for the moon from Earth");
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light above the air over that of the sun at Earth. 2.4e-6 for a full moon") USUAL(0.0F, 4.0F);
     float limb PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkening toward its rim. 0.6 for the sun, 0 for the moon");
+    packed_float3 lit MEANING("Unit direction from it toward the light it sends back, as from the moon toward the sun. All 0 for a body that shines itself");
+    packed_float3 north MEANING("Direction of its north pole, which turns its face");
+    metal_table_texture face MEANING("Picture of its disc from the front with north up, as a factor on its light. None for an even one");
 } effect_sky_body;
 
 typedef struct effect_sky_town {
@@ -94,6 +97,9 @@ typedef struct effect_sky_source {
     packed_float4 irradiance MEANING("Light on a surface facing it above the air, in W/(m2 um)");
     float limb;
     float share MEANING("Its part of all the light of the bodies that reaches the eye");
+    packed_float3 lit;
+    packed_float3 north;
+    metal_table_texture face;
 } effect_sky_source;
 
 typedef struct effect_sky_glow {
@@ -115,12 +121,15 @@ typedef struct effect_sky_sight {
     uint32_t samples PARAMETER(parameter_unit_one, 1, effect_sky_most_samples, "Steps along a ray through the air") USUAL(16, 48);
     float altitude PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height of the eye above the ground");
     float exposure PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value of the picture that one candela a square meter takes");
+    uint32_t reserved;
 } effect_sky_sight;
 
 static_assert(sizeof(effect_sky_matter) == 72U && alignof(effect_sky_matter) == 4U && __builtin_offsetof(effect_sky_matter, phase) == 52U);
-static_assert(sizeof(effect_sky_air) == 604U && __builtin_offsetof(effect_sky_air, count) == 576U && sizeof(effect_sky_body) == 32U && sizeof(effect_sky_town) == 24U);
+static_assert(
+    sizeof(effect_sky_air) == 604U && __builtin_offsetof(effect_sky_air, count) == 576U && sizeof(effect_sky_body) == 64U && alignof(effect_sky_body) == 8U && sizeof(effect_sky_town) == 24U);
 static_assert(sizeof(effect_sky_coefficients) == 64U && sizeof(effect_sky_medium) == 544U && __builtin_offsetof(effect_sky_medium, count) == 512U);
-static_assert(sizeof(effect_sky_source) == 40U && sizeof(effect_sky_glow) == 28U && sizeof(effect_sky_sight) == 292U && __builtin_offsetof(effect_sky_sight, count) == 272U);
+static_assert(
+    sizeof(effect_sky_source) == 72U && alignof(effect_sky_source) == 8U && sizeof(effect_sky_glow) == 28U && sizeof(effect_sky_sight) == 424U && __builtin_offsetof(effect_sky_sight, count) == 400U);
 
 // --- [PRESETS]
 
@@ -128,7 +137,12 @@ PRESET effect_sky_air effect_sky_air_earth = {
     .matter =
         {{.extinction = 1.3558e-5F, .power = 4.0F, .color = {1.0F, 1.0F, 1.0F}, .thickness = 8000.0F, .phase = {.first = {.alpha = 1.0F}}},
             {.extinction = 1.881e-6F, .spectrum = {0.0662F, 0.4577F, 1.3349F, 0.9186F}, .height = 25000.0F, .thickness = 15000.0F, .profile = effect_sky_profile_layer},
-            {.extinction = 3.996e-6F, .power = 1.3F, .color = {0.92F, 0.913F, 0.905F}, .thickness = 1200.0F, .datum = effect_sky_datum_ground, .phase = {.first = {.asymmetry = 0.76F}}}},
+            {.extinction = 3.996e-6F,
+                .power = 1.3F,
+                .color = {0.92F, 0.913F, 0.905F},
+                .thickness = 1200.0F,
+                .datum = effect_sky_datum_ground,
+                .phase = {.first = {.asymmetry = 0.737F}, .second = {.asymmetry = 0.97F}, .share = 0.1F}}},
     .count = 3U,
     .ground = {0.18F, 0.17F, 0.15F},
     .radius = 6.36e6F,
@@ -140,7 +154,13 @@ PRESET effect_sky_matter effect_sky_matter_fog = {
 };
 
 PRESET effect_sky_matter effect_sky_matter_dust = {
-    .extinction = 2.0e-4F, .power = 0.2F, .color = {0.97F, 0.95F, 0.92F}, .height = 3000.0F, .thickness = 2500.0F, .profile = effect_sky_profile_layer, .phase = {.first = {.asymmetry = 0.73F}}
+    .extinction = 2.0e-4F,
+    .power = 0.2F,
+    .color = {0.97F, 0.95F, 0.92F},
+    .height = 3000.0F,
+    .thickness = 2500.0F,
+    .profile = effect_sky_profile_layer,
+    .phase = {.first = {.asymmetry = 0.65F}, .second = {.asymmetry = 0.97F}, .share = 0.25F}
 };
 
 PRESET effect_sky_matter effect_sky_matter_smoke = {
