@@ -22,7 +22,7 @@ struct Listed_unit {
     float piece_depth;
     float standing MEANING("Place within its batch from 0 to 1");
     uint zone MEANING("Zone it was laid in, counted from 1, 0 for the wall");
-    float2 splay MEANING("Length and height it has more at the back of the wall than at its face") = 0.0F;
+    float4 splay MEANING("Outward shift of left, right, foot and head in the axes of the unit") = 0.0F;
 };
 
 MEANING("Line the units around a zone are cut to, clockwise as an opening is: the back of its rings, then the jambs or the soffit") struct Zone_line {
@@ -232,7 +232,7 @@ MEANING("Lists the courses of the wall under 0, or those of the panel of a numbe
                     unit.piece.high[inward] - unit.piece.low[inward],
                     drawn.standing,
                     unit.zone,
-                    unit.splay * float2(level, !level) * float(frame.lanes.x == 0)},
+                    inward == 2U ? (level ? unit.splay : unit.splay.zwyx) : float4(0.0F)},
                 {seen(float3(unit.nominal.high) - float3(unit.nominal.low) - float3(unit.piece.high) + float3(unit.piece.low)),
                     seen(start),
                     grid.tile.laid[0],

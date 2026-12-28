@@ -396,7 +396,11 @@ auto counted(const Unit_lists& lists, std::span<const std::uint32_t> molded, flo
         };
         return summed(std::ranges::fold_left(rows | of_unit, none_yet, counted_in));
     };
-    const auto widest = [](const material_set_unit& unit) static { return std::array{unit.size.x + unit.splay.x, unit.size.y + unit.splay.y, unit.depth}; };
+    const auto gained = [](const material_set_unit& unit) static { return std::array{std::max(0.0F, unit.splay.x + unit.splay.y), std::max(0.0F, unit.splay.z + unit.splay.w)}; };
+    const auto widest = [&](const material_set_unit& unit) {
+        const auto extra = gained(unit);
+        return std::array{unit.size.x + extra[0U], unit.size.y + extra[1U], unit.depth};
+    };
     const auto lengths = lengths_bought(units | std::views::transform(widest) | std::views::join | std::ranges::to<std::vector>());
     const auto nominal = [&](float side) { return *std::ranges::prev(std::ranges::upper_bound(lengths, side, std::ranges::greater{})); };
     const auto bought = [&](auto&& faces) {
@@ -404,7 +408,8 @@ auto counted(const Unit_lists& lists, std::span<const std::uint32_t> molded, flo
         const auto left = measured(unit, lists.nominal.corners);
         const bool parted = std::ranges::any_of(faces, [&](const material_set_unit& face) { return face.piece != unit.piece; });
         const auto whole = widest(unit);
-        const std::array sides{parted ? whole[0U] : left.length + unit.splay.x, parted ? whole[1U] : left.height + unit.splay.y, unit.piece_depth};
+        const auto extra = gained(unit);
+        const std::array sides{parted ? whole[0U] : left.length + extra[0U], parted ? whole[1U] : left.height + extra[1U], unit.piece_depth};
         const auto stock = longest_first({unit.stock.x, unit.stock.y, unit.stock.z});
         const auto own = longest_first({nominal(whole[0U]), nominal(whole[1U]), nominal(whole[2U])});
         const auto from_stock = stock[0U] > 0.0F ? sawn(whole, stock, saw).and_then([&](const Sawing&) { return sawn(sides, stock, saw); }) : std::nullopt;
