@@ -57,7 +57,7 @@ def formatter(*added: Processor, service: str, version: str, export: Callable[[l
     """Returns the formatter rendering each record it receives as one JSON line, a structlog entry and a `logging` record alike.
 
     Lines hold, in order, `timestamp` in UTC, `severity_text`, `severity_number`, `body`, `event_name` of an entry holding `otel.event.name`, `scope` naming the logger, the current span's `trace_id`, `span_id`, and `trace_flags`, `attributes`, and `resource`.
-    Attributes hold each field of the entry or `extra` of the record, a field named like a credential redacted, and `code.file.path`, `code.line.number`, and `code.function.name` of the frame that logged it.
+    Attributes hold each field of the entry or `extra` of the record, a field named like a credential redacted, and `code.file.path`, `code.line.number`, and `code.function.name` of the frame that logged it, where one did.
     Failures add `exception.type`, `exception.message`, and `exception.stacktrace` with the whole cause chain.
 
     Args:
@@ -81,10 +81,10 @@ def formatter(*added: Processor, service: str, version: str, export: Callable[[l
 
 
 def _recorded(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
-    """Adds the UTC time the entry's stdlib record was created, to the millisecond, and names its code location by semantic convention."""
+    """Adds the UTC time the entry's stdlib record was created, to the millisecond, and names its code location by semantic convention, leaving out each part the record lacks."""
     record = event_dict["_record"]
     timestamp = datetime.fromtimestamp(record.created, UTC).replace(microsecond=int(record.msecs) * 1000).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    return {**{_LOCATION.get(key, key): value for key, value in event_dict.items()}, "timestamp": timestamp}
+    return {**{_LOCATION.get(key, key): value for key, value in event_dict.items() if key not in _LOCATION or value}, "timestamp": timestamp}
 
 
 def _redacted(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:

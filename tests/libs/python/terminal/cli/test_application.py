@@ -177,7 +177,9 @@ def test_a_reason_has_the_status_the_program_or_the_library_gives_it(app: App, r
     assert ran() == status
 
 
-def test_a_step_that_raises_beside_others_is_the_error_reported(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], logged: Callable[[], list[_Line]]) -> None:
+def test_a_step_that_raises_beside_others_is_the_error_reported(
+    app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, logged: Callable[[], list[_Line]]
+) -> None:
     """A command yielding from inside its task group keeps the result it had and ends with the traceback of the step that raised, which the log ties to the same run and closes with its status."""
 
     async def fail(started: anyio.Event) -> None:
@@ -192,6 +194,7 @@ def test_a_step_that_raises_beside_others_is_the_error_reported(app: App, ran: C
             written.set()
             await anyio.sleep_forever()
 
+    monkeypatch.setenv("PYTHON_COLORS", "0")
     app.default(study)
     assert ran() == sysexits.EX_SOFTWARE
     captured = capsys.readouterr()
