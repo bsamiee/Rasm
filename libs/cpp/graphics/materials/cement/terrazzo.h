@@ -153,8 +153,7 @@ struct Terrazzo_floor {
                 const Surface_state piece = mixed.drawn(held, own, bent ? mixed.outline : 0.0F);
                 const Dual<2> inside = unit_coverage(piece.edge);
                 const Dual<2> reached = shape_coverage(piece.edge - piece.gap);
-                const Terrazzo_floor made = before
-                                                .joined(before.bare * inside, [&] { return dated(index, piece.edge, mixed.filled(bent ? parted(piece) : piece, max(piece.edge, before.border))); })
+                const Terrazzo_floor made = before.joined(before.bare * inside, [&] { return dated(index, piece.edge, mixed.filled(bent ? parted(piece) : piece, max(piece.edge, before.border))); })
                                                 .joined(before.bare * (reached - inside), [&] { return barred(strip, index, piece); });
                 return with<&Terrazzo_floor::bare, &Terrazzo_floor::border>(made, before.bare * (1.0F - reached), max(before.border, piece.gap - piece.edge));
             };
