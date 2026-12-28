@@ -3,7 +3,6 @@ using System.Runtime.Intrinsics;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
