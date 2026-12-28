@@ -105,30 +105,12 @@
                 {
                     "stage": "material_layer",
                     "name": "label",
-                    "share": {
-                        "field": "label",
-                        "knots": [
-                            [-5e-5, 1.0],
-                            [5e-5, 0.0]
-                        ],
-                        "blend": "linear"
-                    },
+                    "share": { "field": "label", "lane": "w" },
                     "thickness": 8e-5,
                     "leveling": 0.4,
                     "with": [
                         { "stage": "material_paper", "base": "copy" },
-                        {
-                            "stage": "material_impression",
-                            "base": "offset",
-                            "cover": {
-                                "field": "print",
-                                "knots": [
-                                    [-3e-5, 1.0],
-                                    [3e-5, 0.0]
-                                ],
-                                "blend": "linear"
-                            }
-                        }
+                        { "stage": "material_impression", "base": "offset", "cover": { "field": "print", "lane": "w" } }
                     ]
                 },
                 { "stage": "material_abrasion", "passes": [{ "tool": { "share": 1.0, "removal": 0.00013, "bridging": 0.004 }, "roughness": 0.65 }], "load": { "field": "rubbed" }, "seed": 22 }
