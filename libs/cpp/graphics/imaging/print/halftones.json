@@ -45,5 +45,9 @@
         "dot_matrix": { "source": "Pins 1/72 of an inch apart, 120 strikes an inch. Dot, ribbon and advance estimated", "resolution": [120.0, 72.0], "dot": 0.00032, "roundness": 1.0, "coalescence": 2e-5, "wander": 1.2e-5, "band": 8, "banding": 5e-5, "seed": 6 },
         "inkjet": { "source": "Epson PrecisionCore white paper: dots about 40 um across. SureColor P5000 brochure: up to 2880 x 1440 dpi, here half of each. No source found for placement error or banding, left at 0", "resolution": [1440.0, 720.0], "dot": 4e-5, "roundness": 1.0, "seed": 7 }
     },
-    "Plate_diffusion": { "inkjet": { "source": "SureColor P5000 brochure: three sizes of droplet. Jitter estimated", "jitter": 0.15, "sizes": 3, "seed": 1 } }
+    "Plate_diffusion": {
+        "inkjet": { "source": "SureColor P5000 brochure: three sizes of droplet. Jitter estimated", "jitter": 0.15, "sizes": 3, "seed": 1 },
+        "stencil": { "source": "Estimated", "jitter": 0.35, "clustering": 0.35, "sizes": 1, "seed": 9 },
+        "single_dots": { "source": "Estimated", "jitter": 0.1, "sizes": 1, "seed": 9 }
+    }
 }
