@@ -61,11 +61,13 @@ internal import ShadingLayout
                 return earlier
             }
         case nil:
-            let back = ages.map { age in (age * clock.stepsPerSecond).rounded() }
-            let reach = back.last ?? 0
-            let fits = picture.device.recommendedMaxWorkingSetSize / UInt64(picture.width * picture.height * 8)
-            try RenderingError.require(clock.isValid && reach + 2 <= Double(fits), .unfit, at: "spacing", stating: "The live source fits \(fits) pictures. Supply a clip to read earlier pictures on demand")
-            let room = Int(reach) + 2
+            let back = try ages.map { age throws(RenderingError) -> Int in
+                switch Int(exactly: (age * clock.stepsPerSecond).rounded()) {
+                case let frames? where frames >= 0: frames
+                default: throw .unmet(.parameters)
+                }
+            }
+            let room = (back.last ?? 0) + 2
             let run = try textures.session.evolve(
                 Self.self, for: (room, clock, encoding.encoding.primaries.rawValue), over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true,
                 decidedBy: { _ in Pass.Plan.Past(pictures: room - 1) }, into: &graph,
@@ -76,7 +78,7 @@ internal import ShadingLayout
                 },
                 step: { kept, step, _ throws(RenderingError) in try ImagePresentation.copy(picture, into: kept[step.index % room]) })
             let newest = run.last.index - (run.share > 0 ? 0 : 1)
-            return back.map { age in age > 0 ? run.state[max(0, newest - Int(age)) % room] : picture }
+            return back.map { age in age > 0 ? run.state[max(0, newest - age) % room] : picture }
         }
     }
 
