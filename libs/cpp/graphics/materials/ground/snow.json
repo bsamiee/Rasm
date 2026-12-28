@@ -27,6 +27,7 @@
             "age": 0.0015,
             "leveling": 0.85,
             "repose": 1.0,
+            "up": [0.0, 0.0, 1.0],
             "synonyms": ["powder", "new snow"],
             "source": "studies/evidence/masonry/ground.md [05]: new snow of 110 kg/m3 settling with the 0.3 power of its days (Martinec 1977). Radii 0.033 mm fresh, 0.062 broken, 0.16 rounded, 0.93 after melt and freeze"
         },
@@ -110,13 +111,13 @@
         }
     },
     "material_thaw": {
-        "mild_night": { "melt": 0.0082, "ripening": 2.0, "holding": 1.0, "seed": 21, "source": "A day at 3 degrees above freezing at 2.74 mm of water a degree, within the 1.6 to 6 of the USDA National Engineering Handbook 630, chapter 11" },
+        "mild_night": { "melt": 0.0082, "ripening": 2.0, "holding": 0.9, "seed": 21, "source": "A day at 3 degrees above freezing at 2.74 mm of water a degree, within the 1.6 to 6 of the USDA National Engineering Handbook 630, chapter 11. That clear ice takes ten times as long as the lightest snow is an estimate" },
         "warm_spell": { "base": "mild_night", "melt": 0.0329, "seed": 22, "source": "The same rate over four such days" },
         "suncups": {
             "cups": { "pitch": [0.4, 0.4], "depth": -0.07, "flattening": 0.0, "rounding": 0.15, "scatter": 0.8, "spread": 0.5 },
             "melt": 0.058,
             "ripening": 2.0,
-            "holding": 1.0,
+            "holding": 0.9,
             "seed": 23,
             "synonyms": ["sun cups", "ablation hollows"],
             "source": "studies/evidence/masonry/ground.md [05]: suncups of 20 to 500 mm, 70 mm deep on average"
@@ -166,7 +167,7 @@
             "stages": [
                 { "stage": "material_bed", "base": "compacted_gravel" },
                 { "stage": "material_litter", "base": "wet_leaves" },
-                { "stage": "material_snow", "base": "fresh", "fall": 0.09, "age": 0.003, "snow": { "moisture": 0.35 } },
+                { "stage": "material_snow", "base": "fresh", "fall": 0.1, "age": 0.003, "snow": { "moisture": 0.35 } },
                 { "stage": "material_tracks", "base": "walkers", "lanes": { "spacing": 1.6, "share": 1.0 }, "disorder": 0.0, "crossings": 1 },
                 { "stage": "material_thaw", "base": "mild_night" }
             ]

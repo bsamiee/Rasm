@@ -117,8 +117,13 @@ constant bool material_has_losses [[function_constant(3)]];
 
 static inline auto bury(const Dual<2> ground, const Dual<2> loose, device Surface_state& after) -> void {
     const Dual<2> face = after.coat;
-    const bool covers = loose.value > 0.0F && after.surroundings.loose.value == loose.value;
-    covers ? void(after.surroundings.loose = max(loose - max(face - ground, 0.0F), 0.0F)) : void();
+    const Differential overburden = after.overburden;
+    const Dual<2> rise = max(face - ground, 0.0F);
+    const auto lie = [&] {
+        after.surroundings.loose = max(loose - rise, 0.0F);
+        after.overburden = Differential(overburden.field() + rise);
+    };
+    after.surroundings.loose.value == loose.value && loose.value + overburden.value > 0.0F ? lie() : void();
 }
 
 // --- [PLACES]
