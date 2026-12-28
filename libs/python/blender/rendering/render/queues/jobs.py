@@ -11,7 +11,7 @@ import posixpath
 from string import Formatter
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -38,7 +38,7 @@ from rasm.render.paths.images import frame_file, written_out
 from rasm.render.paths.templates import OutputPath, relative_text, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, ranged, reserved, scene_of
 from rasm.render.queues.preferences import QueuePreferences
-from rasm.render.queues.progress import PlanFile, PrepareArguments, Refused, SentQueue, submission_record
+from rasm.render.queues.progress import PlanFile, PrepareArguments, read_submission, Refused, SentQueue, submission_record
 from rasm.render.queues.queue import Dispatcher
 from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import PassFlags
@@ -46,7 +46,7 @@ from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import Output
 from rasm.render_jobs.queues.files import QueueFiles
 from rasm.render_jobs.queues.jobs import Job, RenderQueue
-from rasm.render_jobs.queues.progress import Status
+from rasm.render_jobs.queues.progress import Progress, Status
 from rasm.render_jobs.workers.targets import MachinePool, Submission
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -266,7 +266,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments) -> Outcome[int
         return move(staging, folder).bind(lambda _: submit(queue, host)).bind(recorded)
 
     def pruned(preferences: QueuePreferences, queues: Mapping[str, SentQueue]) -> Outcome[None]:
-        """Removes the oldest queues past the number that stays, with their job files, but none that still has frames to render."""
+        """Removes the oldest queues past the number that stays, with their job files, but none that still has frames to render, whichever file on this machine sent it."""
 
         def names(held: SentQueue) -> tuple[str, ...]:
             return (held.key,) if held.file is None else (held.key, held.file.key)
@@ -275,10 +275,24 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments) -> Outcome[int
         known = {name for held in queues.values() for name in names(held)}
         stays = {name for place, held in enumerate(queues.values()) if place < preferences.kept or held.key not in ended for name in names(held)}
 
-        def kept(keys: tuple[str, ...]) -> frozenset[str]:
-            return stays.union(tuple(key for key in keys if key not in known)[: 2 * preferences.kept])
+        def over(files: QueueFiles, key: str) -> bool:
+            """Whether a queue of another folder was refused, succeeded or was cancelled. One nobody can read now, as on a drive that is away, is not over."""
+            match read_submission(files, key):
+                case Ok(Some(sent)):
+                    file = sent.queue
+                case _:
+                    file = files.queue(key)
+            match None if file is None else file.progress.found(), dispatcher.state.refusal(key).found():
+                case (Ok(Some(Progress(ending=Status.SUCCEEDED | Status.CANCELLED))), _) | (_, Ok(Some(_))):
+                    return True
+                case _:
+                    return False
 
-        return accumulated(files.prune(kept) for files in (host.files, QueueFiles(folder=staging.parent))).map(lambda _: None)
+        def kept(files: QueueFiles, keys: tuple[str, ...]) -> frozenset[str]:
+            others = tuple(key for key in keys if key not in known)
+            return stays.union(others[: 2 * preferences.kept], (key for key in others[2 * preferences.kept :] if not over(files, key)))
+
+        return accumulated(files.prune(partial(kept, files)) for files in (host.files, QueueFiles(folder=staging.parent))).map(lambda _: None)
 
     def refused(faults: Faults) -> Outcome[None]:
         return dispatcher.state.refusal(arguments.plan).write(Refused(messages=tuple(fault.message for fault in faults))).bind(lambda _: Error(faults))
