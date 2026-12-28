@@ -295,7 +295,7 @@ static inline auto area_tone(const device Print_press& press, const float tone) 
 }
 
 static inline auto edge_film(const device Print_press& press, const float inside) -> float {
-    constexpr float breadth = 0.32F;
+    constexpr float breadth = 1.0F / 3.0F;
     const float inset = safe_div(inside, press.rim);
     const float squeezed = inset > 0.0F ? press.rim_gain * inset * metal::exp(1.0F - inset) : 0.0F;
     const auto starved = [&] {
