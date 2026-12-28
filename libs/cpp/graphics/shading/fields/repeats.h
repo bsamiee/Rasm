@@ -227,6 +227,8 @@ struct Repeating_lattice {
         return area != 0 ? site - across * turns(crossed(site, second)) - down * turns(crossed(first, site)) : site;
     }
 
+    auto rows() const -> int;
+
     auto homed(const float2 own) const -> float2 { return own - stated * (period * metal::floor(safe_div(laid * own, period) + 0x1p-14F)); }
 };
 
@@ -241,6 +243,14 @@ struct Repeating_lines {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto shared_step(const uint2 steps) -> uint {
+    return fold(Steps<40U>(), steps, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
+}
+
+MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do")
+
+inline auto Repeating_lattice::rows() const -> int { return int(shared_step(uint2(metal::abs(int2(steps[0].y, steps[1].y))))); }
 
 static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); }
 
@@ -269,8 +279,7 @@ static inline auto repeating_lines(const float spacing, const Pattern_period per
     const Pattern_fit fit = pattern_fitted(pattern_turned(steps, turn.x, turn.y), period.length.x, period.length.y, period.stretch);
     const metal::float2x2 reach(float2(fit.across.x, fit.across.y), float2(fit.down.x, fit.down.y));
     const uint2 taken(uint(metal::abs(fit.across.along)), uint(metal::abs(fit.down.along)));
-    const uint shared = fold(Steps<40U>(), taken, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
-    return {metal::transpose(rotation(turn)) * reach, int(shared * unit)};
+    return {metal::transpose(rotation(turn)) * reach, int(shared_step(taken) * unit)};
 }
 
 #endif
