@@ -371,7 +371,7 @@ public sealed record LaidUnits(Option<LayoutEntry> Kind, Option<LayoutEntry> Lot
 
 [Description("Whole units to buy of one lot and size, breakage left out. Several cut parts come out of one unit where they fit with a saw cut between them")]
 public sealed record BoughtUnits(Option<LayoutEntry> Lot,
-    [property: Description("None for the unit that several kinds are sawn from")] Option<LayoutEntry> Kind,
+    [property: Description("Kind bought as itself, for its size or a molded face, as a bullnose. None for the plain unit that the other kinds are sawn from")] Option<LayoutEntry> Kind,
     [property: Description("Sides, the longest first")] (UnitsNet.Length First, UnitsNet.Length Second, UnitsNet.Length Third) Size,
     int Count);
 
