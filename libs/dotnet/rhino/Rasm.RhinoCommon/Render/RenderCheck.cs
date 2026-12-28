@@ -183,12 +183,13 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
         let safe = RhinoApp.IsSafeModeEnabled
         select Conversions.Present(safe && id == cycles, Found(CheckGrade.Caution, RhinoReason.Unavailable, (id, nameof(RhinoApp.IsSafeModeEnabled)), index)).ToSeq());
 
-    public static RenderCheck Memory { get; } = Framed(static (plan, _, index, size, settings) => ChannelRequest.Read(settings).Map(request => {
-        long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
-        long bytes = long.CreateSaturating((Int128)size.Width * size.Height * request.PixelBytes);
-        return Conversions.Present(!double.IsFinite(plan.MemoryShare) || bytes > plan.MemoryShare * available,
-            Found(CheckGrade.Caution, RhinoReason.OutOfMemory, (bytes, available, plan.MemoryShare), index)).ToSeq();
-    }));
+    public static RenderCheck Memory { get; } = Framed(static (plan, job, index, size, settings) =>
+        from window in IO.lift(job.Largest(size))
+        from request in ChannelRequest.Read(settings)
+        let available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes
+        let bytes = long.CreateSaturating((Int128)window.Width * window.Height * request.PixelBytes)
+        select Conversions.Present(!double.IsFinite(plan.MemoryShare) || bytes > plan.MemoryShare * available,
+            Found(CheckGrade.Caution, RhinoReason.OutOfMemory, (bytes, available, plan.MemoryShare), index)).ToSeq());
 
     public static RenderCheck AutoSaveOff { get; } = new(static _ => IO.lift(static () => Conversions.Present(
         SupportOptions.AutoSaveRenderings(),
