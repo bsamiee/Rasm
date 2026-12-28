@@ -115,11 +115,11 @@ static inline float shading_climate_drying_on(const shading_climate_year year, c
     return year.drying + (warmed > 0.0F ? warmed : 0.0F);
 }
 
-MEANING("Rain on a face by the driving rain of ISO 15927-3, from winds spread around their bearing as a cosine") static inline shading_climate_rain shading_climate_rain_on(
-    const shading_climate climate, const packed_float3 normal, const float height) {
+MEANING("Driving rain on a face, whose normal is stated to the north, up and to the east, from winds spread around their bearing as a cosine") static inline shading_climate_rain
+shading_climate_rain_on(const shading_climate climate, const packed_float3 normal, const float height) {
     const float least = 0.000001F;
     const shading_weather_wind wind = {.velocity = {climate.rain_wind, 0.0F, 0.0F}, .roughness = climate.roughness};
-    const float slant = 0.2222222F * shading_weather_wind_at(wind, height).x * __builtin_powf(climate.rain_rate > least ? climate.rain_rate : least, -0.1111111F);
+    const float slant = shading_weather_rain_drift(climate.rain_rate) * shading_weather_wind_at(wind, height).x;
     const float level = __builtin_sqrtf(normal.x * normal.x + normal.z * normal.z);
     const float north = level > 0.0F ? normal.x / level : 1.0F;
     const float east = level > 0.0F ? normal.z / level : 0.0F;

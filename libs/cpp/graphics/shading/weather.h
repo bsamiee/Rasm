@@ -180,11 +180,18 @@ static inline shading_weather_pace shading_weather_mean_pace(const shading_weath
     return mean;
 }
 
+MEANING("Meters rain of so many mm/h is carried for each meter it falls in a wind of 1 m/s, by the driving rain of ISO 15927-3") static inline float shading_weather_rain_drift(const float rate) {
+    const float trace = 0.05F;
+    return 0.2222222F * __builtin_powf(rate > trace ? rate : trace, -0.1111111F);
+}
+
 static inline shading_weather_approach shading_weather_slant(const shading_weather_wind wind, const shading_weather_precipitation fall, const float height) {
     const shading_weather_pace rain = shading_weather_mean_pace(shading_weather_form_rain, shading_weather_drops_of(fall, shading_weather_form_rain));
     const shading_weather_pace snow = shading_weather_mean_pace(shading_weather_form_snow, shading_weather_drops_of(fall, shading_weather_form_snow));
-    const float mean = (1.0F - fall.frozen) / rain.speed + fall.frozen / snow.speed;
-    const float squared = (1.0F - fall.frozen) * rain.slowness / rain.speed + fall.frozen * snow.slowness / snow.speed;
+    const float watery = 1.0F - fall.frozen;
+    const float drift = shading_weather_rain_drift(watery * fall.rate);
+    const float mean = watery * drift + fall.frozen / snow.speed;
+    const float squared = watery * drift * drift * rain.speed * rain.slowness + fall.frozen * snow.slowness / snow.speed;
     const float excess = (1.0F + wind.gustiness * wind.gustiness) * squared / (mean * mean) - 1.0F;
     const packed_float3 carried = shading_weather_wind_at(wind, height);
     const shading_weather_approach approach = {{mean * carried.x, mean * carried.z}, __builtin_sqrtf(excess > 0.0F ? excess : 0.0F)};

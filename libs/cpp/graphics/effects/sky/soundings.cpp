@@ -183,7 +183,7 @@ auto formed(effect_cloud_deck deck, const Sounding& air, effect_cloud_derived_fl
     const auto lacking = (shading_climate_vapor_pressure(beside.temperature) - shading_climate_vapor_pressure(beside.dew_point)) / (vapor_constant * beside.temperature);
     const auto gained = density * dry_air_heat * (dry_cooling - moist_cooling(beside.temperature, level + air.elevation())) / condensation_heat;
     const auto freezing = air.falls_to(first_ice);
-    const auto falling = shading_weather_mean_pace(shading_weather_form_rain, shading_weather_drops_of({.rate = deck.matter.rain}, shading_weather_form_rain)).speed;
+    const auto falling = 1.0F / shading_weather_rain_drift(deck.matter.rain);
     deck.lean = choose(effect_cloud_derived_flags_lean, deck.body == effect_cloud_body_updrafts ? sheared(air, deck.base_height, top, rise.speed, steepest_lean) : deck.lean, deck.lean);
     deck.wind = choose(effect_cloud_derived_flags_wind, packed_float2{beside.wind.x, beside.wind.z}, deck.wind);
     deck.matter.rain_slant = choose(effect_cloud_derived_flags_lean, sheared(air, level, 0.5F * deck.base_height, falling, steepest_lean), deck.matter.rain_slant);
