@@ -17,7 +17,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.Storage.Files;
 using Rasm.Traversals;

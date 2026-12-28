@@ -166,7 +166,7 @@ internal abstract class PanelControl : HostFrame, IPanel, IHelp {
     private bool _closed;
 
     private protected PanelControl(HostView.Panel view, RhinoDoc document)
-        : base(() => view.Open(new RowScope(view.Identity, Optional(view.Host.IsApplication ? RhinoDoc.ActiveDoc : document), new CommitMode.Immediate()))) {
+        : base(() => view.Open(Optional(view.Host.IsApplication ? RhinoDoc.ActiveDoc : document))) {
         (_view, _host, _serial) = (view, view.Host, Optional(document).Map(static open => open.RuntimeSerialNumber).IfNone(0u));
         view.MinimumSize.Iter(size => MinimumSize = size);
         ignore(Session.Run((_host.IsApplication

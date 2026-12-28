@@ -127,6 +127,8 @@ public closed record HostView {
 
     public IO<Unit> ShowHelp => HelpTopic.Of(Help).Traverse(static topic => topic.Show).As().Map(static _ => unit);
 
+    public IO<Mounted> Open(Option<RhinoDoc> document) => Open(new RowScope(Identity, document, new CommitMode.Immediate()));
+
     public IO<Mounted> Open(RowScope scope)
         => from stacked in HostedView.Stacked(Children, scope)
            let rules = Visible.ToSeq() + Enabled.ToSeq()

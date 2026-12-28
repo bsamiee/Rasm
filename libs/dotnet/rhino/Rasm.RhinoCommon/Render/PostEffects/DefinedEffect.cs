@@ -273,7 +273,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
             .ToOption()
             .Map(doc => (Document: doc, View: _build(doc, State)))
             .Map(built => (built.View, new HostedSection(this, built.View.Actions, Some(Edited), () => Excluded, visible: true,
-                built.View.Open(new RowScope(built.View.Identity, Some(built.Document), new CommitMode.Immediate())))));
+                built.View.Open(Some(built.Document)))));
 
     private HostEvent<Unit> Edited => SectionModels.DataChanged(this, ProviderIds.RdkRenderingPostEffects);
 
