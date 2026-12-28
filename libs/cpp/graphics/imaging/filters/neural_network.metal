@@ -156,7 +156,8 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
     const auto graded = [&] {
         const float2 place = graphics::shading::sample_position(at) / float2(texture_extent(output));
         const float last = float(grid.get_array_size() / 2U - 1U);
-        const float light = parameters.light(color);
+        const imaging_light_weights weights = parameters.light;
+        const float light = weights(color);
         const float depth = last * metal::saturate(safe_div(light - parameters.range.x, parameters.range.y - parameters.range.x));
         const float lower = metal::floor(depth);
         const auto coefficient = [&](const uint part) {
