@@ -429,8 +429,7 @@ static inline auto parted(const material_deposit matter, const float seen) -> ma
         return stained(held, halo)
             .replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F))
             .raised((inner.depth + outer.depth + max(made.lifted - rubbed, 0.0F) - made.loss) * covered)
-            .with<&Surface_state::conductor, &Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::age>(
-                share > 0.0F ? Band_spectrum() : held.conductor,
+            .with<&Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::age>(
                 metal::max(held.oxide, share * (1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F))),
                 held.deposit + (1.0F - held.deposit) * veiled,
                 pores,
