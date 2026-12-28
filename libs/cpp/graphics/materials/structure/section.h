@@ -42,6 +42,7 @@ struct Section_sample {
     float place MEANING("Share of the way across the flat in view");
     float flat MEANING("Meters across that flat, 0 on a bend");
     float power MEANING("Squared sine of the slope, summed across one section in meters");
+    uint piece MEANING("Number of that flat or bend along the outline, the same in every repeat");
 };
 
 struct Section_layer {
@@ -132,6 +133,8 @@ static inline auto outlined(const uint count, const Corner corner_of, const bool
         float crest = -INFINITY;
         float girth = 0.0F;
         float2 flat = 0.0F;
+        uint pieces = 0U;
+        uint piece = 0U;
 
         auto finished(const float4 origins) const -> Walk {
             return with<&Walk::run, &Walk::wall, &Walk::pixel, &Walk::whole>(
@@ -261,7 +264,9 @@ static inline auto outlined(const uint count, const Corner corner_of, const bool
                 .whole = before.whole,
                 .crest = seen ? heights[lane] : before.crest,
                 .girth = seen ? before.travelled + (way > 0.0F ? ahead : length.w - ahead) : before.girth,
-                .flat = seen ? (bent == 0.0F ? float2(reached / span, span) : float2(0.0F)) : before.flat
+                .flat = seen ? (bent == 0.0F ? float2(reached / span, span) : float2(0.0F)) : before.flat,
+                .pieces = before.pieces + 1U,
+                .piece = seen ? before.pieces : before.piece
             };
         };
         const auto passed = [&](const Walk held, const float2 from, const float2 to, const float2 leaving, const float2 arriving) {
@@ -294,7 +299,8 @@ static inline auto outlined(const uint count, const Corner corner_of, const bool
             .stretch = seen > 0.0F ? (pixel.length + laps * outline.length) * share : 1.0F,
             .place = walked.flat.x,
             .flat = size * walked.flat.y,
-            .power = size * outline.power
+            .power = size * outline.power,
+            .piece = walked.piece
         };
     };
     const bool bounded = used > 1 || (used == 1 && doubled && metal::abs(corner_of(0U).place) > finest);

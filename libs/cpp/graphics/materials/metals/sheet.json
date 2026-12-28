@@ -55,8 +55,19 @@
     },
     "material_fasteners": {
         "rivets": { "head": "rivet", "radius": 0.022, "spacing": 0.31, "stride": 2.0, "place": 0.5, "wander": 0.012 },
-        "crest_screws": { "head": "washer_head", "radius": 0.0075, "spacing": 1.2192, "stride": 3.0, "place": 0.5, "wander": 0.003 },
-        "pan_screws": { "head": "washer_head", "radius": 0.0075, "spacing": 1.524, "stride": 1.0, "place": 0.22, "wander": 0.004 }
+        "crest_screws": { "head": "washer_head", "radius": 0.0075, "spacing": 1.2192, "stride": 3.0, "place": 0.5, "wander": 0.003, "grip": 0.53, "sides": 6 },
+        "pan_screws": { "head": "washer_head", "radius": 0.0075, "spacing": 1.524, "stride": 1.0, "place": 0.22, "wander": 0.004, "grip": 0.53, "sides": 6 },
+        "panel_screws": {
+            "source": "Countersunk trim with slotted heads, each stopped at its own angle. Sizes are estimates",
+            "head": { "corners": [{ "height": 0.16, "radius": 2.0 }, { "place": 0.93, "height": 0.1, "radius": 0.1 }, { "place": 1.0, "radius": 0.02 }, { "place": 1.3 }] },
+            "radius": 0.009,
+            "spacing": 0.5,
+            "stride": 1.0,
+            "place": 0.04444,
+            "wander": 0.0012,
+            "grip": 0.93,
+            "slot": 0.0016
+        }
     },
     "material_profile": {
         "corrugated": {
@@ -160,6 +171,97 @@
             "angle": 1.5708,
             "tolerance": 0.003,
             "coil": 8.0
+        },
+        "double_lock": {
+            "source": "Double lock standing seam 25 mm high in 0.7 mm zinc, trays 530 mm apart. The outline folds over itself and hides the inner welt. Fold widths are estimates",
+            "section": { "corners": [{ "radius": 0.0015 }, { "height": 0.0245, "radius": 0.0008 }, { "place": 0.0065, "height": 0.0245, "radius": 0.0008 }, { "place": 0.0065, "height": 0.0125, "radius": 0.0006 }, { "place": 0.0022, "height": 0.0125, "radius": 0.0006 }, { "place": 0.0022, "radius": 0.0015 }] },
+            "sheet_width": 0.53,
+            "pitch": 0.53,
+            "gauge": 0.0007,
+            "tolerance": 0.0015,
+            "canning": 0.006,
+            "buckle": 0.8,
+            "coil": 8.0,
+            "fasteners": { "spacing": 0.4 },
+            "seed": 8
+        },
+        "dovetail_deck": {
+            "source": "Re-entrant deck, ribs 51 mm deep every 150 mm. Widths of the rib are estimates",
+            "section": {
+                "corners": [
+                    { "place": 0.02, "height": 0.051, "radius": 0.003 },
+                    { "place": 0.006, "radius": 0.003 }
+                ],
+                "mirrored": 1
+            },
+            "sheet_length": 4.0,
+            "sheet_width": 0.6,
+            "end_lap": 0.05,
+            "side_lap": 0.02,
+            "pitch": 0.15,
+            "gauge": 0.0009,
+            "tolerance": 0.001,
+            "canning": 0.002,
+            "buckle": 1.0,
+            "coil": 8.0,
+            "seed": 9
+        },
+        "batten_seam": {
+            "source": "Copper trays dressed up a tapered batten and capped. Sizes are estimates",
+            "section": {
+                "corners": [
+                    { "place": 0.019, "height": 0.045, "radius": 0.0015 },
+                    { "place": 0.0225, "radius": 0.002 }
+                ],
+                "mirrored": 1
+            },
+            "sheet_length": 1.8,
+            "sheet_width": 0.52,
+            "end_lap": 0.012,
+            "pitch": 0.52,
+            "gauge": 0.0006,
+            "tolerance": 0.002,
+            "canning": 0.009,
+            "buckle": 0.7,
+            "coil": 4.0,
+            "fasteners": { "spacing": 0.45 },
+            "seed": 10
+        },
+        "fluted_cladding": {
+            "source": "Narrow box ribs drawn as the die shapes them, sprung back by a yield strain of 0.0027 for full hard steel. Sizes are estimates",
+            "section": {
+                "corners": [
+                    { "place": 0.0125, "height": 0.025, "radius": 0.003 },
+                    { "place": 0.0135, "radius": 0.003 }
+                ],
+                "mirrored": 1
+            },
+            "fasteners": { "base": "pan_screws", "stride": 6.0, "place": 0.5 },
+            "sheet_length": 6.0,
+            "sheet_width": 1.0,
+            "end_lap": 0.1,
+            "side_lap": 0.02,
+            "pitch": 0.05,
+            "gauge": 0.0006,
+            "tolerance": 0.001,
+            "strain": 0.0027,
+            "coil": 8.0,
+            "seed": 11
+        },
+        "open_joint_plates": {
+            "source": "Weathering steel plates hung clear of each other, as photographed for the metal study. Sizes are estimates",
+            "section": { "corners": [{ "place": 0.04 }, { "place": 0.9395 }] },
+            "fasteners": "panel_screws",
+            "sheet_length": 3.0,
+            "sheet_width": 0.98,
+            "gap": [0.011, 0.011],
+            "pitch": 0.9,
+            "gauge": 0.004,
+            "tolerance": 0.0012,
+            "canning": 0.0015,
+            "buckle": 2.0,
+            "coil": 8.0,
+            "seed": 12
         }
     },
     "material_stamping": {
@@ -349,23 +451,40 @@
         }
     },
     "material_weld": {
-        "gas_metal_arc": { "crown": "crown", "ripple": "scallop", "tint": "steel_weld", "spatter": { "share": 0.008, "size": 0.0016, "least": 0.2, "height": 0.6, "reach": 0.02 }, "width": 0.008, "origin": 0.05, "pitch": 0.0013, "hand": 0.35, "bow": 0.7, "wander": 0.0006, "swelling": 0.12, "reach": 0.06 },
-        "gas_tungsten_arc": { "crown": "flat_crown", "ripple": "low_scallop", "tint": { "base": "steel_weld", "heat": { "reach": 0.006 }, "hold": 3.0 }, "shield": 0.0022, "width": 0.005, "origin": 0.05, "pitch": 0.001, "hand": 0.15, "bow": 0.55, "wander": 0.0002, "swelling": 0.05, "reach": 0.05 },
+        "gas_metal_arc": {
+            "crown": "crown",
+            "ripple": "scallop",
+            "tint": "steel_weld",
+            "spatter": { "share": 0.008, "size": 0.0016, "least": 0.2, "depth": -0.3, "spread": 0.4, "easing": 0.6, "seed": 7 },
+            "thrown": 0.02,
+            "width": 0.008,
+            "origin": 0.05,
+            "pitch": 0.0013,
+            "hand": 0.35,
+            "bow": 0.7,
+            "wander": 0.00017,
+            "swelling": 0.035,
+            "reach": 0.06
+        },
+        "gas_tungsten_arc": { "crown": "flat_crown", "ripple": "low_scallop", "tint": { "base": "steel_weld", "heat": { "reach": 0.006 }, "hold": 3.0 }, "width": 0.005, "shield": 0.0022, "origin": 0.05, "pitch": 0.001, "hand": 0.15, "bow": 0.55, "wander": 6e-5, "swelling": 0.015, "reach": 0.05 },
         "stick": {
             "crown": "crown",
             "ripple": "scallop",
             "tint": { "base": "steel_weld", "heat": { "reach": 0.011 }, "hold": 14.0 },
-            "spatter": { "share": 0.02, "size": 0.0026, "least": 0.15, "height": 0.65, "reach": 0.03 },
+            "spatter": { "share": 0.02, "size": 0.0026, "least": 0.15, "depth": -0.325, "spread": 0.4, "easing": 0.6, "seed": 7 },
+            "thrown": 0.03,
             "width": 0.011,
             "origin": 0.05,
             "pitch": 0.0024,
             "hand": 0.8,
             "bow": 1.0,
-            "wander": 0.0014,
-            "swelling": 0.25,
+            "wander": 0.0004,
+            "swelling": 0.07,
             "reach": 0.04,
             "stop": 0.18
-        }
+        },
+        "weaved": { "source": "A stick run swung from side to side to fill a wide joint. Sizes are estimates", "base": "stick", "width": 0.012, "hand": 0.6, "weave": 0.0035, "beat": 0.0065, "stop": 0.12, "seed": 4 },
+        "machine": { "source": "Submerged arc: a smooth broad bead with no drops. Sizes are estimates", "crown": "flat_crown", "ripple": "low_scallop", "tint": "steel_weld", "width": 0.018, "origin": 0.05, "pitch": 0.002, "hand": 0.03, "bow": 1.3, "wander": 5e-5, "swelling": 0.006, "reach": 0.3, "seed": 5 }
     },
     "material_marks": { "battered": { "share": 0.6, "size": 0.03, "least": 0.3, "depth": 0.006, "spread": 0.8, "seed": 3, "easing": 2.0 } }
 }
