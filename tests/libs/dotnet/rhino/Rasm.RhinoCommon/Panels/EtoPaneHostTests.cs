@@ -24,9 +24,8 @@ namespace Rasm.RhinoCommon.Panels.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-public sealed partial class EtoPaneHostTests {
 #if WINDOWS
+internal static partial class MouseCapture {
 
     [LibraryImport("user32")]
     private static partial nint SetCapture(nint window);
@@ -37,7 +36,7 @@ public sealed partial class EtoPaneHostTests {
     [LibraryImport("user32")]
     private static partial nint SendMessageW(nint window, uint message, nuint wParam, nint lParam);
 
-    private static void MovePointer(Eto.Forms.Form owner, PointF at) {
+    internal static void MovePointer(Eto.Forms.Form owner, PointF at) {
         const uint MouseMove = 0x0200;
         nint window = owner.NativeHandle;
         Eto.Drawing.Point pixels = Eto.Drawing.Point.Round(at * owner.LogicalPixelSize);
@@ -48,8 +47,11 @@ public sealed partial class EtoPaneHostTests {
             _ = previous is 0 ? ReleaseCapture() : SetCapture(previous);
         }
     }
-
+}
 #endif
+
+[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+public sealed class EtoPaneHostTests {
     private sealed record Frame(uint Index, int Revision = 0);
 
     private sealed record Sequence(Seq<Frame> Frames);
@@ -197,7 +199,7 @@ public sealed partial class EtoPaneHostTests {
             Control.ICallback callbacks = (Control.ICallback)((ICallbackSource)view).Callback;
             PointF press = new(21f, 36f);
 #if WINDOWS
-            MovePointer(page.Owner, press);
+            MouseCapture.MovePointer(page.Owner, press);
 #endif
             try {
                 Assert.False(view.IsMouseCaptured);
