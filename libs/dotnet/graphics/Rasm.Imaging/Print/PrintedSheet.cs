@@ -10,6 +10,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Warping;
 using Rasm.Traversals;
 

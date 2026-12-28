@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Film;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;

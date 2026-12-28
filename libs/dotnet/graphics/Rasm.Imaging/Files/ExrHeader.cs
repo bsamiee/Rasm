@@ -22,7 +22,7 @@ internal static class ExrHeader {
     internal static Header Describe(Seq<Channel> channels, ImageFile.Exr file, PixelStream shape, Option<string> partName, Option<ColorEncoding> encoding, bool colored,
         bool lossless, FileMetadata metadata, Seq<HeaderAttribute> attributes) {
         Header header = new(file.Tiles.IsSome ? PartType.Tiled : PartType.Scanline, Window(shape.Window, file.DisplayOrigin), channels,
-            lossless && file.Compression == ExrCompression.Pxr24 ? Compression.ZIP : file.Compression.Method,
+            lossless && file.Compression == ExrCompression.Pxr24 ? TinyEXR.Compression.ZIP : file.Compression.Method,
             file.Tiles.Exists(static tiles => tiles.Levels) ? LineOrder.RandomY : LineOrder.IncreasingY,
             displayWindow: Window(new Rectangle(Point.Empty, new Size(shape.Extent.Width, shape.Extent.Height)), file.DisplayOrigin),
             tiles: file.Tiles.Map(static tiles => new TileDescription((uint)tiles.Edge, (uint)tiles.Edge, tiles.Levels ? TileLevelMode.MipmapLevels : TileLevelMode.OneLevel)).ValueUnsafe(),
