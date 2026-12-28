@@ -196,6 +196,8 @@ private func heard(_ url: URL) throws -> [Float] {
         }
         let clip = try await ClipDecoder(first, using: queue)
         expectNoDifference([clip.width, clip.height, clip.timeline.count], [width, height, timeline.count])
+        let before = try await clip.exactFrame(at: .seconds(-1.0 / 48))
+        #expect(abs(before.time / .seconds(1) + 1.0 / 24) < 1e-3, "The frame before a looping clip is its last")
         let source = ClipSource(clip)
         let session = ComputeEffectSession(ring: queue.ring)
         let shown = FieldPreview(Following(source.reading(.picture)))

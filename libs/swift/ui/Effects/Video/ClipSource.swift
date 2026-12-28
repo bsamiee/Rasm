@@ -55,7 +55,7 @@ public final class ClipSource: FieldSource {
         return sound
     }
 
-    private func place(at time: Double) -> Duration { .seconds(max(0, start + speed * time)) }
+    private func place(at time: Double) -> Duration { .seconds(start + speed * time) }
 
     private func frame(at time: Duration) throws(RenderingError) -> ClipDecoder.Frame? {
         switch SubmissionWaits.current {

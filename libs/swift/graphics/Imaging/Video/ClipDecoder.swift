@@ -131,15 +131,17 @@ public actor ClipDecoder {
 
     private func frame(at time: Duration, from position: Position) async throws(RenderingError) -> Frame {
         try await order.withLock(for: position) { () async throws(RenderingError) in
-            let moment = max(time, .zero) + rounding
-            let place =
+            let moment = time + rounding
+            let rest = Duration(attoseconds: moment.attoseconds % length.attoseconds)
+            let (place, passed): (Duration, Duration) =
                 switch ending {
-                case .hold: moment
-                case .loop: Duration(attoseconds: moment.attoseconds % length.attoseconds)
+                case .hold: (max(moment, rounding), .zero)
+                case .loop where rest < .zero: (rest + length, moment - rest - length)
+                case .loop: (rest, moment - rest)
                 }
             let sample = try await sample(at: place, from: position)
             let picture = try await picture(of: sample, for: position)
-            return Frame(picture: picture, time: moment - place + sample.time)
+            return Frame(picture: picture, time: passed + sample.time)
         }
     }
 
