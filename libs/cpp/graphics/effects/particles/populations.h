@@ -57,7 +57,7 @@ typedef struct effect_population {
 static_assert(sizeof(effect_population) == 608U && alignof(effect_population) == 8U);
 #endif
 
-typedef enum __attribute__((enum_extensibility(closed))) effect_population_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) effect_population_role : uint32_t {
     effect_population_role_starts MEANING("Place of the first element of each thread, and their number after the last one. Hold it to emit again without a new count"),
     effect_population_role_draw MEANING("population_draw of the elements. Its count is known before any is emitted, for a buffer of exact room"),
     effect_population_role_elements MEANING("population_element for each one found, farther layers first. One that stood too close to a larger one has a share of 0"),

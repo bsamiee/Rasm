@@ -67,7 +67,7 @@ static_assert(sizeof(imaging_match_row) == 52U && alignof(imaging_match_row) == 
 
 #pragma clang assume_nonnull begin
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_match_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_match_role : uint32_t {
     imaging_match_role_scene MEANING("Picture to change, in linear light with Rec.709 primaries, premultiplied by its coverage") = 0U,
     imaging_match_role_picture MEANING("The finished picture") = 1U,
     imaging_match_role_kept MEANING("Share of each pixel, in red, that keeps its own color") = 2U,

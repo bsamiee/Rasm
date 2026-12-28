@@ -54,7 +54,7 @@ typedef struct SUBJECT(pattern) Hatching {
     uint32_t seed;
 } Hatching;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_hatching_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_hatching_role : uint32_t {
     imaging_hatching_role_drawing MEANING("The finished drawing, premultiplied with the coverage of the picture"),
     imaging_hatching_role_picture MEANING("Picture to draw, premultiplied linear light"),
     imaging_hatching_role_relief MEANING("Height or normals that bend rows"),
