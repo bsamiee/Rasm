@@ -292,8 +292,7 @@ internal static class CameraMotion {
                     Fin<AnimationPath.FromPoints> Moved(Point3d position) => proposed.Moved(at, position, workspace.Document.ModelAbsoluteTolerance);
                     return CameraNavigation.Start(workspace.Document, key, Picking(workspace.Document, Prompt.Of(Wording.Write(LocalText.Culture, "Camera.PlacePoint"), new PointRequest {
                         Base = Some(point), Guide = new() { Elevator = ElevatorMode.FromPlane },
-                        Preview = Some<Func<PointMove, Widget>>(move => CameraGuides.RailGuide(Moved(move.At).IfFail(proposed).Points, at, target)),
-                    }, pick => ModelPoint(workspace.Document, pick).Bind(position => IO.lift(Moved(position).Map<AnimationPath>(static moved => moved)).OnMainThread))
+                    }.Previewed(move => CameraGuides.RailGuide(Moved(move.At).IfFail(proposed).Points, at, target)), pick => ModelPoint(workspace.Document, pick).Bind(position => IO.lift(Moved(position).Map<AnimationPath>(static moved => moved)).OnMainThread))
                     .Ask(workspace.Document)).Bind(change));
                 }
 

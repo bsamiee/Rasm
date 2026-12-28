@@ -89,9 +89,8 @@ internal static class Placement {
             => MaterialBake.Of(finish, MaterialDetail.Resting, Some(catalog.Document))
                 .Bind(bake => bake.Displace(catalog.Document, finish, catalog.Target.Rows.Map(static row => row.Object)));
 
-        internal IO<Unit> Sampled => MainLoop.Turn >> Prompt.Of("Sample the material on an object or face", new PointRequest {
-            Faces = Some<Func<FaceHit, bool>>(hit => hit.Object.Document?.RuntimeSerialNumber == catalog.Document.RuntimeSerialNumber),
-        }, picked => IO.lift(picked.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
+        internal IO<Unit> Sampled => MainLoop.Turn >> Prompt.Of("Sample the material on an object or face", new PointRequest()
+            .OnFaces(hit => hit.Object.Document?.RuntimeSerialNumber == catalog.Document.RuntimeSerialNumber), picked => IO.lift(picked.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
             .Bind(hit => new SurfaceTarget(hit.Object.Id, hit.Face).Material(catalog.Document))
             .Bind(material => catalog.Entries.Find(entry => entry.Id == material.Id && entry.Editable)
                 .Match(Some: catalog.Open, None: () => catalog.AsPhysical(material)))).Ask(catalog.Document);
@@ -114,11 +113,9 @@ internal static class Placement {
 
             return (from turn in MainLoop.Turn
                     from picked in Prompt.Of(face ? "Pick a face for the material" : "Pick an object for the material", new PointRequest {
-                        Faces = Some(Accept),
                         Handlers = [PointHandler.MouseMove(move => move.Face.Filter(Accept).Map(hit => catalog.Preview.Show(sample, On(hit), Some(At(hit))))
                             .IfNone(() => catalog.Preview.Clear))],
-                        Preview = Some<Func<PointMove, Widget>>(move => move.Face.Filter(Accept).Map(hit => At(hit).Outline(catalog.Units)).IfNone(Widget.Empty)),
-                    }).Ask(catalog.Document)
+                    }.OnFaces(Accept).Previewed(move => move.Face.Filter(Accept).Map(hit => At(hit).Outline(catalog.Units)).IfNone(Widget.Empty))).Ask(catalog.Document)
                     from hit in IO.lift(() => picked.Face.Filter(Accept).ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
                     from placement in catalog.Oriented(At(hit), next => catalog.Preview.Show(sample, On(hit), Some(next)))
                     from placed in catalog.Store(sample, Some<MaterialTarget>(On(hit)), Some(placement))
@@ -133,8 +130,7 @@ internal static class Placement {
                     Default = start.Width.Map(width => start.Frame.PointAt(Quantities.As(width, catalog.Units.Length), 0d)),
                     Guide = new Guide { Constraint = Some<GuideConstraint>(new GuideConstraint.OnPlane(start.Frame)), ProjectsSnaps = true },
                     Handlers = [PointHandler.MouseMove(move => At(move.At).Map(show).IfNone(unitIO))],
-                    Preview = Some<Func<PointMove, Widget>>(move => At(move.At).Map(placement => placement.Outline(catalog.Units)).IfNone(Widget.Empty)),
-                }, pick => IO.lift(() => At(pick.Point).ToFin(Fault.Of(RhinoReason.OutOfRange, pick.Point)))).Ask(catalog.Document),
+                }.Previewed(move => At(move.At).Map(placement => placement.Outline(catalog.Units)).IfNone(Widget.Empty)), pick => IO.lift(() => At(pick.Point).ToFin(Fault.Of(RhinoReason.OutOfRange, pick.Point)))).Ask(catalog.Document),
                 false => IO.pure(start),
             };
         }

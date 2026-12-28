@@ -221,14 +221,12 @@ internal static class SceneLighting {
 
     private static IO<LightShape> Pick(RhinoDoc doc, string key, LightPlacement plan, Option<Guid> exclude, Color color)
         => (from preview in use(static () => new Light { IsEnabled = true })
-            from point in PickPoint(doc, key, new PointRequest {
-                Base = Some(plan.Origin),
-                Faces = plan.SnapToSurface ? Some<Func<FaceHit, bool>>(hit => !exclude.Exists(id => hit.Object.Id == id)) : None,
-                Guide = plan.Guide,
-                Handlers = [plan.SnapToSurface
-                    ? PointHandler.DynamicDraw((args, move) => Draw(args, move.Map(static held => held.At).IfNone(args.CurrentPoint), preview, plan, color))
-                    : PointHandler.DynamicDraw(args => Draw(args, args.CurrentPoint, preview, plan, color))],
-            })
+            let request = new PointRequest { Base = Some(plan.Origin), Guide = plan.Guide }
+            from point in PickPoint(doc, key, plan.SnapToSurface
+                ? request.OnFaces(hit => !exclude.Exists(id => hit.Object.Id == id)) with {
+                    Handlers = [PointHandler.DynamicDraw((args, move) => Draw(args, move.Map(static held => held.At).IfNone(args.CurrentPoint), preview, plan, color))],
+                }
+                : request with { Handlers = [PointHandler.DynamicDraw(args => Draw(args, args.CurrentPoint, preview, plan, color))] })
             from shape in IO.lift(plan.At(point))
             select shape).Bracket().OnMainThread;
 

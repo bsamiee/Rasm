@@ -259,16 +259,16 @@ internal static class ViewRows {
     ];
 
     private static IO<(ViewportTarget Source, Point3d Point)> PickedCameraPoint(RhinoDoc doc, string prompt, Option<Point3d> start = default,
-        Option<CameraView> camera = default)
-        => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new PointRequest {
-            Base = start,
-            Guide = new() { Elevator = ElevatorMode.FromPlane },
-            Preview = (from opening in camera from eye in start select fun((PointMove move) =>
-                opening.Aimed(eye, move.At).ToOption().Map(CameraGuides.Frustum).IfNone(Widget.Empty))),
-        }, pick => Viewports.With(doc, pick.View.Map(static view => view.Viewport).IfNone(static () => new ViewportTarget.Active()), row =>
+        Option<CameraView> camera = default) {
+        PointRequest request = new() { Base = start, Guide = new() { Elevator = ElevatorMode.FromPlane } };
+        PointRequest aimed = (from opening in camera from eye in start select request.Previewed(move =>
+            opening.Aimed(eye, move.At).ToOption().Map(CameraGuides.Frustum).IfNone(Widget.Empty))).IfNone(request);
+        return Prompt.Of(Wording.Write(LocalText.Culture, prompt), aimed, pick => Viewports.With(doc,
+            pick.View.Map(static view => view.Viewport).IfNone(static () => new ViewportTarget.Active()), row =>
             IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model && pick.Point.IsValid
                    && start.ForAll(origin => origin.DistanceTo(pick.Point) > doc.ModelAbsoluteTolerance), RhinoReason.Invalid, pick.Point)
                 .Map(_ => (row.Target, pick.Point))))).Ask(doc);
+    }
 
     internal static IO<Unit> SavedCamera(Workspace workspace, ViewportTarget source, Option<CameraView> camera, Option<AnimationSeries> series = default)
         => from stopped in CameraNavigation.Stop(workspace.Document)
