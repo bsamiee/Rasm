@@ -106,7 +106,7 @@ auto solved_job(const Shop& shop) -> Record {
         return Print_plate{
             .ink = plate.ink,
             .screen = {.ruling = plate.screen.ruling},
-            .press = {.film = plate.press.film, .depth = plate.press.depth, .spread = plate.press.spread},
+            .press = {.film = plate.press.film, .depth = plate.press.depth, .land = plate.press.land, .spread = plate.press.spread},
             .run = plate.run,
             .source = plate.source,
             .shared = plate.shared,
@@ -130,6 +130,7 @@ auto printable(std::span<const Print_plate> plates, float side) -> std::expected
                 const float finest = longest_side / texels_per_row * plate.screen.lattice.aspect * inch / side;
                 return within("plates.screen.ruling", plate.screen.ruling, 0.0, plate.screen.layout == screen_layout_form ? double{finest} : greatest_finite, row);
             })
+            .and_then([&] { return within("plates.screen.grain.rounds", plate.screen.grain.rounds, plate.screen.grain.dot > 0.0F ? 1.0 : 0.0, 32.0, row); })
             .and_then([&] { return within("plates.channel", plate.channel, 0.0, double{plate_limit_count - 1U}, row); });
     });
 }
@@ -171,7 +172,6 @@ auto carried(const Print_proof& proof, const scheduling_request& request, const 
     return every(within("plate_count", static_cast<double>(shop.plates.size()), 1.0, asks(request.wanted, print_role_chart) ? most_charted : double{plate_limit_count}),
         within("columns", proof.columns, 1.0, double{longest_side}),
         within("rows", proof.rows, 1.0, double{longest_side}),
-        within("rounds", proof.rounds, 1.0, 32.0),
         within("process.size", std::min(shop.process.size.x, shop.process.size.y), least_normal, greatest_finite))
         .and_then([&] { return printable(shop.plates, std::max(shop.process.size.x, shop.process.size.y)); })
         .and_then([&] { return asks(request.wanted, print_role_bits) ? exposable(proof.setter) : accepted; });
@@ -208,7 +208,7 @@ auto screen_tile(Plan& plan, const Shop& shop, std::uint32_t index, Resource thr
         return plan.run({.function = "imaging_grain_order"}, tile, {.resources = {along}, .records = {record}});
     };
     const auto apart = [&] {
-        return std::ranges::fold_left(std::views::iota(1U, shop.proof.rounds), spread(Resource::none), [&](Resource order, std::uint32_t) {
+        return std::ranges::fold_left(std::views::iota(1U, screen.grain.rounds), spread(Resource::none), [&](Resource order, std::uint32_t) {
             const auto rows = sorted(order);
             return spread(plan.run({.function = "imaging_screen_thresholds"}, tile, {.resources = {order, rows}}));
         });

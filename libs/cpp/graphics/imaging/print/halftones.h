@@ -66,6 +66,7 @@ typedef struct Screen_grain {
     float spacing PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Reach over which grains repel, in grain diameters") USUAL(1.5F, 3.0F);
     float elongation PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Length of a grain over its width");
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of long grains");
+    uint32_t rounds PARAMETER(parameter_unit_one, 1.0F, 32.0F, "Times the grains push each other apart, 1 for grains that clump by chance as those of a crayon do");
     uint32_t seed;
 } Screen_grain;
 
@@ -137,8 +138,8 @@ typedef struct Print_raster {
     int32_t first_row;
 } Print_raster;
 
-static_assert(sizeof(Screen_mark) == 48U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 20U);
-static_assert(sizeof(Print_screen) == 184U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 144U);
+static_assert(sizeof(Screen_mark) == 48U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 24U);
+static_assert(sizeof(Print_screen) == 188U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 144U);
 static_assert(sizeof(Plate_diffusion) == 24U && alignof(Plate_diffusion) == 4U);
 static_assert(sizeof(Print_raster) == 60U && alignof(Print_raster) == 4U);
 static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 40U);
@@ -166,11 +167,11 @@ PRESET Screen_mark screen_mark_dash = {.outline = mark_outline_box, .size = {1.0
 
 // --- [GRAINS]
 
-PRESET Screen_grain screen_grain_stochastic = {.dot = 1.6F, .spacing = 1.8F, .elongation = 1.0F, .seed = 1U};
-PRESET Screen_grain screen_grain_mezzotint = {.dot = 3.0F, .spacing = 2.4F, .elongation = 2.5F, .angle = 0.7853982F, .seed = 2U};
-PRESET Screen_grain screen_grain_aquatint = {.dot = 5.0F, .spacing = 1.5F, .elongation = 1.0F, .seed = 3U};
-PRESET Screen_grain screen_grain_reticulation = {.dot = 8.0F, .spacing = 1.3F, .elongation = 1.0F, .seed = 4U};
-PRESET Screen_grain screen_grain_fibers = {.dot = 2.0F, .spacing = 1.8F, .elongation = 8.0F, .seed = 5U};
+PRESET Screen_grain screen_grain_stochastic = {.dot = 1.6F, .spacing = 1.8F, .elongation = 1.0F, .rounds = 6U, .seed = 1U};
+PRESET Screen_grain screen_grain_mezzotint = {.dot = 3.0F, .spacing = 2.4F, .elongation = 2.5F, .angle = 0.7853982F, .rounds = 6U, .seed = 2U};
+PRESET Screen_grain screen_grain_aquatint = {.dot = 5.0F, .spacing = 1.5F, .elongation = 1.0F, .rounds = 6U, .seed = 3U};
+PRESET Screen_grain screen_grain_reticulation = {.dot = 8.0F, .spacing = 1.3F, .elongation = 1.0F, .rounds = 6U, .seed = 4U};
+PRESET Screen_grain screen_grain_fibers = {.dot = 2.0F, .spacing = 1.8F, .elongation = 8.0F, .rounds = 6U, .seed = 5U};
 
 // --- [RASTERS]
 

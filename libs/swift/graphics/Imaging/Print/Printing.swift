@@ -65,7 +65,6 @@ public import ShadingLayout
     public var lamp: Viewing_lamp = Viewing_lamp()
     public var head: Print_head? = nil
     public var setter: Plate_setter? = nil
-    public var rounds: Int = 6
     public var exposedRows: Int = 0
 
     // --- [PLANS]
@@ -82,7 +81,7 @@ public import ShadingLayout
             let arena = RecordArena()
             let proof = unsafe Print_proof(
                 process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), columns: UInt32(clamping: drawn?.width ?? 1),
-                rows: UInt32(clamping: drawn?.height ?? 1), rounds: UInt32(clamping: rounds), exposed_rows: UInt32(clamping: exposedRows), head: arena.list([head].compactMap(\.self)),
+                rows: UInt32(clamping: drawn?.height ?? 1), exposed_rows: UInt32(clamping: exposedRows), head: arena.list([head].compactMap(\.self)),
                 setter: arena.list([setter].compactMap(\.self)), lamp: lamp, sheet: sheet.whole(in: arena))
             return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }

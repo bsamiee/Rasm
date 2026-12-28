@@ -58,7 +58,6 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
         .plates = {.first = plates.data(), .count = static_cast<std::uint32_t>(plates.size())},
         .columns = side,
         .rows = side,
-        .rounds = 1U,
         .sheet = {
             .paper = {.size = {side * 1.0e-3F, side * 1.0e-3F}, .contact = 1.0F, .age = {.color = {1.0F, 1.0F, 1.0F}, .edge_reach = 0.01F}, .light = {.toward = {0.0F, 0.0F, 1.0F}, .ambient = 1.0F}}
         }

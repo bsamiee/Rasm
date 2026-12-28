@@ -64,7 +64,6 @@ typedef struct Print_proof {
     Print_plate_rows plates MEANING("Plates in print order, first ink lowest");
     uint32_t columns SUPPLIED("Pixels of the picture and its separations, over the whole printed size");
     uint32_t rows SUPPLIED("Rows of them");
-    uint32_t rounds PARAMETER(parameter_unit_one, 1, 32, "Times the grains of a screen push each other apart");
     uint32_t exposed_rows SUPPLIED("Rows of dots in one image of the setter, 0 for all from its first row on");
     const Print_head* _Nullable head MEANING("Print head that sets fixed marks in place of the screens, null for plates");
     const Plate_setter* _Nullable setter MEANING("Setter whose dots the plates are exposed at, read where they are asked for");

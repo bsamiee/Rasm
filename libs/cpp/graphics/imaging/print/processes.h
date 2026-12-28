@@ -40,6 +40,7 @@ typedef struct Feed_roller {
 typedef struct Print_press {
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of the dry film of a solid, 0 for a die that carries no ink") USUAL(5.0e-7F, 3.0e-5F);
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a tone the depth of the film carries in place of its area, 0 for dots of one film and near 1 for photogravure");
+    float land PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of every tone the plate keeps bare, as the resin dust of an aquatint or a photogravure does");
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Roughness of the dry film, low for gloss");
     float spread PARAMETER(parameter_unit_meter, -0.0002F, 0.001F, "Creep of ink past the plate's edge, the cause of dot gain") USUAL(0.0F, 4.0e-5F);
     float raggedness PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Standard deviation of an edge along the fibers it meets");
@@ -164,7 +165,7 @@ typedef struct Halftone {
 } Halftone;
 
 static_assert(sizeof(Ink_wash) == 24U && sizeof(Feed_roller) == 16U);
-static_assert(sizeof(Print_press) == 220U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 88U && __builtin_offsetof(Print_press, wash) == 136U);
+static_assert(sizeof(Print_press) == 224U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 92U && __builtin_offsetof(Print_press, wash) == 140U);
 static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 52U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Plate_curve) == 12U && sizeof(Plate_marks) == 24U && sizeof(Plate_setter) == 52U && __builtin_offsetof(Plate_setter, marks) == 28U);
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_process) == 4U);
@@ -831,9 +832,12 @@ static inline auto unresolved_contrast(const Print_screen screen, const float sp
 
 // --- [TONES]
 
-static inline auto area_tone(const float tone, const float depth) -> float { return depth > 0.0F ? metal::powr(metal::saturate(tone), 1.0F - depth) : tone; }
+static inline auto area_tone(const device Print_press& press, const float tone) -> float {
+    const auto deepened = [&] { return tone > 0.0F ? metal::powr(metal::saturate(tone), 1.0F - press.depth) : 0.0F; };
+    return (1.0F - press.land) * (press.depth > 0.0F ? deepened() : tone);
+}
 
-static inline auto tone_film(const float tone, const float depth) -> float { return depth > 0.0F ? metal::powr(metal::saturate(tone), depth) : 1.0F; }
+static inline auto tone_film(const device Print_press& press, const float tone) -> float { return press.depth > 0.0F ? metal::powr(metal::saturate(tone), press.depth) : 1.0F; }
 
 static inline auto washed(const Ink_wash wash, const float2 point, const float texel, const uint field) -> float2 {
     constexpr uint most_layers = 6U;
@@ -916,7 +920,7 @@ static inline auto exposed_edge(const device Print_plate& plate,
     const Screen_bend bend,
     const float compensation) -> float {
     const Print_screen screen = plate.screen;
-    const auto laid = [&](const float2 at) { return area_tone(tone(at), plate.press.depth); };
+    const auto laid = [&](const float2 at) { return area_tone(plate.press, tone(at)); };
     const auto rounded = [&] {
         constexpr uint taps = 32U;
         const float4 sums = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
@@ -964,8 +968,8 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
             Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}},
             process.separation.gain_compensation);
         const float share = screened_coverage(screen, edge, edge * texel - spread, spread, texel, texel);
-        const float around = metal::mix(spread_tone(screen, area_tone(tone, plate.press.depth), spread), share, dot_contrast(screen, process.stock.spread));
-        const float laid = tone_film(tone, plate.press.depth);
+        const float around = metal::mix(spread_tone(screen, area_tone(plate.press, tone), spread), share, dot_contrast(screen, process.stock.spread));
+        const float laid = tone_film(plate.press, tone);
         const float film = laid * held.wet.taken(plate);
         const auto over = [&] {
             return ink_over(held.light, solved_ink(halftone.inks, index), float2(share, share * film), float2(around, around * film), unresolved_contrast(screen, process.stock.spread, texel));

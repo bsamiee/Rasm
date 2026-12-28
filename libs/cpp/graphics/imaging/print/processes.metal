@@ -72,7 +72,7 @@ struct Separation {
 
     auto film(const uint index, const float tone) const -> float2 {
         const device Print_plate& plate = job.plates[index];
-        return float2(spread_tone(plate.screen, area_tone(tone, plate.press.depth), compensation * plate.press.spread), tone_film(tone, plate.press.depth));
+        return float2(spread_tone(plate.screen, area_tone(plate.press, tone), compensation * plate.press.spread), tone_film(plate.press, tone));
     }
 
     template <typename Tones>
@@ -408,8 +408,9 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         const device Print_plate& plate = print_plates(process)[index];
         const bool printed = index < 32U && ((combination >> index) & 1U) != 0U;
         const auto laid = [&] {
-            const float2 solid(1.0F, held.wet.taken(plate));
-            return Laid_inks{ink_over(held.light, solved_ink(inks, index), solid, solid, 0.0F), held.wet.under(plate, 1.0F)};
+            const float inked = 1.0F - plate.press.land;
+            const float2 solid(inked, inked * held.wet.taken(plate));
+            return Laid_inks{ink_over(held.light, solved_ink(inks, index), solid, solid, 0.0F), held.wet.under(plate, inked)};
         };
         return printed ? laid() : held;
     };
@@ -526,7 +527,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         const float inset = safe_div(mark.y, press.rim);
         const float squeezed = inset > 0.0F ? press.rim_gain * inset * metal::exp(1.0F - inset) : 0.0F;
         const auto tone = [&] { return separations.sample(bounded_picture, picture_place(process, registered(point, placed, plate.stretch)), group)[index % 4U]; };
-        const float deepened = press.depth > 0.0F ? tone_film(tone(), press.depth) : 1.0F;
+        const float deepened = press.depth > 0.0F ? tone_film(press, tone()) : 1.0F;
         const float film = deepened * metal::max(0.0F, 1.0F + squeezed + press.mottle.amount * mottled + press.streaks.amount * streaked);
         const float2 pool = washed(press.wash, point, texel, branch(own, 4U));
         const float dried = press.dryness > 0.0F ? share_below(press.dryness, M_SQRT1_2_F * (streaked + height), texel / press.streaks.width) : 0.0F;
