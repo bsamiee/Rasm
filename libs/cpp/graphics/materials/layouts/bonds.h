@@ -49,7 +49,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_vacancy : uint
 
 // --- [UNITS]
 
-typedef struct material_lot {
+typedef struct SUBJECT(pattern) material_lot {
     uint32_t name WORD("Name a kiln, a dye or a quarry finds the lot by");
     float share SHARE("Units that come from it");
     float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far it follows the packs, 0 where it was blended into every pack alike and 1 where it was sold pack by pack");
@@ -57,7 +57,7 @@ typedef struct material_lot {
 
 ROWS(material_lot);
 
-typedef struct material_unit_kind {
+typedef struct SUBJECT(form) material_unit_kind {
     uint32_t name WORD("Name a glaze, a finish or a kiln finds the kind by");
     float projection PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Distance its face stands proud of what it stands in, set back below 0. A brick in a course that oversails adds its own")
         USUAL(-0.02F, 0.06F);
@@ -69,13 +69,13 @@ typedef struct material_unit_kind {
 
 ROWS(material_unit_kind);
 
-typedef struct material_unit_size {
+typedef struct SUBJECT(form) material_unit_size {
     packed_float3 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Finished length, height and depth of a unit laid beside those of the wall");
 } material_unit_size;
 
 ROWS(material_unit_size);
 
-typedef struct material_joint_width {
+typedef struct SUBJECT(joints) material_joint_width {
     uint32_t name WORD("Name a pointing finds the joint by");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between two units") USUAL(0.0F, 0.02F);
     float least PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Narrowest it may become where a row has to end on a line") USUAL(0.0F, 0.02F);
@@ -90,7 +90,7 @@ ROWS(material_joint_width);
 
 // --- [ROWS]
 
-typedef struct material_division_unit {
+typedef struct SUBJECT(pattern) material_division_unit {
     packed_float3 span PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Lengths, heights and depths of a unit it takes along the axis, each with its joint, 0 for all that is left");
     packed_float3 around PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Lengths, heights and depths it shows on the other wall where it is laid first at a corner, 0 where it ends with its own depth");
     uint32_t count PARAMETER(parameter_unit_one, 0, material_bond_count, "Times it is laid in a row, 0 for once");
@@ -110,7 +110,7 @@ typedef struct material_row_ending {
 
 ROWS(material_row_ending);
 
-typedef struct material_division {
+typedef struct SUBJECT(pattern) material_division {
     material_division_unit_rows first MEANING("Units laid once where the row begins, as a quoin header and its closer. Without a first end they drop out");
     material_division_unit_rows units MEANING("Units laid again and again, in order");
     material_division_unit_rows last MEANING("Units laid once where the row ends");
@@ -131,7 +131,7 @@ ROWS(material_division);
 
 // --- [DRAWINGS]
 
-typedef struct material_bond_letter {
+typedef struct SUBJECT(pattern) material_bond_letter {
     uint32_t kind ENTRY("kinds", "Kind of unit the letter stands for");
     uint32_t inside ENTRY("divisions", "Division its inside follows, as the ground between glazed bricks, none for one whole unit");
     uint32_t quarters PARAMETER(parameter_unit_one, 0, 3, "Quarter turns of the piece in its place");
@@ -148,7 +148,7 @@ typedef struct material_bond_mark {
 
 ROWS(material_bond_mark);
 
-typedef struct material_bond_drawing {
+typedef struct SUBJECT(pattern) material_bond_drawing {
     material_bond_letter_rows letters MEANING("Pieces the letters of the drawing stand for");
     material_bond_mark_rows marks MEANING("Places as the drawing is seen, from its top course down and each course from left to right");
     uint32_t columns PARAMETER(parameter_unit_one, 1, material_bond_count, "Places in one course of the drawing");
