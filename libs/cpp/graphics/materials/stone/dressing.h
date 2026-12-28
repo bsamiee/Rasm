@@ -99,8 +99,9 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
         enum Stream : uint { pieces, panels, bands, breaks };
 
         const Surface_location frame = worked_frame(held);
-        const float3 start = apart * float3(unit_draws(int2(as_type<int>(held.element), 0), branch(seed, pieces)).xy, 0.0F);
-        const Surface_location at = frame.shifted(float(held.element != 0U) * start);
+        const uint block = held.unit.own.element;
+        const float3 start = apart * float3(unit_draws(int2(as_type<int>(block), 0), branch(seed, pieces)).xy, 0.0F);
+        const Surface_location at = block != 0U ? frame.shifted(start) : frame;
 
         const Dual<2> area = place.share < 1.0F ? place(held.site) : Dual<2>(1.0F);
         const Dual<2> panel = margin.active(held) ? shape_coverage(0.5F * margin.shoulder - margin.inside(held), margin.shoulder) : Dual<2>(1.0F);
