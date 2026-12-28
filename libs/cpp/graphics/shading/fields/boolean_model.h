@@ -86,6 +86,7 @@ static inline auto disc_moments(const Boolean_element<L> element) -> Disc_moment
 
 template <int L, uint Visits = boolean_visits, typename State, typename Paint, typename Merge>
 static inline auto boolean_fold(const Boolean_model law, const Surface_location at, const uint field, const State empty, const Paint paint, const Merge merged) -> State {
+    static_assert(Visits >= 2U * Boolean_model::most_levels, "Every level takes a visit to open and one to merge");
     const Steps<Boolean_model::most_levels> levels(law.levels);
     const bool spaced = law.spacing > 0.0F;
     const Distribution sizes = law.sizes();
@@ -108,6 +109,10 @@ static inline auto boolean_fold(const Boolean_model law, const Surface_location 
         uint stream;
         uint members;
         uint count;
+        uint below;
+        uint left;
+
+        auto pending() const -> bool { return below > 0U; }
     };
 
     struct Laid {
@@ -116,18 +121,35 @@ static inline auto boolean_fold(const Boolean_model law, const Surface_location 
     };
 
     const auto margin = 0.5F * lanes_of<L, float>([&](const int axis) { return at.span()[axis]; });
-    const auto opened = [&](const uint level) {
+    const auto opened = [&](const Opened above) {
+        const uint level = levels.count - above.below;
+        const uint below = above.below - 1U;
         const float2 shrunk = level > 0U ? metal::exp2(float(level) * steps) : float2(1.0F);
         const float size = law.size * shrunk.x;
         const float side = Boolean_model::cell_width * size;
         const float share = (spaced ? filled * unrolled<0, L>(1.0F, [&](const int, const float held) { return held * side / law.spacing; }) : law.share / whole) * shrunk.y;
-        const Boolean_level sieve{share, size, frequency_clamp(pixel / size), widest * size, spread};
+        const float seen = frequency_clamp(pixel / size);
         const float count = share / filled;
-        const uint members = Steps<boolean_members>(metal::ceil(count)).count;
-        const auto reach = sieve.seen > 0.0F ? (0.5F * size * widened + margin) / side : metal::vec<float, L>(0.0F);
+        const uint members = Steps<boolean_members>(metal::ceil(count * (1.0F - 0x1p-20F))).count;
+        const auto reach = seen > 0.0F ? (0.5F * size * widened + margin) / side : metal::vec<float, L>(0.0F);
+        const uint most = Cell_window<L>{metal::vec<int, L>(0), metal::vec<uint, L>(metal::ceil(2.0F * reach)) + 1U}.count() * members + 2U;
+        const bool drawn = seen > 0.0F && most + 2U * below <= above.left;
+        const Boolean_level sieve{share, size, drawn ? seen : 0.0F, widest * size, spread};
         const auto lattice = lattice_at(lanes_of<L, float>([&](const int axis) { return at.point[axis] / side; }) - reach);
         const Cell_window<L> window{metal::vec<int, L>(0), metal::vec<uint, L>(lattice.local + 2.0F * reach) + 1U};
-        return Opened{sieve, lattice, window, side, reach, metal::saturate(safe_div(count, float(members))), branch(field, level), members, sieve.seen > 0.0F ? window.count() * members + 1U : 1U};
+        return Opened{
+            sieve,
+            lattice,
+            window,
+            side,
+            reach,
+            metal::saturate(safe_div(count, float(members))),
+            branch(field, level),
+            members,
+            drawn ? window.count() * members + 1U : 1U,
+            below,
+            above.left - (drawn ? most : 2U)
+        };
     };
     const auto visited = [&](const Opened open, const uint index, const Laid laid) {
         const auto placed = [&] {
@@ -154,7 +176,7 @@ static inline auto boolean_fold(const Boolean_model law, const Surface_location 
         };
         return index + 1U < open.count ? placed() : Laid{merged(laid.held, laid.drawn, open.sieve), empty};
     };
-    return fold_groups(Steps<Visits>(), spaced || law.share > 0.0F ? levels.count : 0U, Laid{empty, empty}, opened, visited).held;
+    return fold_sources(Steps<Visits>(), Opened{.below = spaced || law.share > 0.0F ? levels.count : 0U, .left = Visits}, Laid{empty, empty}, opened, visited).held;
 }
 
 #endif

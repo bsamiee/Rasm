@@ -348,6 +348,19 @@ TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged b
     CHECK(sites.size() >= 100U);
 }
 
+TEST_CASE_METHOD(shading::Probes, "A Boolean model covers the share its law states, drawn or past the budget of visits", "[gpu][shading][noise]") {
+    const auto share = GENERATE(0.2F, 0.8F, 2.0F);
+    const auto pixel = GENERATE(0.0F, 0.125F, 2.0F);
+    CAPTURE(share, pixel);
+    const auto points = std::views::indices(16'384U) | std::views::transform([](unsigned index) static {
+        const auto row = index / 128U;
+        return std::array{(float(index % 128U) * 2.37F) - 150.0F, (float(row) * 2.41F) - 154.0F};
+    }) | std::ranges::to<std::vector>();
+    const auto covered = probe<float>("boolean_probe", points.size(), points, std::array{share}, std::array{pixel});
+    const auto mean = std::ranges::fold_left(covered, 0.0, std::plus{}) / double(covered.size());
+    CHECK_THAT(mean, WithinAbs(-std::expm1(-double(share)), 0.02));
+}
+
 TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii follow the unit lattice", "[native][gpu][shading][noise]") {
     constexpr std::array features{metal_voronoi_feature_code_f1, metal_voronoi_feature_code_f2};
     constexpr std::array boundaries{metal_voronoi_feature_code_distance_to_edge, metal_voronoi_feature_code_n_sphere_radius};
