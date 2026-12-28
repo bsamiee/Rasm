@@ -203,6 +203,7 @@ typedef struct SUBJECT(tone) imaging_video_receiver {
         USUAL(0.0F, 20.0F);
     float vertical_slip PARAMETER(parameter_unit_one, -200.0F, 200.0F, "Lines a free field lasts past a true one, less than 0 out of reach of a pulse that ends the sweep itself") USUAL(0.0F, 30.0F);
     float vertical_roll PARAMETER(parameter_unit_one, -1000.0F, 1000.0F, "Fields the picture stands away from its place");
+    uint32_t open_lines PARAMETER(parameter_unit_one, 0U, 1U, "Whether missing lines and uncompensated dropouts leave holes in the light of the set, with remaining coverage in alpha");
 } imaging_video_receiver;
 
 // --- [PATH]
@@ -239,8 +240,8 @@ static_assert(sizeof(imaging_video_camera) == 44U && alignof(imaging_video_camer
 static_assert(sizeof(imaging_video_patch) == 56U && alignof(imaging_video_patch) == 4U);
 static_assert(sizeof(imaging_video_channel) == 48U && alignof(imaging_video_channel) == 4U);
 static_assert(sizeof(imaging_video_decoder) == 44U && alignof(imaging_video_decoder) == 4U);
-static_assert(sizeof(imaging_video_receiver) == 96U && alignof(imaging_video_receiver) == 4U);
+static_assert(sizeof(imaging_video_receiver) == 100U && alignof(imaging_video_receiver) == 4U);
 static_assert(sizeof(imaging_video_transport) == 84U && alignof(imaging_video_transport) == 4U);
 static_assert(sizeof(imaging_video_tape) == 204U && alignof(imaging_video_tape) == 4U);
 static_assert(sizeof(imaging_video_link) == 316U && alignof(imaging_video_link) == 4U);
-static_assert(sizeof(imaging_video_path) == 2752U && alignof(imaging_video_path) == 4U);
+static_assert(sizeof(imaging_video_path) == 2756U && alignof(imaging_video_path) == 4U);

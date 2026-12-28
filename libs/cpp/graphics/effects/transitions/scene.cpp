@@ -274,7 +274,13 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
         constexpr auto lanes = std::uint32_t{effect_transition_limit_lanes};
         const auto whole = scheduling_pass{.grid = {request.width, request.height, 1U}, .unit = scheduling_unit_groups, .group = {lanes, 1U, 1U}, .cut = scheduling_axis_flags_all};
         auto pass = shatters ? whole : scheduling_pass{};
-        pass.function = drawn.function;
+        const auto film = plan.holds(effect_transition_role_transmitted);
+        const auto through = transition.geometry == effect_transition_geometry_flat && (film || plan.holds(effect_transition_role_played));
+        const auto exposed = [&] {
+            reads.resources.push_back(plan.required(film ? effect_transition_role_transmitted : effect_transition_role_played, standing_whole(any_size(image))));
+            return film ? "effect_transition_film" : "effect_transition_tape";
+        };
+        pass.function = through ? exposed() : drawn.function;
         pass.weight = drawn.weight;
         shatters ? shattered(plan, breakage, pass, std::move(reads)) : plan.output(pass, as_role(effect_transition_role_picture, image), reads);
         return plan;

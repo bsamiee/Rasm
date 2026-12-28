@@ -1,7 +1,11 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Film;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Video;
 
 namespace Rasm.Imaging.Transitions;
 
@@ -56,6 +60,27 @@ public sealed record TransitionMoment([property: Description("Share of the trans
 
     [Description("Body numbers in red, 1 through 1024 and zero for empty. Up to 1024 rectangular parts in reading order replace sites and radial cracks")]
     public Option<Picture> Labels { get; init; }
+
+    [Description("Light through the film of the first picture, with remaining film in alpha. On a flat sheet the second picture replaces bare lamp light")]
+    public Option<Picture> Transmitted { get; init; }
+
+    [Description("Light of the first picture played on tape with missing lines left open for the second picture on a flat sheet")]
+    public Option<Picture> Played { get; init; }
+
+    public TransitionMoment ThroughFilm(Picture first, FilmBurnFilter burning, Option<FilmWearFilter> wear = default)
+        => this with {
+            Transmitted = new Picture.Filtered(wear.Map<Picture>(marks => new Picture.Filtered(first, marks)).IfNone(first), burning with { Heats = false }),
+            Played = None,
+        };
+
+    public TransitionMoment ThroughTape(Picture first, PixelExtent extent, VideoPath path, NodaTime.Duration seconds, Option<DamagedSignal> glitch = default) {
+        Picture signal = glitch.Map(damage => new Picture.Generated(extent, damage with {
+            Codes = first.Converted(ColorEncoding.LinearSrgb, ColorEncoding.Srgb),
+            Moves = false,
+        }).Converted(ColorEncoding.Srgb, ColorEncoding.LinearSrgb)).IfNone(first);
+        PlayedVideo video = new() { Path = path with { Receiver = path.Receiver with { OpenLines = true } } };
+        return this with { Transmitted = None, Played = new Picture.Generated(extent, new PlayedFrame(video, signal) { Held = seconds, Time = seconds }) };
+    }
 
     public static implicit operator TransitionMoment(float progress) => new(progress);
 

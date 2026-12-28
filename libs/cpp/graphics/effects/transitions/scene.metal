@@ -1,5 +1,6 @@
 #include "exposure.h"
 #include "fronts.h"
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
@@ -158,6 +159,27 @@ static inline auto written(const Transition_textures textures, const effect_tran
 
 [[kernel]] void effect_transition_flat(const Transition_textures textures, const device effect_transition_scene& scene [[buffer(0)]]) { written(textures, scene, scene); }
 
+template <bool Film>
+[[kernel]] void effect_transition_exposed(const Transition_textures textures, const metal::texture2d<float> passed [[texture(8)]], const device effect_transition_scene& scene [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
+    const Transition_location at = textures.location(pixel, scene);
+    const Picture_pair pair = textures.pictures(scene);
+    const auto endpoint = [&](const bool incoming) { return (incoming ? pair.second : pair.first).endpoint(pixel, at, scene.frame.output); };
+    const auto revealed = [&] {
+        const Picture sheet = Picture::fitted(passed, {}, scene, at.extent);
+        const float2 place = metal::fma(sheet.placed(at.uv) - 0.5F, sheet.scale, float2(0.5F));
+        const auto laid = [&] {
+            const float4 light = sheet.value(place);
+            const float coverage = metal::saturate(light.a);
+            const float3 front = Film ? light.rgb - (1.0F - coverage) : light.rgb;
+            return source_over(pair.second(at.uv, at.steps()), float4(front, coverage));
+        };
+        const float4 shown = present(at.uv) && metal::all(place >= 0.0F && place <= 1.0F) ? laid() : pair.first(at.uv, at.steps());
+        return display_encoded(shown, scene.frame.output);
+    };
+    textures.output.write(transition_between(scene.timing.progress, endpoint, revealed), pixel);
+}
+
 [[kernel]] void effect_transition_arrival(const Transition_textures textures, const device effect_transition_scene& scene [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const Transition_location at = textures.location(pixel, scene);
@@ -188,6 +210,8 @@ template <typename Geometry>
     metal::simd_is_first() ? textures.output.write(color, pixel) : void();
 }
 
+INSTANTIATE("effect_transition_film", kernel, effect_transition_exposed, true);
+INSTANTIATE("effect_transition_tape", kernel, effect_transition_exposed, false);
 INSTANTIATE("effect_transition_prisms", kernel, effect_transition_sheet, effect_transition_prisms);
 INSTANTIATE("effect_transition_panels", kernel, effect_transition_sheet, effect_transition_panels);
 INSTANTIATE("effect_transition_page", kernel, effect_transition_sheet, effect_transition_page);
