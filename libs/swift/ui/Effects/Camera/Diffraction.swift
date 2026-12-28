@@ -91,8 +91,7 @@ public import SwiftUI
             PreparedTextures([try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Diffraction.Star")])
         }
         try spread.fill(in: &graph, label: "Diffraction.Star", [.plan(star.plan(into: spread.textures[0]))])
-        let convolution = imaging_convolution(
-            width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, threshold: threshold, share: spreading, lanes: convolution_lanes_light).held
+        let convolution = imaging_convolution(width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, threshold: threshold, share: spreading, lanes: convolution_lanes_light).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(convolution.plan(of: input, spread: spread.textures[0], version: version, into: output))]
         }

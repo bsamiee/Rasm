@@ -78,8 +78,7 @@ public enum ModelLevel: Equatable, Sendable {
 
 extension viewport_level {
     fileprivate init(_ field: viewport_field, _ kind: viewport_line_flags, first: Float = 0, every interval: Float = .infinity, count: UInt32 = 1) {
-        self.init(
-            plane: viewport_plane(), light: packed_float4(), field: field, kind: kind, first: first, interval: interval, count: count, cut: 0, material: viewport_every_surface)
+        self.init(plane: viewport_plane(), light: packed_float4(), field: field, kind: kind, first: first, interval: interval, count: count, cut: 0, material: viewport_every_surface)
     }
 
     fileprivate init(_ field: viewport_field, in range: ClosedRange<Float>, every interval: Float, alone value: Float) throws(RenderingError) {
@@ -341,9 +340,9 @@ final class ModelInk: Sendable {
         let levels = try lines.levels(of: bodies.scene, cut: section, from: surface.camera)
         let settings = viewport_lines(
             section: try section.record(in: surface.camera, width: size.x, height: size.y), bodies: UInt32(outlined.rows.count), edges: UInt32(clamping: outlined.totals.x),
-            triangles: UInt32(clamping: outlined.totals.y), vertices: UInt32(clamping: outlined.totals.z), pens: UInt32(pens.count), levels: UInt32(levels.count),
-            segments: UInt32(rows.room.segments), samples: UInt32(rows.room.samples), joints: UInt32(rows.room.joints), ribbons: UInt32(rows.room.ribbons), crease: lines.crease, spacing: max(lines.spacing / surface.pixel, 0.125), margin: lines.reach(across: surface.pixel), bias: lines.bias,
-            steadied: UInt32(max(0, lines.steadied)), stations: lines.stations, reach: lines.reach(in: .path))
+            triangles: UInt32(clamping: outlined.totals.y), vertices: UInt32(clamping: outlined.totals.z), pens: UInt32(pens.count), levels: UInt32(levels.count), segments: UInt32(rows.room.segments),
+            samples: UInt32(rows.room.samples), joints: UInt32(rows.room.joints), ribbons: UInt32(rows.room.ribbons), crease: lines.crease, spacing: max(lines.spacing / surface.pixel, 0.125),
+            margin: lines.reach(across: surface.pixel), bias: lines.bias, steadied: UInt32(max(0, lines.steadied)), stations: lines.stations, reach: lines.reach(in: .path))
         let reached = bodies.numbering.materials.map { materials in [PassResourceUsage(resource: materials, access: .read(stages: [.dispatch]))] } ?? []
         let seen: [SurfaceRole: Pass.Plan.Resource?] = [
             SurfaceRole(surface.points.role): .texture(surface.points.texture), SurfaceRole(viewport_surface_role.identities): surface.identities.map { texture in .texture(texture) },

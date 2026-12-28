@@ -85,8 +85,7 @@
                     "base": "velvet",
                     "yarn": { "fiber": "silk", "color": [0.58, 0.53, 0.43], "diameter": 0.00027 },
                     "tufts": { "pitch": [0.0005, 0.0007], "strands": 48 },
-                    "nap": { "length": 0.0014, "lean": 0.7, "flow": 0.03, "sway": 0.9, "parting": { "line": { "field": "folds" }, "reach": 0.0014, "lean": 0.4 } },
-                    "hairs": { "fuzz": 0.2 }
+                    "nap": { "length": 0.0014, "lean": 0.7, "flow": 0.03, "sway": 0.9, "parting": { "line": { "field": "folds" }, "reach": 0.0014, "lean": 0.4 } }
                 }
             ]
         },

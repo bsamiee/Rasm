@@ -110,8 +110,8 @@
         "pale_margin": { "name": "sectors", "tissue": "ivory", "origin": "margin", "share": 1.0, "reach": 0.006, "softness": 0.2, "flaming": 0.6 },
         "pale_midrib": { "name": "sectors", "tissue": "ivory", "origin": "midrib", "share": 1.0, "reach": 0.032, "softness": 0.2, "flaming": 0.3, "guard": 0.0016 },
         "scorched_margin": { "name": "scorch", "tissue": "brown", "origin": "margin", "share": 1.0, "reach": 0.004, "softness": 0.3, "mottling": 0.8, "mottle": 0.02, "source": "Assumed: dry tips and margins after a hot summer" },
-        "spotted": { "origin": "spot", "share": 1.0, "mottling": 1.0 },
-        "browned_bite": { "name": "bitten", "base": "spotted", "tissue": "brown", "spots": "caterpillar", "reach": 0.0009, "softness": 0.5, "mottling": 0.4, "mottle": 0.004, "source": "Assumed: cork over a wound of some days" },
+        "spotted": { "origin": "spot", "share": 1.0, "softness": 0.5 },
+        "browned_bite": { "name": "bitten", "base": "spotted", "tissue": "brown", "spots": "caterpillar", "reach": 0.0009, "mottling": 0.4, "mottle": 0.004, "source": "Assumed: cork over a wound of some days" },
         "third_leaf_eaten": {
             "base": "browned_bite",
             "nibbling": 0.6,
@@ -121,9 +121,9 @@
                 [3, 0]
             ]
         },
-        "powdery_mildew": { "name": "mildew", "base": "spotted", "tissue": "yellow", "spots": "mildew", "reach": 0.0057, "softness": 1.0, "mottle": 0.009, "halo": 0.002, "spared": 0.88, "color": [0.82, 0.82, 0.78], "growth": 0.72, "source": "Erysiphe on lilac, 5 to 25 mm over the veins" },
-        "tar_spot": { "name": "tar", "base": "spotted", "tissue": "tar", "spots": "tar", "reach": 0.0017, "softness": 0.18, "mottle": 0.005, "halo": 0.0025, "source": "Rhytisma acerinum on maple, 10 to 15 mm in a yellow rim" },
-        "leaf_spot": { "name": "spot", "base": "spotted", "tissue": "tan", "spots": "leaf_spot", "reach": 0.0007, "softness": 0.4, "guard": 0.0003, "mottle": 0.0016, "halo": 0.0012, "spared": 0.05 }
+        "powdery_mildew": { "name": "mildew", "base": "spotted", "tissue": "yellow", "spots": "mildew", "halo": 0.002, "spared": 0.88, "color": [0.82, 0.82, 0.78], "growth": 0.72, "source": "Erysiphe on lilac, 5 to 25 mm over the veins" },
+        "tar_spot": { "name": "tar", "base": "spotted", "tissue": "tar", "spots": "tar", "halo": 0.0025, "source": "Rhytisma acerinum on maple, 10 to 15 mm in a yellow rim" },
+        "leaf_spot": { "name": "spot", "base": "spotted", "tissue": "tan", "spots": "leaf_spot", "guard": 0.0002, "halo": 0.0012, "spared": 0.05 }
     },
     "material_leaf_face": { "waxen": { "roughness": 0.45, "relief": -0.2, "covering": [0.62, 0.72, 0.76], "source": "Bloom of wax on a hosta, color assumed" } },
     "material_leaf": {
@@ -200,9 +200,9 @@
     },
     "material_marks": {
         "caterpillar": { "share": 0.1, "size": 0.009, "least": 0.5, "abundance": 0.6, "halvings": 1, "depth": 0.08, "easing": 0.8, "ridge": 1e-6, "source": "Assumed: bites of 4 to 9 mm" },
-        "mildew": { "share": 0.55, "size": 0.026, "least": 0.2, "depth": -0.0015, "easing": 1.0, "seed": 3 },
-        "tar": { "share": 0.16, "size": 0.015, "least": 0.45, "depth": -0.017, "easing": 0.6, "seed": 5 },
-        "leaf_spot": { "share": 0.07, "size": 0.0045, "least": 0.25, "depth": 0.009, "easing": 0.6, "seed": 9 }
+        "mildew": { "share": 0.55, "size": 0.026, "least": 0.2, "depth": -0.0015, "easing": 1.0, "raggedness": 0.3, "hurst": 0.74, "grading": 0.46, "seed": 3 },
+        "tar": { "share": 0.16, "size": 0.015, "least": 0.45, "depth": -0.017, "easing": 0.6, "raggedness": 0.16, "hurst": 0.74, "grading": 0.04, "seed": 5 },
+        "leaf_spot": { "share": 0.07, "size": 0.0045, "least": 0.25, "depth": 0.009, "easing": 0.6, "raggedness": 0.22, "hurst": 0.74, "grading": 0.13, "seed": 9 }
     },
     "material_shoot": {
         "laurel_shoot": {

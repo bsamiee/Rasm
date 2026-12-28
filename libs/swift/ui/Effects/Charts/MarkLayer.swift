@@ -44,9 +44,7 @@ internal import simd
         public var opacity: ChartChannel = .number(1)
         public var count: Int? = nil
 
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.across == rhs.across && lhs.up == rhs.up && lhs.color == rhs.color && lhs.opacity == rhs.opacity && lhs.count == rhs.count
-        }
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.across == rhs.across && lhs.up == rhs.up && lhs.color == rhs.color && lhs.opacity == rhs.opacity && lhs.count == rhs.count }
     }
 
     @MemberwiseInit(.public) public struct Cushions: Equatable, Sendable {

@@ -14,6 +14,7 @@ internal import ShadingLayout
     public var older: (any MTLTexture)? = nil
     public var controls: [FieldControl] = []
     public var cuts: [Double] = []
+    public var openings: [Double] = []
     public var drawLength: Double = 0
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 30)
     public var changes: (@Sendable (inout Datamosh, Double) -> Void)? = nil
@@ -48,16 +49,18 @@ internal import ShadingLayout
         on stream: Pass.Plan.Stream, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> Pass.Plan {
         func pictures(in seconds: Double) -> Double { (seconds * clock.stepsPerSecond + 1e-6).rounded(.down) }
-        let sinceCut = cuts.map { cut in pictures(in: context.looped(step.time - cut)) }.filter { count in count >= 0 }.min()
+        func since(_ moments: [Double]) -> Double? { moments.map { moment in pictures(in: context.looped(step.time - moment)) }.filter { count in count >= 0 }.min() }
+        let opens = since(openings) == 0
         let sinceStart = pictures(in: context.loop.map { loop in step.time < loop ? step.time : loop + time } ?? step.time)
         let draw = (time * (drawLength > 0 ? 1 / drawLength : clock.stepsPerSecond) + 1e-6).rounded(.down)
         var coded = self.stream
         coded.damage.seed.draw &+= UInt32(truncatingIfNeeded: Int(draw))
         (coded.interval, coded.time) = (Float(1 / clock.stepsPerSecond), Float(time))
-        coded.frame = UInt32(clamping: Int(sinceCut ?? sinceStart))
+        coded.frame = UInt32(clamping: Int(since(cuts + openings) ?? sinceStart))
+        (coded.damage.pictures, coded.damage.holds) = opens ? (.zero, 0) : (coded.damage.pictures, coded.damage.holds)
         coded.motion.field = motions[imaging_codec_role_motion]?.field ?? coded.motion.field
         coded.drag.field = motions[imaging_codec_role_drag]?.field ?? coded.drag.field
         let earlier = [imaging_codec_role_older: older].compactMapValues(\.self)
-        return try coded.plan(of: picture, reading: motions.mapValues(\.picture).merging(earlier) { motion, _ in motion }, following: controls, on: stream, step: step.index, made: made)
+        return try coded.plan(of: picture, reading: motions.mapValues(\.picture).merging(earlier) { motion, _ in motion }, following: opens ? [] : controls, on: stream, step: step.index, made: made)
     }
 }

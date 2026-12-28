@@ -71,9 +71,7 @@ public enum LayerOutline: Equatable, Sendable {
 
     public static func joined(_ regions: [SurfaceRegion], flow: EffectLength) -> Self { .figures(regions.map(LayerFigure.region), flow: flow) }
 
-    public static func rounded(_ corners: LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1) -> Self {
-        .figures([.rounded(corners, inset: inset, smoothness: smoothness)])
-    }
+    public static func rounded(_ corners: LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1) -> Self { .figures([.rounded(corners, inset: inset, smoothness: smoothness)]) }
 
     public static func path(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0, flow: EffectLength = 0) -> Self {
         .figures([.path(PathOutline(path, drawnIn: size, growth: growth))], flow: flow)
@@ -181,9 +179,7 @@ extension LayerFigure {
     }
 
     fileprivate func edges(in frame: EffectFrame) -> [LayerEdge] {
-        let placed = { (regions: [SurfaceRegion]) in
-            regions.filter(\.isDrawable).map { region in LayerEdge(source: .regions, regions: [region.record(isRTL: frame.context.isRTL)]) }
-        }
+        let placed = { (regions: [SurfaceRegion]) in regions.filter(\.isDrawable).map { region in LayerEdge(source: .regions, regions: [region.record(isRTL: frame.context.isRTL)]) } }
         let whole = CGRect(origin: .zero, size: frame.bounds.size)
         return switch self {
         case .region(let region): placed([region])

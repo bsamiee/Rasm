@@ -1,5 +1,4 @@
 project(rasm-reconstruction VERSION 0.1.0 DESCRIPTION "Kernels and a C23 interface that enlarge, clean and interpolate a moving view from its frames and their history")
-include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

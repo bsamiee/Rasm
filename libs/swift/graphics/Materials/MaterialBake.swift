@@ -167,6 +167,20 @@ public enum MaterialLanes: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension MaterialLanes: Equatable {
+    public static func == (one: Self, other: Self) -> Bool {
+        switch (one, other) {
+        case (.every(let property, let range), .every(let second, let limits)): property == second && range == limits
+        case (.each(let lanes), .each(let others)): lanes.elementsEqual(others, by: identical)
+        case (.every, .each), (.each, .every): false
+        }
+    }
+}
+
+extension MaterialBake.Instance: Equatable {
+    public static func == (one: Self, other: Self) -> Bool { (one.object, one.instance, one.face) == (other.object, other.instance, other.face) && one.textures.elementsEqual(other.textures, by: ===) }
+}
+
 extension AsyncLock where Key == Never {
     @safe func advance(
         reporting progress: (@Sendable (Double) async -> Void)?, _ step: (UInt32, UnsafePointer<UInt32>, UnsafeMutablePointer<Double>) throws(RenderingError) -> Void

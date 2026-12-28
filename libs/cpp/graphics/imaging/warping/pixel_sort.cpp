@@ -92,7 +92,7 @@ auto sort_lines(Plan& plan, const imaging_sort& sort, imaging_sort_frame frame, 
 }
 
 auto planned(const imaging_sort& sort, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within_limits(sort, sort.spans.angle, sort.hold, sort.interval), within("spans.margin", sort.spans.margin, 0.0, greatest_finite)).transform([&] {
+    return within_limits(sort, sort.spans.margin, sort.spans.angle, sort.hold, sort.interval).transform([&] {
         Plan plan{request, imaging_sort_role_picture};
         const auto any = plan.picture(scheduling_format_any);
         const auto asked = [&](imaging_sort_role role, const scheduling_resource& content) { return plan.wants(role) ? plan.result(role, content) : Resource::none; };

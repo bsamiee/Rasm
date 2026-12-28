@@ -48,12 +48,13 @@ public enum ImageDetail {
 extension ImageCorrelation {
     public func plan(of picture: any MTLTexture, into answer: any MTLTexture) -> Pass.Plan {
         let (records, weights) = (filters.map(\.record), filters.flatMap(\.weights))
-        return Pass.Plan(reading: [imaging_correlation_role.picture: .texture(picture)], writing: [.answer: .texture(answer)], library: .imaging) { [joining, gain, across, down] request, storage, size, refusal in
+        return Pass.Plan(reading: [imaging_correlation_role.picture: .texture(picture)], writing: [.answer: .texture(answer)], library: .imaging) {
+            [joining, gain, across, down] request, storage, size, refusal in
             unsafe records.withUnsafeBufferPointer { records in
                 unsafe weights.withUnsafeBufferPointer { weights in
                     let correlation = unsafe imaging_correlation(
-                        filters: records.baseAddress.unsafelyUnwrapped, filter_count: records.count, weights: weights.baseAddress.unsafelyUnwrapped, weight_count: weights.count, joining: joining, gain: gain,
-                        across: across, down: down)
+                        filters: records.baseAddress.unsafelyUnwrapped, filter_count: records.count, weights: weights.baseAddress.unsafelyUnwrapped, weight_count: weights.count, joining: joining,
+                        gain: gain, across: across, down: down)
                     return unsafe withUnsafePointer(to: correlation) { correlation in unsafe imaging_correlation_plan(correlation, request, storage, size, refusal) }
                 }
             }

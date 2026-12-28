@@ -27,9 +27,7 @@ extension DrawnEffect {
 
     internal func inlinePasses(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let count = draws(in: EffectFrame(size: CGSize(width: 1, height: 1), context: context, budget: budget)).count
-        return (0..<count).map { index in
-            .inline { frame in count == 1 ? inlinePass(in: frame) : (draws(in: frame).dropFirst(index).first ?? .unchanged).inline(in: frame, passes: count) }
-        }
+        return (0..<count).map { index in .inline { frame in count == 1 ? inlinePass(in: frame) : (draws(in: frame).dropFirst(index).first ?? .unchanged).inline(in: frame, passes: count) } }
     }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { inlinePasses(context: context, budget: budget) }
@@ -84,8 +82,9 @@ public struct EffectDraw: Sendable {
 
 extension EffectDraw {
     public init<Record: BitwiseCopyable>(
-        _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, members: [FieldMember<Record>] = [], payload: RecordRows = RecordRows(), colors: [SIMD4<Float>] = [], picture: FieldPicture? = nil,
-        reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil, refusals: [RenderingError.Refusal] = []
+        _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, members: [FieldMember<Record>] = [], payload: RecordRows = RecordRows(), colors: [SIMD4<Float>] = [],
+        picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil,
+        refusals: [RenderingError.Refusal] = []
     ) {
         self.init(
             authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, time: time, dithers: dithers,
@@ -143,8 +142,7 @@ extension EffectDraw {
         let placement = effect_placement(
             mix: Float(limit.mix.value), masked: limit.mix.control == nil ? 0 : 1, keeps_reach: limit.keepsReach ? 1 : 0, reads: UInt32(frame.reads(passes: passes)),
             blending: limit.space.blending(limit.blend), margin: frame.margin, spread: SIMD2(Float(spread.width), Float(spread.height)), time: Float(now), shutter: 0,
-            pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0, across: edges.across, down: edges.down,
-            reserved: (0, 0))
+            pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0, across: edges.across, down: edges.down, reserved: (0, 0))
         let heading = AuthoredRecord(placement, limit.mix.members(at: \.mix))
         switch (heading.refusals + authored.refusals).first(where: { refusal in refusal.reason == .invalid }) {
         case let refusal?: throw .refused(refusal)
@@ -157,9 +155,7 @@ extension EffectDraw {
         return Placed(placement: settled, record: lowered.bytes, chain: lowered.chain, pictures: pictures, reach: CGFloat(lowered.reach))
     }
 
-    private func lowered(
-        behind heading: AuthoredRecord, under conditions: FieldConditions, preparing prepare: (Field) throws(RenderingError) -> Field?
-    ) throws(RenderingError) -> LoweredRecord {
+    private func lowered(behind heading: AuthoredRecord, under conditions: FieldConditions, preparing prepare: (Field) throws(RenderingError) -> Field?) throws(RenderingError) -> LoweredRecord {
         switch Result(catching: { () throws(FieldRefusal) in try authored.lowered(behind: heading, under: conditions, types: .keys) }) {
         case .success(let lowered): return lowered
         case .failure(let refusal):
@@ -264,4 +260,3 @@ extension EffectDraw {
 extension Angle { internal var direction: SIMD2<Float> { SIMD2(Float(cos(radians)), Float(sin(radians))) } }
 
 extension CGSize { internal static func square(_ points: Float) -> Self { Self(width: CGFloat(points), height: CGFloat(points)) } }
-

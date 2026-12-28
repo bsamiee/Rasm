@@ -8,11 +8,11 @@
 #include "graphics/shading/primitives.h"
 #include "lanes.h"
 #include "shrinkage.h"
-#include "treads.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -26,12 +26,6 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_track_crossings = 8, material_track_steps = 8 };
-
-#ifdef __METAL_VERSION__
-constexpr constant float hardness_growth = 30.0F;
-
-constexpr constant float loosest_packing MEANING("Share of air between grains poured as loose as they stay up. Matter with more of it is bonded, and packs down to it under a load") = 0.45F;
-#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,40 +49,59 @@ typedef struct SUBJECT(form) material_silhouette {
     float joining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance over which two parts run together, over the length of the outline") USUAL(0.0F, 0.15F);
     float crown PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth lost toward the rim, 0 for a flat face and 1 for a round one") USUAL(0.0F, 1.0F);
 #ifdef __METAL_VERSION__
+    struct Station {
+        Dual<2> along MEANING("Meters around the outline, from where it faces right");
+        float pitch MEANING("Distance between members of a row that closes around it");
+    };
+
+    static auto page(const Dual_vector<2, 2>& place, const float scale) -> Surface_location { return Surface_location::of(Dual_vector<3, 2>{{{place[0] * scale, place[1] * -scale, 0.0F}}}); }
+
     auto stated() const -> bool { return parts.count > 0U || drawn.field != 0U; }
 
     auto operator()(const Dual_vector<2, 2>& place, const float size) const -> struct Outline_sample;
 
     auto measured(const float size) const -> struct Outline_measure;
 
-    auto around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> struct Outline_station;
+    auto around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> Station;
 #endif
 } material_silhouette;
 
-typedef struct SUBJECT(form) material_indenter {
-    material_silhouette outline MEANING("Outline of a right foot, a hoof, a paw or a stamp, seen from above. The page of the face where none is stated");
-    material_guide face MEANING("Height of its face above its lowest point in meters, as a seal, a coin, a leaf or the palm of a hand in a picture, on a page of its own with the front up");
-    material_tread tread MEANING("Bars and grooves of a sole or a tire");
-    material_tread rim MEANING("Lugs that go round the outline of its bars, their pitch taken along its edge so that they close");
-    float rim_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance in from that edge those lugs reach, 0 where the bars of the middle run out to it") USUAL(0.0F, 0.02F);
-    float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of it, its outline and its face drawn to that length, 0 for a wheel, a roller or a tooth that runs on") USUAL(0.0F, 0.32F);
-    float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Breadth of what runs on") USUAL(0.015F, 0.7F);
-    float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e10F, "Pressure under the part that presses deepest") USUAL(20000.0F, 700000.0F);
+typedef struct SUBJECT(relief) material_tread {
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of the gaps, 0 for a plain face") USUAL(0.001F, 0.04F);
+    float draft PARAMETER(parameter_unit_meter, 0.00001F, 0.05F, "Width of the sloping side of a gap");
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between grooves that run along the face, 0 for none") USUAL(0.01F, 0.12F);
+    packed_float2 width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Widths those grooves alternate between") USUAL(0.002F, 0.015F);
+    float period PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Length of a zigzag");
+    float swing PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Largest departure of a zigzag from its line, 0 for a straight groove");
+    float notch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the slot cut outward at each corner of a zigzag, 0 for none");
+    float notch_length PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length of that slot past the groove");
+    float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between the bars that press, 0 for ribs that run on") USUAL(0.01F, 0.2F);
+    float land PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that distance a bar takes") USUAL(0.25F, 0.7F);
+    float lean PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Turn of a bar from straight across, both halves trailing from the middle") USUAL(0.0F, 0.8F);
+    float sweep PARAMETER(parameter_unit_per_meter, -20.0F, 20.0F, "Growth of the sine of that turn for each meter outward, as a curved lug has it, 0 for a straight bar") USUAL(0.0F, 2.0F);
+    float inset PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the middle at which every other bar begins, 0 where all are as long") USUAL(0.0F, 0.15F);
+    float overlap PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance a bar runs on past the middle, between those of the other half") USUAL(0.0F, 0.06F);
+    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of one half against the other over the distance between bars");
 #ifdef __METAL_VERSION__
-    auto active() const -> bool { return pressure * metal::max(length, width) > 0.0F; }
+    struct Gap {
+        Dual<2> beside MEANING("Meters outside the nearest gap") = FLT_MAX;
+        Dual<2> share MEANING("Share of the depth cut here") = 0.0F;
+    };
 
-    auto rolling() const -> bool { return length <= 0.0F; }
+    auto cut(const Dual<2> along, const Dual<2> across) const -> Gap;
 
-    auto page() const -> float2 { return float2(face.extent) * (rolling() ? 1.0F : safe_div(length, face.extent.y)); }
-
-    auto measured() const -> struct Outline_measure;
-
-    auto resting(const struct Outline_measure print, const Dual_vector<2, 2>& place, const float2 ahead, const float2 convexity) const -> Dual<2>;
-
-    auto pressed(const struct Impression& before, const Dual_vector<2, 2>& place, const struct Impression_section& section, const Dual<2>& ragged, const uint name, const Dual<2>& rest) const
-        -> struct Impression;
+    auto operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2>;
 #endif
-} material_indenter;
+} material_tread;
+
+typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_tread_face {
+    material_tread tread MEANING("Grooves and bars of a tire, a sole or a mat. A second one turned across the first cuts its sipes, only as far as they reach below its grooves");
+    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the face rolls in");
+    float bar_height PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Rise of the floor of a groove at a wear bar, which comes flush once the face is worn down to it, 0 for none") USUAL(0.0016F, 0.0032F);
+    float bar_length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of a wear bar along its groove") USUAL(0.005F, 0.015F);
+    float bar_spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance around the tire between wear bars") USUAL(0.15F, 0.35F);
+    STAGE
+} material_tread_face;
 
 typedef struct SUBJECT(form) material_bearing {
     float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e10F, "Pressure that sinks a foot one centimeter into the ground while loose and dry, 0 for ground nothing marks")
@@ -108,17 +121,65 @@ typedef struct SUBJECT(form) material_bearing {
     float heave PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pressed volume that rises beside a mark, the rest packing under it") USUAL(0.0F, 0.6F);
     float crumb PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Size of the crumbs an edge breaks into") USUAL(0.0F, 0.01F);
 #ifdef __METAL_VERSION__
+    struct Section {
+        Dual<2> depth;
+        Dual<2> wall MEANING("Slope its walls stand at");
+        Dual<2> rim MEANING("Height the ground pushed up beside it stands at its edge") = 0.0F;
+        float spill MEANING("Slope that ground falls away at") = 1.0F;
+
+        auto reach() const -> float { return safe_div(-metal::log(unseen_energy) * rim.value, spill); }
+
+        auto over(const struct Impression& before, const Dual<2>& edge, const Dual<2>& kept, const Dual<2>& rest) const -> struct Impression;
+
+        auto mean(const struct Outline_measure outline) const -> float2;
+    };
+
+    static constexpr constant float hardness_growth = 30.0F;
+    static constexpr constant float loosest_packing MEANING("Share of air between grains poured as loose as they stay up. Matter with more of it is bonded, and packs down to it under a load") = 0.45F;
+
     static auto met(const thread Surface_state& held, const Dual<2>& wetness) -> struct material_bearing;
 
     auto bounded(const thread Surface_state& held, const float wetness) const -> struct material_bearing;
 
-    auto under(const float load, const float breadth, const Dual<2>& moisture, const Dual<2>& packed) const -> struct Impression_section;
+    auto under(const float load, const float breadth, const Dual<2>& moisture, const Dual<2>& packed) const -> Section;
 
     auto crumbled(const Surface_location at, const float breadth, const uint seed) const -> Dual<2>;
 
     auto settled(const Surface_state held, const struct Impression& left, const float reach) const -> Surface_state;
 #endif
 } material_bearing;
+
+typedef struct SUBJECT(form) material_indenter {
+    material_silhouette outline MEANING("Outline of a right foot, a hoof, a paw or a stamp, seen from above. The page of the face where none is stated");
+    material_guide face MEANING("Height of its face above its lowest point in meters, as a seal, a coin, a leaf or the palm of a hand in a picture, on a page of its own with the front up");
+    material_tread tread MEANING("Bars and grooves of a sole or a tire");
+    material_tread rim MEANING("Lugs that go round the outline of its bars, their pitch taken along its edge so that they close");
+    float rim_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance in from that edge those lugs reach, 0 where the bars of the middle run out to it") USUAL(0.0F, 0.02F);
+    float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of it, its outline and its face drawn to that length, 0 for a wheel, a roller or a tooth that runs on") USUAL(0.0F, 0.32F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Breadth of what runs on") USUAL(0.015F, 0.7F);
+    float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e10F, "Pressure under the part that presses deepest") USUAL(20000.0F, 700000.0F);
+#ifdef __METAL_VERSION__
+    auto active() const -> bool { return pressure * metal::max(length, width) > 0.0F; }
+
+    auto rolling() const -> bool { return length <= 0.0F; }
+
+    auto page() const -> float2 { return float2(face.extent) * (rolling() ? 1.0F : safe_div(length, face.extent.y)); }
+
+    auto measured() const -> struct Outline_measure;
+
+    auto within(const Dual_vector<2, 2>& place, const float reach) const -> bool { return (rolling() ? metal::abs(place[0].value) : metal::length(place.value())) < reach; }
+
+    auto pressed(const struct Impression& before,
+        const Dual_vector<2, 2>& place,
+        const float2 ahead,
+        const float2 convexity,
+        const struct Outline_measure& print,
+        const material_bearing::Section& section,
+        const Dual<2>& ragged,
+        const uint name,
+        const float level = 0.0F) const -> struct Impression;
+#endif
+} material_indenter;
 
 typedef struct ROLE(wear, 1.5F) SUBJECT(relief) material_tracks {
     material_lanes lanes MEANING("Ways taken, their gauge the track of an axle or the distance between left and right prints. The teeth of a rake are lanes close together");
@@ -173,11 +234,6 @@ struct Outline_sample {
     }
 };
 
-struct Outline_station {
-    Dual<2> along MEANING("Meters around the outline, from where it faces right");
-    float pitch MEANING("Distance between members of a row that closes around it");
-};
-
 struct Outline_measure {
     float area MEANING("Square meters it covers, or square meters for each meter run");
     float girth MEANING("Meters around it, or edges for each meter run");
@@ -185,44 +241,9 @@ struct Outline_measure {
     float breadth MEANING("Meters across it, which carry its load");
 };
 
-struct Impression_section {
-    Dual<2> depth;
-    Dual<2> wall MEANING("Slope its walls stand at");
-    Dual<2> rim MEANING("Height the ground pushed up beside it stands at its edge") = 0.0F;
-    float spill MEANING("Slope that ground falls away at") = 1.0F;
-
-    auto reach() const -> float { return safe_div(-metal::log(unseen_energy) * rim.value, spill); }
-
-    auto over(const Impression& before, const Dual<2>& edge, const Dual<2>& kept, const Dual<2>& rest) const -> Impression {
-        const Dual<2> inside = shape_coverage(edge);
-        const Dual<2> level = rest - depth;
-        const Dual<2> reached = shape_coverage(level - before.rise);
-        const Dual<2> heaved = rim * reached;
-        const auto sunk = [&] {
-            const Dual<2> floor = level + kept;
-            const Dual<2> brink = before.rise + heaved;
-            const Dual<2> bank = brink + edge * wall;
-            return min(mix(floor, bank, shape_coverage(floor - bank)), brink);
-        };
-        const auto pushed = [&] { return before.rise + exp(max(edge, 0.0F) * (-spill) / rim) * heaved; };
-        const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : before.rise;
-        const Dual<2> met = kept.value < depth.value ? inside * reached * shape_coverage(kept - depth) : Dual<2>();
-        return with<&Impression::rise, &Impression::pressed>(before, inside.value > 0.0F ? mix(beside, sunk(), inside) : beside, before.pressed + met * (1.0F - before.pressed));
-    }
-
-    auto mean(const Outline_measure outline) const -> float2 {
-        const float taken = metal::max(depth.value * outline.area - safe_div(0.5F * outline.girth * depth.value * depth.value, wall.value), 0.0F);
-        const float thrown = safe_div(outline.girth * rim.value * rim.value, spill);
-        const float walls = (depth.value + rim.value) * metal::min(wall.value, safe_div(1.0F, wall.value));
-        return safe_div(float2(thrown - taken, outline.girth * (walls + 0.5F * spill * rim.value)), float2(outline.area));
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SILHOUETTE]
-
-static inline auto drawn_page(const Dual_vector<2, 2>& place, const float scale) -> Surface_location { return Surface_location::of(Dual_vector<3, 2>{{{place[0] * scale, place[1] * -scale, 0.0F}}}); }
 
 inline auto material_silhouette::operator()(const Dual_vector<2, 2>& place, const float size) const -> Outline_sample {
     const auto barred = [&](const material_silhouette_part part) {
@@ -235,9 +256,9 @@ inline auto material_silhouette::operator()(const Dual_vector<2, 2>& place, cons
         return Outline_sample{length(from[0] - along * run.x, from[1] - along * run.y) - radius, part.load, radius};
     };
     const auto traced = [&] {
-        const float2 page(drawn.extent);
-        const float scale = safe_div(size, page.y, 1.0F);
-        return Outline_sample{drawn(drawn_page(place, 1.0F / scale)) * scale, 1.0F, 0.5F * scale * metal::min(page.x, page.y)};
+        const float2 sides(drawn.extent);
+        const float scale = safe_div(size, sides.y, 1.0F);
+        return Outline_sample{drawn(page(place, 1.0F / scale)) * scale, 1.0F, 0.5F * scale * metal::min(sides.x, sides.y)};
     };
     const Outline_sample clear{INFINITY, 0.0F, 0.0F};
     const auto gathered = [&] {
@@ -264,10 +285,10 @@ inline auto material_silhouette::measured(const float size) const -> Outline_mea
     };
     const auto traced = [&] {
         constexpr uint side = 4U;
-        const float2 page = float2(drawn.extent) * safe_div(size, drawn.extent.y);
-        const float2 cell = page / float(side);
-        return fold(Steps<side * side>(), Outline_measure{.reach = 0.5F * metal::length(page)}, [&](const uint index, const Outline_measure held) {
-            const float2 middle = (float2(index % side, index / side) + 0.5F) * cell - 0.5F * page;
+        const float2 sides = float2(drawn.extent) * safe_div(size, drawn.extent.y);
+        const float2 cell = sides / float(side);
+        return fold(Steps<side * side>(), Outline_measure{.reach = 0.5F * metal::length(sides)}, [&](const uint index, const Outline_measure held) {
+            const float2 middle = (float2(index % side, index / side) + 0.5F) * cell - 0.5F * sides;
             const Dual_vector<2, 2> place{{{Dual<2>(middle.x, float2(cell.x, 0.0F)), Dual<2>(middle.y, float2(0.0F, cell.y))}}};
             const Dual<2> covered = shape_coverage((*this)(place, size).edge);
             const float area = cell.x * cell.y;
@@ -278,7 +299,7 @@ inline auto material_silhouette::measured(const float size) const -> Outline_mea
     return with<&Outline_measure::breadth>(whole, metal::sqrt(whole.area));
 }
 
-inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> Outline_station {
+inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> Station {
     constexpr uint steps = 24U;
     const auto farthest = [&](const float2 heading) {
         return fold(Steps<field_rows_limit>(parts.count), 0.0F, [&](const uint index, const float held) {
@@ -300,6 +321,82 @@ inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Du
     return {place[1] * outward.x - place[0] * outward.y + turned(facing - metal::floor(facing)), girth / metal::max(metal::rint(girth / pitch), 1.0F)};
 }
 
+// --- [TREAD]
+
+inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const -> Gap {
+    const float pixel = metal::max(metal::length(along.slope), metal::length(across.slope));
+    const auto grooved = [&]() -> Gap {
+        const Dual<2> phase = along * safe_div(2.0F, period);
+        const float corner = metal::rint(phase.value);
+        const float outward = swing > 0.0F ? 4.0F * metal::fract(0.5F * corner) - 1.0F : 1.0F;
+        const Dual<2> run = swing > 0.0F ? abs(phase - corner) : Dual<2>(1.0F);
+        const Dual<2> strayed = across - (1.0F - run * 2.0F) * (outward * swing);
+        const float upright = swing > 0.0F ? metal::rsqrt(1.0F + 16.0F * swing * swing / (period * period)) : 1.0F;
+        const float line = metal::floor(strayed.value / spacing);
+        const float half_width = 0.5F * width[int(line) & 1];
+        const Dual<2> from = (strayed - (line + 0.5F) * spacing) * (upright * outward);
+        const Dual<2> slot = max(run * (0.5F * period) - 0.5F * notch, max(from - (half_width + notch_length), -from));
+        const Dual<2> edge = abs(from) - half_width;
+        const float mean = metal::min(0.5F * (width[0] + width[1]) / spacing, 1.0F);
+        return {notch > 0.0F ? min(edge, slot) : edge, mean};
+    };
+    const auto barred = [&]() -> Gap {
+        constexpr float steepest = 0.95F;
+        const float2 middle = bearing(lean);
+        const auto half = [&](const float side) {
+            const Dual<2> outward = across * side;
+            const Dual<2> sine = min(outward * sweep + middle.y, steepest);
+            const Dual<2> cosine = sqrt(1.0F - squared(sine));
+            const Dual<2> trailing = (along + outward * (sine + middle.y) / (cosine + middle.x)) / pitch + (side < 0.0F ? stagger : 0.0F);
+            const float number = metal::rint(trailing.value);
+            const float begins = inset > 0.0F && (int(number) & 1) != 0 ? inset : -metal::max(overlap, draft);
+            return min((0.5F * land - abs(trailing - number)) * pitch * cosine, outward - begins);
+        };
+        return {max(half(1.0F), half(-1.0F)), 1.0F - land};
+    };
+    const Gap lengthwise = spacing > 0.0F ? grooved() : Gap{};
+    const Gap crosswise = pitch > 0.0F ? barred() : Gap{};
+    const Dual<2> beside = min(lengthwise.beside, crosswise.beside);
+    const float finest = metal::min(spacing > 0.0F ? spacing : FLT_MAX, pitch > 0.0F ? pitch : FLT_MAX);
+    const Dual<2> mean = 1.0F - (1.0F - lengthwise.share) * (1.0F - crosswise.share);
+    return {beside, mix(mean, shape_coverage(beside, draft), frequency_clamp(pixel / finest))};
+}
+
+inline auto material_tread::operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2> {
+    const auto unseen = [&](const Dual<2>& crossed, const float distance) {
+        const float walls = 2.0F * depth * depth / (draft * distance);
+        return distance > 0.0F ? hidden(crossed, walls, frequency_clamp(metal::length(crossed.slope) / distance)) : Dual<2>();
+    };
+    return depth > 0.0F ? cut(along, across).share * depth + unseen(along, pitch) + unseen(across, spacing) : Dual<2>();
+}
+
+[[gnu::always_inline]] inline auto material_tread_face::operator()(const Surface_state held) const -> Surface_state {
+    const auto molded = [&] {
+        const float grooves = tread.width[0] != tread.width[1] ? 2.0F : 1.0F;
+        const float bent = tread.spacing > 0.0F && tread.swing + tread.notch > 0.0F ? tread.period : 0.0F;
+        const float longest = metal::max(tread.inset > 0.0F ? 2.0F * tread.pitch : tread.pitch, bent);
+        const Repeating_guide face = straight_guide(held.site, turn, float2(longest, grooves * tread.spacing), held.period);
+        const auto shared = [&](const float length) { return length > 0.0F ? face.step.x / metal::rint(longest / length) : length; };
+        const auto made = with<&material_tread::spacing, &material_tread::period, &material_tread::pitch>(tread, face.step.y / grooves, bent > 0.0F ? shared(bent) : tread.period, shared(tread.pitch));
+        const auto gap = made.cut(face.path.along, face.path.across);
+        const auto barred = [&] {
+            const Repeating_guide around = straight_guide(held.site, turn, float2(bar_spacing, 0.0F), held.period);
+            const Dual<2> place = around.path.along - metal::rint(around.path.along.value / around.step.x) * around.step.x;
+            return gap.share * shape_coverage(abs(place) - 0.5F * bar_length, tread.draft) * metal::min(bar_height, tread.depth);
+        };
+        const Dual<2> filled = bar_height * bar_length > 0.0F ? barred() : Dual<2>();
+        const Dual<2> cut = max(made(face.path.along, face.path.across) - filled - held.recess, 0.0F);
+        const float width = metal::max(tread.spacing > 0.0F ? metal::max(tread.width[0], tread.width[1]) : 0.0F, tread.pitch * (1.0F - tread.land));
+        const float steepness = safe_div(tread.depth, width);
+        const float shade = gap.share.value * (1.0F + steepness - metal::sqrt(1.0F + steepness * steepness)) * (1.0F - frequency_clamp(held.site.footprint() / width));
+        return held.raised(-cut).with<&Surface_state::edge, &Surface_state::recess, &Surface_state::recess_extent, &Surface_state::local_visibility>(max(held.edge, -gap.beside),
+            held.recess + cut,
+            tread.depth > held.recess_extent.x ? float2(tread.depth, width) : held.recess_extent,
+            held.local_visibility * (1.0F - metal::min(shade, 1.0F)));
+    };
+    return tread.depth > 0.0F ? molded() : held;
+}
+
 // --- [INDENTER]
 
 inline auto material_indenter::measured() const -> Outline_measure {
@@ -308,36 +405,45 @@ inline auto material_indenter::measured() const -> Outline_measure {
     return rolling() ? Outline_measure{width, 2.0F, 0.5F * width, width} : outline.stated() ? outline.measured(length) : whole;
 }
 
-inline auto material_indenter::resting(const Outline_measure print, const Dual_vector<2, 2>& place, const float2 ahead, const float2 convexity) const -> Dual<2> {
-    const float2 sides = rolling() ? float2(width, 0.0F) : float2(print.area / length, length);
-    const float2 share = ahead * ahead;
-    const float sharpest = 1.0F / print.reach;
-    const float2 bend = metal::clamp(float2(metal::dot(share.yx, convexity), rolling() ? 0.0F : metal::dot(share, convexity)), -sharpest, sharpest);
-    return 0.5F * (bend.x * (squared(place[0]) - sides.x * sides.x / 12.0F) + bend.y * (squared(place[1]) - sides.y * sides.y / 12.0F));
-}
-
-inline auto material_indenter::pressed(const Impression& before, const Dual_vector<2, 2>& place, const Impression_section& section, const Dual<2>& ragged, const uint name, const Dual<2>& rest) const
-    -> Impression {
+inline auto material_indenter::pressed(const Impression& before,
+    const Dual_vector<2, 2>& place,
+    const float2 ahead,
+    const float2 convexity,
+    const Outline_measure& print,
+    const material_bearing::Section& section,
+    const Dual<2>& ragged,
+    const uint name,
+    const float level) const -> Impression {
     const float2 sides = page();
-    const auto paged = [&] { return Outline_sample{max(abs(place[0]) - 0.5F * sides.x, abs(place[1]) - 0.5F * sides.y), 1.0F, 0.5F * metal::min(sides.x, sides.y)}; };
-    const Outline_sample found = rolling() ? Outline_sample{abs(place[0]) - 0.5F * width, 1.0F, 0.5F * width} : outline.stated() ? outline(place, length) : paged();
+    const bool drawn = !rolling() && outline.stated();
+    const auto boxed = [&] {
+        const float2 bounds = rolling() ? float2(width, INFINITY) : sides;
+        return Outline_sample{max(abs(place[0]) - 0.5F * bounds.x, abs(place[1]) - 0.5F * bounds.y), 1.0F, 0.5F * metal::min(bounds.x, bounds.y)};
+    };
+    const Outline_sample found = drawn ? outline(place, length) : boxed();
     const Dual<2> edge = found.edge + ragged;
+    const auto resting = [&] {
+        const float2 span = rolling() ? float2(width, 0.0F) : float2(print.area / length, length);
+        const float2 share = ahead * ahead;
+        const float sharpest = 1.0F / print.reach;
+        const float2 bend = metal::clamp(float2(metal::dot(share.yx, convexity), rolling() ? 0.0F : metal::dot(share, convexity)), -sharpest, sharpest);
+        return 0.5F * (bend.x * (squared(place[0]) - span.x * span.x / 12.0F) + bend.y * (squared(place[1]) - span.y * span.y / 12.0F)) + level;
+    };
     const auto engraved = [&] {
         const float turned = rolling() ? sides.y * metal::rint(safe_div(place[1].value, sides.y)) : 0.0F;
-        return max(face(drawn_page({{{place[0], place[1] - turned}}}, safe_div(face.extent.y, sides.y, 1.0F))), 0.0F);
+        return max(face(material_silhouette::page({{{place[0], place[1] - turned}}}, safe_div(face.extent.y, sides.y, 1.0F))), 0.0F);
     };
     const auto landed = [&] {
         const Dual<2> domed = outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
         const auto lugged = [&] {
-            const Outline_station run = outline.around(place, found.edge, length, rim.pitch);
+            const auto run = outline.around(place, found.edge, length, rim.pitch);
             return with<&material_tread::pitch>(rim, run.pitch)(run.along, rim_width + found.edge);
         };
         const bool bordered = rim_width * rim.pitch > 0.0F && outline.parts.count > 0U && found.edge.value > -rim_width;
         const Dual<2> relief = (bordered ? lugged() : tread(place[1], place[0])) + (face.field != 0U ? engraved() : Dual<2>());
         const Dual<2> kept = min(section.depth * (1.0F - found.load * (1.0F - domed)) + relief, section.depth);
-        const Impression left = section.over(before, edge, kept, rest);
-        const bool walled = rolling() || outline.stated();
-        return left.bounded(walled ? edge : Dual<2>(INFINITY), section.depth.value, walled && edge.value < 0.0F ? name | 1U : 0U);
+        const bool walled = rolling() || drawn;
+        return section.over(before, edge, kept, resting()).bounded(walled ? edge : Dual<2>(INFINITY), section.depth.value, walled && edge.value < 0.0F ? name | 1U : 0U);
     };
     return section.depth.value > 0.0F && edge.value < section.reach() + metal::length(edge.slope) ? landed() : before;
 }
@@ -375,7 +481,31 @@ inline auto material_bearing::bounded(const thread Surface_state& held, const fl
     return firm <= 0.0F && loose > 0.0F && metal::isfinite(held.bed.value) ? with<&material_bearing::firm>(*this, gives) : *this;
 }
 
-inline auto material_bearing::under(const float load, const float breadth, const Dual<2>& moisture, const Dual<2>& packed) const -> Impression_section {
+inline auto material_bearing::Section::over(const Impression& before, const Dual<2>& edge, const Dual<2>& kept, const Dual<2>& rest) const -> Impression {
+    const Dual<2> inside = shape_coverage(edge);
+    const Dual<2> level = rest - depth;
+    const Dual<2> reached = shape_coverage(level - before.rise);
+    const Dual<2> heaved = rim * reached;
+    const auto sunk = [&] {
+        const Dual<2> floor = level + kept;
+        const Dual<2> brink = before.rise + heaved;
+        const Dual<2> bank = brink + edge * wall;
+        return min(mix(floor, bank, shape_coverage(floor - bank)), brink);
+    };
+    const auto pushed = [&] { return before.rise + exp(max(edge, 0.0F) * (-spill) / rim) * heaved; };
+    const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : before.rise;
+    const Dual<2> met = kept.value < depth.value ? inside * reached * shape_coverage(kept - depth) : Dual<2>();
+    return with<&Impression::rise, &Impression::pressed>(before, inside.value > 0.0F ? mix(beside, sunk(), inside) : beside, before.pressed + met * (1.0F - before.pressed));
+}
+
+inline auto material_bearing::Section::mean(const Outline_measure outline) const -> float2 {
+    const float taken = metal::max(depth.value * outline.area - safe_div(0.5F * outline.girth * depth.value * depth.value, wall.value), 0.0F);
+    const float thrown = safe_div(outline.girth * rim.value * rim.value, spill);
+    const float walls = (depth.value + rim.value) * metal::min(wall.value, safe_div(1.0F, wall.value));
+    return safe_div(float2(thrown - taken, outline.girth * (walls + 0.5F * spill * rim.value)), float2(outline.area));
+}
+
+inline auto material_bearing::under(const float load, const float breadth, const Dual<2>& moisture, const Dual<2>& packed) const -> Section {
     constexpr float reference = 0.01F;
     constexpr float extreme = 16.0F;
     constexpr float steepest = 20.0F;
@@ -389,9 +519,9 @@ inline auto material_bearing::under(const float load, const float breadth, const
     const auto formed = [&] {
         const Dual<2> held = standing * saturate(1.0F - moisture) * mix(4.0F * moisture, 1.0F, binding);
         const float share = 0.5F * heave * breadth * friction;
-        return Impression_section{depth, min(friction + held / depth, steepest), share > 0.0F ? depth * sqrt(share / (share + depth)) : Dual<2>(), friction};
+        return Section{depth, min(friction + held / depth, steepest), share > 0.0F ? depth * sqrt(share / (share + depth)) : Dual<2>(), friction};
     };
-    return depth.value > 0.0F ? formed() : Impression_section{0.0F, 1.0F};
+    return depth.value > 0.0F ? formed() : Section{0.0F, 1.0F};
 }
 
 inline auto material_bearing::crumbled(const Surface_location at, const float breadth, const uint seed) const -> Dual<2> {
@@ -457,10 +587,10 @@ inline auto material_tracks::operator()(const Surface_state held) const -> Surfa
         const Dual<2> ragged = ground.crumbled(at, print.breadth, branch(lanes.seed, 1U));
         const auto landed = [&](const Impression& before, const Dual_vector<2, 2>& place, const float2 ahead, const float draw, const uint name) {
             const auto sunk = [&] {
-                const Impression_section own = section(unevenness > 0.0F ? lognormal(unevenness, normal_quantile(draw)) : 1.0F, before.pressed);
-                return indenter.pressed(before, place, own, ragged, name, indenter.resting(print, place, ahead, convexity));
+                const auto own = section(unevenness > 0.0F ? lognormal(unevenness, normal_quantile(draw)) : 1.0F, before.pressed);
+                return indenter.pressed(before, place, ahead, convexity, print, own, ragged, name);
             };
-            return (stepping ? metal::length(place.value()) : metal::abs(place[0].value)) < margin + pixel.value ? sunk() : before;
+            return indenter.within(place, margin + pixel.value) ? sunk() : before;
         };
         const auto crossing = [&](const uint index, const Impression& before) {
             const uint own = index > 0U ? branch(lanes.seed, uint(material_track_crossings) + index) : lanes.seed;
@@ -519,14 +649,13 @@ inline auto material_imprints::operator()(const Surface_state held) const -> Sur
             const Surface_location own = with<&Surface_location::point>(at, float3(aside - period * metal::rint(safe_div(aside, period)), 0.0F));
             const Dual_vector<2, 2> place{{{plane_axis(own, float2(-ahead.y, ahead.x)) * (mark.mirrored != 0U ? -1.0F : 1.0F), plane_axis(own, ahead)}}};
             const Outline_measure print = mark.indenter.measured();
-            const Impression_section section = ground.under(mark.indenter.pressure * mark.load, print.breadth, damp, before.pressed);
-            const float reach = print.reach + section.reach() + ground.crumb + at.footprint();
-            const bool rolling = mark.indenter.rolling();
+            const auto section = ground.under(mark.indenter.pressure * mark.load, print.breadth, damp, before.pressed);
             const auto landed = [&] {
-                const Dual<2> rest = mark.indenter.resting(print, place, ahead, held.shape(print.reach).convexity) + (rolling ? 0.0F : resting(index, float3(float2(mark.place), at.point.z)));
-                return mark.indenter.pressed(before, place, section, ground.crumbled(at, print.breadth, branch(seed, index)), branch(seed, index), rest);
+                const float level = mark.indenter.rolling() ? 0.0F : resting(index, float3(float2(mark.place), at.point.z));
+                const uint own = branch(seed, index);
+                return mark.indenter.pressed(before, place, ahead, held.shape(print.reach).convexity, print, section, ground.crumbled(at, print.breadth, own), own, level);
             };
-            return (rolling ? metal::abs(place[0].value) : metal::length(place.value())) < reach ? landed() : before;
+            return mark.indenter.within(place, print.reach + section.reach() + ground.crumb + at.footprint()) ? landed() : before;
         };
         const auto level = [](const uint, const float3) { return 0.0F; };
         const auto resting = [&](const uint index, const float3 middle) {

@@ -460,7 +460,7 @@ public final class ComputeEffectSession: Sendable {
         let first = sought.map { screen in progress.first(toward: screen, by: clock, on: stage, remembering: memory) }
         let steps = start.moves(to: time, by: clock, back: turn.back, owing: turn.owed, taken: turn.taken, remembering: memory, seeking: first)
         let waits = steps.isEmpty && first != nil && !progress.isExact(at: time, from: first)
-        try waits ? waiting(evolution.state, clock.step(at: clock.tick(reaching: time)), &graph) : ()
+        _ = try (waits ? [clock.step(at: clock.tick(reaching: time))] : []).map { next throws(RenderingError) in try waiting(evolution.state, next, &graph) }
         let again = steps.isEmpty && !waits && retakes && turn.isStill ? start.last.map { last in [(move: SimulationClock.Timeline.Move.take(last), timeline: start)] } : nil
         let moves = again ?? steps
         _ = try moves.map { move, timeline throws(RenderingError) in

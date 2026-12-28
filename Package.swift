@@ -317,7 +317,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "Concurrency", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Interface", "Keyboard", "Pointer", "Processes", "Rendering", "ShadingLayout", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
                 "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
-            ], metal: ["Color", "Desktop", "Effects", "Interface", "Rendering", "WindowServer", "AsyncAlgorithms"])
+            ], metal: ["Color", "Desktop", "Effects", "Interface", "Rendering", "WindowServer"])
     ),
     (
         library(
@@ -399,8 +399,8 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "SimulationLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]),
         Suite(
-            ["EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Tagged"],
-            metal: ["ChartsLayout", "Color", "Concurrency", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout"])
+            ["Color", "EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "SimulationLayout", "Tagged"],
+            metal: ["Color", "Concurrency", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout"])
     ),
     (
         library(

@@ -30,8 +30,9 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_toner MEANING("Finished copy, as imaging_scan_role_picture holds it, over the same size. What is dark in it lies on the sheet as the toner of the first plate, and no plate prints"),
     print_role_bends MEANING("Shifts the rows of a screen follow, meters across in red and down in green, over the same size"),
     print_role_tooth MEANING("Height of the bare stock over the sheet, meters, or the prepared picture its tooth repeats"),
-    print_role_stock MEANING("Face of a stock formed elsewhere, as material_property_base bakes it for a sheet laid flat, around the middle of the view at its pixels. With print_role_stock_light it stands in "
-                             "place of the color, grade and flecks of the process, and with print_role_tooth for its height the press prints on that very sheet"),
+    print_role_stock
+    MEANING("Face of a stock formed elsewhere, as material_property_base bakes it for a sheet laid flat, around the middle of the view at its pixels. With print_role_stock_light it stands in "
+            "place of the color, grade and flecks of the process, and with print_role_tooth for its height the press prints on that very sheet"),
     print_role_stock_light MEANING("Light within that stock, as material_property_subsurface bakes it, over the same place"),
     print_role_mark MEANING("Picture whose dark parts print first in every cell, in place of the drawn mark"),
     print_role_labels MEANING("Name of each plate, one plane a plate"),

@@ -181,7 +181,7 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
 
 }
 
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [INTERFACE]
 
 size_t imaging_erosion_plan(
     const imaging_erosion* const erosion, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) noexcept {

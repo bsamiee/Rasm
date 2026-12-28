@@ -86,8 +86,7 @@ extension VectorRibbons {
         }
         let sketches: [Pass.Binding: Pass.Argument] = isSketched ? [slot(vector_ribbon_slot_sketches): .array(strokes.map { stroke in stroke.sketch ?? .once })] : [:]
         let laid: [Pass.Binding: Pass.Argument] =
-            isInked
-            ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in stroke.medium ?? .even }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
+            isInked ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in stroke.medium ?? .even }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
         let painted: [Pass.Binding: Pass.Argument] = [
             slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): painted ?? .array(paints),
             slot(vector_ribbon_slot_widths): .array(widths.isEmpty ? [vector_width()] : widths)

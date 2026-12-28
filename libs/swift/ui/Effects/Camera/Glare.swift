@@ -37,14 +37,16 @@ internal import SwiftUI
     public var drivers: EffectDriver { [Varying(1, follows: from), Varying(1, follows: cause.depth), dirt].reduce([]) { held, number in held.union(number.drivers) } }
     public var authoredColors: [EffectColor] { [tint] }
 
-    private func record(in frame: EffectFrame, stored encoding: shading_color_encoding = .init()) -> (glare: imaging_glare, causes: [imaging_glare_cause], reach: Double, refusals: [RenderingError.Refusal]) {
+    private func record(
+        in frame: EffectFrame, stored encoding: shading_color_encoding = .init()
+    ) -> (glare: imaging_glare, causes: [imaging_glare_cause], reach: Double, refusals: [RenderingError.Refusal]) {
         let light = tint.sRGB(in: frame.context)
         let (causes, air, radian, reach, refusals) = cause.stated(in: frame)
         let side = Float(max(1, min(frame.bounds.width, frame.bounds.height)) / frame.context.pixelLength)
         let glare = imaging_glare(
             causes.first.map { cause in imaging_glare_caused(cause, side, radian) } ?? .init(), through: air, radian: radian, above: threshold, knee: knee,
-            tint: light.w * SIMD3(light.x, light.y, light.z), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1, occlusion: veil, restraint: UInt32(clamping: restraint),
-            from: encoding, to: encoding)
+            tint: light.w * SIMD3(light.x, light.y, light.z), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1, occlusion: veil, restraint: UInt32(clamping: restraint), from: encoding,
+            to: encoding)
         let longest = Double(max(frame.bounds.width, frame.bounds.height))
         return (glare, causes, min(reach ?? longest, longest), refusals)
     }

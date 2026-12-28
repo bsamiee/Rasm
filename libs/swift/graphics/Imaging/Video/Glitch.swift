@@ -18,15 +18,11 @@ extension Glitch {
     public func plan(
         of picture: any MTLTexture, following motion: (any MTLTexture)? = nil, driven fields: Data = Data(), over pictures: [any MTLTexture] = [], into torn: any MTLTexture,
         moves: (any MTLTexture)? = nil
-    ) -> Pass.Plan {
-        let read: [imaging_glitch_role: (any MTLTexture)?] = [.picture: picture, .motion: motion]
+    ) throws(RenderingError) -> Pass.Plan {
         let written: [imaging_glitch_role: (any MTLTexture)?] = [.torn: torn, .moves: moves]
-        let followed = pictures.enumerated().compactMap { index, texture in
-            imaging_glitch_role(rawValue: imaging_glitch_role.followed.rawValue + UInt32(index)).map { role in (role, texture) }
-        }
         return Pass.Plan(
-            reading: read.compactMapValues(\.self).merging(followed) { own, _ in own }.mapValues { .texture($0) }, writing: written.compactMapValues(\.self).mapValues { .texture($0) },
-            library: .imaging
+            reading: try imaging_glitch_role.followed.resources(following: pictures, beside: [.picture: picture, .motion: motion]),
+            writing: written.compactMapValues(\.self).mapValues { .texture($0) }, library: .imaging
         ) { request, storage, size, refusal in
             unsafe fields.withUnsafeBytes { chain in
                 unsafe withUnsafePointer(to: imaging_glitch(glitch: self, fields: chain.isEmpty ? nil : chain.baseAddress)) { asked in unsafe imaging_glitch_plan(asked, request, storage, size, refusal) }

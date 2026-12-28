@@ -275,7 +275,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_log {
     uint32_t trees PARAMETER(parameter_unit_one, 0U, 1000000U, "Further trees the boards come from");
     uint32_t seed SEED("Draw of the trees");
 #ifdef __METAL_VERSION__
-    auto grown(const Surface_state held, const struct Wood_cut cut) const -> struct Wood_sample;
+    auto grown(const Surface_state held, const struct Wood_cut cut) const -> Surface_state;
     auto dried(const Surface_state board, const struct Wood_cut cut) const -> Surface_state;
 #endif
     STAGE
@@ -357,17 +357,6 @@ struct Fiber_sample {
     float3 heading;
 };
 
-struct Cut_wood {
-    uint kind;
-    float3 tint MEANING("Color of the walls between the open cells");
-    float3 floor MEANING("Color the open ones show");
-    float mouth MEANING("Share of the light in them their mouths let out");
-    Dual<2> solid;
-    Lumen_sample pore;
-    Dual<2> relief;
-    float flash MEANING("Light the whole face flashes back over what the mean wood does");
-};
-
 struct Latewood_band {
     Dual<2> share;
     Step_shape onset;
@@ -402,19 +391,17 @@ struct Growth_ring_sample {
 };
 
 struct Wood_sample {
-    Surface_state state;
-    Grain_point grain;
-    Lumen_sample pore;
-    Dual<2> solid;
+    Dual<2> solid MEANING("Share of the body its cell walls take");
+    Lumen_sample pore MEANING("Cells and splits that stand open in the face"){};
 
     static auto met(const Surface_state held) -> Wood_sample {
-        const auto point = held.stock.coordinates();
-        const Dual<2> solid = saturate((held.hardness - wood_hardness.x) * (1.0F / wood_hardness.y));
         const Dual<2> open = held.opened();
-        return {held, {length(point[1], point[2]), point[0], point[1], point[2]}, {open, held.pore_depth * open}, solid};
+        return {saturate((held.hardness - wood_hardness.x) * (1.0F / wood_hardness.y)), {open, held.pore_depth * open}};
     }
 
-    static auto celled(const Surface_state held, const Dual<2> solid, const Lumen_sample pore) -> Surface_state {
+    auto split(const Lumen_sample later) const -> Wood_sample { return {solid, pore.crossed(later)}; }
+
+    auto in(const Surface_state held) const -> Surface_state {
         return held.with<&Surface_state::pores, &Surface_state::cells, &Surface_state::pore_depth, &Surface_state::hardness>(
             mix(1.0F - solid, 1.0F, pore.share), 1.0F - solid, safe_div(pore.depth, pore.share), wood_hardness.x + solid * wood_hardness.y);
     }
@@ -423,6 +410,16 @@ struct Wood_sample {
         constexpr float hollowest = 0.8F;
         return min(squared((1.0F - solid) * (1.0F / hollowest)), 1.0F);
     }
+};
+
+struct Cut_wood {
+    uint kind;
+    Wood_sample cells;
+    float3 tint MEANING("Color of the walls between the open cells");
+    float3 floor MEANING("Color the open ones show");
+    float mouth MEANING("Share of the light in them their mouths let out");
+    Dual<2> relief;
+    float flash MEANING("Light the whole face flashes back over what the mean wood does");
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -755,7 +752,7 @@ static inline auto sample_vessel_relief(const material_log_anatomy wood, const G
 
 // --- [RAYS]
 
-static inline auto rays_cut(const material_rays set, const Grain_point at, const uint field, const float sight = 0.0F) -> Lumen_sample {
+static inline auto rays_cut(const material_rays set, const Grain_point at, const uint field, const float sight) -> Lumen_sample {
     constexpr float golden = 0.618034F;
     const float faded = metal::abs(sight);
     const float way = sight > 0.0F ? -1.0F : 1.0F;
@@ -830,24 +827,26 @@ inline auto material_fibers::sample_mottle(const Surface_location at, const uint
 [[gnu::always_inline]] inline auto material_fibers::faced(const Surface_state held, const Surface_location at, const float3 axis, const Cut_wood wood) const -> Surface_state {
     const float3 laid = axis * surface_axes(at);
     const float level = 1.0F - laid.z * laid.z;
-    const float open = wood.pore.share.value;
-    const float2 dived = at.differential(axis);
+    const float dive = -laid.z * metal::rsqrt(metal::max(level, FLT_EPSILON));
+    const float open = wood.cells.pore.share.value;
     const float2 across = at.differential(metal::cross(at.normal(), axis));
-    const float walls = slope * (1.0F - wood.solid.value);
+    const float walls = slope * (1.0F - wood.cells.solid.value);
     const Dual<2> ribbed = at.hidden(walls * walls * laid.z * laid.z) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, walls * walls * Dual<2>::outer(across, across));
     const float along = roughness_variance(roughness);
-    const float flash = metal::saturate(luster * wood.flash * (1.0F - open) * level);
     const auto face = with<&metal_surface_properties::base, &metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         held.surface, float4(wood.tint, 1.0F), cellulose_index, roughness, diffuse_roughness);
-    const auto lustrous = with<&metal_surface_properties::haze, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy, &metal_surface_properties::haze_within>(
-        with_lumens(face, wood.floor, wood.mouth, open),
-        float4(float3(1.0F), flash),
+    const auto lustrous = with<&metal_surface_properties::haze,
+        &metal_surface_properties::haze_roughness,
+        &metal_surface_properties::haze_anisotropy,
+        &metal_surface_properties::haze_lean,
+        &metal_surface_properties::haze_within>(with_lumens(face, wood.floor, wood.mouth, open),
+        float4(float3(1.0F), metal::saturate(luster * wood.flash * (1.0F - open) * level)),
         variance_roughness(0.5F + 0.5F * along),
         (1.0F - along) / (1.0F + along) * float2(laid.y * laid.y - laid.x * laid.x, -2.0F * laid.x * laid.y),
+        laid.xy * dive,
         1.0F);
-    const Dual<2> plane(0.0F, dived * (-laid.z * metal::rsqrt(metal::max(level, FLT_EPSILON))));
-    return Wood_sample::celled(held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::constituent_cleavage>(lustrous, wood.kind, plane), wood.solid, wood.pore)
-        .raised(wood.relief - wood.pore.depth + mix(ribbed, Dual<2>(), wood.pore.share) + Dual<2>(0.0F, flash * laid.z * dived));
+    return wood.cells.in(held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::constituent_cleavage>(lustrous, wood.kind, Dual<2>(0.0F, at.differential(axis) * dive)))
+        .raised(wood.relief - wood.cells.pore.depth + mix(ribbed, Dual<2>(), wood.cells.pore.share));
 }
 
 static inline auto sample_fiber_orientation(const material_log_anatomy wood, const material_fibers fibers, const Stem_point point, const Grain_point straight, const Wood_cut cut, const uint field)
@@ -986,7 +985,7 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     return drying != 0.0F && metal::isfinite(half_extent.y) && metal::determinant(steps) != 0.0F ? shrunk() : board;
 }
 
-[[gnu::always_inline]] inline auto material_log::grown(const Surface_state held, const Wood_cut flat) const -> Wood_sample {
+[[gnu::always_inline]] inline auto material_log::grown(const Surface_state held, const Wood_cut flat) const -> Surface_state {
     const uint tree = branch(seed, flat.log % (metal::min(trees, 1000000U) + 1U));
     const Stem_point stood = sample_stem(*this, flat, tree);
     const Dual<2> cleft = riven > 0.0F ? composed<3>(stood.cleft, flat.point) : Dual<2>();
@@ -1076,11 +1075,10 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
         at,
         axis,
         {uint(point.knot.value > 0.5F ? material_wood_knot : material_wood_grain),
+            {solid, pore},
             sawn,
             safe_div(floors, float3(porous.value + eaten.value + parted.value), cell_floor),
             mouth,
-            solid,
-            pore,
             cleft + (year.late - year.share) * fibers.swelling,
             wood.chatoyance * metal::exp2(board.z) * (1.0F - fibrous.value) / (1.0F - usual / wall_density) * (1.0F - core.value)});
     const auto ended = [&] {
@@ -1088,9 +1086,9 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
         return faced.with<&Surface_state::surface, &Surface_state::edge>(
             with<&metal_surface_properties::opacity>(faced.surface, faced.surface.opacity * shape_coverage(beyond).value), max(faced.edge, beyond));
     };
-    return {dried(waned != 0U ? ended() : faced, cut), straight, pore, solid};
+    return dried(waned != 0U ? ended() : faced, cut);
 }
 
-inline auto material_log::operator()(const Surface_state held) const -> Surface_state { return grown(held, {held.stock.coordinates(), held.element, held.stock.outward}).state; }
+inline auto material_log::operator()(const Surface_state held) const -> Surface_state { return grown(held, {held.stock.coordinates(), held.element, held.stock.outward}); }
 
 #endif

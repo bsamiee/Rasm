@@ -86,9 +86,9 @@ template <typename Channel>
                 const imaging_carried_lane lane = lanes[channel];
                 const auto joined = [&](const float carried_value) { return metal::mix((across * carried_value + beside[channel]) / whole, own[channel], own_share); };
                 const auto value = [&](const float4 stored, const uint from) { return (stored[from] - lanes[from].bias) / lanes[from].scale; };
-                const auto vector = [&] {
-                    const float2 turned = turn.carried(lane.turn, float2(value(beyond, lane.lanes[0]), value(beyond, lane.lanes[1])));
-                    return joined(turned[uint(channel) == lane.lanes[1] ? 1 : 0] * lane.scale + lane.bias);
+                const auto turned = [&](const Chart_turn by, const float2 sense) {
+                    const auto carried = [&] { return sense * by.vector(sense * float2(value(beyond, lane.lanes[0]), value(beyond, lane.lanes[1]))); };
+                    return metal::max(lane.lanes[0], lane.lanes[1]) < 4U ? joined(carried()[uint(channel) == lane.lanes[1] ? 1 : 0] * lane.scale + lane.bias) : nearest[channel];
                 };
                 switch (lane.turn) {
                 case imaging_turn_none:
@@ -98,9 +98,11 @@ template <typename Channel>
                 case imaging_turn_name:
                     return closest[channel];
                 case imaging_turn_vector_down:
+                    return turned(turn, float2(1.0F));
                 case imaging_turn_vector_up:
+                    return turned(turn, float2(1.0F, -1.0F));
                 case imaging_turn_moment:
-                    return metal::max(lane.lanes[0], lane.lanes[1]) < 4U ? vector() : nearest[channel];
+                    return turned(turn.doubled(), float2(1.0F));
                 case imaging_turn_axis:
                     return own_share >= 0.5F ? own[channel] : turn.axis(value(closest, uint(channel))) * lane.scale + lane.bias;
                 }

@@ -73,9 +73,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer {
     public let leaves: Bool
     public let profile: Profile
 
-    public init(
-        elapsed: Float, stagger: Float, duration: Float, lines: [Line] = [], axis: Axis = .horizontal, unit: Unit = .letter, leaves: Bool = false, profile: Profile = .fade
-    ) {
+    public init(elapsed: Float, stagger: Float, duration: Float, lines: [Line] = [], axis: Axis = .horizontal, unit: Unit = .letter, leaves: Bool = false, profile: Profile = .fade) {
         self.lines = lines.filter { line in !line.slots.isEmpty }.separated(by: \.span).map { line, span in Line(span: span, slots: line.slots) }
         self.elapsed = elapsed.isFinite ? elapsed : 0
         self.stagger = stagger.isFinite ? max(stagger, 0) : 0
@@ -197,8 +195,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer {
         let reach = withUnsafePointer(to: record) { transition in unsafe effect_transition_reach(transition, extent) }
         let fields = TransitionFieldGrid.arguments(transition.motion) + TransitionFieldGrid.arguments(transition.guide?.grid)
         return Played(
-            side: side, reach: SIMD2(reach.x, reach.y),
-            arguments: [record.scene.data] + fields + Self.probes + [.image(posed.field ?? EffectDraw.blank), .float2(posed.field == nil ? .zero : size)])
+            side: side, reach: SIMD2(reach.x, reach.y), arguments: [record.scene.data] + fields + Self.probes + [.image(posed.field ?? EffectDraw.blank), .float2(posed.field == nil ? .zero : size)])
     }
 
     private static let probes = EffectDraw.destinationColorProbes.map(Shader.Argument.color)

@@ -13,28 +13,22 @@ struct ModelBodies: Sendable {
     let scene: ModelScene
     let origin: SIMD3<Double>
     let numbering: ModelNumbering
-    let colors: any MTLBuffer
     private(set) var rows: [viewport_body]
     private(set) var bounds: [BoundingBox]
 
     init(_ scene: ModelScene, from origin: SIMD3<Double>, naming: ModelNumbering.Naming = .materials, on device: any MTLDevice) throws(RenderingError) {
-        self.init(scene, from: origin, numbering: try ModelNumbering(scene, naming: naming, after: nil, on: device), colors: try Self.colors(of: scene, on: device))
+        self.init(scene, from: origin, numbering: try ModelNumbering(scene, naming: naming, after: nil, on: device))
     }
 
-    private init(_ scene: ModelScene, from origin: SIMD3<Double>, numbering: ModelNumbering, colors: any MTLBuffer) {
+    private init(_ scene: ModelScene, from origin: SIMD3<Double>, numbering: ModelNumbering) {
         let placed = zip(scene.objects, numbering.members).flatMap { object, member in Self.placed(object, as: member, from: origin) }
-        (self.scene, self.origin, self.numbering, self.colors) = (scene, origin, numbering, colors)
+        (self.scene, self.origin, self.numbering) = (scene, origin, numbering)
         (rows, bounds) = (placed.map(\.row), placed.map(\.bounds))
     }
 
     static func room(for triangles: Int) -> Int {
         let step = 1 << max(0, Int.bitWidth - triangles.leadingZeroBitCount - 3)
         return (triangles + step - 1) / step * step
-    }
-
-    private static func colors(of scene: ModelScene, on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
-        let colors = scene.materials.map(\.color)
-        return try device.buffer(copying: (colors.isEmpty ? [.one] : colors).span, label: "Viewport.Colors")
     }
 
     private static func placed(_ object: ModelObject, as member: ModelNumbering.Member, from origin: SIMD3<Double>) -> [(row: viewport_body, bounds: BoundingBox)] {
@@ -54,7 +48,7 @@ struct ModelBodies: Sendable {
         return viewport_body(
             positions: addresses.positions, triangles: addresses.triangles, normals: addresses.normals, slots: addresses.slots, materials: member.materials, parts: part == nil ? addresses.parts : 0,
             colors: addresses.colors, x: axis(x), y: axis(y), z: axis(z), origin: axis(place - SIMD4(origin, 0)), object: member.firstPart + (part?.id ?? 0), material: member.material,
-            cut_material: cut, precedence: member.rank, fill: filling, count: UInt32(part?.triangles.count ?? object.mesh.triangleCount))
+            cut_material: cut, precedence: member.rank, fill: filling, count: UInt32(part?.triangles.count ?? object.mesh.triangleCount), by_vertex: [], reserved: 0)
     }
 
     // --- [EDGES]
@@ -79,13 +73,12 @@ struct ModelBodies: Sendable {
 
     private func updated(to scene: ModelScene, from origin: SIMD3<Double>, on device: any MTLDevice) throws(RenderingError) -> Self {
         switch self.scene == scene {
-        case true: return self.origin == origin ? self : Self(scene, from: origin, numbering: numbering, colors: colors)
+        case true: return self.origin == origin ? self : Self(scene, from: origin, numbering: numbering)
         case false:
-            let colors = try self.scene.materials == scene.materials ? self.colors : Self.colors(of: scene, on: device)
             return switch Self.moved(from: self.scene, to: scene) {
-            case let moved? where self.origin == origin: placing(moved, of: scene, colors: colors)
-            case .some: Self(scene, from: origin, numbering: numbering, colors: colors)
-            case nil: Self(scene, from: origin, numbering: try ModelNumbering(scene, naming: numbering.naming, after: numbering.meshes, on: device), colors: colors)
+            case let moved? where self.origin == origin: placing(moved, of: scene)
+            case .some: Self(scene, from: origin, numbering: numbering)
+            case nil: Self(scene, from: origin, numbering: try ModelNumbering(scene, naming: numbering.naming, after: numbering.meshes, on: device))
             }
         }
     }
@@ -113,8 +106,8 @@ struct ModelBodies: Sendable {
         }
     }
 
-    private func placing(_ moved: [Int], of scene: ModelScene, colors: any MTLBuffer) -> Self {
-        var bodies = Self(scene: scene, origin: origin, numbering: numbering, colors: colors, rows: rows, bounds: bounds)
+    private func placing(_ moved: [Int], of scene: ModelScene) -> Self {
+        var bodies = Self(scene: scene, origin: origin, numbering: numbering, rows: rows, bounds: bounds)
         moved.forEach { index in
             let member = numbering.members[index]
             let placed = Self.placed(scene.objects[index], as: member, from: origin)
@@ -124,8 +117,8 @@ struct ModelBodies: Sendable {
         return bodies
     }
 
-    private init(scene: ModelScene, origin: SIMD3<Double>, numbering: ModelNumbering, colors: any MTLBuffer, rows: [viewport_body], bounds: [BoundingBox]) {
-        (self.scene, self.origin, self.numbering, self.colors, self.rows, self.bounds) = (scene, origin, numbering, colors, rows, bounds)
+    private init(scene: ModelScene, origin: SIMD3<Double>, numbering: ModelNumbering, rows: [viewport_body], bounds: [BoundingBox]) {
+        (self.scene, self.origin, self.numbering, self.rows, self.bounds) = (scene, origin, numbering, rows, bounds)
     }
 
     // --- [READING]

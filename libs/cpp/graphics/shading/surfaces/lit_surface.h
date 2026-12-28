@@ -67,6 +67,7 @@ struct Surface_relief {
     float4 wall = float4(0.0F);
     float wall_depth = 0.0F;
     float wall_share = 1.0F;
+    float wall_from = 0.0F;
 };
 
 // --- [SURFACES]
@@ -144,7 +145,7 @@ struct Lit_surface {
                     roughness * roughness
                 };
             };
-            return depth > 0.0F && depth < deepest && reached >= 0.0F && reached < relief.wall_depth ? mirrored() : Inner_wall{};
+            return depth > 0.0F && depth < deepest && reached >= relief.wall_from && reached < relief.wall_depth ? mirrored() : Inner_wall{};
         };
         const bool holds_wall = metal::min(surface.transmission.a, relief.wall_depth) > 0.0F && metal::any(toward != 0.0F) && (side > 0.0F || !walks);
         const float2 upward(1.0F, side * handedness);

@@ -37,18 +37,33 @@ struct Curve_vertex {
 struct Surface_vertex {
     float4 position [[position]];
     float planes [[clip_distance]][viewport_section_most_planes];
-    float3 world [[user(world)]];
-    float3 normal [[user(normal)]];
-    float4 color [[user(color)]];
     uint body [[flat, user(body)]];
 };
 
 struct Surface_varying {
     float4 position [[position]];
-    float3 world [[user(world)]];
-    float3 normal [[user(normal)]];
-    float4 color [[user(color)]];
     uint body [[flat, user(body)]];
+};
+
+struct Shown_point {
+    float3 world;
+    float3 normal;
+    float4 color;
+    viewport_identity identity;
+    bool mirrored;
+
+    [[gnu::always_inline]] static auto of(const device viewport_body& body, const uint triangle, const float3 weights) -> Shown_point {
+        const viewport::Placement placement = viewport::Placement::of(body);
+        const uint first = 3U * triangle;
+        const auto mixed = [&](const auto value) { return weights.x * value(first) + weights.y * value(first + 1U) + weights.z * value(first + 2U); };
+        return {
+            placement.point(mixed([&](const uint corner) { return body.corner(corner); })),
+            safe_normalize(mixed([&](const uint corner) { return safe_normalize(placement.facing * body.normal(corner)); })),
+            mixed([&](const uint corner) { return body.color(corner); }),
+            body.identity(triangle),
+            placement.mirrored
+        };
+    }
 };
 
 struct Section_count {
@@ -256,34 +271,33 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
     const uint number = shown_body(shown, instance);
     const device viewport_body& body = bodies[number];
     const auto placed = [&]() -> Surface_vertex {
-        const viewport::Placement placement = viewport::Placement::of(body);
-        const float3 world = placement.point(body.corner(vertex_number));
+        const float3 world = viewport::Placement::of(body).point(body.corner(vertex_number));
         const auto clearance = [&](const uint index) { return !notched && index < section.cut.count ? -viewport_plane(section.cut.planes[index]).beyond(world) - section.tolerance : 1.0F; };
         return {
             viewport::View::from(section.camera).projection * float4(world, 1.0F),
             {clearance(0U), clearance(1U), clearance(2U), clearance(3U), clearance(4U), clearance(5U), clearance(6U), clearance(7U)},
-            world,
-            safe_normalize(placement.facing * body.normal(vertex_number)),
-            body.color(vertex_number),
             number
         };
     };
-    return body.draws(vertex_number / 3U) ? placed() : Surface_vertex{out_of_sight, {}, float3(0.0F), float3(0.0F), float4(0.0F), number};
+    return body.draws(vertex_number / 3U) ? placed() : Surface_vertex{out_of_sight, {}, number};
 }
 
 [[fragment]] Surface_planes viewport_surface_fragment(const Surface_varying in [[stage_in]],
     const uint triangle [[primitive_id]],
+    const float3 weights [[barycentric_coord]],
     const bool clockwise [[front_facing]],
     constant viewport_section& section [[buffer(0)]],
     const device viewport_body* const bodies [[buffer(1)]]) {
-    removed(section, in.world) ? metal::discard_fragment() : void();
-    return {float4(in.world, 1.0F), float4((clockwise ? -1.0F : 1.0F) * safe_normalize(in.normal), 0.0F), viewport_identity_packed(bodies[in.body].identity(triangle)), in.color};
+    const Shown_point point = Shown_point::of(bodies[in.body], triangle, weights);
+    removed(section, point.world) ? metal::discard_fragment() : void();
+    return {float4(point.world, 1.0F), float4(clockwise ? -point.normal : point.normal, 0.0F), viewport_identity_packed(point.identity), point.color};
 }
 
 // --- [LAYERS]
 
 [[fragment]] Held_layers viewport_layers_gather(const Surface_varying in [[stage_in]],
     const uint triangle [[primitive_id]],
+    const float3 weights [[barycentric_coord]],
     const bool clockwise [[front_facing]],
     const Held_layers held,
     constant viewport_section& section [[buffer(0)]],
@@ -294,21 +308,19 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
     const metal::texture2d<float, metal::access::read> nearest [[texture(1)]]) {
     const viewport::View view = viewport::View::from(section.camera);
     const Ray ray = view.ray(in.position.xy);
-    const device viewport_body& body = bodies[in.body];
-    const viewport_identity identity = body.identity(triangle);
-    const float4 color = float4(layers.tint) * in.color * (identity.material < layers.colors ? float4(colors[identity.material]) : float4(1.0F));
-    const float edge = metal::powr(1.0F - metal::saturate(metal::abs(metal::dot(safe_normalize(in.normal), ray.direction))), metal::max(layers.rim, FLT_MIN));
-    const shading_camera_depth coding = section.camera.depth;
+    const Shown_point point = Shown_point::of(bodies[in.body], triangle, weights);
+    const float4 color = float4(layers.tint) * point.color * (point.identity.material < layers.colors ? float4(colors[point.identity.material]) : float4(1.0F));
+    const float edge = metal::powr(1.0F - metal::saturate(metal::abs(metal::dot(point.normal, ray.direction))), metal::max(layers.rim, FLT_MIN));
     const uint2 pixel = uint2(in.position.xy);
-    const float shown = !metal::is_null_texture(nearest) ? nearest.read(pixel).r : metal::is_null_texture(scene) ? INFINITY : coding(scene.read(pixel).r);
-    const float behind = view.distance(in.world) * (1.0F - layers.bias) - shown;
+    const float shown = !metal::is_null_texture(nearest) ? nearest.read(pixel).r : metal::is_null_texture(scene) ? INFINITY : view.depth(scene.read(pixel).r);
+    const float behind = view.distance(point.world) * (1.0F - layers.bias) - shown;
     const float unseen = layers.hidden * (metal::isfinite(layers.fade) ? metal::saturate(1.0F - behind / layers.fade) : 1.0F);
-    const float kept = (identity.object - layers.focus < layers.focused ? 1.0F : layers.others) * (behind > 0.0F ? unseen : 1.0F);
+    const float kept = (point.identity.object - layers.focus < layers.focused ? 1.0F : layers.others) * (behind > 0.0F ? unseen : 1.0F);
     const float opacity = metal::saturate(color.a * metal::mix(layers.facing, 1.0F, edge) * kept);
-    const bool outside = clockwise == viewport::Placement::of(body).mirrored;
-    const float reach = metal::max(metal::dot(in.world - ray.origin, ray.direction), FLT_MIN);
+    const bool outside = clockwise == point.mirrored;
+    const float reach = metal::max(metal::dot(point.world - ray.origin, ray.direction), FLT_MIN);
     const Layer layer{half4(float4(color.rgb, opacity)), outside ? reach : -reach};
-    return opacity > 0.0F && !removed(section, in.world) ? held.with_layer(layer, layers) : held;
+    return opacity > 0.0F && !removed(section, point.world) ? held.with_layer(layer, layers) : held;
 }
 
 [[fragment]] float4 viewport_layers_resolve(const float4 behind [[color(0)]], const Held_layers held, constant viewport_layers& layers [[buffer(2)]]) {

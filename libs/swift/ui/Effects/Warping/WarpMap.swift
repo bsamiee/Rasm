@@ -56,6 +56,7 @@ public struct WarpMap: Sendable {
     internal let rows: Int
     internal let image: Image?
     internal let texture: (any MTLTexture)?
+    internal let refusals: [RenderingError.Refusal]
     private var controls: [FieldControl] = []
     internal private(set) var refusal: RenderingError?
 }
@@ -85,7 +86,7 @@ extension WarpStep {
 
 extension WarpMap {
     private init<Record: BitwiseCopyable & Sendable>(
-        _ kind: warp_map_code, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, image: Image? = nil, texture: (any MTLTexture)? = nil,
+        _ kind: warp_map_code, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, image: Image? = nil, texture: (any MTLTexture)? = nil, refusals: [RenderingError.Refusal] = [],
         leading payload: @escaping @Sendable (AuthoredRecord) -> AuthoredRecord = { head in head }
     ) {
         self.init(
@@ -99,10 +100,12 @@ extension WarpMap {
                     unsafe bytes.storeBytes(of: map, as: Warp_map.self)
                 }
                 return payload(AuthoredRecord(stated, controls))
-            }, rows: rows, image: image, texture: texture)
+            }, rows: rows, image: image, texture: texture, refusals: refusals)
     }
 
-    public init<Record: WarpRecord & BitwiseCopyable>(_ record: Record, members: [FieldMember<Record>] = []) { self.init(Record.kind, record, members: members) }
+    public init<Record: WarpRecord & BitwiseCopyable>(_ record: Record, members: [FieldMember<Record>] = [], refusals: [RenderingError.Refusal] = []) {
+        self.init(Record.kind, record, members: members, refusals: refusals)
+    }
 
     public init<Row: WarpRow & BitwiseCopyable>(_ rows: some Collection<Row>, members: [FieldMember<Warp_rows>] = []) {
         let held = Array(rows)

@@ -76,10 +76,10 @@ typedef struct SUBJECT(light) effect_star_spread {
     float halo_falloff PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Half the power of distance the halo falls by") USUAL(1.2F, 3.0F);
     float spikes PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light in the spikes") USUAL(0.0F, 0.3F);
     float spike_length PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Distance at which a spike has half its light") USUAL(0.001F, 0.03F);
-    float spike_width PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width of a spike over that of the core") USUAL(0.5F, 2.0F);
+    float spike_width PARAMETER(parameter_unit_one, 1.0e-6F, INFINITY, "Width of a spike over that of the core") USUAL(0.5F, 2.0F);
     float spike_count PARAMETER(parameter_unit_one, 0.0F, effect_star_most_spikes, "Spikes of each star") USUAL(4.0F, 8.0F);
     float spike_angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the spikes, one for the whole instrument") USUAL(-3.1415927F, 3.1415927F);
-    float floor PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light under which a star ends") USUAL(1.0e-5F, 1.0e-3F) SUBJECT(quality);
+    float floor PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Light under which a star ends") USUAL(1.0e-5F, 1.0e-3F) SUBJECT(quality);
 } effect_star_spread;
 
 typedef struct SUBJECT(light) effect_star_field {

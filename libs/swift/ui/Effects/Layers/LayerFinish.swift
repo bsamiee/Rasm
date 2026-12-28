@@ -114,8 +114,8 @@ extension LayerFlakes {
     internal func record(in frame: EffectFrame) -> effect_layer_flake {
         let color = color.sRGB(in: frame.context)
         return effect_layer_flake(
-            color: packed_float3(x: color.x * color.w, y: color.y * color.w, z: color.z * color.w), strength: max(strength, 0),
-            glint: min(max(glint, 0), 1), tilt: Float(min(max(tilt.radians, 0), .pi / 2)), roughness: min(max(roughness, 0.02), 1), softness: min(max(softness, 0), 1), spike: max(spike, 0),
-            spike_reach: max(spikeReach, 0), spike_angle: Float(spikeAngle.radians))
+            color: packed_float3(x: color.x * color.w, y: color.y * color.w, z: color.z * color.w), strength: max(strength, 0), glint: min(max(glint, 0), 1),
+            tilt: Float(min(max(tilt.radians, 0), .pi / 2)), roughness: min(max(roughness, 0.02), 1), softness: min(max(softness, 0), 1), spike: max(spike, 0), spike_reach: max(spikeReach, 0),
+            spike_angle: Float(spikeAngle.radians))
     }
 }

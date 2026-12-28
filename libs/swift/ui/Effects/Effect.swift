@@ -481,9 +481,7 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
 extension SurfaceKeyframeEffect: ComputeEffect {
     public func sourceTime(at time: Double) -> Double { shown(at: time).sourceTime(at: time) }
 
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try graph.encode(shown(at: frame.context.time), textures, in: frame)
-    }
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try graph.encode(shown(at: frame.context.time), textures, in: frame) }
 }
 
 extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {

@@ -22,9 +22,7 @@ public struct ImageFlare: Equatable, Sendable {
         unsafe (glass, ghosts, shafts, threshold, knee) = (look.glass, look.ghosts, look.shafts, look.threshold, look.knee)
     }
 
-    public var refusals: [RenderingError.Refusal] {
-        flare.refusals + glass.refusals + ghosts.refusals + shafts.refusals + lamps.flatMap(\.refusals) + elements.flatMap(\.refusals)
-    }
+    public var refusals: [RenderingError.Refusal] { flare.refusals + glass.refusals + ghosts.refusals + shafts.refusals + lamps.flatMap(\.refusals) + elements.flatMap(\.refusals) }
 
     public var held: Self {
         var held = self
@@ -37,12 +35,14 @@ public struct ImageFlare: Equatable, Sendable {
 
     public static func == (left: Self, right: Self) -> Bool {
         let rows = left.lamps.elementsEqual(right.lamps, by: identical) && left.elements.elementsEqual(right.elements, by: identical)
-        return rows && (left.threshold, left.knee) == (right.threshold, right.knee) && identical(left.flare, right.flare) && identical(left.glass, right.glass) && identical(left.ghosts, right.ghosts) && identical(left.shafts, right.shafts)
+        return rows && (left.threshold, left.knee) == (right.threshold, right.knee) && identical(left.flare, right.flare) && identical(left.glass, right.glass) && identical(left.ghosts, right.ghosts)
+            && identical(left.shafts, right.shafts)
     }
 
     public func plan(
-        in scene: (any MTLTexture)? = nil, from coverage: (any MTLTexture)? = nil, casting source: (any MTLTexture)? = nil, behind depth: (any MTLTexture)? = nil, through opening: (any MTLTexture)? = nil,
-        over before: (any MTLTexture)? = nil, halved halvings: Int = 0, from origin: metal_grid_origin = .init(), in whole: metal_grid_origin = .init(), into light: any MTLTexture
+        in scene: (any MTLTexture)? = nil, from coverage: (any MTLTexture)? = nil, casting source: (any MTLTexture)? = nil, behind depth: (any MTLTexture)? = nil,
+        through opening: (any MTLTexture)? = nil, over before: (any MTLTexture)? = nil, halved halvings: Int = 0, from origin: metal_grid_origin = .init(), in whole: metal_grid_origin = .init(),
+        into light: any MTLTexture
     ) -> Pass.Plan {
         let reading: [imaging_flare_role: Pass.Plan.Resource?] = [
             .scene: scene.map { .texture($0) }, .source: source.map { .texture($0) }, .depth: depth.map { .texture($0) }, .aperture: opening.map { .texture($0) }, .before: before.map { .texture($0) },
@@ -53,8 +53,8 @@ public struct ImageFlare: Equatable, Sendable {
                 unsafe elements.withUnsafeBufferPointer { elements in
                     let scene = unsafe imaging_flare_scene(
                         flare: flare, lamps: .init(first: lamps.baseAddress, count: UInt32(clamping: lamps.count), offset: 0),
-                        elements: .init(first: elements.baseAddress, count: UInt32(clamping: elements.count), offset: 0), glass: glass, ghosts: ghosts, shafts: shafts,
-                        size: 1, threshold: threshold, knee: knee, halvings: UInt32(clamping: halvings), origin: origin, whole: whole)
+                        elements: .init(first: elements.baseAddress, count: UInt32(clamping: elements.count), offset: 0), glass: glass, ghosts: ghosts, shafts: shafts, size: 1, threshold: threshold,
+                        knee: knee, halvings: UInt32(clamping: halvings), origin: origin, whole: whole)
                     return unsafe withUnsafePointer(to: scene) { scene in unsafe imaging_flare_plan(scene, request, storage, size, refusal) }
                 }
             }

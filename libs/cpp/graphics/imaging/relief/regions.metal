@@ -63,28 +63,25 @@ struct Joining {
     metal::texture2d<uint, metal::access::read> charts;
     Region_rule rule;
 
-    auto member(const uint2 at) const -> Member {
-        return {read_or(coverage, at, float4(1.0F)).a > 0.0F ? values.read(at)[rule.channel] : NAN, read_or(elements, at, uint4(0U)).x, read_or(charts, at, uint4(0U)).x};
+    auto of(const float4 value, const float share, const uint element, const uint chart) const -> Member { return {share > 0.0F ? value[rule.channel] : NAN, element, chart}; }
+
+    auto member(const uint2 at) const -> Member { return of(values.read(at), read_or(coverage, at, float4(1.0F)).a, read_or(elements, at, uint4(0U)).x, read_or(charts, at, uint4(0U)).x); }
+
+    template <typename T>
+    static auto paired(const metal::texture2d<T, metal::access::read> image, const int2 at, const int2 offset, const T absent) -> metal::array<metal::vec<T, 4>, 2> {
+        const auto read = [&] {
+            const auto [left, right] = clamped_pair<2, 1>(image, at, offset);
+            return metal::array<metal::vec<T, 4>, 2>{{left, right}};
+        };
+        return metal::is_null_texture(image) ? metal::array<metal::vec<T, 4>, 2>{{absent, absent}} : read();
     }
 
     auto members(const uint2 at, const int2 offset) const -> metal::array<Member, 2> {
-        const auto [first, second] = clamped_pair<2, 1>(values, int2(at), offset);
-        const auto numbers = [&](const metal::texture2d<uint, metal::access::read> image) {
-            const auto read = [&] {
-                const auto [left, right] = clamped_pair<2, 1>(image, int2(at), offset);
-                return uint2(left.x, right.x);
-            };
-            return metal::is_null_texture(image) ? uint2(0U) : read();
-        };
-        const auto shares = [&] {
-            const auto [left, right] = clamped_pair<2, 1>(coverage, int2(at), offset);
-            return float2(left.a, right.a);
-        };
-        const uint2 element = numbers(elements);
-        const uint2 chart = numbers(charts);
-        const bool2 covered = metal::is_null_texture(coverage) ? bool2(true) : shares() > 0.0F;
-        const float2 value = metal::select(float2(NAN), float2(first[rule.channel], second[rule.channel]), covered);
-        return {{{value.x, element.x, chart.x}, {value.y, element.y, chart.y}}};
+        const auto value = paired(values, int2(at), offset, 0.0F);
+        const auto share = paired(coverage, int2(at), offset, 1.0F);
+        const auto element = paired(elements, int2(at), offset, 0U);
+        const auto chart = paired(charts, int2(at), offset, 0U);
+        return collected<2>([&](const uint side) { return of(value[side], share[side].a, element[side].x, chart[side].x); });
     }
 
     auto inside(const Member at) const -> bool { return at.value >= rule.low && at.value <= rule.high; }
@@ -94,36 +91,31 @@ struct Joining {
     auto joined(const Member a, const Member b) const -> bool { return goes_on(a, b) && a.chart == b.chart; }
 };
 
-struct Meeting {
-    uint2 pieces;
-    int2 turn;
+struct Region_seat {
+    metal::texture2d<float, metal::access::read> positions;
+    metal::texture2d<uint, metal::access::read> charts;
+    float2 texel_size;
+    uint2 extent;
+
+    auto meshed() const -> bool { return !metal::is_null_texture(positions); }
+
+    auto place(const Region_plane plane, const uint2 texel, const int2 turns) const -> Surface_location {
+        const float2 at = (shading::sample_position(texel) + float2(turns * int2(extent))) * texel_size;
+        return meshed() ? plane.laid(surface_steps(positions, charts, texel)) : Surface_location{float3(at, 0.0F), float3(texel_size.x, 0.0F, 0.0F), float3(0.0F, texel_size.y, 0.0F)};
+    }
 };
 
 struct Moment_grid {
-    static constexpr constant float weights = 16.0F;
+    float2 pitch MEANING("Meters from one whole number of a place to the next");
+    float cell MEANING("Square meters one unit of weight stands for");
 
-    float2 texel_size;
-    float2 pitch;
-    bool meshed;
-
-    static auto of(const Relief_domain domain, const metal::texture2d<float, metal::access::read> positions) -> Moment_grid {
-        constexpr int free_bits = 28;
-        constexpr int finest = 6;
-        const float2 texel_size(domain.texel_size);
-        const auto even = [&] {
-            const uint2 extent = texture_extent(positions);
-            const int halvings = metal::min(finest, free_bits - 2 * int(metal::ceil(metal::log2(float(metal::max(extent.x, extent.y))))));
-            return float2(metal::ldexp(metal::sqrt(texel_size.x * texel_size.y), -halvings));
-        };
-        const bool meshed = !metal::is_null_texture(positions);
-        return {texel_size, meshed ? even() : texel_size, meshed};
-    }
-
-    auto cell() const -> float { return texel_size.x * texel_size.y / (meshed ? weights : 1.0F); }
-
-    auto place(const Region_plane plane, const Surface_location at) const -> long3 {
-        const float share = metal::length(metal::cross(at.dx, at.dy)) / cell();
-        return long3(long2(metal::rint(plane(at.point) / pitch)), long(metal::clamp(metal::rint(share), 1.0F, float(USHRT_MAX))));
+    static auto of(const float2 texel_size, const uint2 extent, const bool meshed) -> Moment_grid {
+        constexpr float finest = 6.0F;
+        constexpr float free_bits = 28.0F;
+        constexpr float weights = 16.0F;
+        const float area = texel_size.x * texel_size.y;
+        const float halvings = metal::min(finest, free_bits - 2.0F * metal::ceil(metal::log2(float(metal::max(extent.x, extent.y)))));
+        return meshed ? Moment_grid{float2(metal::sqrt(area) * metal::exp2(-halvings)), area / weights} : Moment_grid{texel_size, area};
     }
 };
 
@@ -145,52 +137,24 @@ inline auto piece_number(const metal::texture2d<uint, metal::access::read> label
     return followed(followed(label)) ^ region_numbered;
 }
 
+inline auto join(const metal::texture2d<uint, metal::access::read_write> labels, const uint2 from, const uint2 to) -> void {
+    const auto start = [&](const uint2 at) { return labels.atomic_load(at).x & ~region_numbered; };
+    const auto ordered = [](const uint a, const uint b) { return uint2(metal::max(a, b), metal::min(a, b)); };
+    fold(
+        Steps<region_numbered>(),
+        ordered(start(from), start(to)),
+        [&](const uint, const uint2 ends) {
+            const uint prior = labels.atomic_fetch_min(linked_texel(ends.x), uint4(ends.y)).x;
+            return prior == ends.x ? ends.yy : ordered(prior, ends.y);
+        },
+        [](const uint2 ends) { return ends.x != ends.y; });
+}
+
 // --- [PIECES]
 
 template <typename Links>
 inline auto crossed(const Links links, const uint seam, const Region_link held) -> Region_link {
-    const auto turned = [&] { return Region_link{links[seam - 1U].piece, held.across + links[seam - 1U].across, held.down + links[seam - 1U].down}; };
-    return seam == 0U ? held : seam >= region_linked ? Region_link{seam ^ region_linked, held.across, held.down} : turned();
-}
-
-inline auto unite(coherent(device) device Region_piece* const pieces, coherent(device) device Region_link* const links, const uint slot, const Meeting met) -> void {
-    const auto word = [&](const uint piece) { return reinterpret_cast<coherent(device) device metal::atomic_uint*>(&pieces[piece].seam); };
-    const auto seam = [&](const uint piece) { return metal::atomic_load_explicit(word(piece), metal::memory_order_acquire, metal::mem_flags::mem_device); };
-    const auto closed = [&](const Meeting held) {
-        const uint axes = uint(held.turn.x != 0) | (uint(held.turn.y != 0) << 1U);
-        coherent(device) device metal::atomic_uint* const endless = reinterpret_cast<coherent(device) device metal::atomic_uint*>(&pieces[held.pieces.x].endless);
-        metal::atomic_fetch_or_explicit(endless, axes, metal::memory_order_relaxed);
-        return Meeting{};
-    };
-    const auto linked = [&](const Meeting held) {
-        const uint2 rank = metal::reverse_bits(held.pieces);
-        const bool forward = rank.x > rank.y;
-        const uint2 ends = metal::select(held.pieces.yx, held.pieces, forward);
-        const int2 toward = metal::select(held.turn, -held.turn, forward);
-        const auto turned = [&] {
-            links[slot].piece = ends.y;
-            links[slot].across = toward.x;
-            links[slot].down = toward.y;
-            return slot + 1U;
-        };
-        const uint link = metal::any(toward != 0) ? turned() : region_linked | ends.y;
-        uint unlinked = 0U;
-        const bool taken = metal::atomic_compare_exchange_weak_explicit(word(ends.x), &unlinked, link, metal::memory_order_release, metal::memory_order_relaxed, metal::mem_flags::mem_device);
-        return taken ? Meeting{} : held;
-    };
-    const auto walked = [&](const Meeting held, const uint2 seams) {
-        const Region_link first = crossed(links, seams.x, Region_link{held.pieces.x, held.turn.x, held.turn.y});
-        const Region_link second = crossed(links, seams.y, Region_link{held.pieces.y, 0, 0});
-        return Meeting{uint2(first.piece, second.piece), int2(first.across - second.across, first.down - second.down)};
-    };
-    fold(
-        Steps<region_numbered>(),
-        met,
-        [&](const uint, const Meeting held) {
-            const uint2 seams(seam(held.pieces.x), seam(held.pieces.y));
-            return metal::any(seams != 0U) ? walked(held, seams) : held.pieces.x == held.pieces.y ? closed(held) : linked(held);
-        },
-        [](const Meeting held) { return metal::all(held.pieces != 0U); });
+    return seam == 0U ? held : Region_link{links[seam - 1U].piece, held.across + links[seam - 1U].across, held.down + links[seam - 1U].down};
 }
 
 inline auto region_place(const device Region_piece* const pieces, const uint number) -> Region_link {
@@ -357,25 +321,39 @@ inline auto gram_determinant(const long3 moments) -> float {
     const bool2 open = at > 0U;
     const bool straight = open.y && joining.joined(own[1], above[1]);
     const bool repeated = open.x && joining.joined(own[0], own[1]) && joining.joined(own[0], above[0]) && joining.joined(above[0], above[1]);
-    const auto joined_to = [&](const int column) {
-        const auto start = [&](const int2 offset) { return labels.atomic_load(uint2(int2(at) + offset)).x & ~region_numbered; };
-        const auto ordered = [](const uint a, const uint b) { return uint2(metal::max(a, b), metal::min(a, b)); };
-        fold(
-            Steps<region_numbered>(),
-            ordered(start(int2(0)), start(int2(column, -1))),
-            [&](const uint, const uint2 ends) {
-                const uint prior = labels.atomic_fetch_min(linked_texel(ends.x), uint4(ends.y)).x;
-                return prior == ends.x ? ends.yy : ordered(prior, ends.y);
-            },
-            [](const uint2 ends) { return ends.x != ends.y; });
+    const auto corner = [&](const Member member, const int column) {
+        joining.joined(own[1], member) && !(straight && joining.joined(above[1], member)) ? join(labels, at, uint2(int2(at) + int2(column, -1))) : void();
     };
-    const auto corner = [&](const Member member, const int column) { joining.joined(own[1], member) && !(straight && joining.joined(above[1], member)) ? joined_to(column) : void(); };
     const auto corners = [&] {
         open.x ? corner(above[0], -1) : void();
         at.x + 1U < values.get_width() ? corner(joining.members(at, int2(0, -1))[1], 1) : void();
     };
-    straight && !repeated ? joined_to(0) : void();
+    straight && !repeated ? join(labels, at, at - uint2(0U, 1U)) : void();
     rule.diagonal != 0U && open.y ? corners() : void();
+}
+
+[[kernel]] void region_continuations(metal::texture2d<float, metal::access::read> values [[texture(0)]],
+    metal::texture2d<uint, metal::access::read> elements [[texture(1)]],
+    metal::texture2d<uint, metal::access::read_write> labels [[texture(2)]],
+    metal::texture2d<float, metal::access::read> coverage [[texture(3)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(4)]],
+    constant Region_rule& rule [[buffer(0)]],
+    const device packed_ushort2* sites [[buffer(2)]],
+    const device imaging_continuation* rows [[buffer(3)]]) {
+    const uint2 line = grid_position();
+    const uint2 extent = texture_extent(values);
+    const imaging_continuation row = rows[line.x];
+    const uint2 past(row.at.x, row.at.y);
+    const int2 step = int2(uint2(line.y % 3U, line.y / 3U)) - 1;
+    const uint2 near = uint2(int2(past) + step);
+    const Covered_texels there = Covered_sites{sites, extent}.beyond(row);
+    const Joining joining{values, elements, coverage, charts, rule};
+    const auto met = [&] {
+        const Member own = joining.member(near);
+        return own.chart == joining.member(past).chart && joining.goes_on(own, joining.member(there.closest()));
+    };
+    const bool reached = (rule.diagonal != 0U || metal::any(step == 0)) && metal::all(past < extent && near < extent) && there.total() > 0.0F;
+    (reached && met()) ? join(labels, near, there.closest()) : void();
 }
 
 [[kernel]] void region_roots(metal::texture2d<uint, metal::access::read_write> labels [[texture(2)]], device uint* counts [[buffer(2)]]) {
@@ -435,8 +413,14 @@ inline auto gram_determinant(const long3 moments) -> float {
     constant Relief_domain& domain [[buffer(1)]],
     coherent(device) device Region_piece* pieces [[buffer(3)]],
     coherent(device) device Region_link* links [[buffer(4)]]) {
+    struct Meeting {
+        uint2 pieces;
+        int2 turn;
+    };
+
     const uint2 at = grid_position();
     const int2 extent = int2(texture_extent(values));
+    const uint slot = at.y * uint(metal::max(extent.x, extent.y)) + at.x;
     const Joining joining{values, elements, coverage, charts, rule};
     const int2 step = int2(int(at.y + 1U), int(at.y)) & 1;
     const int2 from = (extent - 1) * step + int(at.x) * step.yx;
@@ -444,37 +428,41 @@ inline auto gram_determinant(const long3 moments) -> float {
     const int2 turn = int2(beyond >= extent) - int2(beyond < 0);
     const int2 to = beyond - turn * extent;
     const auto number = [&](const int2 texel) { return piece_number(labels, labels.read(uint2(texel)).x); };
+    const auto word = [&](const uint piece) { return reinterpret_cast<coherent(device) device metal::atomic_uint*>(&pieces[piece].seam); };
+    const auto seam = [&](const uint piece) { return metal::atomic_load_explicit(word(piece), metal::memory_order_acquire, metal::mem_flags::mem_device); };
+    const auto closed = [&](const Meeting held) {
+        const uint axes = uint(held.turn.x != 0) | (uint(held.turn.y != 0) << 1U);
+        coherent(device) device metal::atomic_uint* const endless = reinterpret_cast<coherent(device) device metal::atomic_uint*>(&pieces[held.pieces.x].endless);
+        metal::atomic_fetch_or_explicit(endless, axes, metal::memory_order_relaxed);
+        return Meeting{};
+    };
+    const auto linked = [&](const Meeting held) {
+        const uint2 rank = metal::reverse_bits(held.pieces);
+        const bool forward = rank.x > rank.y;
+        const uint2 ends = metal::select(held.pieces.yx, held.pieces, forward);
+        const int2 toward = metal::select(held.turn, -held.turn, forward);
+        links[slot].piece = ends.y;
+        links[slot].across = toward.x;
+        links[slot].down = toward.y;
+        uint unlinked = 0U;
+        return metal::atomic_compare_exchange_weak_explicit(word(ends.x), &unlinked, slot + 1U, metal::memory_order_release, metal::memory_order_relaxed, metal::mem_flags::mem_device) ? Meeting{}
+                                                                                                                                                                                        : held;
+    };
+    const auto walked = [&](const Meeting held, const uint2 seams) {
+        const Region_link first = crossed(links, seams.x, Region_link{held.pieces.x, held.turn.x, held.turn.y});
+        const Region_link second = crossed(links, seams.y, Region_link{held.pieces.y, 0, 0});
+        return Meeting{uint2(first.piece, second.piece), int2(first.across - second.across, first.down - second.down)};
+    };
     const bool meets = metal::all(from < extent) && (at.y < 2U || rule.diagonal != 0U) && metal::all(turn == 0 || wraps(domain, metal_wrap_mode_code_periodic))
                        && joining.joined(joining.member(uint2(from)), joining.member(uint2(to)));
-    const uint slot = at.y * uint(metal::max(extent.x, extent.y)) + at.x;
-    unite(pieces, links, slot, {meets ? uint2(number(from), number(to)) : uint2(0U), metal::is_null_texture(positions) ? turn : int2(0)});
-}
-
-[[kernel]] void region_continuations(metal::texture2d<float, metal::access::read> values [[texture(0)]],
-    metal::texture2d<uint, metal::access::read> elements [[texture(1)]],
-    metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
-    metal::texture2d<float, metal::access::read> coverage [[texture(3)]],
-    metal::texture2d<uint, metal::access::read> charts [[texture(4)]],
-    constant Region_rule& rule [[buffer(0)]],
-    coherent(device) device Region_piece* pieces [[buffer(3)]],
-    coherent(device) device Region_link* links [[buffer(4)]],
-    const device packed_ushort2* sites [[buffer(5)]],
-    const device imaging_continuation* rows [[buffer(6)]]) {
-    const uint2 line = grid_position();
-    const uint2 extent = texture_extent(values);
-    const imaging_continuation row = rows[line.x];
-    const uint2 past(row.at.x, row.at.y);
-    const int2 step = int2(uint2(line.y % 3U, line.y / 3U)) - 1;
-    const uint2 near = uint2(int2(past) + step);
-    const Covered_texels there = Covered_sites{sites, extent}.beyond(row);
-    const Joining joining{values, elements, coverage, charts, rule};
-    const auto met = [&] {
-        const Member own = joining.member(near);
-        const auto number = [&](const uint2 texel) { return piece_number(labels, labels.read(texel).x); };
-        return own.chart == read_or(charts, past, uint4(0U)).x && joining.goes_on(own, joining.member(there.closest())) ? uint2(number(near), number(there.closest())) : uint2(0U);
-    };
-    const bool reached = (rule.diagonal != 0U || metal::any(step == 0)) && metal::all(past < extent && near < extent) && there.total() > 0.0F;
-    unite(pieces, links, 0U, {reached ? met() : uint2(0U), int2(0)});
+    fold(
+        Steps<region_numbered>(),
+        Meeting{meets ? uint2(number(from), number(to)) : uint2(0U), metal::is_null_texture(positions) ? turn : int2(0)},
+        [&](const uint, const Meeting held) {
+            const uint2 seams(seam(held.pieces.x), seam(held.pieces.y));
+            return metal::any(seams != 0U) ? walked(held, seams) : held.pieces.x == held.pieces.y ? closed(held) : linked(held);
+        },
+        [](const Meeting held) { return metal::all(held.pieces != 0U); });
 }
 
 [[kernel]] void region_places(const device uint& found [[buffer(2)]], device Region_piece* pieces [[buffer(3)]], const device Region_link* links [[buffer(4)]], device Region* regions [[buffer(5)]]) {
@@ -504,17 +492,19 @@ inline auto gram_determinant(const long3 moments) -> float {
     const device Region* regions [[buffer(5)]]) {
     const uint row = grid_position().x;
     const uint2 extent = texture_extent(labels);
-    const Moment_grid grid = Moment_grid::of(domain, positions);
+    const Region_seat seat{positions, charts, domain.texel_size, extent};
+    const auto [pitch, cell] = Moment_grid::of(seat.texel_size, extent, seat.meshed());
+    const auto counted = [&, pitch = pitch, cell = cell](const Surface_location at) {
+        const float share = metal::length(metal::cross(at.dx, at.dy)) / cell;
+        return long3(long2(metal::floor(at.point.xy / pitch)), long(metal::clamp(metal::rint(share), 1.0F, float(USHRT_MAX))));
+    };
     const auto closed = [&](const uint2 run, const uint end) {
         const uint number = piece_number(labels, run.x);
         const auto summed = [&] {
             const Region_link region = region_place(pieces, number);
-            const Region_plane plane = grid.meshed ? Region_plane::of(positions, charts, regions[region.piece].key) : Region_plane{};
-            const auto place = [&](const uint2 at) {
-                return grid.meshed ? grid.place(plane, surface_steps(positions, charts, at)) : long3(long2(at) + long2(int2(region.across, region.down)) * long2(extent), 1);
-            };
+            const Region_plane plane = seat.meshed() ? Region_plane::of(positions, charts, regions[region.piece].key) : Region_plane{};
             const auto sums = fold(Steps<relief_side>(end - run.y), metal::array<long, region_sums>{}, [&](const uint step, const metal::array<long, region_sums> held) {
-                const long3 at = place(uint2(run.y + step, row));
+                const long3 at = counted(seat.place(plane, uint2(run.y + step, row), int2(region.across, region.down)));
                 const long2 moment = at.z * at.xy;
                 const metal::array<long, region_sums> own{{at.z, moment.x, moment.y, moment.x * at.x, moment.x * at.y, moment.y * at.y}};
                 return collected<region_sums>([&](const uint index) { return held[index] + own[index]; });
@@ -534,7 +524,8 @@ inline auto gram_determinant(const long3 moments) -> float {
     closed(last, extent.x);
 }
 
-[[kernel]] void region_shapes(metal::texture2d<float, metal::access::read> positions [[texture(5)]],
+[[kernel]] void region_shapes(metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(5)]],
     constant Relief_domain& domain [[buffer(1)]],
     const device uint& found [[buffer(2)]],
     const device Region_piece* pieces [[buffer(3)]],
@@ -549,26 +540,25 @@ inline auto gram_determinant(const long3 moments) -> float {
         const float2 share = float2(sums - middle * weight) / float(weight);
         const long3 centered(
             sum(3U) + middle.x * (weight * middle.x - 2 * sums.x), sum(4U) + middle.x * (weight * middle.y - sums.y) - middle.y * sums.x, sum(5U) + middle.y * (weight * middle.y - 2 * sums.y));
-        const Moment_grid grid = Moment_grid::of(domain, positions);
-        const float2 pitch = grid.pitch;
-        const float2 texel_variance = grid.texel_size * grid.texel_size / (12.0F * pitch * pitch);
+        const float2 texel_size(domain.texel_size);
+        const auto [pitch, unit] = Moment_grid::of(texel_size, texture_extent(labels), !metal::is_null_texture(positions));
+        const float2 texel_variance = texel_size * texel_size / (12.0F * pitch * pitch);
         const float3 spread = float3(centered) / float(weight) - float3(share.x * share, share.y * share.y) + float3(texel_variance.x, 0.0F, texel_variance.y);
         const float3 covariance = spread * float3(pitch.x * pitch, pitch.y * pitch.y);
         const float drift = metal::dot(float3(centered), float3(share.y * share.y, -2.0F * share.x * share.y, share.x * share.x));
-        const float determinant =
-            (gram_determinant(centered) / float(weight) - drift) / float(weight) + metal::dot(texel_variance.yx, spread.xz) - texel_variance.x * texel_variance.y;
+        const float determinant = (gram_determinant(centered) / float(weight) - drift) / float(weight) + metal::dot(texel_variance.yx, spread.xz) - texel_variance.x * texel_variance.y;
         const float cell = pitch.x * pitch.y;
-        const float least = metal::min(grid.texel_size.x, grid.texel_size.y);
+        const float least = metal::min(texel_size.x, texel_size.y);
         const float mean = 0.5F * (covariance.x + covariance.z);
         const float2 difference(0.5F * (covariance.x - covariance.z), covariance.y);
         const float reach = metal::length(difference);
         const float longest = mean + reach;
         const float angle = reach > 0.0F ? 0.5F * metal::precise::atan2(difference.y, difference.x) : 0.0F;
         regions[number] = Region{
-            packed_float2((float2(middle) + share + (grid.meshed ? 0.0F : 0.5F)) * pitch),
+            packed_float2((float2(middle) + share + 0.5F) * pitch),
             packed_float2(bearing(angle)),
             packed_float2(metal::sqrt(float2(3.0F * longest, metal::max(3.0F * determinant * cell * cell / longest, 0.25F * least * least)))),
-            float(weight) * grid.cell(),
+            float(weight) * unit,
             regions[number].key,
             piece.endless
         };
@@ -608,12 +598,9 @@ inline auto gram_determinant(const long3 moments) -> float {
 
     const uint2 pixel = grid_position();
     const uint4 entry = numbers.read(pixel);
-    const float2 texel_size(domain.texel_size);
-    const auto flat = [&]() -> Surface_location {
-        const float2 at = shading::sample_position(pixel) + float2(as_type<int2>(entry.yz) * int2(texture_extent(numbers)));
-        return {float3(at * texel_size, 0.0F), float3(texel_size.x, 0.0F, 0.0F), float3(0.0F, texel_size.y, 0.0F)};
-    };
-    const auto framed = [&](const Surface_location at) -> Frame {
+    const Region_seat seat{positions, charts, domain.texel_size, texture_extent(numbers)};
+    const auto framed = [&]() -> Frame {
+        const Surface_location at = seat.place(seat.meshed() ? Region_plane::of(positions, charts, entry.w - 1U) : Region_plane{}, pixel, as_type<int2>(entry.yz));
         const Region region = regions[entry.x];
         const float2 offset = at.point.xy - float2(region.centroid);
         const float2 local = offset * rotation(float2(region.axis));
@@ -624,9 +611,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         const float2 slope(metal::dot(lean, safe_normalize(at.dx.xy)), metal::dot(lean, safe_normalize(at.dy.xy)));
         return {float4(local, local / float2(region.half_extent)), float4(cut, 1.0F), float3(metal::dot(offset, lean) + stock.rise * laid.z, slope)};
     };
-    const bool meshed = !metal::is_null_texture(positions);
-    const auto placed = [&] { return meshed ? Region_plane::of(positions, charts, entry.w - 1U).laid(surface_steps(positions, charts, pixel)) : flat(); };
-    const Frame frame = entry.x != 0U && (!meshed || positions.read(pixel).a != 0.0F) ? framed(placed()) : Frame{};
+    const Frame frame = entry.x != 0U && read_or(positions, pixel, float4(1.0F)).a != 0.0F ? framed() : Frame{};
     write_bound(places, frame.place, pixel);
     write_bound(cuts, frame.cut, pixel);
     write_bound(lifts, float4(frame.lift, 1.0F), pixel);

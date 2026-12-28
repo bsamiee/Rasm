@@ -156,23 +156,6 @@ struct Chart_turn {
         const float angle = hand * (there + metal::precise::atan2(across.y, across.x));
         return angle - M_PI_F * metal::rint(angle * M_1_PI_F);
     }
-
-    auto carried(const imaging_turn turn, const float2 there) const -> float2 {
-        constexpr float2 up(1.0F, -1.0F);
-        switch (turn) {
-        case imaging_turn_none:
-        case imaging_turn_kept:
-        case imaging_turn_name:
-        case imaging_turn_axis:
-            return there;
-        case imaging_turn_vector_down:
-            return vector(there);
-        case imaging_turn_vector_up:
-            return up * vector(up * there);
-        case imaging_turn_moment:
-            return doubled().vector(there);
-        }
-    }
 };
 
 #endif

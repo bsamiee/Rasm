@@ -47,6 +47,18 @@ public enum MaterialSurface: Sendable {
     }
 }
 
+extension MaterialSurface: Equatable {
+    public static func == (one: Self, other: Self) -> Bool {
+        switch (one, other) {
+        case (.uniform(let texel), .uniform(let second)): identical(texel, second)
+        case (.baked(let maps), .baked(let others)): maps == others
+        case (.program(let program, let extent, let corner, let texels, let environment, let instance), .program(let second, let width, let origin, let count, let surroundings, let copy)):
+            program === second && (extent, corner, texels) == (width, origin, count) && environment == surroundings && instance == copy
+        case (.uniform, _), (.baked, _), (.program, _): false
+        }
+    }
+}
+
 // --- [LIGHTING]
 
 @safe public final class Studio: Sendable {

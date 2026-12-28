@@ -49,16 +49,17 @@ public import SwiftUI
     public var withoutFlashes: Self { with { bolt in bolt.flashesPerSecond = 0 } }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let block = block(in: frame.bounds.size, at: frame.context.time)
+        let (block, refusals) = block(in: frame.bounds.size, at: frame.context.time)
         let colors = authoredColors.map { color in color.displayP3(in: frame.context) }
         let head = MemoryLayout<effect_lightning_drawing>.size
         return block.count < head
             ? .unchanged
             : EffectDraw(
-                block.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_lightning_drawing.self) }, payload: RecordRows(bytes: Data(block.dropFirst(head))), colors: colors)
+                block.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_lightning_drawing.self) }, payload: RecordRows(bytes: Data(block.dropFirst(head))), colors: colors,
+                refusals: refusals)
     }
 
-    private func block(in size: CGSize, at time: Double) -> [UInt8] {
+    private func block(in size: CGSize, at time: Double) -> (bytes: [UInt8], refusals: [RenderingError.Refusal]) {
         let extent = SIMD2(Float(size.width), Float(size.height))
         let side = min(extent.x, extent.y)
         let rate = max(0, flashesPerSecond)
@@ -70,35 +71,34 @@ public import SwiftUI
         }
         let way = way.isEmpty ? thrown : way
         let bends = field_branch_bends(
-            displacement: max(0, jitter), roughness: min(max(roughness, 0), 1), depth: UInt32(min(max(depth, 0), 12)), drift: 0, facing: packed_float3(x: 0, y: 0, z: 1),
+            displacement: jitter, roughness: roughness, depth: UInt32(clamping: depth), drift: 0, facing: packed_float3(x: 0, y: 0, z: 1),
             seed: .init(seed: seed, draw: UInt32(truncatingIfNeeded: Int64(exactly: event) ?? .max), stream: "lightning"))
         let white = packed_float3(x: 1, y: 1, z: 1)
         var bolt = effect_lightning()
         bolt.channel = effect_lightning_channel(
-            width: max(0, thickness) * side, unevenness: min(max(unevenness, 0), 1), taper: min(max(taper, 0), 1), forks: UInt32(min(max(branches, 0), Int(effect_lightning_fork_limit))),
-            chance: min(max(branchChance, 0), 1), fork_length: max(0, branchReach), spread: Float(spread.radians), speed: 0, bends: bends)
+            width: thickness * side, unevenness: unevenness, taper: taper, forks: UInt32(clamping: branches), chance: branchChance, fork_length: branchReach, spread: Float(spread.radians), speed: 0,
+            bends: bends)
         bolt.flash = effect_lightning_flash(
-            strokes: UInt32(min(max(strokes, 1), Int(effect_lightning_stroke_limit))), pause: max(0, Float(pause)), variety: max(0, variety), decay: max(0, Float(decay)), repeat: max(0, restrike),
-            afterglow: max(0, afterglow), cooling: max(0, Float(cooling)), leader: max(0, leader), forks: max(0, branchLight))
+            strokes: UInt32(clamping: strokes), pause: Float(pause), variety: variety, decay: Float(decay), repeat: restrike, afterglow: afterglow, cooling: Float(cooling), leader: leader,
+            forks: branchLight)
         bolt.gas = effect_lightning_gas(core: white, halo: white, cooling: white)
-        bolt.light = exp2(min(max(radiance, -24), 24))
-        bolt.glow = glowStops.map { stops in exp2(min(max(stops, -24), 24)) } ?? 0
-        bolt.air = max(0, glowReach) * side / max(0.01, glowFalloff)
-        bolt.brightening = min(max(sceneFlash, -24), 24)
+        bolt.light = exp2(radiance)
+        bolt.glow = glowStops.map(exp2) ?? 0
+        bolt.air = glowReach * side / max(0.01, glowFalloff)
+        bolt.brightening = sceneFlash
         bolt.seconds = rate > 0 ? Float((clock - event) / rate) : 0
-        bolt.shutter = rate > 0 ? max(0, Float(exposure)) : 0
+        bolt.shutter = rate > 0 ? Float(exposure) : 0
         bolt.way_count = way.count
-        return way.withUnsafeBufferPointer { places in
+        let refusals = bolt.refusals
+        bolt = bolt.held
+        let bytes = way.withUnsafeBufferPointer { places in
             unsafe bolt.way = places.baseAddress
-            return unsafe [UInt8](unsafeUninitializedCapacity: effect_lightning_write(&bolt, nil, 0)) { bytes, count in
-                count = unsafe effect_lightning_write(&bolt, bytes.baseAddress, bytes.count)
-            }
+            return unsafe [UInt8](unsafeUninitializedCapacity: effect_lightning_write(&bolt, nil, 0)) { bytes, count in count = unsafe effect_lightning_write(&bolt, bytes.baseAddress, bytes.count) }
         }
+        return (bytes, refusals)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == Lightning {
-    public static var branchyLightning: Self { Self(jitter: 0.12, roughness: 0.6, branches: 15, branchChance: 0.65, spread: .radians(0.74)) }
-}
+extension SurfaceEffect where Self == Lightning { public static var branchyLightning: Self { Self(jitter: 0.12, roughness: 0.6, branches: 15, branchChance: 0.65, spread: .radians(0.74)) } }

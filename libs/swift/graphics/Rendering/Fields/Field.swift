@@ -50,9 +50,7 @@ public struct Field: Hashable, Sendable {
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.node.designed == rhs.node.designed && lhs.record == rhs.record
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.node.designed == rhs.node.designed && lhs.record == rhs.record }
 
     public func hash(into hasher: inout Hasher) { hasher.combine(node.digest) }
 }
@@ -111,9 +109,9 @@ extension Field {
         return unsafe Self(stroke, .rows(waypoints, at: \.waypoints))
     }
 
-    public static func stroke(
-        along stations: [field_branch_station], reading: field_stroke_reading = .place, width: Float = 1, reach: Float = .infinity
-    ) -> Self { stroke(stations.map(field_branch_waypoint), reading: reading, width: width, reach: reach) }
+    public static func stroke(along stations: [field_branch_station], reading: field_stroke_reading = .place, width: Float = 1, reach: Float = .infinity) -> Self {
+        stroke(stations.map(field_branch_waypoint), reading: reading, width: width, reach: reach)
+    }
 }
 
 // --- [COMBINATIONS]

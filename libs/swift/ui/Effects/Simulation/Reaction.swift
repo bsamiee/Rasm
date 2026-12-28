@@ -128,7 +128,7 @@ internal import SwiftUI
             })
         let states = stream.states(of: simulation_reaction_role_state, at: last.index)
         switch (states.before?.texture, states.current?.texture) {
-        case let (before?, after?): return Grown(grid: grid, states: (before, after), share: share, time: last.time - (1 - share) * last.seconds)
+        case (let before?, let after?): return Grown(grid: grid, states: (before, after), share: share, time: last.time - (1 - share) * last.seconds)
         case (nil, _), (_, nil): throw .unmet(.requiredInput)
         }
     }
@@ -157,11 +157,8 @@ internal import SwiftUI
     }
 
     private func plan(
-        of step: SimulationStep, on stream: Pass.Plan.Stream, over grid: SimulationSpace.Grid, reading supplied: [simulation_reaction_role: Pass.Plan.Resource?],
-        begins: Bool = true
-    ) -> Pass.Plan {
-        Pass.Plan(simulation_reaction_plan, record(of: step, over: grid, begins: begins), reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
-    }
+        of step: SimulationStep, on stream: Pass.Plan.Stream, over grid: SimulationSpace.Grid, reading supplied: [simulation_reaction_role: Pass.Plan.Resource?], begins: Bool = true
+    ) -> Pass.Plan { Pass.Plan(simulation_reaction_plan, record(of: step, over: grid, begins: begins), reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle)) }
 
     private func grid(in frame: EffectFrame) throws(RenderingError) -> SimulationSpace.Grid {
         let grid = try space.grid(in: frame)

@@ -87,9 +87,7 @@ extension LayerStyle {
         return Self(style: style, ink: .even(color), opacity: opacity)
     }
 
-    public static func stroke(_ line: RegionLine, color: EffectColor = .theme(\.border), opacity: Float = 1) -> Self {
-        Self(style: .over, ink: .even(color), opacity: opacity, line: line)
-    }
+    public static func stroke(_ line: RegionLine, color: EffectColor = .theme(\.border), opacity: Float = 1) -> Self { Self(style: .over, ink: .even(color), opacity: opacity, line: line) }
 }
 
 extension effect_layer_style {
@@ -151,9 +149,8 @@ extension LayerStyle {
         (row.ink, row.first_color, row.pull) = (source, UInt32(tones.count), Float(max(pull, 0)))
         row.blending = space.blending(mode)
         return LoweredStyles(
-            styles: held.styles + [row], lines: held.lines + [drawn?.line].compactMap(\.self),
-            knots: held.knots + curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) }, colors: tones + regions.map { color in color.displayP3(in: context) },
-            reach: max(held.reach, effect_layer_style_reach(row, drawn?.line ?? effect_layer_line(), lean)))
+            styles: held.styles + [row], lines: held.lines + [drawn?.line].compactMap(\.self), knots: held.knots + curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) },
+            colors: tones + regions.map { color in color.displayP3(in: context) }, reach: max(held.reach, effect_layer_style_reach(row, drawn?.line ?? effect_layer_line(), lean)))
     }
 }
 

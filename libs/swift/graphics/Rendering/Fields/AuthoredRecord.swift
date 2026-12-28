@@ -57,9 +57,7 @@ public struct AuthoredRecord: Equatable, Sendable {
         (self.name, self.bytes, self.members, self.controls, self.refusals) = (name, bytes, members, controls, refusals)
     }
 
-    package func driven(by control: FieldControl) -> Self {
-        Self(name: name, bytes: bytes, members: members, controls: controls + [control], refusals: refusals + control.following.field.refusals)
-    }
+    package func driven(by control: FieldControl) -> Self { Self(name: name, bytes: bytes, members: members, controls: controls + [control], refusals: refusals + control.following.field.refusals) }
 
     package func setting<Record: BitwiseCopyable, Value: BitwiseCopyable>(_ member: KeyPath<Record, Value>, to value: Value) -> Self {
         let place = MemoryLayout<Record>.place(of: member)

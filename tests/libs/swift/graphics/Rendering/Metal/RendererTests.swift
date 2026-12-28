@@ -30,6 +30,12 @@ private let shaders = """
     kernel void unplaced(device atomic_uint* counts [[buffer(0)]], constant uint& width [[buffer(1)]], uint3 at [[thread_position_in_grid]]) {
         atomic_fetch_add_explicit(&counts[at.y * width + at.x], 1, memory_order_relaxed);
     }
+
+    vertex float4 panel(uint corner [[vertex_id]], constant float& left [[buffer(0)]], constant float& width [[buffer(1)]]) {
+        return float4(left + width * (corner % 2), corner < 2 ? -1 : 1, 0, 1);
+    }
+
+    fragment float4 tinted(constant float4& ink [[buffer(0)]], constant float& width [[buffer(1)]]) { return ink * width; }
     """
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -58,6 +64,25 @@ private let shaders = """
                 try graph.renderPass(descriptor: .color(target, load: .dontCare)) { pass throws(RenderingError) in try pass.barrier(afterEncoderStages: .fragment, beforeEncoderStages: .fragment) }
             }
         }
+    }
+
+    @Test func drawsWithStageLocalAndSharedBufferSlots() async throws {
+        let device = try GPU.current.device
+        let library = try await PipelineLibrary.compiled(from: shaders, on: device)
+        let output = try device.output(.rgba8, 12, 6)
+        let state = RenderState(scissors: [MTLScissorRect(x: 2, y: 1, width: 8, height: 4)])
+        func panel(at left: Float, _ ink: SIMD4<Float>) -> Pass.RenderCommand {
+            .draw(
+                .functions(vertex: "panel", fragment: "tinted", library: .pipeline(library)), .primitives(.triangleStrip, vertexCount: 4), vertexBindings: [.buffer(0): .value(left)],
+                fragmentBindings: [.buffer(0): .value(ink)], sharedBindings: [.buffer(1): .value(Float(1))], state: state)
+        }
+        let draw = Pass.render(into: output) {
+            panel(at: -1, SIMD4(1, 0, 0, 1))
+            panel(at: 0, SIMD4(0, 1, 0, 1))
+        }
+        _ = try await Renderer(device: device).run([draw])
+        let drawn = try output.raster(.rgba8)
+        #expect([1, 3, 9].map { x in drawn[x, 3] } == [.zero, SIMD4(255, 0, 0, 255), SIMD4(0, 255, 0, 255)])
     }
 
     // --- [COMMANDS]

@@ -30,7 +30,7 @@
     APPLY(collision) \
     APPLY(end)
 
-#define SIMULATION_PARTICLE_FORCE_KIND(name) simulation_particle_force_##name,
+#define SIMULATION_PARTICLE_FORCE_KIND(name) simulation_particle_force_##name RECORD(simulation_particle_##name),
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -267,7 +267,7 @@ typedef struct simulation_particle_reading {
 #endif
 } simulation_particle_reading;
 
-enum { simulation_field_kind_particle = field_kind_added };
+enum { simulation_field_kind_particle RECORD(simulation_particle_reading) = field_kind_added };
 
 static_assert(sizeof(simulation_particle_gravity) == 12U && sizeof(simulation_particle_air) == 20U && sizeof(simulation_particle_turbulence) == 28U);
 static_assert(sizeof(simulation_particle_attraction) == 48U && sizeof(simulation_particle_limit) == 20U && sizeof(simulation_particle_flock) == 28U && sizeof(simulation_particle_burning) == 28U);

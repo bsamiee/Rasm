@@ -93,7 +93,7 @@ public struct SurfaceMesh: Sendable {
         let lengths: [Int?] = [
             MemoryLayout<packed_float3>.stride * places.count, MemoryLayout<UInt32>.stride * corners.count, normals.map { _ in MemoryLayout<packed_float3>.stride * corners.count },
             coordinates.map { _ in MemoryLayout<SIMD2<Float>>.stride * corners.count }, slots.isEmpty ? nil : MemoryLayout<UInt32>.stride * count,
-            parts.isEmpty ? nil : MemoryLayout<UInt32>.stride * count, colors.map { _ in MemoryLayout<SIMD4<Float>>.stride * corners.count },
+            parts.isEmpty ? nil : MemoryLayout<UInt32>.stride * count, colors.map { _ in MemoryLayout<SIMD4<Float16>>.stride * corners.count },
             net.map { net in MemoryLayout<viewport_edge>.stride * net.edges.count }, net.map { net in MemoryLayout<UInt32>.stride * net.sides.count },
             lines.isEmpty ? nil : net.map { net in MemoryLayout<UInt32>.stride * net.edges.count }, values.isEmpty ? nil : MemoryLayout<Float>.stride * values.count
         ]
@@ -118,7 +118,7 @@ public struct SurfaceMesh: Sendable {
         writeCorners(coordinates, at: starts[3]) { place in place }
         write(slots, at: starts[4])
         write(parts, at: starts[5])
-        writeCorners(colors, at: starts[6]) { color in color }
+        writeCorners(colors, at: starts[6]) { color in SIMD4<Float16>(color) }
         write(net?.edges ?? [], at: starts[7])
         write(net?.sides ?? [], at: starts[8])
         write(lines.isEmpty ? [] : net?.marks ?? [], at: starts[9])
@@ -155,7 +155,7 @@ public struct SurfaceMesh: Sendable {
                                     case (let positions?, let edges?):
                                         let mesh = unsafe viewport_mesh(
                                             positions: positions, triangles: corners, lines: ends, normals: normals, slots: slots, parts: parts, vertex_count: UInt32(vertices),
-                                            triangle_count: UInt32(triangles), line_count: UInt32(lines.count), reserved: 0)
+                                            triangle_count: UInt32(triangles), line_count: UInt32(lines.count), by_vertex: [])
                                         counts = unsafe withUnsafePointer(to: mesh) { mesh in unsafe viewport_edges_write(mesh, edges, &sides, &marks) }
                                     case (nil, _), (_, nil): ()
                                     }
@@ -192,7 +192,7 @@ public struct SurfaceMesh: Sendable {
         let index = MemoryLayout<UInt32>.stride
         return (
             storage.gpuAddress, address(columns.triangles, stride: 3 * index), address(columns.normals, stride: 3 * MemoryLayout<packed_float3>.stride), address(columns.slots, stride: index),
-            address(columns.parts, stride: index), address(columns.colors, stride: 3 * MemoryLayout<SIMD4<Float>>.stride)
+            address(columns.parts, stride: index), address(columns.colors, stride: 3 * MemoryLayout<SIMD4<Float16>>.stride)
         )
     }
 

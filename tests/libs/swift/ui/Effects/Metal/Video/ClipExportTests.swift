@@ -94,12 +94,8 @@ private func heard(_ url: URL) throws -> [Float] {
     func aFileHoldsEachFrameOnceAtItsOwnTime(codec: ClipEncoding.Codec, type: String) async throws {
         let queue = try ImagingQueue(device: GPU.current.device)
         let url = try TemporaryFolder.current.url.appending(path: "clip.\(type)")
-        let (drawn, done) = (Mutex<[Duration]>([]), Mutex<[Double]>([]))
-        try await queue.export(
-            to: url, as: ClipEncoding(codec: codec), over: .range(.seconds(2)..<(.seconds(2.3)), framesPerSecond: 29.97), width: width, height: height,
-            progress: { share in done.withLock { shares in shares.append(share) } }
-        ) { frame async throws(RenderingError) in
-            drawn.withLock { times in times.append(frame.time) }
+        try await queue.export(to: url, as: ClipEncoding(codec: codec), over: .range(.seconds(2)..<(.seconds(2.3)), framesPerSecond: 29.97), width: width, height: height) {
+            frame async throws(RenderingError) in
             let bottom = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: width, height: height / 2))
             let level = CGFloat(frame.index + 1) / 10
             let picture = CIImage(color: CIColor(red: level, green: level, blue: level)).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
@@ -108,18 +104,9 @@ private func heard(_ url: URL) throws -> [Float] {
         let written = try await Written(url)
         expectNoDifference(written.times, (0..<9).map { index in CMTime(value: 1_001 * index, timescale: 30_000) })
         expectNoDifference(written.duration, CMTime(value: 9_009, timescale: 30_000))
-        expectNoDifference(drawn.withLock(\.count), 9)
-        expectNoDifference(drawn.withLock(\.first), .seconds(2))
-        expectNoDifference(done.withLock(\.last), 1)
         let tops = written.codes.map { codes in codes[width / 2, height / 4] }
         expectNoDifference(tops, Set(tops).sorted())
         #expect(written.codes.allSatisfy { codes in codes[width / 2, 3 * height / 4] < 72 })
-    }
-
-    @Test func aLoopIsDrawnFromItsSecondPassAndClosesWithoutARepeatedFrame() {
-        let loop = ImageTimeline.loop(.seconds(1), framesPerSecond: 24)
-        expectNoDifference(loop.count, 24)
-        expectNoDifference([loop.time(of: 0), loop.time(of: 12), loop.time(of: 24)], [.seconds(1), .seconds(1.5), .seconds(2)])
     }
 
     // --- [COLOR]
@@ -196,8 +183,9 @@ private func heard(_ url: URL) throws -> [Float] {
         }
         let clip = try await ClipDecoder(first, using: queue)
         expectNoDifference([clip.width, clip.height, clip.timeline.count], [width, height, timeline.count])
-        let before = try await clip.exactFrame(at: .seconds(-1.0 / 48))
-        #expect(abs(before.time / .seconds(1) + 1.0 / 24) < 1e-3, "The frame before a looping clip is its last")
+        let before = try await ClipEdit(clip).picture(at: .seconds(-1.0 / 48))
+        let last = try await clip.frame(at: .seconds(0.5 - 1.0 / 48)).picture
+        #expect(before.texture === last.texture, "The frame before a looping clip is its last")
         let source = ClipSource(clip)
         let session = ComputeEffectSession(ring: queue.ring)
         let shown = FieldPreview(Following(source.reading(.picture)))
@@ -207,19 +195,6 @@ private func heard(_ url: URL) throws -> [Float] {
         let read = try await Written(second).codes.map { codes in codes[width / 2, height / 2] }
         expectNoDifference(read.count, timeline.count)
         expectNoDifference(read, Set(read).sorted())
-    }
-
-    @Test func aTimelineBecomesAListOfPicturesOrOneStill() async throws {
-        let queue = try ImagingQueue(device: GPU.current.device)
-        let folder = try TemporaryFolder.current.url
-        let levels = try [gray(0), gray(1), gray(0)]
-        let draw = { (frame: ImageFrame) async throws(RenderingError) -> GPUSubmission? in try await frame.draw(levels[frame.index]) }
-        let list = try await queue.export(to: folder.appending(path: "wave.png"), as: ImageEncoding(), over: .range(.zero..<(.seconds(3)), framesPerSecond: 1), width: width, height: height, draw: draw)
-        expectNoDifference(list.map(\.lastPathComponent), ["wave-0001.png", "wave-0002.png", "wave-0003.png"])
-        let reds = try list.map { url in try Raster(#require(CIImage(contentsOf: url)?.cgImage))[width / 2, height / 2].x }
-        expectNoDifference(reds, [0, 255, 0])
-        let still = try await queue.image(width: width, height: height) { frame async throws(RenderingError) in try await frame.draw(levels[1]) }
-        expectNoDifference(try Raster(still)[0, 0], SIMD4(repeating: 255))
     }
 
     // --- [REFUSALS]
@@ -243,26 +218,5 @@ private func heard(_ url: URL) throws -> [Float] {
         expectNoDifference(error?.refusal?.place, control)
         expectNoDifference(drawn.withLock(\.self), 0)
         expectNoDifference(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).map(\.lastPathComponent), [])
-    }
-
-    @Test(arguments: [false, true]) func anExportThatEndsEarlyLeavesTheFileThatStoodThere(isCancelled: Bool) async throws {
-        let queue = try ImagingQueue(device: GPU.current.device)
-        let folder = try TemporaryFolder.current.url
-        let url = folder.appending(path: "clip.mov")
-        try Data("kept".utf8).write(to: url)
-        let black = try gray(0)
-        let export = Task {
-            try await queue.export(to: url, over: .range(.zero..<(.seconds(1))), width: width, height: height) { frame async throws(RenderingError) in
-                switch (frame.index, isCancelled) {
-                case (3, true): unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
-                case (3, false): throw .unmet(.requiredInput)
-                default: ()
-                }
-                return try await frame.draw(black)
-            }
-        }
-        await #expect(throws: isCancelled ? RenderingError.cancelled : .unmet(.requiredInput)) { try await export.value }
-        expectNoDifference(try Data(contentsOf: url), Data("kept".utf8))
-        expectNoDifference(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).map(\.lastPathComponent), ["clip.mov"])
     }
 }

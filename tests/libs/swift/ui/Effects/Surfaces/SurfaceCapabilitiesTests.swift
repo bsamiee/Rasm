@@ -45,4 +45,15 @@ struct SurfaceCapabilitiesTests {
         expectNoDifference(capabilities.resolvedHeadroom(for: pixels, dynamicRange: .high), CGFloat(shown))
         expectNoDifference(capabilities.resolvedHeadroom(for: pixels, dynamicRange: .standard), 1)
     }
+
+    @Test(
+        arguments: [
+            (nil, .full, true, .high), (nil, .full, false, .constrainedHigh), (nil, .balanced, true, .constrainedHigh), (.automatic, .balanced, false, .automatic), (.high, .minimal, true, .standard)
+        ] as [(CALayer.DynamicRange?, EffectBudget, Bool, CALayer.DynamicRange)]) func aSurfaceTakesItsWholeRangeInFocusAtFullQualityOrWhenAskedTo(
+            preference: CALayer.DynamicRange?, budget: EffectBudget, isFocused: Bool, range: CALayer.DynamicRange
+        )
+    {
+        let pixels = PixelContract(dynamicRange: .edr(headroom: 2))
+        expectNoDifference(SurfaceCapabilities(potentialHeadroom: 4).preferredDynamicRange(for: pixels, preference: preference, budget: budget, isFocused: isFocused), range)
+    }
 }

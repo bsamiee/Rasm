@@ -16,7 +16,6 @@
 #include "solids.h"
 #include "tension.h"
 #include "tool_marks.h"
-#include "treads.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

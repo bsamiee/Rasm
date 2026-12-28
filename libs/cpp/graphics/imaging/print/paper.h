@@ -191,7 +191,8 @@ typedef struct SUBJECT(form) Paper_punches {
 typedef struct SUBJECT(relief) Paper_sheet {
     packed_float2 size PARAMETER(parameter_unit_meter, 1.0e-4F, 100.0F, "Width and height of the whole sheet") LANES("width", "height");
     metal_seed_parameters seed MEANING("Draw of fibers, spots, drops and torn edges. Folds, rips and fasteners stay where they were made");
-    float contact PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that returns through the sheet from what lies behind it, 1 pasted down or on a pile, 0 hanging free, where light from behind comes through");
+    float contact PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Light that returns through the sheet from what lies behind it, 1 pasted down or on a pile, 0 hanging free, where light from behind comes through");
     float duplex PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ink printed on the back too, the same print turned over");
     Sheet_crushing crushing;
     Paper_plate_mark plate_mark;

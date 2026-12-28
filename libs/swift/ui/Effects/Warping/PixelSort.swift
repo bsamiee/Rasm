@@ -21,7 +21,7 @@ internal import simd
 
         fileprivate var angle: Angle? {
             switch self {
-            case .line(let angle): angle.radians.isFinite ? angle : nil
+            case .line(let angle): angle
             case .motion(let vectors, _): vectors.isWhole ? .zero : nil
             }
         }
@@ -61,13 +61,12 @@ internal import simd
     public var drivers: EffectDriver { hold > 0 ? .clock : [] }
 
     private func record(in frame: EffectFrame, share limit: Double = 1, encoding: shading_color_encoding) -> Spans_parameters? {
-        let pixels = length.map { length in (frame.points(length) / Double(frame.context.pixelLength)).rounded(.up) }
-        let isStated = [low, high, raggedness, jitter, share].allSatisfy(\.isFinite) && (pixels ?? 1) > 0 && margin >= 0 && hold >= 0
-        return (isStated ? path.angle : nil).map { angle in
+        let pixels = length.flatMap { length in UInt32(exactly: (frame.points(length) / Double(frame.context.pixelLength)).rounded(.up)) }
+        return path.angle.map { angle in
             Spans_parameters(
-                measure: measure, encoding: encoding, light: Light_weights(Gamut.sRGB.luminanceWeights), stops: isInStops ? 1 : 0, low: low, high: high, margin: min(margin, .greatestFiniteMagnitude),
-                descending: isDescending ? 1 : 0, jitter: max(0, jitter), length: pixels.map { pixels in UInt32(min(pixels, Double(Int32.max / 4))) } ?? 0, raggedness: min(max(raggedness, 0), 1),
-                angle: Float(angle.radians), share: share * Float(limit), seed: metal_seed_parameters(seed: seed, stream: "pixel-sort"))
+                measure: measure, encoding: encoding, light: Light_weights(Gamut.sRGB.luminanceWeights), stops: isInStops ? 1 : 0, low: low, high: high, margin: margin,
+                descending: isDescending ? 1 : 0, jitter: jitter, length: pixels ?? 0, raggedness: raggedness, angle: Float(angle.radians), share: share * Float(limit),
+                seed: metal_seed_parameters(seed: seed, stream: "pixel-sort"))
         }
     }
 
@@ -95,12 +94,13 @@ internal import simd
                 (field.laid(texels, columns: columns, over: frame.bounds.size.extent) { way, trust in simd_length_squared(way) > 0 ? trust * simd_normalize(way) : .zero }, columns, nil)
             }
         return record(in: frame, encoding: frame.context.destination.displayEncoding).map { record in
-            let (pixels, run) = farthest(record, in: frame)
+            let (pixels, run) = farthest(record.held, in: frame)
             let plane = effect_plane(width: UInt32(headings.columns), height: UInt32(headings.rows.count / max(1, headings.columns)), source: .rows, level: 0)
             let isHeld = margin > 0 || hold > 0
             return EffectDraw(
                 effect_sort(spans: record, headings: plane), payload: RecordRows(headings.rows), reach: CGSize(simd_min(pixels * Float(frame.context.pixelLength), frame.bounds.size.extent)),
-                refusal: isHeld ? .textureInputs : headings.refusal ?? (run > Float(Spans_parameters.viewRun) ? .samplingExtent : nil))
+                refusal: isHeld ? .textureInputs : headings.refusal ?? (run > Float(Spans_parameters.viewRun) ? .samplingExtent : nil),
+                refusals: [imaging_sort.parameter(\.hold)?.refusal(of: hold)].compactMap(\.self))
         } ?? .unchanged
     }
 
@@ -133,7 +133,7 @@ internal import simd
             let motion = try motion(session: textures.session, in: graph)
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, _ throws(RenderingError) in
-                [.plan(record.plan(of: input, along: motion, share: limit.picture, hold: Float(hold), interval: Float(interval), into: output, stream: runs.stream))]
+                [.plan(record.held.plan(of: input, along: motion, share: limit.picture, hold: Float(max(0, hold)), interval: Float(interval), into: output, stream: runs.stream))]
             }
         }
     }

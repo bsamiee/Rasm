@@ -374,12 +374,13 @@ auto make_shading_point(const device material_part& part, const Patch patch, con
     const auto parted = [&] {
         const float4 met = row_at(part, patch.place, material_property_wall / 4U);
         const float4 reach = row_at(part, patch.place, material_property_wall_depth / 4U);
-        return with<&material_texel::wall, &material_texel::wall_lean, &material_texel::wall_roughness, &material_texel::wall_depth, &material_texel::wall_share>(texel,
+        return with<&material_texel::wall, &material_texel::wall_lean, &material_texel::wall_roughness, &material_texel::wall_depth, &material_texel::wall_share, &material_texel::wall_from>(texel,
             packed_float2(met.xy),
             met[material_property_wall_lean % 4U],
             met[material_property_wall_roughness % 4U],
             reach[material_property_wall_depth % 4U],
-            reach[material_property_wall_share % 4U]);
+            reach[material_property_wall_share % 4U],
+            reach[material_property_wall_from % 4U]);
     };
     const bool walks = traced && (part.sheet == 0U || texel.surface.thickness <= 0.0F);
     return {lit_surface(texel.surface.transmission.a > 0.0F ? parted() : texel, patch.plane, toward, {}, walks), with<&Patch::place>(patch, body)};

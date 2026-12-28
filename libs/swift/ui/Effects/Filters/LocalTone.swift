@@ -76,9 +76,7 @@ internal import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == LocalTone {
-    public static func clarity(_ gain: Float = 0.4, radius: EffectLength = 8) -> Self {
-        Self(details: [.init(width: radius.scaled(by: 0.5), gain: gain), .init(width: radius, gain: 0)])
-    }
+    public static func clarity(_ gain: Float = 0.4, radius: EffectLength = 8) -> Self { Self(details: [.init(width: radius.scaled(by: 0.5), gain: gain), .init(width: radius, gain: 0)]) }
 }
 
 extension LocalTone.Haze.Depth {
@@ -87,9 +85,7 @@ extension LocalTone.Haze.Depth {
             let stated = try graph.effectTexture(like: distances, format: .r16Float, label: "Effects.Veil")
             let refined = try graph.effectTexture(like: distances, format: .r16Float, label: "Effects.Veil.Refined")
             let smoothing = refinement.filter(in: frame, averagesRedAlone: true, luminance: frame.context.luminance(of: scene)).held
-            return (
-                [.plan(Depth_veil(density: density).held.plan(of: distances, into: stated)), .plan(smoothing.plan(of: stated, guide: refinement.guide ?? scene, into: refined))], refined
-            )
+            return ([.plan(Depth_veil(density: density).held.plan(of: distances, into: stated)), .plan(smoothing.plan(of: stated, guide: refinement.guide ?? scene, into: refined))], refined)
         }
     }
 }

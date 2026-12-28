@@ -165,17 +165,7 @@
             "remaining": 1.0,
             "seed": 7
         },
-        "washi": {
-            "source": "Kozo fiber lengths from Morikiya. Bark estimated",
-            "pulp": "kozo",
-            "mold": "bamboo_screen",
-            "inclusions": [{ "name": "bark", "base": "bark" }],
-            "tooth": { "base": "felted", "amplitude": 6e-6, "wavelength": 0.002 },
-            "roughness": 0.7,
-            "diffuse_roughness": 0.5,
-            "remaining": 1.0,
-            "seed": 8
-        },
+        "washi": { "source": "Kozo fiber lengths from Morikiya. Bark estimated", "pulp": "kozo", "mold": "bamboo_screen", "inclusions": [{ "name": "bark", "base": "bark" }], "tooth": { "base": "felted", "amplitude": 6e-6, "wavelength": 0.002 }, "roughness": 0.7, "diffuse_roughness": 0.5, "remaining": 1.0, "seed": 8 },
         "gampi": {
             "source": "Gampi fiber lengths from Morikiya. Scattering fitted to 20 % opacity of usuyo gampi (AIC Book and Paper Annual 37, 2018) at an assumed 12 g/m2",
             "pulp": { "base": "kozo", "fibers": "gampi_fiber", "color": [0.78, 0.72, 0.58], "grade": { "weight": 0.012, "density": 600.0, "scattering": 14.0, "formation": 0.12 } },

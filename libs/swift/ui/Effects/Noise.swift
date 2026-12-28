@@ -15,8 +15,7 @@ public import SwiftUI
     public var turn: Angle = .zero
 
     internal var layout: metal_octaves_parameters {
-        metal_octaves_parameters(
-            detail: detail, roughness: roughness, lacunarity: lacunarity, damping: damping, advection: advection, turn: Float(turn.radians))
+        metal_octaves_parameters(detail: detail, roughness: roughness, lacunarity: lacunarity, damping: damping, advection: advection, turn: Float(turn.radians))
     }
 }
 
@@ -64,8 +63,7 @@ public import SwiftUI
         var source = field_noise()
         source.wavelength = .init(x: unit * length.x, y: dimensions > 1 ? unit * length.y : 0, z: dimensions > 2 ? unit * length.x : 0)
         source.place.origin = .init(
-            x: Float(Double(drift.width) * time), y: Float(Double(drift.height) * time),
-            z: -length.x * Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned))
+            x: Float(Double(drift.width) * time), y: Float(Double(drift.height) * time), z: -length.x * Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned))
         source.seed = seed.hashed
         source.octaves = octaves.layout
         source.distortion = distortion
@@ -80,8 +78,7 @@ public import SwiftUI
             source.voronoi = metal_voronoi_parameters(feature: feature, exponent: exponent, randomness: randomness, smoothness: smoothness, sizes: sizes, wall: 0, wall_spread: 0, corner: 0)
         case .cells(let wall, let spread, let corner, let sizes, let randomness):
             source.basis = .voronoi
-            source.voronoi = metal_voronoi_parameters(
-                feature: .walls, exponent: 2, randomness: randomness, smoothness: 0, sizes: sizes, wall: wall, wall_spread: spread, corner: corner)
+            source.voronoi = metal_voronoi_parameters(feature: .walls, exponent: 2, randomness: randomness, smoothness: 0, sizes: sizes, wall: wall, wall_spread: spread, corner: corner)
         case .gabor(let frequency, let anisotropy, let orientation):
             source.basis = .gabor
             source.gabor = metal_gabor_parameters(frequency: frequency, anisotropy: anisotropy, orientation: Float(orientation.radians))

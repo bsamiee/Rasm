@@ -19,9 +19,7 @@ public struct VoiceActivity: Equatable, Sendable {
     public private(set) var bands: SIMD3<Double>
     public private(set) var mix: SIMD3<Double>
 
-    public init(state: State = .listening, phase: Double = 0, level: Double = 0, bands: SIMD3<Double> = .zero) {
-        (self.phase, self.level, self.bands, mix) = (phase, level, bands, state.mix)
-    }
+    public init(state: State = .listening, phase: Double = 0, level: Double = 0, bands: SIMD3<Double> = .zero) { (self.phase, self.level, self.bands, mix) = (phase, level, bands, state.mix) }
 
     public func advancing(
         by elapsed: Double, toward state: State, level target: Double, bands targetBands: SIMD3<Double>, response: Double = 0.12, restRate: Double = 0.24, levelRate: Double = 0.95,
@@ -74,9 +72,7 @@ public struct VoiceActivity: Equatable, Sendable {
         let place = CGRect(x: size.width / 2 - radius, y: size.height / 2 - radius, width: 2 * radius, height: 2 * radius)
         let ball = SurfaceRegion(place, radii: RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius), smoothness: 0)
         let shell = skin.map { material in
-            LayerBody(
-                outline: .region(ball),
-                surface: LayerSurface(profile: LayerProfile(dome: .points(radius)), material: material, backing: LayerBacking(thickness: 0), lighting: lighting))
+            LayerBody(outline: .region(ball), surface: LayerSurface(profile: LayerProfile(dome: .points(radius)), material: material, backing: LayerBacking(thickness: 0), lighting: lighting))
         }
         return [OrbFluid(orb: self)] + [shell].compactMap(\.self)
     }
@@ -94,10 +90,9 @@ private struct OrbFluid: DrawnEffect {
         let bands = SIMD3<Float>(activity.bands)
         let record = effect_orb(
             color: listening + thinking + speaking, ribbon: fluid.ribbon.sRGB(in: context), bands: .init(x: bands.x, y: bands.y, z: bands.z), level: Float(activity.level),
-            opacity: SIMD2(fluid.opacity.lowerBound, fluid.opacity.upperBound), agitation: mix.y, phase: Float(activity.phase - activity.phase.rounded(.down)),
-            rim: Float(frame.points(orb.rim)), frequency: fluid.frequency, turbulence: fluid.turbulence, emission: fluid.emission,
-            ribbon_gain: fluid.ribbonGain, halo_gain: fluid.haloGain, resting: fluid.resting, haze: fluid.haze, sheet: fluid.sheet, swirl: fluid.swirl,
-            depth: fluid.depth, seed: fluid.seed)
+            opacity: SIMD2(fluid.opacity.lowerBound, fluid.opacity.upperBound), agitation: mix.y, phase: Float(activity.phase - activity.phase.rounded(.down)), rim: Float(frame.points(orb.rim)),
+            frequency: fluid.frequency, turbulence: fluid.turbulence, emission: fluid.emission, ribbon_gain: fluid.ribbonGain, halo_gain: fluid.haloGain, resting: fluid.resting, haze: fluid.haze,
+            sheet: fluid.sheet, swirl: fluid.swirl, depth: fluid.depth, seed: fluid.seed)
         return EffectDraw(record)
     }
 }
@@ -119,9 +114,7 @@ extension VoiceOrb {
     public var drivers: EffectDriver { lighting.drivers }
 
     public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
-        (0..<(skin == nil ? 1 : 2)).map { index in
-            .inline { frame in parts(in: frame)[index].inlinePass(in: frame) }
-        }
+        (0..<(skin == nil ? 1 : 2)).map { index in .inline { frame in parts(in: frame)[index].inlinePass(in: frame) } }
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { parts(in: frame).flatMap { part in part.refusals(in: frame) } }

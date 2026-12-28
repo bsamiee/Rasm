@@ -119,7 +119,7 @@ auto planned(const viewport_measuring& measuring, const scheduling_request& requ
             const auto lit = measure.reading == viewport_reading_light ? static_cast<float>(measure.lamps) : 0.0F;
             return drawn(request,
                 {.function = "viewport_measured", .result = viewport_measure_role_picture, .weight = measure.reading == viewport_reading_curvature ? around : 1.0F + lit},
-                {{.role = viewport_measure_role_scene}},
+                {{.role = viewport_measure_role_scene}, {.role = viewport_measure_role_scene_depths}},
                 {Record{measure}, listed(borrowed(measuring.lamps, measure.lamps), metal_light{})});
         });
 }

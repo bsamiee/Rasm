@@ -3,7 +3,6 @@ project(rasm-graphics VERSION 0.1.0 DESCRIPTION "Give a picture film, print, lig
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 include(metallib)
-include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 set(packages
     rasm-charts
     rasm-effects

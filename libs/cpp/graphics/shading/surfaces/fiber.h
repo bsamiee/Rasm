@@ -82,6 +82,21 @@ struct Fiber_response {
         return frame * float3(sine, heading.y, heading.x);
     }
 
+    template <typename Room, typename Lights>
+    [[gnu::always_inline]] auto lit(const Surroundings<Room, Lights> around) const -> Seen_light {
+        constexpr uint taps = 16U;
+        const auto looked = [&](const Mirror_lobe look) { return around.room.arriving(look); };
+        const auto sent = [&](const uint order, const float3 sum) { return sum + contribution(shares[int(order)], [&] { return blob(order).reflected(looked); }); };
+        const auto ring = [&] { return 0.5F * (looked(Mirror_lobe::lambertian(normal())) + looked(Mirror_lobe::lambertian(-normal()))); };
+        const Response<Fiber_response> response{*this, basis(normal()), outgoing.total()};
+        const auto shone = [&](const uint lamp, const float3 sum) {
+            const Light even{with<&metal_light::radiance>(metal_light(around.lamps.held[lamp]), packed_float3(1.0F))};
+            return sum + around.lamps.lamp_seen(lamp).lit(response.illuminated<taps>(even, around.point, sample_sequence(uint2(0U), 0U, 0U, taps)), metamerism);
+        };
+        return {fold(Steps<metal_most_lamps>(around.lamps.count), fold(Steps<3U>(), contribution(shares[3], ring), sent), shone), float3(0.0F)};
+    }
+
+private:
     MEANING("One of its three lobes as a room lights it, round the direction most of its light takes") auto blob(const uint order) const -> Mirror_lobe {
         constexpr float logistic_width = 1.6F;
         const float2 turned = bearing(headings[order]).yx;
@@ -103,20 +118,6 @@ struct Fiber_response {
         };
     }
 
-    template <typename Room, typename Lights>
-    [[gnu::always_inline]] auto lit(const Surroundings<Room, Lights> around) const -> Seen_light {
-        constexpr uint taps = 16U;
-        const auto looked = [&](const Mirror_lobe look) { return around.room.arriving(look); };
-        const auto sent = [&](const uint order, const float3 sum) { return sum + contribution(shares[int(order)], [&] { return blob(order).reflected(looked); }); };
-        const auto ring = [&] { return 0.5F * (looked(Mirror_lobe::lambertian(normal())) + looked(Mirror_lobe::lambertian(-normal()))); };
-        const Response<Fiber_response> response{*this, basis(normal()), outgoing.total()};
-        const auto shone = [&](const uint lamp, const float3 sum) {
-            const Light even{with<&metal_light::radiance>(metal_light(around.lamps.held[lamp]), packed_float3(1.0F))};
-            return sum + around.lamps.lamp_seen(lamp).lit(response.illuminated<taps>(even, around.point, sample_sequence(uint2(0U), 0U, 0U, taps)), metamerism);
-        };
-        return {fold(Steps<metal_most_lamps>(around.lamps.count), fold(Steps<3U>(), contribution(shares[3], ring), sent), shone), float3(0.0F)};
-    }
-
     static auto scaled_bessel(const float4 argument) -> float4 {
         const float4 squared = argument * argument;
         return 0.5F * (1.0F + metal::exp(-2.0F * argument)) * metal::rsqrt(metal::sqrt(1.0F + 0.25F * squared)) * (1.0F + 0.24273F * squared) / (1.0F + 0.43023F * squared);
@@ -129,11 +130,6 @@ struct Fiber {
     float3 axis;
     float3 normal;
     float4 metamerism = float4(0.0F);
-
-    static constexpr constant float3 longitudinal_roughness_fit = float3(0.726F, 0.812F, 3.7F);
-    static constexpr constant float3 azimuthal_roughness_fit = float3(0.265F, 1.194F, 5.372F);
-    static constexpr constant float absorption_fit[] = {0.245F, 5.574F, -10.73F, 2.532F, -0.215F, 5.969F};
-    static constexpr constant metal::float2x3 melanin_absorption = metal::float2x3(float3(0.419F, 0.697F, 1.37F), float3(0.187F, 0.4F, 1.05F));
 
     static auto absorbing(const float3 color, const float spread) -> float3 {
         const float crossed = fold(Steps<sizeof(absorption_fit) / sizeof(float)>(), 0.0F, [&](const uint power, const float held) { return held * spread + absorption_fit[power]; });
@@ -179,6 +175,12 @@ struct Fiber {
             .metamerism = metamerism,
         };
     }
+
+private:
+    static constexpr constant float3 longitudinal_roughness_fit = float3(0.726F, 0.812F, 3.7F);
+    static constexpr constant float3 azimuthal_roughness_fit = float3(0.265F, 1.194F, 5.372F);
+    static constexpr constant float absorption_fit[] = {0.245F, 5.574F, -10.73F, 2.532F, -0.215F, 5.969F};
+    static constexpr constant metal::float2x3 melanin_absorption = metal::float2x3(float3(0.419F, 0.697F, 1.37F), float3(0.187F, 0.4F, 1.05F));
 };
 
 }

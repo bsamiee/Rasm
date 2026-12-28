@@ -28,7 +28,7 @@ def facts($read): ($read | .digest = $ARGS.named.interface) as $book
         } | present],
         enumerations: ([$book.fields[][] | .enumeration // empty] | unique | map(. as $name | $book.enumerations[$name] | {
             $name, title: ($name | sub("^[a-z]+_"; "") | titled), meaning: .notes.meaning[0], family: ($book.homes[$name] | family($book)), flags: (if .flags then true else null end), cases: (.cases | stated_cases)} | present))
-    } + (($ARGS.named.exports | split(" ")) as $exports | if $exports == [] then {} else interface($book; $exports; [$book.enumerations.field_kind.cases[]?.name | "field_\(.)"]; ["field_kind"]) end) + required($book; extended($book));
+    } + (($ARGS.named.exports | split(" ")) as $exports | if $exports == [] then {} else interface($book; $exports; []; ["field_kind"]) end) + required($book; extended($book));
 
 # --- [SCHEMA]
 

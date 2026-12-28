@@ -2,6 +2,7 @@
 
 #include "graphics/imaging/color/measures.h"
 #include "graphics/shading/color/transfers.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -118,11 +119,12 @@ typedef struct Deband {
 typedef struct imaging_debanding {
     Deband deband;
     shading_transfer output MEANING("Curve from light to the code the picture is stored in. Contrast and grain are counted in that code. The linear one is for a picture that holds codes already");
+    metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of this one, so that a part of it takes the grain of the whole");
 } imaging_debanding;
 
 static_assert(sizeof(Antialias) == 24U && alignof(Antialias) == 4U);
 static_assert(sizeof(Deband) == 16U && alignof(Deband) == 4U);
-static_assert(sizeof(imaging_debanding) == 248U && alignof(imaging_debanding) == 4U);
+static_assert(sizeof(imaging_debanding) == 256U && alignof(imaging_debanding) == 4U);
 static_assert(sizeof(Noise_profile) == 8U && alignof(Noise_profile) == 4U);
 static_assert(sizeof(Noise_measurement) == 8U && alignof(Noise_measurement) == 4U);
 static_assert(sizeof(Noise_reduction) == 20U && alignof(Noise_reduction) == 4U);

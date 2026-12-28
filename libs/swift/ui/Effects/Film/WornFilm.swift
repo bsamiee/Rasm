@@ -7,8 +7,8 @@ public import ImagingLayout
 internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
-internal import simd
 internal import SwiftUI
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -123,11 +123,10 @@ extension WornFilm {
         let placed = self.frame ?? CGRect(origin: .zero, size: frame.bounds.size)
         let size = SIMD2(max(Float(placed.width), .leastNormalMagnitude), max(Float(placed.height), .leastNormalMagnitude))
         let shown = Film_frame(
-            gauge: gauge.covering(picture: SIMD2(gauge.picture.x, gauge.picture.x * size.y / size.x)), stage: .print, index: index(at: time), reel: reel, pixel: gauge.picture.x / size.x, origin: .init(), motion: .init())
+            gauge: gauge.covering(picture: SIMD2(gauge.picture.x, gauge.picture.x * size.y / size.x)), stage: .print, index: index(at: time), reel: reel, pixel: gauge.picture.x / size.x,
+            origin: .init(), motion: .init())
         let exposed = leaks.prefix(Int(light_leak_limit_leaks.rawValue))
-        let lists = [
-            RecordRows(exposed.map { leak in leak.record(on: shown) }), camera?.marks.rows(at: .strip), print?.marks.rows(at: .strip), gate?.marks.rows(at: .gate)
-        ]
+        let lists = [RecordRows(exposed.map { leak in leak.record(on: shown) }), camera?.marks.rows(at: .strip), print?.marks.rows(at: .strip), gate?.marks.rows(at: .gate)]
         let starts = lists.reductions(0) { start, rows in start + (rows?.bytes.count ?? 0) }
         let still = Film_gate.projector.lying(on: shown)
         let record = effect_worn_film(
@@ -182,8 +181,7 @@ extension WornFilm.Strip {
     fileprivate func record(on shown: Film_frame, stage: film_stage_code, after bytes: Int) -> effect_film_strip {
         var worn = wear
         (worn.depths, worn.pictured, worn.marking) = (film_dye_depths(film.stock), 1, marks.lying(wear.marking, on: shown.showing(advance, on: stage)))
-        return effect_film_strip(
-            wear: worn, crystals: film_crystals(film), grain: .init(simd_max(grain, .zero)), chroma: min(max(chroma, 0), 1), marked: marks.shown, rows: UInt32(bytes))
+        return effect_film_strip(wear: worn, crystals: film_crystals(film), grain: .init(simd_max(grain, .zero)), chroma: min(max(chroma, 0), 1), marked: marks.shown, rows: UInt32(bytes))
     }
 }
 

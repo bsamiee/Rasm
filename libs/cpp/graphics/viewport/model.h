@@ -36,6 +36,12 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_fill : uint32_
     viewport_fill_below MEANING("All that lies under the cut, against the up of its plane, as earth under a terrain")
 } viewport_fill;
 
+typedef enum __attribute__((flag_enum)) viewport_vertex_flags : uint32_t {
+    viewport_vertex_flags_none = 0U,
+    viewport_vertex_flags_normals = 1U << 0U,
+    viewport_vertex_flags_colors = 1U << 1U
+} viewport_vertex_flags;
+
 typedef struct viewport_body {
 #ifdef __METAL_VERSION__
     const device packed_float3* positions;
@@ -44,16 +50,16 @@ typedef struct viewport_body {
     const device uint* slots;
     const device uint* materials;
     const device uint* parts;
-    const device packed_float4* colors;
+    const device half4* colors;
 #else
     uint64_t positions MEANING("GPU address of the vertices");
     uint64_t triangles MEANING("GPU address of three vertices for each triangle, counterclockwise from outside");
-    uint64_t normals MEANING("GPU address of the outward normal at each triangle corner, 0 for flat faces");
+    uint64_t normals MEANING("GPU address of three floats for the outward normal at each triangle corner, 0 for flat faces");
     uint64_t slots MEANING("GPU address of the material slot of each triangle, 0 for one slot numbered 0");
     uint64_t materials MEANING("GPU address of the material in each slot, 0 to count slots up from the body's own material");
     uint64_t parts MEANING("GPU address of the part each triangle belongs to, counted from 0 and added to the number of the object. 0 for a body of one part. A cut names the first part, so solids "
                            "a cut tells apart are bodies of their own");
-    uint64_t colors MEANING("GPU address of a color at each triangle corner, linear with its opacity apart, which multiplies that of the material, as a scan has. 0 for none");
+    uint64_t colors MEANING("GPU address of four half floats for the color at each triangle corner, linear with its opacity apart, which multiplies that of the material, as a scan has. 0 for none");
 #endif
     packed_float3 x MEANING("Meters in the scene for one unit along the first axis of the body");
     packed_float3 y;
@@ -65,6 +71,8 @@ typedef struct viewport_body {
     uint32_t precedence MEANING("Decides which of two overlapping bodies a cut shows. The greater wins, then the later");
     viewport_fill fill MEANING("What a cut through this body fills");
     uint32_t count MEANING("Triangles of the body. A draw that asks for more shows nothing beyond them. 0 for as many as the draw asks for");
+    viewport_vertex_flags by_vertex MEANING("Which of its normals and colors go by vertex, in place of by triangle corner");
+    uint32_t reserved;
 
 #ifdef __METAL_VERSION__
     auto draws(const uint triangle) const -> bool { return count == 0U || triangle < count; }
@@ -72,13 +80,13 @@ typedef struct viewport_body {
     auto corner(const uint at) const -> float3 { return float3(positions[triangles[at]]); }
 
     auto normal(const uint at) const -> float3 {
-        const float3 stored = normals != nullptr ? float3(normals[at]) : float3(0.0F);
+        const float3 stored = normals != nullptr ? float3(normals[(by_vertex & viewport_vertex_flags_normals) != 0U ? triangles[at] : at]) : float3(0.0F);
         const uint first = at / 3U * 3U;
         const auto flat = [&] { return metal::cross(corner(first + 1U) - corner(first), corner(first + 2U) - corner(first)); };
         return metal::any(stored != 0.0F) ? stored : flat();
     }
 
-    auto color(const uint at) const -> float4 { return colors != nullptr ? float4(colors[at]) : float4(1.0F); }
+    auto color(const uint at) const -> float4 { return colors != nullptr ? float4(colors[(by_vertex & viewport_vertex_flags_colors) != 0U ? triangles[at] : at]) : float4(1.0F); }
 
     auto identity(const uint triangle) const -> viewport_identity {
         const uint slot = slots != nullptr ? slots[triangle] : 0U;
@@ -99,7 +107,10 @@ typedef struct viewport_section {
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_model_role : uint32_t {
     viewport_model_role_colors MEANING("Color each corner of a body carries, white on a cut. The surfaces go to the roles before it") = viewport_surface_roles,
-    viewport_model_role_bodies MEANING("One viewport_body for each body. The buffers their addresses name are reached by the operation")
+    viewport_model_role_bodies MEANING("One viewport_body for each body. The buffers their addresses name are reached by the operation"),
+    viewport_model_role_scene MEANING("Depths of the surfaces that hide layers, as the camera codes them. Left out, nothing hides one"),
+    viewport_model_role_nearest MEANING("Meters along the view to what is drawn there, where more than those surfaces is"),
+    viewport_model_role_picture MEANING("Linear picture the layers are laid over, and which holds them after")
 } viewport_model_role;
 
 typedef enum __attribute__((flag_enum)) viewport_batch_flags : uint32_t {
@@ -116,17 +127,6 @@ typedef struct viewport_batch {
     uint32_t triangles PARAMETER(parameter_unit_one, 1U, 0x15555555U, "Triangles of the largest of them. Bodies of like size draw together without waste");
     viewport_batch_flags work;
 } viewport_batch;
-
-#ifndef __METAL_VERSION__
-typedef struct viewport_model {
-    viewport_section section;
-    uint32_t bodies PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Rows of the bodies");
-    const uint32_t* _Nullable shown MEANING("Row of each body shown, so a view can leave some out. Null shows all rows in order");
-    const viewport_batch* _Nullable batches;
-    uint32_t shown_count;
-    uint32_t batch_count;
-} viewport_model;
-#endif
 
 // --- [LAYERS]
 
@@ -148,7 +148,20 @@ typedef struct viewport_layers {
     uint32_t colors MEANING("Colors bound by the number of a material, linear with their opacity apart. 0 for white");
 } viewport_layers;
 
-static_assert(sizeof(viewport_body) == 128U && alignof(viewport_body) == 8U);
+#ifndef __METAL_VERSION__
+typedef struct viewport_model {
+    viewport_section section;
+    uint32_t bodies PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Rows of the bodies");
+    const uint32_t* _Nullable shown MEANING("Row of each body shown, so a view can leave some out. Null shows all rows in order");
+    const viewport_batch* _Nullable batches;
+    const viewport_layers* _Nullable layers MEANING("Lays the faces over a picture as see-through layers, in place of filling the surfaces");
+    const packed_float4* _Nullable colors MEANING("Color of each material for those layers");
+    uint32_t shown_count;
+    uint32_t batch_count;
+} viewport_model;
+#endif
+
+static_assert(sizeof(viewport_body) == 136U && alignof(viewport_body) == 8U);
 static_assert(__builtin_offsetof(viewport_body, x) == 56U && __builtin_offsetof(viewport_body, object) == 104U && __builtin_offsetof(viewport_body, fill) == 120U);
 static_assert(sizeof(viewport_section) == 460U && alignof(viewport_section) == 4U && __builtin_offsetof(viewport_section, cut) == 160U);
 static_assert(sizeof(viewport_batch) == 16U && alignof(viewport_batch) == 4U);

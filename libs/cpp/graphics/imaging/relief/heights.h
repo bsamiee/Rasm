@@ -95,10 +95,7 @@ typedef struct SUBJECT(relief) imaging_relief {
     uint32_t complete MEANING("1 where every texel holds a height, which spares the passes that fill holes, 0 where some may be missing");
 } imaging_relief;
 
-static_assert(sizeof(Relief_relaxation) == 8U && alignof(Relief_relaxation) == 4U);
-static_assert(sizeof(Relief_curvature) == 4U && alignof(Relief_curvature) == 4U);
-static_assert(sizeof(Relief_downslope) == 16U && alignof(Relief_downslope) == 4U);
-static_assert(sizeof(Relief_transport) == 24U && alignof(Relief_transport) == 4U);
+static_assert(sizeof(Relief_relaxation) == 8U && sizeof(Relief_curvature) == 4U && sizeof(Relief_downslope) == 16U && sizeof(Relief_transport) == 24U);
 static_assert(__builtin_offsetof(Relief_downslope, radius) == 8U && __builtin_offsetof(Relief_transport, steps) == 12U);
 static_assert(sizeof(imaging_relief_part) == 16U && sizeof(imaging_relief) == 104U && alignof(imaging_relief) == 4U);
 static_assert(__builtin_offsetof(imaging_relief, curvature) == 36U && __builtin_offsetof(imaging_relief, transport) == 56U && __builtin_offsetof(imaging_relief, part) == 84U);

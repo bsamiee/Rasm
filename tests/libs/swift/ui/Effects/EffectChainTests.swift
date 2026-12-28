@@ -26,4 +26,13 @@ struct EffectChainTests {
         expectNoDifference(layers.filter { opaque.contains($0) }, opaque)
         expectNoDifference(opaque.count, 3)
     }
+
+    @Test func aChainShowsEachOfItsSteps() {
+        let chain = EffectChain {
+            ParticleSystem.celebration(at: 0)
+            ParticleSystem.snow
+        }
+        expectNoDifference(chain.steps.map { step in step.resolvedPasses(context: .idle, budget: .full).count }, [1, 2])
+        expectNoDifference(chain.steps.last, chain)
+    }
 }
