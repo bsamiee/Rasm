@@ -35,42 +35,6 @@ internal static class PhysicalEditor {
     private static Group<StudioState> InStudio(Group<PhysicalMaterial> group)
         => group.Under<StudioState>(static state => state.Physical, static (state, material) => state.With(material));
 
-    private static readonly Group<StudioState> s_surface = InStudio(new Group<PhysicalMaterial>(
-        Color(static material => material.BaseColor),
-        Level(static material => material.Roughness),
-        Level(static material => material.Metallic),
-        Level(static material => material.Opacity)) { Name = "Surface" });
-
-    private static readonly Seq<Group<StudioState>> s_details = Seq(
-        new Group<PhysicalMaterial>(
-            Row.Of(static (PhysicalMaterial material) => material.BRDF) with { Name = "Reflection model" },
-            Level(static material => material.ReflectiveIOR, s_ior) with { Name = "Reflection IOR" },
-            Level(static material => material.Specular, s_amount.Above(0d)),
-            Level(static material => material.SpecularTint),
-            Level(static material => material.Anisotropic) with { Name = "Anisotropy" },
-            Row.Of(Property.Of(static (PhysicalMaterial material) => material.AnisotropicRotation).Mapped(
-                static angle => angle.Radians.ToDouble(), static radians => UnitsNet.Angle.FromRadians(Quantities.Exact(radians))) with {
-                Domain = static _ => new Domain<double>.Measured(Scale.Angle),
-            }) with { Name = "Direction" }) { Name = "Reflection" },
-        new Group<PhysicalMaterial>(
-            Level(static material => material.Clearcoat),
-            Level(static material => material.ClearcoatRoughness),
-            Level(static material => material.Sheen),
-            Level(static material => material.SheenTint)) { Name = "Coat and sheen" },
-        new Group<PhysicalMaterial>(
-            Level(static material => material.OpacityIOR, s_ior) with { Name = "Refraction IOR" },
-            Level(static material => material.OpacityRoughness),
-            Level(static material => material.Alpha),
-            Row.Of(static (PhysicalMaterial material) => material.UseBaseColorAlpha)) { Name = "Transparency" },
-        new Group<PhysicalMaterial>(
-            Level(static material => material.Subsurface),
-            Color(static material => material.SubsurfaceScatteringColor) with { Name = "Scattering color" },
-            Distance<PhysicalMaterial>(static material => material.SubsurfaceScatteringRadius) with { Name = "Scattering radius" }) { Name = "Subsurface" },
-        new Group<PhysicalMaterial>(
-            Color(static material => material.Emission),
-            Level(static material => material.EmissionMultiplier, Scale.Free.Above(0d) with { Usual = Some((0d, 8d)) }) with { Name = "Strength" }) { Name = "Emission" })
-        .Map(static section => InStudio(section with { Folded = true }));
-
     // --- [TEXTURES]
 
     private static readonly Group<MaterialTexture> s_image = new(
@@ -183,5 +147,42 @@ internal static class PhysicalEditor {
             Help = "Open a draft of the design these maps were baked from.",
         });
 
-    internal static Seq<Group<StudioState>> Groups { get; } = [s_source, s_surface, s_maps, .. s_details];
+    internal static Seq<Group<StudioState>> Groups { get; } = [
+        s_source,
+        InStudio(new Group<PhysicalMaterial>(
+            Color(static material => material.BaseColor),
+            Level(static material => material.Roughness),
+            Level(static material => material.Metallic),
+            Level(static material => material.Opacity)) { Name = "Surface" }),
+        s_maps,
+        .. Seq(
+            new Group<PhysicalMaterial>(
+                Row.Of(static (PhysicalMaterial material) => material.BRDF) with { Name = "Reflection model" },
+                Level(static material => material.ReflectiveIOR, s_ior) with { Name = "Reflection IOR" },
+                Level(static material => material.Specular, s_amount.Above(0d)),
+                Level(static material => material.SpecularTint),
+                Level(static material => material.Anisotropic) with { Name = "Anisotropy" },
+                Row.Of(Property.Of(static (PhysicalMaterial material) => material.AnisotropicRotation).Mapped(
+                    static angle => angle.Radians.ToDouble(), static radians => UnitsNet.Angle.FromRadians(Quantities.Exact(radians))) with {
+                    Domain = static _ => new Domain<double>.Measured(Scale.Angle),
+                }) with { Name = "Direction" }) { Name = "Reflection" },
+            new Group<PhysicalMaterial>(
+                Level(static material => material.Clearcoat),
+                Level(static material => material.ClearcoatRoughness),
+                Level(static material => material.Sheen),
+                Level(static material => material.SheenTint)) { Name = "Coat and sheen" },
+            new Group<PhysicalMaterial>(
+                Level(static material => material.OpacityIOR, s_ior) with { Name = "Refraction IOR" },
+                Level(static material => material.OpacityRoughness),
+                Level(static material => material.Alpha),
+                Row.Of(static (PhysicalMaterial material) => material.UseBaseColorAlpha)) { Name = "Transparency" },
+            new Group<PhysicalMaterial>(
+                Level(static material => material.Subsurface),
+                Color(static material => material.SubsurfaceScatteringColor) with { Name = "Scattering color" },
+                Distance<PhysicalMaterial>(static material => material.SubsurfaceScatteringRadius) with { Name = "Scattering radius" }) { Name = "Subsurface" },
+            new Group<PhysicalMaterial>(
+                Color(static material => material.Emission),
+                Level(static material => material.EmissionMultiplier, Scale.Free.Above(0d) with { Usual = Some((0d, 8d)) }) with { Name = "Strength" }) { Name = "Emission" })
+            .Map(static section => InStudio(section with { Folded = true })),
+    ];
 }

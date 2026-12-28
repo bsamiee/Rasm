@@ -287,13 +287,11 @@ internal static class MaterialGallery {
 
     // --- [RESULTS]
 
-    private static Option<HashSet<Guid>> Among(StudioState state) => Conversions.Present(state.Bench.Gallery.SelectionOnly && !state.Wearing.IsEmpty, state.Wearing);
-
     private static Seq<MaterialTile> Own(StudioState state) => (state.Materials.Map(MaterialTile.Of) + state.Gallery.Saved).Strict();
 
     private static FoundTiles Found(StudioState state, Option<string> words) {
         MaterialSearch asked = words.Fold(new MaterialSearch { Look = Query(state).Look(state.Gallery.Photo), Likeness = Query(state).Likeness }, static (search, typed) => search with { Words = typed });
-        Option<HashSet<Guid>> worn = Among(state);
+        Option<HashSet<Guid>> worn = Conversions.Present(state.Bench.Gallery.SelectionOnly && !state.Wearing.IsEmpty, state.Wearing);
         FoundTiles offered = new(Own(state).Filter(tile => tile.IsAmong(worn)) + MaterialTile.Stock);
         return state.Gallery.Catalog.Filter(_ => words.IsSome || asked.Look.IsSome)
             .Map(made => made.Bind(catalog => catalog.Find(asked, state.Gallery.Looks, worn, state.Finish.Map(held => (state.Identity, state.Title, held.Design))))
