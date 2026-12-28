@@ -128,6 +128,7 @@
     </Folder>
     <Folder Name="/tests/libs/dotnet/rhino/">
         <Project Path="tests/libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.Tests.csproj" Type="Rhino Tests" />
+        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Documents.Pure/Rasm.RhinoCommon.Documents.Pure.Tests.csproj" />
         <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.Tests.csproj" Type="Rhino Tests" />
         <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.Tests.csproj" Type="Rhino Tests" />
         <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Pure/Rasm.RhinoCommon.Pure.Tests.csproj" />
