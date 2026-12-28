@@ -9,6 +9,7 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "noise.h"
 #include "repeats.h"
 #endif
 
@@ -418,8 +419,8 @@ field_star_crack::piece(const uint key, const uint index) const -> Shard_piece {
         const float radius = rings[ring].radius;
         const Crack_sector sides = addressed(key, cell, radius);
         const float2 low = corner(sides.low, radius * pushed_out(sides.low));
-        const float2 chord = safe_normalize(corner(sides.high, radius * pushed_out(sides.high)) - low);
-        const float2 inward(-chord.y, chord.x);
+        const float2 line = safe_normalize(corner(sides.high, radius * pushed_out(sides.high)) - low);
+        const float2 inward(-line.y, line.x);
         return float3(inward, metal::dot(inward, low));
     };
     const int beneath = standing(end, lower - int(!passed(0U)) + int(passed(1U)), -1);
