@@ -101,33 +101,16 @@ extension EffectTextures {
         let whole = value.value.isFinite ? value.value : 0
         return switch (own, try limit?.whole(in: frame, into: &graph).amount(in: frame) ?? .even(1)) {
         case (.even(let own), .even(let limit)): EffectShare(value: whole * own * limit)
-        case (let own, let limit): EffectShare(value: whole, picture: try written(own.field.combined(.product, with: limit.field), in: frame, into: &graph))
+        case (let own, let limit): 
+            EffectShare(
+                value: whole, picture: try graph.prepared(own.field.combined(.product, with: limit.field), over: content(), like: destination, format: .r16Float, in: frame))
         }
-    }
-
-    private func written(_ field: Field, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let share = try graph.effectTexture(like: destination, format: .r16Float, label: "Effects.Share")
-        let content = try field.readsContent ? FieldPicture.texture(lightened(in: frame.context, into: &graph), holds: .color) : nil
-        let margin = frame.margin
-        let box = FieldBox(frame.bounds.size.extent + margin.lowHalf + margin.highHalf, at: -margin.lowHalf)
-        let passes = try Pass.fields([FieldTarget(field, into: share)], over: box, extent: frame.bounds.size.extent, time: frame.context.time, content: content).passes
-        try EffectLibrary.encode(passes, into: &graph, label: "Effects.Share")
-        return share
-    }
-
-    private func lightened(in context: EffectContext, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let source = try content()
-        let light = try graph.effectTexture(like: source, format: .rgba16Float, label: "Effects.Share.Light")
-        let mapping = ImagePresentation.ColorMapping(
-            from: metal_pixel_encoding(space: context.destination.stored(in: source.pixelFormat)), to: metal_pixel_encoding(space: .extendedLinearSRGB, alpha: .straight))
-        try graph.encode(ImagePresentation.copy(source, into: light, color: mapping))
-        return light
     }
 
     internal func settledLimit(in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> EffectLimit.Stated? {
         switch try (limit, limit?.amount(in: frame)) {
         case (let stated?, .following(let following)?) where following.field.readsContent:
-            let raster = try Coverage.Raster(written(following.answered, in: frame, into: &graph))
+            let raster = try Coverage.Raster(graph.prepared(following.answered, over: content(), like: destination, format: .r16Float, in: frame))
             return EffectLimit.Stated(limit: EffectLimit(blend: stated.limit.blend, space: stated.limit.space, keepsReach: stated.limit.keepsReach), raster: raster)
         case (let stated, _): return stated
         }
