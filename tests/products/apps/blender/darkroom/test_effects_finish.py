@@ -135,7 +135,7 @@ def test_film_damage_marks_nothing_when_off_and_closes_the_gate_over_the_corners
 
     entry = place_effect(camera_scene, damage_mod.film_damage)
     defaults = inputs.valued(settled(inputs.captured(addon, entry)))
-    off = {**defaults, **{f"{part}_use": False for part in ("dust", "scratches", "hairs", "weave", "gate")}}
+    off = {**defaults, **dict.fromkeys(("dust", "scratches", "hairs", "weave", "gate"), False)}
     gated = {**off, "gate": True, "gate_inset": 0.25, "gate_radius": 0.0, "gate_feather": 0.0, "gate_roughness": 0.0, "gate_color": (0.0, 0.0, 0.0, 1.0)}
     first, second = (numpy.full((12, 12, 4), (*rgb, 1.0), dtype=numpy.float32) for rgb in ((0.6, 0.5, 0.4), (0.2, 0.3, 0.4)))
 

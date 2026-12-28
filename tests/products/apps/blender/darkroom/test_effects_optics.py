@@ -179,8 +179,8 @@ def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(
     """Transform refuses crossed corner pins and perspective tilt on an orthographic camera."""
     inputs = extension.module(entered.__module__)
 
-    warps_mod = extension.module("effects.optics.warps")
-    transform_entry = place_effect(camera_scene, warps_mod.transform)
+    transform = extension.module("effects.optics.transform").transform
+    transform_entry = place_effect(camera_scene, transform)
 
     uniform = numpy.full((12, 16, 4), (0.2, 0.4, 0.6, 1.0), dtype=numpy.float32)
     uniform[4:7, 9:11, :3] = (0.7, 0.1, 0.3)
@@ -193,7 +193,7 @@ def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(
             {"corner_pin": True, "corner_pin_top_left": (0.0, 1.0), "corner_pin_top_right": (1.0, 0.0), "corner_pin_bottom_right": (1.0, 1.0), "corner_pin_bottom_left": (0.0, 0.0)},
         )
     )
-    refused(warps_mod.transform.checked(addon, camera_scene, Some(transform_entry)), extension.vendored(Reason).OUTSIDE)
+    refused(transform.checked(addon, camera_scene, Some(transform_entry)), extension.vendored(Reason).OUTSIDE)
 
     settled(inputs.entered(addon, transform_entry, {"corner_pin": False, "perspective_heading": 0.25}))
     camera = camera_scene.camera
@@ -201,9 +201,9 @@ def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(
     cam_data = camera.data
     assert isinstance(cam_data, bpy.types.Camera)
     cam_data.type = "ORTHO"
-    refused(warps_mod.transform.checked(addon, camera_scene, Some(transform_entry)), extension.vendored(Reason).UNMET)
+    refused(transform.checked(addon, camera_scene, Some(transform_entry)), extension.vendored(Reason).UNMET)
     cam_data.type = "PERSP"
-    settled(warps_mod.transform.checked(addon, camera_scene, Some(transform_entry)))
+    settled(transform.checked(addon, camera_scene, Some(transform_entry)))
 
 
 def test_flares_and_fog_refuse_invalid_sources_and_cameras_and_emit_nonnegative_light(

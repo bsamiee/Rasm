@@ -47,7 +47,7 @@ from .effects.optics.light_leak import light_leak
 from .effects.optics.particles import particles
 from .effects.optics.projections import kaleidoscope, panorama, polar_coordinates, tile
 from .effects.optics.shapes import gradient, letterbox, lightning, shape
-from .effects.optics.warps import transform
+from .effects.optics.transform import transform
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 

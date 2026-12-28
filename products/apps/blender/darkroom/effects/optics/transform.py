@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from functools import reduce
-from itertools import starmap
 from math import log2, pi, radians
 from operator import mul
 from typing import Annotated, Final, override
@@ -77,7 +76,7 @@ class CameraShake(msgspec.Struct, frozen=True, kw_only=True):
     """Unsteady hand or a rough ride, the same on every render of a seed."""
 
     use: PanelToggle = False
-    position: Annotated[Input[tuple[NonNegative, NonNegative]], msgspec.Meta(description="Farthest shift sideways and upward in frame fractions")] = (0.01, 0.01)
+    position: Annotated[Input[tuple[NonNegative, NonNegative]], msgspec.Meta(description="Farthest shift sideways and upward over greater frame side")] = (0.01, 0.01)
     rotation: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest turn about the frame center", extra={"unit": "rad"})] = radians(1.0)
     scale: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest zoom in stops")] = log2(1.02)
     seed: Input[Seed] = 0
@@ -149,12 +148,15 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
             frame: Frame the picture is placed in.
             offset: Moment in shutter lengths from the frame.
             seconds: The same moment in seconds.
+
+        Returns:
+            The placement, with the shake and then the movement of the exposure on top.
         """
         placed, shake, blur = self.placement, self.shake, self.motion_blur
         time = math("MULTIPLY_ADD", seconds, shake.clock.speed, shake.clock.time())
         x, y, angle, stops = (shake.noise.evolving(combine_xyz(time + origin(shake.seed, float(stream(CameraShake, axis)))["X"]), 0.0) * 2.0 - 1.0 for axis in range(4))
         shaken = frame.placement(
-            switch(shake.use, (0.0, 0.0, 0.0), vector_math("MULTIPLY", combine_xyz(x, y), shake.position)),
+            switch(shake.use, (0.0, 0.0, 0.0), vector_math("DIVIDE", vector_math("MULTIPLY", combine_xyz(x, y), shake.position), frame.extent)),
             switch(shake.use, 0.0, angle * shake.rotation),
             switch(shake.use, 1.0, 2.0 ** (stops * shake.scale)),
             (0.0, 0.0, 0.0),
@@ -202,10 +204,8 @@ def checked(addon: Addon, scene: bpy.types.Scene, entry: Option[bpy.types.SceneC
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-STILL: Final = frozenset(starmap(item_key, ((Transform.extension,), (Transform.shake, CameraShake.use), (Transform.motion_blur, MotionBlur.use))))
-POSES: Final = ShutterPoses(
-    sockets=tuple(socket for socket in Interface.from_record(Transform()).socket_items("INPUT") if socket.key not in STILL and not socket.key.startswith(item_key(Transform.corner_pin)))
-)
+FIXED: Final = (item_key(Transform.extension), item_key(Transform.corner_pin))
+POSES: Final = ShutterPoses(sockets=tuple(socket for socket in Interface.from_record(Transform()).socket_items("INPUT") if not socket.key.startswith(FIXED)))
 transform: Final = CompositorEffect(
     Transform,
     mix=Mix.RESULT,
