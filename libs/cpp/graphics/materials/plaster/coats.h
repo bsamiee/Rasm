@@ -48,7 +48,11 @@ typedef struct ROLE(finish, 1.0F) material_plaster_coat {
     float tear PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Distance the tool runs off its path when grit catches under it") USUAL(0.0F, 0.004F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between the batches of one day and the next, where the tool states how far a day reached")
         USUAL(0.0F, 0.08F);
-    float age PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Years since it was laid where it is younger than its wall, as a repair is, 0 for one as old") USUAL(0.0F, 200.0F);
+    float age PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Years since it was laid where it is younger than its wall, as a repair is, which covers what had fallen by then, 0 for one as old")
+        USUAL(0.0F, 200.0F);
+#ifdef __METAL_VERSION__
+    auto laid(const Surface_state ground, const Layer_loss torn) const -> struct Plaster_sample;
+#endif
     STAGE
 } material_plaster_coat;
 
@@ -60,20 +64,28 @@ typedef struct ROLE(substance, 1.0F) material_plaster {
 
 #ifdef __METAL_VERSION__
 
+struct Plaster_sample {
+    Surface_state state;
+    Layer_loss torn MEANING("Where the coat fell, taking every later one with it");
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COAT]
 
 static inline auto plaster_support(const Surface_state ground, const Dual<2> area) -> Dual<2> { return mix(ground.height, ground.coat, area, 1.0F); }
 
-[[gnu::always_inline]] inline auto material_plaster_coat::operator()(const Surface_state ground) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_plaster_coat::laid(const Surface_state ground, const Layer_loss torn) const -> Plaster_sample {
+    constexpr float softest = 0.05F;
     const auto plastered = [&] {
+        const Layer_loss beneath = age > 0.0F ? Layer_loss{} : torn;
         const auto shrunk = with<&material_shrinkage::depth>(drying, thickness);
         const material_fractures checks = shrunk.active() ? shrunk.cracks() : material_fractures{};
         const Fractured split = shrunk.active() ? fractures(checks, ground.site) : Fractured{.edge = INFINITY, .stock = ground.site};
-        const bool laid = metal::isfinite(ground.bed.value);
-        const Dual<2> hollow = laid ? max(ground.bed - ground.coat, 0.0F) : Dual<2>();
-        const Dual<2> fill = laid ? (ground.bed - ground.coat) * leveling : Dual<2>();
+        const bool bedded = metal::isfinite(ground.bed.value);
+        const Dual<2> sunk = bedded ? (ground.bed - ground.coat) * (1.0F - beneath.share) : Dual<2>();
+        const Dual<2> hollow = max(sunk, 0.0F);
+        const Dual<2> fill = sunk * leveling;
         const Surface_state thrown = mix(unformed(split.stock).with<&Surface_state::coat>(thickness + fill));
         const float peak = mix.crest();
         const auto dragged = [&] {
@@ -94,8 +106,9 @@ static inline auto plaster_support(const Surface_state ground, const Dual<2> are
         const Surface_state trowelled =
             thrown.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::constituent>(paste, deposit, deposit, ground.constituent + 1U);
 
-        const Layer_hold hold{.thickness = (deposit + fill) / thickness, .rate = metal::exp(-fibers.tie) * thickness / (hollow + thickness)};
-        const Layer_loss fallen = detachment.age + detachment.share > 0.0F ? detachment.lost(ground, checks, split, hold) : Layer_loss{};
+        const float crumbled = material_texel_unformed().hardness / metal::max(ground.hardness.value, softest);
+        const Layer_hold hold{.thickness = (deposit + fill) / thickness, .rate = metal::exp(-fibers.tie) * crumbled * thickness / (hollow + thickness)};
+        const Layer_loss fallen = (detachment.age + detachment.share > 0.0F ? detachment.lost(ground, checks, split, hold) : Layer_loss{}).joined(beneath);
         const Layer_loss lifted = drums.share * drums.radius > 0.0F ? fallen.joined(drums(ground.site, metal::float3x3(0.0F), branch(mix.seed, 4U))) : fallen;
         const auto cut = [&] {
             const Dual<2> border = figure(ground.site);
@@ -129,39 +142,45 @@ static inline auto plaster_support(const Surface_state ground, const Dual<2> are
         const float worn = metal::saturate(safe_div(dry.value - remaining.value, metal::max(dry.value, 0.0F))) * hand.cover.value;
         const Dual<2> set = thrown.hardness + (1.0F - thrown.hardness) * thrown.hardness * closed;
         const float bared = loss.share.value > 0.5F ? metal::min(ground.age, loss.since) : ground.age;
-        return coated.with<&Surface_state::surface,
+        const Surface_state finished = coated.with<&Surface_state::surface,
             &Surface_state::height,
             &Surface_state::coat,
             &Surface_state::bed,
             &Surface_state::pores,
             &Surface_state::moisture,
+            &Surface_state::deposit,
             &Surface_state::wear,
             &Surface_state::hardness,
             &Surface_state::pieces,
             &Surface_state::age>(metal::all(path > 0.0F) ? veiled() : coated.surface,
             plaster_support(ground, area) + rise,
             ground.coat + rise,
-            (laid ? ground.bed : ground.coat).without_unresolved_variance() + thickness,
+            (bedded ? ground.bed : ground.coat).without_unresolved_variance() + thickness,
             ground.pores + (thrown.pores * (1.0F - closed) - ground.pores) * area,
             max(ground.moisture.field(), thrown.moisture.field() * area),
+            ground.deposit * (1.0F - area.value),
             metal::max(ground.wear, worn),
             ground.hardness + (set - ground.hardness) * area,
             shrunk.active() && area.value > 0.5F ? checks.parted(ground, split).pieces : ground.pieces,
             age > 0.0F && area.value > 0.5F ? age : bared);
+        return Plaster_sample{finished, {.share = lifted.share, .inside = lifted.inside, .since = lifted.since}};
     };
-    return thickness > 0.0F ? plastered() : ground;
+    return thickness > 0.0F ? plastered() : Plaster_sample{ground, torn};
 }
+
+[[gnu::always_inline]] inline auto material_plaster_coat::operator()(const Surface_state ground) const -> Surface_state { return laid(ground, {}).state; }
 
 // --- [PLASTER]
 
 inline auto material_plaster::operator()(const Surface_state held) const -> Surface_state {
     const Steps<material_plaster_coats> layers;
-    const auto coated = [&](const uint index, const Surface_state& ground) {
+    const auto coated = [&](const uint index, const Plaster_sample& below) {
         const float buried = fold(layers, 0.0F, [&](const uint next, const float depth) { return next > index ? depth + coats[next].thickness : depth; });
         const auto weathered = with<&Surface_surroundings::worn>(held.surroundings, max(held.surroundings.worn - buried, 0.0F));
-        return coats[index](ground.with<&Surface_state::surroundings>(weathered));
+        const Plaster_sample sample = coats[index].laid(below.state.with<&Surface_state::surroundings, &Surface_state::deposit>(weathered, held.deposit), below.torn);
+        return Plaster_sample{sample.state.with<&Surface_state::deposit>(metal::min(sample.state.deposit, below.state.deposit)), sample.torn};
     };
-    const Surface_state faced = fold(layers, held, coated).with<&Surface_state::surroundings>(held.surroundings);
+    const Surface_state faced = fold(layers, Plaster_sample{held, {}}, coated).state.with<&Surface_state::surroundings>(held.surroundings);
     return dash.aggregate.packing.volume > 0.0F ? dash.settled({faced, {}}, dash.exposure.recess, dash.exposure.hold) : faced;
 }
 
