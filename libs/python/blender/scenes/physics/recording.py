@@ -18,14 +18,15 @@ from numpy.typing import NDArray
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached
 from rasm.bindings.values import Records
-from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph, SceneFrame
+from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
 from rasm.datablocks.evaluation.geometry import evaluated_mesh
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.values import length_scale
 from rasm.physics.settings import BODY, BoxSide, FluidBody, FluidDomain, FluidFuel, FluidPart, FluidRole, FluidShape, FluidSource, Medium, PART, SOURCE, SourceKind
 from rasm.physics.shapes import MeshField, Surface
 from rasm.physics.volumes import DOMAIN
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.hashes import content_hash
 from rasm.records.progress import continued
 from rasm.solvers.simulations import SolverLibrary
@@ -55,7 +56,7 @@ class Box(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, item: bpy.types.Object, scale: float, /) -> Outcome[Self]:
         """Reads the bounds of an object, a fault for one without a volume."""
         corners = numpy.asarray(item.bound_box, dtype=numpy.float64)
-        unit = scale * numpy.asarray(item.matrix_world.to_scale(), dtype=numpy.float64)
+        unit = scale * numpy.asarray(item.matrix_world.decompose()[2], dtype=numpy.float64)
         ends = numpy.sort(numpy.stack((corners.min(axis=0), corners.max(axis=0))) * unit, axis=0)
         size = ends[1] - ends[0]
         if not (size > 0.0).all():
@@ -99,6 +100,7 @@ class _Row(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     values: Mapping[str, object]
     fields: Mapping[str, object] = MappingProxyType({})
     dyed: bool = False
+    burning: bool = False
 
 
 class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -106,7 +108,8 @@ class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     scene: Mapping[str, object]
     dyed: bool
-    placements: Mapping[str, Matrix]
+    burning: bool
+    placements: Mapping[int, Matrix]
     location: Vector
     travel: Vector | None
 
@@ -114,49 +117,57 @@ class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """What reads the objects of a scene at the frame it stands at."""
 
-    scene: bpy.types.Scene
-    view_layer: bpy.types.ViewLayer
-    domain: bpy.types.Object
+    scene: IdReference[bpy.types.Scene]
+    layer: int
+    domain: IdReference[bpy.types.Object]
     settings: Attached[FluidDomain]
     sources: Attached[FluidSource]
     bodies: Attached[FluidBody]
-    parts: tuple[tuple[bpy.types.Object, FluidRole], ...]
+    parts: Attached[FluidPart]
     records: Records
     box: Box
     step: float
-    fuel: FluidFuel | None
+    scale: float
+    cell: float
+    medium: Medium
+    span: range
+    first: int
+    stride: int
+    refinement: int
+    closed: frozenset[str]
+    use_velocity: bool
+    fuel: FluidFuel
     surfaces: dict[Surface, Surface]
-
-    @property
-    def scale(self) -> float:
-        """Meters of a unit of the scene."""
-        return length_scale(self.scene)
-
-    @property
-    def cell(self) -> float:
-        """Meters of a cell of the motion."""
-        return max(self.box.size) / self.settings.struct(self.domain).cells
 
     @property
     def air(self) -> float:
         """Kelvin of what fills the box."""
-        return self.look("simulation_air", self.settings.struct(self.domain).medium.lower())["temperature"][0]
+        return self.look("simulation_air", self.medium.name.lower())["temperature"][0]
 
     def look(self, record: str, name: str, /) -> Mapping[str, tuple[float, ...]]:
         """Reads the numbers of a look of the solver by member, those at 0 left out."""
         values = self.records.listing.descriptions[record].presets[name].values
         return {path: tuple(lane for lane in lanes if lane is not None) for path, lanes in values.items()}
 
-    def moment(self, before: _Moment | None, graph: bpy.types.Depsgraph, /) -> Outcome[_Moment]:
+    def sample(self, frame: SceneFrame, before: _Moment | None, /) -> Outcome[_Moment]:
+        """Reads a step and restores the artist's frame and camera before the next event."""
+
+        def read(scene: bpy.types.Scene, domain: bpy.types.Object) -> Outcome[_Moment]:
+            found = next((layer for layer in scene.view_layers if layer.as_pointer() == self.layer), None)
+            return present(scene, bpy.types.ViewLayer, found).bind(lambda layer: evaluate_frames(layer, (frame,), partial(self.moment, scene, layer, domain, before)).map(lambda values: values[0]))
+
+        return combined(self.scene.resolve(), self.domain.resolve()).bind(read)
+
+    def moment(self, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, box: bpy.types.Object, before: _Moment | None, graph: bpy.types.Depsgraph, /) -> Outcome[_Moment]:
         """States the scene of the solver at the frame Blender stands at, moved from the step before."""
-        domain = self.domain.evaluated_get(graph)
+        domain = box.evaluated_get(graph)
         location, rotation, _ = domain.matrix_world.decompose()
         inverse = Matrix.Scale(self.scale, 4) @ Matrix.LocRotScale(location, rotation, None).inverted()
         travel = Vector((0.0, 0.0, 0.0)) if before is None else (location - before.location) * self.scale / self.step
         pull = Vector((0.0, 0.0, 0.0)) if before is None or before.travel is None else (travel - before.travel) / self.step
         settings, back = self.settings.struct(domain), rotation.inverted()
-        gravity = Vector(self.scene.gravity) if self.scene.use_gravity else Vector((0.0, 0.0, 0.0))
-        medium = settings.medium.lower()
+        gravity = Vector(scene.gravity) if scene.use_gravity else Vector((0.0, 0.0, 0.0))
+        medium = self.medium.name.lower()
         fluid = {
             "base": medium,
             "gravity": _three(back @ (gravity - pull)),
@@ -167,46 +178,62 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             "confinement": settings.swirl,
         }
 
-        def placed(index: int, item: bpy.types.Object, role: FluidRole) -> Outcome[tuple[str, FluidRole, Matrix, _Row | None]]:
+        chosen = self.settings.struct(box).objects
+        members = None if chosen is None else frozenset(chosen.all_objects)
+        held = (item for item in layer.objects if item != box and (members is None or item in members) and self.parts.stored(item))
+        visible = (item for item in held if item.visible_get(view_layer=layer))
+        roles = ((item, FluidRole(self.parts.struct(item.evaluated_get(graph)).role)) for item in visible)
+        taking = tuple((item, role) for item, role in roles if role in {FluidRole.SOURCE, FluidRole.BODY})
+
+        def placed(index: int, item: bpy.types.Object, role: FluidRole) -> Outcome[tuple[int, FluidRole, Matrix, _Row | None]]:
             live = item.evaluated_get(graph)
             placement, build = inverse @ live.matrix_world, partial(self._source, index) if role is FluidRole.SOURCE else self._body
-            earlier = None if before is None else before.placements.get(item.name_full)
-            return build(live, graph, placement, earlier).map(lambda row: (item.name_full, role, placement, row))
+            earlier = None if before is None else before.placements.get(item.session_uid)
+            return build(live, graph, placement, earlier).map(lambda row: (item.session_uid, role, placement, row))
 
-        def stated(found: tuple[tuple[str, FluidRole, Matrix, _Row | None], ...]) -> _Moment:
+        def stated(found: tuple[tuple[int, FluidRole, Matrix, _Row | None], ...]) -> Outcome[_Moment]:
             sources, bodies = (tuple(row for _, role, _, row in found if role is wanted and row is not None) for wanted in (FluidRole.SOURCE, FluidRole.BODY))
+            burning = any(row.burning for row in sources)
+            if burning and self.medium is not Medium.AIR:
+                return Error(Fault.of(Reason.OUTSIDE, box, self.medium, member="a box of air, as nothing burns in water"))
             fields = {name: noise for row in sources for name, noise in row.fields.items()}
             scene = {
                 "base": None,
                 "fluid": fluid,
                 "air": medium,
-                "fuel": {"base": None} if self.fuel is None else self.fuel.name.lower(),
                 **({"fields": fields} if fields else {}),
                 "sources": tuple(row.values for row in sources),
                 "bodies": tuple(row.values for row in bodies),
             }
-            return _Moment(
-                scene=scene, dyed=any(row.dyed for row in sources), placements={name: placement for name, _, placement, _ in found}, location=location, travel=None if before is None else travel
+            return Ok(
+                _Moment(
+                    scene=scene,
+                    dyed=any(row.dyed for row in sources),
+                    burning=burning,
+                    placements={uid: placement for uid, _, placement, row in found if row is not None},
+                    location=location,
+                    travel=None if before is None else travel,
+                )
             )
 
-        return accumulated(placed(index, item, role) for index, (item, role) in enumerate(self.parts)).map(stated)
+        return accumulated(placed(index, item, role) for index, (item, role) in enumerate(taking)).bind(stated)
 
-    def recording(self, moments: tuple[_Moment, ...], /, *, first: int, stride: int) -> Recording:
+    def recording(self, moments: tuple[_Moment, ...], /) -> Recording:
         """States what the solver is made from, and which quantities the frames hold."""
-        settings, dyed = self.settings.struct(self.domain), any(moment.dyed for moment in moments)
-        burning = ("temperature", "burning") if self.fuel is not None else ()
-        quantities = ("smoke", *burning, *(("color",) if dyed else ()), *(("motion",) if settings.use_velocity else ()))
+        dyed = any(moment.dyed for moment in moments)
+        burning = ("temperature", "burning") if any(moment.burning for moment in moments) else ()
+        quantities = ("smoke", *burning, *(("color",) if dyed else ()), *(("motion",) if self.use_velocity else ()))
         numbers = self.records.listing.interface.cases["simulation_quantity"]
         tracked = sum(1 << numbers[name] for name in quantities if name in {"color", "motion"})
-        lower, upper = (tuple("closed" if side in settings.closed else "open" for side in sides) for sides in (_FIRST_SIDES, _LAST_SIDES))
-        resolution = {"cell": self.cell, "refinement": settings.refinement, "courant": _COURANT, "steps": _STEPS, "cycles": _CYCLES}
+        lower, upper = (tuple("closed" if side in self.closed else "open" for side in sides) for sides in (_FIRST_SIDES, _LAST_SIDES))
+        resolution = {"cell": self.cell, "refinement": self.refinement, "courant": _COURANT, "steps": _STEPS, "cycles": _CYCLES}
         return Recording(
             box=self.box,
             made={"domain": {"origin": self.box.origin, "size": self.box.size, "lower": lower, "upper": upper}, "resolution": resolution},
-            moments=tuple({**moment.scene, "tracked": tracked} for moment in moments),
+            moments=tuple({**moment.scene, "fuel": self.fuel.name.lower() if burning else {"base": None}, "tracked": tracked} for moment in moments),
             step=self.step,
-            first=first,
-            stride=stride,
+            first=self.first,
+            stride=self.stride,
             quantities=quantities,
             air=self.air,
         )
@@ -230,7 +257,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         rates = {part: given(look[f"rates.{part}"][0]) for part in ("temperature", "smoke") if f"rates.{part}" in look}
         match kind:
-            case SourceKind.FIRE if self.fuel is not None:
+            case SourceKind.FIRE:
                 heat = self.look("simulation_fuel", self.fuel.name.lower())["heat"][0]
                 gives = {"rates": {**rates, "fuel": given(amount * _burner(source.flame_height * self.scale, extent) / heat)}}
             case SourceKind.SMOKE:
@@ -245,7 +272,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         fields = {name: {**noise, "octaves": {"detail": 0.0, "roughness": 0.5, "lacunarity": 2.0}}} if source.patches > 0.0 and gives else {}
         row = {"base": _LOOKS[kind], **gives, **(moving if velocity.length > 0.0 else {})}
         shaped = Ok(None) if amount == 0.0 else self._shaped(item, graph, placement, FluidShape(source.shape), source.growth)
-        return shaped.map(lambda shape: None if shape is None else _Row(values={**row, "shape": shape}, fields=fields, dyed=dyed))
+        return shaped.map(lambda shape: None if shape is None else _Row(values={**row, "shape": shape}, fields=fields, dyed=dyed, burning=kind is SourceKind.FIRE))
 
     def _body(self, item: bpy.types.Object, graph: bpy.types.Depsgraph, placement: Matrix, before: Matrix | None, /) -> Outcome[_Row | None]:
         """States how an object stands in the way, nothing while it stands outside."""
@@ -263,11 +290,11 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         grown = extent + Vector((reach, reach, reach))
         corners = numpy.asarray([tuple(placement @ Vector(corner)) for corner in _corners(item)], dtype=numpy.float64)
         ends = numpy.stack((corners.min(axis=0) - reach, corners.max(axis=0) + reach))
-        if not self.box.holds(ends):
+        if not self.box.holds(ends) or (isinstance(item.data, bpy.types.Mesh) and not item.data.vertices):
             return Ok(None)
         solid = isinstance(item.data, bpy.types.Mesh | bpy.types.Curve | bpy.types.MetaBall) and (reach > 0.0 or min(extent) > 0.0)
         if kind is FluidShape.MESH and solid:
-            return self._surface(item, graph, placement, ends).map(lambda found: self._measuring(*found, ends, reach).shape)
+            return self._surface(item, graph, placement, ends).map(lambda found: self._measuring(*found, ends, reach).shape if len(found[0].triangles) else None)
         radius = min(grown) if kind is FluidShape.BALL else 0.0
         return Ok({"center": _three(middle), "extent": _three(grown), "radius": radius, "turn": (turn.x, turn.y, turn.z, turn.w)})
 
@@ -301,52 +328,56 @@ def recorded(addon: Addon, scene: bpy.types.Scene, view_layer: bpy.types.ViewLay
     """Reads every step of a simulation, and puts the scene back at its frame. An object takes part while the view layer shows it, one that a render alone hides included.
 
     Returns:
-        Recording, or a fault for a box without a volume, fire in water, a mesh that cannot be read or an install without the listing of the solver.
-
-    Yields:
-        Share of the steps read.
+        Steps yielding the share read and returning the recording, or a fault for a scene in playback, a box without a volume, fire in water, an unreadable mesh or a missing solver listing.
     """
-    return (yield from continued(_reader(addon, scene, view_layer, domain), _recording))
 
-
-def _recording(reader: _Reader, /) -> Generator[float, None, Outcome[Recording]]:
-    """Reads the steps one after the other, each moved from the one before."""
-    scene, settings = reader.scene, reader.settings.struct(reader.domain)
-    rate, stride = scene.render.fps / scene.render.fps_base, settings.substeps
-    lead = math.ceil(settings.lead * rate)
-    count, start = (lead + scene.frame_end - scene.frame_start) * stride + 1, scene.frame_start - lead
-    moments = list[_Moment]()
-    with ExitStack() as restore:
-        SceneFrame.preserve(restore, scene)
-        for index in range(count):
-            SceneFrame(start + index // stride, index % stride / stride).apply(scene)
-            read = evaluated_depsgraph(reader.view_layer).bind(partial(reader.moment, moments[-1] if moments else None))
-            if isinstance(read, Error):
-                return read
-            moments.append(read.ok)
-            yield (index + 1) / count
-    return Ok(reader.recording(tuple(moments), first=lead * stride, stride=stride))
-
-
-def _reader(addon: Addon, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, domain: bpy.types.Object, /) -> Outcome[_Reader]:
-    """Finds the objects that take part, and the box."""
-
-    def built(records: Records, parts: Attached[FluidPart], settings: Attached[FluidDomain], sources: Attached[FluidSource], bodies: Attached[FluidBody], box: Box) -> Outcome[_Reader]:
-        chosen = settings.struct(domain).objects
-        held = view_layer.objects if chosen is None else (item for item in chosen.all_objects if item.name in view_layer.objects)
-        roles = tuple((item, FluidRole(parts.struct(item).role)) for item in held if item != domain)
-        taking = tuple((item, role) for item, role in roles if role in {FluidRole.SOURCE, FluidRole.BODY})
-        burns = any(role is FluidRole.SOURCE and sources.struct(item).kind == SourceKind.FIRE for item, role in taking)
-        if burns and settings.struct(domain).medium != Medium.AIR:
-            return Error(Fault.of(Reason.OUTSIDE, domain, settings.struct(domain).medium, member="a box of air, as nothing burns in water"))
-        step = scene.render.fps_base / (scene.render.fps * settings.struct(domain).substeps)
-        fuel = FluidFuel(settings.struct(domain).fuel) if burns else None
-        return Ok(
-            _Reader(scene=scene, view_layer=view_layer, domain=domain, settings=settings, sources=sources, bodies=bodies, parts=taking, records=records, box=box, step=step, fuel=fuel, surfaces={})
+    def built(records: Records, parts: Attached[FluidPart], settings: Attached[FluidDomain], sources: Attached[FluidSource], bodies: Attached[FluidBody], box: Box) -> _Reader:
+        held = settings.struct(domain)
+        rate = scene.render.fps / scene.render.fps_base
+        lead = math.ceil(held.lead * rate)
+        return _Reader(
+            scene=IdReference.of(scene),
+            layer=view_layer.as_pointer(),
+            domain=IdReference.of(domain),
+            settings=settings,
+            sources=sources,
+            bodies=bodies,
+            parts=parts,
+            records=records,
+            box=box,
+            step=1.0 / (rate * held.substeps),
+            scale=scale,
+            cell=max(box.size) / held.cells,
+            span=range(scene.frame_start - lead, scene.frame_end + 1),
+            first=lead * held.substeps,
+            stride=held.substeps,
+            closed=frozenset(held.closed),
+            refinement=held.refinement,
+            use_velocity=held.use_velocity,
+            medium=Medium(held.medium),
+            fuel=FluidFuel(held.fuel),
+            surfaces={},
         )
 
-    box = Box.of(domain, length_scale(scene))
-    return combined(Records.read(SolverLibrary.shipped), PART.bound(addon), DOMAIN.bound(addon), SOURCE.bound(addon), BODY.bound(addon), box).bind(built)
+    scale = length_scale(scene)
+    reader = combined(Records.read(SolverLibrary.shipped), PART.bound(addon), DOMAIN.bound(addon), SOURCE.bound(addon), BODY.bound(addon), Box.of(domain, scale)).map(built)
+    return continued(reader, partial(_recording, addon))
+
+
+def _recording(addon: Addon, reader: _Reader, /) -> Generator[float, None, Outcome[Recording]]:
+    """Reads detached steps, returning control only after the scene is restored."""
+    start, stride = reader.span.start, reader.stride
+    count = (len(reader.span) - 1) * stride + 1
+    moments = list[_Moment]()
+    for index in range(count):
+        if addon.scheduler.playing or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW"):
+            return Error(Fault.of(Reason.UNMET, reader.scene, member="a stopped timeline and no render while reading smoke"))
+        read = reader.sample(SceneFrame(start + index // stride, index % stride / stride), moments[-1] if moments else None)
+        if isinstance(read, Error):
+            return read
+        moments.append(read.ok)
+        yield (index + 1) / count
+    return Ok(reader.recording(tuple(moments)))
 
 
 def _burner(height: float, extent: Vector, /) -> float:

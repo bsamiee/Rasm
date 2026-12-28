@@ -34,6 +34,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import bound_corners
 from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.meshes import write_mesh
 from rasm.datablocks.objects import create_object
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
@@ -50,7 +51,7 @@ from rasm.records.progress import continued, portion, threaded
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SOLVERS: Final[Resource[LRUCache[int, FluidSolver]]] = Resource(made=lambda _addon: nullcontext(LRUCache(2)), renewed=lambda _held: LRUCache(2))
+SOLVERS: Final[Resource[LRUCache[IdReference[bpy.types.Object], FluidSolver]]] = Resource(made=lambda _addon: nullcontext(LRUCache(2)), renewed=lambda _held: LRUCache(2))
 """The boxes this Mac solved last, which hold up to a gigabyte of the GPU each, until another file opens."""
 
 _AROUND: Final = 1.5
@@ -70,28 +71,32 @@ class _Solve(msgspec.Struct, frozen=True, eq=False):
     """One solve of a box: the scene read, the solver run on a thread of its own, and the frames shown."""
 
     addon: Addon
-    scene: bpy.types.Scene
-    layer: bpy.types.ViewLayer
-    box: bpy.types.Object
+    scene: IdReference[bpy.types.Scene]
+    box: IdReference[bpy.types.Object]
+    path: Path
+    start: int
+    earlier: tuple[Path, ...]
 
-    def steps(self) -> Generator[float, None, Outcome[OperatorResult]]:
+    def steps(self, reading: Generator[float, None, Outcome[Recording]], /) -> Generator[float, None, Outcome[OperatorResult]]:
         """Reads, solves and shows, the last as one undo step."""
-        settings = DOMAIN.read(self.addon, self.box)
-        return (yield from continued(settings.bind(lambda held: frames_folder(self.box, held).map(lambda folder: (held, folder))), lambda pair: self._run(*pair)))
-
-    def _run(self, settings: FluidDomain, folder: PurePosixPath, /) -> Generator[float, None, Outcome[OperatorResult]]:
-        solver = SOLVERS[self.addon].setdefault(self.box.session_uid, FluidSolver())
-        recording = yield from portion(recorded(self.addon, self.scene, self.layer, self.box), start=0.0, share=0.1)
-        solved = yield from portion(
-            continued(recording, lambda held: threaded(solver.frames(held, Path(bpy.path.abspath(str(folder))), *shown_folder(self.addon, self.box).to_list()))), start=0.1, share=0.9
-        )
+        recording = yield from portion(reading, start=0.0, share=0.1)
+        if isinstance(recording, Error):
+            return recording
+        solver = SOLVERS[self.addon].setdefault(self.box, FluidSolver())
+        solved = yield from portion(threaded(solver.frames(recording.ok, self.path, *self.earlier)), start=0.1, share=0.9)
         yield 1.0
-        return combined(recording, solved).bind(lambda held, path: self._shown(settings, folder / path.name, held))
+        return combined(self.scene.resolve(), self.box.resolve(), solved).bind(partial(self._shown, recording.ok))
 
-    def _shown(self, settings: FluidDomain, folder: PurePosixPath, recording: Recording, /) -> Outcome[OperatorResult]:
+    def _shown(self, recording: Recording, scene: bpy.types.Scene, box: bpy.types.Object, path: Path, /) -> Outcome[OperatorResult]:
         count = len(recording.frames)
-        shown = show_frames(self.addon, self.scene, self.box, settings, folder, count, recording.quantities)
-        return shown.map(lambda _: Finished(reports=(("INFO", f"Solved {count} frames"),)))
+
+        def shown(settings: FluidDomain, folder: PurePosixPath) -> Outcome[OperatorResult]:
+            if scene.frame_start != self.start or Path(bpy.path.abspath(str(folder))) != self.path or _role(self.addon, box) is not FluidRole.DOMAIN:
+                return Error(Fault.of(Reason.UNMET, box, member="the box, start frame and folder of this solve"))
+            made = show_frames(self.addon, scene, box, settings, folder / path.name, count, recording.quantities)
+            return made.map(lambda _: Finished(reports=(("INFO", f"Solved {count} frames"),)))
+
+        return DOMAIN.read(self.addon, box).bind(lambda settings: frames_folder(box, settings).bind(partial(shown, settings)))
 
 
 class SmokeAndFire(msgspec.Struct, frozen=True, kw_only=True):
@@ -261,8 +266,17 @@ def smoke_solve(call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
         Share of the work done.
     """
     addon, context = call.addon, call.context
+
+    def prepared(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, box: bpy.types.Object) -> Outcome[Generator[float, None, Outcome[OperatorResult]]]:
+        def steps(folder: PurePosixPath) -> Generator[float, None, Outcome[OperatorResult]]:
+            path = Path(bpy.path.abspath(str(folder)))
+            solve = _Solve(addon, IdReference.of(scene), IdReference.of(box), path, scene.frame_start, tuple(shown_folder(addon, box).to_list()))
+            return solve.steps(recorded(addon, scene, layer, box))
+
+        return DOMAIN.read(addon, box).bind(lambda settings: frames_folder(box, settings)).map(steps)
+
     held = combined(context_member(context, bpy.types.Scene), context_member(context, bpy.types.ViewLayer), _box(addon, context))
-    return (yield from continued(held.map(partial(_Solve, addon)), _Solve.steps))
+    return (yield from continued(held.bind(prepared), lambda steps: steps))
 
 
 @Operator.of()
@@ -270,7 +284,7 @@ def smoke_remove(call: Call) -> Outcome[OperatorResult]:
     """Remove the smoke of the box, and leave the box and its settings. Its frames go as the file closes, once it was saved without them."""
 
     def removed(box: bpy.types.Object) -> Outcome[OperatorResult]:
-        SOLVERS[call.addon].pop(box.session_uid, None)
+        SOLVERS[call.addon].pop(IdReference.of(box), None)
         forgotten = DOMAIN.read(call.addon, box).bind(partial(forget_frames, call.addon, box))
         return forgotten.map(lambda count: Finished() if count else Cancelled(reason=f"{box.name} shows no frames"))
 
