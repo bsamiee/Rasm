@@ -31,7 +31,7 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
     }
 
     private sealed record Stored(Guid Id, string Source, Guid Basis, bool AsRegistered, StyleEdits Edits) {
-        internal Option<Stored> Bounded => Property.Derived<StyleEdits>().FoldM(Edits, static (edits, field) => field.Open(new Limits(edits, field)))
+        internal Option<Stored> Bounded => Property.Derived<StyleEdits>().FoldM(Edits, static (edits, member) => member.Open(new Limits(edits, member)))
             .As().ToOption().Map(edits => this with { Edits = edits });
 
         internal IO<StyleVariation> Open(Seq<VisualStyle> presets)
