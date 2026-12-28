@@ -19,7 +19,7 @@ public sealed record Painting {
     internal HashMap<Seq<Key>, SKPoint> Shifts { get; init; }
     internal HashMap<Seq<Key>, Scroller> Scrollers { get; init; }
     internal HashSet<Seq<Key>> InFlight { get; init; }
-    internal Option<(PlacedNode Node, float Rest)> Held { get; init; }
+    internal Option<(Seq<PlacedNode> Nodes, float Rest)> Held { get; init; }
     internal Seq<Departure> Leaving { get; init; }
     internal HashMap<Seq<Key>, (PlacedNode Plot, LayoutNode Overlay)> Overlays { get; init; }
     internal HashMap<Seq<Key>, HashMap<StyleState, float>> Tones { get; init; }

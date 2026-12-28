@@ -48,10 +48,7 @@ internal sealed record Pointers {
            where part.Rested || part.Press.Dragged.IsSome
            from owner in map.EnabledPartAt(part.Owner)
            where owner.Edits
-           from stated in owner.Path.Inits.Rev().Choose(map.Node).Choose(static layout => layout.View.StaysWhileHeld.Map(stays => (layout.Path, Stays: stays))).Head
-               | Some((owner.Path, Stays: true))
-           where stated.Stays
-           select stated.Path;
+           select owner.Path.Inits.Rev().Choose(map.Node).Find(static layout => layout.View.StaysWhileHeld).Map(static layout => layout.Path).IfNone(owner.Path);
 
     internal Option<SKPoint> At(Key pane) => Pointer.Filter(held => held.Pane == pane).Map(static held => held.At);
 

@@ -110,16 +110,17 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     private static Unit Drawn(SKCanvas canvas, PaintPass pass) {
         return pass.Painting.Held.Match(
             Some: held => {
-                Seq<Key> kept = held.Node.Layout.Path;
                 if (held.Rest > 0f) {
                     using CanvasScope faded = new(canvas);
                     pass.Cache.Group(pass.Resources, canvas, SKRect.Empty, held.Rest);
-                    _ = Layered(Content, pass.Painting.Leaving, path => !path.StartsWith(kept));
+                    _ = Layered(Content, pass.Painting.Leaving, path => !Kept(held.Nodes, path));
                 }
 
-                return Layered(() => Standing(held.Node.Place, held.Node.Frame.Location, held.Node.Layout, None), [], path => path.StartsWith(kept));
+                return Layered(() => held.Nodes.Iter(node => Standing(node.Place, node.Frame.Location, node.Layout, None)), [], path => Kept(held.Nodes, path));
             },
             None: () => Layered(Content, pass.Painting.Leaving, static _ => true));
+
+        static bool Kept(Seq<PlacedNode> nodes, Seq<Key> path) => nodes.Exists(node => path.StartsWith(node.Layout.Path));
 
         Unit Layered(Func<Unit> body, Seq<Departure> leaving, Func<Seq<Key>, bool> shows) {
             _ = body();

@@ -19,6 +19,7 @@ namespace Rasm.Skia.Parts;
 public closed partial record Part {
     public abstract record Drag : Part {
         public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
+        public bool Arranges { get; init; }
 
         internal abstract bool RecordsTrail { get; }
 

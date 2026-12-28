@@ -16,7 +16,7 @@ namespace Rasm.Skia.Mounting;
 internal sealed record PartOwner(Seq<Key> Path, LayoutNode Layout, Part Part, SKRect Bounds) {
     internal bool Enabled => Layout.Enabled;
 
-    internal bool Edits => Part is Part.Drag or Part.Press { Repeats.IsSome: true };
+    internal bool Edits => Part is Part.Drag { Arranges: false } or Part.Press { Repeats.IsSome: true };
 }
 
 internal sealed record HitMap {
