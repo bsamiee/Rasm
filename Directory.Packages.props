@@ -871,6 +871,7 @@
         <PackageVersion Include="IconPacks.Tabler"                                        Version="1.0.9768.17-build" />                 <!-- Tabler outline and filled icons as path data on a 24 unit grid -->
         <PackageVersion Include="MessageFormat"                                           Version="8.0.1" />                             <!-- ICU MessageFormat parsing with pluralization and gender selection -->
         <PackageVersion Include="ProDiagnostics"                                          Version="12.2.0.1" />                          <!-- Developer tools overlay for visual tree and style inspection -->
+        <PackageVersion Include="ShimSkiaSharp"                                           Version="6.0.0" />                             <!-- Paths, paints and drawing commands Svg.Model writes, as plain records -->
         <PackageVersion Include="SkiaSharp"                                               Version="4.159.0" />                           <!-- 2D drawing, image codecs, and GPU canvases over Skia -->
         <PackageVersion Include="SkiaSharp.NativeAssets.Linux"                            Version="4.159.0" />                           <!-- Skia native library for Linux with system fontconfig -->
         <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies"             Version="4.159.0" />                           <!-- Skia native library for containers and servers without fontconfig -->
@@ -881,6 +882,7 @@
         <PackageVersion Include="Svg.Animation"                                           Version="6.0.0" />                             <!-- SVG timelines and animation bindings -->
         <PackageVersion Include="Svg.Custom"                                              Version="6.0.0" />                             <!-- SVG document model under Svg.Skia -->
         <PackageVersion Include="Svg.Model"                                               Version="6.0.0" />                             <!-- Converts an SVG document into drawing commands -->
+        <PackageVersion Include="Svg.SceneGraph"                                          Version="6.0.0" />                             <!-- Compiles an SVG document into positioned drawing commands without native Skia -->
         <PackageVersion Include="Svg.Skia"                                                Version="6.0.0" />                             <!-- Renders SVG files on a Skia canvas -->
     </ItemGroup>
 
