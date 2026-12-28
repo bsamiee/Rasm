@@ -23,7 +23,7 @@ import msgspec
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
 from rasm.mahak.comparisons.comparison import Comparison, Role
-from rasm.mahak.judging.questions import Answer, Assessment, closer, Diagnosis, diagnosis, Difference, drawn, Preference, questions, Recognition, schema, Session
+from rasm.mahak.judging.questions import Answer, Assessment, closer, Diagnosis, diagnosis, Difference, drawn, Preference, questions, Recognition, schema, Session, stated
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, SCALE, Severity, STEPS
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Side
@@ -240,8 +240,8 @@ class Reader(Judge):
     @property
     def shown(self) -> Mapping[str, Session]:
         """What it can answer now, in order. Its marks beside the reference come once no comparison has a blind question left, as they name the sides."""
-        blind = {room: session for room, (session, _) in self.waiting.items() if session.form is not Diagnosis}
-        return dict(sorted((blind or {room: session for room, (session, _) in self.waiting.items()}).items()))
+        asked = {room: session for room, (session, _) in sorted(self.waiting.items())}
+        return {room: session for room, session in asked.items() if session.form is not Diagnosis} or asked
 
     @override
     async def replied(self, session: Session, /) -> Outcome[Option[Reply]]:
@@ -369,7 +369,7 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             candidate={item: min(held) for item, held in grouped(first[Side.CANDIDATE]).items()},
             reference={item: min(held) for item, held in grouped(first[Side.REFERENCE]).items()},
             told=dict(Counter(max(before[2], after[2], key=lambda told: told.leaves) if before[1] is after[1] is Side.REFERENCE else Discrimination.NOT_AT_ALL for before, after in turned)),
-            wanted=dict(Counter(before[0] for before, after in turned if before[0] is not None and before[0] is after[0])),
+            wanted={side: sum(before[0] is after[0] is side for before, after in turned) for side in Side},
             called={frame.side: held.substance for session, held in given if isinstance(held, Recognition) for frame in session.pictures.values()},
             missed=sum({wanted, real} - {None} != {Side.REFERENCE} for _, wanted, real, _ in trials.get(Role.DEGRADED, ())),
             invented=frozenset(pair.file for pair, _, real, _ in trials.get(Role.REFERENCE, ()) if real is not None),
@@ -446,12 +446,12 @@ async def _heard(comparison: Comparison, judge: Judge, session: Session, /) -> H
     """Reads the answer the study holds, else asks the judge, and keeps an answer that fits its question."""
     record = judge.record(session)
 
-    def read(reply: Reply, /) -> Outcome[Heard]:
-        def fitting(answer: Answer, /) -> Outcome[Heard]:
-            flaws = "; ".join(said for applies, said in session.flaws(answer) if applies)
-            return Error(Fault.of(Reason.INVALID, reply.source, flaws)) if flaws else Ok(Heard(session=session, answer=answer, model=reply.model, usage=reply.usage))
+    def flaws(answer: Answer, /) -> str:
+        return "; ".join(stated(session.flaws(answer)))
 
-        return catch(msgspec.json.Decoder(session.form).decode, exception=msgspec.DecodeError)(reply.answer).map_error(partial(Fault.of, Reason.INVALID, reply.source)).bind(fitting)
+    def read(reply: Reply, /) -> Outcome[Heard]:
+        fitting = catch(msgspec.json.Decoder(session.form).decode, exception=msgspec.DecodeError)(reply.answer).filter_with(lambda answer: not flaws(answer), flaws)
+        return fitting.map(lambda answer: Heard(session=session, answer=answer, model=reply.model, usage=reply.usage)).map_error(partial(Fault.of, Reason.INVALID, reply.source))
 
     def kept(reply: Reply, /) -> Outcome[Heard]:
         pictures = {name: (frame.file, frame.native) for name, frame in session.pictures.items()}

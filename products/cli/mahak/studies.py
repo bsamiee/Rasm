@@ -1,6 +1,6 @@
 """Studies: comparisons kept by a name, each taken from the words that name its sides to a recorded grade."""
 
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Mapping
 import copy
 from dataclasses import dataclass, fields, replace
 from datetime import datetime, UTC
@@ -24,7 +24,7 @@ from rasm.mahak.comparisons.comparison import Comparison, named
 from rasm.mahak.comparisons.preparation import Prepared, prepared
 from rasm.mahak.grades import Calibration, Decision, Grade, recorded, scales, standing
 from rasm.mahak.judging.judges import Client, consulted, Judge, Judgment, panel, Usage, workload
-from rasm.mahak.judging.questions import questions
+from rasm.mahak.judging.questions import questions, Session, stated
 from rasm.mahak.rendering.settings import Machines, Selection, Sources
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
@@ -124,8 +124,17 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         ))
 
 
+class Step(msgspec.Struct, frozen=True, kw_only=True):
+    """One comparison of a run: its plan, what it shows, every blind question about it and, until its pictures are there, what has them drawn."""
+
+    plan: Plan
+    shown: Comparison
+    asked: tuple[Session, ...]
+    pending: Prepared | None = None
+
+
 class Round(msgspec.Struct, frozen=True, kw_only=True):
-    """One run of a study. Each comparison is `Prepared` until its pictures are there, a `Comparison` until its judges were asked, and then a `Decision`. The `accounts` it holds come the latest first."""
+    """One run of a study. The `accounts` it holds come the latest first."""
 
     study: Study
     home: Path
@@ -138,17 +147,17 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [PLANS]
 
-    async def planned(self) -> tuple[tuple[tuple[Plan, Comparison | Prepared], ...], tuple[Faults, ...]]:
+    async def planned(self) -> tuple[tuple[Step, ...], tuple[Faults, ...]]:
         """Plans what is left to do for every comparison that can go on, one whose pictures are not on this machine from the account the study holds of it, and gives the faults of the rest."""
         settings, words = self.study.settings, self.study.candidates
         catalog = self.study.sources.catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate)
         read = await gathered(*(to_thread.run_sync(catalog.subjects, word) for word in words))
         with self.study.sources.snapshot() as library:
 
-            def foreseen(subject: Subject, /) -> Outcome[tuple[Plan, Comparison | Prepared]]:
+            def foreseen(subject: Subject, /) -> Outcome[Step]:
                 return prepared(catalog, subject, library, settings, study=self.study.name, home=self.home, reference=settings.reference).map(self.resumed)
 
-            async def reached(word: str, found: Outcome[Subject], /) -> tuple[str, Outcome[tuple[Plan, Comparison | Prepared]]]:
+            async def reached(word: str, found: Outcome[Subject], /) -> tuple[str, Outcome[Step]]:
                 step = await found.abind(lambda subject: _apart(subject.name, partial(to_thread.run_sync, foreseen, subject)))
                 return found.map(lambda subject: subject.word).default_value(word), step
 
@@ -157,9 +166,9 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         refused = tuple((word, outcome.error) for word, outcome in steps if isinstance(outcome, Error))
         lost = {own.word: own for own in reversed(self.accounts) if own.word not in rows and any(f"{own.word}#".startswith((f"{word}#", f"{word}/")) for word, _ in refused)}
         unread = {Side.CANDIDATE: "as this study showed it, its pictures not being on this machine"}
-        return (*rows.values(), *((self.plan(own, unread, own.lacking), own) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
+        return (*rows.values(), *(self.step(own, unread, own.lacking) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
 
-    def resumed(self, row: Prepared, /) -> tuple[Plan, Comparison | Prepared]:
+    def resumed(self, row: Prepared, /) -> Step:
         """Goes on with the account the study holds of the same thing, unless a judge has questions left, a picture is gone and this version of the program draws the same one, or the study holds none to ask by. Another drawing is another picture."""
 
         def holds(own: Comparison, /) -> bool:
@@ -168,16 +177,16 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             kept = all(path.is_file() for session in waiting for path in session.files(self.home).values())
             return not (waiting and gone) or (kept and not gone <= row.comparison.rasters.keys())
 
-        step = next(filter(holds, (row.resumed(own) for own in self.accounts if own.digest == row.comparison.digest)), row)
-        return self.plan(step, row.described, (*row.comparison.unsaid, *row.comparison.lacking), captured=sum(len(own.frames) for own in row.captured.values())), step
+        lacking, captured = (*row.comparison.unsaid, *row.comparison.lacking), sum(len(own.frames) for own in row.captured.values())
+        held = next(filter(holds, (row.resumed(own) for own in self.accounts if own.digest == row.comparison.digest)), None)
+        return self.step(held or row.comparison, row.described, lacking, captured=captured, pending=row if held is None else None)
 
-    def plan(self, step: Comparison | Prepared, described: Mapping[Side, str], lacking: tuple[str, ...], /, *, captured: int = 0) -> Plan:
+    def step(self, shown: Comparison, described: Mapping[Side, str], lacking: tuple[str, ...], /, *, captured: int = 0, pending: Prepared | None = None) -> Step:
         """Says what is known of a comparison, what is left to draw of its sides and what is left to ask."""
-        shown, drawings = (step.comparison, step.drawings) if isinstance(step, Prepared) else (step, {})
-        asked, independent = questions(shown), len({judge.model.casefold() for judge in self.judges})
-        left = {judge.name: workload(asked, judge.answered) for judge in self.judges}
-        few = f"{shown.medium.judges} judges, each a person or a model of its own, and {independent} named"
-        return Plan(
+        asked, independent, drawings = questions(shown), len({judge.model.casefold() for judge in self.judges}), {} if pending is None else pending.drawings
+        left, unable = self.waiting(asked)
+        few = 0 < independent < shown.medium.judges, f"{shown.medium.judges} judges, each a person or a model of its own, and {independent} named"
+        plan = Plan(
             subject=shown.subject,
             medium=shown.medium,
             candidate=described[Side.CANDIDATE],
@@ -188,40 +197,42 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             judges=left,
             each=workload(asked),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
-            lacking=(*((few,) if 0 < independent < shown.medium.judges else ()), *self.unable(left), *lacking),
+            lacking=(*stated((few,)), *unable, *lacking),
         )
+        return Step(plan=plan, shown=shown, asked=asked, pending=pending)
 
-    def unable(self, left: Mapping[str, Usage], /) -> tuple[str, ...]:
-        """Says why judges with questions left cannot be asked."""
-        return tuple(fault.message for judge in self.judges if left[judge.name].questions for faults in judge.closed for fault in faults)
-
-    def opening(self, rows: tuple[tuple[Plan, Comparison | Prepared], ...], /) -> tuple[str, ...]:
-        """Says before anything is drawn or anybody is asked what a run will do and what its judges will get."""
-        drawn = sum(plan.drawn for plan, _ in rows)
-        asked = tuple(chain.from_iterable(questions(step.comparison if isinstance(step, Prepared) else step) for _, step in rows))
+    def waiting(self, asked: Collection[Session], /) -> tuple[Mapping[str, Usage], tuple[str, ...]]:
+        """Counts what each judge has left of some questions, and says why one with any cannot be asked."""
         left = {judge.name: workload(asked, judge.answered) for judge in self.judges}
+        return left, tuple(fault.message for judge in self.judges if left[judge.name].questions for faults in judge.closed for fault in faults)
+
+    def opening(self, steps: tuple[Step, ...], /) -> tuple[str, ...]:
+        """Says before anything is drawn or anybody is asked what a run will do and what its judges will get."""
+        drawn, asked = sum(step.plan.drawn for step in steps), tuple(chain.from_iterable(step.asked for step in steps))
+        left, unable = self.waiting(asked)
         nobody = f"nobody is asked without --judge: {' or '.join((*(client for client in Client if client.key), 'anyone you name'))} would get {workload(asked)}"
         return (
-            f"{self.study.name} in {self.home}: {len(rows)} comparison{'' if len(rows) == 1 else 's'}, {drawn} picture{'' if drawn == 1 else 's'} to draw",
+            f"{self.study.name} in {self.home}: {len(steps)} comparison{'' if len(steps) == 1 else 's'}, {drawn} picture{'' if drawn == 1 else 's'} to draw",
             *(tuple(f"{judge}: {usage}" for judge, usage in left.items()) or (nobody,)),
-            *self.unable(left),
+            *unable,
         )
 
     # --- [GRADES]
 
-    async def graded(self, step: Comparison | Prepared, /) -> Outcome[Grade]:
+    async def graded(self, step: Step, /) -> Outcome[Grade]:
         """Takes one comparison to its grade: drawn where it has to be, kept, judged and recorded, or given no number and kept nowhere where nobody judges."""
 
         async def judged(own: Comparison, /) -> Outcome[Grade]:
             return await to_thread.run_sync(self.settled, own, await consulted(own, self.judges))
 
-        return await (await step.drawn(self.machine)).abind(judged) if isinstance(step, Prepared) else await judged(step)
+        ready = Ok(step.shown) if step.pending is None else await step.pending.drawn(self.machine)
+        return await ready.abind(judged)
 
     def settled(self, comparison: Comparison, judges: Mapping[str, Judgment], /) -> Outcome[Grade]:
         """Records a grade unless the study already gave the same one."""
         own = Decision(comparison=comparison, judges=judges, history=self.history).grade(datetime.now(UTC))
-        match tuple(earlier for earlier in self.history if (earlier.study, earlier.digest) == (own.study, own.digest))[-1:]:
-            case (Grade(at=at) as earlier,) if earlier == copy.replace(own, at=at):
+        match {(earlier.study, earlier.digest): earlier for earlier in self.history}.get((own.study, own.digest)):
+            case Grade(at=at) as earlier if earlier == copy.replace(own, at=at):
                 return Ok(earlier)
             case _:
                 files = (RecordFile(path=path, decoder=bytes, encoder=bytes) for path in dict.fromkeys(self.records))
@@ -296,20 +307,20 @@ async def compare(
             to_thread.current_default_thread_limiter().total_tokens = 8
 
     halted = partial(_followed, f"Once that is mended, `mahak --study {call}` goes on with it")
-    rows, refused = await run.planned()
+    steps, refused = await run.planned()
     for faults in refused:
         yield Error(faults if plan else halted(faults))
-    sys.stderr.writelines(f"{line}\n" for line in run.opening(rows) if rows)
+    sys.stderr.writelines(f"{line}\n" for line in run.opening(steps) if steps)
     if plan:
-        for foreseen, _ in rows:
-            yield Ok(foreseen)
+        for step in steps:
+            yield Ok(step.plan)
         return
 
-    async def reached(name: str, step: Comparison | Prepared, /) -> tuple[str, Outcome[Grade]]:
-        return name, (await _apart(name, partial(run.graded, step))).map_error(halted)
+    async def reached(step: Step, /) -> tuple[str, Outcome[Grade]]:
+        return step.plan.subject, (await _apart(step.plan.subject, partial(run.graded, step))).map_error(halted)
 
     ended: list[tuple[str, Outcome[Grade]]] = []
-    async with finished(partial(reached, foreseen.subject, step) for foreseen, step in rows) as results:
+    async with finished(partial(reached, step) for step in steps) as results:
         async for name, outcome in results:
             ended.append((name, outcome))
             yield outcome  # ruff: ignore[yield-in-context-manager-in-async-generator]
@@ -318,8 +329,8 @@ async def compare(
         for cleared in await gathered(*(to_thread.run_sync(judge.cleared) for judge in run.judges)):
             if isinstance(cleared, Error):
                 yield cleared
-    ends = ((left, f"`mahak --study {call}` goes on with {', '.join(left)}"), (rows and not run.judges, f"`mahak --study {call} --judge NAME` has it judged"))
-    sys.stderr.writelines(f"{line}\n" for applies, line in ends if applies)
+    ends = (left, f"`mahak --study {call}` goes on with {', '.join(left)}"), (steps and not run.judges, f"`mahak --study {call} --judge NAME` has it judged")
+    sys.stderr.writelines(f"{line}\n" for line in stated(ends))
 
 
 async def _apart[T](name: str, step: Callable[[], Awaitable[Outcome[T]]], /) -> Outcome[T]:

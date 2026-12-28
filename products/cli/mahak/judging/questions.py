@@ -164,17 +164,17 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
 
     def flaws(self, answer: Answer, /) -> Iterator[tuple[bool, str]]:
         """States what would keep an answer in the right form from being one to this question, by its field, with whether it does."""
-        own = {side: {name: frame for name, frame in self.pictures.items() if frame.side is side} for side in Side}
+        sizes = {(name, frame.side): (frame.columns, frame.rows) for name, frame in self.pictures.items()}
 
         def stray(defect: Defect, side: Side, /) -> bool:
-            sizes = ((frame.columns, frame.rows) for name, frame in own[side].items() if name == defect.picture)
-            return not any(0 <= defect.x < columns and 0 <= defect.y < rows and 0 < defect.across <= max(columns, rows) and defect.loss.strip() for columns, rows in sizes)
+            columns, rows = sizes.get((defect.picture, side), (0, 0))
+            return not (0 <= defect.x < columns and 0 <= defect.y < rows and 0 < defect.across <= max(columns, rows) and defect.loss.strip())
 
         match answer:
             case Recognition(substance=substance, x=x, y=y):
-                (frame,) = self.pictures.values()
+                ((columns, rows),) = sizes.values()
                 yield not substance.strip(), "$.substance names nothing"
-                yield not (0 <= x < frame.columns and 0 <= y < frame.rows), "$.x and $.y lie outside the picture"
+                yield not (0 <= x < columns and 0 <= y < rows), "$.x and $.y lie outside the picture"
             case Preference(real=real, told=told):
                 yield (real is None) != (told is Discrimination.NOT_AT_ALL), "$.told contradicts $.real"
             case Assessment(ratings=ratings):
@@ -183,13 +183,19 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
                     yield given[key] != int(key in self.asked), f"$.ratings holds {given[key]} ratings for {key[1].label} on the {key[0]}"
                 for at, rating in enumerate(ratings):
                     side = self.sides[rating.position]
-                    yield rating.picture not in own[side], f"$.ratings[{at}].picture is no picture of the {rating.position}"
+                    yield (rating.picture, side) not in sizes, f"$.ratings[{at}].picture is no picture of the {rating.position}"
                     yield from ((stray(defect, side), f"$.ratings[{at}].defects[{nth}] names no loss inside a picture of the {rating.position}") for nth, defect in enumerate(rating.defects))
             case Diagnosis(differences=differences):
                 yield from ((stray(held.defect, Side.CANDIDATE), f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}") for at, held in enumerate(differences))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def stated(rows: Iterable[tuple[object, str]], /) -> tuple[str, ...]:
+    """Keeps what is said by the rules that apply."""
+    return tuple(said for applies, said in rows if applies)
+
 
 # --- [BLIND]
 
