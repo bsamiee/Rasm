@@ -8,7 +8,6 @@ using ObjCRuntime;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.AppKit.Input;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
