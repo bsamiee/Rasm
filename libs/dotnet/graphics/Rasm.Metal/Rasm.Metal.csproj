@@ -57,7 +57,6 @@
         <BindingRemap Include="shading_light_blinds;shading_light_blinds_rows;shading_light_dapples;shading_light_dapples_rows;shading_light_day;shading_light_daylight;shading_light_gel;shading_light_gel_rows;shading_light_rig;shading_light_rig_area;shading_light_rig_area_rows;shading_light_rig_card;shading_light_rig_card_rows;shading_light_rig_distribution;shading_light_rig_exposure;shading_light_rig_lamp;shading_light_rig_lamp_rows;shading_light_rig_placed;shading_light_rig_role;shading_light_rig_set;shading_light_rig_set_rows;shading_light_rim;shading_light_sky;shading_light_sky_kind" MethodClassName="NativeMethods" />
         <BindingRemap Include="field_type" MethodClassName="InternalMetalTypes" />
         <BindingRemap Include="Rasm.Imaging.Shading.Lens" Declaration="Lens" MethodClassName="InternalMetalTypes" />
-        <BindingRemap Include="Rasm.Imaging.Media.Stripes" Declaration="Stripes" MethodClassName="Planners" />
         <BindingExport Include="effect_cloud_formed;effect_transition_duration;imaging_aces_rendering_for;imaging_tone_zones_table;scheduling_first_frame" MethodClassName="Planners" />
         <BindingHeader Include="$(NativeSources)scheduling/ordering.h" MethodClassName="OrderingTypes" Layout="true" Namespace="$(RootNamespace).Commands" Plans="exclude" />
         <BindingHeader Include="$(NativeSources)scheduling/plan.h" MethodClassName="SchedulingTypes" Access="Public" Namespace="$(RootNamespace).Commands" />
