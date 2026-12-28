@@ -134,13 +134,8 @@
                 { "stage": "material_abrasion", "passes": [{ "tool": { "share": 1.0, "removal": 0.00013, "bridging": 0.004 }, "roughness": 0.65 }], "load": { "field": "rubbed" }, "seed": 22 }
             ]
         },
-        "wrapped_carton": { "synonyms": ["wrapped pallet"], "source": "The same carton under hand film, as a pallet ships", "width": 0.8, "stages": [{ "chain": "labeled_carton" }, { "stage": "material_sheeting", "base": "pallet_wrap" }, { "stage": "material_tension", "base": "wound_film" }] },
-        "shrink_wrapped_carton": {
-            "synonyms": ["shrink wrap", "retail box in film"],
-            "source": "The labeled carton in film of 19 um, sealed at its corners",
-            "width": 0.3,
-            "stages": [{ "chain": "labeled_carton" }, { "stage": "material_sheeting", "base": "shrink_wrap" }, { "stage": "material_tension", "base": "shrunk_box" }]
-        },
+        "wrapped_carton": { "synonyms": ["wrapped pallet"], "source": "The same carton under hand film, as a pallet ships", "width": 0.8, "stages": [{ "chain": "labeled_carton" }, { "stage": "material_sheeting", "base": "pallet_wrap" }] },
+        "shrink_wrapped_carton": { "synonyms": ["shrink wrap", "retail box in film"], "source": "The labeled carton in film of 19 um, sealed at its corners", "width": 0.3, "stages": [{ "chain": "labeled_carton" }, { "stage": "material_sheeting", "base": "shrink_wrap" }] },
         "glossy_abs": {
             "synonyms": ["glossy plastic", "piano white plastic"],
             "width": 0.1,
