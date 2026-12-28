@@ -125,5 +125,5 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
         Assert.Empty(views.Value);
     }
 
-    private static InputEvent Dragged(EditPhase phase, SKPoint at) => new InputEvent.Pointer(phase, at, PointerButton.Primary, 1);
+    private static InputEvent.Pointer Dragged(EditPhase phase, SKPoint at) => new InputEvent.Pointer(phase, at, PointerButton.Primary, 1);
 }

@@ -23,7 +23,7 @@ public sealed class SeriesLayoutTests {
     public void EachTreemapLeafOwnsItsShareOfTheFrameWithoutOverlap()
         => Gen.Int[1, 100].Array[1, 12].Sample(static weights => {
             Hierarchy root = Hierarchy.Group("Root", toSeq(weights.Select(static (weight, index) =>
-                Hierarchy.Leaf($"{index}", weight).ThrowIfFail())));
+                Hierarchy.Leaf(FormattableString.Invariant($"{index}"), weight).ThrowIfFail())));
             PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(20f, 30f, 200f, 100f));
             Seq<Observation> cells = Series.Treemap("Weight", root).Observations(frame).ThrowIfFail();
             SKRect[] leaves = [.. root.Members.Map(member => {

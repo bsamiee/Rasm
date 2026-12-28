@@ -129,6 +129,6 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         _ = Dispatch(mount, (Pointer(EditPhase.Begin, new SKPoint(from.MidX, from.MidY)), 10, None), (Pointer(EditPhase.Preview, target), 40, None),
             (Pointer(EditPhase.Commit, target), 70, None), (new InputEvent.Drop(EditPhase.Commit, target, "elsewhere"), 100, None));
 
-        Assert.Equal<string>(["elsewhere"], dropped.Value);
+        Assert.Equal("elsewhere", Assert.Single(dropped.Value));
     }
 }

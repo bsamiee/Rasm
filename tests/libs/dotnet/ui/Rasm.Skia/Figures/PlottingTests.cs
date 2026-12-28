@@ -244,7 +244,7 @@ public sealed class PlottingTests(RasterFixture ui) {
     public void ALegendLongerThanItsRoomKeepsItsRowsWholeAndScrollsToTheLast() {
         static Key Row(int index) => new Key.Ordinal((uint)index);
         SKSize room = new(200f, 120f);
-        Mount start = ui.Open(new Legend(toSeq(Range(0, 40)).Map(static index => new LegendEntry(Row(index), $"Reading {index}"))), room);
+        Mount start = ui.Open(new Legend(toSeq(Range(0, 40)).Map(static index => new LegendEntry(Row(index), FormattableString.Invariant($"Reading {index}")))), room);
         SKRect first = Framed(start, Row(0));
 
         Mount scrolled = Dispatch(start, (new InputEvent.Scroll(EditPhase.Step, new SKPoint(first.MidX, first.MidY), new Vector2(0f, -10_000f)) { Precise = true }, 10, None));

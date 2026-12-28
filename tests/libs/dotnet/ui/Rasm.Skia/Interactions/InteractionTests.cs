@@ -135,9 +135,9 @@ public sealed class InteractionTests(RasterFixture ui) {
 
     public static TheoryData<float, KeyModifiers, float, Option<bool>> Stops
         => new() {
-            { 101f, KeyModifiers.None, 50f, Some(false) },
-            { 199f, KeyModifiers.None, 100f, Some(true) },
-            { 1f, KeyModifiers.None, 0f, Some(true) },
+            { 101f, KeyModifiers.None, 50f, Some(value: false) },
+            { 199f, KeyModifiers.None, 100f, Some(value: true) },
+            { 1f, KeyModifiers.None, 0f, Some(value: true) },
             { 101f, KeyModifiers.Option, 50.5f, None },
             { 199f, KeyModifiers.Option, 99.5f, None },
         };

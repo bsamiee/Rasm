@@ -41,7 +41,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
     public void VerticalBranchesLeaveOneCellOfHorizontalClearance()
         => Gen.Int[32, 128].Sample(static width => {
             HashMap<Key, Vector2> positions = new GraphLayout { Cell = new Vector2(width, 16f), Flow = PhysicalAxis.Vertical }
-                .Solve(new([Stage(s_clay), Stage(s_kiln), Stage(s_glaze)], [Link(s_clay, s_kiln), Link(s_clay, s_glaze)])).Positions;
+                .Solve(new([Stage(s_clay), Stage(s_kiln), Stage(s_glaze)], [Link(s_clay, s_kiln), Link(s_clay, s_glaze)]), token: TestContext.Current.CancellationToken).Positions;
 
             Assert.Equal(2f * width, float.Abs(positions[s_kiln].X - positions[s_glaze].X), 1e-4f);
         }, iter: 24);
@@ -80,11 +80,11 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
         Graph graph = new([Stage(s_clay), Stage(s_kiln), Stage(s_glaze), Stage(wax)], [Link(s_clay, s_kiln), Link(s_kiln, s_glaze), Link(s_glaze, wax)]);
         Interaction.Drag<Graph> drag = Assert.Single(Drawn(graph, Atom(Seq<Edit<Graph>>())).Choose(static view =>
             view.Behavior.Interaction.Bind(static held => held is Interaction.Drag<Graph> nodes ? Some(nodes) : None)));
-        PlacedGraph before = new GraphLayout().Solve(graph, s_plane);
+        PlacedGraph before = new GraphLayout().Solve(graph, s_plane, TestContext.Current.CancellationToken);
         Vector2 to = before.Positions[s_kiln] + new Vector2(0f, 400f);
 
         Graph moved = drag.Grips.Moved(graph, [new Grip(s_kiln, to)], KeyModifiers.None).Value;
-        PlacedGraph after = new GraphLayout().Solve(moved, s_plane);
+        PlacedGraph after = new GraphLayout().Solve(moved, s_plane, TestContext.Current.CancellationToken);
 
         Assert.Equal([s_kiln], moved.Placed.Keys);
         Assert.All(before.Positions.AsIterable().ToSeq(), held => Assert.Equal(held.Key == s_kiln ? to : held.Value, after.Positions[held.Key]));

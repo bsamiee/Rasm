@@ -52,7 +52,7 @@ public sealed class CatalogTests(RasterFixture raster) {
         Seq<AccessibilityNode> acted = raster.Open(catalog, new SKSize(1200f, 2400f)).Accessibility[Pane].Flattened.Filter(static node => node.Focusable).Strict();
 
         Assert.NotEmpty(acted);
-        Assert.Empty(acted.Filter(static node => node.Name().ForAll(string.IsNullOrWhiteSpace)).Map(static node => $"{node.Role} at {node.FullPath}"));
+        Assert.Empty(acted.Filter(static node => node.Name().ForAll(string.IsNullOrWhiteSpace)).Map(static node => (node.Role, node.FullPath)));
     }
 
     // --- [CONTROLS]
@@ -92,9 +92,9 @@ public sealed class CatalogTests(RasterFixture raster) {
                 ControlKind.Menu, ControlKind.Text, ControlKind.Radio, ControlKind.Radial),
             .. Kinds(static held => held.Text, static (bound, kind) => new TextField(bound) { Kind = kind, Clears = true },
                 ControlKind.Text, ControlKind.Paragraph, ControlKind.Search, ControlKind.Secret, ControlKind.Code),
-            .. Seq(CellTool.Pen, CellTool.Part).Map((tool, index) => new Exhibit($"Cells {index}", new CellEditor<bool>(
+            .. Seq(CellTool.Pen, CellTool.Part).Map((tool, index) => new Exhibit(FormattableString.Invariant($"Cells {index}"), new CellEditor<bool>(
                 Held("Threading", CellGrid.Marked(CellLine.Column, items.Count, items.Map(static (_, at) => Some(at)))),
-                Held("Pen", new CellPen<bool>(Kind: true) { Tool = tool }), Ground: false) { Kinds = Seq(true, false), Alone = CellLine.Column })),
+                Held("Pen", new CellPen<bool>(Kind: true) { Tool = tool }), Ground: false) { Kinds = Some<Seq<bool>>([true, false]), Alone = CellLine.Column })),
             new("Collapsed search", new TextField(Bind(static held => held.Text)) { Kind = ControlKind.Search, Collapses = true }),
             new("Disclosure", new Disclosure("Grain", Held("Grain", value: true), static () => new View.Text("Rings"))),
             new("Accordion", new Accordion(pages, chosen)),
@@ -114,7 +114,7 @@ public sealed class CatalogTests(RasterFixture raster) {
         Bound<T> Bind<T>(Expression<Func<Settings, T>> member) where T : notnull => Property.Of(member).In(state);
         Seq<Exhibit> Kinds<T>(Expression<Func<Settings, T>> member, Func<Bound<T>, ControlKind, View> draw, params Seq<ControlKind> kinds) where T : notnull {
             Bound<T> value = Bind(member);
-            return kinds.Map((kind, index) => new Exhibit($"{value.Name} {index}", draw(value, kind)));
+            return kinds.Map((kind, index) => new Exhibit(FormattableString.Invariant($"{value.Name} {index}"), draw(value, kind)));
         }
     }
 }
