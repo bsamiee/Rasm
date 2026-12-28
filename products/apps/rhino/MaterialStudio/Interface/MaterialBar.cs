@@ -33,7 +33,7 @@ internal static class MaterialBar {
     internal static Offer<StudioState, Reach> ApplyTo { get; } = Row.Choose<StudioState, Reach>("Apply To", Reach.Offered,
         static (state, reach) => state with { Bench = state.Bench with { Reach = reach } }) with {
         Face = static (state, reach) => new Item<Reach>(reach.Caption(state)),
-        Shown = Apply.Shown,
+        Shown = static state => Apply.Shown(state) && state.Bench.SettingOut.IsNone,
         Help = "How far the material goes. The model outlines it.",
     };
 

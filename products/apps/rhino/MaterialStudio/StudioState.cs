@@ -68,6 +68,7 @@ internal sealed record Workbench {
     public TextureMappingType Shape { get; init; }
     public bool SizesAtPick { get; init; } = true;
     public Option<(MaterialTarget Target, MaterialPlacement Placement)> Pointed { get; init; }
+    public Option<SettingOut> SettingOut { get; init; }
     public int Texels { get; init; } = 2_048;
     public TextureProfile Profile { get; init; } = TextureProfile.Separate;
     public BakeSide Side { get; init; } = BakeSide.Front;
@@ -80,7 +81,7 @@ internal sealed record Candidate(Option<MaterialEntry> Entry, Option<MaterialApp
     internal string Title => (Name || Appearance.Map(static held => held.Title)).IfNone("No material");
 
     internal IO<MaterialAppearance> Wearable(RhinoDoc doc, Option<MaterialPlacement> placement = default)
-        => Entry.Filter(_ => placement.ForAll(static place => place.Shape is TextureMappingType.None)).Match(
+        => Entry.Filter(_ => placement.ForAll(static place => place.Shape is TextureMappingType.None || place.Channel.IsSome)).Match(
             Some: entry => entry.Content(doc).Map<MaterialAppearance>(static content => new StoredMaterial(content)),
             None: () => IO.lift(Appearance.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialAppearance)))));
 }
@@ -127,7 +128,7 @@ internal sealed record StudioState {
                 let state = new StudioState(doc, this, model, held) {
                     Bench = bench, Rival = rival, Tried = tried, Realtime = realtime, Appearance = held.Appearance, Name = held.Name,
                 }
-                from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Reach.Target(shown)).Match(
+                from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
                     Some: Reached, None: static () => IO.pure(Seq<ReachedSurface>()))
                 select state with { Reached = reached }).OnMainThread;
 
@@ -246,19 +247,21 @@ internal sealed record StudioState {
 
     private Option<(MaterialAppearance Appearance, MaterialTarget Target, Option<MaterialPlacement> Placement)> OnReach
         => from appearance in Shown.Appearance.Filter(_ => Differs || Bench.Pointed.IsSome)
-           from target in Bench.Pointed.Map(static at => at.Target) || Showing
-           select (appearance, target, Bench.Pointed.Map(static at => at.Placement));
+           from row in Bench.Pointed.Map(at => (Appearance: appearance, at.Target, Placement: Some(at.Placement)))
+               || Bench.SettingOut.Bind(held => held.Walls(Bench.Beside).Map(target => held.On(appearance, target)))
+               || Showing.Map(target => (Appearance: appearance, Target: target, Placement: Option<MaterialPlacement>.None))
+           select row;
 
     private Option<(MaterialAppearance Appearance, MaterialTarget Target, Option<MaterialPlacement> Placement)> OnOther
         => from wall in Bench.Beside
            from other in Rival
            from appearance in other.Appearance
-           select (appearance, wall, Option<MaterialPlacement>.None);
+           select Bench.SettingOut.Map(held => held.On(appearance, wall)).IfNone((appearance, wall, Option<MaterialPlacement>.None));
 
-    internal bool Differs => Shown.Appearance.IsSome && (InPlace.IsSome, Shown.Entry.IsSome) switch {
-        (_, false) => true,
-        (true, true) => !IsWorn,
-        (false, true) => Appearance != Held.Appearance || (!IsWorn && !Selected.IsEmpty),
+    internal bool Differs => Shown.Appearance.IsSome && (Bench.SettingOut.IsSome, InPlace.IsSome, Shown.Entry.IsSome) switch {
+        (true, _, _) or (_, _, false) => true,
+        (false, true, true) => !IsWorn,
+        (false, false, true) => Appearance != Held.Appearance || (!IsWorn && !Selected.IsEmpty),
     };
 
     private Option<MaterialTarget> Showing
@@ -311,7 +314,8 @@ internal sealed record StudioState {
 
     internal IO<Unit> Assign(MaterialTarget target, Option<MaterialPlacement> placement = default) => Assign(Shown, target, placement);
 
-    internal Fin<IO<Unit>> Applied => Reach.Target(this).ToFin(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget))).Map(target => Assign(target));
+    internal Fin<IO<Unit>> Applied => Bench.SettingOut.IsSome ? Placement.Accepted(this)
+        : Reach.Target(this).ToFin(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget))).Map(target => Assign(target));
 
     internal IO<Unit> Assign(Candidate candidate, MaterialTarget target, Option<MaterialPlacement> placement = default)
         => candidate.Wearable(Document, placement).Bind(appearance => Commits.Commit(Document, candidate.Title,
