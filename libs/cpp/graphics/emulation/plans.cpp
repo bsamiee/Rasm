@@ -156,12 +156,12 @@ auto shape_of(const scheduling_resource& resource) -> Raster_shape {
     const auto [scalar, lanes] = layout_of(resource.format).value_or(Texel_layout{});
     return {
         .scalar = scalar,
+        .volume = resource.kind == scheduling_resource_kind_volume,
         .lanes = lanes,
         .width = resource.extent[0],
         .height = std::max(resource.extent[1], 1U),
         .depth = std::max(resource.extent[2], 1U),
-        .levels = std::max(resource.levels, 1U),
-        .volume = resource.kind == scheduling_resource_kind_volume
+        .levels = std::max(resource.levels, 1U)
     };
 }
 
