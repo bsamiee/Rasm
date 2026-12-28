@@ -12,12 +12,12 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ColorOffset : IEffect<ColorOffset> {
+public sealed partial record ColorOffset : IEffect<ColorOffset> {
     [Description("Blur of a distant point. With a measured lens this limits the blur its focus gives")]
     public ShortSideLength Radius { get; init; } = Defocus.Portrait.Radius.Value;
     [Description("Distance where the colors meet. Uses the focus of the lens or camera when omitted")]
     public Option<UnitsNet.Length> FocusDistance { get; init; }
-    public Option<Lens> Lens { get; init; }
+    public Option<Cameras.Lens> Lens { get; init; }
     [Description("Camera-space normal of the plane where the colors meet")]
     public Option<Vector3> FocusNormal { get; init; }
     [Description("Where the colors travel the full distance")]
