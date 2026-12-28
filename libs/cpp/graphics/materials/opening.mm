@@ -8,6 +8,7 @@
 
 #include "data/outcomes/traversal.hpp"
 #include "graphics/imaging/pixel_format.h"
+#include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
 
 using data::outcomes::each;
@@ -108,7 +109,7 @@ auto Library::longest_side() const -> std::uint32_t { return [device() supportsF
 
 auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value, MTLTextureType type) const -> bool {
     return texture != nil && texture.device == device() && texture.textureType == type && !texture.framebufferOnly && texture.storageMode != MTLStorageModeMemoryless
-           && pixel_type(texture.pixelFormat) == value && value != MTLDataTypeNone && (texture.usage == MTLTextureUsageUnknown || (texture.usage & usage) == usage);
+           && pixel_type(texture.pixelFormat) == value && value != MTLDataTypeNone && scheduling::grants(texture, usage);
 }
 
 }
