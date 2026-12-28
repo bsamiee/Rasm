@@ -62,10 +62,11 @@ internal import Testing
 
     @Test func aServiceEndsWithTheBodyThatThrows() async {
         let stopped = Mutex(false)
+        let cancellation = AsyncStream<Void>.makeStream().stream
         await #expect(throws: Refusal(step: "body")) {
             try await withService { ready in
                 ready(8_080)
-                _ = await AsyncStream<Void>.makeStream().stream.first { _ in true }
+                _ = await cancellation.first { _ in true }
                 stopped.withLock { $0 = true }
             } _: { port in
                 #expect(port == 8_080)
@@ -77,10 +78,11 @@ internal import Testing
     }
 
     @Test func theBodyFailsWithItsOwnErrorWhenTheServiceFailsToo() async {
+        let cancellation = AsyncStream<Void>.makeStream().stream
         await #expect(throws: Refusal(step: "body")) {
             try await withService { ready in
                 ready(())
-                _ = await AsyncStream<Void>.makeStream().stream.first { _ in true }
+                _ = await cancellation.first { _ in true }
                 throw Refusal(step: "close")
             } _: { () in
                 throw Refusal(step: "body")

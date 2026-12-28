@@ -20,6 +20,7 @@ public import Tagged
     case dependencyTimedOut(UInt64)
     case ringFaulted(GPUCommitMetrics.ID)
     case renderTimedOut(Duration)
+    case renderStalled(NSError)
     case suspended(for: Duration)
     case unmet(Requirement)
     case captureFailed(NSError)
@@ -117,9 +118,9 @@ extension RenderingError {
     }
 
     public var refusesResubmission: Bool {
-        switch gpuFault {
-        case .displaced?, .outOfMemory?, nil: false
-        case .internal?, .timedOut?, .invalidAccess?, .refused?: true
+        switch (self, gpuFault) {
+        case (.renderStalled, _), (_, .internal?), (_, .timedOut?), (_, .invalidAccess?), (_, .refused?): true
+        case (_, .displaced?), (_, .outOfMemory?), (_, nil): false
         }
     }
 

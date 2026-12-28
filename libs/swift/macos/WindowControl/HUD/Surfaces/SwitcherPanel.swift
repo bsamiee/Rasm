@@ -87,7 +87,7 @@ struct SwitcherPanelView: View {
 
     private var selected: SwitcherCandidate? { state.selectedCandidate }
     private var defaultField: FocusField { state.input.focus == .search ? .search : .selection }
-    private var profiles: [SwitcherProfile] { Array(policy.switcherProfiles.uniqued(on: \.slot)) }
+    private var profiles: [SwitcherProfile] { policy.switcherProfiles.uniqued(on: \.slot) }
     private var capturesAreVisible: Bool { window.map { $0.isVisible && !$0.isOccluded } ?? false }
     private var isComposing: Bool { (NSApplication.shared.window(withWindowNumber: window?.windowNumber ?? 0)?.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true }
     private var query: Binding<String> {
@@ -126,17 +126,10 @@ struct SwitcherPanelView: View {
     var body: some View {
         GeometryReader { geometry in
             let items = state.items
-            let preview = items.first { candidate in candidate.target == hovered } ?? selected
+            let preview = hovered.flatMap { target in items.first { $0.target == target } } ?? selected
             let content = CGSize(width: max(0, geometry.size.width - 2 * theme.spacing.contentPadding), height: max(0, geometry.size.height - 2 * theme.spacing.contentPadding))
             let layout = SwitcherTileLayout(size: content, columns: policy.switcherColumns, theme: theme, configuration: configuration)
-            let sources = Dictionary(
-                uniqueKeysWithValues: items.compactMap { candidate in
-                    candidate.window.map { snapshot in
-                        let scale = screenScales[snapshot.displayID.rawValue] ?? window?.backingScaleFactor ?? 1
-                        return (candidate.target, SwitcherThumbnail.Source(snapshot, scale: scale))
-                    }
-                })
-            let requests = demand(from: items, preview: preview, layout: layout, sources: sources)
+            let requests = demand(from: items, preview: preview, layout: layout)
             VStack(alignment: .leading, spacing: theme.spacing.item) {
                 search
                 profileBar
@@ -238,7 +231,7 @@ struct SwitcherPanelView: View {
             }
         }.clipShape(shape).hairlineBorder(theme.colors.borderSubtle, in: shape).onGeometryChange(for: CGSize.self, of: \.size) { size in previewSize = size }.layoutPriority(-1).accessibilityElement(
             children: .ignore
-        ).accessibilityLabel(candidate.map { item in Text("Preview of \(item.label)", bundle: .module) } ?? Text(empty)).accessibilityValue(outcome?.status ?? Text("")).allowsHitTesting(false)
+        ).accessibilityLabel(candidate.map { item in Text("Preview of \(item.names.label)", bundle: .module) } ?? Text(empty)).accessibilityValue(outcome?.status ?? Text("")).allowsHitTesting(false)
     }
 
     private func roster(_ items: [SwitcherCandidate], layout: SwitcherTileLayout) -> some View {
@@ -326,7 +319,7 @@ struct SwitcherPanelView: View {
 
     private func previewOutcome(of candidate: SwitcherCandidate) -> SwitcherThumbnails.Outcome? {
         let (preview, tile) = (thumbnails.picture(of: candidate.target, .preview).outcome, thumbnails.picture(of: candidate.target, .tile).outcome)
-        let shown = preview?.image == nil && tile?.image != nil ? tile : preview
+        let shown = preview?.captured == nil && tile?.captured != nil ? tile : preview
         return thumbnails.isDenied ? .noPermission : shown
     }
 
@@ -341,24 +334,23 @@ struct SwitcherPanelView: View {
         }
     }
 
-    private func demand(
-        from items: [SwitcherCandidate], preview: SwitcherCandidate?, layout: SwitcherTileLayout, sources: [SwitcherCandidate.Target: SwitcherThumbnail.Source]
-    ) -> SwitcherThumbnailDemand {
+    private func demand(from items: [SwitcherCandidate], preview: SwitcherCandidate?, layout: SwitcherTileLayout) -> SwitcherThumbnailDemand {
+        let scale = window?.backingScaleFactor ?? 1
+        let sources = items.lazy.compactMap(\.window).map { snapshot in SwitcherThumbnail.Source(snapshot, scale: screenScales[snapshot.displayID.rawValue] ?? scale) }.keyed(by: \.target)
+        func request(_ candidate: SwitcherCandidate, in box: CGSize, quality: SwitcherThumbnail.Quality) -> SwitcherThumbnail? {
+            sources[candidate.target].flatMap { source in
+                SwitcherThumbnail(source: source, isVisible: candidate.window?.isVisible == true, box: box, at: scale, quality: quality, configuration: configuration)
+            }
+        }
         let maximumTiles = configuration.maximumCachedTiles
         let neighbors = min(layout.columns, maximumTiles)
         let vicinity = items.dropFirst(max(0, state.selectedIndex - neighbors)).prefix(2 * min(neighbors, items.count / 2) + 1)
-        let priority = chain([preview, selected].compactMap(\.self), chain(items.lazy.filter { candidate in visible.contains(candidate.target) }, vicinity)).uniqued(on: \.target)
-        let immediate = preview.flatMap { candidate in request(candidate, from: sources, in: previewSize, quality: .preview) }.map { [$0] } ?? []
-        let tiles = priority.lazy.compactMap { candidate in request(candidate, from: sources, in: layout.imageSize, quality: .tile) }.prefix(maximumTiles)
+        let priority = chain([preview, selected].compactMap(\.self), chain(items.lazy.filter { candidate in visible.contains(candidate.target) }, vicinity)).lazy.uniqued(on: \.target)
+        let immediate = preview.flatMap { candidate in request(candidate, in: previewSize, quality: .preview) }.map { [$0] } ?? []
+        let tiles = priority.compactMap { candidate in request(candidate, in: layout.imageSize, quality: .tile) }.prefix(maximumTiles)
         return SwitcherThumbnailDemand(
             session: state.id, sources: Set(sources.values), requests: capturesAreVisible ? immediate + tiles : [],
             limits: .init(tiles: maximumTiles, bytes: configuration.maximumCacheBytes, previewDelay: configuration.previewDelay))
-    }
-
-    private func request(_ candidate: SwitcherCandidate, from sources: [SwitcherCandidate.Target: SwitcherThumbnail.Source], in box: CGSize, quality: SwitcherThumbnail.Quality) -> SwitcherThumbnail? {
-        sources[candidate.target].flatMap { source in
-            SwitcherThumbnail(source: source, isVisible: candidate.window?.isVisible == true, box: box, at: window?.backingScaleFactor ?? 1, quality: quality, configuration: configuration)
-        }
     }
 }
 
@@ -377,11 +369,19 @@ private struct SwitcherTile: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let facts: [Text?] = [
-            candidate.subtitle.map { name in Text(verbatim: name) }, desktop?.title, count > 1 ? Text("^[\(count) window](inflect: true)", bundle: .module) : nil,
-            candidate.isMinimized ? Text("Minimized", bundle: .module) : nil, candidate.isHidden ? Text("Hidden", bundle: .module) : nil
+        let (label, subtitle) = candidate.names
+        let (isMinimized, isHidden) = (candidate.isMinimized, candidate.owner.isHidden)
+        let subtitles = [subtitle.map { name in Text(verbatim: name) }, desktop?.title].compactMap(\.self)
+        let facts: [(visible: Bool, text: Text)] = [
+            (count > 1, Text("^[\(count) window](inflect: true)", bundle: .module)), (isMinimized, Text("Minimized", bundle: .module)), (isHidden, Text("Hidden", bundle: .module))
         ]
-        let stated = facts.compactMap(\.self)
+        let statusSymbol: String? =
+            switch (isMinimized, isHidden) {
+            case (true, _): "minus.circle"
+            case (false, true): "eye.slash"
+            case (false, false): nil
+            }
+        let stated = subtitles + facts.filter(\.visible).map(\.text)
         let summary = stated.dropFirst().reduce(stated.first ?? Text(verbatim: "")) { text, value in Text("\(text), \(value)", bundle: .module) }
         let colors = theme.colors
         let (fill, border, borderWidth, trait) =
@@ -405,16 +405,14 @@ private struct SwitcherTile: View {
                 }.accessibilityHidden(true)
                 HStack(spacing: theme.spacing.xs) {
                     VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                        Text(verbatim: candidate.label).font(theme.typography.callout.weight(.medium)).foregroundStyle(theme.colors.primary)
-                        Text(verbatim: candidate.subtitle ?? "").font(theme.typography.caption2).foregroundStyle(theme.colors.secondary)
+                        Text(verbatim: label).font(theme.typography.callout.weight(.medium)).foregroundStyle(theme.colors.primary)
+                        Text(verbatim: subtitle ?? "").font(theme.typography.caption2).foregroundStyle(theme.colors.secondary)
                     }.lineLimit(1, reservesSpace: true)
                     Spacer(minLength: 0)
-                    candidate.isMinimized || candidate.isHidden
-                        ? Image(systemName: candidate.isMinimized ? "minus.circle" : "eye.slash").font(theme.typography.caption2).foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
-                        : nil
+                    statusSymbol.map { name in Image(systemName: name).font(theme.typography.caption2).foregroundStyle(theme.colors.secondary).accessibilityHidden(true) }
                 }
             }.padding(theme.spacing.sm).frame(width: layout.width).background(fill, in: shape).hairlineBorder(border, in: shape, widthMultiplier: borderWidth).contentShape(shape)
-        }.buttonStyle(.plain).help(candidate.label).accessibilityLabel(Text(verbatim: candidate.label)).accessibilityValue(summary).accessibilityAddTraits(trait).accessibilityActions {
+        }.buttonStyle(.plain).help(label).accessibilityLabel(Text(verbatim: label)).accessibilityValue(summary).accessibilityAddTraits(trait).accessibilityActions {
             SwitcherActions(candidate: candidate, session: session, send: send)
         }.contextMenu { SwitcherActions(candidate: candidate, session: session, send: send) }
     }
@@ -435,7 +433,7 @@ private struct SwitcherPicture: View {
 
     var body: some View {
         Group {
-            switch outcome?.image {
+            switch outcome?.captured {
             case let image?: Image(decorative: image, scale: 1).resizable().scaledToFit()
             case nil:
                 VStack(spacing: theme.spacing.xs) {
@@ -479,13 +477,6 @@ private struct SwitcherActions: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SwitcherThumbnails.Outcome {
-    fileprivate var image: CGImage? {
-        switch self {
-        case .captured(let image): image
-        case .noFrame, .noPermission: nil
-        }
-    }
-
     fileprivate var status: Text? {
         switch self {
         case .noPermission: Text("Screen recording access required", bundle: .module)
@@ -524,8 +515,13 @@ extension SystemWindowCommand {
 extension SwitcherProfile { fileprivate var digit: KeyEquivalent? { (0...9).contains(slot) ? String(slot).first.map { digit in KeyEquivalent(digit) } : nil } }
 
 extension SwitcherCandidate {
-    fileprivate var label: String { title.isEmpty ? appName : title }
-    fileprivate var subtitle: String? { title.isEmpty || title == appName ? nil : appName }
+    fileprivate var names: (label: String, subtitle: String?) {
+        switch title {
+        case "": (owner.name, nil)
+        case owner.name: (title, nil)
+        default: (title, owner.name)
+        }
+    }
 
     fileprivate var windowActions: [SystemWindowCommand] {
         switch self {
@@ -535,10 +531,11 @@ extension SwitcherCandidate {
     }
 
     @MainActor fileprivate var applicationIcon: NSImage? {
-        let running = NSRunningApplication(processIdentifier: pid)
+        let app = owner
+        let running = NSRunningApplication(processIdentifier: app.pid)
         return switch self {
-        case .window where bundleID.isEmpty || running?.bundleIdentifier == bundleID: running?.icon
-        case .application(let app) where app.launchDate == nil || running?.launchDate == app.launchDate: running?.icon
+        case .window where app.bundleID.isEmpty || running?.bundleIdentifier == app.bundleID: running?.icon
+        case .application where app.launchDate == nil || running?.launchDate == app.launchDate: running?.icon
         case .window, .application: nil
         }
     }

@@ -9,7 +9,7 @@ public struct WindowGuard: SuiteTrait, TestTrait, TestScoping {
         let windows = [
             #selector(NSWindow.makeKeyAndOrderFront(_:)), #selector(NSWindow.orderFront(_:)), #selector(NSWindow.orderFrontRegardless), #selector(NSWindow.makeKey), #selector(NSWindow.makeMain)
         ]
-        let applications = [#selector(NSApplication.activate as (NSApplication) -> () -> Void), #selector(NSApplication.activate(ignoringOtherApps:)), #selector(NSApplication.runModal(for:))]
+        let applications = [#selector(NSApplication.activate as (NSApplication) -> () -> Void), #selector(NSApplication.runModal(for:))]
         let running = [#selector(NSRunningApplication.activate(options:)), #selector(NSRunningApplication.activate(from:options:))]
         let refused: [(AnyClass, [Selector])] = [
             (NSWindow.self, windows), (NSPanel.self, windows), (NSApplication.self, applications), (NSRunningApplication.self, running), (NSAlert.self, [#selector(NSAlert.runModal)]),

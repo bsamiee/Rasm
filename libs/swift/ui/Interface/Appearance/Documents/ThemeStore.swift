@@ -6,6 +6,7 @@ internal import Encoding
 public import Files
 public import Foundation
 internal import Logging
+internal import System
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,6 +15,20 @@ public actor ThemeStore {
     public struct Entry: Equatable, Sendable {
         public let document: ThemeDocument
         public let file: URL
+        fileprivate let contents: Data
+
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.file == rhs.file && lhs.contents == rhs.contents }
+    }
+
+    enum Change: Sendable {
+        case save(ThemeDocument, replacing: Entry? = nil)
+        case trash(Entry)
+        case restore(Entry, replacing: Entry? = nil)
+    }
+
+    fileprivate enum Revision: Equatable, Sendable {
+        case data(Data)
+        case unreadable(Stat?)
     }
 
     public struct Catalog: Sendable {
@@ -27,16 +42,19 @@ public actor ThemeStore {
         public let entries: [UUID: Entry]
         public let resolutions: [UUID: Result<ThemeDocument.Resolved, InterfaceError>]
         public let issues: [Issue]
-        fileprivate let contents: [URL: Data?]
+        fileprivate let contents: [URL: Revision]
 
         public init(reading directory: URL) throws(InterfaceError) {
             let listed = try InterfaceError.filing(directory) { try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) } }
-            let files = (listed ?? []).map(\.lastPathComponent).sorted().map { name in directory.appending(component: name) }.filter { file in
-                !file.lastPathComponent.hasPrefix(".") && UTType(filenameExtension: file.pathExtension)?.conforms(to: .json) == true
-            }
+            let files = (listed ?? []).lazy.filter { file in !file.lastPathComponent.hasPrefix(".") && UTType(filenameExtension: file.pathExtension)?.conforms(to: .json) == true }.map(
+                \.lastPathComponent
+            ).sorted().map { name in directory.appending(component: name) }
             let reads = files.map { file in (file: file, data: Result { () throws(InterfaceError) in try ThemeDocument.data(at: file) }) }
-            let documents = reads.map { file, data in (file: file, document: data.flatMap { data in Result { () throws(InterfaceError) in try ThemeDocument(data, from: file) } }) }
-            let saved = documents.compactMap { file, document in document[case: \.success].map { document in Entry(document: document, file: file) } }
+            let documents = reads.map { file, data in
+                let entry = data.flatMap { contents in Result { () throws(InterfaceError) in Entry(document: try ThemeDocument(contents, from: file), file: file, contents: contents) } }
+                return (file: file, entry: entry)
+            }
+            let saved = documents.compactMap { _, entry in entry[case: \.success] }
             let entries = Dictionary(grouping: saved, by: \.document.id).compactMapValues { matches in matches.count == 1 ? matches.first : nil }
             var memo: [UUID: Result<ThemeDocument.Resolved, InterfaceError>] = [:]
             let resolved = saved.map { entry -> (UUID, Result<ThemeDocument.Resolved, InterfaceError>) in
@@ -49,11 +67,15 @@ public actor ThemeStore {
             let resolutions = Dictionary(resolved) { first, _ in first }
             self.entries = entries
             self.resolutions = resolutions
-            issues = documents.compactMap { file, document in
-                let theme = document.flatMap { document in resolutions[document.id] ?? .failure(.staleDocument(document.id)) }
+            issues = documents.compactMap { file, entry in
+                let theme = entry.flatMap { entry in resolutions[entry.document.id] ?? .failure(.staleDocument(entry.document.id)) }
                 return theme[case: \.failure].map { error in Issue(file: file, error: error) }
             }
-            contents = Dictionary(uniqueKeysWithValues: reads.map { file, data in (file, data[case: \.success]) })
+            contents = Dictionary(
+                uniqueKeysWithValues: reads.map { file, data in
+                    let revision = data[case: \.success].map(Revision.data) ?? .unreadable(try? file.status(followingLinks: false))
+                    return (file, revision)
+                })
         }
 
         public func copy(of document: ThemeDocument) -> ThemeDocument {
@@ -73,7 +95,7 @@ public actor ThemeStore {
     private let discard: @Sendable (URL) throws(FileError) -> Void
     private let fileExecutor = DispatchSerialQueue(label: String(reflecting: ThemeStore.self))
     private var broadcast = ThrowingStream<Catalog, InterfaceError>.Broadcast()
-    private var published: [URL: Data?] = [:]
+    private var published: [URL: Revision] = [:]
 
     public init(
         directory: URL, versionLimit: Int = 20, watcherLatency: Duration = .milliseconds(150),
@@ -110,16 +132,32 @@ public actor ThemeStore {
 
     // --- [WRITING]
 
+    func apply(_ change: Change) throws(InterfaceError) -> Change {
+        func inverse(_ saved: Entry, replacing previous: Entry?) -> Change { previous.map { .restore($0, replacing: saved) } ?? .trash(saved) }
+        switch change {
+        case .save(let document, let entry): return inverse(try save(document, replacing: entry), replacing: entry)
+        case .restore(let original, let entry): return inverse(try save(original.document, replacing: entry, at: original.file, contents: original.contents), replacing: entry)
+        case .trash(let entry):
+            try trash(entry)
+            return .restore(entry)
+        }
+    }
+
     @discardableResult public func save(_ document: ThemeDocument, replacing entry: Entry? = nil) throws(InterfaceError) -> Entry {
-        let (id, file) = (document.id, entry?.file ?? unusedFile)
+        try save(document, replacing: entry, at: entry?.file ?? unusedFile)
+    }
+
+    private func save(_ document: ThemeDocument, replacing entry: Entry?, at file: URL, contents: Data? = nil) throws(InterfaceError) -> Entry {
+        let id = document.id
         return try writing(file) { () throws(InterfaceError) in
             let catalog = try read()
             switch (entry, catalog.entries[id]) {
             case (let entry?, _) where entry.document.id != id: throw .mismatchedReplacement(original: entry.document.id, replacement: id)
-            case (let entry?, let current) where entry != current: throw .staleDocument(id)
-            case (let entry?, _) where entry.document == document: return entry
+            case (let entry?, let current) where entry.file != file || entry != current: throw .staleDocument(id)
+            case (let entry?, _) where entry.document == document && contents == nil: return entry
             case (nil, _) where catalog.resolutions[id] != nil: throw .duplicateDocument(id)
-            case (_, _): return try write(document, to: file, in: catalog)
+            case (nil, _) where catalog.contents.keys.contains(file): throw .staleFile(file)
+            case (_, _): return try write(document, to: file, in: catalog, contents: contents)
             }
         }
     }
@@ -139,38 +177,55 @@ public actor ThemeStore {
         }
     }
 
-    public func trash(_ file: URL) throws(InterfaceError) {
+    public func trash(_ file: URL) throws(InterfaceError) { try trash(file, stale: .staleFile(file)) }
+
+    public func trash(_ entry: Entry) throws(InterfaceError) {
+        let id = entry.document.id
+        try trash(entry.file, stale: .staleDocument(id)) { catalog, _ in catalog.entries[id] == entry }
+    }
+
+    func trash(_ issue: Catalog.Issue, from snapshot: Catalog) throws(InterfaceError) {
+        try trash(issue.file, stale: .staleFile(issue.file)) { catalog, revision in
+            revision != .unreadable(nil) && revision == snapshot.contents[issue.file] && catalog.issues.contains { $0.file == issue.file && $0.error.reason == issue.error.reason }
+        }
+    }
+
+    private func trash(_ file: URL, stale: InterfaceError, matching: (Catalog, Revision) -> Bool = { _, _ in true }) throws(InterfaceError) {
         try writing(file, options: .forDeleting) { () throws(InterfaceError) -> Void in
-            let held =
-                switch try read().contents[file] {
-                case .some: file
-                case nil: throw InterfaceError.staleFile(file)
-                }
-            try InterfaceError.catching(discard(held)) { failure in .file(file, failure) }
-            try read()
+            let catalog = try read()
+            switch catalog.contents[file] {
+            case let revision? where matching(catalog, revision):
+                try InterfaceError.catching(discard(file)) { failure in .file(file, failure) }
+                try read()
+            default: throw stale
+            }
         }
     }
 
     private var unusedFile: URL { directory.appending(component: UUID().uuidString).appendingPathExtension(for: .json) }
 
-    private func write(_ document: ThemeDocument, to file: URL, in catalog: Catalog) throws(InterfaceError) -> Entry {
+    private func write(_ document: ThemeDocument, to file: URL, in catalog: Catalog, contents: Data? = nil) throws(InterfaceError) -> Entry {
         _ = try document.resolve { id in catalog.entries[id]?.document }
-        let data = try document.encoded()
+        let data =
+            switch contents {
+            case let bytes?: bytes
+            case nil: try document.encoded()
+            }
         let isStored = catalog.contents.keys.contains(file)
         try InterfaceError.filing(file) { try isStored ? replace(file, with: data) : data.write(to: file, options: .withoutOverwriting) }
         return switch try read().entries[document.id] {
-        case let saved? where saved.file == file: saved
+        case let saved? where saved.file == file && saved.contents == data: saved
         default: throw .staleDocument(document.id)
         }
     }
 
     private func replace(_ file: URL, with data: Data) throws(any Error) {
-        keepVersion(of: file)
         let staging = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
+        defer { _ = Result { try FileManager.default.removeItem(at: staging) } }
         let staged = staging.appending(component: file.lastPathComponent)
         try data.write(to: staged)
+        keepVersion(of: file)
         _ = try FileManager.default.replaceItemAt(file, withItemAt: staged)
-        _ = Result { try FileManager.default.removeItem(at: staging) }
     }
 
     private func keepVersion(of file: URL) {

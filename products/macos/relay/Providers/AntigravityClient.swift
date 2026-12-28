@@ -189,10 +189,10 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
             })
     }
 
-    func endLogin(of _: Account, in store: LoginStore) async throws(AccountError) {
-        switch store {
-        case .active: try await tool.run(["logout"], in: locations.home, within: Self.usageLimit, output: .discarded)
-        case .saved: break
+    func endLogin(of account: Account, in store: LoginStore) async throws(AccountError) {
+        switch (try await read(store).hasLoginToRemove(of: account, in: store), store) {
+        case (true, .active): try await tool.run(["logout"], in: locations.home, within: Self.usageLimit, output: .discarded)
+        default: break
         }
     }
 

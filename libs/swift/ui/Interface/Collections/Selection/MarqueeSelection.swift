@@ -11,20 +11,15 @@ struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
     var baselineSelection: Set<ID> = []
     var modifiers: EventModifiers = []
 
-    var rect: CGRect { CGRect(x: min(origin.x, current.x), y: min(origin.y, current.y), width: abs(current.x - origin.x), height: abs(current.y - origin.y)) }
+    var rect: CGRect { CGRect(origin: origin, size: .zero).union(CGRect(origin: current, size: .zero)) }
 
     func resolvedSelection(in index: SpatialIndex<ID>, filter: (SpatialIndex<ID>.Entry) -> Bool = { _ in true }) -> Set<ID> {
         let bounds = rect
-        let hits = index.entries(intersecting: bounds).compactMap { entry in entry.bounds.intersects(bounds) && filter(entry) ? entry.id : nil }
-        let hitIDs = Set(hits)
-        return combine(hits: hitIDs)
-    }
-
-    private func combine(hits hitIDs: Set<ID>) -> Set<ID> {
-        switch (modifiers.contains(.command), modifiers.contains(.shift)) {
-        case (true, _): baselineSelection.symmetricDifference(hitIDs)
-        case (false, true): baselineSelection.union(hitIDs)
-        case (false, false): hitIDs
+        let hitIDs = Set(index.entries(intersecting: bounds).compactMap { entry in entry.bounds.intersects(bounds) && filter(entry) ? entry.id : nil })
+        return switch modifiers.intersection([.command, .shift]) {
+        case []: hitIDs
+        case .shift: baselineSelection.union(hitIDs)
+        default: baselineSelection.symmetricDifference(hitIDs)
         }
     }
 }
@@ -44,8 +39,7 @@ private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: Coordina
 
     @Environment(\.isEnabled) private var environmentEnabled
     @Environment(\.theme) private var theme
-    @State private var marquee: MarqueeState<ID>?
-    @State private var cachedIndex: SpatialIndex<ID>?
+    @State private var marquee: (state: MarqueeState<ID>, index: SpatialIndex<ID>?)?
 
     func body(content: Content) -> some View {
         let activeEnabled = isEnabled && environmentEnabled
@@ -54,54 +48,33 @@ private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: Coordina
             coordinateSpace: coordinateSpace, isEnabled: activeEnabled, shouldBegin: shouldBegin, onTransition: handleDrag
         ).overlay {
             SwiftUI.Color.clear.overlay(alignment: .topLeading) {
-                marquee.map(\.rect).flatMap { rect in rect.isEmpty ? nil : rect }.map { rect in
+                marquee.map(\.state.rect).flatMap { rect in rect.isEmpty ? nil : rect }.map { rect in
                     Rectangle().fill(theme.colors[.highlight]).hairlineBorder(theme.colors.accent, in: Rectangle()).frame(width: rect.width, height: rect.height).offset(x: rect.minX, y: rect.minY)
                 }
             }.environment(\.layoutDirection, .leftToRight).allowsHitTesting(false).accessibilityHidden(true)
-        }.onChange(of: activeEnabled) { _, enabled in
-            switch enabled {
-            case false:
-                marquee = nil
-                cachedIndex = nil
-            case true: break
-            }
-        }.onDisappear {
-            marquee = nil
-            cachedIndex = nil
-        }
+        }.onChange(of: activeEnabled) { marquee = nil }.onDisappear { marquee = nil }
     }
 
     private func handleDrag(_ transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
         case (.active, let sample?), (.ended, let sample?):
-            let baseline = marquee?.baselineSelection ?? selection
+            let baseline = marquee?.state.baselineSelection ?? selection
             let updated = MarqueeState(origin: sample.startLocation, current: sample.location, baselineSelection: baseline, modifiers: sample.modifiers)
-            marquee = transition.phase == .active ? updated : nil
-            $selection.commit(resolve(updated))
-            switch transition.phase {
-            case .ended: cachedIndex = nil
-            default: break
-            }
-        case (.cancelled, _):
-            cachedIndex = nil
-            switch marquee.take() {
-            case let state?: selection = state.baselineSelection
-            case nil: break
-            }
-        case (.ended, nil):
-            marquee = nil
-            cachedIndex = nil
+            let resolved = resolve(updated)
+            marquee = transition.phase == .active ? (updated, resolved.index) : nil
+            $selection.commit(resolved.selection)
+        case (.cancelled, _): $selection.commit(marquee.take()?.state.baselineSelection ?? selection)
+        case (.ended, nil): marquee = nil
         case (.idle, _), (.pending, _), (.active, nil): break
         }
     }
 
-    private func resolve(_ state: MarqueeState<ID>) -> Set<ID> {
+    private func resolve(_ state: MarqueeState<ID>) -> (selection: Set<ID>, index: SpatialIndex<ID>?) {
         switch source {
-        case .index(let provide, let filter): return state.resolvedSelection(in: provide(), filter: filter)
+        case .index(let provide, let filter): return (state.resolvedSelection(in: provide(), filter: filter), nil)
         case .frames(let provide):
-            let index = cachedIndex ?? SpatialIndex(provide().lazy.map { (id: $0.id, bounds: $0.frame) })
-            cachedIndex = index
-            return state.resolvedSelection(in: index)
+            let index = marquee?.index ?? SpatialIndex(provide().lazy.map { (id: $0.id, bounds: $0.frame) })
+            return (state.resolvedSelection(in: index), index)
         }
     }
 }

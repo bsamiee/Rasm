@@ -1,27 +1,62 @@
+internal import AccessibilityControl
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct AccessibilitySwitch: Sendable {
-    private(set) var isSettled = false
-    private(set) var isOwed = false
-    private(set) var isServed = false
+enum AccessibilitySwitch: Sendable {
+    enum Kind: CaseIterable, Sendable {
+        case manualAccessibility
+        case enhancedUserInterface
 
-    mutating func launched() { isSettled = isServed }
+        var key: Attribute<Bool, ReadWrite<Bool>> {
+            switch self {
+            case .manualAccessibility: Element.Names().manualAccessibility
+            case .enhancedUserInterface: Element.Names().enhancedUserInterface
+            }
+        }
+    }
+
+    case available
+    case refused
+    case alreadyEnabled
+    case enabled
+    case unconfirmed
+
+    init() { self = .available }
+
+    var isSettled: Bool { isServed || self == .refused }
+    var isOwed: Bool { self == .enabled || self == .unconfirmed }
+    var isServed: Bool { self == .enabled || self == .alreadyEnabled }
+
+    mutating func launched() {
+        self =
+            switch self {
+            case .refused: .available
+            default: self
+            }
+    }
 
     mutating func wrote(_ enabled: Bool, acknowledged: Result<Bool, AutomationError>, launched: Bool) {
-        (isSettled, isOwed, isServed) =
-            switch (enabled, acknowledged) {
-            case (true, .success(true)): (true, true, true)
-            case (true, .failure(let failure)) where failure.isUnanswered: (false, true, isServed)
-            case (true, .success(false)), (true, .failure): (launched, true, isServed)
-            case (false, .success), (false, .failure(.system(.noSuchProcess))): (false, false, false)
-            case (false, .failure): (isSettled, isOwed, isServed)
+        self =
+            switch (self, enabled, acknowledged) {
+            case (_, false, .success), (_, _, .failure(.system(.noSuchProcess))): .available
+            case (.available, true, .success(true)): .enabled
+            case (.available, true, .failure(.unansweredMayHaveRun)): .unconfirmed
+            case (.available, true, .failure(let failure)) where failure.isUnanswered || failure == .cancelled: .available
+            case (.available, true, _) where launched: .refused
+            default: self
             }
     }
 
     mutating func read(served: Bool) -> Bool {
-        defer { isServed = served }
-        return served != isServed
+        let changed = served != isServed
+        self =
+            switch (self, served) {
+            case (.enabled, true), (.unconfirmed, true): .enabled
+            case (_, true): .alreadyEnabled
+            case (.refused, false): .refused
+            case (_, false): .available
+            }
+        return changed
     }
 }

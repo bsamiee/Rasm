@@ -30,7 +30,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
     let id: CGWindowID
     var proxy: WindowProxyInstanceInput
     var mode = WindowProxyMode.card
-    var ownerPID: pid_t?
+    var restoration: HiddenWindow?
     var direction = ProxyTransitionDirection.vanish
 
     var shaderProgress: Float {
@@ -119,7 +119,7 @@ private struct ProxyScene {
                 let bounds = item.proxy.bounds.applying(.quartzToAppKit)
                 let maximumSide = max(1, Int(exactly: (max(bounds.width, bounds.height) * density).rounded(.down)) ?? 1)
                 let texture = await Result { () async throws(WindowServerError) -> (any MTLTexture)? in
-                    let image = try await capture.captureWindow(item.id, region: bounds, options: CaptureOptions(longestSide: maximumSide), catalog: catalog, ownerPID: item.ownerPID)
+                    let image = try await capture.captureWindow(item.id, region: bounds, options: CaptureOptions(longestSide: maximumSide), catalog: catalog, ownerPID: item.restoration?.pid)
                     return image.bounds == bounds ? try await capture.makeTexture(from: image) : nil
                 }
                 return switch texture {
@@ -156,10 +156,6 @@ private struct ProxyScene {
             try connection.performTransaction(items.flatMap { item in drawn.contains(item.id) ? [.transform(item.id, .identity), .alpha(item.id, 0)] : item.at(progress).operations })
         case nil: ()
         }
-    }
-
-    func restore(_ items: [ProxyAnimationItem]) throws(WindowServerError) {
-        try moving?.connection.performTransaction(items.flatMap { item in [.transform(item.id, .identity), .alpha(item.id, item.proxy.opacity)] })
     }
 
     func end() {

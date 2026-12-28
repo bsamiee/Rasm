@@ -1,0 +1,233 @@
+internal import AccessibilityControl
+internal import AppKit
+internal import Applications
+internal import Foundation
+internal import Interface
+internal import Processes
+internal import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct HierarchyView: View {
+    let inspection: Inspection
+    @Binding var treeQuery: String
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    private var query: String { treeQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        treeHeader
+        Divider()
+        hierarchy
+    }
+
+    private var treeHeader: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    let process = inspection.host ?? inspection.root?.element.process
+                    Text(inspection.application?.displayName ?? process.map { "PID \($0.pid)" } ?? "System scope").font(.headline).lineLimit(1)
+                    let count = inspection.outline.rows.count
+                    Text("\(count) loaded").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Reload Branch", systemImage: "arrow.clockwise", action: inspection.reload).labelStyle(.iconOnly).help("Capture this branch again").disabled(
+                    inspection.selected == nil || inspection.busy || inspection.removed
+                ).keyboardShortcut("r", modifiers: .command)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Find in loaded elements", text: $treeQuery).textFieldStyle(.plain)
+            }.padding(7).background(.quaternary, in: .rect(cornerRadius: 7))
+        }.padding(12)
+    }
+
+    private func visibleRows(_ outline: Outline<Inspection.Row>) -> [Outline<Inspection.Row>.Row] {
+        switch query {
+        case "": return outline.visible(expanded: inspection.expanded)
+        case let query:
+            let matches = outline.rows.filter { entry in
+                switch entry.item.snapshot {
+                case let snapshot? where snapshot.canDisclose:
+                    snapshot.values.contains { name, value in
+                        let text =
+                            switch name {
+                            case .value: value.string ?? value.scalar?.description
+                            default: value.string
+                            }
+                        return text?.localizedStandardContains(query) == true
+                    }
+                default: false
+                }
+            }
+            let included = outline.includingAncestors(of: Set(matches.map(\.id)))
+            return outline.rows.filter { included.contains($0.id) }
+        }
+    }
+
+    private var hierarchy: some View {
+        let outline = inspection.outline
+        let rows = visibleRows(outline)
+        let opened: Set<Inspection.Row.ID> =
+            switch query {
+            case "": inspection.expanded
+            default: Set(rows.compactMap(\.parent))
+            }
+        let scrollTarget = inspection.selected.flatMap { selected in rows.first { $0.id == selected }?.id }
+        return ScrollViewReader { scroll in
+            List(
+                selection: Binding<Inspection.Row.ID?>(get: { inspection.selected }) { selected in
+                    switch selected {
+                    case inspection.selected: return
+                    case nil where !query.isEmpty: return
+                    default: inspection.select(selected)
+                    }
+                }
+            ) { ForEach(rows) { entry in row(entry, opened: opened.contains(entry.id)).tag(entry.id) } }.listStyle(.inset).alternatingRowBackgrounds().overlay {
+                switch rows.isEmpty {
+                case true: ContentUnavailableView.search(text: treeQuery)
+                case false: EmptyView()
+                }
+            }.onChange(of: inspection.selected) { _, selected in
+                switch selected {
+                case .some where !query.isEmpty && scrollTarget == nil: treeQuery = ""
+                default: return
+                }
+            }.onChange(of: scrollTarget, initial: true) { _, selected in
+                switch selected {
+                case let id?: scroll.scrollTo(id)
+                case nil: return
+                }
+            }.onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down, action: navigate).accessibilityLabel("Accessibility hierarchy")
+        }
+    }
+
+    private func row(_ entry: Outline<Inspection.Row>.Row, opened: Bool) -> some View {
+        let labels = entry.item.snapshot?.labels(limit: 80)
+        let capture = entry.item.capture
+        let removed = inspection.destroyed.contains(entry.item.element)
+        let status: LocalizedStringKey? =
+            switch entry.item.preview {
+            case _ where removed: "Removed"
+            case .failure: "Unavailable"
+            case _ where capture?.isIncomplete == true: "Incomplete"
+            default: nil
+            }
+        let link: String? =
+            switch entry.item.isLink {
+            case true: "Link to ancestor"
+            case false: nil
+            }
+        let metadata = [link, labels?.summary].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
+        let tooltip = [entry.item.location, labels?.heading, metadata].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n")
+        return HStack(spacing: 6) {
+            disclosure(entry, opened: opened, canExpand: !removed)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(labels?.heading ?? entry.item.location).lineLimit(1)
+                switch metadata {
+                case "": EmptyView()
+                default: Text(metadata).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            status.map { Text($0).font(.caption).foregroundStyle(.secondary) }
+            switch capture?.childCount {
+            case let count? where count > 0: Text(count, format: .number).font(.caption.monospacedDigit()).foregroundStyle(.secondary).accessibilityLabel("\(count) reported child slots")
+            default: EmptyView()
+            }
+            switch capture?.page {
+            case let page? where page.hasMore && opened && query.isEmpty:
+                let help =
+                    switch inspection.limitReached {
+                    case true: "The loaded hierarchy reached its size limit"
+                    case false: "Load the next child page"
+                    }
+                Button("Load Next Page", systemImage: "arrow.down.circle") { inspection.more(entry.id) }.buttonStyle(.borderless).labelStyle(.iconOnly).disabled(
+                    inspection.busy || removed || inspection.limitReached
+                ).help(help)
+            default: EmptyView()
+            }
+        }.padding(.leading, min(CGFloat(entry.depth) * 14, 84)).padding(.vertical, 2).contentShape(.rect).help(tooltip)
+    }
+
+    @ViewBuilder private func disclosure(_ entry: Outline<Inspection.Row>.Row, opened: Bool, canExpand: Bool) -> some View {
+        switch (entry.item.ancestor, entry.isBranch) {
+        case (let ancestor?, _):
+            Button {
+                treeQuery = ""
+                inspection.select(ancestor)
+            } label: {
+                Image(systemName: "arrow.turn.up.left").font(.caption2).foregroundStyle(.secondary).frame(width: 16, height: 18)
+            }.buttonStyle(.plain).accessibilityLabel("Go to ancestor")
+        case (nil, true) where opened || canExpand:
+            let (symbol, label): (String, LocalizedStringKey) =
+                switch opened {
+                case true: ("chevron.down", "Collapse")
+                case false: ("chevron.forward", "Expand")
+                }
+            Button {
+                inspection.toggle(entry.id)
+            } label: {
+                Image(systemName: symbol).font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 16, height: 18)
+            }.buttonStyle(.plain).disabled(inspection.busy || !query.isEmpty).accessibilityLabel(label)
+        default: Color.clear.frame(width: 16, height: 18).accessibilityHidden(true)
+        }
+    }
+
+    private func navigate(_ press: KeyPress) -> KeyPress.Result {
+        let plain = press.heldModifiers.isEmpty && NSTextInputContext.current?.client.hasMarkedText() != true
+        let delta: RovingDelta =
+            switch (press.key, layoutDirection) {
+            case (.rightArrow, .leftToRight), (.leftArrow, .rightToLeft): .right
+            default: .left
+            }
+        switch (query, inspection.row) {
+        case ("", let row?) where plain && !inspection.busy && (delta == .left || !inspection.removed):
+            let position = inspection.outline.stepping(delta, from: row.id, expanded: inspection.expanded)
+            switch position.current {
+            case let id? where id != row.id:
+                inspection.select(id)
+                return .handled
+            case .some where position.expanded != inspection.expanded:
+                inspection.toggle(row.id)
+                return .handled
+            default: return .ignored
+            }
+        default: return .ignored
+        }
+    }
+}
+
+extension ElementSnapshot where Reference == Element {
+    var heading: String? {
+        switch canDisclose {
+        case false: "Content withheld"
+        case true: [NSAccessibility.Attribute.title, .description, .identifier].lazy.compactMap { self.text($0) }.first { !$0.isEmpty } ?? role?.rawValue
+        }
+    }
+
+    fileprivate func labels(limit: Int) -> (heading: String?, summary: String) {
+        func excerpt(_ text: String) -> String {
+            let prefix = text.prefix(limit)
+            return switch prefix.endIndex {
+            case text.endIndex: text
+            default: prefix + "…"
+            }
+        }
+        func summary(_ title: String?) -> String {
+            let value: String? =
+                switch values[.value] {
+                case .list(let items): "\(items.count) items"
+                case let value?: value.string.map { excerpt($0).debugDescription } ?? value.scalar.map { excerpt($0.description) }
+                case nil: nil
+                }
+            let metadata = [role?.rawValue, subrole?.rawValue, text(.identifier)].compactMap(\.self).filter { !$0.isEmpty && $0 != title }.map(excerpt)
+            return (metadata + [value].compactMap(\.self)).joined(separator: " · ")
+        }
+        let title = heading
+        return switch canDisclose {
+        case false: (title, "Protected or unavailable")
+        case true: (title.map(excerpt), summary(title))
+        }
+    }
+}

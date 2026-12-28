@@ -95,9 +95,7 @@ public struct TriStateToggle<Label: View>: View {
     private let label: Label
 
     public init(state: Binding<SelectionState>, presentation: ControlTogglePresentation = .checkbox, @ContentBuilder label: () -> Label) {
-        self.presentation = presentation
-        sources = [state.isAnySelected, state.isAllSelected]
-        self.label = label()
+        self.init(sources: [state.isAnySelected, state.isAllSelected], presentation: presentation, label: label)
     }
 
     public init(controlState: Binding<NSControl.StateValue>, presentation: ControlTogglePresentation = .checkbox, @ContentBuilder label: () -> Label) {
@@ -107,9 +105,7 @@ public struct TriStateToggle<Label: View>: View {
     }
 
     public init<Sources: RandomAccessCollection>(sources: Sources, presentation: ControlTogglePresentation = .checkbox, @ContentBuilder label: () -> Label) where Sources.Element == Binding<Bool> {
-        self.presentation = presentation
-        self.sources = Array(sources)
-        self.label = label()
+        (self.presentation, self.sources, self.label) = (presentation, Array(sources), label())
     }
 
     public var body: some View { Toggle(sources: sources, isOn: \.self) { label }.toggleStyle(.control(presentation)) }

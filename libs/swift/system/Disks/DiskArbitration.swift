@@ -212,9 +212,9 @@ extension Disk.Approval {
 
     public var refusalWhileHeld: Disk.Refusal? {
         do throws(Errno) {
-            let own = try ProcessInstance.all(in: .group(of: .current()))
-            let held = try holders().filter(own.contains)
-            let names = Set(held.compactMap { process in ProcessInstance.name(of: process.pid) }).sorted()
+            let holders = try holders()
+            let held: Set<ProcessInstance> = holders.isEmpty ? [] : Set(try ProcessInstance.all(in: .group(of: .current()))).intersection(holders)
+            let names = Set(held.lazy.compactMap { process in ProcessInstance.name(of: process.pid) }).sorted()
             return held.isEmpty ? nil : Disk.Refusal(status: MachStatus(kern_return_t(truncatingIfNeeded: kDAReturnBusy)), explanation: names.joined(separator: ", "))
         } catch { return Disk.Refusal(status: MachStatus(kern_return_t(truncatingIfNeeded: kDAReturnError)), explanation: error.description) }
     }

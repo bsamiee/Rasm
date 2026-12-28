@@ -95,9 +95,9 @@ static inline auto tube_light(const float distance, const float width, const flo
     const float inset = metal::max(border.thickness, metal::select(0.0F, uniforms.rail_width + 0.5F * border.thickness, railed)) - outset;
     const float2 outer = box.half_size + outset + reach;
     const float2 inner = metal::max(box.half_size - inset - overlay_corner_inset(corner, metal::min(box.half_size.x, box.half_size.y)) - reach, 0.0F);
-    const uint2 side = uint2((vertex_id >> 1U) ^ (vertex_id >> 2U), vertex_id >> 2U) & 1U;
+    const uint pair = (vertex_id >> 1U) & 3U;
     const float2 extent = metal::select(outer, inner, bool2(vertex_id & 1U));
-    return overlay_vertex(uniforms.frame, box.center + metal::select(-extent, extent, bool2(side)), instance_id);
+    return overlay_vertex(uniforms.frame, box.center + metal::mix(-extent, extent, quad_corner(pair ^ (pair >> 1U))), instance_id);
 }
 
 [[fragment]] auto window_control_focus_border_fragment(const Overlay_vertex_out in [[stage_in]],

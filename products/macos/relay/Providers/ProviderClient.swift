@@ -70,6 +70,17 @@ nonisolated struct ActiveLogin: Sendable {
         case (.held, .saved): throw AccountError.signInRequired(account.provider, .otherAccount)
         }
     }
+
+    func hasLoginToRemove(of account: Account, in store: LoginStore) throws(AccountError) -> Bool {
+        switch (store, try identified().identity) {
+        case (.saved(let id), _) where id != account.id: throw AccountError.activeAccountChanged(account.provider)
+        case (_, let identity?) where identity.isSameAccount(as: account.identity):
+            try AccountError.checkCancellation()
+            return true
+        case (.saved, nil): return false
+        default: throw AccountError.activeAccountChanged(account.provider)
+        }
+    }
 }
 
 nonisolated struct ProviderTool: Sendable {
@@ -152,7 +163,7 @@ extension ProviderClient {
     // --- [ACTIVE_ACCOUNT]
 
     func activeLogin(replacing previous: Account?) async throws(AccountError) -> ActiveLogin? {
-        let stored = try await read(.active)
+        let stored = try await read(.active).identified()
         let last = remembered
         switch (previous, last) {
         case (let account?, let login?) where login.belongs(to: account) && stored.identity?.isSameAccount(as: account.identity) != true:
@@ -218,7 +229,10 @@ extension ProviderClient {
 
     func signIn(id: UUID, as expected: AccountIdentity?) async throws(AccountError) -> AccountIdentity {
         try await authenticate(id: id, as: expected)
+        try AccountError.checkCancellation()
         return switch try await read(.saved(id)).identified() {
+        case .held(let login) where expected?.isSameAccount(as: login.identity) == false:
+            throw AccountError.signedInToOtherAccount(Account(id: id, provider: provider, identity: login.identity).identifyingName)
         case .held(let login): login.identity
         case .ended(let cause, _): throw AccountError.signInRequired(Self.provider, cause)
         case .unidentified(let error): throw error
@@ -229,18 +243,20 @@ extension ProviderClient {
         let source = LoginStore.saved(id)
         let login = try await locking([source, store]) { () async throws(AccountError) in
             let login = try await self.read(source).login(of: account, in: source)
-            switch store == .active ? try await self.read(.active).identified().identity : nil {
-            case let current? where !current.isSameAccount(as: account.identity): throw AccountError.activeAccountChanged(Self.provider)
-            case .some, nil: try await withTaskCancellationShield { () async throws(AccountError) in try await self.write(login, to: store) }
+            switch store {
+            case .active where try await self.read(.active).identified().identity?.isSameAccount(as: account.identity) != true: throw AccountError.activeAccountChanged(Self.provider)
+            case .active, .saved: break
             }
+            try AccountError.checkCancellation()
+            try await withTaskCancellationShield { () async throws(AccountError) in try await self.write(login, to: store) }
             return login
         }
         remembered = store == .active ? login : remembered
     }
 
     func signOut(_ account: Account, from store: LoginStore) async throws(AccountError) {
+        try await endLogin(of: account, in: store)
         remembered = store == .active ? nil : remembered
-        do throws(AccountError) { try await endLogin(of: account, in: store) } catch where error.signIn != nil {}
     }
 }
 

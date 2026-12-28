@@ -5,6 +5,7 @@ Tags:
     - { Name: Volume_source, EnumKind: CFClosedEnum }
     - { Name: shader_coverage_kind, EnumKind: CFClosedEnum }
     - { Name: shader_stroke_position, EnumKind: CFClosedEnum }
+    - { Name: shader_tile_map, EnumKind: CFClosedEnum }
     - { Name: shader_foil_relief, SwiftConformsTo: Swift.Equatable }
     - { Name: shader_glass_ink, EnumKind: CFClosedEnum }
     - { Name: shader_blur_edge, EnumKind: CFClosedEnum }

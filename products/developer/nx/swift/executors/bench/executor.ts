@@ -6,7 +6,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Cause, Config, Console, Effect, FileSystem, Filter, Function, Iterable, Option, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Filter, Function, Option, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { runDeveloperTool } from '#/run-developer-tool';
 import { SwiftPackage } from '#/swift-package';
 import { Xcconfig } from '#/xcconfig';
@@ -117,8 +117,6 @@ const benchExecutor = benchmarkExecutor(
         thresholds: { alpha: 0.01, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, allocTolerance: 0.01 },
     },
     Effect.fnUntraced(function* ({ packagePath, mode, target, executable, __unparsed__: words }, { root, project, nxJsonConfiguration }) {
-        const cwd = join(root, packagePath);
-        const scratch = resolve(root, SwiftPackage.scratchPath(NxWorkspace.cacheRoot(root, nxJsonConfiguration), packagePath));
         const optimizationLevel = yield* Config.String('XCODE_XCCONFIG_FILE').pipe(
             Config.option,
             Effect.map(Option.toArray),
@@ -126,54 +124,52 @@ const benchExecutor = benchmarkExecutor(
             Effect.map((files) => Xcconfig.evaluate(files.flatMap(Struct.get('assignments')), { conditions: { config: 'Release' }, unstated: Function.constUndefined }).setting('SWIFT_OPTIMIZATION_LEVEL')),
         );
         const compilation = Option.toArray(optimizationLevel).flatMap((level) => ['-Xswiftc', level]);
-        const invoke = Effect.fnUntraced(function* (phase: keyof typeof PHASES, exportArguments: readonly string[], checkout: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
+        const checkout = Effect.fnUntraced(function* ({ root: tree, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
+            const cwd = join(tree, packagePath);
+            const scratch = resolve(tree, SwiftPackage.scratchPath(tree === root ? NxWorkspace.cacheRoot(root, nxJsonConfiguration) : '.cache', packagePath));
+            const { toolchain, args } = yield* SwiftPackage.readDeployment({ cwd, scratch, environment });
+            return { cwd, environment, toolchain, build: (traits: readonly string[] = []) => ['--scratch-path', [scratch, ...traits].join('-'), '--force-resolved-versions', SwiftPackage.buildCaching, ...compilation, ...args] };
+        });
+        const invoke = Effect.fnUntraced(function* (phase: keyof typeof PHASES, exportArguments: readonly string[], side: Effect.Success<ReturnType<typeof checkout>>) {
             const { benchmarkMode, traits, flags } = PHASES[phase];
-            const argv = [
-                'swift',
-                'package',
-                ...(traits.length === 0 ? [] : ['--traits', traits.join(',')]),
-                '--disable-sandbox',
-                '--scratch-path',
-                [checkout.scratch, ...traits].join('-'),
-                '--force-resolved-versions',
-                SwiftPackage.buildCaching,
-                ...compilation,
-                'benchmark',
-                ...flags,
-                ...exportArguments,
-                ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]),
-                ...words,
-            ] as const;
+            const argv = ['swift', 'package', ...(traits.length === 0 ? [] : ['--traits', traits.join(',')]), '--disable-sandbox', ...side.build(traits), 'benchmark', ...flags, ...exportArguments, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
             const echo = (line: string, from: 'stdout' | 'stderr') => (from === 'stdout' ? Console.log(line) : Console.error(line));
-            const result = yield* runProcess(argv, { cwd: checkout.cwd, env: yield* runDeveloperTool.env({ ...checkout.environment, BENCHMARK_MODE: benchmarkMode }), stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
+            const result = yield* runDeveloperTool(argv, { cwd: side.cwd, env: { ...side.environment, BENCHMARK_MODE: benchmarkMode }, stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
             const refusals = result.lines.flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
             yield* refusals.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${phase} benchmark run refused by its host`, findings: refusals }, project.name);
             return yield* result.hasExitCode(0) ? Effect.succeed(result.lines) : result.toError();
         });
         const comparison = Effect.gen(function* () {
             const gpu = project.data.metadata?.['host'] === 'metal' ? { gpu: yield* gpuIdentity } : {};
-            const toolchain = yield* runDeveloperTool(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
             const phases = ['instructions', 'counted', 'timed'] as const;
             return {
                 ecosystem: 'swift',
-                host: { ...gpu, toolchain },
-                prepare: ({ root: tree, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, suite: string) => {
-                    const side = { cwd: join(tree, packagePath), scratch: tree === root ? scratch : join(tree, '.cache', packagePath, basename(scratch)), environment };
-                    return Effect.succeed(({ folder }: { readonly folder: string }) =>
+                host: gpu,
+                prepare: Effect.fnUntraced(function* (tree: Parameters<typeof checkout>[0], suite: string) {
+                    const side = yield* checkout(tree);
+                    return ({ folder }: { readonly folder: string }) =>
                         Effect.forEach(phases, (phase) => Effect.flatMap(invoke(phase, [...EXPORT_FLAGS, '--path', join(folder, phase)], side), (output) => decodePhase({ phase, folder: join(folder, phase), output }))).pipe(
                             Effect.map(Array.flatten),
                             Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BenchmarkError.of({ _tag: 'Missing', expected: 'histogramSamples exports', searched: phases.map((phase) => join(folder, phase)) }, suite)),
-                            Effect.map((rows) => joinPhases(rows, phases, suite)),
-                        ),
-                    );
-                },
+                            Effect.map((rows) => ({ ...joinPhases(rows, phases, suite), host: { toolchain: side.toolchain } })),
+                        );
+                }),
             };
         });
-        const companion = Effect.fromNullishOr(executable).pipe(
-            Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
-            Effect.flatMap((name) => runDeveloperTool(['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.buildCaching, ...compilation, '-c', 'release', name, ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
-        );
-        return yield* { bench: comparison, stacks: Effect.as(invoke('stacks', [], { cwd, scratch, environment: {} }), undefined), executable: Effect.as(companion, undefined) }[mode];
+        const head = checkout({ root, environment: {} });
+        const companion = Effect.gen(function* () {
+            const name = yield* Effect.fromNullishOr(executable).pipe(Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)));
+            const { cwd, build } = yield* head;
+            return yield* runDeveloperTool(['swift', 'run', ...build(), '-c', 'release', name, ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
+        });
+        return yield* {
+            bench: comparison,
+            stacks: head.pipe(
+                Effect.flatMap((side) => invoke('stacks', [], side)),
+                Effect.as(undefined),
+            ),
+            executable: Effect.as(companion, undefined),
+        }[mode];
     }),
 );
 

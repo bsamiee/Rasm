@@ -69,8 +69,10 @@ struct Cover_batch {
     metal::mesh_grid_properties grid,
     metal::texture2d<float> terrain [[texture(0)]],
     constant shader_ground_cover& cover [[buffer(0)]],
-    const uint2 patch [[thread_position_in_grid]]) {
+    constant uint& first_row [[buffer(2)]],
+    const uint2 local [[thread_position_in_grid]]) {
     constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge);
+    const uint2 patch = local + uint2(0U, first_row);
     const float2 extent(terrain.get_width(), terrain.get_height());
     const float2 texels = extent / float2(cover.patches);
     const float2 first = metal::floor(float2(patch) * texels - 0.5F);
@@ -134,7 +136,8 @@ struct Cover_batch {
     const float lod = distant(metal::distance(root, float3(cover.eye)));
     const uint kept = uint(rooted && standing(lod));
     const uint rank = metal::simd_prefix_exclusive_sum(kept);
-    shape.set_primitive_count(blade_triangles * metal::simd_sum(kept));
+    const uint count = metal::simd_sum(kept);
+    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { shape.set_primitive_count(blade_triangles * count); });
     each(Steps<1U>(kept), [&](const uint) {
         const float height = metal::mix(plant.height.x, plant.height.y, draw.z);
         constexpr float3 up(0.0F, 1.0F, 0.0F);

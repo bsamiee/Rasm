@@ -1,3 +1,4 @@
+internal import AccessibilityControl
 internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
@@ -6,7 +7,6 @@ internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 internal import Processes
-internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -60,16 +60,17 @@ extension InstanceEvent.Change {
     init(opened container: Container, active: Bool, secure: InstanceEvent.Answer? = nil) {
         let controls: [Int: Control] = container.controls.keyed(by: \.ref)
         let chrome = Set(container.windowButtons ?? [])
-        let pressed: [Int] = container.controls.filter { control in control.role == .button && !chrome.contains(control.ref) }.map(\.ref)
-        let answers: [InstanceEvent.Answer] = OrderedSet([container.default, container.cancel].compactMap(\.self) + pressed).map { ref in
-            InstanceEvent.Answer(ref: ref, label: controls[ref]?.label?.text)
-        }
-        let text: [String] = container.text + container.controls.filter { control in control.kind == .label }.compactMap { control in control.label?.text ?? control.value?.text }
+        let pressed = container.controls.lazy.filter { $0.role == .button && !chrome.contains($0.ref) }.map(\.ref)
+        let buttons = chain([container.default, container.cancel].compactMap(\.self), pressed)
+        let answers = OrderedSet(buttons).map { ref in InstanceEvent.Answer(ref: ref, label: controls[ref]?.label?.text) }
+        let text = container.text + container.controls.lazy.filter { $0.kind == .label }.compactMap { $0.label?.text ?? $0.value?.text }
         self =
-            container.prompting
-            ? .prompting(
-                container: container.ref, kind: container.kind, title: container.title, text: text, answers: answers, default: container.default, cancel: container.cancel, close: container.close,
-                secure: secure, activation: secure.map { _ in active ? ApplicationSession.ActivationState.foreground : .background })
-            : .opened(container: container.ref, kind: container.kind, title: container.title, text: text, buttons: answers)
+            switch container.prompting {
+            case false: .opened(container: container.ref, kind: container.kind, title: container.title, text: text, buttons: answers)
+            case true:
+                .prompting(
+                    container: container.ref, kind: container.kind, title: container.title, text: text, answers: answers, default: container.default, cancel: container.cancel, close: container.close,
+                    secure: secure, activation: secure.map { _ in active ? .foreground : .background })
+            }
     }
 }

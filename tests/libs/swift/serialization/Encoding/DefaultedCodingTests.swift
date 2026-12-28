@@ -39,15 +39,13 @@ internal import Testing
     var cached = false
 }
 
-private func decoded<Value: Decodable>(_ text: String, as _: Value.Type = Value.self) throws -> Value { try JSONDecoder().decode(Value.self, from: Data(text.utf8)) }
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DefaultedCodingTests {
     @Test func aFieldTheTextLeavesOutKeepsItsDefault() throws {
         var expected = Policy(id: 7)
         expected.nested.gap = 2
-        expectNoDifference(try decoded(#"{"id": 7, "nested": {"gap": 2}}"#), expected)
+        expectNoDifference(try decoded(Policy.self, #"{"id": 7, "nested": {"gap": 2}}"#), expected)
     }
 
     @Test func aDefaultTurnedOffStaysOffAcrossARoundTrip() throws {
@@ -57,7 +55,7 @@ struct DefaultedCodingTests {
     }
 
     @Test func aFieldWithoutADefaultIsAskedFor() {
-        let failure = #expect(throws: DecodingError.self) { try decoded(#"{"command": "close"}"#, as: Policy.self) }
+        let failure = #expect(throws: DecodingError.self) { try decoded(Policy.self, #"{"command": "close"}"#) }
         switch failure {
         case .keyNotFound(let key, _): expectNoDifference(key.stringValue, "id")
         default: Issue.record("Expected a missing key, found \(String(describing: failure))")
@@ -65,14 +63,14 @@ struct DefaultedCodingTests {
     }
 
     @Test func aFieldOfTheWrongKindIsRefusedAndNotReplacedByItsDefault() {
-        #expect(throws: DecodingError.self) { try decoded(#"{"id": 7, "nested": {"gap": "wide"}}"#, as: Policy.self) }
-        #expect(throws: DecodingError.self) { try decoded(#"{"id": 7, "nested": null}"#, as: Policy.self) }
+        #expect(throws: DecodingError.self) { try decoded(Policy.self, #"{"id": 7, "nested": {"gap": "wide"}}"#) }
+        #expect(throws: DecodingError.self) { try decoded(Policy.self, #"{"id": 7, "nested": null}"#) }
     }
 
-    @Test func aNumberReadPassesTheLimitOfItsField() throws { expectNoDifference(try decoded(#"{"id": 7, "columns": -3}"#, as: Policy.self).columns, 1) }
+    @Test func aNumberReadPassesTheLimitOfItsField() throws { expectNoDifference(try decoded(Policy.self, #"{"id": 7, "columns": -3}"#).columns, 1) }
 
     @Test func aStructWithKeysOfItsOwnIsWrittenUnderThem() throws {
-        expectNoDifference(String(decoding: try JSONEncoder().encode(Renamed(speed: 2, cached: true)), as: UTF8.self), #"{"velocity":2}"#)
-        expectNoDifference(try decoded(#"{"velocity": 2, "cached": true}"#), Renamed(speed: 2))
+        expectNoDifference(try json(Renamed(speed: 2, cached: true), using: JSONEncoder()), #"{"velocity":2}"#)
+        expectNoDifference(try decoded(Renamed.self, #"{"velocity": 2, "cached": true}"#), Renamed(speed: 2))
     }
 }

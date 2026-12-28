@@ -34,20 +34,20 @@ public struct ShowUsageIntent: AppIntent {
 struct UsageProvider: TimelineProvider, ControlValueProvider {
     let previewValue = UsageEntry.sample
 
-    private var timeline: [UsageEntry] {
-        do { return try (UsageFile.shared?.entries() ?? []).timeline(at: .now) } catch {
-            Logger(subsystem: Bundle.main.bundleIdentifier ?? "", category: "UsageProvider").error("usage not read: \(String(describing: error), privacy: .public)")
-            return [UsageEntry]().timeline(at: .now)
+    private var entries: [UsageEntry] {
+        do { return try UsageFile.shared?.entries() ?? [] } catch {
+            Logger(subsystem: Bundle.main.bundleIdentifier ?? "", category: String(describing: Self.self)).error("usage not read: \(String(describing: error), privacy: .public)")
+            return []
         }
     }
 
     func placeholder(in _: Context) -> UsageEntry { .sample }
 
-    func getSnapshot(in context: Context, completion: @escaping @Sendable (UsageEntry) -> Void) { completion(context.isPreview ? .sample : timeline.first ?? .sample) }
+    func getSnapshot(in context: Context, completion: @escaping @Sendable (UsageEntry) -> Void) { completion(context.isPreview ? previewValue : currentValue()) }
 
-    func getTimeline(in _: Context, completion: @escaping @Sendable (Timeline<UsageEntry>) -> Void) { completion(Timeline(entries: timeline, policy: .never)) }
+    func getTimeline(in _: Context, completion: @escaping @Sendable (Timeline<UsageEntry>) -> Void) { completion(Timeline(entries: entries.timeline(at: .now), policy: .never)) }
 
-    func currentValue() -> UsageEntry { timeline.first ?? .sample }
+    func currentValue() -> UsageEntry { entries.current(at: .now) }
 }
 
 // --- [VIEWS] ---------------------------------------------------------------------------
@@ -67,23 +67,32 @@ extension UsageEntry.Meter {
 private struct MeterView: View {
     @Environment(\.locale) private var locale
     let meter: UsageEntry.Meter
+    let state: UsageEntry.Meter.State
 
     var body: some View {
-        Gauge(value: min(meter.fraction, 1)) {
+        let percentage = meter.fraction.formattedUse(in: locale)
+        let reading: (value: Double, label: Text, reset: Date?, tint: Color, opacity: Double) =
+            switch state {
+            case .current: (meter.fraction, Text(percentage), meter.resetsAt, UsageEntry.Meter.tint(for: meter.fraction), 1)
+            case .previous: (meter.fraction, Text("Previous \(percentage)"), nil, .secondary, 0.5)
+            case .reset: (0, Text("Reset"), nil, .secondary, 0.5)
+            }
+        Gauge(value: min(reading.value, 1)) {
             HStack(spacing: 4) {
                 Text(meter.name)
                 Spacer(minLength: 0)
-                meter.resetsAt.map { reset in
+                reading.reset.map { reset in
                     Text(reset, style: .relative).foregroundStyle(.secondary).multilineTextAlignment(.trailing).accessibilityLabel(Text("Resets in \(reset, style: .relative)"))
                 }
-                Text(meter.fraction.formattedUse(in: locale)).monospacedDigit()
+                reading.label.monospacedDigit()
             }.font(.caption).lineLimit(1)
-        }.gaugeStyle(.accessoryLinearCapacity).tint(meter.isCurrent ? UsageEntry.Meter.tint(for: meter.fraction) : .secondary).opacity(meter.isCurrent ? 1 : 0.5).widgetAccentable()
+        }.gaugeStyle(.accessoryLinearCapacity).tint(reading.tint).opacity(reading.opacity).widgetAccentable()
     }
 }
 
 private struct AccountView: View {
     let account: UsageEntry.Account
+    let date: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -93,8 +102,11 @@ private struct AccountView: View {
                 Spacer(minLength: 0)
                 account.balance.map { balance in Text(balance).font(.caption).monospacedDigit() }
             }.lineLimit(1)
-            account.needsSignIn ? Label("Sign-in required", systemImage: "person.crop.circle.badge.exclamationmark").font(.caption).foregroundStyle(.secondary) : nil
-            ForEach(account.needsSignIn ? [] : account.meters) { meter in MeterView(meter: meter) }
+            switch account.meters {
+            case _ where account.needsSignIn: Label("Sign-in required", systemImage: "person.crop.circle.badge.exclamationmark").font(.caption).foregroundStyle(.secondary)
+            case [] where account.balance == nil: Text("Usage unavailable").font(.caption).foregroundStyle(.secondary)
+            case let meters: ForEach(meters) { meter in MeterView(meter: meter, state: meter.state(at: date)) }
+            }
         }.accessibilityElement(children: .combine)
     }
 }
@@ -112,9 +124,9 @@ private struct UsageView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            switch shown.isEmpty {
-            case true: Label("Open Relay to show usage", systemImage: "gauge.with.dots.needle.0percent").font(.callout).foregroundStyle(.secondary)
-            case false: ForEach(shown) { account in AccountView(account: account) }
+            switch shown {
+            case []: Label("Open Relay to show usage", systemImage: "gauge.with.dots.needle.0percent").font(.callout).foregroundStyle(.secondary)
+            case let accounts: ForEach(accounts) { account in AccountView(account: account, date: entry.date) }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).containerBackground(.background, for: .widget)
     }

@@ -3,24 +3,24 @@ internal import Foundation
 internal import IdentifiedCollections
 internal import Testing
 
-@testable import Interface
+@testable internal import Interface
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class Stage {
     var schedule = OverlaySchedule()
     var time = Duration.zero
-    var ended: [Overlay.Presentation.ID: Overlay.EndReason] = [:]
+    var ended: [(id: Overlay.Presentation.ID, reason: Overlay.EndReason)] = []
     var shown: Set<Overlay.Presentation.ID> = []
 
-    init(isAttached: Bool = true) { _ = send(.host(.init(isAttached: isAttached, exposure: .visible(acceptsInput: true, activity: .active)))) }
+    init(isAttached: Bool = true) { send(.host(.init(isAttached: isAttached, exposure: visible.exposure))) }
 
     @discardableResult func send(_ input: OverlaySchedule.Input) -> [OverlaySchedule.Effect] {
         let effects = schedule.receive(input, at: time)
-        ended = effects.reduce(into: ended) { ended, effect in
+        ended += effects.compactMap { effect in
             switch effect {
-            case .publish(.finished(let id, _, let reason)): ended[id] = reason
-            case .confirmClose, .announce, .announceEscape, .publish: break
+            case .publish(.finished(let id, _, let reason)): (id, reason)
+            case .confirmClose, .announce, .announceEscape, .publish: nil
             }
         }
         shown.formUnion(schedule.entries.ids)
@@ -36,14 +36,17 @@ private final class Stage {
 
     func advance(by duration: Duration) {
         let target = time + duration
-        sequence(state: ()) { _ in self.schedule.deadline.flatMap { $0 <= target ? $0 : nil } }.forEach { deadline in
+        sequence(state: ()) { _ in self.schedule.deadline }.lazy.prefix(while: { self.time < $0 && $0 <= target }).forEach { deadline in
             time = deadline
             send(.wake)
         }
         time = target
+        #expect(schedule.deadline.map { $0 > time } != false)
     }
 
-    func phase(_ id: Overlay.Presentation.ID) -> Overlay.Phase? { schedule.entries[id: id]?.phase ?? schedule.waiting[id: id].map { _ in .queued } ?? ended[id].map(Overlay.Phase.finished) }
+    func phase(_ id: Overlay.Presentation.ID) -> Overlay.Phase? {
+        schedule.entries[id: id]?.phase ?? schedule.waiting[id: id].map { _ in .queued } ?? ended.last { $0.id == id }.map { .finished($0.reason) }
+    }
     func phases(_ ids: Overlay.Presentation.ID...) -> [Overlay.Phase?] { ids.map(phase) }
 }
 
@@ -79,7 +82,7 @@ private func overlay(_ lane: Overlay.Lane, _ change: (inout Overlay) -> Void = {
     let update = stage.show(.dialog, replacing: ids[1])
     stage.send(.withdraw(ids[0], animated: true))
     stage.send(.removed(ids[0]))
-    #expect(([ids[1], update, ids[2]]).map(stage.phase) == [.finished(.replaced), .presenting, .queued])
+    #expect(stage.phases(ids[1], update, ids[2]) == [.finished(.replaced), .presenting, .queued])
 }
 
 @Test(arguments: [(true, Overlay.Phase.finished(.replacementUnavailable)), (false, .presenting)]) func updateOnItsWayOutlivesItsTargetWhereItMay(_ requiresReplaced: Bool, late: Overlay.Phase) {
@@ -438,11 +441,21 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
 
 @Test func postponedNoticeIsReadOutOnce() {
     let stage = Stage()
-    let id = stage.show(Overlay(.hud) { ($0.lane.arrival, $0.announcement) = (.postponesWeaker, "Saved") })
-    let urgent = stage.show(Overlay(.hud) { ($0.lane.arrival, $0.priority) = (.postponesWeaker, 1) })
-    let steps: [OverlaySchedule.Input] = [.removed(id), .withdraw(urgent, animated: true), .presented(id)]
-    #expect(steps.flatMap { stage.send($0) }.contains(.announce("Saved")) == false)
-    #expect(stage.phase(id) == .presented)
+    let notice = OverlaySchedule.Request(Overlay(.hud) { ($0.lane.arrival, $0.announcement) = (.postponesWeaker, "Saved") })
+    let urgent = OverlaySchedule.Request(Overlay(.hud) { ($0.lane.arrival, $0.priority) = (.postponesWeaker, 1) })
+    func announcements(_ inputs: [OverlaySchedule.Input]) -> [AttributedString] {
+        inputs.flatMap(stage.send).compactMap { effect in
+            switch effect {
+            case .announce(let text): text
+            case .announceEscape, .confirmClose, .publish: nil
+            }
+        }
+    }
+    #expect(announcements([.submit(notice), .presented(notice.id)]) == ["Saved"])
+    #expect(announcements([.submit(urgent), .presented(urgent.id), .removed(notice.id)]).isEmpty)
+    #expect(stage.phases(notice.id, urgent.id) == [.queued, .presented])
+    #expect(announcements([.withdraw(urgent.id, animated: true), .presented(notice.id)]).isEmpty)
+    #expect(stage.phase(notice.id) == .presented)
 }
 
 @Test func announcementWaitsUntilTheDialogAboveIsGone() {
@@ -515,7 +528,7 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     let grandchild = stage.show(.toast, parent: child)
     stage.send(.dismiss(owner, .programmatic, animated: true))
     let late = stage.show(.toast, parent: owner)
-    #expect([child, waiting, grandchild, late].map(stage.phase) == Array(repeating: .finished(.ownerReleased), count: 4))
+    #expect(stage.phases(child, waiting, grandchild, late) == Array(repeating: .finished(.ownerReleased), count: 4))
 }
 
 @Test func closedControllerRefusesWhatComesAfter() {
@@ -533,11 +546,13 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     var random = SeededGenerator(seed: seed)
     let stage = Stage()
     let lanes = [Overlay.Lane.dialog, .toast, .hud, .floating, Overlay.Lane(id: "paced", capacity: 2, refillDelay: .milliseconds(200))]
-    var (ids, finished): ([Overlay.Presentation.ID], [Overlay.Presentation.ID]) = ([], [])
-    (0..<80).forEach { step in
+    let steps = 0..<80
+    var ids: [Overlay.Presentation.ID] = []
+    steps.forEach { step in
         let id = ids.suffix(8).randomElement(using: &random) ?? unknown()
         let input: OverlaySchedule.Input =
             switch Int.random(in: 0..<12, using: &random) {
+            case _ where step == steps.last: .invalidate
             case 0...4:
                 .submit(
                     .init(
@@ -551,22 +566,16 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
             case 10: .hovered(id, Bool.random(using: &random))
             default: .host(.init(isAttached: Bool.random(using: &random), exposure: .visible(acceptsInput: true, activity: .active)))
             }
-        let effects = stage.send(step == 79 ? .invalidate : input)
+        stage.send(input)
         switch input {
-        case .submit(let request) where step < 79: ids.append(request.id)
+        case .submit(let request): ids.append(request.id)
         default: break
-        }
-        finished += effects.compactMap { effect in
-            switch effect {
-            case .publish(.finished(let id, _, _)): id
-            case .confirmClose, .announce, .announceEscape, .publish: nil
-            }
         }
         let live = Dictionary(grouping: stage.schedule.entries.filter(\.isLive), by: \.overlay.lane)
         #expect(live.allSatisfy { lane, entries in entries.count <= lane.capacity }, "seed \(seed) step \(step)")
         #expect(stage.schedule.deadline.map { $0 > stage.time } != false, "seed \(seed) step \(step) wakes without moving on")
         stage.advance(by: .milliseconds(Int64.random(in: 0...150, using: &random)))
-        finished += ids.filter { stage.ended[$0] != nil && !finished.contains($0) }
     }
+    let finished = stage.ended.map(\.id)
     #expect(finished.count == ids.count && Set(finished) == Set(ids), "seed \(seed)")
 }

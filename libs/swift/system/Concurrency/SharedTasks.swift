@@ -7,6 +7,11 @@ public final class SharedTasks<Key: Hashable & Sendable, Value: Sendable, Failur
         let outcome: Deferred<Value, Failure>
         let task: Task<Void, Never>
         var waiters = 0
+
+        mutating func join() -> Self {
+            waiters += 1
+            return self
+        }
     }
 
     private let runs = Mutex<[Key: Run]>([:])
@@ -17,25 +22,15 @@ public final class SharedTasks<Key: Hashable & Sendable, Value: Sendable, Failur
         switch Task.isCancelled {
         case true: return nil
         case false:
-            let outcome = join(key, work)
-            defer { leave(key, outcome) }
-            return await outcome.outcome()
+            let run = runs.withLock { held in held[key, default: start(key, work)].join() }
+            run.task.escalatePriority(to: Task.currentPriority)
+            defer { leave(key, run.outcome) }
+            return await run.outcome.outcome()
         }
     }
 
     public func value(for key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) async throws(Failure) -> Value where Failure: CancellableError {
         try await (outcome(for: key, work) ?? .failure(.cancelled)).get()
-    }
-
-    private func join(_ key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) -> Deferred<Value, Failure> {
-        let run = runs.withLock { held in
-            var run = held[key] ?? start(key, work)
-            run.waiters += 1
-            held[key] = run
-            return run
-        }
-        run.task.escalatePriority(to: Task.currentPriority)
-        return run.outcome
     }
 
     private func start(_ key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) -> Run {
@@ -49,14 +44,13 @@ public final class SharedTasks<Key: Hashable & Sendable, Value: Sendable, Failur
     }
 
     private func leave(_ key: Key, _ outcome: Deferred<Value, Failure>) {
-        let abandoned = runs.withLock { held -> Task<Void, Never>? in
+        runs.withLock { held -> Task<Void, Never>? in
             switch held[key] {
             case let run? where run.outcome === outcome:
                 held[key]?.waiters -= 1
                 return run.waiters > 1 ? nil : held.removeValue(forKey: key)?.task
             default: return nil
             }
-        }
-        abandoned?.cancel()
+        }?.cancel()
     }
 }

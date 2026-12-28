@@ -8,6 +8,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+static inline float sdf_shadow_feather(const float feather) { return feather > 0.5F ? feather : 0.5F; }
+
 #ifdef __METAL_VERSION__
 constexpr constant float squircle_exponent = 3.2588473F;
 constexpr constant float squircle_extent = 1.52866495F;
@@ -449,10 +451,7 @@ static inline auto optical_coverage(const float optical_depth) -> float {
     return metal::abs(half_depth) < 0.25F ? (2.0F * metal::precise::sinh(half_depth)) * metal::exp(-half_depth) : 1.0F - metal::exp(-optical_depth);
 }
 
-static inline auto sdf_analytic_shadow(const float distance, const float feather) -> float {
-    constexpr float least = 0.5F;
-    return normal_survival(distance / metal::max(feather, least));
-}
+static inline auto sdf_analytic_shadow(const float distance, const float feather) -> float { return normal_survival(distance / sdf_shadow_feather(feather)); }
 
 // --- [SPOTS]
 

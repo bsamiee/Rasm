@@ -21,7 +21,10 @@ internal import Testing
         firstPause.answer()
         secondPause.answer()
         let answering = Task { await pauses.forEach { call in call.answer() } }
-        defer { answering.cancel() }
+        defer {
+            answering.cancel()
+            await answering.value
+        }
 
         let goals = try await [first, second]
         expectNoDifference(goals, [0.75, 0.875])
@@ -37,18 +40,17 @@ internal import Testing
     }
 
     @Test func aScreenWithNoLevelIsLeftAlone() async throws {
-        let writes = Mutex(0)
-        let dimmer = BacklightDimmer(clock: HeldClock(), read: { nil }, write: { _ in writes.withLock { count in count += 1 } })
-        let goal = try await dimmer.step(by: 0.0625)
-        expectNoDifference(goal, nil)
-        expectNoDifference(writes.withLock(\.self), 0)
+        try await confirmation(expectedCount: 0) { wrote in
+            let dimmer = BacklightDimmer(clock: HeldClock(), read: { nil }, write: { _ in wrote() })
+            let goal = try await dimmer.step(by: 0.0625)
+            expectNoDifference(goal, nil)
+        }
     }
 
     @Test(arguments: [(0.5, 0.5625, 6), (0.5, 0.4375, 6), (0, 1, 18)] as [(Float, Float, Int)]) func aLargerStepTakesLongerAndNeverTurnsBack(start: Float, end: Float, count: Int) {
         let levels = BacklightDimmer.levels(from: start, to: end)
-        let isOrdered = levels == levels.sorted { first, second in (first < second) == (start < end) }
         expectNoDifference(levels.count, count)
         expectNoDifference(levels.last, end)
-        #expect(isOrdered)
+        #expect(zip(levels, levels.dropFirst()).allSatisfy { first, second in first == second || (first < second) == (start < end) })
     }
 }

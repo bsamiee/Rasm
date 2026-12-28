@@ -18,8 +18,8 @@ const test = it.extend('suite', async ({ installed, benchmarks }) => {
     const graph = await installed.write(benchmarks).graph(swiftPlugin, { outputPath: 'reports' });
     const suite = { graph, project: 'CoreBenchmarks', target: 'bench' };
     installed.commands({
-        swift: `printf '%s|%s\\n' "$PWD" "$*" >> '${installed.root}/swift-args.log'
-case "$1" in --version) printf '%s\\nTarget: arm64-apple-macosx27.2.0\\n' "swift-driver version: 1.168.6 Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"; exit 0 ;; esac
+        swift: `case "$* " in "run "*|"package "*" benchmark "*) ;; *) PATH="\${PATH#*"\${0%/*}:"}" exec swift "$@" ;; esac
+printf '%s|%s\\n' "$PWD" "$*" >> '${installed.root}/swift-args.log'
 out=""
 while [ $# -gt 0 ]; do case "$1" in --path) out="$2"; shift 2 ;; *) shift ;; esac; done
 [ -z "$out" ] && exit 0
@@ -85,11 +85,9 @@ describe(benchExecutor, () => {
         vi.stubEnv('XCODE_XCCONFIG_FILE', 'shared.xcconfig');
 
         const { success } = await measured();
-        const builds = readFileSync(join(installed.root, 'swift-args.log'), 'utf-8')
-            .split('\n')
-            .filter((line) => line.includes('|package '));
+        const builds = readFileSync(join(installed.root, 'swift-args.log'), 'utf-8').trim().split('\n');
 
-        expect({ success, sides: new Set(builds.map((line) => line.split('|')[0])).size, levels: new Set(builds.map((line) => /-Xswiftc (?<level>\S+) benchmark/v.exec(line)?.groups?.['level'])) }).toStrictEqual({ success: true, sides: 2, levels: new Set(['-Osize']) });
+        expect({ success, sides: new Set(builds.map((line) => line.split('|')[0])).size, levels: new Set(builds.map((line) => / -Xswiftc (?<level>\S+)/v.exec(line)?.groups?.['level'])) }).toStrictEqual({ success: true, sides: 2, levels: new Set(['-Osize']) });
     });
 
     test.for([
@@ -113,7 +111,7 @@ describe(benchExecutor, () => {
 
     test('runs a companion executable in release from the folder of its package', async ({ installed, suite: { graph, measured } }) => {
         const { success } = await measured({}, 'SmoothnessHost');
-        const [folder, words = ''] = readFileSync(join(installed.root, 'swift-args.log'), 'utf-8').trim().split('\n').at(-1)?.split('|') ?? [];
+        const [folder, words = ''] = readFileSync(join(installed.root, 'swift-args.log'), 'utf-8').trim().split('|');
 
         expect({ success, folder, words: words.split(' ').filter((word) => ['run', 'release', 'SmoothnessHost'].includes(word)) }).toStrictEqual({ success: true, folder: join(installed.root, graph.nodes['swift-benchmarks']?.data.root ?? ''), words: ['run', 'release', 'SmoothnessHost'] });
     });

@@ -133,7 +133,6 @@ const FakeApplication: {
             installation: failUnexpected,
             pasteboard: failUnexpected,
             query: failUnexpected,
-            actions: failUnexpected,
             intern: failUnexpected,
             installationsOpening: failUnexpected,
             act: failUnexpected,

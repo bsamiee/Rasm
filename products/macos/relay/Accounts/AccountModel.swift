@@ -13,8 +13,10 @@ internal import Observation
     private(set) var usageIsStale: Bool
     var signIn: SignInCause?
     var isActive = false
-    var running: (token: UUID, kind: AccountOperation, task: Task<Void, Never>)?
-    var failure: FailureRecord?
+    var running: AccountOperation.Run?
+    var failure: FailureRecord? { switchFailure ?? lastFailure }
+    var switchFailure: FailureRecord?
+    var lastFailure: FailureRecord?
     @ObservationIgnored private var usageReadAt: Date?
 
     init(_ account: Account, usage: AccountUsage? = nil, isStale: Bool = false, signIn: SignInCause? = nil) {
@@ -56,7 +58,15 @@ internal import Observation
 
     func recordUsage(_ reading: AccountUsage, at now: Date) { (usage, usageIsStale, usageReadAt) = (reading.retainingWindows(from: usage), false, now) }
 
-    func recordRefusedUsage(at now: Date) { usageReadAt = now }
+    func recordRefusedUsage(_ failure: AccountError, at now: Date) -> AccountError {
+        usageReadAt = now
+        switch failure {
+        case .usageUnavailable(let provider, let blocks, let spend) where !blocks.isEmpty || spend != nil:
+            usage = (usage ?? AccountUsage(observedAt: now)).updating(blocks: blocks, unlimitedSpend: spend)
+            return .usageUnavailable(provider)
+        default: return failure
+        }
+    }
 
     func confirmUsage(_ isCurrent: Bool) { usageIsStale = usageIsStale || !isCurrent }
 
@@ -65,14 +75,21 @@ internal import Observation
         usageIsStale = true
     }
 
-    func usedFraction(at now: Date) -> Double { usageIsStale ? 0 : usage?.displayedWindows(at: now).lazy.filter { window in !window.hasReset(at: now) }.map(\.fraction).max() ?? 0 }
+    func currentUsage(at now: Date) -> AccountUsage? { !usageIsStale && isConnected(at: now) ? usage : nil }
 
     var pendingReset: Date? { usage?.nextReset(after: usageReadAt) }
+
+    var pendingRetry: Date? {
+        switch (lastFailure, usageReadAt) {
+        case (let failure?, let attempt?) where failure.operation == .refresh && failure.cause.isTransient: attempt.addingTimeInterval(RefreshSchedule.spacing.active / .seconds(1))
+        default: nil
+        }
+    }
 
     func needsUsage(at now: Date, spacing: Duration = RefreshSchedule.spacing.inactive) -> Bool {
         let active = RefreshSchedule.spacing.active
         let interval: Duration =
-            switch failure {
+            switch lastFailure {
             case nil: isActive ? min(active, spacing) : spacing
             case let failure?: isActive || failure.cause.isTransient ? active : max(active, spacing)
             }

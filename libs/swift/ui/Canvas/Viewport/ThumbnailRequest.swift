@@ -28,8 +28,7 @@ public struct ImagePixelBucket: Equatable, Hashable, Sendable {
     public init(maximumPixelDimension: Int, targetPixelSize: CGSize) {
         let clamped = max(1, maximumPixelDimension)
         self.maximumPixelDimension = clamped
-        self.targetPixelSize =
-            targetPixelSize.width.isFinite && targetPixelSize.height.isFinite && targetPixelSize.width > 0 && targetPixelSize.height > 0 ? targetPixelSize : CGSize(width: clamped, height: clamped)
+        self.targetPixelSize = targetPixelSize.isPositiveFinite ? targetPixelSize : CGSize(width: clamped, height: clamped)
     }
 
     public static func resolve(
@@ -38,9 +37,9 @@ public struct ImagePixelBucket: Equatable, Hashable, Sendable {
         let scale = displayScale.isFinite && displayScale > 0 ? displayScale : 1
         let factor = quality.rawValue
         let step = stepMultiplier.isFinite && stepMultiplier > 1 ? stepMultiplier : sqrt(2.0)
-        let natural = naturalPixelSize.flatMap { $0.isFinite && $0.width > 0 && $0.height > 0 ? $0 : nil }
+        let natural = naturalPixelSize.flatMap { $0.isPositiveFinite ? $0 : nil }
         let base = CGFloat(minimumBucketDimension)
-        let target = endpointSize.isFinite && endpointSize.width > 0 && endpointSize.height > 0 ? endpointSize : CGSize(width: base, height: base)
+        let target = endpointSize.isPositiveFinite ? endpointSize : CGSize(width: base, height: base)
         let fitted = natural.map { AVMakeRect(aspectRatio: $0, insideRect: CGRect(origin: .zero, size: target)).size } ?? target
         let limit = maximumAllowedDimension.flatMap { $0 > 0 ? $0 : nil } ?? Int.max
         let cap = min(limit, natural.flatMap { Int(exactly: max($0.width, $0.height).rounded(.up)) } ?? limit)

@@ -40,7 +40,7 @@ extension MTLDevice {
     public func texture<Value>(
         _ texels: Texels<Value>, _ width: Int, _ height: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], _ value: (_ x: Int, _ y: Int) -> Value
     ) throws(AllocationError) -> any MTLTexture {
-        let texture = try allocate(texels.format, width, height, usage, .shared)
+        let texture = try self.texture(texels.format, width, height, usage: usage)
         Raster(width: width, height: height, value).values.withUnsafeBytes { bytes in unsafe texture.fill(bytes) }
         return texture
     }
@@ -48,7 +48,7 @@ extension MTLDevice {
     public func output<Value>(
         _ texels: Texels<Value>, _ width: Int, _ height: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storage: MTLStorageMode = .shared
     ) throws(AllocationError) -> any MTLTexture {
-        let texture = try allocate(texels.format, width, height, usage, storage)
+        let texture = try self.texture(texels.format, width, height, usage: usage, storage: storage)
         switch storage {
         case .shared, .managed: [UInt8](repeating: .max, count: width * height * MemoryLayout<Value>.stride).withUnsafeBytes { bytes in unsafe texture.fill(bytes) }
         default: ()
@@ -56,7 +56,9 @@ extension MTLDevice {
         return texture
     }
 
-    private func allocate(_ format: MTLPixelFormat, _ width: Int, _ height: Int, _ usage: MTLTextureUsage, _ storage: MTLStorageMode) throws(AllocationError) -> any MTLTexture {
+    public func texture(
+        _ format: MTLPixelFormat, _ width: Int, _ height: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storage: MTLStorageMode = .shared
+    ) throws(AllocationError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         (descriptor.storageMode, descriptor.usage) = (storage, usage)
         return switch makeTexture(descriptor: descriptor) {

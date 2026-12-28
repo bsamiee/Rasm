@@ -69,12 +69,7 @@ extension FocusInputEvent {
 
     package static func `for`(_ window: NSWindow) -> FocusModalityTracker {
         _ = monitor
-        return trackers.object(forKey: window)
-            ?? {
-                let tracker = FocusModalityTracker(window: window)
-                trackers.setObject(tracker, forKey: window)
-                return tracker
-            }()
+        return window.registered(in: trackers, creating: Self.init(window:))
     }
 
     package func record(_ event: FocusInputEvent) {

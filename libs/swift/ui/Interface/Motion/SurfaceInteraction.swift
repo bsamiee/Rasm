@@ -80,7 +80,7 @@ extension SurfaceInteraction: Animatable {
         sources[source] = nil
         sources[source] = interaction
         current =
-            sources.values.reversed().filter(\.isActive).max { first, second in first.phase < second.phase }
+            sources.values.reversed().lazy.filter(\.isActive).max { first, second in first.phase < second.phase }
             ?? SurfaceInteraction(normalizedLocation: interaction?.normalizedLocation ?? current.normalizedLocation)
     }
 }

@@ -10,29 +10,49 @@ public struct ViewportCamera: Sendable {
     public enum DepthOrder: Equatable, Sendable {
         case forward
         case reversed
-
-        internal var cleared: Float { self == .forward ? 1 : 0 }
     }
 
     public let clipFromWorld: simd_float4x4
     public let order: DepthOrder
 
     public init?(clipFromWorld: simd_float4x4, order: DepthOrder? = nil) {
-        let rows = clipFromWorld.transpose
-        let (stored, weight) = (rows.columns.2, rows.columns.3)
-        let divisor = simd_length_squared(weight.xyz)
-        let start = divisor > 0 ? stored.w - simd_dot(stored.xyz, weight.xyz) / divisor * weight.w : simd_dot(stored.xyz, simd_cross(rows.columns.0.xyz, rows.columns.1.xyz))
-        let numbers = [rows.columns.0, rows.columns.1, stored, weight].flatMap { row in [row.x, row.y, row.z, row.w] }
-        switch clipFromWorld {
-        case let matrix where numbers.allSatisfy(\.isFinite) && start != 0 && simd_length_squared(rows.columns.0.xyz) > 0 && simd_length_squared(rows.columns.1.xyz) > 0:
-            self.clipFromWorld = matrix
-            self.order = order ?? (start < 0 ? .forward : .reversed)
+        let columns = clipFromWorld.columns
+        let rows = simd_double4x4(simd_double(columns.0), simd_double(columns.1), simd_double(columns.2), simd_double(columns.3)).transpose
+        let (across, up, stored, weight) = rows.columns
+        let (x, y, z, w) = (simd_make_double3(across), simd_make_double3(up), simd_make_double3(stored), simd_make_double3(weight))
+        let divisor = simd_length_squared(w)
+        let start =
+            switch divisor {
+            case 0: simd_dot(z, simd_cross(x, y))
+            default: (stored.w * divisor).addingProduct(-simd_dot(z, w), weight.w)
+            }
+        let finite = [across, up, stored, weight].allSatisfy { row in row.indices.allSatisfy { row[$0].isFinite } }
+        switch start {
+        case _ where finite && start != 0 && simd_length_squared(x) > 0 && simd_length_squared(y) > 0:
+            let inferred: DepthOrder =
+                switch start.sign {
+                case .minus: .forward
+                case .plus: .reversed
+                }
+            self.clipFromWorld = clipFromWorld
+            self.order = order ?? inferred
         default: return nil
         }
     }
 
+    private var depthTest: (clear: Float, compare: MTLCompareFunction) {
+        switch order {
+        case .forward: (1, .lessEqual)
+        case .reversed: (0, .greaterEqual)
+        }
+    }
+
+    func depthState(on device: any MTLDevice, clip: MTLDepthClipMode = .clip) throws(RenderingError) -> RenderState {
+        RenderState(depthStencil: try viewportDepthState(on: device, comparing: depthTest.compare), depthClip: clip)
+    }
+
     public func view(width: Int, height: Int, jitter: SIMD2<Float> = .zero) throws(RenderingError) -> metal_depth_view {
-        try metal_depth_view(clipFromWorld: clipFromWorld, width: width, height: height, cleared: order.cleared, jitter: jitter)
+        try metal_depth_view(clipFromWorld: clipFromWorld, width: width, height: height, cleared: depthTest.clear, jitter: jitter)
     }
 
     internal func view(of target: any MTLTexture) throws(RenderingError) -> metal_depth_view { try view(width: target.width, height: target.height) }
@@ -76,7 +96,3 @@ public struct ViewportPlane: Sendable {
 
     var uniforms: shader_view_plane { .init(origin: origin, across: xAxis, up: yAxis) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SIMD4 where Scalar == Float { fileprivate var xyz: SIMD3<Float> { SIMD3(x, y, z) } }

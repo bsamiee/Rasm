@@ -56,52 +56,75 @@ private final class Backlog<Key: Hashable & Sendable, Element: Sendable, Failure
     }
 
     func next() async throws(Failure) -> Element? {
-        let element: Element? =
+        let outcome: Result<Element, Failure>? =
             switch take() {
-            case let element?: element
+            case let ready?: ready
             case nil: await arrivals.compactMap { _ in self.take() }.first { _ in true } ?? take()
             }
-        switch element {
-        case let element?: return element
-        case nil:
-            switch waiting.withLock({ waiting in waiting.failure.take() }) {
-            case let failure?: throw failure
-            case nil: return nil
-            }
-        }
+        return try outcome?.get()
     }
 
-    private func take() -> Element? {
+    private func take() -> Result<Element, Failure>? {
         waiting.withLock { waiting in
             let first = waiting.elements.isEmpty || Task.isCancelled ? nil : waiting.elements.removeFirst()
-            switch first?.key {
-            case .single: waiting.singles -= 1
-            case .keyed, nil: ()
+            switch first {
+            case (.single, let value)?:
+                waiting.singles -= 1
+                return .success(value)
+            case (.keyed, let value)?: return .success(value)
+            case nil where Task.isCancelled: return nil
+            case nil: return waiting.failure.take().map(Result.failure)
             }
-            return first?.value
         }
     }
 }
 
-private final class Pump: Sendable {
-    private let task: Task<Void, Never>
+private struct Coalesced<Base: AsyncSequence & Sendable, Key: Hashable & Sendable>: AsyncSequence, Sendable where Base.Element: Sendable {
+    fileprivate final class Production: Sendable {
+        let backlog: Backlog<Key, Base.Element, Base.Failure>
+        let pump: Task<Void, Never>
 
-    init(_ work: @escaping @Sendable () async -> Void) { task = Task { await work() } }
+        init(_ source: Base, key: @escaping @Sendable (Base.Element) -> Key?, limit: Int) {
+            let backlog = Backlog<Key, Base.Element, Base.Failure>(limit: limit)
+            self.backlog = backlog
+            pump = Task {
+                do throws(Base.Failure) {
+                    try await source.results().prefix { _ in !Task.isCancelled }.forEach { result async throws(Base.Failure) in
+                        let element = try result.get()
+                        backlog.insert(element, for: key(element))
+                    }
+                    backlog.finish(throwing: nil)
+                } catch { backlog.finish(throwing: error) }
+            }
+        }
 
-    deinit { task.cancel() }
-}
-
-private struct Coalesced<Key: Hashable & Sendable, Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
-    struct AsyncIterator: AsyncIteratorProtocol {
-        let sequence: Coalesced
-
-        mutating func next(isolation _: isolated (any Actor)?) async throws(Failure) -> Element? { try await sequence.backlog.next() }
+        deinit { pump.cancel() }
     }
 
-    let backlog: Backlog<Key, Element, Failure>
-    let pump: Pump
+    struct AsyncIterator: AsyncIteratorProtocol {
+        fileprivate var production: Production?
 
-    func makeAsyncIterator() -> AsyncIterator { AsyncIterator(sequence: self) }
+        mutating func next(isolation _: isolated (any Actor)?) async throws(Base.Failure) -> Base.Element? {
+            let current = production.take()
+            let element = try await withTaskCancellationHandler { () async throws(Base.Failure) in
+                try await current?.backlog.next()
+            } onCancel: {
+                current?.pump.cancel()
+            }
+            switch (Task.isCancelled, element) {
+            case (false, let element?):
+                production = current
+                return element
+            default: return nil
+            }
+        }
+    }
+
+    let source: Base
+    let key: @Sendable (Base.Element) -> Key?
+    let limit: Int
+
+    func makeAsyncIterator() -> AsyncIterator { AsyncIterator(production: Production(source, key: key, limit: limit)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -118,17 +141,10 @@ extension AsyncSequence {
     }
 }
 
-extension AsyncSequence where Self: Sendable, Element: Sendable { public func results() -> some AsyncSequence<Result<Element, Failure>, Never> & Sendable { Results(base: self) } }
-
 extension AsyncSequence where Self: Sendable, Element: Sendable {
+    public func results() -> some AsyncSequence<Result<Element, Failure>, Never> & Sendable { Results(base: self) }
+
     public func coalesced<Key: Hashable & Sendable>(by key: @escaping @Sendable (Element) -> Key?, limit: Int) -> some AsyncSequence<Element, Failure> & Sendable {
-        let backlog = Backlog<Key, Element, Failure>(limit: limit)
-        let pump = Pump { [self] in
-            do throws(Failure) {
-                try await forEach { element in backlog.insert(element, for: key(element)) }
-                backlog.finish(throwing: nil)
-            } catch { backlog.finish(throwing: error) }
-        }
-        return Coalesced(backlog: backlog, pump: pump)
+        Coalesced(source: self, key: key, limit: limit)
     }
 }

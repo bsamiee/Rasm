@@ -1,6 +1,6 @@
 ---
 name: build
-description: "Use when configuring, building, or packaging Swift packages and Xcode projects, covering toolchain selection, Package.swift settings, compiler features and warning groups, xcconfig layering, workspaces and schemes, build caches and traces, build tool plugins, Metal shader builds, and archive, export, and notarization"
+description: "Use when building or distributing Swift packages and Xcode projects, covering toolchains, manifests, compiler settings, workspaces, caching, plugins, Metal, and notarization"
 ---
 
 # [SWIFT_BUILD]
@@ -9,70 +9,44 @@ Swift packages and Xcode workspaces for macOS 27, built by `xcodebuild` or `swif
 
 ## [01]-[TOOLCHAIN]
 
-Xcode 27.3 bundles Swift 6.4, and Swift 6.5 comes from a swift.org `.xctoolchain` that `TOOLCHAINS` selects for `swift`, `xcrun`, and `xcodebuild` alike:
+Match `swift-tools-version` to the SwiftPM version that loads the manifest. Xcode uses its embedded SwiftPM even when `TOOLCHAINS` selects an external compiler. Standalone `swift` uses the selected toolchain’s SwiftPM. Set `$toolchain` to the `.xctoolchain` directory.
 
-```sh
-export TOOLCHAINS="${ plutil -extract CFBundleIdentifier raw <toolchain>.xctoolchain/Info.plist;}"
+```bash
+export TOOLCHAINS="${ plutil -extract CFBundleIdentifier raw "$toolchain/Info.plist";}"
 xcrun swift --version
 ```
 
-- `swift-tools-version: 6.5` manifests fail under Xcode's own Swift 6.4, so every build of one names the 6.5 toolchain
 - `EXTERNAL_TOOLCHAINS_DIR` adds a folder of toolchains beside `~/Library/Developer/Toolchains` and `/Library/Developer/Toolchains`
 - Snapshot compilers carry assertions and accept experimental features every release compiler refuses, which `-print-supported-features` omits
 - `--build-system swiftbuild` is the SwiftPM default, and `native` and `xcode` are deprecated
 
 ## [02]-[MANIFEST]
 
-One root manifest declares every module, and target rows are data: a catalog maps each product name to its package, package defaults hold every setting, and suites derive from their subjects:
+Package-wide defaults require SwiftPM 6.5. In this standalone package, `Core` inherits the defaults and `Views` adds main-actor isolation.
 
 ```swift
 // swift-tools-version: 6.5
 import PackageDescription
 
-let catalog: [(dependency: Package.Dependency, products: [String])] = [
-    (.package(url: "https://github.com/apple/swift-algorithms", from: "1.2.1"), ["Algorithms"]),
-    (.package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.7.3"), ["CustomDump"])
-]
-
-extension Package.Dependency {
-    var identity: String {
-        switch kind {
-        case .sourceControl(_, let location, _), .fileSystem(_, let location): String(location.split(separator: "/").last ?? "")
-        case .registry(let id, _): id
-        @unknown default: fatalError("Package.Dependency.Kind \(kind) states no package identity")
-        }
-    }
-}
-
-let packageOf = Dictionary(uniqueKeysWithValues: catalog.flatMap { dependency, products in products.map { product in (product, dependency.identity) } })
-
-func dependency(_ name: String) -> Target.Dependency { packageOf[name].map { package in .product(name: name, package: package) } ?? .target(name: name) }
-func suite(of subject: Target, _ dependencies: [String]) -> Target {
-    .testTarget(name: "\(subject.name)Tests", dependencies: ([subject.name, "CustomDump"] + dependencies).map(dependency), path: subject.path.map { path in "tests/\(path)" })
-}
-
-let modules: [(target: Target, suite: [String]?)] = [
-    (.target(name: "Core", dependencies: ["Algorithms"].map(dependency), path: "libs/core"), []),
-    (.target(name: "Views", dependencies: ["Core"].map(dependency), path: "libs/views", swiftSettings: [.defaults, .defaultIsolation(MainActor.self)]), nil)
-]
-
 let package = Package(
-    name: "<Package>", platforms: [.macOS(.v27)],
+    name: "Charts", platforms: [.macOS(.v27)],
     defaultSwiftSettings: [
-        .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"),
-        .enableUpcomingFeature("InternalImportsByDefault"), .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
-        .enableExperimentalFeature("Lifetimes"), .strictMemorySafety(),
-        .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
+        .strictMemorySafety(), .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error),
+        .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error),
+        .treatWarning("UntypedThrows", as: .error)
     ],
-    products: modules.map { module in .library(name: module.target.name, targets: [module.target.name]) }, dependencies: catalog.map(\.dependency),
-    targets: modules.map(\.target) + modules.compactMap { module in module.suite.map { suite(of: module.target, $0) } })
+    products: [.library(name: "Views", targets: ["Views"])],
+    targets: [
+        .target(name: "Core"),
+        .target(name: "Views", dependencies: ["Core"], swiftSettings: [.defaults, .defaultIsolation(MainActor.self)])
+    ])
 ```
 
-- Package defaults reach each target that omits a settings array, `[.defaults, <setting>]` adds to them, and `[]` opts a target out
-- `.defaults` takes no condition, and a setting stated twice resolves to its last value
-- Products derive from module rows, so a new module is one row with its suite's extra dependencies, or `nil` for none
+- Omit `swiftSettings` to inherit the package’s Swift settings. An explicit list replaces them, including `[]`
+- `.defaults` inserts the package settings in place. Put conditions on individual settings and avoid relying on duplicate flags to override them
+- When products and test targets follow a common pattern, derive both from the module declarations
 - C modules named in public Swift signatures publish `.library` products, and one for a `.systemLibrary` holds that target alone with no `type:`
-- Macro, build-tool, and implementation C targets publish no product; clients reach them through library products depending on them
+- Publish a `.plugin` product for plugins clients apply. Keep tool executables, macro implementations and private C targets as dependencies
 - Traits enabled by another trait's `enabledTraits` stay out of `traits:`, which names `.defaults` and the traits nothing else turns on
 - SwiftPM processes `.xcstrings` and `.xcassets` with no `resources:` row and skips `.xcodeproj` folders, so neither appears in a target row
 - Package defaults refuse `.unsafeFlags`, so targets add them beside `.defaults`
@@ -101,15 +75,16 @@ Experimental accessor features (`CoroutineAccessors`) change protocol witness la
 |  [07]   | Typed failures outside tests | `.treatWarning("UntypedThrows", as: .error)` on every target but a suite       |
 |  [08]   | C-family warnings            | `cSettings` or `cxxSettings` `.treatAllWarnings(as: .error)`, `.enableWarning` |
 |  [09]   | Unsafe constructs marked     | `.strictMemorySafety()`                                                        |
-|  [10]   | Every file on the main actor | `.defaultIsolation(MainActor.self)`                                            |
+|  [10]   | Main-actor default isolation | `.defaultIsolation(MainActor.self)`                                            |
 |  [11]   | Soft-deprecated API          | `.unsafeFlags(["-warn-soft-deprecated"])`                                      |
 |  [12]   | Slow type checks             | `-Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend <count>`     |
 
 - Features `enabled_in` 6 restate Swift 6 mode, so a manifest names only those of the next mode
 - `StrictLanguageFeatures` is the group of an unknown or misspelled feature name, so its error stops a typo that would enable nothing
-- `.treatWarning` turns on groups off by default (`UntypedThrows`, `ExplicitSendable`), and `throws(any Error)` states an open failure on purpose
+- `.treatWarning` enables groups that are off by default. `NoUseUnstructuredThrowingTask` diagnoses discarded throwing tasks
+- `throws(any Error)` states an open failure explicitly under `UntypedThrows`
 - Swift 6.4 refuses string raw values under `LiteralExpressions` (`not supported in a literal expression`) and Swift 6.5 accepts them
-- Target defaults put whole modules on the main actor, and main-actor types of another module state `@MainActor` in place of a split target
+- File defaults and explicit isolation such as `nonisolated` or `@MainActor` can override the target’s isolation default
 - `-warn-long-expression-type-checking=<ms>` counts milliseconds that move with machine load, where the scope count stays equal everywhere
 - `.enableWarning("all")` and `.enableWarning("extra")` give C targets `-Wall -Wextra` beside their warnings-as-errors setting
 - SwiftPM names modes up to `.c2x` and `.cxx2b`. For C++2d, set `cxxSettings: [.unsafeFlags(["-std=c++2d"])]`
@@ -162,6 +137,7 @@ xcodebuild build-for-testing -workspace <workspace> -scheme <Package>-Package -d
 - Shared `<Package>-Package.xcscheme` under the workspace's `xcshareddata/xcschemes` replaces the generated scheme and names its default test plan
 - Scheme build entries and the default plan's `testTargets` restate manifest targets, so a generator derives both and neither takes a hand edit
 - Workspace `xcshareddata/swiftpm/Package.resolved` links to the root lock, so `-onlyUsePackageVersionsFromResolvedFile` builds from one lock
+- Give `build-for-testing` a fresh `.xctestproducts` path. Xcode can nest a new bundle inside an existing one and run the old tests
 
 ## [06]-[SWIFTPM]
 
@@ -184,15 +160,15 @@ swift build --package-path <package> --trace-events-file <trace>.json --enable-t
 
 ## [07]-[PLUGINS]
 
-Build tool plugins read their target through `SourceModuleTarget`, which states `headerSearchPaths`, `publicHeadersDirectoryURL`, `swiftCompilationConditions`, and `clangPreprocessorDefinitions` for Swift and C targets alike:
-- Casts to `SwiftSourceModuleTarget` or `ClangSourceModuleTarget` are deprecated, so under warnings as errors a plugin reads the protocol alone
+At tools version 6.5, `SourceModuleTarget` exposes `headerSearchPaths`, `publicHeadersDirectoryURL`, `swiftCompilationConditions` and `clangPreprocessorDefinitions` directly. SwiftPM deprecates casts to the concrete Swift and Clang target types at that version.
+
 - `context.tool(named:)` searches declared dependencies, then directories the host provides
-- Builds count a plugin's command as one job, so its tool runs one compiler at a time, as a process per core multiplies with every target
-- Plugins see no other build setting, so a value a plugin's tool needs reaches it through the target's build-setting environment
+- Bound the total number of compilers across concurrent plugin commands. Each command counts as one build job regardless of the processes it starts
+- Read target metadata while planning commands. Read the build settings the host exports from the command’s environment
 
 ## [08]-[METAL]
 
-Swift Build compiles `.metal` files a target holds as resources with default flags, and no manifest setting states custom Metal flags or headers of another target, so those take a build tool plugin. Swift Build runs each plugin command with its target's build-setting environment, and the plugin's tool decodes the `MTL_*` rows as `MetalCompiler.xcspec` maps them, each value in lowercase:
+Swift Build compiles `.metal` resources with default flags. Use a build tool plugin for custom flags or another target’s headers. Read the command’s target settings and follow `MetalCompiler.xcspec` when translating them to flags. Lowercase the math mode and function values.
 
 | [INDEX] | [SETTING]                 | [VALUES]                  | [FLAGS]                               |
 | :-----: | :------------------------ | :------------------------ | :------------------------------------ |
@@ -200,9 +176,11 @@ Swift Build compiles `.metal` files a target holds as resources with default fla
 |  [02]   | `MTL_MATH_FP32_FUNCTIONS` | `PRECISE`, `FAST`         | `-fmetal-math-fp32-functions=<value>` |
 |  [03]   | `MTL_ENABLE_DEBUG_INFO`   | `YES`                     | `-gline-tables-only`                  |
 |  [04]   | `MTL_ENABLE_DEBUG_INFO`   | `INCLUDE_SOURCE`          | `-gline-tables-only -frecord-sources` |
-|  [05]   | Any of them               | `UseLanguageDefault`      | None                                  |
+|  [05]   | `MTL_OPTIMIZATION_LEVEL`  | `s`                       | `-Os`                                 |
+|  [06]   | Math settings             | `UseLanguageDefault`      | None                                  |
 
-- Shaders sit in an excluded `Metal/` folder inside their dispatching module; the plugin compiles it with `.metal` files of direct C dependencies
+- Exclude the plugin’s `Metal/` folder from target sources. Declare local and generated shaders and all transitive headers as command inputs
+- Compile each native kernel in its owning library. Skip kernels a dependency already supplies in its metallib
 - Command output `default.metallib` joins the target bundle, loaded via `makeDefaultLibrary(bundle: .module)` or `ShaderLibrary.bundle(.module)`
 - `metal --analyze` suppresses compiler warnings, so checks run `-fsyntax-only` and `--analyze` separately under matching `--config` and `-I` flags
 - `--config <file>.cfg` holds the flag policy as a clang config file, and flags after it on the command line override it
@@ -210,7 +188,7 @@ Swift Build compiles `.metal` files a target holds as resources with default fla
 - `metal` reads `MACOSX_DEPLOYMENT_TARGET` from its environment and derives triple and language revision, so no command passes `-std=metal*`
 - No pragma selects FP32 functions (`math_fp32_functions` is refused), so a library sets `MTL_MATH_FP32_FUNCTIONS` or calls `fast::` or `precise::`
 - `#pragma METAL fp math_mode(<mode>)` covers arithmetic in its scope, and functions it calls keep the target's mode
-- Tools caching `.air` objects key them on the decoded flags and `MACOSX_DEPLOYMENT_TARGET`, so a setting change recompiles
+- Key `.air` reuse on the compiler, SDK, effective flags, `MACOSX_DEPLOYMENT_TARGET`, source and headers from the compiler’s dependency file
 - Line tables enlarge a metallib and slow pipeline creation, so `MTL_ENABLE_DEBUG_INFO` takes a value under `[config=Debug]` alone
 - Flags reach `metal` through their owning setting (an `MTL_*` row, a manifest setting, the config file), never an `@file` response file
 

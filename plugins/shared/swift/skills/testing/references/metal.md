@@ -1,77 +1,60 @@
 # [METAL]
 
-Kernels and render passes are tested by running them on a device and comparing their output with a plain Swift function over the same input. Use `cpp:metal` for shader code and encoding. Snippets run example functions of one library, which `shaders(on:)` loads as its product does: kernel `shade` writes `input * scale + bias + tint.x` from a `Uniforms` of `scale`, `bias`, and a `float3` `tint`, vertex function `fullscreen` covers the target with one triangle, and fragment function `disc` fills a circle of `center` and `radius` in `(1, 0.5, 0, 1)` with an edge one pixel wide.
+Run kernels and render passes on a device and compare their output with a Swift reference over the same input. In these examples `shaders(on:)` loads the product’s library. Use `cpp:metal` for shader code and encoding.
 
 ## [01]-[DEVICES]
 
-One scoping trait takes the default device, holds it to every requirement of the suite and its test, and binds it for each case:
+Share the device and queue within the process. The `.metal4` trait binds them to each case and fails on a host missing the required family.
 
 ```swift
-final class MetalDevice: TestTrait, SuiteTrait, TestScoping {
-    @TaskLocal private static var scoped: (any MTLDevice)?
-    static var current: any MTLDevice { get throws { try #require(scoped) } }
-
-    let need: Comment, supports: @Sendable (any MTLDevice) -> Bool
-    var isRecursive: Bool { true }
-
-    init(_ need: Comment, supports: @escaping @Sendable (any MTLDevice) -> Bool) { (self.need, self.supports) = (need, supports) }
-
-    func scopeProvider(for test: Test, testCase: Test.Case?) -> MetalDevice? {
-        testCase != nil && test.traits.lazy.compactMap { $0 as? MetalDevice }.first === self ? self : nil
-    }
-
-    func provideScope(for test: Test, testCase: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
-        let device = try #require(MTLCreateSystemDefaultDevice(), sourceLocation: test.sourceLocation)
-        let unmet = test.traits.compactMap { $0 as? MetalDevice }.filter { !$0.supports(device) }.map(\.need)
-        try #require(unmet == [], "\(device.name) lacks a requirement", sourceLocation: test.sourceLocation)
-        try await Self.$scoped.withValue(device) { try await body() }
-    }
-}
-
-extension Trait where Self == MetalDevice {
-    static var metal4: Self { .metal("Metal 4 family") { $0.supportsFamily(.metal4) } }
-
-    static func metal(_ need: Comment, supports: @escaping @Sendable (any MTLDevice) -> Bool) -> Self { Self(need, supports: supports) }
-}
-```
-
-- `test.traits` lists inherited suite traits before the test's own, so the first one provides the scope and checks them all
-- Errors thrown before `body` runs fail the case, so a host missing a requirement never passes by skipping
-- Requirements ask `supportsFamily(_:)` or the query of their feature (`supportsMetal4FX(_:)` of a MetalFX scaler descriptor)
-- Arguments and CPU references take no device, as `current` holds one inside a running case alone
-- Cases own their writable resources, and await completion before reading or releasing them
-
-## [02]-[DISPATCH]
-
-One helper owns upload, residency, completion, and readback, so every kernel and pass takes one line per test, and a timer ends the run once a command passes its limit:
-
-```swift
-struct GPU {
+struct GPU: Sendable {
     let library: any MTLLibrary, queue: any MTL4CommandQueue
     var device: any MTLDevice { library.device }
 
-    init(_ library: any MTLLibrary) throws {
-        self.library = library
-        queue = try #require(library.device.makeMTL4CommandQueue())
+    @TaskLocal static var current: GPU?
+    static let shared = Result {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        try #require(device.supportsFamily(.metal4))
+        return try GPU(library: shaders(on: device), queue: #require(device.makeMTL4CommandQueue()))
     }
+}
 
+extension Trait where Self == TaskLocalTrait<GPU?> {
+    static var metal4: Self { .taskLocal(GPU.$current, withValue: try GPU.shared.get()) }
+}
+```
+
+- Require additional features in the cases that use them, such as `supportsMetal4FX(_:)` on a MetalFX scaler descriptor
+- `.serialized` orders this suite’s cases. Lock the shared device across suites and processes from acquisition through completion
+
+## [02]-[DISPATCH]
+
+Keep resources alive and resident through commit feedback. Forward the native error with its domain, code and underlying error. The buffers here occupy consecutive slots starting at zero. Textures use their declared slots.
+
+```swift
+extension GPU {
     func buffer<Value: BitwiseCopyable>(_ values: [Value]) throws -> any MTLBuffer {
-        try #require(values.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { unsafe device.makeBuffer(bytes: $0, length: bytes.count) } })
+        try #require(values.withUnsafeBytes { bytes in
+            unsafe bytes.baseAddress.flatMap { unsafe device.makeBuffer(bytes: $0, length: bytes.count, options: .storageModeShared) }
+        })
     }
 
     func submit(
-        _ buffers: [any MTLBuffer], resident textures: [any MTLTexture] = [], within limit: DispatchTimeInterval = .seconds(3),
+        _ buffers: [any MTLBuffer], textures: [Int: any MTLTexture] = [:], attachments: [any MTLTexture] = [],
         encode: (any MTL4CommandBuffer, any MTL4ArgumentTable) throws -> Void
     ) async throws {
         let allocator = try #require(device.makeCommandAllocator()), commands = try #require(device.makeCommandBuffer())
         let layout = MTL4ArgumentTableDescriptor(), residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         layout.maxBufferBindCount = buffers.count
+        layout.maxTextureBindCount = textures.keys.max().map { $0 + 1 } ?? 0
+        layout.initializeBindings = textures.count < layout.maxTextureBindCount
         let table = try device.makeArgumentTable(descriptor: layout)
-        buffers.enumerated().forEach { table.setAddress($1.gpuAddress, index: $0) }
+        buffers.enumerated().forEach { slot, buffer in table.setAddress(buffer.gpuAddress, index: slot) }
+        textures.forEach { slot, texture in table.setTexture(texture.gpuResourceID, index: slot) }
         residency.addAllocations(buffers)
-        residency.addAllocations(textures)
+        residency.addAllocations(Array(textures.values) + attachments)
         residency.commit()
-        defer { withExtendedLifetime((allocator, commands, table, residency, buffers, textures)) {} }
+        defer { withExtendedLifetime((allocator, commands, table, residency, buffers, textures, attachments)) {} }
         commands.beginCommandBuffer(allocator: allocator)
         commands.useResidencySet(residency)
         do {
@@ -79,23 +62,22 @@ struct GPU {
             try encode(commands, table)
         }
         let options = MTL4CommitOptions()
-        let overdue = DispatchWorkItem {
-            _ = try? FileDescriptor.standardError.writeAll("GPU command passed its limit\n".utf8)
-            _exit(EXIT_FAILURE)
-        }
-        defer { overdue.cancel() }
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + limit, execute: overdue)
-        let failure = await withCheckedContinuation { finished in
-            options.addFeedbackHandler { finished.resume(returning: $0.error.map(String.init(describing:))) }
+        try await withCheckedThrowingContinuation { (completed: CheckedContinuation<Void, any Error>) in
+            options.addFeedbackHandler { feedback in completed.resume(with: feedback.error.map(Result.failure) ?? .success(())) }
             queue.commit([commands], options: options)
         }
-        try #require(failure == nil)
     }
 
-    func dispatch(_ kernel: String, over count: Int, _ buffers: [any MTLBuffer]) async throws {
-        let pipeline = try await device.makeComputePipelineState(function: #require(library.makeFunction(name: kernel)))
+    func compute(_ kernel: String, options: MTLPipelineOption = []) async throws -> (any MTLComputePipelineState, MTLComputePipelineReflection?) {
+        let function = try #require(library.makeFunction(name: kernel)), descriptor = MTLComputePipelineDescriptor()
+        descriptor.computeFunction = function
+        descriptor.shaderValidation = .enabled
+        return try await device.makeComputePipelineState(descriptor: descriptor, options: options)
+    }
+
+    func dispatch(_ pipeline: any MTLComputePipelineState, over count: Int, _ buffers: [any MTLBuffer], textures: [Int: any MTLTexture] = [:]) async throws {
         defer { withExtendedLifetime(pipeline) {} }
-        try await submit(buffers) { commands, table in
+        try await submit(buffers, textures: textures) { commands, table in
             let encoder = try #require(commands.makeComputeCommandEncoder())
             encoder.setComputePipelineState(pipeline)
             encoder.setArgumentTable(table)
@@ -108,55 +90,63 @@ struct GPU {
 }
 
 extension MTLBuffer {
-    func values<Value: BitwiseCopyable>(_: Value.Type) -> [Value] {
-        let bytes = unsafe UnsafeRawBufferPointer(start: contents(), count: length)
-        return unsafe Array(bytes.bindMemory(to: Value.self))
+    @unsafe func values<Value: ConvertibleFromBytes>(_: Value.Type, count: Int) -> [Value] {
+        withExtendedLifetime(self) {
+            let raw = unsafe UnsafeRawBufferPointer(start: contents(), count: length)
+            let values = unsafe Span<Value>(viewing: raw.bytes.extracting(0..<(count * MemoryLayout<Value>.stride)))
+            return values.indices.map { values[$0] }
+        }
     }
 }
 ```
 
-- Commands that never end keep the whole desktop from drawing, and `.timeLimit` cancels a task and no command, so a dispatch timer ends the run
-- `_exit` runs no destructor and writes no crash report, each of which can wait on the command that hangs
-- Killed runs can leave their command on the GPU until a restart, so loop limits are proven on a CPU build before a case submits their shader
-- Buffers read before commit feedback arrives hold contents from before the dispatch or partial results
-- Feedback errors report a timeout, memory, or revoked access, while loads from a bad address return zero and stores vanish with no error
-- Buffers missing from the residency set can still read correctly, so shader validation alone finds them
-- `makeDefaultLibrary(bundle: .module)` loads the library a package target built, with the flags its product runs
-- Cases open their own queue and library on the scoped device and run one at a time, as a long command spends the time limit of every other
+- Set table capacity to the highest slot plus one. Use `layout.initializeBindings = true` when unbound slots must read as nil
+- Keep render attachments resident even when they have no binding slot
+- Establish shader loop bounds on the CPU. A submitted command can outlive its process
+- Run risky work in a separate process with an independent deadline covering encoding through feedback. `_exit` bypasses stalled cleanup
+- Copy private output to shared storage before readback. Wait for successful completion before touching the bytes
+- Read only the initialized range with the shader’s alignment, stride and representation
+- `ConvertibleFromBytes` accepts every bit pattern. `BitwiseCopyable` allows copying an already valid value
+- Feedback can report a timeout, memory fault or revoked access. Invalid loads and stores can also escape detection
 
 ## [03]-[REFERENCE]
 
-Cases stand at each side of the thread execution width, and an output filled with NaN shows each element no thread wrote:
+The `shade` kernel applies `scale` and `bias`, then adds the first component of a `float3` tint. Exercise both sides of the pipeline’s execution width. Fill the output with NaN to expose unwritten elements.
 
 ```swift
-@Suite(.metal4) struct ShadeTests {
+@Suite(.serialized, .metal4) struct ShadeTests {
     let gpu: GPU
 
-    init() throws { gpu = try GPU(shaders(on: MetalDevice.current)) }
+    init() throws { gpu = try #require(GPU.current) }
 
-    @Test(arguments: [1, 31, 32, 33, 4_097]) func matchesTheReference(count: Int) async throws {
+    @Test(arguments: [(0, 1), (1, -1), (1, 0), (1, 1), (128, 1)])
+    func matchesTheReference(groups: Int, extra: Int) async throws {
+        let (pipeline, _) = try await gpu.compute("shade")
+        let count = groups * pipeline.threadExecutionWidth + extra
         let input = (0..<count).map { Float($0) * 0.25 - 7 }, output = try gpu.buffer([Float](repeating: .nan, count: count))
-        try await gpu.dispatch("shade", over: count, [gpu.buffer(input), output, gpu.buffer([Uniforms(scale: 1.5, bias: 2, tint: [0.5, 0, 0])])])
-        #expect(output.values(Float.self) == input.map { $0 * 1.5 + 2.5 })
+        let uniforms = Uniforms(scale: 1.5, bias: 2, tint: [0.5, 0, 0])
+        try await gpu.dispatch(pipeline, over: count, [gpu.buffer(input), output, gpu.buffer([uniforms])])
+        let actual = unsafe output.values(Float.self, count: count)
+        #expect(actual == input.map { $0 * uniforms.scale + uniforms.bias + uniforms.tint.x })
     }
 }
 ```
 
-- Inputs exact in binary (multiples of 0.25) compare by `==`, which catches a wrong index or a swapped operand that a tolerance hides
-- Compilers fuse `a * b + c` in every math mode, `.safe` included, so a reference over inexact values calls `c.addingProduct(a, b)`
+- Use `==` when the inputs and all intermediate results are exact in binary
+- For a fused `a * b + c`, use `c.addingProduct(a, b)` in the reference. Contraction can occur even in `.safe` mode
 - `#pragma METAL fp contract(off)` above a kernel keeps its multiply and add apart, and its reference writes `a * b + c`
-- `sin` and its family differ from the C library in the last bits, so their tolerance is a multiple of `reference.ulp`
-- Threadgroup kernels take counts below, at, and above one group, and a reduction takes one whose last group is partial
-- Each limit on a loop takes equal output at the limit and at ten times it, and other output at 1, over a grid that finishes with no limit at all
+- Set tolerances from the function’s accuracy over the input range. Include an absolute bound near zero
+- For reductions, include a partial final threadgroup
+- On a grid that terminates unaided, compare a limit that cuts the loop short with one that permits the full result
 - Code answering a GPU fault takes an `NSError` chain built by hand (`IOGPUCommandQueueErrorDomain` under `MTL4CommandQueueErrorDomain`)
 
 ## [04]-[IMAGES]
 
-Render passes draw into a float texture, and a reference decides each pixel from its center, so a flipped axis, a shifted origin, or a wrong corner fails:
+The `fullscreen` vertex function draws one triangle over the target. The `disc` fragment function fills a circle in orange with a one-pixel edge. Compare pixel centers against the same geometry.
 
 ```swift
 extension GPU {
-    func draw(_ fragment: String, size: SIMD2<Int>, _ buffers: [any MTLBuffer]) async throws -> [SIMD4<Float>] {
+    func draw(_ fragment: String, size: SIMD2<Int>, _ buffers: [any MTLBuffer], textures: [Int: any MTLTexture] = [:]) async throws -> [SIMD4<Float>] {
         let corners = try #require(library.makeFunction(name: "fullscreen")), color = try #require(library.makeFunction(name: fragment))
         let image = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: size.x, height: size.y, mipmapped: false)
         image.storageMode = .shared
@@ -165,12 +155,14 @@ extension GPU {
         state.vertexFunction = corners
         state.fragmentFunction = color
         state.colorAttachments[0].pixelFormat = image.pixelFormat
+        state.shaderValidation = .enabled
         let pipeline = try await device.makeRenderPipelineState(descriptor: state)
         defer { withExtendedLifetime(pipeline) {} }
-        try await submit(buffers, resident: [target]) { commands, table in
+        try await submit(buffers, textures: textures, attachments: [target]) { commands, table in
             let pass = MTL4RenderPassDescriptor()
             pass.colorAttachments[0].texture = target
             pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
             pass.colorAttachments[0].storeAction = .store
             let encoder = try #require(commands.makeRenderCommandEncoder(descriptor: pass))
             encoder.setRenderPipelineState(pipeline)
@@ -178,45 +170,45 @@ extension GPU {
             encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
-        return withUnsafeTemporaryAllocation(of: SIMD4<Float>.self, capacity: size.x * size.y) { pixels in
-            unsafe target.getBytes(pixels.baseAddress!, bytesPerRow: size.x * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, size.x, size.y), mipmapLevel: 0)
-            return unsafe Array(pixels)
+        let region = MTLRegionMake2D(0, 0, target.width, target.height)
+        return unsafe Array(unsafeUninitializedCapacity: target.width * target.height) { pixels, count in
+            unsafe target.getBytes(pixels.baseAddress!, bytesPerRow: target.width * MemoryLayout<SIMD4<Float>>.stride, from: region, mipmapLevel: 0)
+            count = target.width * target.height
         }
     }
 }
 
 extension ShadeTests {
     @Test func discCoversItsRadiusAlone() async throws {
-        let size = SIMD2(64, 48), center = SIMD2<Float>(20, 30)
-        let pixels = try await gpu.draw("disc", size: size, [gpu.buffer([Disc(center: center, radius: 12)])])
+        let size = SIMD2(64, 48), disc = Disc(center: [20, 30], radius: 12)
+        let pixels = try await gpu.draw("disc", size: size, [gpu.buffer([disc])])
         let wrong = pixels.indices.map { SIMD2($0 % size.x, $0 / size.x) }.filter { point in
-            let reach = distance(SIMD2<Float>(point) + 0.5, center), color = pixels[point.y * size.x + point.x]
-            return reach < 11 && color != [1, 0.5, 0, 1] || reach > 13 && color != .zero
+            let edge = distance(SIMD2<Float>(point) + 0.5, disc.center) - disc.radius
+            let color = pixels[point.y * size.x + point.x]
+            return edge < -1 && color != [1, 0.5, 0, 1] || edge > 1 && color != .zero
         }
         #expect(wrong == [])
     }
 }
 ```
 
-- Single pixels above zero pass for nearly every wrong shader, as do images compared as empty or not
-- Centers and sizes differ by axis (`64` by `48`, `20` and `30`), as a centered square looks the same flipped or transposed
-- Pixels within one of an edge are left out, as their coverage is a choice of antialiasing, and the rest compare by `==`
-- Float targets keep a difference 8 bits round away, so product code takes its pixel format as a parameter and a test passes `.rgba32Float`
-- Pipelines without a fragment function build and draw nothing, so `#require` names a misspelled one
-- Tests of blending clear to a color above zero, as source-over and additive blending over zero equal no blending
-- Source textures enter through `setTexture(_:index:)` under `maxTextureBindCount` and join the residency set
+- Use unequal dimensions and an off-center shape to reveal a flipped or transposed image
+- Compare every pixel outside the antialiased edge. A float target preserves differences an 8-bit format rounds away
+- Require the fragment function by name. A pipeline with no fragment function can still build
+- Test blending against a nonzero background so source-over and additive blending produce distinct colors
 - SwiftUI `[[stitchable]]` functions draw through `ImageRenderer`, and `Shader.compile(as:)` before it throws for a name that otherwise draws nothing
 
 ## [05]-[LAYOUT]
 
-Structures a shader and Swift both declare are compared through pipeline reflection, as a literal size proves neither side:
+Compare the Swift layout with the reflected binding at the slot the encoder uses.
 
 ```swift
 extension ShadeTests {
     @Test func uniformsMatchTheKernel() async throws {
-        let function = try #require(gpu.library.makeFunction(name: "shade"))
-        let (_, reflection) = try await gpu.device.makeComputePipelineState(function: function, options: [.bindingInfo, .bufferTypeInfo])
-        let binding = try #require(reflection?.bindings.first { $0.name == "uniforms" } as? any MTLBufferBinding)
+        let (_, reflection) = try await gpu.compute("shade", options: [.bindingInfo, .bufferTypeInfo])
+        let binding = try #require(reflection?.bindings.first { $0.type == .buffer && $0.index == 2 } as? any MTLBufferBinding)
+        #expect(binding.name == "uniforms")
+        #expect(binding.isUsed)
         let offsets = try #require(binding.bufferStructType).members.map(\.offset)
         let fields: [PartialKeyPath<Uniforms>] = [\.scale, \.bias, \.tint]
         let hostOffsets = try fields.map { try #require(MemoryLayout<Uniforms>.offset(of: $0)) }
@@ -228,15 +220,19 @@ extension ShadeTests {
 ```
 
 - Render pipelines take the same option and list `vertexBindings` and `fragmentBindings`
-- Renamed arguments fail by name, and one the kernel never reads is still listed, with `isUsed` `false`
+- For an array behind a pointer, read `bufferPointerType` for element size, alignment and `elementStructType()`
 - `SIMD3<Float>` takes 16 bytes as `float3` does, and `packed_float3` takes 12 as a tuple of `Float` does
-- Structures from one C header imported by both sides need no test of layout
+- A shared C declaration still leaves the binding slot, active fields and compiler layout to compare
 
 ## [06]-[VALIDATION]
 
-Out-of-bounds stores leave commit feedback clean and every test green, so a test plan's `defaultOptions.environmentVariableEntries` set `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION`, `MTL_SHADER_VALIDATION_REPORT_TO_STDERR`, and `MTL_SHADER_VALIDATION_ABORT_ON_FAULT` to `1`, and every run of the plan carries them. `swift test` takes the same four from its shell.
+Set these variables in the test plan’s `defaultOptions.environmentVariableEntries` or the shell launching `swift test`, before the process creates its first device.
 
-- `MTL_SHADER_VALIDATION=1` alone writes its finding to the unified log, and the test still passes
-- Validation knows allocations and no slices of them, so known bytes after each output in a shared buffer show a write past its end
-- `REPORT_TO_STDERR` prints the kernel, source line, buffer, offset, and dispatch, and `ABORT_ON_FAULT` ends the test process
-- Variables are read before the first device is created, so a test cannot set them
+- Enable the API layer with `MTL_DEBUG_LAYER=1` and shader instrumentation with `MTL_SHADER_VALIDATION=1`
+- Use `MTL_SHADER_VALIDATION_DEFAULT_STATE=none` to select pipelines individually
+- For `MTLDevice` pipelines, set `descriptor.shaderValidation = .enabled` before creation
+- For `MTL4Compiler`, set `shaderValidation` on the `MTL4PipelineOptions` assigned to `descriptor.options`
+- Read `pipeline.shaderValidation` for the effective state
+- `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` prints the kernel, source line, buffer, offset and dispatch
+- `MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1` ends the test process on a fault that logging alone could leave green
+- Validation tracks allocations. Place known bytes after each output in a shared buffer to detect writes beyond its slice

@@ -4,7 +4,7 @@ private import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Broadcast<Element: Sendable>: Sendable {
-    private struct Subscribers {
+    private struct Subscribers: Sendable {
         var nextID: UInt64 = 0
         var streams: [UInt64: AsyncStream<Element>.Continuation] = [:]
         var stop: (@Sendable () -> Void)?
@@ -15,13 +15,61 @@ public final class Broadcast<Element: Sendable>: Sendable {
             return nextID
         }
 
-        mutating func withdraw(from id: UInt64) -> [UInt64: AsyncStream<Element>.Continuation] {
-            defer { (streams, stop) = (streams.filter { stream in stream.key < id }, nil) }
-            return streams.filter { stream in stream.key >= id }
+        mutating func reserveStart() -> UInt64? {
+            switch stop {
+            case .some: return nil
+            case nil:
+                stop = {}
+                return nextID
+            }
+        }
+
+        mutating func withdraw(from id: UInt64) -> [AsyncStream<Element>.Continuation] {
+            stop = nil
+            return (id..<nextID).compactMap { streams.removeValue(forKey: $0) }
         }
     }
 
-    private let subscribers = Mutex<Subscribers?>(Subscribers())
+    private enum Delivery: Sendable {
+        case element(Element, Dictionary<UInt64, AsyncStream<Element>.Continuation>.Values)
+        case finish(Subscribers)
+
+        func send() {
+            switch self {
+            case .element(let element, let streams): streams.forEach { stream in stream.yield(element) }
+            case .finish(let ended):
+                ended.streams.values.forEach { stream in stream.finish() }
+                ended.stop?()
+            }
+        }
+    }
+
+    private struct State {
+        var subscribers: Subscribers? = Subscribers()
+        var pending: [Delivery]?
+
+        mutating func enqueue(_ delivery: Delivery) -> Delivery? {
+            switch pending {
+            case nil:
+                pending = []
+                return delivery
+            case .some:
+                pending?.append(delivery)
+                return nil
+            }
+        }
+
+        mutating func takeBatch() -> [Delivery]? {
+            switch pending?.isEmpty {
+            case false?: return exchange(&pending, with: [])
+            default:
+                pending = nil
+                return nil
+            }
+        }
+    }
+
+    private let state = Mutex(State())
     private let sourceQueue = DispatchQueue(label: String(reflecting: Broadcast.self))
     private let sourceKey = DispatchSpecificKey<Void>()
 
@@ -31,12 +79,12 @@ public final class Broadcast<Element: Sendable>: Sendable {
 
     // --- [SUBSCRIPTIONS]
 
-    public var hasSubscribers: Bool { subscribers.withLock { held in held?.streams.isEmpty == false } }
+    public var hasSubscribers: Bool { state.withLock { held in held.subscribers?.streams.isEmpty == false } }
 
     public func stream(initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Element> {
         let (stream, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
         initial.forEach { element in continuation.yield(element) }
-        switch subscribers.withLock({ held in held?.add(continuation) }) {
+        switch state.withLock({ held in held.subscribers?.add(continuation) }) {
         case let id?: continuation.onTermination = { [weak self, sourceQueue] _ in sourceQueue.async { self?.unsubscribe(id) } }
         case nil: continuation.finish()
         }
@@ -48,66 +96,45 @@ public final class Broadcast<Element: Sendable>: Sendable {
     ) throws(Failure) -> AsyncStream<Element> {
         func attach() throws(Failure) -> AsyncStream<Element> {
             let stream = stream(initial: initial, bufferingPolicy: bufferingPolicy)
-            switch subscribers.withLock({ held in held.map(\.stop) }) {
-            case .some(nil): try run(start)
-            case .some(.some), nil: ()
+            switch state.withLock({ held in held.subscribers?.reserveStart() }) {
+            case nil: return stream
+            case let id?:
+                do throws(Failure) {
+                    let stop = try start()
+                    state.withLock { held in
+                        held.subscribers?.stop = stop
+                        return held.subscribers == nil ? stop : nil
+                    }?()
+                    return stream
+                } catch {
+                    state.withLock { held in held.subscribers?.withdraw(from: id) }?.forEach { stream in stream.finish() }
+                    throw error
+                }
             }
-            return stream
         }
         return try DispatchQueue.getSpecific(key: sourceKey) == nil ? sourceQueue.sync { Result(catching: attach) }.get() : attach()
     }
 
-    private func run<Failure: Error>(_ start: () throws(Failure) -> @Sendable () -> Void) throws(Failure) {
-        let nextID = subscribers.withLock { held in
-            held?.stop = {}
-            return held?.nextID ?? 0
-        }
-        do throws(Failure) {
-            let stop = try start()
-            hold(stop)?()
-        } catch {
-            let joined = subscribers.withLock { held in held?.withdraw(from: nextID) }
-            joined?.values.forEach { stream in stream.finish() }
-            throw error
-        }
-    }
-
-    private func hold(_ stop: @escaping @Sendable () -> Void) -> (@Sendable () -> Void)? {
-        subscribers.withLock { held in
-            held?.stop = stop
-            return held == nil ? stop : nil
-        }
-    }
-
     private func unsubscribe(_ id: UInt64) {
-        let (stop, removed) = subscribers.withLock { held in
-            let removed = held?.streams.removeValue(forKey: id)
-            return (held?.streams.isEmpty == true ? held?.stop.take() : nil, removed)
+        let (stop, removed) = state.withLock { held in
+            let removed = held.subscribers?.streams.removeValue(forKey: id)
+            return (held.subscribers?.streams.isEmpty == true ? held.subscribers?.stop.take() : nil, removed)
         }
         withExtendedLifetime(removed) { stop?() }
     }
 
     // --- [DELIVERY]
 
-    public func yield(_ element: Element) {
-        let dropped = subscribers.withLock { held in held?.streams.values.compactMap { stream in stream.yield(element).dropped } }
-        withExtendedLifetime(dropped) {}
-    }
+    public func yield(_ element: Element) { deliver { subscribers in subscribers.map { .element(element, $0.streams.values) } } }
 
-    public func finish() {
-        let ended = subscribers.withLock { held in held.take() }
-        ended?.streams.values.forEach { stream in stream.finish() }
-        ended?.stop?()
-    }
-}
+    public func finish() { deliver { subscribers in subscribers.take().map(Delivery.finish) } }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension AsyncStream.Continuation.YieldResult {
-    fileprivate var dropped: Element? {
-        switch self {
-        case .dropped(let element): element
-        default: nil
+    private func deliver(_ emission: (inout Subscribers?) -> Delivery?) {
+        let first = state.withLock { held in emission(&held.subscribers).flatMap { held.enqueue($0) } }
+        switch first {
+        case nil: return
+        case let delivery?: delivery.send()
         }
+        AnyIterator { self.state.withLock { $0.takeBatch() } }.forEach { batch in batch.forEach { $0.send() } }
     }
 }

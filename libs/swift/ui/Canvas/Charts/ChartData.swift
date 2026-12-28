@@ -52,22 +52,25 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
         let name: String
         let style: ChartSeriesStyle
         fileprivate(set) var observations: [Observation] = []
+        fileprivate(set) var gaps: [Int?: [Position.PrimitivePlottable]] = [:]
         fileprivate var rises = true
         fileprivate var falls = true
-        fileprivate var isInterrupted = true
+        fileprivate var currentRun: Int?
     }
 
     struct LineMarks: Equatable {
-        fileprivate(set) var lines: [Observation] = []
-        fileprivate(set) var bridges: [Observation] = []
-        fileprivate(set) var points: [Observation] = []
+        let lines: [Observation]
+        let bridges: [Observation]
+        let points: [Observation]
 
         func spacing(over visible: ClosedRange<Double>?, across width: CGFloat) -> CGFloat? {
-            let measured: (min: Double, max: Double)? = lines.lazy.map(\.offset).minAndMax()
-            let extent: Double? = visible.map { visible in visible.upperBound - visible.lowerBound } ?? measured.map { ends in ends.max - ends.min }
-            let steps: [Double] = lines.adjacentPairs().compactMap { earlier, later -> Double? in earlier.run == later.run ? abs(later.offset - earlier.offset) : nil }
-            let step: Double? = steps.min()
-            return step.flatMap { step in extent.flatMap { extent in extent > 0 ? CGFloat(step / extent) * width : nil } }
+            let bounds: (min: Double, max: Double)? = visible.map { (min: $0.lowerBound, max: $0.upperBound) } ?? lines.lazy.map(\.offset).minAndMax()
+            let extent: Double? = bounds.map { $0.max - $0.min }
+            return switch extent {
+            case let span? where span > 0:
+                lines.adjacentPairs().lazy.filter { earlier, later in earlier.run == later.run }.map { earlier, later in abs(later.offset - earlier.offset) }.min().map { CGFloat($0 / span) * width }
+            default: nil
+            }
         }
     }
 
@@ -112,43 +115,56 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
     // --- [UPDATES]
 
     public mutating func append(_ samples: some Sequence<ChartSeries<Position>.Sample>, to id: Int) {
-        switch series.firstIndex(where: { series in series.id == id }) {
+        switch series.firstIndex(where: { $0.id == id }) {
         case let index?:
             let known = positions.count
             record(samples, at: index)
             arrange(after: known)
-        case nil: ()
+        case nil: return
         }
     }
 
     private mutating func record(_ samples: some Sequence<ChartSeries<Position>.Sample>, at index: Int) {
         samples.forEach { sample in
             let position = sample.position?.primitivePlottable
-            _ = position.map { position in supplied.append(position) }
-            switch (position, position.flatMap(offset(of:)), sample.value) {
+            let offset = position.flatMap { position in
+                supplied.append(position)
+                return offset(of: position)
+            }
+            switch (position, offset, sample.value) {
             case (let position?, let offset?, let value?):
-                lastRun += series[index].isInterrupted ? 1 : 0
-                let observation = Observation(position: position, offset: offset, value: value, series: series[index].id, run: lastRun)
+                let run = series[index].currentRun ?? (lastRun + 1)
+                lastRun = max(lastRun, run)
+                let observation = Observation(position: position, offset: offset, value: value, series: series[index].id, run: run)
                 let last = series[index].observations.last?.offset
                 series[index].rises = series[index].rises && last.map { last in last <= offset } != false
                 series[index].falls = series[index].falls && last.map { last in last >= offset } != false
-                series[index].isInterrupted = false
+                series[index].currentRun = run
                 series[index].observations.append(observation)
                 readings[position, default: []].append(observation)
                 extremes = extremes.map { held in (value < held.min.value ? observation : held.min, value > held.max.value ? observation : held.max) } ?? (observation, observation)
-            default: series[index].isInterrupted = true
+            case (let position?, .some, nil):
+                let previous = series[index].observations.last?.run
+                series[index].gaps[previous, default: []].append(position)
+                series[index].currentRun = nil
+            default: series[index].currentRun = nil
             }
         }
     }
 
     private mutating func arrange(after known: Int = 0) {
         let added = supplied[known...]
-        let follows = Self.isCategorical || chain(positions.suffix(1), added).adjacentPairs().allSatisfy { earlier, later in earlier < later }
-        positions = follows ? positions : []
-        positions.append(contentsOf: follows ? Array(added) : supplied.sorted())
-        let changed = positions[(follows ? max(0, known - 1) : 0)...]
-        let steps = Self.isCategorical ? nil : changed.adjacentPairs().lazy.compactMap { earlier, later in Self.distance(from: earlier, to: later) }.min()
-        smallestStep = follows ? [smallestStep, steps].compactMap(\.self).min() : steps
+        switch added.first {
+        case nil: return
+        case .some where Self.isCategorical: positions.append(contentsOf: added)
+        case .some where chain(positions.suffix(1), added).adjacentPairs().allSatisfy({ earlier, later in earlier < later }):
+            positions.append(contentsOf: added)
+            let step = positions[max(0, known - 1)...].adjacentPairs().lazy.compactMap(Self.distance(from:to:)).min()
+            smallestStep = [smallestStep, step].compacted().min()
+        case .some:
+            positions = OrderedSet(supplied.sorted())
+            smallestStep = positions.adjacentPairs().lazy.compactMap(Self.distance(from:to:)).min()
+        }
     }
 
     // --- [DISTANCE]
@@ -227,53 +243,64 @@ extension ChartData {
 
     func lineMarks(in visible: ClosedRange<Double>?, columns: Int, neighbors: Int = 1, marksExtremes: Bool = false) -> LineMarks {
         let notable = (marksExtremes ? [extremes?.min, extremes?.max] : []).compactMap(\.self).filter { mark in visible?.contains(mark.offset) != false }
-        return series.reduce(into: LineMarks()) { marks, series in
+        let marks = series.map { series in
             let kept = series.thinned(in: visible, columns: max(1, columns), neighbors: neighbors)
             let runs = kept.chunked { earlier, later in series.observations[earlier].run == series.observations[later].run }
             let (isolated, connected) = runs.partitioned { run in run.count > 1 }
-            marks.lines += connected.joined().map { index in series.observations[index] }
-            marks.points += OrderedSet(chain(isolated.joined().map { index in series.observations[index] }, notable.filter { mark in mark.series == series.id }))
-            marks.bridges += kept.adjacentPairs().flatMap { earlier, later -> [Observation] in
-                var (start, end) = (series.observations[earlier], series.observations[later])
-                let isBridge = later == earlier + 1 && start.run != end.run
-                start.run = end.run
-                return isBridge ? [start, end] : []
+            let lines = connected.joined().map { series.observations[$0] }
+            let points = OrderedSet(chain(isolated.joined().lazy.map { series.observations[$0] }, notable.filter { $0.series == series.id }))
+            let bridges = runs.adjacentPairs().flatMap { earlier, later -> [Observation] in
+                switch (earlier.last, later.first) {
+                case (let left?, let right?) where left + 1 == right:
+                    var start = series.observations[left]
+                    let end = series.observations[right]
+                    start.run = end.run
+                    return [start, end]
+                default: return []
+                }
             }
+            return LineMarks(lines: lines, bridges: bridges, points: points.elements)
         }
+        return LineMarks(lines: marks.flatMap(\.lines), bridges: marks.flatMap(\.bridges), points: marks.flatMap(\.points))
     }
 }
 
 extension ChartData.Series {
-    fileprivate func thinned(in visible: ClosedRange<Double>?, columns: Int, neighbors: Int) -> [Int] {
+    func thinned(in visible: ClosedRange<Double>?, columns: Int, neighbors: Int) -> [Int] {
         let candidates = visible.map { visible in indices(in: visible, neighbors: neighbors) } ?? Array(observations.indices)
-        let extent = visible.map { visible in [visible.lowerBound, visible.upperBound] } ?? [observations.first, observations.last].compactMap { end in end?.offset }.sorted()
-        let width = extent.last.map { last in last - extent[0] } ?? 0
-        func column(of place: Int, _ index: Int) -> Int {
-            switch (rises || falls) && width > 0 {
-            case true: Int(min(Double(columns), max(-1, ((observations[index].offset - extent[0]) / width * Double(columns)).rounded(.down))))
-            case false: place * columns / candidates.count
+        switch (observations.first, observations.last) {
+        case (let first?, let last?) where columns < (candidates.count + 3) / 4:
+            let lower = visible?.lowerBound ?? min(first.offset, last.offset)
+            let width = (visible?.upperBound ?? max(first.offset, last.offset)) - lower
+            func column(of place: Int, _ index: Int) -> Int {
+                switch (rises || falls) && width > 0 {
+                case true: Int(min(Double(columns), max(-1, ((observations[index].offset - lower) / width * Double(columns)).rounded(.down))))
+                case false: place * columns / candidates.count
+                }
             }
-        }
-        return switch candidates.count {
-        case ...(4 * columns): candidates
-        default:
-            candidates.enumerated().chunked(on: column).flatMap { _, held in
-                let indices = held.map(\.element)
+            let buckets = candidates.enumerated().chunked { earlier, later in
+                let sameRun = observations[earlier.element].run == observations[later.element].run
+                return sameRun && column(of: earlier.offset, earlier.element) == column(of: later.offset, later.element)
+            }
+            return buckets.flatMap { held in
+                let indices = held.lazy.map(\.element)
                 let ends = indices.minAndMax { lhs, rhs in observations[lhs].value < observations[rhs].value }
-                return Set([indices.first, ends?.min, ends?.max, indices.last].compactMap(\.self)).sorted()
+                return Set([indices.first, ends?.min, ends?.max, indices.last].compacted()).sorted()
             }
+        default: return candidates
         }
     }
 
     private func indices(in visible: ClosedRange<Double>, neighbors: Int) -> [Int] {
-        let first = observations.partitioningIndex { held in rises ? held.offset >= visible.lowerBound : held.offset <= visible.upperBound }
-        let last = observations.partitioningIndex { held in rises ? held.offset > visible.upperBound : held.offset < visible.lowerBound }
-        return switch rises || falls {
-        case true: Array(max(0, first - neighbors)..<min(observations.count, last + neighbors))
-        case false:
-            observations.indices.filter { index in
-                let nearby = observations[max(0, index - neighbors)...min(observations.count - 1, index + neighbors)]
-                return nearby.lazy.map(\.offset).minAndMax().map { low, high in low <= visible.upperBound && high >= visible.lowerBound } ?? false
+        let offsets = observations.lazy.map(\.offset)
+        func nearby(_ first: Int, _ last: Int) -> [Int] { Array((first - neighbors..<last + neighbors).clamped(to: observations.indices)) }
+        return switch (rises, falls) {
+        case (true, _): nearby(offsets.partitioningIndex { $0 >= visible.lowerBound }, offsets.partitioningIndex { $0 > visible.upperBound })
+        case (_, true): nearby(offsets.partitioningIndex { $0 <= visible.upperBound }, offsets.partitioningIndex { $0 < visible.lowerBound })
+        case (false, false):
+            offsets.indices.filter { index in
+                let window = (index - neighbors...index + neighbors).clamped(to: 0...(observations.count - 1))
+                return offsets[window].minAndMax().map { low, high in low <= visible.upperBound && high >= visible.lowerBound } ?? false
             }
         }
     }

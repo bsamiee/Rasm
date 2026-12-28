@@ -121,18 +121,17 @@ const runExecutor = executor(
         const refreshLog = Effect.fnUntraced(function* (log: string) {
             const unlessCurrent = <E, R>(update: Effect.Effect<readonly string[], E, R>) => Effect.flatMap(readCurrent(log), Option.match({ onSome: (current) => Effect.succeed(current), onNone: () => update }));
             const compiledSources = yield* commands.length > 0 ? withLock(log, writeLog(log, commands)) : unlessCurrent(withLock(log, unlessCurrent(writeLog(log, refreshCommands))));
-            const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'swift-analysis-' });
-            const temporaryLog = join(scratch, basename(log));
-            const complete = Array.difference(requiredSources, compiledSources).length === 0;
-            const full = complete
-                ? compiledSources
-                : yield* writeLog(
-                      temporaryLog,
-                      refreshCommands.map((argv) => Array.map(argv, (word, index) => (argv[index - 1] === '-derivedDataPath' ? join(scratch, 'DerivedData') : word))),
-                  );
-            const missing = Array.difference(requiredSources, full);
-            yield* missing.length === 0 ? Effect.void : NxError.of({ _tag: 'Missing', expected: 'a Swift compiler invocation of each source', searched: missing }, log);
-            return complete ? log : temporaryLog;
+            const rebuild = Effect.gen(function* () {
+                const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'swift-analysis-' });
+                const temporaryLog = join(scratch, basename(log));
+                const full = yield* writeLog(
+                    temporaryLog,
+                    refreshCommands.map((argv) => Array.map(argv, (word, index) => (argv[index - 1] === '-derivedDataPath' ? join(scratch, 'DerivedData') : word))),
+                );
+                const missing = Array.difference(requiredSources, full);
+                return yield* missing.length === 0 ? Effect.succeed(temporaryLog) : NxError.of({ _tag: 'Missing', expected: 'a Swift compiler invocation of each source', searched: missing }, log);
+            });
+            return yield* Array.difference(requiredSources, compiledSources).length === 0 ? Effect.succeed(log) : rebuild;
         });
         const analyzedLog = yield* invocations === undefined
             ? Effect.as(

@@ -37,12 +37,10 @@ private func decoded(_ bytes: String, _ framing: Dialect.Framing, limit: Int) th
         expectNoDifference(String(buffer: Dialect.Framing.lines.framed(Data("\"λ\"".utf8))), "\"λ\"\n")
     }
 
-    @Test(
-        arguments: [
-            (Dialect.Framing.lines, "12345678\n", 8), (.lines, "123456789", nil), (.contentLength, "Content-Length: 8\r\n\r\n12345678", 8), (.contentLength, "Content-Length: 41\r\n\r\n", nil),
-            (.contentLength, String(repeating: "x", count: 41), nil)
-        ] as [(Dialect.Framing, String, Int?)]) func refusesAMessageOnceItIsKnownToPassTheLimit(framing: Dialect.Framing, bytes: String, count: Int?) throws
-    {
+    @Test(arguments: [
+        (Dialect.Framing.lines, "12345678\n", Optional(8)), (.lines, "123456789", nil), (.contentLength, "Content-Length: 8\r\n\r\n12345678", 8), (.contentLength, "Content-Length: 41\r\n\r\n", nil),
+        (.contentLength, String(repeating: "x", count: 41), nil)
+    ]) func refusesAMessageOnceItIsKnownToPassTheLimit(framing: Dialect.Framing, bytes: String, count: Int?) throws {
         let limit = framing == .lines ? 8 : 40
         switch count {
         case let count?: expectNoDifference(try decoded(bytes, framing, limit: limit).map(\.count), [count])
@@ -69,14 +67,12 @@ private func decoded(_ bytes: String, _ framing: Dialect.Framing, limit: Int) th
             }.run()
         } _: { _ in
             let connection = Connection(to: .socket(url), dialect: dialect, options: .init(timeout: .seconds(5)))
-            async let _ = Result { () async throws(JSONRPCError) in try await connection.run() }
+            async let _ = Result(catching: connection.run)
             defer { connection.close() }
-            let counted = try await connection.stream("count" as RemoteMethod<[String: Int], Int>, ["to": 3]) { (replies: ResponseStream<Int, JSONRPCError>) async throws(JSONRPCError) in
-                var (chunks, read) = (replies.makeAsyncIterator(), [Int]())
-                while let chunk = try await chunks.next() { read += chunk }
-                return read
+            let counted = try await connection.stream(RemoteMethod<[String: Int], Int>("count"), ["to": 3]) { replies async throws(JSONRPCError) in
+                try await JSONRPCError.catching { try await Array(replies).flatMap(\.self) }
             }
-            return (try await connection.request("subtract" as RemoteMethod<[String: Int], Int>, ["left": 9, "right": 4]), counted)
+            return (try await connection.request(RemoteMethod<[String: Int], Int>("subtract"), ["left": 9, "right": 4]), counted)
         }
         expectNoDifference(sum, 5)
         expectNoDifference(counted, [1, 2, 3])
@@ -91,8 +87,8 @@ private func decoded(_ bytes: String, _ framing: Dialect.Framing, limit: Int) th
     ]) func answersAFailureWithTheCodeOfItsKind(call: String, id: JSONValue, code: Int) async throws {
         try await Session.run(dialect: .standard, dropping: id == .null ? nil : []) { session in
             session.transport.input.yield(Data(call.utf8))
-            let reply = try await session.reply().fields
-            expectNoDifference([reply?["id"], reply?["error"]?.fields?["code"]], [id, .integer(Int128(code))])
+            let reply = try await session.reply()
+            expectNoDifference([reply["id"], reply["error"]?["code"]], [id, .integer(Int128(code))])
         }
     }
 
@@ -105,7 +101,7 @@ private func decoded(_ bytes: String, _ framing: Dialect.Framing, limit: Int) th
             let cancelled = await session.event()
             let replies = try await session.closed()
             expectNoDifference([started, cancelled], [.started(6), .cancelled(6)])
-            expectNoDifference(replies.map { reply in reply.fields?["error"]?.fields?["code"] }, codes)
+            expectNoDifference(replies.map { reply in reply["error"]?["code"] }, codes)
         }
     }
 
@@ -114,8 +110,8 @@ private func decoded(_ bytes: String, _ framing: Dialect.Framing, limit: Int) th
     @Test func aStreamTooLargeForOneAnswerFailsItsCall() async throws {
         try await Session.run(dialect: .standard, configuration: .init(maxMessageBytes: 1 << 10)) { session in
             try session.call(1, "count", ["to": .integer(.init(Int.max))])
-            let reply = try await session.reply().fields
-            expectNoDifference(reply?["error"]?.fields?["data"]?.fields?["reason"], .string("overflow"))
+            let reply = try await session.reply()
+            expectNoDifference(reply["error"]?["data"]?["reason"], .string("overflow"))
         }
     }
 }

@@ -93,14 +93,7 @@ enum SessionAnswer: Equatable {
         public static func action(_ perform: @escaping @MainActor () -> Void) -> Self { Self(kind: .action(perform)) }
     }
 
-    public var isEnabled = true {
-        didSet {
-            switch isEnabled == oldValue {
-            case false: applyEnabledState()
-            case true: ()
-            }
-        }
-    }
+    public var isEnabled = true { didSet { applyEnabledState(previous: oldValue) } }
 
     public var isVisible: Bool {
         get { itemIsVisible ?? true }
@@ -114,7 +107,7 @@ enum SessionAnswer: Equatable {
 
     public var renderingMode: Image.TemplateRenderingMode = .template { didSet { drawLabel() } }
 
-    public var contextMenu: NSMenu? { didSet { statusItem?.button.map(updateAccessibilityActions) } }
+    public var contextMenu: NSMenu? { didSet { updateAccessibilityActions() } }
 
     private var statusItem: NSStatusItem?
     private var itemIsVisible: Bool?
@@ -126,7 +119,6 @@ enum SessionAnswer: Equatable {
     private let description: @MainActor () -> StatusItemDescription
     private let label: (image: @MainActor (_ height: CGFloat?, Image.TemplateRenderingMode) -> NSImage?, changes: @MainActor () -> AsyncStream<Void>)
     private let responder = StatusItemResponder()
-    @ObservationIgnored private weak var observedStatusWindow: NSWindow?
     @ObservationIgnored private var statusWindowObservation: WindowObservation?
     @ObservationIgnored private var clickMonitor: EventMonitor?
     @ObservationIgnored private var closingClickMonitor: EventMonitor?
@@ -151,11 +143,9 @@ enum SessionAnswer: Equatable {
         let renderer = StatusItemLabelRenderer(label)
         self.label = ({ height, mode in renderer.image(height: height, renderingMode: mode) }, { renderer.changes() })
         responder.session = self
-        panel.map { panel in
-            panel.onPresentationChanged = { [weak self] showing in self?.panelPresentationChanged(showing) }
-            panel.didChangePin = { [weak self] pinned in self?.panelPinChanged(pinned) }
-            panel.ignoresOutsideClick = { [weak self] event in self?.itemContains(event) == true }
-        }
+        panel?.onPresentationChanged = { [weak self] showing in self?.panelPresentationChanged(showing) }
+        panel?.didChangePin = { [weak self] pinned in self?.panelPinChanged(pinned) }
+        panel?.ignoresOutsideClick = { [weak self] event in self?.itemContains(event) == true }
     }
 
     isolated deinit { tearDownSession() }
@@ -197,34 +187,34 @@ enum SessionAnswer: Equatable {
 
     public func install() {
         switch statusItem {
-        case .some: break
-        case nil:
-            let item = NSStatusBar.system.statusItem(withLength: targetLength)
-            item.autosaveName = autosaveName
-            item.behavior = behavior
-            item.isVisible = itemIsVisible ?? item.isVisible
-
-            statusItem = item
-            itemIsVisible = item.isVisible
-            visibilityObservation = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.followVisibility() } }
-            applyEnabledState()
-            followLabel()
-            drawLabel()
-            describe(description())
-            installMonitors()
-            switch primary {
-            case .panel, .action: item.button?.addTarget(responder, action: #selector(StatusItemResponder.press), for: .primaryActionTriggered)
-            case .menu: break
-            }
-            observeStatusWindow()
-            panel?.prepare { [weak self] in self?.statusItem.flatMap { item in item.isVisible ? item.button : nil } }
+        case .some: return
+        case nil: break
         }
+        let item = NSStatusBar.system.statusItem(withLength: targetLength)
+        item.autosaveName = autosaveName
+        item.behavior = behavior
+        item.isVisible = itemIsVisible ?? item.isVisible
+
+        statusItem = item
+        itemIsVisible = item.isVisible
+        visibilityObservation = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.followVisibility() } }
+        applyEnabledState()
+        followLabel()
+        drawLabel()
+        describe(description())
+        installMonitors()
+        switch primary {
+        case .panel, .action: item.button?.addTarget(responder, action: #selector(StatusItemResponder.press), for: .primaryActionTriggered)
+        case .menu: break
+        }
+        observeStatusWindow()
+        panel?.prepare { [weak self] in self?.statusItem.flatMap { item in item.isVisible ? item.button : nil } }
     }
 
     private func installMonitors() {
         clickMonitor = .local(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             switch self {
-            case let session? where session.itemContains(event) && !Self.isPrimaryClick(event): return session.showContextMenu() ? nil : event
+            case let session? where session.itemContains(event) && !Self.isPrimaryClick(event): return session.showContextMenu(for: session.statusItem) ? nil : event
             case let session?:
                 session.closePanel(for: event)
                 return event
@@ -239,31 +229,22 @@ enum SessionAnswer: Equatable {
                 case let owner? where owner.isEnabled && (message.menu === owner.statusItem?.menu || message.menu === owner.activeContextMenu): owner.trackingMenus.insert(message.menu)
                 default: break
                 }
-            },
-            center.addObserver(for: NSMenu.DidEndTrackingMessage.self) { [weak self] message in
-                switch self {
-                case let owner? where owner.trackingMenus.contains(message.menu): owner.trackingMenus.remove(message.menu)
-                default: break
-                }
-            }
+            }, center.addObserver(for: NSMenu.DidEndTrackingMessage.self) { [weak self] message in self?.trackingMenus.remove(message.menu) }
         ]
     }
 
     public func tearDownSession() {
         let item = statusItem.take()
-        updates.forEach { $0.cancel() }
-        updates = []
+        exchange(&updates, with: []).forEach { $0.cancel() }
         visibilityObservation = nil
         statusWindowObservation = nil
-        observedStatusWindow = nil
         clickMonitor.take()?.cancel()
         closingClickMonitor.take()?.cancel()
-        trackingMenus.forEach { $0.cancelTracking() }
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers.removeAll()
-        trackingMenus.removeAll()
+        exchange(&observers, with: []).forEach(NotificationCenter.default.removeObserver)
+        exchange(&trackingMenus, with: []).forEach { $0.cancelTracking() }
         panel?.dismiss(reason: .closed, animated: false)
-        item.map { item in
+        switch item {
+        case let item?:
             item.expandedInterfaceSession?.cancel()
             item.expandedInterfaceDelegate = nil
             item.menu = nil
@@ -271,6 +252,7 @@ enum SessionAnswer: Equatable {
             let preferences = StatusItemPreferenceKeys.preservedValues(for: autosaveName, in: defaults)
             NSStatusBar.system.removeStatusItem(item)
             StatusItemPreferenceKeys.restore(preferences, into: defaults)
+        case nil: break
         }
     }
 
@@ -283,16 +265,15 @@ enum SessionAnswer: Equatable {
     private func drawLabel() { statusItem?.button?.image = label.image(statusItem?.statusBar?.thickness, renderingMode) }
 
     private func describe(_ description: StatusItemDescription) {
-        statusItem?.button.map { button in
-            let value = description.value.map { String(localized: $0) }
-            let previousValue = button.accessibilityValue() as? String
-            button.toolTip = description.help.map { String(localized: $0) }
-            button.setAccessibilityLabel(description.name.map { String(localized: $0) })
-            button.setAccessibilityValue(value)
-            switch value {
-            case previousValue: break
-            default: NSAccessibility.post(element: button, notification: .valueChanged)
-            }
+        let button = statusItem?.button
+        let value = description.value.map { String(localized: $0) }
+        let previousValue = button?.accessibilityValue() as? String
+        button?.toolTip = description.help.map { String(localized: $0) }
+        button?.setAccessibilityLabel(description.name.map { String(localized: $0) })
+        button?.setAccessibilityValue(value)
+        switch button {
+        case let button? where value != previousValue: NSAccessibility.post(element: button, notification: .valueChanged)
+        default: break
         }
     }
 
@@ -311,9 +292,11 @@ enum SessionAnswer: Equatable {
     private func openSession(_ input: FocusInputEvent) {
         let item = panel != nil && isEnabled && !isPresented ? statusItem : nil
         requestedInput = input
-        defer { requestedInput = nil }
         (item as AnyObject?)?.beginExpandedInterfaceSession?(eventTimestamp: .greatestFiniteMagnitude)
-        present(input)
+        switch requestedInput.take() {
+        case let pending?: present(pending)
+        case nil: break
+        }
     }
 
     private func present(_ input: FocusInputEvent, pressedAt point: CGPoint? = nil) {
@@ -339,17 +322,29 @@ enum SessionAnswer: Equatable {
         let answer = SessionAnswer(
             isPresented: isPresented, sinceChange: elapsed, pressLength: .seconds(NSEvent.doubleClickInterval),
             opensContextMenu: requestedInput == nil && contextMenu != nil && NSEvent.modifierFlags.contains(.control))
-        switch statusItem === item ? answer : .keep {
-        case .open:
-            let point = requestedInput == nil && PanelPlacementResolver.statusScreen(at: NSEvent.mouseLocation) != nil ? NSEvent.mouseLocation : nil
-            present(requestedInput ?? (point != nil ? .pointerDown : NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .keyDown), pressedAt: point)
-        case .close: panel?.dismiss(reason: .programmatic, animated: true)
-        case .contextMenu:
+        let point = NSEvent.mouseLocation
+        switch (answer, requestedInput) {
+        case _ where statusItem !== item:
             interface.cancel()
-            Task { [weak self] in _ = self?.showContextMenu() }
-        case .keep: break
+            return
+        case (.open, let input?):
+            requestedInput = nil
+            present(input)
+        case (.open, nil) where PanelPlacementResolver.statusScreen(at: point) != nil: present(.pointerDown, pressedAt: point)
+        case (.open, nil): present(NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .keyDown)
+        case (.close, _):
+            panel?.dismiss(reason: .programmatic, animated: true)
+            return
+        case (.contextMenu, _):
+            interface.cancel()
+            Task { [weak self, weak item] in _ = self?.showContextMenu(for: item) }
+            return
+        case (.keep, _): break
         }
-        (isPresented ? nil : interface)?.cancel()
+        switch item.expandedInterfaceSession {
+        case let active? where active === interface && !isPresented: active.cancel()
+        default: break
+        }
     }
 
     fileprivate func end(of item: NSStatusItem, animated: Bool) {
@@ -384,11 +379,11 @@ enum SessionAnswer: Equatable {
 
     private func observeStatusWindow() {
         let window = unsafe statusItem?.button?.window
-        switch observedStatusWindow {
-        case let current? where current === window: break
-        default:
-            observedStatusWindow = window
-            statusWindowObservation = window.map { window in
+        statusWindowObservation =
+            switch (window, statusWindowObservation) {
+            case (nil, _): nil
+            case (let window?, let existing?) where existing.observer.window === window: existing
+            case (let window?, _):
                 WindowObservation(for: window) { [weak self] event, _ in
                     switch event {
                     case .moved, .resized, .changedScreen, .changedBackingProperties, .screenParametersChanged: self?.refitPanel()
@@ -396,7 +391,6 @@ enum SessionAnswer: Equatable {
                     }
                 }
             }
-        }
     }
 
     private func refitPanel() {
@@ -406,34 +400,38 @@ enum SessionAnswer: Equatable {
 
     // --- [BUTTON]
 
-    private func applyEnabledState() {
-        statusItem.map { item in
-            let menu: NSMenu? =
-                switch primary {
-                case .menu(let menu) where isEnabled: menu
-                case .menu, .panel, .action: nil
-                }
-            item.expandedInterfaceDelegate = isEnabled && panel != nil ? responder : nil
-            item.menu = menu
-            (isEnabled ? nil : panel)?.dismiss(reason: .programmatic, animated: false)
-            (isEnabled ? [] : trackingMenus).forEach { $0.cancelTracking() }
-            item.button.map { button in
-                button.isEnabled = isEnabled
-                updateAccessibilityActions(on: button)
+    private func applyEnabledState(previous: Bool? = nil) {
+        switch (statusItem, isEnabled) {
+        case (nil, _): break
+        case (.some, let current) where current == previous: break
+        case (let item?, true):
+            switch primary {
+            case .panel: item.expandedInterfaceDelegate = responder
+            case .menu(let menu): item.menu = menu
+            case .action: break
             }
+            item.button?.isEnabled = true
+            updateAccessibilityActions()
+        case (let item?, false):
+            item.expandedInterfaceDelegate = nil
+            item.menu = nil
+            item.button?.isEnabled = false
+            updateAccessibilityActions()
+            panel?.dismiss(reason: .programmatic, animated: false)
+            trackingMenus.forEach { $0.cancelTracking() }
         }
     }
 
-    private func updateAccessibilityActions(on button: NSStatusBarButton) {
+    private func updateAccessibilityActions() {
         let title = String(localized: LocalizedStringResource.showMenu)
         let actions: [NSAccessibilityCustomAction] =
-            isEnabled && contextMenu != nil ? [NSAccessibilityCustomAction(name: title) { [weak self] in MainActor.assumeIsolated { self?.showContextMenu() == true } }] : []
-        button.setAccessibilityCustomActions(actions)
+            isEnabled && contextMenu != nil ? [NSAccessibilityCustomAction(name: title) { [weak self] in MainActor.assumeIsolated { self?.showContextMenu(for: self?.statusItem) == true } }] : []
+        statusItem?.button?.setAccessibilityCustomActions(actions)
     }
 
-    private func showContextMenu() -> Bool {
-        switch (statusItem?.button, contextMenu) {
-        case (let button?, let menu?) where isEnabled && (unsafe button.window) != nil:
+    private func showContextMenu(for item: NSStatusItem?) -> Bool {
+        switch (item?.button, contextMenu) {
+        case (let button?, let menu?) where item === statusItem && isEnabled && (unsafe button.window) != nil:
             let previous = activeContextMenu
             activeContextMenu = menu
             defer { activeContextMenu = previous }

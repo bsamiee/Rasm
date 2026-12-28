@@ -324,14 +324,9 @@ extension AppleEventValue {
             return (keyword: term?.code, label: label, descriptor: try value.descriptor(as: term?.types ?? [], in: dictionary))
         }
         let keyed: [(AEKeyword, NSAppleEventDescriptor)] = entries.compactMap { entry in entry.keyword.map { keyword in (keyword, entry.descriptor) } }
-        let collisions = Dictionary(grouping: entries.compactMap { entry in entry.keyword.map { keyword in (keyword, entry.label) } }, by: \.0).values.filter { labels in labels.count > 1 }.map {
-            labels in labels.map(\.1).joined(separator: ", ")
-        }.sorted()
-        let user: [NSAppleEventDescriptor] = entries.filter { entry in entry.keyword == nil }.flatMap { entry in [NSAppleEventDescriptor(string: entry.label), entry.descriptor] }
-        return switch collisions.first {
-        case nil: try encoded(NSAppleEventDescriptor.record(keyed + (user.isEmpty ? [] : [(AEKeyword(keyASUserRecordFields), NSAppleEventDescriptor.list(user))]), as: type)).get()
-        case .some: throw .encodingFailed
-        }
+        let user: [NSAppleEventDescriptor] = entries.lazy.filter { $0.keyword == nil }.flatMap { [NSAppleEventDescriptor(string: $0.label), $0.descriptor] }
+        let record = user.isEmpty ? keyed : keyed + [(AEKeyword(keyASUserRecordFields), NSAppleEventDescriptor.list(user))]
+        return try encoded(NSAppleEventDescriptor.record(record.requiringUniqueKeywords(), as: type)).get()
     }
 
     private static func specifierDescriptor(_ desiredClass: String, form: KeyForm, key: Self, container: Self, in dictionary: ScriptingDictionary) throws(ApplicationError) -> NSAppleEventDescriptor {

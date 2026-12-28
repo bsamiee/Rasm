@@ -201,32 +201,40 @@ extension Edge {
 
     // --- [PLACEMENT]
 
-    static func fitting(_ placement: PanelPlacement, referenceScreen: NSScreen?, direction: LayoutDirection, constrained: Bool, offscreen: WindowState?) -> Fitting? {
+    static func fitting(_ placement: PanelPlacement, referenceScreen: NSScreen?, direction: LayoutDirection, constrained: Bool, offscreen: WindowState?, cascade: CGFloat = 0) -> Fitting? {
         let screen = offscreen == nil ? screen(for: placement, referenceScreen: referenceScreen) : nil
         let bounds = offscreen?.screenVisibleFrame ?? screen?.visibleFrame ?? .zero
         let scale = offscreen?.backingScaleFactor ?? screen?.backingScaleFactor ?? 1
         let limit = constrained ? bounds : nil
-        let point: CGPoint
-        let alignment: CGPoint
-        let fittingBounds: CGRect?
+        let step = cascade.isFinite ? cascade : 0
         switch placement {
-        case .frame(let rect): return rect.isFiniteNonEmpty ? Fitting(availableSize: rect.size) { _ in rect.pixelAligned(scale: scale) } : nil
-
-        case .notch, .beside: return nil
+        case .frame(let rect) where rect.isFiniteNonEmpty:
+            let offset = rect.offsetBy(dx: step, dy: -step)
+            let frame = step != 0 && constrained && bounds.isFiniteNonEmpty ? offset.clamped(to: bounds) : offset
+            return Fitting(availableSize: frame.size) { _ in frame.pixelAligned(scale: scale) }
+        case .frame, .notch, .beside: return nil
         case _ where !bounds.isFiniteNonEmpty: return nil
 
         case .screen(let unit, let inset, _):
             let x = direction == .rightToLeft ? 1 - unit.x : unit.x
             let top = min(bounds.maxY, screen.flatMap { unit.y == 0 ? statusBand(of: $0).minY + PanelPlacement.defaultAnchorMargin : nil } ?? bounds.maxY)
-            point = CGPoint(x: bounds.minX + x * bounds.width + inset.width * (1 - 2 * x), y: top - unit.y * bounds.height - inset.height * (1 - 2 * unit.y))
-            alignment = CGPoint(x: x, y: 1 - unit.y)
-            fittingBounds = limit.map { insetBounds($0, from: point, alignedAt: alignment) }
+            let point = CGPoint(x: bounds.minX + x * bounds.width + inset.width * (1 - 2 * x), y: top - unit.y * bounds.height - inset.height * (1 - 2 * unit.y))
+            let directionX = Edge.trailing.physical(in: direction).outwardNormal.dx
+            let horizontal = (unit.x > UnitPoint.center.x ? -step : step) * directionX
+            let vertical = unit.y > UnitPoint.center.y ? step : -step
+            let alignment = CGPoint(x: x, y: 1 - unit.y)
+            let fittingBounds = limit.map { insetBounds($0, from: point, alignedAt: alignment) }
+            return Fitting(availableSize: fittingBounds?.size) { size in
+                let frame = alignedFrame(size: size, anchorPoint: point, alignment: alignment)
+                let fitted = fittingBounds.map { frame.clamped(to: $0) } ?? frame
+                let cascaded = fitted.offsetBy(dx: horizontal, dy: vertical)
+                return (limit.map { cascaded.clamped(to: $0) } ?? cascaded).pixelAligned(scale: scale)
+            }
 
         case .cursor(nil, _): return nil
         case .cursor(let pointer?, let offset):
-            point = CGPoint(x: pointer.x + offset.width, y: pointer.y + offset.height)
-            alignment = CGPoint(x: 0.5, y: 1)
-            fittingBounds = limit
+            let point = CGPoint(x: pointer.x + offset.width, y: pointer.y + offset.height)
+            return fitting(in: limit, scale: scale) { alignedFrame(size: $0, anchorPoint: point, alignment: CGPoint(x: 0.5, y: 1)) }
 
         case .anchored(let anchorRect, let edge, let stated, let margin, let flipIfOverflow):
             let alignment = UnitPoint(x: direction == .rightToLeft ? 1 - stated.x : stated.x, y: stated.y)
@@ -242,7 +250,6 @@ extension Edge {
                     .pixelAligned(scale: scale)
             }
         }
-        return fitting(in: fittingBounds, scale: scale) { alignedFrame(size: $0, anchorPoint: point, alignment: alignment) }
     }
 
     static func resolveAnchored(

@@ -53,7 +53,7 @@ Tool calls take the same path in both products:
 1. Agent calls a tool, for example `act`, over MCP
 2. Tool code in `libs/typescript/ai/automation-tools` decides what to do
 3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.ts`
-4. `AutomationRequest` in `libs/swift/macos/Automation/Server/AutomationServer.swift` decodes and dispatches the request
+4. `AutomationRequest` in [AutomationServer.swift](../libs/swift/macos/Automation/AutomationServer.swift) decodes and dispatches the request
 5. `Automation` reads or drives the application and replies
 6. Tool returns structured results omitting locators, element tags, and empty defaults, flattening plain labels and scalars, captures as image blocks
 
@@ -68,6 +68,59 @@ Swift pushes changes to installed applications, running instances, application e
 - Interface trees name menus by their opener and mark unshown menus `closed`. Panels, popovers and dialogs a menu opens stay open after the call
 - Interface maps remember containers other than web areas and toolbars between runs, and each handle keeps its own references into the tree
 - `inspect` groups matches under their containers, and a waiting call skips notifications that leave the tree unchanged
+
+### [03.1]-[ACCESSIBILITY]
+
+[AccessibilityControl](../libs/swift/macos/AccessibilityControl) owns Accessibility elements, typed reads and writes, actions, notifications and hierarchy capture. [WindowServer](../libs/swift/macos/WindowServer) associates those elements with windows and owns display and Space operations. Automation keeps session references, input routing and action evidence. [Interface Inspector](../products/macos/inspector) uses the public Swift API directly. Rasad and Atelier share the automation path and run independently of the inspector.
+
+Use one client for related reads. `withClient` awaits `finish()` on exit, so return the values you need outside the scope.
+
+```swift
+import AccessibilityControl
+import AppKit
+
+func windowTitle(in application: NSRunningApplication) async throws(AccessibilityError) -> String {
+    try await AccessibilityClient.withClient { client async throws(AccessibilityError) in
+        let window = try await client.application(application).focusedWindow()
+        return try await window.title()
+    }
+}
+```
+
+- Use `try await window.values(\.title, \.position)` when both reads must succeed
+- `observations` preserves a `Result` for each position, including repeated keys. A failure of the whole request still throws
+- Writable bindings accept `assign:`. An unanswered write or action such as `try await button.press()` may already have taken effect
+- Keep the `AnyCancellable` from `observe` for the subscription's lifetime
+- Use `withNotifications` for a scoped stream. Its `registrations` map reports which notifications the application refused
+- For a manually managed client, `close()` rejects new work and cancels queued requests. `await client.finish()` also waits for active calls
+- Bound `hierarchy` by depth, nodes, attributes and collection size. The default mode reads each element separately
+- Pass `allowing:` to exclude references before following them. Rejected references keep their slot as unresolved. Use `expanding:` to stop at a node while keeping its reading. Both options use protected, per-element reads
+- `preferBulk` permits recovery through individual reads. `requireBulk` throws for unsupported requests and preserves errors in returned nodes
+- Use `writeXML(to:content:)` with `.metadata` to omit user text. The default `.unprotected` uses both `.subrole` and `.containsProtectedContent`
+
+### [03.2]-[INSPECTION]
+
+The [inspect tool](../libs/typescript/ai/automation-tools/handlers/inspect.ts) sends point and hierarchy requests through [query](../libs/typescript/macos/automation/interface/query.ts). Choose a root with `in` or pick a point with `at`. This `inspection` starts at the target application and follows two levels of children for roles and titles.
+
+```json
+{
+    "inspection": {
+        "attributes": ["AXRole", "AXTitle"],
+        "relationships": ["AXChildren"],
+        "maxDepth": 2,
+        "maxNodes": 40
+    }
+}
+```
+
+- Pass a returned `{ session, slot }` as `in` for another inspection, `of` for `view` or `at` for an action
+- References belong to one application session. Inspect again after a restart or when the session evicts a slot
+- Read `limits`, the `unbound` count and each attribute's `observation` before treating a missing child as absent
+- A point inspection starts at depth zero with identity, help, geometry, enabled and focused state, and action descriptions. Other roots default to one level of children and identity fields
+- Select `actions`, `actionDescriptions` or `parameterizedAttributes` in `inspection.details`. Use `allAttributes` there to discover the provider's attributes and omit `inspection.attributes`. A failed list or description carries its own error
+- Use `maxArrayCount` to bound each collection. The returned `offset` and `count` describe its page start and reported total. An unresolved reference, an omitted item and a malformed value have different meanings
+- To continue the root's children at index 20, pass `"arrayOffsets": { "AXChildren": 20 }` inside `inspection`
+- Set `inspection.xml` to `metadata` or `unprotected` to receive a separate XML resource. The choice applies only to that resource
 
 ## [04]-[HANDLES]
 
@@ -121,9 +174,10 @@ Dialogs in an attached application other than the target name `applications open
 - `inspect` with `at: [x, y]` reports role, attributes, and actions of the Accessibility hit, and `act` takes its session reference
 - Set `through: "window"` to exclude temporary window promotion. Set `from: "focused"` to request it when the target needs local focus
 - Background focus, chrome buttons, `Cmd+<key>`, and Chromium `contenteditable` route through `InputRoute.withActivation` or keyboard entry
-- Extension-owned windows resolve to their remote input window through `inputWindow`, and Chromium inputs fall back to `textViaMarkers()` on read-back
+- Extension-owned windows resolve to their remote input window through `inputWindow`. Chromium inputs can supply text through a text marker range when the ordinary value is unavailable
 - `observe: ["pixels"]` checks for a drawing change in the element or window when visual feedback is the expected effect
 - `accepted` records action acknowledgement. `posted` records the send and `delivered` confirms process receipt
+- `inputDelivery` reports `posted` as a count, `processReceipt` and `uncertain` separately. A posted event with uncertain delivery stops subsequent input. Inspect the result before sending another step
 - `change` and `value` report an observed result. Read the affected window or value when dispatch stops at `unanswered` or `unansweredMayHaveRun`
 - `activate` brings an application forward. Observing `foreground` does so for the action and restores the previous front application
 
@@ -140,7 +194,7 @@ Steps on a background application keep it there through the permitted front list
 - `ExitCommand` keeps a waiting shell in a session of its own, which runs `SessionPolicy.foregroundRecovery` once the server ends without cancelling it, killed or crashed included
 - Each start empties the list an earlier holder left, unless a living one holds its lock
 
-`ActionRunner` reads a `Standing` before and after each step, and `disturbed` in its outcome lists each invariant the step broke:
+`ActionRunner` captures an `InteractionSnapshot` before and after each step. The `disturbed` field records which invariants the step broke and whether the runner restored each one.
 
 | [INDEX] | [INVARIANT]   | [BROKEN_WHEN]                                                                        |
 | :-----: | :------------ | :----------------------------------------------------------------------------------- |
@@ -166,7 +220,9 @@ Events pass from a running instance to each interested handle:
 ## [08]-[CHANGES]
 
 Changes go to the behavior's owner, and behavior both products share stays in `libs/`:
-- Reads, inputs, and captures -> `libs/swift/macos/Automation`
+- Accessibility bindings, notifications and hierarchy capture -> `libs/swift/macos/AccessibilityControl`
+- Window association, displays and Spaces -> `libs/swift/macos/WindowServer`
+- Session references, input routing and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
 - Which events become notices -> `notices.ts` in `libs/typescript/ai/automation-tools`
 - When notices reach an agent -> `libs/typescript/ai/mcp/run-tool-call.ts`

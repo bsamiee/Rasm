@@ -1,3 +1,4 @@
+internal import AccessibilityControl
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
@@ -173,7 +174,10 @@ extension DesktopState {
             case nil: ()
             }
             windows[id] = positioning(window, at: frame, on: target, in: space, from: window)
-            return frame != window.frame || reasserting ? FrameWriteRequest(windowID: id.rawValue, pid: window.pid, targetFrame: frame, animates: animates, placement: placement) : nil
+            return switch (reasserting, frame) {
+            case (false, window.frame): nil
+            default: FrameWriteRequest(windowID: id.rawValue, pid: window.pid, targetFrame: frame, ownerConnection: window.ownerConnection ?? 0, animates: animates, placement: placement)
+            }
         }
     }
 
@@ -189,31 +193,25 @@ extension DesktopState {
         }
     }
 
-    mutating func settle(
-        _ request: FrameWriteRequest, with outcome: FrameWriteOutcome?, from previous: DesktopState, confirmingWith arrivals: IdentifiedArrayOf<WindowRecord>? = nil
-    ) -> WindowServerError? {
+    mutating func settle(_ request: FrameWriteRequest, with outcome: FrameWriteOutcome?, from previous: DesktopState, confirmingArrival arrival: WindowRecord?? = nil) -> WindowServerError? {
         let id = WindowSnapshot.ID(rawValue: request.windowID)
         let placementSource = pendingWorkspacePlacement?.write(matching: request)?.source
         switch windows[id] {
         case let current? where current.pid == request.pid && current.frame == request.targetFrame && (placementSource?.creationRank ?? current.creationRank) == current.creationRank:
             let preceding = previous.windows[id].flatMap { $0.pid == current.pid && $0.creationRank == current.creationRank ? $0 : nil }
             let prior = placementSource ?? preceding
-            let readBack: CGRect? =
-                switch outcome {
-                case .failure(let error):
-                    switch error {
-                    case .readBack(.rect(let frame)): frame
-                    default: nil
-                    }
-                default: outcome?.applied
+            let achieved: CGRect? =
+                switch outcome?.observedFrame {
+                case let frame? where frame.isFiniteNonEmpty: frame
+                default: nil
                 }
-            let achieved = readBack.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
             let settledHistory = preceding.flatMap { window in previous.managed[window.id]?.history }
-            switch managed[id]?.history {
-            case var pending? where pending != settledHistory && pending.appliedFrame == request.targetFrame:
-                pending.appliedFrame = achieved ?? pending.appliedFrame
-                managed[id, default: ManagedWindow()].history = achieved == nil || achieved == prior?.frame ? settledHistory : pending
-            case .some, nil: ()
+            switch (managed[id]?.history, achieved) {
+            case (var pending?, let frame?) where pending != settledHistory && pending.appliedFrame == request.targetFrame && frame != prior?.frame:
+                pending.appliedFrame = frame
+                managed[id, default: ManagedWindow()].history = pending
+            case (let pending?, _) where pending != settledHistory && pending.appliedFrame == request.targetFrame: managed[id, default: ManagedWindow()].history = settledHistory
+            default: ()
             }
             switch (achieved, prior) {
             case (let frame?, _) where frame != current.frame:
@@ -229,7 +227,7 @@ extension DesktopState {
                 saveFrameHistory(achieved ?? before.frame, after: drag.origins[id], for: before, on: drag.sourceDisplay)
             default: ()
             }
-            let refusal = arrivals.flatMap { records in confirmTransfer(of: current, observed: records[id: request.windowID]) }
+            let refusal = arrival.flatMap { record in confirmTransfer(of: current, observed: record) }
             let accepted = outcome?.applied != nil && refusal == nil
             settleWorkspacePlacement(request, accepted: accepted && achieved != nil)
             switch preceding {
@@ -247,13 +245,14 @@ extension DesktopState {
         }
     }
 
-    private mutating func confirmTransfer(of target: WindowSnapshot, observed: WindowRecord?) -> WindowServerError? {
+    mutating func confirmTransfer(of target: WindowSnapshot, observed: WindowRecord?) -> WindowServerError? {
         let id = target.id
-        let match = observed.flatMap { record in displays.display(holding: record.bounds, preferring: windows[id]?.displayID) }
-        switch (observed, match, observed?.spaceIDs?.first) {
-        case (let record?, let screen?, let first?) where record.ownerPID == target.pid && record.bounds.isFiniteNonEmpty:
-            let reached = record.spaceIDs?.contains(target.spaceID) == true
-            let space = reached ? target.spaceID : first
+        let match = observed.flatMap { record in display(for: record, preferring: target.displayID) }
+        let membership = match.flatMap { display in observed.flatMap { record in space(of: record, on: display, preferring: target.spaceID) } }
+        switch (observed, match, membership) {
+        case (let record?, let screen?, let space?) where target.matches(record) && record.bounds.isFiniteNonEmpty && (target.isSticky || record.spaceIDs == [space]):
+            let reached = space == target.spaceID && screen.id == target.displayID
+            let physical = displays.display(holding: record.bounds, preferring: target.displayID)
             let actual = positioning(target, at: record.bounds, on: screen, in: space, from: target).with { window in window.nativeMembershipConfirmed = true }
             windows[id] = actual
             switch workspaceKey(for: actual) {
@@ -262,7 +261,10 @@ extension DesktopState {
                 seed([actual], in: key)
             case nil: ()
             }
-            return reached && screen.id == target.displayID ? nil : .readBack(.rect(record.bounds))
+            return switch (reached, physical?.id) {
+            case (true, target.displayID): nil
+            default: .readBack(.rect(record.bounds))
+            }
         default:
             windows[id]?.nativeMembershipConfirmed = false
             return .unansweredMayHaveRun

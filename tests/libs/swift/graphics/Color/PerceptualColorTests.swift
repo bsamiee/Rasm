@@ -318,7 +318,7 @@ struct PerceptualColorTests {
         let seed = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.2, 0.4, 0.9))
         let tones = seed.tones([.ui, .text, .body], against: [.white]).map(\.color)
         #expect(zip(tones, [Contrast.ui, .text, .body]).allSatisfy { tone, minimum in tone.meets(minimum, against: [.white]) })
-        #expect(zip(tones, tones.dropFirst()).allSatisfy { lighter, darker in lighter.luminance > darker.luminance })
+        #expect(tones.adjacentPairs().allSatisfy { lighter, darker in lighter.luminance > darker.luminance })
         #expect(tones.allSatisfy { tone in tone.inGamut(.sRGB) && abs((tone.oklch.hue ?? 0) - (seed.oklch.hue ?? 180)) < 0.1 })
     }
 

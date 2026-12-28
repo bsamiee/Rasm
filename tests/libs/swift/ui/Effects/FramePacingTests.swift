@@ -9,22 +9,20 @@ internal import Testing
 struct FramePacingTests {
     private static let refresh = 1.0 / 120
 
-    private static func drawn(for duration: TimeInterval, over seconds: Int, by pacing: inout FramePacing) -> [TimeInterval] {
-        (0..<(seconds * 120)).reduce(into: []) { drawn, tick in
-            let now = Double(tick) * refresh
-            switch pacing.admits(now, after: drawn.last) {
-            case true:
-                pacing.record(duration, at: now)
-                drawn.append(now)
-            case false: ()
-            }
+    private static func drawn(for duration: TimeInterval, over seconds: TimeInterval) -> (frames: [TimeInterval], pacing: FramePacing) {
+        var pacing = FramePacing(interval: refresh)
+        var frames: [TimeInterval] = []
+        let ticks = stride(from: 0, to: seconds, by: pacing.interval)
+        ticks.lazy.filter { pacing.admits($0, after: frames.last) }.forEach { now in
+            pacing.record(duration, at: now)
+            frames.append(now)
         }
+        return (frames, pacing)
     }
 
     @Test(arguments: [(0.004, 120), (0.012, 60), (0.018, 40), (0.024, 30)]) func slowWorkRunsAtTheNextRateItCanHold(_ duration: TimeInterval, _ rate: Int) {
-        var pacing = FramePacing(interval: Self.refresh)
-        let settled = Self.drawn(for: duration, over: 3, by: &pacing).filter { frame in frame >= 1 && frame < 2 }
-        expectNoDifference(settled.count, rate)
+        let settled = Self.drawn(for: duration, over: 3).frames.count { 1..<2 ~= $0 }
+        expectNoDifference(settled, rate)
     }
 
     @Test func aRateReturnsStepByStepOnceItsWorkIsLight() {
@@ -46,8 +44,7 @@ struct FramePacingTests {
     }
 
     @Test func workThatFitsNoRateIsTriedAFewTimesAnHour() {
-        var pacing = FramePacing(interval: Self.refresh)
-        let attempts = Self.drawn(for: 0.5, over: 3600, by: &pacing)
+        let (attempts, pacing) = Self.drawn(for: 0.5, over: 3600)
         #expect((3...100).contains(attempts.count))
         let last = attempts.last ?? 0
         #expect(!pacing.admits(last + 30, after: last))

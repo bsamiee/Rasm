@@ -1,4 +1,3 @@
-internal import CasePathsCore
 public import Concurrency
 public import Darwin
 internal import Dispatch
@@ -46,9 +45,9 @@ public import System
 
 extension ProcessInstance: RawRepresentable, CustomStringConvertible {
     public init?(rawValue: String) {
-        let parts = rawValue.split(separator: "@", omittingEmptySubsequences: false)
-        switch (parts.first.flatMap { pid_t($0) }, parts.dropFirst().first.flatMap { UInt64($0) }, parts.count) {
-        case (let pid?, let started?, 2) where pid > 0: self.init(pid: pid, started: started)
+        let parts = rawValue.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+        switch (parts.first.flatMap { pid_t($0) }, parts.dropFirst().first.flatMap { UInt64($0) }) {
+        case (let pid?, let started?) where pid > 0: self.init(pid: pid, started: started)
         default: return nil
         }
     }
@@ -90,10 +89,10 @@ extension ProcessInstance {
         }
     }
 
-    private func requireLive() throws(Errno) {
-        switch try Self.record(of: pid).instance == self {
-        case true: ()
-        case false: throw .noSuchProcess
+    func requireLive() throws(Errno) {
+        switch try Self.record(of: pid).instance {
+        case self: ()
+        default: throw .noSuchProcess
         }
     }
 
@@ -104,10 +103,9 @@ extension ProcessInstance {
     }
 
     package func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
-        switch Result(catching: { () throws(Errno) in try read { Result(catching: body) } }) {
-        case .success(let outcome): try outcome.get()
-        case .failure: throw exited
-        }
+        let outcome = Result(catching: body)
+        do throws(Errno) { try requireLive() } catch { throw exited }
+        return try outcome.get()
     }
 
     // --- [LIVENESS]
@@ -144,14 +142,17 @@ extension ProcessInstance {
         var actions: posix_spawn_file_actions_t?
         try checkPOSIX(unsafe posix_spawn_file_actions_init(&actions))
         defer { _ = unsafe posix_spawn_file_actions_destroy(&actions) }
-        _ = try [(STDIN_FILENO, O_RDONLY), (STDOUT_FILENO, O_WRONLY), (STDERR_FILENO, O_WRONLY)].map { descriptor, access throws(Errno) in
+        func standard(_ descriptor: Int32, _ access: Int32) throws(Errno) {
             try checkPOSIX(
                 discardStandardIO ? unsafe posix_spawn_file_actions_addopen(&actions, descriptor, _PATH_DEVNULL, access, 0) : unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor))
         }
         switch input {
+        case .standardInput?: try checkPOSIX(unsafe posix_spawn_file_actions_addinherit_np(&actions, STDIN_FILENO))
         case let input?: try checkPOSIX(unsafe posix_spawn_file_actions_adddup2(&actions, input.rawValue, STDIN_FILENO))
-        case nil: ()
+        case nil: try standard(STDIN_FILENO, O_RDONLY)
         }
+        try standard(STDOUT_FILENO, O_WRONLY)
+        try standard(STDERR_FILENO, O_WRONLY)
         switch workingDirectory {
         case let directory?: try checkPOSIX(unsafe directory.withPlatformString { path in unsafe posix_spawn_file_actions_addchdir(&actions, path) })
         case nil: ()
@@ -167,7 +168,7 @@ extension ProcessInstance {
             }
         }
         let exit = Deferred<ProcessExit, Never>()
-        let watch = Result { () throws(Errno) in try ProcessExit.openWatch(of: pid).relinquish() }[case: \.success]
+        let watch = try? ProcessExit.openWatch(of: pid).relinquish()
         let reaper = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
         reaper.setEventHandler { [pid] in
             exit.resolve(ProcessExit(reaping: pid, seenBy: watch))
@@ -195,7 +196,7 @@ extension ProcessInstance {
         let instances =
             switch scope {
             case .everyone: try records(KERN_PROC_ALL).map(\.instance)
-            case .user(let user): try records(KERN_PROC_UID, Int32(bitPattern: user)).filter { record in record.user == (user, user) }.map(\.instance)
+            case .user(let user): try records(KERN_PROC_UID, Int32(bitPattern: user)).compactMap { record in record.user == (user, user) ? record.instance : nil }
             case .children(let parent): try parent.read { () throws(Errno) in try listed { () throws(Errno) in try pids(PROC_PPID_ONLY, of: UInt32(bitPattern: parent.pid)) } }
             case .group(let member):
                 try member.read { () throws(Errno) in
@@ -251,10 +252,8 @@ extension ProcessInstance {
 
     public static func name(of pid: pid_t) -> String? {
         do throws(Errno) { return try executable { path, capacity in unsafe proc_pidpath(pid, &path, capacity) }.lastComponent?.string } catch {
-            return switch Result(catching: { () throws(Errno) in try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self) }) {
-            case .success(let process): withUnsafeBytes(of: process.pbsi_comm) { name in unsafe String(decoding: name.prefix { byte in byte != 0 }, as: UTF8.self) }
-            case .failure: nil
-            }
+            let process = try? information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self)
+            return process.map { process in withUnsafeBytes(of: process.pbsi_comm) { name in unsafe String(decoding: name.prefix { byte in byte != 0 }, as: UTF8.self) } }
         }
     }
 
@@ -298,14 +297,14 @@ extension ProcessInstance {
             let pathLength = end - payload.startIndex
             let start = payload.startIndex + (pathLength / alignment + 1) * alignment
             let strings = payload.dropFirst(start - payload.startIndex).split(separator: 0, omittingEmptySubsequences: false).dropLast()
-            let alignedZeroes = start <= payload.endIndex && payload[end..<min(start, payload.endIndex)].allSatisfy { $0 == 0 }
+            let alignedZeroes = start <= payload.endIndex && payload[end..<start].allSatisfy { $0 == 0 }
             switch strings.count {
             case count... where alignedZeroes:
                 let variables = strings.dropFirst(count)
                 let apple = variables.indices.first { index in
                     let field = variables[index]
                     let aligned = (field.startIndex - payload.startIndex).isMultiple(of: alignment)
-                    return aligned && field.starts(with: "pfz=0x".utf8) && variables[variables.index(after: index)...].prefix(2).contains { $0.starts(with: "stack_guard=".utf8) }
+                    return aligned && field.starts(with: "pfz=0x".utf8) && variables[index...].dropFirst().prefix(2).contains { $0.starts(with: "stack_guard=".utf8) }
                 }
                 let padding = variables.lastIndex { !$0.isEmpty }.map(variables.index(after:)) ?? variables.startIndex
                 let environment = (apple ?? (padding < variables.endIndex ? padding : nil)).map { end in Environment.variables(variables[..<end]) }
@@ -349,7 +348,7 @@ extension ProcessInstance {
 
     public func listeningPorts() throws(Errno) -> [in_port_t] {
         try read { () throws(Errno) in
-            let ports = try fileDescriptors(of: pid).filter { descriptor in descriptor.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) }.compactMap { descriptor -> in_port_t? in
+            let ports = try fileDescriptors(of: pid).lazy.filter { descriptor in descriptor.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) }.compactMap { descriptor -> in_port_t? in
                 var socket = socket_fdinfo()
                 let read = unsafe proc_pidfdinfo(pid, descriptor.proc_fd, PROC_PIDFDSOCKETINFO, &socket, Int32(MemoryLayout<socket_fdinfo>.size))
                 let connection = unsafe socket.psi.soi_proto.pri_tcp

@@ -13,7 +13,7 @@ private let catalog: [SearchableCandidate] = [
     .init(title: "Open Window"), .init(title: "Open"), .init(title: "Unrelated")
 ]
 
-private func emphasized(_ text: String, _ ranges: [Range<String.Index>]?) -> [String]? { ranges.map { ranges in ranges.map { range in String(text[range]) } } }
+private func emphasized(_ text: String, _ ranges: [Range<String.Index>]?) -> [String]? { ranges?.map { String(text[$0]) } }
 
 private func shows(_ query: String, in candidate: SearchableCandidate, matching: SearchMatcher.Matching, folding: String.CompareOptions) -> Bool {
     func folded(_ text: String) -> String { text.folding(options: folding, locale: locale).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
@@ -74,9 +74,13 @@ struct SearchTests {
     }
 
     @Test(arguments: [
-        ("cafe", "  Ｃａｆé   Menu  ", ["Ｃａｆé"]), ("cafe menu", "  Ｃａｆé   Menu  ", ["Ｃａｆé   Menu"]), ("ff", "ﬀ" + String(repeating: "x", count: 64), ["ﬀ"]), ("menu", "Ｃａｆé\u{3000}\tMenu", ["Menu"])
+        ("cafe", "  Ｃａｆé   Menu  ", ["Ｃａｆé"]), ("cafe menu", "  Ｃａｆé   Menu  ", ["Ｃａｆé   Menu"]), ("ff", "ﬀ" + String(repeating: "x", count: 64), ["ﬀ"]), ("menu", "Ｃａｆé\u{3000}\tMenu", ["Menu"]),
+        ("open file", "Open \u{200E} File", ["Open \u{200E} File"])
     ]) func emphasizesTheSourceOfFoldedText(query: String, title: String, parts: [String]) {
+        let matcher = SearchMatcher(query, locale: locale, matching: .phrase)
         expectNoDifference(emphasized(title, SearchMatcher(query, locale: locale).match(SearchableCandidate(title: title))?.title), parts)
+        expectNoDifference(emphasized(title, matcher.match(SearchableCandidate(title: "Editor", subtitle: title))?.subtitle), parts)
+        expectNoDifference(SearchIndex([title], locale: locale) { SearchableCandidate(title: $0) }.ranked(query, matching: .phrase), [title])
     }
 
     @Test func spreadsItsWordsOverTitleKeywordsAndSubtitle() {
@@ -146,9 +150,10 @@ struct SearchIndexTests {
             input: candidate.array(of: 0...8), text, Gen.element(of: [[], [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]] as [String.CompareOptions]),
             perform: { candidates, query, folding in
                 let folding = folding ?? []
-                try [SearchMatcher.Matching.phrase, .words, .fuzzy].forEach { matching in
+                [SearchMatcher.Matching.phrase, .words, .fuzzy].forEach { matching in
                     let matcher = SearchMatcher(query, locale: locale, matching: matching, folding: folding)
-                    let hits = try candidates.filter { matcher.match($0) != nil }.sorted { first, second in try #require(matcher.match(first)).distance < #require(matcher.match(second)).distance }
+                    let matches = candidates.compactMap { candidate in matcher.match(candidate).map { (candidate: candidate, distance: $0.distance) } }
+                    let hits = matches.sorted { left, right in left.distance < right.distance }.map(\.candidate)
                     expectNoDifference(SearchIndex(candidates, locale: locale, folding: folding, candidate: \.self).ranked(query, matching: matching), hits)
                     expectNoDifference(hits.isEmpty, !candidates.contains { shows(query, in: $0, matching: matching, folding: folding) })
                 }

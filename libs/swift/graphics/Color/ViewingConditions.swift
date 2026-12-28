@@ -248,8 +248,9 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
     public func distance(from source: PerceptualColor, to target: PerceptualColor, method: PerceptualColor.Difference = .ok) -> Double { veiled(source).deltaE(to: veiled(target), method: method) }
 
     public func step(from source: PerceptualColor, toward target: PerceptualColor, by step: Double) -> PerceptualColor {
-        let separation = distance(from: source, to: target)
-        return unveiled(veiled(source).mixed(with: veiled(target), ratio: separation > 0 ? step / separation : 0))
+        let (start, end) = (veiled(source), veiled(target))
+        let separation = start.deltaE(to: end)
+        return unveiled(start.mixed(with: end, ratio: separation > 0 ? step / separation : 0))
     }
 
     public func wash(_ ink: PerceptualColor, over grounds: [PerceptualColor], minimumDistance: Double) -> PerceptualColor {

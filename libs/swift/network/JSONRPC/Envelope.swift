@@ -37,7 +37,7 @@ struct Envelope: Decodable {
         )
         let invalid = DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid JSON-RPC message envelope"))
         kind =
-            switch (id, method, Set([Key.params, .result, .error].filter(fields.contains)), chunk) {
+            switch (id, method, [Key.params, .result, .error].filter(fields.contains), chunk) {
             case (.bool, _, _, _), (.array, _, _, _), (.object, _, _, _): throw invalid
             case (_, let method?, [], nil), (_, let method?, [.params], nil): .call(id: id, method: method)
             case (let id?, nil, [.result], _): .result(id: id, isChunk: chunk == true)
@@ -98,8 +98,20 @@ enum Message<Payload: Encodable & Sendable>: Encodable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Wire {
+    func encoded(_ message: Message<some Encodable & Sendable>) throws(JSONRPCError) -> Data { try admitted(JSONRPCError.catching { try encoder.encode(message) }) }
+
+    func result(_ id: JSONValue, _ value: some Encodable & Sendable, isChunk: Bool = false) throws(Defect) -> Data {
+        do throws(JSONRPCError) { return try encoded(.result(id: id, value: value, isChunk: isChunk)) } catch { throw Defect(error: error) }
+    }
+
+    func refusal(_ id: JSONValue, by error: any Error) throws(JSONRPCError) -> Data? {
+        try Fault(error, in: dialect).map { fault throws(JSONRPCError) in try encoded(Message<JSONValue>.failure(id: id, error: fault)) }
+    }
+}
+
 extension JSONDecoder { static var wire: JSONDecoder { JSONDecoder(dateDecodingStrategy: .iso8601) } }
 
 extension JSONEncoder { static var wire: JSONEncoder { JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601) } }
 
-extension KeyedDecodingContainer { func stated<Value: Decodable>(_ type: Value.Type, at key: Key) throws(any Error) -> Value? { try contains(key) ? decode(type, forKey: key) : nil } }
+extension KeyedDecodingContainer { fileprivate func stated<Value: Decodable>(_ type: Value.Type, at key: Key) throws(any Error) -> Value? { try contains(key) ? decode(type, forKey: key) : nil } }

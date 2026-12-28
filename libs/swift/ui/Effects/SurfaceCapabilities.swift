@@ -104,7 +104,7 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
         self.hasUnifiedMemory = hasUnifiedMemory
         self.recommendedMaxWorkingSetSize = recommendedMaxWorkingSetSize
         self.maximumConcurrentCompilationTaskCount = max(1, maximumConcurrentCompilationTaskCount)
-        self.maxThreadsPerThreadgroup = SIMD3(max(1, maxThreadsPerThreadgroup.x), max(1, maxThreadsPerThreadgroup.y), max(1, maxThreadsPerThreadgroup.z))
+        self.maxThreadsPerThreadgroup = pointwiseMax(maxThreadsPerThreadgroup, .init(repeating: 1))
         self.display = display
     }
 
@@ -145,17 +145,12 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
     public func resolvedHeadroom(for requested: PixelContract, dynamicRange: SurfaceDynamicRange) -> CGFloat {
         switch dynamicRange {
         case .standard: 1.0
-        case .automatic, .constrainedHigh, .high: CGFloat(display.supportsExtendedDynamicRange ? min(requested.dynamicRange.effectiveHeadroom, display.potentialEDRHeadroom) : 1.0)
+        case .automatic, .constrainedHigh, .high: CGFloat(min(requested.dynamicRange.effectiveHeadroom, display.potentialEDRHeadroom))
         }
     }
 
     public func resolvedFrameRateRange(for configuration: MetalSurfaceConfiguration, renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
-        let configured = configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget)
-        let screenCap = Float(display.maximumFramesPerSecond)
-        let cap = configured.maximum > 0 ? min(configured.maximum, screenCap) : screenCap
-        let minimum = min(configured.minimum, cap)
-        let preferred = configured.preferred.map { min(max($0, minimum), cap) } ?? cap
-        return CAFrameRateRange(minimum: minimum, maximum: cap, preferred: preferred)
+        configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget).limited(to: Float(display.maximumFramesPerSecond))
     }
 
     public func fallbacks(for configuration: MetalSurfaceConfiguration) -> [SurfaceFallback] {

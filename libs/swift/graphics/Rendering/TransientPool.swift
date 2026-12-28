@@ -29,13 +29,16 @@ struct TransientPool: ~Copyable, Sendable {
     private enum Key: Hashable {
         case buffer(length: Int)
         case texture(
-            type: MTLTextureType, format: MTLPixelFormat, width: Int, height: Int, depth: Int, mipmaps: Int, samples: Int, layers: Int, usage: UInt, storage: MTLStorageMode,
-            compression: MTLTextureCompressionType)
+            type: MTLTextureType, format: MTLPixelFormat, width: Int, height: Int, depth: Int, mipmaps: Int, samples: Int, layers: Int, usage: UInt, options: UInt,
+            compression: MTLTextureCompressionType, optimized: Bool, pageSize: MTLSparsePageSize, red: MTLTextureSwizzle, green: MTLTextureSwizzle, blue: MTLTextureSwizzle, alpha: MTLTextureSwizzle)
 
         init(_ descriptor: MTLTextureDescriptor) {
+            let swizzle = descriptor.swizzle
             self = .texture(
                 type: descriptor.textureType, format: descriptor.pixelFormat, width: descriptor.width, height: descriptor.height, depth: descriptor.depth, mipmaps: descriptor.mipmapLevelCount,
-                samples: descriptor.sampleCount, layers: descriptor.arrayLength, usage: descriptor.usage.rawValue, storage: descriptor.storageMode, compression: descriptor.compressionType)
+                samples: descriptor.sampleCount, layers: descriptor.arrayLength, usage: descriptor.usage.rawValue, options: descriptor.resourceOptions.rawValue,
+                compression: descriptor.compressionType, optimized: descriptor.allowGPUOptimizedContents, pageSize: descriptor.placementSparsePageSize, red: swizzle.red, green: swizzle.green,
+                blue: swizzle.blue, alpha: swizzle.alpha)
         }
     }
 

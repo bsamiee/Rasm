@@ -8,7 +8,7 @@ public import SwiftUI
     func redo(_ sender: Any?)
 }
 
-@MainActor private protocol HostedMenuRow: AnyObject { func updateHighlight(_ highlighted: Bool) }
+@MainActor private protocol HostedMenuRow: AnyObject { func synchronize(highlighted: Bool?) }
 
 struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     @Environment(\.theme) private var theme
@@ -49,8 +49,6 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
 
     required init?(coder _: NSCoder) { nil }
 
-    var isRowHighlighted: Bool { rootView.isHighlighted }
-
     // --- [MOUNTING]
 
     func replant(into item: NSMenuItem, width: CGFloat? = nil) {
@@ -60,8 +58,8 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
         }
 
         self.item = item
-        synchronize(with: item, highlighted: item.isHighlighted)
-        let requestedWidth = width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        synchronize(highlighted: item.isHighlighted)
+        let requestedWidth = width?.positiveFinite
         rootView.width = requestedWidth
         setFrameSize(NSSize(width: requestedWidth ?? fittingSize.width, height: fittingSize.height))
         switch item.view {
@@ -72,15 +70,15 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        switch (item, newSize.width) {
-        case (_?, let width) where width > 0 && width.isFinite && rootView.width != width: rootView.width = width
+        switch (item, newSize.width.positiveFinite) {
+        case (.some, let width?) where rootView.width != width: rootView.width = width
         default: break
         }
     }
 
     private func fitHeight(_ height: CGFloat) {
-        switch height {
-        case let height where height.isFinite && height > 0 && frame.height != height: setFrameSize(NSSize(width: frame.width, height: height))
+        switch height.positiveFinite {
+        case let height? where height != frame.height: setFrameSize(NSSize(width: frame.width, height: height))
         default: break
         }
     }
@@ -89,48 +87,35 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        synchronizeFromItem()
+        synchronize()
     }
 
     override func layout() {
-        synchronizeFromItem()
+        synchronize()
         super.layout()
     }
 
-    func updateHighlight(_ highlighted: Bool) {
+    func synchronize(highlighted: Bool? = nil) {
+        let menu = unsafe item?.menu
+        let requested =
+            switch (highlighted, menu) {
+            case (let highlighted?, _): highlighted
+            case (nil, let menu as InteractiveStatusMenu) where menu.delegate === menu: rootView.isHighlighted
+            default: unsafe window != nil && item?.isHighlighted == true
+            }
+        let font = menu?.font ?? .menuFont(ofSize: 0)
+        let isHighlighted = item?.isEnabled == true && requested
+        let current = (rootView.title, rootView.font, rootView.isEnabled, rootView.isHighlighted, rootView.activate != nil)
         switch item {
-        case let item?: synchronize(with: item, highlighted: highlighted)
-        case nil: break
-        }
-    }
-
-    private func synchronizeFromItem() {
-        switch item {
-        case let item?:
-            let isHighlighted =
-                switch unsafe item.menu {
-                case let menu as InteractiveStatusMenu where menu.delegate === menu: isRowHighlighted
-                default: unsafe window != nil && item.isHighlighted
-                }
-            synchronize(with: item, highlighted: isHighlighted)
-        case nil: break
-        }
-    }
-
-    private func synchronize(with item: NSMenuItem, highlighted: Bool) {
-        let font = unsafe item.menu?.font ?? .menuFont(ofSize: 0)
-        let isHighlighted = item.isEnabled && highlighted
-        let hasAction = item.action != nil
-        switch (rootView.title, rootView.font, rootView.isEnabled, rootView.isHighlighted, rootView.activate != nil) {
-        case (item.title, font, item.isEnabled, isHighlighted, hasAction): break
-        default:
+        case let item? where current != (item.title, font, item.isEnabled, isHighlighted, item.action != nil):
             var content = rootView
             content.title = item.title
             content.font = font
             content.isEnabled = item.isEnabled
             content.isHighlighted = isHighlighted
-            content.activate = hasAction ? { [weak self] in self?.performItemAction() } : nil
+            content.activate = item.action.map { _ in { [weak self] in self?.performItemAction() } }
             rootView = content
+        default: break
         }
     }
 
@@ -139,23 +124,16 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
 
     private func performItemAction() {
-        switch item {
-        case let item? where item.isEnabled && !item.isHiddenOrHasHiddenAncestor && item.action != nil:
-            switch unsafe item.menu {
-            case let menu?:
-                menu.cancelTracking()
-                let index = menu.index(of: item)
-                switch index {
-                case 0...: menu.performActionForItem(at: index)
-                default: break
-                }
-            case nil:
-                switch item.action {
-                case let action?: _ = NSApplication.shared.sendAction(action, to: item.target, from: item)
-                case nil: break
-                }
+        switch (item, item?.action, unsafe item?.menu) {
+        case (let item?, _, _) where !item.isEnabled || item.isHiddenOrHasHiddenAncestor: break
+        case (let item?, .some, let menu?):
+            menu.cancelTracking()
+            switch menu.index(of: item) {
+            case let index where index >= 0: menu.performActionForItem(at: index)
+            default: break
             }
-        default: break
+        case (let item?, let action?, nil): _ = NSApplication.shared.sendAction(action, to: item.target, from: item)
+        case (nil, _, _), (_, nil, _): break
         }
     }
 }
@@ -184,12 +162,11 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
 
     public func menu(_: NSMenu, willHighlight item: NSMenuItem?) {
         let next = item?.view as? any HostedMenuRow
-        switch (highlightedRow, next) {
-        case (let previous?, let next?) where previous === next: next.updateHighlight(true)
-        default:
-            highlightedRow?.updateHighlight(false)
-            highlightedRow = next
-            next?.updateHighlight(true)
+        let previous = exchange(&highlightedRow, with: next)
+        next?.synchronize(highlighted: true)
+        switch previous {
+        case let previous? where previous !== next: previous.synchronize(highlighted: false)
+        default: break
         }
     }
 
@@ -209,10 +186,8 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
     }
 
     public func menuDidClose(_: NSMenu) {
-        highlightedRow?.updateHighlight(false)
-        highlightedRow = nil
-        let replay = tracking?.replay
-        tracking = nil
+        let replay = tracking.take()?.replay
+        highlightedRow.take()?.synchronize(highlighted: false)
         replay?()
     }
 }
@@ -234,32 +209,36 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
 
     public func validateMenuItem(_: NSMenuItem) -> Bool { isAvailable() }
 
-    @objc func run() { perform?() }
+    @objc func run() {
+        switch perform {
+        case let perform? where isAvailable(): perform()
+        default: break
+        }
+    }
 }
 
 @MainActor public final class HostedScenes<Content: Scene> {
     public let representation: NSHostingSceneRepresentation<Content>
-    public private(set) var isInstalled = false
+    private var installation: (@MainActor (NSApplication) -> Void)?
 
-    public init(@SceneBuilder rootScene: () -> Content) { self.representation = NSHostingSceneRepresentation(rootScene: rootScene) }
+    public init(@SceneBuilder rootScene: () -> Content) {
+        let representation = NSHostingSceneRepresentation(rootScene: rootScene)
+        self.representation = representation
+        installation = { $0.addSceneRepresentation(representation) }
+    }
+
+    public var isInstalled: Bool { installation == nil }
 
     public var environment: EnvironmentValues { representation.environment }
 
-    public func install(into application: NSApplication = .shared) {
-        switch representation {
-        case _ where isInstalled: break
-        default:
-            application.addSceneRepresentation(representation)
-            isInstalled = true
-        }
-    }
+    public func install(into application: NSApplication = .shared) { installation.take()?(application) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSMenu {
     @MainActor func installEditMenu() {
-        switch items.lazy.compactMap(\.submenu).first(where: { $0.items.contains { $0.action == #selector(NSText.copy(_:)) } }) {
+        switch items.lazy.compactMap(\.submenu).flatMap(\.items).first(where: { $0.action == #selector(NSText.copy(_:)) }) {
         case .some: break
         case nil:
             let title = String(localized: LocalizedStringResource.edit)

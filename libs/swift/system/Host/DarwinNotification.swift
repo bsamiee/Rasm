@@ -61,7 +61,7 @@ internal import notify
     public var state: UInt64 {
         get throws(HostError) {
             let registration = try registration()
-            defer { withExtendedLifetime(registration) {} }
+            defer { extendLifetime(registration) }
             var state: UInt64 = 0
             try unsafe Self.call(name) { _ in unsafe notify_get_state(registration.token, &state) }
             return state
@@ -106,13 +106,19 @@ internal import notify
         }
         switch registrations.first {
         case nil: continuation.finish()
-        case .some: continuation.onTermination = { _ in withExtendedLifetime(registrations) {} }
+        case .some: continuation.onTermination = { _ in extendLifetime(registrations) }
         }
         return deliveries
     }
 
     public static func readings<Value: Equatable & Sendable>(after names: Set<String>, _ read: @escaping @Sendable () -> Value) throws(HostError) -> some AsyncSequence<Value, Never> & Sendable {
-        chain([()].async, try deliveries(of: names)).map { _ in read() }.removeDuplicates()
+        try deliveries(of: names).readings(read)
+    }
+}
+
+extension AsyncStream where Element == Void {
+    func readings<Value: Equatable & Sendable>(_ read: @escaping @Sendable () -> Value) -> some AsyncSequence<Value, Never> & Sendable {
+        chain([()].async, self).map { _ in read() }.removeDuplicates()
     }
 }
 

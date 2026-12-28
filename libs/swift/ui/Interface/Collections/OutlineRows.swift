@@ -44,13 +44,13 @@ public struct OutlineRows<Item: Identifiable, Row: View>: View where Item.ID: Se
         self.parent = parent
         self.shown = shown
         self.roots = roots
-        self.onMove = onMove
+        self.onMove = shown == nil ? onMove : nil
         self.row = row
         _expanded = expanded
     }
 
     public var body: some View {
-        let arranges: ((IndexSet, Int) -> Void)? = onMove == nil || shown != nil ? nil : { sources, target in arrange(sources, target) }
+        let arranges: ((IndexSet, Int) -> Void)? = onMove == nil ? nil : { sources, target in arrange(sources, target) }
         ForEach(items) { item in
             switch item[keyPath: children] {
             case let nested?:

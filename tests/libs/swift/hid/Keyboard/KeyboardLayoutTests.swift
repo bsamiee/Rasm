@@ -14,8 +14,10 @@ private struct SystemLayout {
 
     @MainActor init(id: String) throws {
         let sources = unsafe TISCreateInputSourceList([kTISPropertyInputSourceID as String: id] as CFDictionary, true)?.takeRetainedValue() as? [TISInputSource]
-        let property = unsafe TISGetInputSourceProperty(try #require(sources?.first), kTISPropertyUnicodeKeyLayoutData)
-        data = unsafe Unmanaged<CFData>.fromOpaque(try #require(unsafe property)).takeUnretainedValue() as Data
+        data = try withExtendedLifetime(#require(sources?.first)) { source in
+            let property = unsafe TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+            return unsafe Unmanaged<CFData>.fromOpaque(try #require(unsafe property)).takeUnretainedValue() as Data
+        }
     }
 
     func type(_ key: CGKeyCode, carbon: Int, on keyboardType: UInt32, after state: inout UInt32) -> String {

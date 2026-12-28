@@ -231,13 +231,7 @@ private struct GradientBar: View {
     }
 
     private func handle(_ stop: ColorGradient.Stop, length: Double) -> some View {
-        let session = gradient.map(
-            { gradient in SIMD2<Double>(gradient[stop].location * length, 0) },
-            { place, current in
-                var next = current
-                next[stop].location = place.x / length
-                return next
-            })
+        let session = gradient.part(\.[stop].location).map({ SIMD2<Double>($0 * length, 0) }, { place, _ in place.x / length })
         return GradientHandle(title: Text(.gradientStop), color: stop.color, isSelected: selection == stop.id, session: session, lengths: [length]) { selection = stop.id }.environment(
             \.layoutDirection, layoutDirection
         ).onDeleteCommand(perform: stops.count < 3 ? nil : { remove(stop.id) })
@@ -250,7 +244,7 @@ private struct GradientBar: View {
     }
 
     private func remove(_ id: ColorGradient.Stop.ID?) {
-        let index = stops.firstIndex { $0.id == id } ?? 0
+        let index = id.flatMap(stops.index(id:)) ?? 0
         let remaining = stops.filter { $0.id != id }
         gradient.set(ColorGradient(stops: remaining, interpolation: gradient.value.interpolation))
         selection = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
@@ -268,7 +262,7 @@ extension ColorGradient {
 
     fileprivate subscript(stop: Stop) -> Stop {
         get { stops[id: stop.id] ?? stop }
-        set { stops = IdentifiedArray(uniqueElements: stops.map { $0.id == stop.id ? newValue : $0 }) }
+        set { stops[id: stop.id] = stops[id: stop.id].map { _ in newValue } }
     }
 }
 

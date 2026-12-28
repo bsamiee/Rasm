@@ -120,8 +120,10 @@ private struct StatusRow: View {
     let store: AccountStore
 
     private var balanceTotal: AccountUsage.CreditBalance? {
-        let balances = store.accounts.filter { model in model.provider == provider }.compactMap(\.usage?.balance)
-        return balances.isEmpty ? nil : .init(remaining: balances.reduce(0) { total, balance in total + balance.remaining })
+        let accounts = store.accounts.filter { model in model.provider == provider }
+        let now = store.signInsCheckedAt
+        let balances = accounts.compactMap { model in model.currentUsage(at: now)?.balance }
+        return !balances.isEmpty && balances.count == accounts.count ? .init(remaining: balances.reduce(0) { total, balance in total + balance.remaining }) : nil
     }
 
     var body: some View {
@@ -163,14 +165,14 @@ private struct StatusRow: View {
 struct AccountCards: View {
     @Environment(\.theme) private var theme
     @Environment(OverlayController.self) private var overlays: OverlayController?
-    @State private var removing: (model: AccountModel, wasActive: Bool)?
+    @State private var removing: (model: AccountModel, store: LoginStore)?
 
     let accounts: IdentifiedArrayOf<AccountModel>
     let menuBar: MenuBar
     let now: Date
 
     var body: some View {
-        VStack(spacing: theme.spacing.xl) { ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = (model, model.isActive) }) }.reorderable() }
+        VStack(spacing: theme.spacing.xl) { ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = (model, model.loginStore) }) }.reorderable() }
             .accessibilityElement(children: .contain).reorderContainer(for: AccountModel.self, isEnabled: menuBar.store.canReorderAccounts, move: menuBar.store.moveAccounts).task(
                 id: removing?.model.id
             ) { await confirmRemoval() }
@@ -178,11 +180,12 @@ struct AccountCards: View {
 
     private func confirmRemoval() async {
         switch removing {
-        case (let model, let wasActive)?:
+        case (let model, let store)?:
             let name = model.account.identifyingName
-            let message: LocalizedStringResource = wasActive ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
+            let message: LocalizedStringResource = store == .active ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
             switch await overlays?.confirm("Remove Account", message: message, action: "Remove Account", role: .destructive) {
-            case true? where model.isActive == wasActive && !Task.isCancelled: menuBar.store.remove(model)
+            case _ where removing?.model !== model || removing?.store != store: return
+            case true? where !Task.isCancelled: menuBar.store.remove(model, from: store)
             case true?, false?, nil: ()
             }
             removing = nil
@@ -205,7 +208,7 @@ struct AccountCard: View {
 
     var body: some View {
         let role = MeterStyle.labelRole(for: controlSize)
-        let signIn = model.signInPresentation(at: menuBar.store.signInsCheckedAt)
+        let signIn = model.signInPresentation(at: now)
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             header(signIn)
             HStack(alignment: .firstTextMidline, spacing: theme.spacing.md) {
@@ -306,7 +309,7 @@ struct AccountCard: View {
                 let (icon, title, isEnabled, act): (SymbolSource, Text, Bool, (AccountModel) -> Void) =
                     switch signIn {
                     case .some: (.system("person.crop.circle"), Text("Sign in"), store.canSignIn(model), store.signIn)
-                    case nil: (model.provider.icon, Text("Switch account"), store.canActivate(model), store.activate)
+                    case nil: (model.provider.icon, Text("Switch account"), store.canActivate(model), { store.activate($0) })
                     }
                 Button(action: { act(model) }) { Glyph(icon, size: size) }.buttonStyle(.surface).pointerStyle(isEnabled ? .link : nil).disabled(!isEnabled).accessibilityLabel(
                     Text("\(title) for \(accountLabel)")
@@ -317,7 +320,7 @@ struct AccountCard: View {
     }
 
     private func balanceRow(_ balance: AccountUsage.CreditBalance, role: Typography.Role) -> some View {
-        let (label, value): (SolvedColorScheme.Role, SolvedColorScheme.Role) = model.usageIsStale ? (.secondary, .muted) : (.primary, .secondary)
+        let (label, value): (SolvedColorScheme.Role, SolvedColorScheme.Role) = model.currentUsage(at: now) == nil ? (.secondary, .muted) : (.primary, .secondary)
         return HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
             Text("Compute units").foregroundStyle(theme.colors[label])
             Spacer(minLength: 0)
@@ -326,8 +329,9 @@ struct AccountCard: View {
     }
 
     private func gauges(_ usage: AccountUsage) -> some View {
-        VStack(alignment: .leading, spacing: theme.spacing.item) {
-            ForEach(usage.displayedWindows(at: model.usageIsStale ? usage.observedAt : now)) { window in gauge(window, isFresh: !model.usageIsStale && usage.isCurrent(window)) }
+        let current = model.currentUsage(at: now)
+        return VStack(alignment: .leading, spacing: theme.spacing.item) {
+            ForEach(usage.displayedWindows(at: current == nil ? usage.observedAt : now)) { window in gauge(window, isFresh: current?.isCurrent(window) == true) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 

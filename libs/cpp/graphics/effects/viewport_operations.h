@@ -78,7 +78,9 @@ struct View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto brought_forward(const float4 clip, const float bias) -> float4 { return float4(clip.xy, metal::fma(-bias, clip.w, clip.z), clip.w); }
+static inline auto depth_delta(const metal_depth_coding coding, const float delta) -> float { return coding.empty == 0.0F ? -delta : delta; }
+
+static inline auto brought_forward(const float4 clip, const metal_depth_coding coding, const float bias) -> float4 { return float4(clip.xy, metal::fma(-depth_delta(coding, bias), clip.w, clip.z), clip.w); }
 
 [[gnu::always_inline]] static inline auto camera_pixel(const View view, const float4 world) -> Projected { return {view.pixel(world.xyz / world.w), view.distance(world.xyz / world.w)}; }
 

@@ -147,9 +147,11 @@ public struct SearchPicker<Item: Identifiable & Equatable, Content: View>: View 
             ListBox(
                 list.shown, highlighted: $list.highlighted, expanded: $list.expanded, title: { item in "\(option(item).text.title)" }, canActivate: canChoose, isLocked: isLocked,
                 activate: { item in answer(item) }
-            ) { item, isHighlighted in row(option(item), isSelected: selected.contains(item.id), isHighlighted: isHighlighted).disabled(!isOffered(item) && !isLocked(item)) }.fittedScrollHeight(
-                maxHeight: theme.panels.choiceMaxHeight
-            ).speaksMatches(list.matches?.rows.count ?? 0, of: list.query ?? "").onCommand(#selector(NSResponder.selectAll(_:)), perform: selection.allowsSeveral ? selectsAll : nil)
+            ) { item, isHighlighted in
+                let choice = option(item)
+                row(choice, isSelected: selected.contains(item.id), isHighlighted: isHighlighted).disabled(choice.isDisabled || isShut(item))
+            }.fittedScrollHeight(maxHeight: theme.panels.choiceMaxHeight).speaksMatches(list.matches?.rows.count ?? 0, of: list.query ?? "").onCommand(
+                #selector(NSResponder.selectAll(_:)), perform: selection.allowsSeveral ? selectsAll : nil)
             bulk != nil || clears ? footer(bulk, clears: clears) : nil
         }.onFieldKey([.escape]) { _ in close() }
     }
@@ -249,7 +251,7 @@ public struct SearchPicker<Item: Identifiable & Equatable, Content: View>: View 
     }
 
     private func take() {
-        let target = list.target(from: selection.ids, where: canChoose)
+        let target = list.start(from: selection.ids, preferring: list.highlighted, where: canChoose)
         selection.choose(target)
         close(when: target != nil && !selection.allowsSeveral)
     }
@@ -309,15 +311,11 @@ struct OptionList<Item: Identifiable> where Item.ID: Sendable {
 
     // --- [HIGHLIGHT]
 
-    func offered(where canChoose: (Item) -> Bool) -> [Item.ID] { shown.visible(expanded: expanded).filter { !$0.isBranch && canChoose($0.item) }.map(\.id) }
+    func offered(where canChoose: (Item) -> Bool) -> [Item.ID] { shown.visible(expanded: expanded).compactMap { !$0.isBranch && canChoose($0.item) ? $0.id : nil } }
 
-    func start(from selected: Set<Item.ID>, where canChoose: (Item) -> Bool) -> Item.ID? {
+    func start(from selected: Set<Item.ID>, preferring highlight: Item.ID? = nil, where canChoose: (Item) -> Bool) -> Item.ID? {
         let offered = offered(where: canChoose)
-        return (matches == nil ? offered.first(where: selected.contains) : nil) ?? offered.first
-    }
-
-    func target(from selected: Set<Item.ID>, where canChoose: (Item) -> Bool) -> Item.ID? {
-        highlighted.flatMap { offered(where: canChoose).contains($0) ? $0 : nil } ?? start(from: selected, where: canChoose)
+        return highlight.flatMap { id in offered.first { $0 == id } } ?? (matches == nil ? offered.first(where: selected.contains) : nil) ?? offered.first
     }
 
     func step(by offset: Int, where canChoose: (Item) -> Bool) -> (id: Item.ID, index: Int, count: Int)? {

@@ -108,14 +108,15 @@ struct LayoutsAndFeedbackTests {
     ) { expectNoDifference(MeterOptions(thresholds: [.destructive: 0.95, .warning: 0.8]).threshold(reachedBy: fraction), role) }
 
     @Test func aFinishedMarqueeStartsAgainWhenAskedAndRestsWhenThePointerLeaves() {
-        let run = MarqueeLaps.Run(distance: 120, travelTime: .seconds(4), pause: .seconds(1), returns: false)
+        func run(_ repeats: Int) -> MarqueeLaps.Run { .init(distance: 120, travelTime: .seconds(4), pause: .seconds(1), returns: false, repeats: repeats) }
         var laps = MarqueeLaps()
-        expectNoDifference(laps.current(run), run)
-        laps.finish(run)
+        expectNoDifference(laps.current(run(1)), run(1))
+        laps.finish(run(1))
         laps.ask(false)
-        expectNoDifference(laps.current(run), nil)
+        expectNoDifference(laps.current(run(1)), nil)
+        expectNoDifference(laps.current(run(2))?.duration, .seconds(10))
         laps.ask(true)
-        expectNoDifference(laps.current(run), run)
+        expectNoDifference(laps.current(run(1)), run(1))
     }
 
     @Test(

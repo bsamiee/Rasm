@@ -111,7 +111,7 @@ struct Warp {
         const metal::float2x2 slopes(metal::dfdx(shift), metal::dfdy(shift));
         const float2 dx = metal::dfdx(middle);
         const float2 dy = metal::dfdy(middle);
-        const float determinant = dx.x * dy.y - dx.y * dy.x;
+        const float determinant = wedge(dx, dy);
         const metal::float2x2 inverse(float2(dy.y, -dx.y), float2(-dy.x, dx.x));
         const auto trace = [&](const float2 point) {
             const float2 distance = safe_div(inverse * (point - middle), float2(determinant));

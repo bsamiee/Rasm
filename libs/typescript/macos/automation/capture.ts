@@ -3,6 +3,7 @@ import { Instance } from '#/application/instance';
 import { InstanceEvent } from '#/application/instance-event';
 import { AutomationError } from '#/errors';
 import { InterfaceElement } from '#/interface/element';
+import { InterfaceQuery } from '#/interface/query';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +27,7 @@ const Image = Schema.Struct({
 });
 class Capture extends Schema.Opaque<Capture>()(
     Schema.Struct({
-        source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(InterfaceElement.WindowNumber) }, element: { ref: InterfaceElement.Ref }, region: { frame: InterfaceElement.Frame, window: Schema.optionalKey(InterfaceElement.WindowNumber) } }),
+        source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(InterfaceElement.WindowNumber) }, element: { ref: InterfaceQuery.Target }, region: { frame: InterfaceElement.Frame, window: Schema.optionalKey(InterfaceElement.WindowNumber) } }),
         longestSide: Schema.OptionFromOptionalKey(LongestSide),
         mode: Schema.TaggedUnion({
             still: { annotations: Schema.Array(Schema.Struct({ frame: InterfaceElement.Frame, label: Schema.String })).pipe(Schema.withConstructorDefault(Effect.succeed([]))), text: Schema.optionalKey(Schema.Boolean), names: Schema.optionalKey(Schema.Boolean) },

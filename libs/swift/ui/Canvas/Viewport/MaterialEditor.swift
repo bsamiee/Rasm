@@ -39,32 +39,22 @@ public struct MaterialEditor: View {
             CodeEditor(LocalizedStringResource("Material design", bundle: .module), text: $text, highlight: .standard.language("json"))
             VStack {
                 HStack {
-                    Picker(selection: $view) {
+                    Picker(LocalizedStringResource("View", bundle: .module), selection: $view) {
                         Text("Face", bundle: .module).tag(material_view_flags.whole.rawValue)
                         Text("Grazing", bundle: .module).tag(material_view_flags.grazing.rawValue)
                         Text("Close-up", bundle: .module).tag(material_view_flags.macro.rawValue)
                         Text("Sphere", bundle: .module).tag(material_view_flags.sphere.rawValue)
                         Text("Cube", bundle: .module).tag(material_view_flags.cube.rawValue)
                         Text("Contact sheet", bundle: .module).tag(material_view_flags.usual.rawValue)
-                    } label: {
-                        Text("View", bundle: .module)
                     }
-                    Button {
-                        revision &+= 1
-                    } label: {
-                        Label {
-                            Text("Reload images", bundle: .module)
-                        } icon: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                    }.labelStyle(.iconOnly)
+                    Button(LocalizedStringResource("Reload images", bundle: .module), systemImage: "arrow.clockwise") { revision &+= 1 }.labelStyle(.iconOnly)
                 }
                 switch prepared {
                 case .success(let program):
                     let width = Binding(get: { meters ?? program.width }, set: { meters = $0 })
                     TextField(value: width, format: .number) { Text("Width (m)", bundle: .module) }
                     MaterialPreview(program, spanning: width.wrappedValue, views: material_view_flags(rawValue: view), by: studio)
-                    DisclosureGroup {
+                    DisclosureGroup(LocalizedStringResource("Stages", bundle: .module)) {
                         ScrollView {
                             VStack(alignment: .leading) {
                                 ForEach(program.stages.enumerated(), id: \.offset) { _, entry in
@@ -73,8 +63,6 @@ public struct MaterialEditor: View {
                                 }
                             }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                         }
-                    } label: {
-                        Text("Stages", bundle: .module)
                     }
                 case .failure(let error): MaterialFailure(error: error)
                 case nil: ProgressView { Text("Preparing material", bundle: .module) }

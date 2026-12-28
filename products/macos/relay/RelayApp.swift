@@ -38,19 +38,18 @@ internal import UserNotifications
     ) { (self.store, self.opensAtLogin, self.loginStatus, self.limitAlert, self.notifications, self.widgets) = (store, opensAtLogin, loginStatus, limitAlert ?? 0.95, notifications, widgets) }
 
     private var highestUse: (account: AccountModel, fraction: Double)? {
-        store.accounts.filter { model in model.isActive && model.usage != nil && !model.usageIsStale }.map { model in (account: model, fraction: model.usedFraction(at: store.signInsCheckedAt)) }.max {
-            lhs, rhs in lhs.fraction < rhs.fraction
-        }
+        let now = store.signInsCheckedAt
+        let readings = store.accounts.lazy.filter(\.isActive).compactMap { model in model.currentUsage(at: now)?.usedFraction(at: now).map { (account: model, fraction: $0) } }
+        return readings.max { first, second in first.fraction < second.fraction }
     }
 
     var status: (needsAttention: Bool, reading: LocalizedStringResource?) {
-        let highest = highestUse
-        let needsSignIn = store.accounts.contains { model in model.signInPresentation(at: store.signInsCheckedAt).cause != nil }
-        let reading = highest.map { account, fraction in LocalizedStringResource("\(account.provider.name) \(fraction.formatted(.percent.rounded(rule: .down).precision(.fractionLength(0)))) used") }
-        switch (store.phase.is(\.unavailable), needsSignIn || store.signIn?.phase.is(\.refused) == true, (highest?.fraction ?? 0) >= limitAlert) {
-        case (true, _, _): return (true, "Relay could not start")
-        case (false, true, _): return (true, "Sign-in required")
-        case (false, false, let isNearLimit): return (isNearLimit, reading)
+        let needsSignIn = store.accounts.contains { model in !model.isConnected(at: store.signInsCheckedAt) }
+        return switch (store.phase, highestUse) {
+        case (.unavailable, _): (true, "Relay could not start")
+        case _ where needsSignIn || store.signIn?.phase.is(\.refused) == true: (true, "Sign-in required")
+        case (_, let (account, fraction)?): (fraction >= limitAlert, "\(account.provider.name) \(fraction.formattedUse(in: .current)) used")
+        case (_, nil): (false, nil)
         }
     }
 
@@ -75,7 +74,7 @@ internal import UserNotifications
         }
         let signIns = Observations { [self] in panel.isPresented ? [] : [store.signIn.flatMap(AccountNotice.init(signIn:))].compactMap(\.self) }.removeDuplicates()
         let resets = Observations { [store] in store.resetNotices }.removeDuplicates()
-        let usage = Observations { [store] in store.phase.is(\.ready) && !store.accounts.contains { model in model.running?.kind == .refresh } ? UsageEntry.changes(of: store.accounts) : nil }
+        let usage = Observations { [store] in store.phase.is(\.ready) && !store.isRefreshing ? UsageEntry.changes(of: store.accounts) : nil }
         let names = Observations { [store] in store.accounts.map(\.account.identifyingName) }.removeDuplicates()
         await withDiscardingTaskGroup { group in
             let clockChanges = NotificationCenter.default.signals(of: Date.self, for: .systemClockDidChange)
@@ -161,7 +160,7 @@ extension UsageEntry {
     static func changes(of accounts: some Sequence<AccountModel>) -> [Self] {
         let shown = accounts.filter(\.isActive)
         let read: Date = shown.compactMap(\.usage?.observedAt).max() ?? .distantPast
-        let resets: [Date] = shown.flatMap { model in model.usage?.windows.compactMap(\.resetsAt) ?? [] }
+        let resets: [Date] = shown.flatMap { model in model.currentUsage(at: read).map { usage in usage.windows.filter(usage.isCurrent).compactMap(\.resetsAt) } ?? [] }
         let changes: [Date] = Set(resets).union(shown.compactMap(\.knownSignInExpiry)).filter { change in change > read }.sorted()
         let dates: [Date] = [read] + changes
         return dates.map { date in Self(date: date, accounts: shown.map { model in Account(model, at: date) }) }
@@ -171,14 +170,14 @@ extension UsageEntry {
 extension UsageEntry.Account {
     fileprivate init(_ model: AccountModel, at date: Date) {
         let usage = model.usage
+        let current = model.currentUsage(at: date)
         let windows = usage?.displayedWindows(at: model.usageIsStale ? usage?.observedAt ?? date : date) ?? []
         self.init(
-            id: model.id, service: model.provider.name, plan: model.account.identity.plan, needsSignIn: !model.isConnected(at: date), balance: usage?.balance?.formattedRemaining(in: .current),
+            id: model.id, service: model.provider.name, plan: model.account.identity.plan, needsSignIn: !model.isConnected(at: date), balance: current?.balance?.formattedRemaining(in: .current),
             meters: windows.map { window in
-                let isCurrent = !model.usageIsStale && usage?.isCurrent(window) == true
-                let hasReset = isCurrent && window.hasReset(at: date)
+                let fresh = current?.isCurrent(window) == true
                 return UsageEntry.Meter(
-                    id: "\(window.kind)", name: window.name, fraction: hasReset ? 0 : window.fraction, resetsAt: hasReset || !isCurrent ? nil : window.resetsAt, isCurrent: isCurrent)
+                    id: window.kind.identifier, name: window.name, fraction: window.fraction, resetsAt: fresh ? window.resetsAt : nil, isCurrent: current?.isCurrent(window, at: date) == true)
             })
     }
 }

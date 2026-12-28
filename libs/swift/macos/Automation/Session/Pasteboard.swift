@@ -1,3 +1,4 @@
+internal import AccessibilityControl
 internal import Algorithms
 public import AppKit
 internal import CasePathsCore
@@ -8,7 +9,6 @@ public import Foundation
 internal import ImageIO
 internal import Rendering
 public import UniformTypeIdentifiers
-internal import WindowServer
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -77,52 +77,69 @@ public struct Pasteboard: Encodable, Sendable {
 
 extension Pasteboard {
     public init(reading: Bool, from name: NSPasteboard.Name = .general, within limit: Duration = .seconds(10), maxAttempts: Int = 3) async throws(AutomationError) {
-        self = try await Self.read(name, reading: reading, within: limit, attempts: max(1, maxAttempts))
+        self = try await Self.read(name, reading: reading, until: .now.advanced(by: limit), attempts: max(1, maxAttempts))
     }
 
-    private static func read(_ name: NSPasteboard.Name, reading: Bool, within limit: Duration, attempts: Int) async throws(AutomationError) -> Self {
+    private static func read(_ name: NSPasteboard.Name, reading: Bool, until deadline: SuspendingClock.Instant, attempts: Int) async throws(AutomationError) -> Self {
+        try AutomationError.checkCancellation()
         let board = NSPasteboard(name: name)
         let (changeCount, accessBehavior, types) = (board.changeCount, board.accessBehavior, board.types ?? [])
-        let content: Content? =
-            switch (types.first(where: concealing.contains), reading ? accessBehavior : nil) {
-            case (_?, _): .concealed
-            case (nil, nil): nil
-            case (nil, .ask), (nil, .alwaysDeny): .withheld
-            case (nil, .default), (nil, .alwaysAllow): await content(of: name, within: limit)
-            @unknown default: .withheld
-            }
-        let detected: Result<(Set<__NSPasteboardDetectionPattern>, UTType?), AutomationError> =
-            switch content {
-            case .concealed: .success(([], nil))
-            case .text, .styled, .files, .image, .withheld, nil:
-                await Result { () async throws(AutomationError) in
-                    try await AutomationError.catching {
-                        async let found = detected { try await NSPasteboard(name: name).__detectPatterns(forPatterns: detecting) }
-                        async let file = detected { try await types.contains(.fileURL) ? NSPasteboard(name: name).__detectMetadata(forTypes: [.__contentType])[.__contentType] as? UTType : nil }
-                        return try await (found ?? [], file.flatMap(\.self))
+        let remaining = { @Sendable in SuspendingClock.now.duration(to: deadline) }
+        @Sendable func detected<Value: Sendable>(_ detect: @escaping @Sendable () async throws(any Error) -> Value?) async throws(AutomationError) -> Value? {
+            try await Task.withDeadline(in: remaining()) { () async throws(AutomationError) -> Value? in
+                try await AutomationError.catching {
+                    do { return try await detect() } catch let error as NSError where (error.domain, error.code) == (NSCocoaErrorDomain, NSPasteboardContentsNotAvailableError) { return nil }
+                }
+            }.flatMap(\.self)
+        }
+        @Sendable func inspect() async throws(AutomationError) -> (Content?, Set<__NSPasteboardDetectionPattern>, UTType?) {
+            try await AutomationError.catching {
+                async let patterns = detected { try await NSPasteboard(name: name).__detectPatterns(forPatterns: detecting) }
+                async let file = detected { () async throws(any Error) -> UTType? in
+                    switch types.contains(.fileURL) {
+                    case true: try await NSPasteboard(name: name).detectedMetadata(for: [\.contentType]).contentType
+                    case false: nil
                     }
                 }
+                let content: Content? =
+                    switch (reading, accessBehavior) {
+                    case (false, _): nil
+                    case (true, .ask), (true, .alwaysDeny): .withheld
+                    case (true, .default), (true, .alwaysAllow): try await Task.withDeadline(in: remaining()) { () async throws(AutomationError) in try await Self.content(of: name) } ?? .withheld
+                    @unknown default: .withheld
+                    }
+                return try await (content, patterns ?? [], file)
             }
+        }
+        let snapshot: Result<(Content?, Set<__NSPasteboardDetectionPattern>, UTType?), AutomationError> =
+            switch types.contains(where: concealing.contains) {
+            case true: .success((.concealed, [], nil))
+            case false: await Result(catching: inspect)
+            }
+        try AutomationError.checkCancellation()
         switch (board.changeCount, board.accessBehavior, attempts) {
         case (changeCount, accessBehavior, _):
-            let (patterns, contentType) = try detected.get()
+            let (content, patterns, contentType) = try snapshot.get()
             return Self(name: name, changeCount: changeCount, types: types, accessBehavior: accessBehavior, detectedPatterns: patterns, contentType: contentType, content: content)
-        case (_, _, 2...): return try await read(name, reading: reading, within: limit, attempts: attempts - 1)
+        case (_, _, 2...) where SuspendingClock.now < deadline: return try await read(name, reading: reading, until: deadline, attempts: attempts - 1)
         case (let current, _, _): throw .readBack(.number(Double(current)))
         }
     }
 
-    private static func detected<Value: Sendable>(_ detect: @Sendable () async throws(any Error) -> Value) async throws(any Error) -> Value? {
-        do { return try await detect() } catch let error as NSError where (error.domain, error.code) == (NSCocoaErrorDomain, NSPasteboardContentsNotAvailableError) { return nil }
-    }
-
-    private static func content(of name: NSPasteboard.Name, within limit: Duration) async -> Content? {
+    private static func content(of name: NSPasteboard.Name) async throws(AutomationError) -> Content? {
         let read = Deferred<Content?, Never>()
         DispatchQueue.global(qos: .userInitiated).async { read.resolve(NSPasteboard(name: name).content) }
-        return switch await Task.withDeadline(in: limit, { await read.outcome() }) {
-        case .success(.image(let data)?)??: await Result { () async throws(AutomationError) -> Data in try await png(of: data) }[case: \.success].map(Content.image(data:))
-        case .success(let content)??: content
-        case .some(nil), nil: .withheld
+        return switch await read.outcome() {
+        case .success(.image(let data)?)?: try await .image(data: image(data).png)
+        case .success(let content)?: content
+        case nil: .withheld
+        }
+    }
+
+    fileprivate static func requireWrite(_ accepted: Bool) throws(AutomationError) {
+        switch accepted {
+        case true: ()
+        case false: throw .refused
         }
     }
 
@@ -130,10 +147,10 @@ extension Pasteboard {
         let objects: [any NSPasteboardWriting] =
             switch content {
             case .text(let value): [value as NSString]
-            case .styled(let value, let html): [NSPasteboardItem([.html: Data(html.utf8), .string: Data(value.utf8)])]
-            case .files(let urls) where urls.allSatisfy(\.isFileURL): urls.map { url in url as NSURL }
-            case .image(let data): try await [NSPasteboardItem([imageType(of: data) ?? .png: data, .png: png(of: data)])]
-            case .files, .withheld, .concealed: []
+            case .styled(let value, let html): try [NSPasteboardItem([.html: Data(html.utf8), .string: Data(value.utf8)])]
+            case .files(let urls) where !urls.isEmpty && urls.allSatisfy(\.isFileURL): urls.map { url in url as NSURL }
+            case .image(let data): try await [NSPasteboardItem(data, converted: image(data))]
+            case .files, .withheld, .concealed: throw AutomationError.refused
             }
         try NSPasteboard(name: name).replaceContents(with: objects)
     }
@@ -143,23 +160,22 @@ extension Pasteboard {
         defer { board.releaseGlobally() }
         try board.replaceContents(with: [text as NSString])
         let written = board.changeCount
-        let performed: Result<Void, AutomationError> = NSPerformService(item, board) ? .success(()) : .failure(.refused)
-        try performed.get()
-        return board.changeCount == written ? nil : board.string(forType: .string)
+        return switch NSPerformService(item, board) {
+        case false: throw .refused
+        case true where board.changeCount == written: nil
+        case true: board.string(forType: .string)
+        }
     }
 
-    private static func imageType(of data: Data) -> NSPasteboard.PasteboardType? {
-        CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).map { type in NSPasteboard.PasteboardType(type as String) }
-    }
-
-    private static func png(of data: Data) async throws(AutomationError) -> Data {
-        switch imageType(of: data) {
-        case .png?: data
+    private static func image(_ data: Data) async throws(AutomationError) -> (png: Data, original: NSPasteboard.PasteboardType?) {
+        let type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).map { type in NSPasteboard.PasteboardType(type as String) }
+        return switch type {
+        case .png?: (data, nil)
         case .some, nil:
-            try await AutomationError.catching { () async throws(any Error) -> Data in
+            try await AutomationError.catching {
                 let image = ImageSource.data(data)
                 let size = try image.properties()
-                return try await image.decode(maximumPixelDimension: max(size.pixelWidth, size.pixelHeight)).encoded()
+                return try await (image.decode(maximumPixelDimension: max(size.pixelWidth, size.pixelHeight)).encoded(), type)
             }
         }
     }
@@ -168,26 +184,27 @@ extension Pasteboard {
 }
 
 extension NSPasteboardItem {
-    fileprivate convenience init(_ representations: KeyValuePairs<NSPasteboard.PasteboardType, Data>) {
+    fileprivate convenience init(_ data: Data, converted: (png: Data, original: NSPasteboard.PasteboardType?)) throws(AutomationError) {
+        try self.init(converted.original.map { [$0: data, .png: converted.png] } ?? [.png: converted.png])
+    }
+
+    fileprivate convenience init(_ representations: KeyValuePairs<NSPasteboard.PasteboardType, Data>) throws(AutomationError) {
         self.init()
-        representations.forEach { type, data in setData(data, forType: type) }
+        try Pasteboard.requireWrite(representations.allSatisfy { type, data in setData(data, forType: type) })
     }
 }
 
 extension NSPasteboard {
     fileprivate var content: Pasteboard.Content? {
         let files = readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return switch (files.isEmpty, string(forType: .string)) {
-        case (false, _): .files(urls: files)
-        case (true, let text?): html.map { html in .styled(value: text, html: html) } ?? .text(value: text)
-        case (true, nil): picture.map(Pasteboard.Content.image(data:))
-        }
+        return files.first.map { _ in .files(urls: files) } ?? string(forType: .string).map { text in html.map { html in .styled(value: text, html: html) } ?? .text(value: text) }
+            ?? picture.map(Pasteboard.Content.image(data:))
     }
 
     fileprivate func replaceContents(with objects: [any NSPasteboardWriting]) throws(AutomationError) {
-        let cleared: Int? = objects.isEmpty ? nil : prepareForNewContents(with: .currentHostOnly)
-        let written: Result<Void, AutomationError> = cleared != nil && writeObjects(objects) ? .success(()) : .failure(.refused)
-        try written.get()
+        try AutomationError.checkCancellation()
+        _ = prepareForNewContents(with: .currentHostOnly)
+        try Pasteboard.requireWrite(writeObjects(objects))
     }
 
     private var html: String? {

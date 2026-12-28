@@ -1,10 +1,10 @@
 # [CONCURRENCY]
 
-Absence and order are exact once a test runs or releases each piece of concurrent work itself. Snippets test example code: `retry` repeats a throwing call after a delay on its clock, `Cache` is an actor joining fetches of one key, and `SearchModel` is a `@MainActor` observable class with a `type(_:)` that cancels its last search, sleeps on its clock, then shows what its closure finds.
+Control the order of work through an executor or a dependency. The examples test a delayed `retry`, a `Cache` actor that joins fetches for one key and a search field that waits for typing to pause.
 
 ## [01]-[TIME]
 
-Sleeps and `Task.yield()` guess at when other work has run. Task executors driven by a test run every job to its next suspension and return, so each line of a test knows what has happened:
+Drain a manual executor until the retry registers its sleep on `TestClock`. After each advance, run the jobs the clock woke.
 
 ```swift
 final class ManualExecutor: TaskExecutor {
@@ -15,12 +15,16 @@ final class ManualExecutor: TaskExecutor {
         held.withLock { $0?.append(job) } ?? globalConcurrentExecutor.enqueue(job)
     }
 
-    func runUntilIdle() { AnyIterator { self.held.withLock { $0?.popFirst() } }.forEach { unsafe $0.runSynchronously(on: self.asUnownedTaskExecutor()) } }
+    func runUntilIdle() {
+        AnyIterator { self.held.withLock { $0?.popFirst() } }
+            .forEach { unsafe $0.runSynchronously(on: self.asUnownedTaskExecutor()) }
+    }
 
-    func release() { (held.withLock { $0.take() } ?? []).forEach { globalConcurrentExecutor.enqueue($0) } }
+    func release() { held.withLock { $0.take() }?.forEach { globalConcurrentExecutor.enqueue($0) } }
 }
 
 @Test func retriesOnceTheDelayPasses() async throws {
+    enum Refusal: Error { case offline }
     let executor = ManualExecutor(), clock = TestClock(), attempts = Atomic(0)
     let work = Task(executorPreference: executor) {
         try await retry(after: .seconds(5), clock: clock) {
@@ -30,6 +34,11 @@ final class ManualExecutor: TaskExecutor {
             }
         }
     }
+    defer {
+        work.cancel()
+        executor.release()
+        _ = await work.result
+    }
     executor.runUntilIdle()
     await clock.advance(by: .seconds(4))
     executor.runUntilIdle()
@@ -37,21 +46,20 @@ final class ManualExecutor: TaskExecutor {
     await clock.advance(by: .seconds(1))
     executor.runUntilIdle()
     try #require(attempts.load(ordering: .relaxed) == 2)
-    #expect(try await work.value == 2)
+    executor.release()
+    let result = try await work.value
+    #expect(result == 2)
 }
 ```
 
-- `TestClock.advance` wakes only sleeps already registered, so `runUntilIdle()` stands before it, and after it to run what woke
-- Executor preference covers nonisolated async functions, default actors, `async let`, and group children, so absence is exact once it is idle
-- `Task { }` inside tested code, `@MainActor` work, actors with their own executor, and callbacks run elsewhere and resume their caller later
-- Callers they resume enter a queue nobody runs, which hangs a test past `.timeLimit`, so `release()` hands that queue to the pool before an `await`
-- `#require` on a recorded effect stands before `await work.value`, as code waiting on a later deadline hangs its test there
-- `@MainActor` tests register a sleep through an executor, as one called from `Task.immediate` there leaves the main actor before it registers
-- Under `TASK_MEGA_YIELD_COUNT=0` a sleep not yet registered misses every `advance`, so a model starting its own `Task` takes a held clock
+- Executor preferences reach nonisolated async functions, default actors, `async let` and task group children
+- Observe independent tasks, main actor work, custom executors and external callbacks separately
+- Require the second attempt before awaiting the result. A retry still waiting on a later deadline can hang there
+- `release()` sends pending and future jobs to the pool. Release before joining the task on both success and early exit
 
 ## [02]-[INTERLEAVINGS]
 
-Interleavings become cases once a test holds a dependency's reply and drives each caller to a known point:
+Hold the reply until both callers have entered the cache. Finish the stream so a duplicate fetch returns and the count exposes it.
 
 ```swift
 @Test func secondReadJoinsTheFirst() async {
@@ -60,7 +68,8 @@ Interleavings become cases once a test holds a dependency's reply and drives eac
         fetches.withLock { $0 += 1 }
         return await replies.first { _ in true } ?? "ended"
     }
-    let first = Task(executorPreference: executor) { await cache.value(7) }, second = Task(executorPreference: executor) { await cache.value(7) }
+    let first = Task(executorPreference: executor) { await cache.value(7) }
+    let second = Task(executorPreference: executor) { await cache.value(7) }
     executor.runUntilIdle()
     reply.yield("value")
     reply.finish()
@@ -71,57 +80,67 @@ Interleavings become cases once a test holds a dependency's reply and drives eac
 }
 ```
 
-- Actors admit a second caller at each `await`, so a test of an actor suspends its dependency and sends that caller in
-- Finished replies answer a second fetch as well, so an actor missing its join fails on `fetches` in place of hanging
-
 ## [03]-[HELD_CALLS]
 
-Code starting its own tasks (a `@MainActor` model, `Task { }` in an actor) runs where no test executor reaches, so its dependencies report how far it came. Each call arrives in a stream and stays suspended until a test answers it:
+For work outside the test executor, have the dependency report each call and wait for a reply. Give each call its own stream so cancelling one reader leaves later calls intact.
 
 ```swift
-struct Call<Input: Sendable, Output: Sendable>: Sendable {
-    let input: Input, reply: AsyncStream<Output>.Continuation
+final class StepClock: Clock {
+    let pauses = AsyncStream<(delay: Duration, reply: AsyncStream<Void>.Continuation)>.makeStream()
+    let minimumResolution = Duration.zero
+    private let instant = Mutex(ContinuousClock().systemEpoch)
+    var now: ContinuousClock.Instant { instant.withLock(\.self) }
 
-    static func held() -> (calls: AsyncStream<Self>, dependency: @Sendable (Input) async throws -> Output) {
-        let (calls, call) = AsyncStream<Self>.makeStream()
-        let dependency: @Sendable (Input) async throws -> Output = { input in
-            let (replies, reply) = AsyncStream<Output>.makeStream()
-            call.yield(Self(input: input, reply: reply))
-            let output = await replies.first { _ in true }
-            try Task.checkCancellation()
-            return try #require(output)
+    func sleep(until deadline: ContinuousClock.Instant, tolerance _: Duration?) async throws {
+        try Task.checkCancellation()
+        switch now.duration(to: deadline) {
+        case ...Duration.zero: return
+        case let delay:
+            let (replies, reply) = AsyncStream<Void>.makeStream()
+            pauses.continuation.yield((delay, reply))
+            _ = await replies.first { _ in true }
+            try instant.withLock { now in
+                try Task.checkCancellation()
+                now = max(now, deadline)
+            }
         }
-        return (calls, dependency)
     }
-}
-
-struct HeldClock: Clock {
-    let pause: @Sendable (Duration) async throws -> Void, now = ContinuousClock.now, minimumResolution = Duration.zero
-
-    func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws { try await pause(now.duration(to: deadline)) }
-}
-
-@MainActor @Test(.timeLimit(.minutes(1))) func searchesOnceTypingPauses() async {
-    let (pauses, pause) = Call<Duration, Void>.held(), searched = Mutex<[String]>([])
-    let model = SearchModel(clock: HeldClock(pause: pause)) { text in
-        searched.withLock { $0.append(text) }
-        return [text]
-    }
-    ["t", "te", "tea"].forEach(model.type)
-    let calls = await pauses.prefix(3).reduce(into: []) { $0.append($1) }
-    #expect(calls.map(\.input) == [.milliseconds(300), .milliseconds(300), .milliseconds(300)])
-    calls.forEach { $0.reply.yield() }
-    _ = await Observations { model.results }.contains(["tea"])
-    #expect(model.results == ["tea"])
-    #expect(searched.withLock(\.self) == ["tea"])
 }
 ```
 
-- Calls answered in another order than they came test a late reply, which must not replace a newer result
-- Cancelled readers still receive an element their stream buffered, so a held call checks cancellation after its reply, as a real sleep does
-- Cancelling one reader ends its stream for every later one, so each call waits on a stream of its own
-- `Observations { }.contains(_:)` waits for a state or for cancellation, where `first(where:)` fails to compile on the main actor
-- `.timeLimit` ends a wait for a call never made or a state never reached, and the expectation after it prints what stands there instead
-- `now` stands still here, so code subtracting instants takes a `final class` clock with `now` in a `Mutex` a test moves before each answer
-- Absence is read from the whole log after the last answer took effect, where a check between events passes before wrong work has run
-- Methods starting work no dependency reports return its `Task`, and a test awaits `value`
+The observable `SearchModel` cancels its previous search in `type(_:)` and returns the task that publishes the new result. Its `stop()` cancels and joins outstanding work. Receive each pause before the next edit so the test observes cancellation during the delay.
+
+```swift
+@MainActor @Test(.timeLimit(.minutes(1))) func searchesOnceTypingPauses() async throws {
+    try await confirmation { searched in
+        let clock = StepClock()
+        let model = SearchModel(clock: clock) { text in
+            searched()
+            return [text]
+        }
+        defer { await model.stop() }
+        @MainActor func edit(_ text: String) async throws -> (task: Task<Void, Never>, reply: AsyncStream<Void>.Continuation) {
+            let task = model.type(text)
+            var pending = clock.pauses.stream.makeAsyncIterator()
+            let pause = try #require(await pending.next(isolation: #isolation))
+            #expect(pause.delay == .milliseconds(300))
+            return (task, pause.reply)
+        }
+        let first = try await edit("t")
+        let second = try await edit("te")
+        let last = try await edit("tea")
+        #expect(first.task.isCancelled)
+        #expect(second.task.isCancelled)
+        await first.task.value
+        await second.task.value
+        last.reply.yield()
+        await last.task.value
+        #expect(model.results == ["tea"])
+    }
+}
+```
+
+- A cancelled reader can still receive a buffered reply. Check cancellation under the lock before advancing `now`
+- Join cancelled searches and the final publishing task inside `confirmation` to count every search
+- For fallible requests, pair each input with a reply stream of `Result<Output, Failure>` and have the dependency call `get()` on the reply
+- To test a late reply, answer the newer request first and verify that the older response cannot replace its result

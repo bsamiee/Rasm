@@ -7,16 +7,10 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ViewportAcceleration: Sendable {
-    public let structure: any MTLAccelerationStructure
+@MemberwiseInit(.public) public struct ViewportAcceleration: Sendable {
+    @Init(label: "instance") public let structure: any MTLAccelerationStructure
     public let dependencies: [any MTLAllocation]
-    public let includesCurves: Bool
-
-    public init(instance structure: any MTLAccelerationStructure, dependencies: [any MTLAllocation], includesCurves: Bool = false) {
-        self.structure = structure
-        self.dependencies = dependencies
-        self.includesCurves = includesCurves
-    }
+    @Init(default: false) public let includesCurves: Bool
 
     fileprivate var argument: Pass.Argument { .accelerationStructure(structure, accesses: dependencies.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }) }
 }
@@ -151,9 +145,7 @@ extension shader_daylight_ramp: ViewportRecord { public static let function = "v
 
     private func checkAccumulation(_ rays: Int, _ target: any MTLTexture, previous: (any MTLTexture)?, format: MTLPixelFormat) throws(RenderingError) {
         try RenderingError.require(rays <= Self.raysPerPass, .capacity(rays, limit: Self.raysPerPass))
-        switch [target, previous].compactMap(\.self).first(where: { $0.pixelFormat != format }) {
-        case let other?: throw .unmet(.pixelFormat(other.pixelFormat))
-        case nil: ()
-        }
+        try target.requireFormat(in: [format])
+        try previous?.requireFormat(in: [format])
     }
 }

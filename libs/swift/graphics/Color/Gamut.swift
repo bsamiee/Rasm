@@ -27,6 +27,7 @@ extension Gamut {
         let toXYZ: simd_double3x3
         let fromXYZ: simd_double3x3
         let rootsToLinear: simd_double3x3
+        let rootBounds: (least: SIMD3<Double>, most: SIMD3<Double>)
         let outline: [(rgb: SIMD3<Double>, color: PerceptualColor.OKLCH)]
         let maximumChroma: Double
 
@@ -35,17 +36,18 @@ extension Gamut {
             let native = primaries * simd_double3x3(diagonal: primaries.inverse * stimulus(white))
             let matrix = white == d65 ? native : chromaticAdaptation(from: stimulus(white), to: whiteD65) * native
             let corners: [SIMD3<Double>] = [SIMD3(1, 0, 0), SIMD3(1, 1, 0), SIMD3(0, 1, 0), SIMD3(0, 1, 1), SIMD3(0, 0, 1), SIMD3(1, 0, 1), SIMD3(1, 0, 0)]
-            let edges = corners.adjacentPairs().flatMap { from, to in
-                (0..<64).map { step -> SIMD3<Double> in
-                    let share = Double(step) / 64
-                    return from + (to - from) * share
-                }
-            }
+            let steps = 0..<64
+            let edges = product(corners.adjacentPairs(), steps).lazy.map { edge, step in edge.0 + (edge.1 - edge.0) * (Double(step) / Double(steps.count)) }
             toXYZ = matrix
             fromXYZ = matrix.inverse
             rootsToLinear = fromXYZ * oklabLMSToXYZ
-            outline = (edges + corners.suffix(1)).map { rgb in (rgb, PerceptualColor(xyz: matrix * rgb).oklch) }
-            maximumChroma = outline.map(\.color.chroma).max() ?? 0
+            let linearToLMS = rootsToLinear.inverse
+            let columns = [linearToLMS[0], linearToLMS[1], linearToLMS[2]]
+            let least = columns.reduce(SIMD3<Double>.zero) { sum, column in sum + simd_min(column, .zero) }
+            let most = columns.reduce(SIMD3<Double>.zero) { sum, column in sum + simd_max(column, .zero) }
+            rootBounds = (cbrt(least), cbrt(most))
+            outline = chain(edges, corners.suffix(1)).map { rgb in (rgb, PerceptualColor(xyz: matrix * rgb).oklch) }
+            maximumChroma = outline.lazy.map(\.color.chroma).max() ?? 0
         }
     }
 
@@ -132,17 +134,48 @@ extension Gamut {
 
     public var maximumChroma: Double { basis.maximumChroma }
 
-    public func maximumChroma(lightness: Double, hue: Double) -> Double {
-        let radians = hue * .pi / 180
+    public func maximumChroma(lightness: Double, hue: Double, upTo limit: Double = .infinity) -> Double {
+        let radians = normalizedAngle(hue) * .pi / 180
         let origin = oklabToRoots * SIMD3(lightness, 0, 0)
         let direction = oklabToRoots * SIMD3(0, cos(radians), sin(radians))
         let basis = basis
-        return (0..<32).reduce((inside: 0.0, outside: basis.maximumChroma)) { bounds, _ in
-            let chroma = (bounds.inside + bounds.outside) / 2
+        let exit = basis.rootBounds.least.replacing(with: basis.rootBounds.most, where: direction .> 0)
+        let rayLimits = (exit - origin) / direction
+        let upper = max(0, min(limit, rayLimits.replacing(with: .infinity, where: direction .== 0).min()))
+        func rgb(_ chroma: Double) -> SIMD3<Double> {
             let roots = origin + direction * chroma
-            let rgb = basis.rootsToLinear * (roots * roots * roots)
-            return rgb.min() >= 0 && rgb.max() <= 1 ? (chroma, bounds.outside) : (bounds.inside, chroma)
-        }.inside
+            return basis.rootsToLinear * (roots * roots * roots)
+        }
+
+        func contained(_ chroma: Double) -> Double? {
+            let channels = rgb(chroma)
+            let matrix = basis.rootsToLinear
+            let roundoff = (abs(matrix[0]) + abs(matrix[1]) + abs(matrix[2])).max() * Double.ulpOfOne * abs(channels).max()
+            return switch channels.min() >= -roundoff && channels.max() <= 1 + roundoff {
+            case true: chroma
+            case false: nil
+            }
+        }
+
+        func boundary() -> Double? {
+            let cubic = basis.rootsToLinear * (direction * direction * direction)
+            let mixed = basis.rootsToLinear * (origin * direction * direction)
+            let slope = basis.rootsToLinear * (origin * origin * direction)
+            let discriminant = mixed * mixed - cubic * slope
+            let extrema = cubic.indices.lazy.filter { discriminant[$0] > 0 }.flatMap { channel -> [Double] in
+                let q: Double = -mixed[channel] - copysign(discriminant[channel].squareRoot(), mixed[channel])
+                return [q / cubic[channel], slope[channel] / q].filter { $0 > 0 && $0 < upper }
+            }
+            let boundaries = [upper] + extrema.sorted(by: >) + [0]
+            return boundaries.adjacentPairs().firstNonNil { high, low in
+                let rising = rgb(high) .> rgb(low)
+                return firstAccepted(from: high, to: low, steps: Double.significandBitCount, along: \.self) { chroma in
+                    let channels = rgb(chroma)
+                    return channels.replacing(with: 1 - channels, where: rising).min() >= 0
+                }.flatMap(contained)
+            }
+        }
+        return contained(upper) ?? boundary() ?? 0
     }
 
     public func cusp(hue: Double) -> PerceptualColor.OKLCH {
@@ -150,13 +183,14 @@ extension Gamut {
         func offset(_ color: PerceptualColor.OKLCH) -> Double { ((color.hue ?? hue) - hue).remainder(dividingBy: 360) }
         func color(_ rgb: SIMD3<Double>) -> PerceptualColor.OKLCH { PerceptualColor(xyz: basis.toXYZ * rgb).oklch }
 
-        let crossed = basis.outline.adjacentPairs().filter { near, far in offset(near.color).sign != offset(far.color).sign && abs(offset(near.color) - offset(far.color)) < 180 }
-        let crossings = crossed.map { near, far in
-            let edge = (0..<32).reduce((near: near.rgb, far: far.rgb)) { edge, _ in
-                let middle = (edge.near + edge.far) / 2
-                return offset(color(middle)).sign == offset(near.color).sign ? (middle, edge.far) : (edge.near, middle)
+        let offsets = basis.outline.lazy.map { point in (rgb: point.rgb, angle: offset(point.color)) }
+        let crossed = offsets.adjacentPairs().filter { near, far in near.angle.sign != far.angle.sign && abs(near.angle - far.angle) < 180 }
+        let crossings = crossed.compactMap { near, far in
+            firstAccepted(from: 0, to: 1, steps: Double.significandBitCount) { ratio in
+                color(near.rgb + (far.rgb - near.rgb) * ratio)
+            } where: { candidate in
+                offset(candidate).sign == far.angle.sign
             }
-            return color(edge.far)
         }
         return crossings.max { lhs, rhs in lhs.chroma < rhs.chroma } ?? PerceptualColor.OKLCH(lightness: 0, chroma: 0, hue: nil)
     }

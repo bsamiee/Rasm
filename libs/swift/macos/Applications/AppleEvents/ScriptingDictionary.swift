@@ -8,6 +8,7 @@ internal import Encoding
 internal import Files
 public import Foundation
 internal import OrderedCollections
+internal import Processes
 internal import Search
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -330,8 +331,11 @@ extension ScriptingDictionary {
 
     private static let getScriptingDefinitionEventID = AEEventID(0x6773_6466)
 
-    static func definition(of target: sending NSAppleEventDescriptor, within deadline: Duration? = nil) async throws(ApplicationError) -> Data {
-        try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: getScriptingDefinitionEventID, target: target), within: deadline) { reply throws(ApplicationError) in
+    static func definition(of application: RunningApplication, within deadline: Duration? = nil) async throws(ApplicationError) -> Data {
+        let expires = deadline.map { ContinuousClock.now.advanced(by: $0) }
+        let target = NSAppleEventDescriptor(processIdentifier: application.process.pid)
+        return try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: getScriptingDefinitionEventID, target: target), to: application, by: expires) {
+            reply throws(ApplicationError) in
             switch reply.coerce(toDescriptorType: DescType(typeUTF8Text)) {
             case let text? where !text.data.isEmpty: text.data
             case .some, nil: throw .invalidDefinition
@@ -416,11 +420,11 @@ extension ScriptingDictionary {
         ).mapError(ApplicationError.unmatched).get()
     }
 
-    func send(
-        _ resolved: Command, _ arguments: [String: AppleEventValue], to pid: pid_t, by deadline: ContinuousClock.Instant?, activation: Activation
+    package func send(
+        _ resolved: Command, _ arguments: [String: AppleEventValue], to application: RunningApplication, by deadline: ContinuousClock.Instant?, activation: Activation = .preserveForeground
     ) async throws(ApplicationError) -> AppleEventValue {
         try await NSAppleEventDescriptor.send(
-            event(resolved, arguments, to: pid, activation: activation), within: deadline.map { instant in ContinuousClock.now.duration(to: instant) },
+            event(resolved, arguments, to: application.process.pid, activation: activation), to: application, by: deadline,
             formatOffending: { object in
                 switch Result(catching: { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encode(AppleEventValue(object, in: self)) }) {
                 case .success(let data): String(validating: data, as: UTF8.self)
@@ -435,8 +439,9 @@ extension ScriptingDictionary {
             let term = try Self.resolve(key, in: scopes).get()
             return (term.code, try value.descriptor(as: term.types, in: self))
         }
-        let event = NSAppleEventDescriptor.event(
-            class: resolved.eventClass, id: resolved.eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters, attributes: [(AEKeyword(keySubjectAttr), .null())])
+        let event = try NSAppleEventDescriptor.event(
+            class: resolved.eventClass, id: resolved.eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters.requiringUniqueKeywords(),
+            attributes: [(AEKeyword(keySubjectAttr), .null())])
         let direct = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))
         return switch (activation, resolved.eventClass, resolved.eventID, direct?.forKeyword(AEKeyword(keyAEKeyForm))?.enumCodeValue, direct?.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue) {
         case (.preserveForeground, AEEventClass(kAEMiscStandards), AEEventID(kAEActivate), _, _),

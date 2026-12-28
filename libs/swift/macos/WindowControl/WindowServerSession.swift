@@ -1,7 +1,11 @@
+internal import Algorithms
 internal import AppKit
 internal import Applications
 internal import CasePathsCore
+internal import Clocks
 internal import Color
+internal import Concurrency
+internal import CoreGraphics
 internal import Desktop
 internal import Encoding
 internal import Files
@@ -18,17 +22,27 @@ internal import os
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct HiddenWindow: Codable, Equatable, Sendable {
+    let id: CGWindowID
+    let pid: pid_t
+    let alpha: Float
+    var process: ProcessInstance?
+    var connection: Int32?
+
+    static func matchingOwner(_ windows: [Self], ownedBy owner: (CGWindowID) -> pid_t?) -> [Self] { windows.filter { window in owner(window.id) == window.pid && window.process?.hasExited != true } }
+}
+
 struct WindowServerSession: Sendable {
     let connection: ServerConnection
-    let parkRegistry: UnmanagedSpaceRegistry
     let wallpaper: WallpaperPaletteService
+    let parkRegistry: UnmanagedSpaceRegistry
     private let menuBar: MenuBarClearanceMonitor
     private let hud: HUDPresenter
-    private let clock: any Clock<Duration>
+    private let clock: AnyClock<Duration>
     private let hidden: JSONFile<[HiddenWindow]>?
     let logger = Logger(subsystem: "WindowControl", category: "Session")
 
-    init(stateDirectory: FilePath?, hud: HUDPresenter, clock: any Clock<Duration>) throws(WindowServerError) {
+    init(stateDirectory: FilePath?, hud: HUDPresenter, overlays: WindowSettings.Overlays, clock: AnyClock<Duration>) async throws(WindowServerError) {
         connection = try ServerConnection()
         parkRegistry = UnmanagedSpaceRegistry(connection: connection, stateDirectory: stateDirectory)
         wallpaper = WallpaperPaletteService(capture: CaptureService(connection: connection))
@@ -36,64 +50,154 @@ struct WindowServerSession: Sendable {
         self.hud = hud
         self.clock = clock
         hidden = stateDirectory.map { directory in JSONFile(directory.appending("hidden-windows.json").url) }
+        let parked = await WindowServerError.failure { () async throws(WindowServerError) in _ = try await parkRegistry.recoverPendingJournal() }
+        let animated = WindowServerError.failure { () throws(WindowServerError) in try restoreHiddenWindows() }
+        let (failures, pending) = [parked, animated].compactMap(\.self).partitioned { $0.is(\.recoveryPending) }
+        pending.forEach { failure in logger.warning("Windows remain pending recovery: \(String(describing: failure), privacy: .public)") }
+        do throws(WindowServerError) {
+            switch WindowServerError(failures) {
+            case let failure?: throw failure
+            case nil:
+                try WindowServerError.checkCancellation()
+                try await hud.configure(overlays)
+            }
+            try WindowServerError.checkCancellation()
+        } catch {
+            let cleanup = await withTaskCancellationShield {
+                defer { await connection.finish() }
+                await hud.shutdown()
+                return await WindowServerError.failure { () async throws(WindowServerError) in try await parkRegistry.shutdown() }
+            }
+            throw error.adding([cleanup])
+        }
     }
 
-    func showHiddenWindows() throws(WindowServerError) {
-        let recorded = try WindowServerError.catching { try hidden?.read() ?? [] }
-        let listed = try connection.windows(recorded.map(\.id), reading: [])
-        let standing = HiddenWindow.standing(recorded) { id in listed[id: id]?.ownerPID }
-        try connection.performTransaction(standing.flatMap(\.restoration))
-        _ = try WindowServerError.catching { try hidden?.remove() }
+    // --- [RESTORATION]
+
+    func close() async throws(WindowServerError) {
+        defer { await connection.finish() }
+        _ = try await WindowServerError.combine(
+            Result { () async throws(WindowServerError) in try await parkRegistry.shutdown() }, Result { () throws(WindowServerError) in try restoreHiddenWindows() })
+    }
+
+    private func restoreHiddenWindows(_ selected: [HiddenWindow]? = nil) throws(WindowServerError) {
+        let recorded = try WindowServerError.catching { try hidden?.read() ?? selected ?? [] }
+        let ids = selected.map { Set($0.map(\.id)) }
+        let (waiting, due) = recorded.partitioned { window in ids?.contains(window.id) != false }
+        let listed: IdentifiedArrayOf<WindowRecord> = try connection.windows(.ids(due.map(\.id)), reading: [])
+        let owned = HiddenWindow.matchingOwner(due) { id in listed[id: id]?.ownerPID }
+        let failures = owned.compactMap { window -> (window: HiddenWindow, error: WindowServerError)? in
+            let failure = WindowServerError.failure { () throws(WindowServerError) in
+                switch (window.connection, listed[id: window.id]?.ownerConnection) {
+                case (.some, 0): throw .unanswered
+                case (let expected?, let observed?) where expected != observed: return
+                default: try connection.performTransaction([.transform(window.id, .identity), .alpha(window.id, window.alpha)], synchronous: true)
+                }
+            }
+            return failure.map { (window, $0) }
+        }
+        let remaining = waiting + failures.map(\.window)
+        try WindowServerError.catching {
+            switch (due, remaining) {
+            case ([], _): ()
+            case (_, []): _ = try hidden?.remove()
+            default: try hidden?.write(remaining)
+            }
+        }
+        switch failures.first {
+        case nil: return
+        case .some: throw .recoveryPending(failures.map(\.error))
+        }
     }
 
     // --- [EFFECTS]
 
-    func perform(_ effect: DesktopEffect, settings: WindowSettings, on display: Display?) async throws(WindowControlError) {
+    func perform(_ effect: DesktopEffect, in desktop: DesktopState) async throws(WindowControlError) {
+        let settings = desktop.settings
+        func window(_ id: WindowSnapshot.ID, of pid: pid_t? = nil) throws(WindowServerError) -> WindowRecord {
+            switch desktop.windows[id] {
+            case let snapshot? where pid == nil || snapshot.pid == pid: try current(snapshot)
+            default: throw .absent
+            }
+        }
+        func currentPID(_ pid: pid_t) throws(WindowServerError) -> pid_t {
+            switch (effect, desktop.applications.first { $0.pid == pid }?.launchDate) {
+            case (.performSystemCommand(let id, _, _), _): try window(id, of: pid).ownerPID
+            case (_, let launch?) where NSRunningApplication(processIdentifier: pid)?.launchDate != launch: throw .noSuchProcess
+            default: pid
+            }
+        }
         try await WindowControlError.catching { [clock] in
             switch effect {
             case .focusWindow(let windowID, let pid, let sameAppHandoff, let raises):
                 try await connection.focus(
                     window(windowID, of: pid), raises: raises, handoffDelay: sameAppHandoff ? settings.policy.focusHandoffDelay : nil, verifying: settings.policy.focusVerification, clock: clock)
-            case .activateApplication(let pid): try await connection.activateApplication(pid, verifying: settings.policy.focusVerification, clock: clock)
-            case .hideApplication(let pid), .performSystemCommand(_, let pid, .hide): try NSRunningApplication.request(pid) { application in application.isHidden || application.hide() }
-            case .quitApplication(let pid), .performSystemCommand(_, let pid, .quit): try NSRunningApplication.request(pid) { application in application.terminate() }
+            case .activateApplication(let pid): try await connection.activateApplication(currentPID(pid), verifying: settings.policy.focusVerification, clock: clock)
+            case .hideApplication(let pid), .performSystemCommand(_, let pid, .hide): try NSRunningApplication.request(currentPID(pid)) { application in application.isHidden || application.hide() }
+            case .quitApplication(let pid), .performSystemCommand(_, let pid, .quit): try NSRunningApplication.request(currentPID(pid)) { application in application.terminate() }
             case .warpCursor(let point):
                 try WindowServerError.check(CGWarpMouseCursorPosition(point))
                 try WindowServerError.check(CGAssociateMouseAndMouseCursorPosition(1))
-            case .setWindowAlpha(let windowID, let alpha): try connection.performTransaction([.alpha(windowID.rawValue, alpha)])
-            case .performSystemCommand(let windowID, let pid, .fullscreen): try await connection.perform(.enterFullScreen, on: window(windowID, of: pid))
+            case .setWindowAlpha(let windowID, let pid, let ownerConnection, let creationRank, let alpha):
+                let target =
+                    switch desktop.windows[windowID]?.creationRank {
+                    case creationRank?: try window(windowID, of: pid)
+                    default: throw WindowServerError.noSuchProcess
+                    }
+                switch ownerConnection {
+                case nil, target.ownerConnection?: try connection.setAlpha(alpha, for: target)
+                default: throw WindowServerError.noSuchProcess
+                }
+            case .performSystemCommand(let windowID, let pid, .fullscreen): try await connection.perform(.toggleFullScreen, on: window(windowID, of: pid))
             case .performSystemCommand(let windowID, let pid, .minimize): try await connection.perform(.minimize, on: window(windowID, of: pid))
             case .performSystemCommand(let windowID, let pid, .minimizeOthers): try await connection.perform(.minimizeAll, on: window(windowID, of: pid))
-            case .performSystemCommand(let windowID, let pid, .close): try await connection.perform(.close, on: window(windowID, of: pid))
+            case .performSystemCommand(let windowID, let pid, .close): try await connection.perform(.close, on: window(windowID, of: pid), clock: clock)
             case .parkWindow(let windowID, let displayBounds, let requiringSpace):
-                _ = try await parkRegistry.park(windowID: windowID.rawValue, displayBounds: displayBounds, requiringSpace: requiringSpace)
-            case .unparkWindow(let windowID, let spaceID): _ = try await parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: spaceID)
+                _ = try await parkRegistry.park(windowID: window(windowID).id, displayBounds: displayBounds, requiringSpace: requiringSpace)
+            case .unparkWindow(let windowID, let spaceID):
+                switch try await parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: spaceID) {
+                case .some: ()
+                case nil: throw WindowServerError.absent
+                }
             case .flashToast(let title, let subtitle, let displayID):
                 let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.clearances() : []
-                await hud.flash(title: title, subtitle: subtitle, on: displayID, under: settings.policy, clearance: clearance.first { area in area.displayID == displayID ?? display?.id })
-            case .launchTarget(let target, let bundleID): _ = try await launch(target, bundleID: bundleID)
-            case .switchNativeSpace, .writeFrames, .persistWorkspaceLayout, .deleteWorkspaceLayout, .reconcileHotKeys: ()
+                await hud.flash(
+                    title: title, subtitle: subtitle, on: displayID, under: settings.policy, clearance: clearance.first { area in area.displayID == displayID ?? desktop.activeDisplay?.id })
+            case .launchTarget, .moveWindowToSpace, .switchNativeSpace, .writeFrames, .persistWorkspaceLayout, .deleteWorkspaceLayout, .reconcileHotKeys: ()
             }
         }
     }
 
-    private func window(_ id: WindowSnapshot.ID, of pid: pid_t) throws(WindowServerError) -> WindowRecord {
-        switch try connection.window(id: id.rawValue, reading: []) {
-        case let record? where record.ownerPID == pid: record
-        case .some, nil: throw .absent
+    private func current(_ snapshot: WindowSnapshot, reading fields: WindowRecord.Fields = []) throws(WindowServerError) -> WindowRecord {
+        switch try connection.window(id: snapshot.id.rawValue, reading: fields) {
+        case let record? where snapshot.matches(record) && snapshot.process?.hasExited != true: record
+        case .some: throw .noSuchProcess
+        case nil: throw .absent
         }
     }
 
-    func launch(_ target: WorkspaceLaunchTarget, bundleID: String) async throws(WindowControlError) -> ProcessInstance {
-        try await WindowControlError.catching { try await target.launch(fallbackBundleID: bundleID) }
+    func move(_ snapshot: WindowSnapshot, to destination: SpaceRecord.ID, settlingWithin timeout: Duration) async throws(WindowServerError) -> WindowRecord {
+        let record = try current(snapshot, reading: [.spaces])
+        let target = [destination]
+        switch record.spaceIDs {
+        case let spaces? where spaces == target || spaces == [snapshot.spaceID]:
+            let membership = try await connection.move([record], toManagedSpace: destination, settlingWithin: timeout, clock: clock)
+            let settled = membership[record.id]
+            let observed = try? current(snapshot, reading: [.spaces])
+            return switch (settled, observed) {
+            case (let membership?, let observed?) where membership == target && observed.ownerConnection == record.ownerConnection && observed.spaceIDs == target: observed
+            default: throw .unansweredMayHaveRun
+            }
+        case nil: throw .unanswered
+        default: throw .refused
+        }
     }
 
-    func write(
-        _ requests: [FrameWriteRequest], in displays: [Display], motion: WindowMotion, policy: FrameWritePolicy, proxyStyle: WindowProxyStyle, fallbackCornerRadii: BezelRadii
-    ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
-        @Sendable func apply(motion: FrameMotion, onSettled: (FrameWriteReport) async -> Void = { _ in }) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
-            let report = await connection.setFrames(requests, motion: motion, policy: policy, in: displays, clock: self.clock, onSettled: onSettled)
-            return (report.outcomes, report.restorationFailures.sorted { lhs, rhs in lhs.key < rhs.key }.map(\.value))
+    // --- [FRAME_WRITES]
+
+    func write(_ requests: [FrameWriteRequest], in desktop: DesktopState, motion: WindowMotion, policy: FrameWritePolicy) async -> (report: FrameWriteReport, failures: [WindowServerError]) {
+        @Sendable func apply(motion: FrameMotion, onSettled: (FrameWriteReport) async -> Void = { _ in }) async -> FrameWriteReport {
+            await connection.setFrames(requests, motion: motion, policy: policy, in: desktop.displays, clock: self.clock, onSettled: onSettled)
         }
         let eased: FrameMotion =
             switch motion {
@@ -101,29 +205,50 @@ struct WindowServerSession: Sendable {
             case .frame(let timing), .proxy(let timing, _, _): await .system(.eased(over: timing.duration, every: timing.interval))
             }
         switch (motion, eased) {
-        case (.instant, _), (.frame, _), (.proxy, .instant): return await apply(motion: eased)
+        case (.instant, _), (.frame, _), (.proxy, .instant): return (await apply(motion: eased), [])
         case (.proxy(_, let mode, let rendering), .eased):
-            let items = requests.compactMap { request -> ProxyAnimationItem? in
-                let source = request.animates ? (try? connection.window(id: request.windowID)) : nil
-                return source.map { window in
-                    let proxy = WindowProxyInstanceInput(
-                        bounds: window.bounds.applying(.quartzToAppKit), targetBounds: request.targetFrame.applying(.quartzToAppKit), progress: 0,
-                        cornerRadii: window.cornerRadii ?? fallbackCornerRadii, opacity: window.alpha, pixelBlockSize: proxyStyle.pixelBlockSize, edgePeekExtent: proxyStyle.edgePeekExtent,
-                        feather: proxyStyle.feather, shadowPad: proxyStyle.shadowPad)
-                    return ProxyAnimationItem(id: window.id, proxy: proxy, mode: mode, ownerPID: window.ownerPID)
+            let style = desktop.settings.overlays.proxy
+            do throws(WindowServerError) {
+                let pending = try WindowServerError.catching { try hidden?.read() ?? [] }
+                let unresolved = Set(pending.map(\.id))
+                let moving = requests.reversed().filter { $0.animates && $0.targetFrame.isFiniteNonEmpty && !unresolved.contains($0.windowID) }
+                let sources: IdentifiedArrayOf<WindowRecord> = try connection.windows(.ids(moving.map(\.windowID)), reading: [.cornerRadii])
+                let animations = moving.compactMap { request -> ProxyAnimationItem? in
+                    switch (sources[id: request.windowID], desktop.windows[.init(rawValue: request.windowID)]) {
+                    case (let window?, let owner?)
+                    where window.ownerPID == request.pid && owner.matches(window) && window.bounds.isFiniteNonEmpty && window.bounds != request.targetFrame && owner.process?.hasExited != true:
+                        let proxy = WindowProxyInstanceInput(
+                            bounds: window.bounds.applying(.quartzToAppKit), targetBounds: request.targetFrame.applying(.quartzToAppKit), progress: 0,
+                            cornerRadii: window.cornerRadii ?? desktop.policy.fallbackWindowCornerRadii, opacity: window.alpha, pixelBlockSize: style.pixelBlockSize,
+                            edgePeekExtent: style.edgePeekExtent, feather: style.feather, shadowPad: style.shadowPad)
+                        let process = owner.process ?? (try? ProcessInstance(of: window.ownerPID))
+                        let restore = HiddenWindow(id: window.id, pid: window.ownerPID, alpha: window.alpha, process: process, connection: window.ownerConnectionID)
+                        return ProxyAnimationItem(id: window.id, proxy: proxy, mode: mode, restoration: restore)
+                    default: return nil
+                    }
                 }
-            }
-            do throws(FileError) { try hidden?.write(items.map { item in HiddenWindow(id: item.id, pid: item.ownerPID ?? 0, alpha: item.proxy.opacity) }) } catch {
-                logger.error("Moving windows at once, as they could not be recorded: \(String(describing: error), privacy: .public)")
-                return await apply(motion: .instant)
-            }
-            let moved = await hud.animateProxy(items, motion: eased, rendering: rendering, on: connection) { settled in await apply(motion: .instant, onSettled: settled) }
-            do throws(FileError) { _ = try moved.failures.isEmpty ? hidden?.remove() : nil } catch { logger.error("\(String(describing: error), privacy: .public)") }
-            return moved
+                let windows = animations.compactMap(\.restoration)
+                switch windows.first {
+                case nil: return (await apply(motion: .instant), [])
+                case .some: _ = try WindowServerError.catching { try hidden?.write(pending + windows) }
+                }
+                return await hud.animateProxy(animations, motion: eased, rendering: rendering, on: connection) {
+                    var restorations: [WindowServerError] = []
+                    func reveal(_ batch: [HiddenWindow]) {
+                        switch batch {
+                        case []: return
+                        default: do throws(WindowServerError) { try restoreHiddenWindows(batch) } catch { restorations.append(error) }
+                        }
+                    }
+                    let written = await apply(motion: .instant) { report in reveal(windows.filter { report.outcomes[$0.id] != nil }) }
+                    reveal(windows.filter { written.outcomes[$0.id] == nil })
+                    return (written, restorations)
+                }
+            } catch { return (await apply(motion: .instant), [error]) }
         }
     }
 
-    // --- [HUD]
+    // --- [OVERLAYS]
 
     func show(_ overlays: DesktopOverlays, in desktop: DesktopState) async {
         await hud.show(overlays, policy: desktop.policy, on: connection, activeDisplay: desktop.activeDisplay) { display in await accent(desktop.settings.overlays.accent, on: display) }
@@ -155,7 +280,7 @@ struct WindowServerSession: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WorkspaceLaunchTarget {
-    fileprivate func launch(fallbackBundleID: String) async throws(ApplicationError) -> ProcessInstance {
+    func launch(fallbackBundleID: String) async throws(ApplicationError) -> ProcessInstance {
         let workspace = NSWorkspace.shared
         let fallback = workspace.urlForApplication(withBundleIdentifier: fallbackBundleID)
         let (named, documents, arguments): (URL?, [URL], [String]) =

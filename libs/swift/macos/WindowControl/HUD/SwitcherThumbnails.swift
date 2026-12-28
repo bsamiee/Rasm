@@ -1,3 +1,4 @@
+internal import CasePaths
 internal import Containers
 internal import CoreGraphics
 internal import Desktop
@@ -84,7 +85,7 @@ struct SwitcherThumbnailDemand: Equatable {
 }
 
 @MainActor @Observable final class SwitcherThumbnails {
-    enum Outcome: Sendable {
+    @CasePathable @dynamicMemberLookup enum Outcome: Sendable {
         case captured(CGImage)
         case noFrame
         case noPermission
@@ -99,7 +100,7 @@ struct SwitcherThumbnailDemand: Equatable {
     @ObservationIgnored private var held = BoundedCache<SwitcherThumbnail.Slot, (request: SwitcherThumbnail, bytes: Int)>()
     @ObservationIgnored private var failed: Set<SwitcherThumbnail> = []
     @ObservationIgnored private var demand: (value: SwitcherThumbnailDemand, list: @Sendable () async -> @Sendable (SwitcherThumbnail) async -> Outcome)?
-    @ObservationIgnored private var running: [SwitcherThumbnail.Quality: (request: SwitcherThumbnail, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var running: [SwitcherThumbnail.Quality: (request: SwitcherThumbnail, task: Task<Void, any Error>)] = [:]
     @ObservationIgnored private var listing: (sources: Set<SwitcherThumbnail.Source>, capture: Task<@Sendable (SwitcherThumbnail) async -> Outcome, Never>)?
 
     init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
@@ -120,7 +121,8 @@ struct SwitcherThumbnailDemand: Equatable {
             forget()
             held = BoundedCache(capacity: min(next.limits.tiles, Int.max - 1) + 1, costLimit: next.limits.bytes) { slot, picture in (picture.bytes, slot.quality == .preview) }
         }
-        let wanted = (requests: Set(next.requests), slots: Set(next.requests.map(\.slot)))
+        let wanted = (requests: Set(next.requests), slots: Set(next.requests.lazy.map(\.slot)))
+        let obsolete = Set(demand?.value.sources.subtracting(next.sources).map(\.target) ?? [])
         demand = (next, list)
         isDenied = !isAllowed && !next.requests.isEmpty
         switch isDenied {
@@ -129,9 +131,12 @@ struct SwitcherThumbnailDemand: Equatable {
         }
         listing = failed.isEmpty ? listing : nil
         failed.formIntersection(wanted.requests)
-        clear(held.removeAll { slot, _ in slot.quality == .preview && !wanted.slots.contains(slot) }.map(\.key))
+        pictures.keys.lazy.filter { slot in obsolete.contains(slot.target) || (slot.quality == .preview && !wanted.slots.contains(slot)) }.forEach { slot in
+            held.removeValue(forKey: slot)
+            pictures[slot]?.outcome = nil
+        }
         next.requests.forEach { request in _ = held[request.slot] }
-        running.values.filter { capture in !wanted.requests.contains(capture.request) }.forEach { capture in capture.task.cancel() }
+        running.filter { !wanted.requests.contains($0.value.request) }.keys.forEach(cancel)
         SwitcherThumbnail.Quality.allCases.forEach(advance)
     }
 
@@ -144,14 +149,17 @@ struct SwitcherThumbnailDemand: Equatable {
         }
     }
 
+    private func cancel(_ quality: SwitcherThumbnail.Quality) { running.removeValue(forKey: quality)?.task.cancel() }
+
     private func forget() {
-        running.values.forEach { capture in capture.task.cancel() }
-        clear(Array(pictures.keys))
+        SwitcherThumbnail.Quality.allCases.forEach(cancel)
+        listing.take()?.capture.cancel()
+        clear(pictures.keys)
         held.removeAll()
         failed = []
     }
 
-    private func clear(_ slots: [SwitcherThumbnail.Slot]) { slots.forEach { slot in pictures[slot]?.outcome = nil } }
+    private func clear(_ slots: some Sequence<SwitcherThumbnail.Slot>) { slots.forEach { slot in pictures[slot]?.outcome = nil } }
 
     // --- [CAPTURE]
 
@@ -162,6 +170,7 @@ struct SwitcherThumbnailDemand: Equatable {
         case let request?:
             let task = Task(priority: quality == .preview ? .userInitiated : .utility) { [weak self] in
                 let outcome = await self?.outcome(of: request)
+                try Task.checkCancellation()
                 self?.finish(request, with: outcome)
             }
             running[quality] = (request, task)
@@ -175,9 +184,10 @@ struct SwitcherThumbnailDemand: Equatable {
             case (.preview, let demand?): try await clock.sleep(for: demand.value.limits.previewDelay)
             case (.preview, nil), (.tile, _): ()
             }
-            let outcome = await capture(covering: request.source)?.value(request)
             try Task.checkCancellation()
-            return outcome
+            let capture = await capture(covering: request.source)?.value
+            try Task.checkCancellation()
+            return await capture?(request)
         } catch { return nil }
     }
 
@@ -195,27 +205,21 @@ struct SwitcherThumbnailDemand: Equatable {
 
     private func finish(_ request: SwitcherThumbnail, with outcome: Outcome?) {
         running[request.quality] = nil
-        switch outcome {
-        case let outcome?: settle(request, with: outcome)
-        case nil: ()
-        }
-        advance(request.quality)
-    }
-
-    private func settle(_ request: SwitcherThumbnail, with outcome: Outcome) {
-        let picture = picture(of: request.source.target, request.quality)
+        defer { advance(request.quality) }
         switch outcome {
         case .noPermission:
             isDenied = true
             forget()
         case .captured(let image) where image.bytesPerRow * image.height <= demand?.value.limits.bytes ?? 0:
             let gone = held.insert((request, image.bytesPerRow * image.height), forKey: request.slot).filter { left in held.peek(left.key) == nil }
-            picture.outcome = outcome
-            failed.formUnion(gone.map(\.value.request))
-            clear(gone.map(\.key))
+            picture(of: request.source.target, request.quality).outcome = outcome
+            failed.formUnion(gone.lazy.map(\.value.request))
+            clear(gone.lazy.map(\.key))
         case .captured, .noFrame:
+            let picture = picture(of: request.source.target, request.quality)
             failed.insert(request)
             picture.outcome = picture.outcome ?? .noFrame
+        case nil: ()
         }
     }
 }

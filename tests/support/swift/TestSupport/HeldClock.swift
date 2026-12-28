@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,11 +15,20 @@ public final class HeldClock: Clock {
 
     public var now: ContinuousClock.Instant { instant.withLock(\.self) }
 
-    public func advance(by duration: Duration) { instant.withLock { now in now += duration } }
+    public func advance(by duration: Duration) { instant.withLock { now in now += max(.zero, duration) } }
 
     public func sleep(until deadline: ContinuousClock.Instant, tolerance _: Duration?) async throws {
-        try await pause(now.duration(to: deadline))
         try Task.checkCancellation()
-        instant.withLock { now in now = max(now, deadline) }
+        switch now.duration(to: deadline) {
+        case ...Duration.zero: return
+        case let remaining:
+            try await pause(remaining)
+            try instant.withLock { now in
+                try Task.checkCancellation()
+                now = max(now, deadline)
+            }
+        }
     }
 }
+
+extension Task where Success == Never, Failure == Never { package static func waitForCancellation() async throws(CancellationError) -> Never { try await Deferred<Never, Never>().value() } }

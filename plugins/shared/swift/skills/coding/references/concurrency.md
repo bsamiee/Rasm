@@ -113,21 +113,24 @@ func raceWithDeadline<Value: Sendable, E: Error>(
 - Deadlines on local work (a child process, a socket peer) take `SuspendingClock`, as `ContinuousClock` counts sleep and fails them on wake
 - Compare the work's finish instant with the deadline when policy depends on timing. Omit the timer's result when its sleep is cancelled
 - Ordered concurrent mapping refills one slot per completion. Return a complete result on success and model skipped work when admission can stop early
-- `addImmediateTask` and `addImmediateTaskUnlessCancelled` run a child to its first suspension before they return
+- `addImmediateTask` runs a child until it suspends or finishes. An executor hop can suspend it before the body starts
+- `addImmediateTaskUnlessCancelled` returns `false` without starting a child when the group is already cancelled
 - `group.first(where:)` in a group closure isolated to an actor fails as a data race, so a `MainActor` default needs a `nonisolated` race function
 - Queues counting a running call at its arrival free that place in one `defer`, cancelled before its start included, or lost places stop the queue
 - Bounded-width task groups seed `min(limit, items.count)` initial tasks, then submit one pending item per completed child
 
 ## [05]-[CANCELLATION_SHIELDS_AND_THROWING_TEARDOWN]
 
-`withTaskCancellationShield` hides task cancellation flags inside its scope so mandatory cleanup runs uninterrupted while leaving the outer `Task` cancelled. `defer` bodies cannot throw, so a cleanup that can fail (a temporary folder, a descriptor) runs shielded after a `Result` captures the body outcome, and `combine:` keeps both failures:
+For nonthrowing cleanup in an async scope, register `defer { await session.finish() }` after acquisition. Swift awaits cleanup on return and throw. Use `withTaskCancellationShield` when cleanup must ignore cancellation of the enclosing task.
+
+Errors cannot escape `defer`. When teardown can fail, capture both outcomes so `combine` can preserve both errors.
 
 ```swift
 func withTeardown<Value, Failure: Error>(
     body: () async throws(Failure) -> Value, teardown: () async throws(Failure) -> Void, combine: (Failure, Failure) -> Failure
 ) async throws(Failure) -> Value {
-    let outcome = await Result { () async throws(Failure) in try await body() }
-    let cleanup = await withTaskCancellationShield { await Result { () async throws(Failure) in try await teardown() } }
+    let outcome = await Result(catching: body)
+    let cleanup = await withTaskCancellationShield { await Result(catching: teardown) }
     return switch (outcome, cleanup) {
     case (.success(let value), .success): value
     case (.failure(let failure), .success), (.success, .failure(let failure)): throw failure
@@ -136,10 +139,8 @@ func withTeardown<Value, Failure: Error>(
 }
 ```
 
-- Cleanup failures replacing the body's lose the cause a caller acts on, so `combine:` builds one failure holding both
-
-- Inside `withTaskCancellationShield`, `Task.isCancelled` reads `false` and `clock.sleep` completes normally
-- Child tasks spawned directly inside a shield begin uncancelled; `group.cancelAll()` still cancels children inside that group
+- `Task.isCancelled` reads `false` inside the shield. Cancellation remains observable after the shield ends
+- Shields block automatic cancellation of children created inside them. Explicit `group.cancelAll()` still cancels the group's children
 
 ## [06]-[CALLBACK_BRIDGES]
 
@@ -202,16 +203,16 @@ final class Frame {
 
 ## [08]-[ISOLATION_DEFAULTS]
 
-Target settings (`swift:build`), protocols, and superclasses decide where unmarked declarations run:
+Target settings supply isolation defaults. File defaults override the target, and explicit isolation on a declaration overrides both.
 
 | [INDEX] | [DEFAULT]                           | [UNMARKED_DECLARATIONS]                                   |
 | :-----: | :---------------------------------- | :-------------------------------------------------------- |
 |  [01]   | `NonisolatedNonsendingByDefault`    | Nonisolated `async` functions run on their caller's actor |
 |  [02]   | `InferIsolatedConformances`         | Conformances of isolated types hold on their actor        |
-|  [03]   | `.defaultIsolation(MainActor.self)` | Every declaration of the target runs on `MainActor`       |
-|  [04]   | `@MainActor` protocol or superclass | Members of a type whose declaration lists it run there    |
+|  [03]   | `.defaultIsolation(MainActor.self)` | Target defaults to `MainActor`                            |
+|  [04]   | `@MainActor` protocol or superclass | Can supply main actor isolation to the type               |
 
-- `nonisolated struct Model: Codable` decodes off the main actor under a `MainActor` default, where a plain one conforms on `MainActor`
+- Under a `MainActor` default, `nonisolated struct Model: Codable` lets callers decode without main actor isolation
 - Nonisolated `async` functions read their caller's actor as `#isolation`, and a `withTaskGroup` body only by capturing an `isolated` parameter
 - `@concurrent` implies `nonisolated` and cannot combine with `@MainActor`, `isolated` parameters, or `@isolated(any)`
 - Actors conform to global-actor-isolated protocols and infer no `@MainActor` from a protocol or property wrapper, so their statics stay nonisolated

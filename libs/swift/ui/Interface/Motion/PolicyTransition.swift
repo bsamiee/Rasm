@@ -90,7 +90,8 @@ public struct TurnTransition: Transition, Sendable {
     let perspective: CGFloat
 
     func body(content: Content) -> some View {
-        content.rotation3DEffect(angle, axis: (x: axis == .horizontal ? 1 : 0, y: axis == .vertical ? 1 : 0, z: 0), anchor: anchor, perspective: perspective).opacity(abs(angle.degrees) < 90 ? 1 : 0)
+        let rotation: (x: CGFloat, y: CGFloat, z: CGFloat) = axis == .horizontal ? (1, 0, 0) : (0, 1, 0)
+        content.rotation3DEffect(angle, axis: rotation, anchor: anchor, perspective: perspective).opacity(abs(angle.degrees) < 90 ? 1 : 0)
     }
 }
 
@@ -104,8 +105,8 @@ public struct ExposureTransition: Transition, Sendable {
     fileprivate let isOpaque: Bool
 
     public func body(content: Content, phase: TransitionPhase) -> some View {
-        let rests = phase.isIdentity
-        content.saturation(rests ? 1 : saturation).contrast(rests ? 1 : contrast).brightness(rests ? 0 : brightness).blur(radius: rests ? 0 : blur, opaque: isOpaque)
+        let (saturation, contrast, brightness, blur) = phase.isIdentity ? (1, 1, 0, 0) : (self.saturation, self.contrast, self.brightness, self.blur)
+        content.saturation(saturation).contrast(contrast).brightness(brightness).blur(radius: blur, opaque: isOpaque)
     }
 }
 

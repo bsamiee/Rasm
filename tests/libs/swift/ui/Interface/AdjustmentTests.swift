@@ -66,9 +66,9 @@ struct NumericScaleTests {
         #expect(NumericScale(in: 0...10, step: 1).advance(2.2, by: 0.1) == 2.3)
     }
 
-    @Test(arguments: [(-0.3, 0.0), (0.6, 1), (4.3, 4.5), (4.9, 4.5), (4.96, 5)]) func aNeutralValueDrawsInWhatComesNearAndIsAStop(value: Double, expected: Double) {
-        #expect(NumericScale(in: -10...10, step: 1, neutral: value < 4 ? 0 : 4.5, neutralReach: 0.45).snap(value) == expected)
-    }
+    @Test(arguments: [(-0.3, 0.0, 0.0), (0.6, 0, 1), (4.3, 4.5, 4.5), (4.9, 4.5, 4.5), (4.96, 4.5, 5)]) func aNeutralValueDrawsInWhatComesNearAndIsAStop(
+        value: Double, neutral: Double, expected: Double
+    ) { #expect(NumericScale(in: -10...10, step: 1, neutral: neutral, neutralReach: 0.45).snap(value) == expected) }
 
     @Test func aNarrowedScaleKeepsTheStopsOfTheWholeOne() {
         let scale = NumericScale(in: 0...10, step: 3).restricted(to: 2...8)
@@ -201,17 +201,12 @@ struct AdjustmentTests {
         #expect(drag(adjustment([steps], .steps(every: 10)), SIMD2(50, 0), from: 40, to: 50, modifiers: .option).x == 50.1)
     }
 
-    @Test func aPressMovesTheNearestThumbOfARange() {
-        let range = adjustment([steps, steps], .position())
-        #expect(drag(range, SIMD2(20, 80), from: 30, to: 30) == SIMD2(30, 80))
-        #expect(drag(range, SIMD2(20, 80), from: 90, to: 90) == SIMD2(20, 90))
-    }
-
-    @Test func thumbsAtOnePlacePartInTheDirectionOfTheDrag() {
-        let range = adjustment([steps, steps], .position())
-        #expect(drag(range, SIMD2(50, 50), from: 50, to: 70) == SIMD2(50, 70))
-        #expect(drag(range, SIMD2(50, 50), from: 50, to: 30) == SIMD2(30, 50))
-    }
+    @Test(
+        arguments: [(SIMD2(20, 80), 30, 30, SIMD2(30, 80)), (SIMD2(20, 80), 90, 90, SIMD2(20, 90)), (SIMD2(50, 50), 50, 70, SIMD2(50, 70)), (SIMD2(50, 50), 50, 30, SIMD2(30, 50))]
+            as [(SIMD2<Double>, CGFloat, CGFloat, SIMD2<Double>)]) func aDragMovesTheNearestThumbAndSeparatesOverlappingThumbs(
+            values: SIMD2<Double>, start: CGFloat, end: CGFloat, expected: SIMD2<Double>
+        )
+    { #expect(drag(adjustment([steps, steps], .position()), values, from: start, to: end) == expected) }
 
     @Test func aRangeKeepsItsLeastSpan() {
         #expect(SIMD2(20.0, 80.0).limits(on: NumericScale(in: 0...100, step: 1), leastSpan: 10) == [0...70, 30...100])
@@ -230,77 +225,72 @@ struct AdjustmentTests {
 }
 
 @MainActor struct EditTests {
-    @MainActor private final class Store {
-        var value = 1.0
-        var binding: Binding<Double> { Binding(get: { self.value }, set: { self.value = $0 }) }
-    }
+    @Binding(storing: 1.0) private var value: Double
 
     @Test func aCancelledEditGivesBackWhereItBegan() {
-        let store = Store()
-        var edit = Edit(of: store.binding, commit: .continuously)
+        var edit = Edit(of: $value, commit: .continuously)
         edit.write(5)
-        #expect(store.value == 5)
+        #expect(value == 5)
         edit.end(reverting: true)
-        #expect(store.value == 1)
+        #expect(value == 1)
     }
 
     @Test func anEditThatCommitsAtItsEndWritesOnce() {
-        let store = Store()
-        var edit = Edit(of: store.binding, commit: .atEnd)
+        var writes: [Double] = []
+        let source = Binding(get: { writes.last ?? value }, set: { writes.append($0) })
+        var edit = Edit(of: source, commit: .atEnd)
+        edit.write(3)
         edit.write(5)
-        #expect(store.value == 1)
+        #expect(writes.isEmpty)
         #expect(edit.value == 5)
         edit.end(reverting: false)
-        #expect(store.value == 5)
+        #expect(writes == [5])
     }
 
     @Test func aChangeMadeElsewhereWinsOverTheEdit() {
-        let store = Store()
-        var edit = Edit(of: store.binding, commit: .continuously)
+        var edit = Edit(of: $value, commit: .continuously)
         edit.write(5)
-        store.value = 9
+        value = 9
         edit.write(6)
-        #expect(store.value == 9)
+        #expect(value == 9)
         #expect(edit.end(reverting: true) == nil)
-        #expect(store.value == 9)
+        #expect(value == 9)
     }
 
     @Test func anEditIsUndoneInOneStepAndDoneAgain() throws {
-        let (store, manager) = (Store(), UndoManager())
-        var edit = Edit(of: store.binding, commit: .continuously)
+        let manager = UndoManager()
+        var edit = Edit(of: $value, commit: .continuously)
         edit.write(5)
         edit.write(7)
         let previous = try #require(edit.end(reverting: false))
-        manager.registerUndo(to: previous, in: store.binding, named: "Change Value")
+        manager.registerUndo(to: previous, in: $value, named: "Change Value")
         #expect(manager.undoActionName == "Change Value")
         manager.undo()
-        #expect(store.value == 1)
+        #expect(value == 1)
         manager.redo()
-        #expect(store.value == 7)
+        #expect(value == 7)
         manager.undo()
-        #expect(store.value == 1)
+        #expect(value == 1)
     }
 
     @Test func aValueSetDuringAnEditLeavesTheEditToTheHandThatHoldsIt() {
-        let store = Store()
         var edit: Edit<Double>?
         let session = EditSession<Double>(
-            read: { (edit?.value ?? store.value, edit?.origin) }, begin: { edit = Edit(of: store.binding, commit: .continuously) }, write: { edit?.write($0) },
+            read: { (edit?.value ?? value, edit?.origin) }, begin: { edit = Edit(of: $value, commit: .continuously) }, write: { edit?.write($0) },
             finish: { reverting in edit.take()?.end(reverting: reverting) })
         session.begin()
         session.set(7)
         session.write(8)
-        #expect(store.value == 8)
+        #expect(value == 8)
         session.end(reverting: true)
-        #expect(store.value == 1)
+        #expect(value == 1)
         session.set(3)
-        #expect(store.value == 3)
+        #expect(value == 3)
         #expect(!session.isActive)
     }
 
     @Test func anEditThatChangesNothingLeavesNoStep() {
-        let store = Store()
-        var edit = Edit(of: store.binding, commit: .continuously)
+        var edit = Edit(of: $value, commit: .continuously)
         edit.write(5)
         edit.write(1)
         #expect(edit.end(reverting: false) == nil)
@@ -308,15 +298,10 @@ struct AdjustmentTests {
 }
 
 @MainActor struct WholeNumberTests {
-    @MainActor private final class Store {
-        var value: UInt8 = 7
-        var binding: Binding<UInt8> { Binding(get: { self.value }, set: { self.value = $0 }) }
-    }
-
     @Test(arguments: [(41.6, 42), (300, 255), (-4, 0), (.infinity, 255), (.nan, 7)] as [(Double, UInt8)]) func aWholeNumberTakesTheNearestItCanHold(written: Double, held: UInt8) {
-        let store = Store()
-        store.binding.real.wrappedValue = written
-        #expect(store.value == held)
+        @Binding(storing: 7) var value: UInt8
+        $value.real.wrappedValue = written
+        #expect(value == held)
     }
 }
 

@@ -1,4 +1,3 @@
-internal import Algorithms
 public import CoreGraphics
 public import Foundation
 internal import MemberwiseInit
@@ -18,7 +17,7 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
     case stops
 
     func mark(at value: Double, on scale: NumericScale) -> Double? {
-        let isEnd = [scale.range.lowerBound, scale.range.upperBound, scale.neutral].contains(value)
+        let isEnd = scale.isEndOrNeutral(value)
         return switch self {
         case .off: nil
         case .ends: isEnd ? value : nil
@@ -62,7 +61,7 @@ public struct AdjustableAxis: ~Sendable {
 
     public init(
         _ title: LocalizedStringResource, on scale: NumericScale, limits: ClosedRange<Double>? = nil, format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number, unit: Text? = nil
-    ) { self.init(Text(title), on: scale, limits: limits, format: format as any NumericFormatStyle, unit: unit) }
+    ) { self.init(Text(title), on: scale, limits: limits, format: format, unit: unit) }
 
     func along(_ axis: Axis) -> Self {
         var part = self
@@ -79,7 +78,7 @@ struct AdjustmentTrack: Equatable {
     init(in area: CGRect, of size: CGSize, along axis: Axis, isReversed: Bool, layoutDirection: LayoutDirection) {
         let isMirrored = axis == .horizontal && layoutDirection == .rightToLeft
         (start, length) = axis == .horizontal ? (isMirrored ? size.width - area.maxX : area.minX, area.width) : (area.minY, area.height)
-        isBackward = (axis == .horizontal ? isMirrored : true) != isReversed
+        isBackward = (axis == .vertical || isMirrored) != isReversed
     }
 
     func fraction(at position: CGFloat) -> Double {
@@ -92,10 +91,16 @@ struct AdjustmentTrack: Equatable {
 
 @MemberwiseInit struct Adjustment {
     struct Hold: Equatable {
-        var parts: [Int]
-        var cursor: SIMD2<Double>
+        let parts: [Int]
+        let cursor: SIMD2<Double>
         var offset: CGFloat = 0
         var isStill = true
+
+        fileprivate func updating(_ values: SIMD2<Double>, by move: (Int) -> (cursor: Double, value: Double)) -> (hold: Self, values: SIMD2<Double>) {
+            func component(_ index: Int) -> (cursor: Double, value: Double) { parts.contains(index) ? move(index) : (cursor[index], values[index]) }
+            let (first, second) = (component(0), component(1))
+            return (Self(parts: parts, cursor: SIMD2(first.cursor, second.cursor), offset: offset, isStill: isStill), SIMD2(first.value, second.value))
+        }
     }
 
     let parts: [AdjustableAxis]
@@ -119,12 +124,12 @@ struct AdjustmentTrack: Equatable {
     // --- [HOLDING]
 
     func thumb(near point: CGPoint, values: SIMD2<Double>) -> (part: Int, offset: CGFloat)? {
-        let thumbs = parts.indices.map { part in (part: part, offset: track(of: part).position(at: parts[part].scale.fraction(of: values[part])) - point[parts[part].axis]) }
+        let thumbs = parts.indices.lazy.map { part in (part: part, offset: track(of: part).position(at: parts[part].scale.fraction(of: values[part])) - point[parts[part].axis]) }
         return thumbs.filter { abs($0.offset) <= thumbRadius }.min { left, right in abs(left.offset) < abs(right.offset) }
     }
 
     func hold(at point: CGPoint, values: SIMD2<Double>) -> Hold {
-        let fractions = parts.indices.map { part in parts[part].scale.fraction(of: values[part]) }
+        let fractions = parts.indices.lazy.map { part in parts[part].scale.fraction(of: values[part]) }
         switch (pointer, isRange, thumb(near: point, values: values)) {
         case (.steps, _, _), (.position, false, nil): return Hold(parts: Array(parts.indices), cursor: values)
         case (.position, false, let thumb?): return Hold(parts: Array(parts.indices), cursor: values, offset: parts.count == 1 ? thumb.offset : 0)
@@ -139,34 +144,32 @@ struct AdjustmentTrack: Equatable {
 
     func move(_ hold: Hold, with sample: Drag.Sample, values: SIMD2<Double>) -> (hold: Hold, values: SIMD2<Double>) {
         let factor = metrics.factor(for: sample.modifiers)
-        var next = (hold: hold, values: values)
-        next.hold.isStill = hold.isStill && hypot(sample.translation.width, sample.translation.height) < Drag.Configuration().minimumDistance
-        next.hold.parts = hold.parts.isEmpty ? partAhead(of: sample) : hold.parts
-        return next.hold.parts.reduce(into: next) { next, part in
+        let still = hold.isStill && hypot(sample.translation.width, sample.translation.height) < Drag.Configuration().minimumDistance
+        let next = Hold(parts: hold.parts.isEmpty ? partAhead(of: sample) : hold.parts, cursor: hold.cursor, offset: hold.offset, isStill: still)
+        return next.updating(values) { part in
             switch pointer {
             case .position:
                 let cursor = parts[part].scale.value(at: track(of: part).fraction(at: sample.location[parts[part].axis] + hold.offset))
-                (next.hold.cursor[part], next.values[part]) = (cursor, parts[part].admitted.resting(at: cursor, isFine: factor < 1))
-            case .steps:
-                (next.hold.cursor[part], next.values[part]) = push(part, from: hold.cursor[part], by: CGVector(dx: sample.delta.width, dy: sample.delta.height), factor: factor, value: values[part])
+                return (cursor, parts[part].admitted.resting(at: cursor, isFine: factor < 1))
+            case .steps: return push(part, from: hold.cursor[part], by: CGVector(dx: sample.delta.width, dy: sample.delta.height), factor: factor, value: values[part])
             }
         }
     }
 
     func runsAlong(_ delta: CGVector) -> Bool {
-        let axes = Set(parts.map(\.axis))
-        return axes.count > 1 || (abs(delta.dx) > abs(delta.dy) ? .horizontal : .vertical) == axes.first
+        let axis: Axis = abs(delta.dx) > abs(delta.dy) ? .horizontal : .vertical
+        return parts.contains { $0.axis == axis }
     }
 
     func scroll(_ hold: Hold, by event: WheelEvent, factor: Double, values: SIMD2<Double>) -> (hold: Hold, values: SIMD2<Double>) {
         let direction: Double = event.isDirectionInvertedFromDevice ? 1 : -1
         let movement = CGVector(dx: event.delta.dx * direction, dy: event.delta.dy * direction)
-        return hold.parts.reduce(into: (hold, values)) { next, part in
+        return hold.updating(values) { part in
             switch event.unit {
-            case .points: (next.hold.cursor[part], next.values[part]) = push(part, from: hold.cursor[part], by: movement, factor: factor, value: values[part])
+            case .points: return push(part, from: hold.cursor[part], by: movement, factor: factor, value: values[part])
             case .lines:
-                next.values[part] = parts[part].admitted.advance(values[part], by: Double(forward(movement, along: parts[part].axis).rounded(.awayFromZero)) * (isReversed ? -factor : factor))
-                next.hold.cursor[part] = next.values[part]
+                let value = parts[part].admitted.advance(values[part], by: Double(forward(movement, along: parts[part].axis).rounded(.awayFromZero)) * (isReversed ? -factor : factor))
+                return (value, value)
             }
         }
     }
@@ -183,10 +186,14 @@ struct AdjustmentTrack: Equatable {
             case .end: (nil, .infinity)
             case .home: (nil, -.infinity)
             }
-        let hasOneAxis = Set(parts.map(\.axis)).count == 1
+        let hasOneAxis = parts.allSatisfy { $0.axis == parts.first?.axis }
         let targets = parts.indices.filter { index in (part ?? index) == index && (axis.map { hasOneAxis || parts[index].axis == $0 } ?? parts[index].scale.isBounded) }
-        return targets.isEmpty
-            ? nil : targets.reduce(into: values) { values, index in values[index] = parts[index].admitted.advance(values[index], by: isReversed && axis == parts[index].axis ? -steps : steps) }
+        let moved = Hold(parts: targets, cursor: values).updating(values) { index in
+            let part = parts[index]
+            let value = part.admitted.advance(values[index], by: isReversed && axis == part.axis ? -steps : steps)
+            return (value, value)
+        }
+        return targets.isEmpty ? nil : moved.values
     }
 
     private var isReversed: Bool {

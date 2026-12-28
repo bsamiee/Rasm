@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CustomDump
 internal import Encoding
 internal import Fixtures
@@ -55,7 +56,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         let device = try GPU.current.device
         let pipeline = try await PipelineLibrary(device: device).pipeline(for: ComputeRequest("signal_color"))
         let bindings = try #require(pipeline.reflection?.bindings)
-        #expect(zip(bindings, pipeline.reflection?.bindings ?? []).allSatisfy { first, second in first === second }, "Metal makes new bindings per read, so no layout is ever found again")
+        #expect(bindings.elementsEqual(pipeline.reflection?.bindings ?? []) { first, second in first === second }, "Metal makes new bindings per read, so no layout is ever found again")
         let grown = GrownColor(color: Signal_color(color: .zero), seed: 0)
         #expect(throws: RenderingError.unmet(.recordSize(binding: "parameters", host: 20, shader: 16))) {
             try ReflectedArguments(bindings.filter { $0.type == .buffer && $0.index == 0 }, arguments: [.buffer(0): .value(grown)], stages: .dispatch, device: device)
@@ -144,7 +145,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         let library = try PipelineLibrary(device: GPU.current.device)
         let pipelines: [any MTLComputePipelineState] = try await withThrowingTaskGroup(of: (any MTLComputePipelineState).self) { group in
             (0..<8).forEach { _ in group.addTask { try await library.pipeline(for: ComputeRequest("signal_color")) } }
-            return try await group.reduce(into: []) { pipelines, pipeline in pipelines.append(pipeline) }
+            return try await Array(group)
         }
         #expect(Set(pipelines.map(ObjectIdentifier.init)).count == 1)
     }

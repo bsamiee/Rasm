@@ -1,3 +1,4 @@
+internal import Algorithms
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -32,8 +33,10 @@ public enum ImageExtremum: Equatable, Sendable {
         (descriptor.textureType, descriptor.pixelFormat, descriptor.width, descriptor.height, descriptor.arrayLength) = (.type2DArray, .rgba32Float, source.width, source.height, 2)
         (descriptor.storageMode, descriptor.usage) = (.private, [.shaderRead, .shaderWrite])
         let runs = try target.device.texture(descriptor)
-        let held = try drawn.dropLast().map { _ throws(RenderingError) in try ImageGPU.surface(source) }
-        return zip(zip([source] + held, held + [target]), drawn).flatMap { planes, line in
+        let intermediate = drawn.dropLast()
+        let held = try intermediate.prefix(2).map { _ throws(RenderingError) in try ImageGPU.surface(source) }
+        let pictures = [source] + held.cycled().prefix(intermediate.count) + [target]
+        return zip(pictures.adjacentPairs(), drawn).flatMap { planes, line in
             let sweeps = MTLSize(width: line.down == 0 ? 1 : source.width, height: line.down == 0 ? source.height : 1, depth: 2)
             return [
                 ImageGPU.kernel("extremum_runs", into: runs, reading: [planes.0], buffers: [.value(line)], grid: .threads(sweeps)),
@@ -132,12 +135,11 @@ public enum ImageHoles: Sendable {
             return try ImageGPU.surface(source, width: side(target.width), height: side(target.height))
         }
         let levels = try (0...count).map(plane)
-        let joined = try (0..<count).map(plane)
-        let reductions = zip(levels, levels.dropFirst()).map { finer, coarse in ImageGPU.kernel("interpolation_reduced", into: coarse, reading: [finer]) }
-        let joins = (0..<count).reversed().map { level in ImageGPU.kernel("interpolation_joined", into: joined[level], reading: [levels[level], level == count - 1 ? levels[count] : joined[level + 1]])
-        }
+        let joined = chain(try (0..<count).map(plane), levels.suffix(1))
+        let reductions = levels.adjacentPairs().map { finer, coarse in ImageGPU.kernel("interpolation_reduced", into: coarse, reading: [finer]) }
+        let joins = zip(levels.dropLast().reversed(), joined.adjacentPairs().reversed()).map { level, pair in ImageGPU.kernel("interpolation_joined", into: pair.0, reading: [level, pair.1]) }
         return [ImageGPU.kernel("hole_surround", into: levels[0], reading: [source, holes])] + reductions + joins + [
-            ImageGPU.kernel("holes_filled", into: target, reading: [source, joined.first ?? levels[0], holes])
+            ImageGPU.kernel("holes_filled", into: target, reading: [source, joined.first, holes])
         ]
     }
 }
@@ -152,17 +154,20 @@ public enum ImageHoles: Sendable {
         try RenderingError.require(matte.width == target.width && matte.height == target.height, .matchingExtent)
         try RenderingError.require(smoothness.isFinite && smoothness > 0 && edgeWeight.isFinite && edgeWeight >= 0 && (1...64).contains(sweeps), .parameters)
         let count = Int.bitWidth - max(target.width, target.height).leadingZeroBitCount
-        let steps = (0..<count).reversed().flatMap { level in Array(repeating: level, count: level > 5 ? 3 * sweeps : sweeps) }
-        let planes = try steps.map { level throws(RenderingError) in
+        let planes = try (0..<count).reversed().map { level throws(RenderingError) in
             let (width, height) = (max(1, target.width >> level), max(1, target.height >> level))
-            return (front: try ImageGPU.surface(source, width: width, height: height), back: try ImageGPU.surface(source, width: width, height: height))
-        }
-        let estimates = zip([(front: source, back: source)] + planes, planes).enumerated().map { index, pair in
+            let iterations = level > 5 ? 3 * sweeps : sweeps
+            let pairs = try (0..<min(iterations, 2)).map { _ throws(RenderingError) in
+                (front: try ImageGPU.surface(source, width: width, height: height), back: try ImageGPU.surface(source, width: width, height: height))
+            }
+            return pairs.cycled().prefix(iterations)
+        }.flatMap(\.self)
+        let estimates = chain(CollectionOfOne((front: source, back: source)), planes).adjacentPairs().enumerated().map { index, pair in
             ImageGPU.kernel(
                 "foreground_estimate", into: pair.1.front, alsoWriting: [pair.1.back], reading: [source, matte, pair.0.front, pair.0.back],
                 buffers: [.value(Foreground_estimate(smoothness: smoothness, edge_weight: edgeWeight, refined: index > 0 ? 1 : 0))])
         }
-        return estimates + [ImageGPU.kernel("foreground_matted", into: target, reading: [planes[planes.count - 1].front, matte])]
+        return estimates + [ImageGPU.kernel("foreground_matted", into: target, reading: [planes.last?.front, matte])]
     }
 }
 

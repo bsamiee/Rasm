@@ -37,11 +37,7 @@ internal import MemberwiseInit
 
     public static func current() -> Self {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        let displays: [Display.ID] =
-            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online) }) {
-            case .success(let online): online
-            case .failure: [.main]
-            }
+        let displays = (try? Display.ids(.online)) ?? [.main]
         return Self(
             onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?["CGSSessionScreenIsLocked"] as? Bool == true, asleep: !displays.isEmpty && displays.allSatisfy(\.isAsleep),
             secureInput: CGEventSource.isSecureInputEnabled ? .current() : nil)

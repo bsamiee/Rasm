@@ -47,7 +47,7 @@ public struct FindQuery: Hashable, Sendable {
         let limit: Duration
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.options == rhs.options && lhs.limit == rhs.limit && lhs.ranges == rhs.ranges && lhs.pattern.utf8.elementsEqual(rhs.pattern.utf8) && lhs.text.hasSameBytes(as: rhs.text)
+            lhs.options == rhs.options && lhs.limit == rhs.limit && lhs.ranges == rhs.ranges && lhs.pattern.hasSameBytes(as: rhs.pattern) && lhs.text.hasSameBytes(as: rhs.text)
         }
     }
 
@@ -97,7 +97,7 @@ public struct FindQuery: Hashable, Sendable {
     private var matchOptions: Set<FindOption> { options.subtracting([.wrapAround]) }
 
     fileprivate var currentSearch: Search? {
-        lastSearch.flatMap { search in !pattern.isEmpty && search.input.pattern.utf8.elementsEqual(pattern.utf8) && search.input.options == matchOptions ? search : nil }
+        lastSearch.flatMap { search in !pattern.isEmpty && search.input.pattern.hasSameBytes(as: pattern) && search.input.options == matchOptions && search.input.limit == timeLimit ? search : nil }
     }
 
     public var matches: [NSRange] { currentSearch?.matches ?? [] }
@@ -115,10 +115,7 @@ public struct FindQuery: Hashable, Sendable {
 
     @concurrent fileprivate func search(_ input: SearchInput) async -> Search? { resolve(input) }
 
-    public mutating func step(by offset: Int) {
-        let indices = Array(matches.indices)
-        selectedIndex = RovingFocus.step(in: indices, current: activeIndex, offset: offset, boundary: options.contains(.wrapAround) ? .wrap : .clamp)
-    }
+    public mutating func step(by offset: Int) { selectedIndex = RovingFocus.step(in: matches.indices, current: activeIndex, offset: offset, boundary: options.contains(.wrapAround) ? .wrap : .clamp) }
 
     @discardableResult public mutating func replace(in text: inout String, scope: Replacement = .active) -> (count: Int, lastInsertion: NSRange?) {
         let ranges = lastSearch.flatMap { search in
@@ -204,12 +201,15 @@ public struct FindQuery: Hashable, Sendable {
         let ranges = target.map { [$0] } ?? input.ranges ?? [NSRange(0..<input.text.utf16.count)]
         let clock = ContinuousClock()
         let deadline = clock.now + input.limit
-        return ranges.reduce((found: [], isComplete: true)) { scanned, range in
-            let remaining = scanned.isComplete ? deadline - clock.now : .zero
-            let (found, isComplete) = regex.matches(in: input.text, options: [.withTransparentBounds, .withoutAnchoringBounds], range: range, within: remaining)
-            let admitted = found.filter { hit in hit.range.upperBound <= range.upperBound && (target == nil || target == hit.range) }
-            return (scanned.found + admitted, scanned.isComplete && isComplete)
-        }
+        let batches = Array(
+            sequence(state: ranges[...]) { pending -> (found: [NSTextCheckingResult], isComplete: Bool)? in
+                pending.first.map { range in
+                    let (found, complete) = regex.matches(in: input.text, options: [.withTransparentBounds, .withoutAnchoringBounds], range: range, until: deadline, clock: clock)
+                    pending = complete ? pending.dropFirst() : []
+                    return (found.filter { hit in hit.range.upperBound <= range.upperBound && (target == nil || target == hit.range) }, complete)
+                }
+            })
+        return (batches.flatMap(\.found), batches.last?.isComplete ?? true)
     }
 
     fileprivate mutating func publish(_ search: Search?, advancing plan: ReplacementPlan? = nil) {

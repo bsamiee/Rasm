@@ -58,7 +58,7 @@ public final class BackdropLuminanceView: NSView {
             (probe.enabled, probe.windowServerAware, probe.allowsFilteredLuma) = (true, true, true)
             (probe.scale, probe.groupName, probe.opacity) = (0.5, UUID().uuidString, 0.01)
             (probe.lumaUpdateRate, probe.lumaSubrect) = (interval / .seconds(1), region)
-            probe.filters = [CAFilter(type: "colorMatrix")].compactMap(\.self)
+            probe.filters = [CAFilter(type: ca_filter_color_matrix())].compactMap(\.self)
             probe.delegate = reports
         case nil: reports.finish()
         }
@@ -83,7 +83,7 @@ public final class BackdropLuminanceView: NSView {
         watch?.cancel()
         silence = SilenceWatch()
         withdraw()
-        watch = unsafe window == nil ? nil : follow()
+        watch = unsafe window == nil || probe == nil ? nil : follow()
     }
 
     private func follow() -> Task<Void, Never> {
@@ -104,9 +104,13 @@ public final class BackdropLuminanceView: NSView {
 
     private func insert() {
         CATransaction.withoutActions {
-            probe?.frame = bounds
-            probe.map { probe in layer?.insertSublayer(probe, at: 0) }
-            probe?.tracksLuma = true
+            switch probe {
+            case let probe?:
+                probe.frame = bounds
+                layer?.insertSublayer(probe, at: 0)
+                probe.tracksLuma = true
+            case nil: ()
+            }
         }
         CATransaction.flush()
     }

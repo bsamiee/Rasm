@@ -3,8 +3,13 @@
 #ifdef __OBJC__
 #import <AppKit/NSGlassEffectView.h>
 #include <CoreFoundation/CFCGTypes.h>
+#include <CoreGraphics/CGColor.h>
+#include <CoreGraphics/CGColorSpace.h>
 #include <CoreGraphics/CGError.h>
 #include <CoreGraphics/CGWindow.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSObject.h>
+#import <Foundation/NSString.h>
 #include <MacTypes.h>
 #import <QuartzCore/CALayer.h>
 #include <objc/runtime.h>
@@ -68,6 +73,23 @@ __attribute__((objc_runtime_visible))
 @end
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#define CA_COLOR_FILTER(name, stem) SPI_WEAK_VALUE(NSString*, ca_filter_color_##name, kCAFilterColor##stem, @"color" #stem)
+CA_COLOR_FILTER(brightness, Brightness)
+CA_COLOR_FILTER(matrix, Matrix)
+CA_COLOR_FILTER(saturate, Saturate)
+#undef CA_COLOR_FILTER
+
+SPI_WEAK_VALUE(NSString*, ca_filter_gaussian_blur, kCAFilterGaussianBlur, @"gaussianBlur")
+SPI_WEAK_VALUE(NSString*, ca_filter_sdr_normalize, kCAFilterSDRNormalize, @"sdrNormalize")
+SPI_WEAK_VALUE(NSString*, ca_filter_variable_blur, kCAFilterVariableBlur, @"variableBlur")
+
+#define CA_FILTER_INPUT(name, stem) SPI_WEAK_VALUE(NSString*, ca_filter_input_##name, kCAFilterInput##stem, @"input" #stem)
+CA_FILTER_INPUT(amount, Amount)
+CA_FILTER_INPUT(mask_image, MaskImage)
+CA_FILTER_INPUT(normalize_edges, NormalizeEdges)
+CA_FILTER_INPUT(radius, Radius)
+#undef CA_FILTER_INPUT
 
 @interface CALayer (MacOSSPI)
 @property struct CACornerRadii cornerRadii;

@@ -169,7 +169,7 @@ package enum WheelDelivery {
 
     private func handles(_ event: NSEvent) -> Bool {
         switch event.type {
-        case .smartMagnify: receivers(under: hitView(of: event), at: event.locationInWindow).contains { receiver in receiver.input?.magnify(at: event.locationInWindow) == true }
+        case .smartMagnify: receivers(under: event.hitView, at: event.locationInWindow).contains { receiver in receiver.input?.magnify(at: event.locationInWindow) == true }
         default: WheelEvent(event).map { sample in sample.timing.timestamp.isFinite && handles(event, sample: sample) } ?? false
         }
     }
@@ -220,41 +220,33 @@ package enum WheelDelivery {
     }
 
     private func candidates(for event: NSEvent, sample: WheelEvent) -> Candidates? {
-        let hitView = hitView(of: event)
+        let hitView = event.hitView
         let targets = receivers(under: hitView, at: sample.locationInWindow).filter { receiver in receiver.input?.onDelivery != nil }
         let fallback = sample.timing.stage == .gesture(.began) && !sample.hasMotion ? hitView.map { NativeRoute(begin: event, responder: $0) } : nil
         return targets.isEmpty ? nil : Candidates(onset: sample, receivers: targets, fallback: fallback)
     }
 
-    private func hitView(of event: NSEvent) -> NSView? {
-        event.window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow) }
-    }
-
     private func receivers(under hitView: NSView?, at location: CGPoint) -> [Receiver] {
         let hitChain: [ObjectIdentifier: Int] =
             hitView.map { hit in Dictionary(uniqueKeysWithValues: sequence(first: hit) { view in unsafe view.superview }.enumerated().map { depth, view in (ObjectIdentifier(view), depth) }) } ?? [:]
-        let hits = receivers.values.reversed().compactMap { receiver -> (receiver: Receiver, hitDepth: Int?, zPath: [Int])? in
-            switch receiver.input?.view(at: location) {
-            case let view?:
+        let hits = receivers.values.reversed().compactMap { receiver in
+            receiver.input?.view(at: location).map { view in
                 let ownerDepth = (unsafe view.superview).flatMap { hitChain[ObjectIdentifier($0)] } ?? hitChain[ObjectIdentifier(view)]
-                return (receiver, ownerDepth, Self.zOrderPath(of: view))
-            case nil: return nil
+                return (receiver: receiver, hitDepth: ownerDepth, zPath: Self.zOrderPath(of: view))
             }
         }
-        return hits.sorted { lhs, rhs in Self.isInFront(lhs: (lhs.hitDepth, lhs.zPath), rhs: (rhs.hitDepth, rhs.zPath)) }.map(\.receiver)
+        return hits.sorted { lhs, rhs in
+            switch (lhs.hitDepth, rhs.hitDepth) {
+            case (let left?, let right?) where left != right: left < right
+            case (.some, nil): true
+            case (nil, .some): false
+            default: rhs.zPath.lexicographicallyPrecedes(lhs.zPath)
+            }
+        }.map(\.receiver)
     }
 
     private static func zOrderPath(of view: NSView) -> [Int] {
         Array(sequence(first: view) { current in unsafe current.superview }.compactMap { current -> Int? in (unsafe current.superview)?.subviews.firstIndex { $0 === current } }.reversed())
-    }
-
-    private static func isInFront(lhs: (hitDepth: Int?, zPath: [Int]), rhs: (hitDepth: Int?, zPath: [Int])) -> Bool {
-        switch (lhs.hitDepth, rhs.hitDepth) {
-        case (let left?, let right?) where left != right: left < right
-        case (.some, nil): true
-        case (nil, .some): false
-        default: zip(lhs.zPath, rhs.zPath).first { left, right in left != right }.map { left, right in left > right } ?? (lhs.zPath.count > rhs.zPath.count)
-        }
     }
 
     private func interrupt() {
@@ -354,6 +346,8 @@ private struct WheelSteps: ViewModifier {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSEvent { @MainActor var hitView: NSView? { window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(locationInWindow, from: nil) ?? locationInWindow) } } }
 
 extension View {
     public func onWheelScroll(_ onScroll: @escaping @MainActor (NSEvent, CGPoint) -> Bool) -> some View {

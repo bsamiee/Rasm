@@ -1,4 +1,4 @@
-import { Option, Schema, Struct } from 'effect';
+import { Match, Option, Schema, Struct } from 'effect';
 import { Shortcut } from '#/interface/shortcut';
 import { omitDefault } from '#/omit-default';
 
@@ -8,27 +8,37 @@ import { omitDefault } from '#/omit-default';
 
 const Point = Schema.Tuple([Schema.Finite, Schema.Finite]);
 const Frame = Schema.Tuple([Point, Point]);
-const Scalar = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame]);
-const scalars = [
-    Schema.TaggedStruct('bool', { value: Schema.Boolean }),
-    Schema.TaggedStruct('integer', { value: Schema.Finite }),
-    Schema.TaggedStruct('real', { value: Schema.Finite }),
-    Schema.TaggedStruct('text', { value: Schema.String }),
-    Schema.TaggedStruct('date', { value: Schema.String }),
-    Schema.TaggedStruct('url', { value: Schema.String }),
-    Schema.TaggedStruct('point', { value: Point }),
-    Schema.TaggedStruct('size', { value: Point }),
-    Schema.TaggedStruct('rect', { value: Frame }),
-    Schema.TaggedStruct('color', { red: Schema.Finite, green: Schema.Finite, blue: Schema.Finite, alpha: Schema.Finite }),
-    Schema.TaggedStruct('range', { location: Schema.Finite, length: Schema.Finite }),
-    Schema.TaggedStruct('refused', { error: Schema.Int }),
-] as const;
+const Scalar = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame, Schema.Struct({ date: Schema.String })]);
+const scalars = Schema.TaggedUnion({
+    bool: { value: Schema.Boolean },
+    real: { value: Schema.Finite },
+    ...Struct.Record(['integer', 'unsigned', 'text', 'date', 'url', 'data'], { value: Schema.String }),
+    ...Struct.Record(['point', 'size'], { value: Point }),
+    rect: { value: Frame },
+    color: Struct.Record(['red', 'green', 'blue', 'alpha'], Schema.Finite),
+    range: Struct.Record(['location', 'length'], Schema.Finite),
+    refused: { error: Schema.Int },
+    ...Struct.Record(['null', 'malformed', 'truncated', 'unresolved'], {}),
+});
 
-type AttributeValue<Reference> = (typeof scalars)[number]['Type'] | { readonly _tag: 'element'; readonly id: Reference } | { readonly _tag: 'list'; readonly values: readonly AttributeValue<Reference>[] } | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue<Reference>>> };
+type AttributeValue<Reference> =
+    | typeof scalars.Type
+    | { readonly _tag: 'element'; readonly id: Reference }
+    | { readonly _tag: 'list'; readonly values: readonly AttributeValue<Reference>[] }
+    | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue<Reference>>> }
+    | { readonly _tag: 'attributedText'; readonly value: { readonly text: string; readonly runs: readonly { readonly range: readonly [number, number]; readonly attributes: Readonly<Record<string, AttributeValue<Reference>>> }[] } };
 
 const attributeValue = <Reference>(reference: Schema.Codec<Reference>): Schema.Codec<AttributeValue<Reference>> => {
     const nested = Schema.suspend((): Schema.Codec<AttributeValue<Reference>> => value);
-    const value: Schema.Codec<AttributeValue<Reference>> = Schema.Union([...scalars, Schema.TaggedStruct('element', { id: reference }), Schema.TaggedStruct('list', { values: Schema.Array(nested) }), Schema.TaggedStruct('record', { fields: Schema.Record(Schema.String, nested) })]);
+    const fields = Schema.Record(Schema.String, nested);
+    const runs = Schema.Struct({ range: Schema.Tuple([Schema.Natural, Schema.Natural]), attributes: fields }).pipe(Schema.Array);
+    const value: Schema.Codec<AttributeValue<Reference>> = Schema.Union([
+        scalars,
+        Schema.TaggedStruct('element', { id: reference }),
+        Schema.TaggedStruct('list', { values: Schema.Array(nested) }),
+        Schema.TaggedStruct('record', { fields }),
+        Schema.TaggedStruct('attributedText', { value: Schema.Struct({ text: Schema.String, runs }) }),
+    ]);
     return value;
 };
 const AttributeValue = attributeValue(Schema.Int);
@@ -121,7 +131,11 @@ const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...cont
     Ref,
     Scalar,
     TextRange,
-    textOf: (value: typeof AttributeValue.Type | undefined): Option.Option<string> => (value?._tag === 'text' ? Option.some(value.value) : Option.none()),
+    textOf: Match.type<typeof AttributeValue.Type | undefined>().pipe(
+        Match.when({ _tag: 'text' }, ({ value }) => Option.some(value)),
+        Match.when({ _tag: 'attributedText' }, ({ value }) => Option.some(value.text)),
+        Match.orElse(() => Option.none<string>()),
+    ),
     WindowNumber,
 });
 

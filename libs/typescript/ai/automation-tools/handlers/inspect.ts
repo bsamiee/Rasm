@@ -5,10 +5,12 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import type { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
+import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import type { Handle } from '@rasm/mcp/handle';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, type Duration, Effect, Function, HashMap, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct } from 'effect';
-import type { Tool } from 'effect/ai';
+import { McpSchema, type Tool } from 'effect/ai';
 import type { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
 import { Target } from '#/target';
@@ -17,6 +19,7 @@ import { AutomationTools } from '#/tools';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type InspectParameters = Tool.Parameters<(typeof AutomationTools)['tools']['inspect']>;
+type TreeParameters = Predicate.Refinement.Out<typeof AutomationTools.isSemanticRead>;
 type Node = Parameters<InterfaceOutline['openers']>[0];
 interface ReadAfterEvent {
     readonly read: InterfaceOutline;
@@ -28,20 +31,42 @@ interface ReadAfterEvent {
 const sameElements = Schema.toEquivalence(InterfaceTree.mapFields(Struct.omit(['sequence'])));
 const sameState = Option.makeEquivalence(Schema.toEquivalence(Instance.State));
 
-const inspectPoint = Effect.fnUntraced(function* (target: ApplicationInterface, { in: container, space }: InspectParameters, point: typeof InterfaceElement.Point.Type) {
+const inspectionRoot = (target: ApplicationInterface, { in: address, at, space }: InspectParameters) => {
+    const { cases, guards } = InterfaceQuery.fields.root.schema;
+    const pathRoot = Effect.fnUntraced(function* (path: string) {
+        const node = yield* target.resolve(path);
+        const outline = yield* target.currentOrRead();
+        return yield* node.live && !HashMap.has(outline.sourcePaths, node.element.ref) ? Effect.succeed(cases.element.make({ ref: node.element.ref })) : AutomationError.of({ _tag: 'notOpen' }, path);
+    });
+    return at === undefined
+        ? Match.value(address).pipe(
+              Match.when(Predicate.isUndefined, () => Effect.succeed(cases.application.make({}))),
+              Match.when(Predicate.isString, pathRoot),
+              Match.orElse((ref) => Effect.succeed(Predicate.isNumber(ref) || !('_tag' in ref) ? cases.element.make({ ref }) : ref)),
+          )
+        : Effect.gen(function* () {
+              const windowOrPath = guards.window(address) ? address.id : address;
+              const toScreenPoint = yield* target.screenPointOf({ state: target.watched.state, container: Predicate.isObjectKeyword(windowOrPath) ? undefined : windowOrPath, space });
+              const { point, window } = yield* Effect.fromResult(toScreenPoint(at));
+              return cases.point.make({ at: point, ...window.pipe(Option.bindTo('window'), Option.getOrUndefined) });
+          });
+};
+
+const inspectHierarchy = Effect.fnUntraced(function* (target: ApplicationInterface, parameters: InspectParameters) {
     const client = yield* AutomationClient;
-    const { instance, state } = target.watched;
-    const toScreenPoint = yield* target.screenPointOf({ state, container, space });
-    const { point: screenPoint, window } = yield* Effect.fromResult(toScreenPoint(point));
-    const windowField = window.pipe(Option.bindTo('window'), Option.getOrUndefined);
-    const { matches, ...result } = yield* client.query({ instance, query: { root: { _tag: 'point', at: screenPoint, ...windowField }, attributes: ['AXRole', 'AXSubrole', 'AXIdentifier', 'AXTitle', 'AXDescription', 'AXHelp', 'AXPosition', 'AXSize', 'AXEnabled', 'AXFocused'] } });
-    const hits = yield* Effect.forEach(matches, (match) =>
-        client.actions({ instance, ref: match.reference }).pipe(
-            AutomationError.toResult,
-            Effect.map((actions) => ({ ...match, actions })),
+    const root = yield* inspectionRoot(target, parameters);
+    const { inspection, visited, limits } = yield* client.query({ instance: target.watched.instance, query: { root, inspection: parameters.inspection ?? {} } });
+    const { xml, ...capture } = yield* Effect.fromNullishOr(inspection);
+    yield* Option.fromUndefinedOr(xml).pipe(
+        Option.map((text) =>
+            ToolCall.use(({ addContent }) => {
+                const uri = `urn:uuid:${capture.root.session}#${capture.root.slot}`;
+                return addContent(McpSchema.EmbeddedResource.make({ resource: McpSchema.TextResourceContents.make({ uri, mimeType: 'application/xml', text }) }));
+            }),
         ),
+        Effect.transposeOption,
     );
-    return { hit: { ...result, at: screenPoint, ...windowField, matches: hits } };
+    return { inspection: { ...capture, visited, limits, ...(root._tag === 'point' && Struct.omit(root, ['_tag'])) } };
 });
 
 // --- [WAITING]
@@ -103,7 +128,7 @@ const scopeOf = (node: Node, page: Pick<typeof InterfaceTree.Scope.cases.rows.Ty
     );
 const isClosedOpener = (read: InterfaceOutline, node: Node) => node.live && node.element._tag === 'control' && node.element.opens !== undefined && !read.isOpen(node.element.opens);
 
-const readCurrent = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, { in: container, from = 0, wait }: InspectParameters) {
+const readCurrent = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, { in: container, from = 0, wait }: TreeParameters) {
     const { rows } = yield* AutomationTools.Limits;
     const currentNode = Option.gen(function* () {
         const outline = yield* wait === undefined ? before : Option.none();
@@ -122,7 +147,7 @@ const readCurrent = Effect.fnUntraced(function* (target: ApplicationInterface, b
     );
     return Option.flatten(answered);
 });
-const readWhole = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, { in: container, from = 0, wait }: InspectParameters) {
+const readWhole = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, { in: container, from = 0, wait }: TreeParameters) {
     const { rows } = yield* AutomationTools.Limits;
     const { read: outline, event } = yield* wait === undefined ? Effect.map(target.read(), (read): ReadAfterEvent => ({ read, event: Option.none() })) : awaitChange(target, before, wait);
     const read = yield* Predicate.isString(container) ? target.expand(outline, container) : Effect.succeed(outline);
@@ -165,7 +190,7 @@ const remember = Effect.fnUntraced(function* (target: ApplicationInterface, read
     return Array.groupBy(items, Struct.get('containerPath'));
 });
 
-const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, parameters: InspectParameters) {
+const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, parameters: TreeParameters) {
     const { from = 0, find, kind, unopened = false } = parameters;
     const isSearch = find !== undefined || kind !== undefined || unopened;
     const before = yield* target.current();
@@ -194,10 +219,10 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, p
     const cursorTools = cursor?._tag === 'custom' ? Option.toArray(read.map.toolsWithCursor(cursor.digest)).flatMap(Record.keys) : [];
     const next = Option.gen(function* () {
         const { ref, count } = yield* Option.filter(reading, InterfaceTree.Scope.isAnyOf(['rows']));
-        const { element } = yield* visibleOutline.get(ref);
+        const { element } = yield* (yield* scopedOutline).get(ref);
         const { total } = yield* Option.liftPredicate(element, InterfaceElement.isAnyOf(['control']));
         const listed = InterfaceOutline.rows(element);
-        return yield* (total === undefined ? listed >= count : total > from + listed) ? Option.some({ in: ref, from: from + listed }) : Option.none();
+        return yield* listed > 0 && (total === undefined ? listed >= count : total > from + listed) ? Option.some({ in: ref, from: from + listed }) : Option.none();
     });
     return {
         ...(!isSearch && Array.isReadonlyArrayEmpty(recalled) && { tree: Option.match(root, { onNone: () => visibleOutline.tree, onSome: ({ element }) => ({ ...visibleOutline.tree, elements: [element] }) }) }),
@@ -213,7 +238,7 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, p
 const inspect = Effect.fnUntraced(function* (parameters: InspectParameters): Effect.fn.Return<Tool.Success<(typeof AutomationTools)['tools']['inspect']>, Error, AutomationClient | InterfaceMaps | Handle | Target | Scope.Scope> {
     const { current, hostState } = yield* Target;
     const target = yield* current;
-    const result = yield* parameters.at === undefined ? inspectTree(target, parameters) : inspectPoint(target, parameters, parameters.at);
+    const result = yield* AutomationTools.isSemanticRead(parameters) ? inspectTree(target, parameters) : inspectHierarchy(target, parameters);
     return { ...result, ...(yield* hostState([target.watched.instance])) };
 }, Effect.scoped);
 

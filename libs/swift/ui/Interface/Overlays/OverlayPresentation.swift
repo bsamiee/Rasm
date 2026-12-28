@@ -25,6 +25,7 @@ extension Overlay {
         let content = OverlayContent()
         let origin: CGPoint?
         @ObservationIgnored private(set) weak var controller: OverlayController?
+        @ObservationIgnored private(set) var confirmation: Task<Void, Never>?
         @ObservationIgnored fileprivate var answer: (any Sendable)?
         @ObservationIgnored private var onEnd: (@MainActor (EndReason) -> Void)?
         @ObservationIgnored private let shown = Deferred<Bool, Never>()
@@ -42,7 +43,12 @@ extension Overlay {
 
         // --- [CONTROL]
 
-        public func update<Content: View>(@ContentBuilder _ content: @escaping @MainActor () -> Content) { self.content.update(content) }
+        public func update<Content: View>(@ContentBuilder _ content: @escaping @MainActor () -> Content) {
+            switch phase {
+            case .finished: break
+            default: self.content.update(content)
+            }
+        }
 
         public func dismiss(_ reason: DismissReason = .programmatic, animated: Bool = true) { controller?.dismiss(id, reason: reason, animated: animated) }
 
@@ -54,16 +60,38 @@ extension Overlay {
 
         func withdraw(animated: Bool) { controller?.withdraw(id, animated: animated) }
 
+        func confirmClose(_ reason: DismissReason, resolve: @escaping @MainActor (Bool) -> Void) {
+            switch (phase, overlay.shouldClose) {
+            case (.confirmingClose(reason), let shouldClose?):
+                confirmation = Task {
+                    do {
+                        try Task.checkCancellation()
+                        let closes = await shouldClose(reason)
+                        try Task.checkCancellation()
+                        resolve(closes)
+                    } catch { return }
+                }
+            default: break
+            }
+        }
+
         func enter(_ next: Phase) {
-            answer = phase.confirmingClose != nil && next.isLive && next.confirmingClose == nil ? nil : answer
+            switch phase {
+            case .confirmingClose where next.confirmingClose == nil:
+                confirmation.take()?.cancel()
+                answer = next.endReason == nil ? nil : answer
+            default: break
+            }
             phase = next
-            next.endReason.map { onEnd.take()?($0) }
             switch next {
             case .presented: shown.resolve(true)
+            case .dismissing(let reason): onEnd.take()?(reason)
             case .finished(let reason):
+                content.update { EmptyView() }
                 shown.resolve(false)
                 end.resolve(reason)
-            case .queued, .presenting, .confirmingClose, .dismissing: break
+                onEnd.take()?(reason)
+            case .queued, .presenting, .confirmingClose: break
             }
         }
     }
@@ -81,9 +109,13 @@ extension Overlay {
         }
 
         func value() async -> Output? {
+            defer { presentation.answer = nil }
             switch await presentation.ended() {
-            case .dismissed: presentation.answer as? Output
-            case .replaced, .replacementUnavailable, .timedOut, .overflowed, .ownerReleased, .invalidated, nil: nil
+            case .dismissed: return presentation.answer as? Output
+            case nil:
+                presentation.withdraw(animated: false)
+                return nil
+            case .replaced, .replacementUnavailable, .placementUnavailable, .timedOut, .overflowed, .ownerReleased, .invalidated: return nil
             }
         }
     }

@@ -10,32 +10,55 @@ public enum EditCommit: Hashable, CaseIterable, Sendable {
 }
 
 @MainActor struct Edit<Value: Equatable> {
-    private let source: Binding<Value>
+    fileprivate let source: Binding<Value>
     private let commit: EditCommit
     let origin: Value
-    private var accepted: Value
-    private var proposed: Value
+    private var latest: Value?
 
     init(of source: Binding<Value>, commit: EditCommit) {
         let value = source.wrappedValue
         (self.source, self.commit) = (source, commit)
-        (origin, accepted, proposed) = (value, value, value)
+        (origin, latest) = (value, value)
     }
 
-    var value: Value { commit == .atEnd ? proposed : source.wrappedValue }
-
-    private var isUndisturbed: Bool { source.wrappedValue == accepted || [source.wrappedValue, accepted].allSatisfy { value in ![value].contains(value) } }
-
-    mutating func write(_ value: Value) {
-        let isMine = isUndisturbed
-        source.commit(isMine && commit == .continuously ? value : source.wrappedValue)
-        (accepted, proposed) = isMine ? (source.wrappedValue, value) : (accepted, proposed)
+    static func matches(_ first: Value, _ second: Value) -> Bool {
+        func sameLanes<Vector: SIMD>(_ lhs: Vector) -> Bool { (second as? Vector).map { rhs in lhs.indices.allSatisfy { Edit<Vector.Scalar>.matches(lhs[$0], rhs[$0]) } } ?? false }
+        return switch first {
+        case _ where first == second: true
+        case let scalar as any FloatingPoint: scalar.isNaN && (second as? any FloatingPoint)?.isNaN == true
+        case let vector as any SIMD: sameLanes(vector)
+        default: false
+        }
     }
+
+    var value: Value { commit == .atEnd ? undisturbed ?? source.wrappedValue : source.wrappedValue }
+
+    private var undisturbed: Value? {
+        switch (commit, latest) {
+        case (.atEnd, let proposed?) where Self.matches(source.wrappedValue, origin): proposed
+        case (.continuously, let accepted?) where Self.matches(source.wrappedValue, accepted): accepted
+        default: nil
+        }
+    }
+
+    private func store(_ value: Value, replacing previous: Value) -> Value {
+        (Self.matches(previous, value) ? nil : source)?.wrappedValue = value
+        return source.wrappedValue
+    }
+
+    mutating func write(_ value: Value) { latest = undisturbed.map { commit == .atEnd ? value : store(value, replacing: $0) } }
 
     @discardableResult func end(reverting: Bool) -> Value? {
-        let isMine = isUndisturbed
-        source.commit(isMine ? reverting ? origin : value : source.wrappedValue)
-        return isMine && source.wrappedValue != origin ? origin : nil
+        undisturbed.flatMap { latest in
+            let accepted =
+                switch (commit, reverting) {
+                case (.continuously, true): store(origin, replacing: latest)
+                case (.continuously, false): latest
+                case (.atEnd, true): origin
+                case (.atEnd, false): store(latest, replacing: origin)
+                }
+            return reverting || Self.matches(accepted, origin) ? nil : origin
+        }
     }
 }
 
@@ -48,15 +71,16 @@ public enum EditCommit: Hashable, CaseIterable, Sendable {
     var value: Value { read().value }
     var origin: Value? { read().origin }
     var isActive: Bool { origin != nil }
-    var binding: Binding<Value> { Binding(get: { value }, set: { set($0) }) }
+    var binding: Binding<Value> { Binding(get: { value }, set: { next, transaction in withTransaction(transaction) { set(next) } }) }
 
     func end(reverting: Bool = false) { finish(reverting) }
 
     func set(_ next: Value) {
-        switch (isActive, next == value) {
-        case (true, _): write(next)
-        case (false, true): break
-        case (false, false):
+        let (current, origin) = read()
+        switch origin {
+        case .some: write(next)
+        case nil where Edit.matches(next, current): break
+        case nil:
             begin()
             write(next)
             finish(false)
@@ -115,8 +139,8 @@ public enum EditCommit: Hashable, CaseIterable, Sendable {
     }
 
     private func settle(_ ended: Edit<Value>?, reverting: Bool) {
-        switch (ended?.end(reverting: reverting), undoableEdit) {
-        case (let previous?, let name?) where !isPart: undoManager?.registerUndo(to: previous, in: source, named: name)
+        switch (ended?.end(reverting: reverting), ended?.source, undoableEdit) {
+        case (let previous?, let binding?, let name?) where !isPart: undoManager?.registerUndo(to: previous, in: binding, named: name)
         default: ()
         }
     }

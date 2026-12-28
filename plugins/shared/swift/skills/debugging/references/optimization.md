@@ -1,6 +1,6 @@
 # [OPTIMIZATION]
 
-Covers programs that pass at `-Onone` and fail at `-O`, and compiler runs that crash. Optimizer passes rely on promises a program made, so most failures at `-O` are a broken promise and few are compiler defects.
+For programs that pass at `-Onone` and fail at `-O`, isolate the build change and inspect the assumptions behind the optimized code. For compiler crashes, start with the stack dump.
 
 ## [01]-[SEPARATION]
 
@@ -10,17 +10,17 @@ Release builds change more than optimization, so find which change matters first
 | :-----: | :-------------------------------------------------------------- | :---------------------------------------------------------- |
 |  [01]   | `swift build -Xswiftc -O`                                       | Optimizer, `#if DEBUG` code kept and `assert` dropped       |
 |  [02]   | `swift build -c release -Xswiftc -assert-config -Xswiftc Debug` | `assert` conditions, and text of each failed `precondition` |
-|  [03]   | `.unsafeFlags(["-Onone"])` in `swiftSettings` of one target     | Module that holds the defect                                |
-|  [04]   | `@_optimize(none)` on one function                              | Function that holds it, a probe to remove once it answers   |
+|  [03]   | `.unsafeFlags(["-Onone"])` in `swiftSettings` of one target     | Effect of optimizing that module                            |
+|  [04]   | `@_optimize(none)` on one function                              | Effect of optimizing that function                          |
 
 - Give each build its own `--scratch-path`, as every flag above rebuilds all modules it reaches
 - Crash with no message takes `-assert-config Debug` first, as it keeps optimization and prints the text of its check
 
 ## [02]-[CAUSES]
 
-Promises that only optimized code relies on:
+Check the program’s assumptions against the symptom.
 
-| [INDEX] | [SYMPTOM]                               | [BROKEN_PROMISE]                               | [PROOF]                           |
+| [INDEX] | [SYMPTOM]                               | [ASSUMPTION]                                   | [EVIDENCE]                        |
 | :-----: | :-------------------------------------- | :--------------------------------------------- | :-------------------------------- |
 |  [01]   | Loop over a flag never ends             | No other thread writes a plain value           | Thread sanitizer in a debug build |
 |  [02]   | Garbage past the end, no trap           | `UnsafeBufferPointer` index is in bounds       | Address sanitizer, or debug build |
@@ -28,29 +28,27 @@ Promises that only optimized code relies on:
 |  [04]   | Value changes from run to run           | Memory of `allocate(capacity:)` is initialized | Initialize, then compare runs     |
 |  [05]   | Wrong result under load                 | Accesses are ordered                           | Thread sanitizer                  |
 
-- Thread sanitizer reports a polled flag in a debug build, while its instrumentation of `-O` code ends that loop and reports nothing
+- Try a debug build for a polled flag. Optimized instrumentation can miss the race
 - Polled flags take `Atomic<Bool>` with an `.acquiring` load and a `.releasing` store, or a `Mutex` around each access
-- `-Ounchecked` drops `precondition` as well and assumes its condition holds, so a false one runs on
+- `-Ounchecked` lets the optimizer assume every `precondition` holds. Violating one has undefined behavior
 
 ## [03]-[BISECTION]
 
-Compiler runs number their passes, so doubling a count until it fails and then halving the range names the pass that exposes a defect. Package builds hide pass output, so compile the module's files directly, with `-wmo` for one numbering over all of them:
+Separate compiler failures from failures of the compiled program. Keep the reproducing invocation and inputs fixed. For a runtime failure, consider only successful builds and count a failure only when the original symptom recurs. Give a hang a deadline.
 
-```bash
-passes() { swiftc -O -wmo <files> -o <binary> -Xllvm -sil-opt-pass-count="$1" && <test>; }
-low=0 high=<count>
-while passes "${high}"; do low=${high} high=$((high * 2)); done
-while ((high - low > 1)); do mid=$(((low + high) / 2)) && passes "${mid}" && low=${mid} || high=${mid}; done
-swiftc -O -wmo <files> -o <binary> -Xllvm -sil-opt-pass-count="${high}" -Xllvm -sil-print-last
-```
+Isolate SIL and LLVM optimizations independently. Disabling a stage can change the input to later passes, so a passing build alone cannot identify the faulty pass.
 
-- `-sil-print-last` prints the pass name and its function before and after it, and the difference shows what moved (`LoopInvariantCodeMotion`)
-- Test must end a hang itself, as a hoisted loop otherwise stops the search
-- Doubling never ends for a build that passes, and a build that fails at every count fails in an LLVM pass
-- `-Xfrontend -disable-sil-perf-optzns` passing means a SIL pass, and `-Xfrontend -disable-llvm-optzns` passing means an LLVM pass
-- LLVM passes take `-Xllvm -opt-bisect-limit=<n>`, with `-1` printing every number
+| [INDEX] | [STAGE] | [DISABLE]                              | [LIMIT]                          |
+| :-----: | :------ | :------------------------------------- | :------------------------------- |
+|  [01]   | SIL     | `-Xfrontend -disable-sil-perf-optzns`   | `-Xllvm -sil-opt-pass-count=<n>`  |
+|  [02]   | LLVM    | `-Xfrontend -disable-llvm-optzns`       | `-Xllvm -opt-bisect-limit=<n>`    |
 
-Changed instruction decides the report: `load` or `begin_access` that left a loop points at unordered access in the program, and a change no promise in the source allows is a compiler defect, reported with that function's SIL.
+Bisect between a known passing count and a known failing count for the same stage and compiler invocation. Compare adjacent counts at the boundary. A later pass can mask an earlier failure.
+
+- Use `-wmo` for module-wide numbering only when the failure reproduces under whole-module optimization
+- For SIL, add `-Xllvm -sil-print-last` to see the last optimized function before and after the pass
+- For LLVM, `-Xllvm -opt-bisect-limit=-1` lists the numbered optimizations
+- When a `load` moves out of a loop, establish whether writes are ordered. Include the changed SIL in a report of an invalid transformation
 
 ## [04]-[OPTIMIZED_VALUES]
 
@@ -71,5 +69,5 @@ LLDB reads an optimized frame with gaps:
 |  [03]   | `While emitting IR SIL function "<name>"`                   | Code generation          | Same, its line under `for`               |
 
 - `Failed frontend command:` in `swift build` output repeats the crash alone, and one file with its flags under `xcrun swiftc` reduces it
-- `-Xllvm -sil-opt-pass-count=<n>` stops before pass `#<n>`, so a build that then succeeds proves that pass and leaves earlier ones in place
+- For an optimizer crash, compare the last successful pass with the pass named in the stack dump
 - Rewrites change the quoted form alone: a closure literal becomes a named function, and a parameter pack one tuple

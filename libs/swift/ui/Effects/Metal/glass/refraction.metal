@@ -68,7 +68,7 @@ struct Drop_hit {
         const auto color = [&] { return at.clamped(point); };
         return record.from_alpha != 0U ? float(color().a) : covered(record.field, with<&Site::position>(site, point), color);
     };
-    const float2 slope = relief_slope(level, site.position, record.smoothness) * (record.glass.thickness / (8.0F * record.smoothness));
+    const float2 slope = relief_slope(level, site.position, record.smoothness) * (record.glass.thickness / (relief_slope_gain * record.smoothness));
     const Lens_surface surface{safe_normalize(float3(-slope, 1.0F)), record.glass.thickness * level(site.position)};
     return Glazing{Glass_form{-FLT_MAX, float2(0.0F), surface, 0.0F, 1.0F}, frosted(at, record.glass.frost)};
 }
@@ -193,7 +193,7 @@ struct Glazed {
         const float shadow = held.shadow > 0.0F ? held.opacity * sdf_analytic_shadow(pane.form.distance, held.shadow) * (1.0F - pane.form.coverage) : 0.0F;
         const auto glazed = [&]() __attribute__((always_inline)) {
             const Glass glass{
-                held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, 4U>{})
+                held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, glass_ink_count>{})
             };
             const float4 ground = site.linear(at.center());
             const float4 shade = glass.inks[shader_glass_ink_shadow];

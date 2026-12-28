@@ -4485,67 +4485,67 @@
         }
       }
     },
-    "Choose a valid local theme file or directory.": {
-      "comment": "Recovery suggestion when a theme URL or directory path is invalid.",
+    "Choose a local theme file.": {
+      "comment": "Recovery suggestion when the selected theme file is not a regular file.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a valid local theme file or directory."
+            "value": "Choose a local theme file."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wählen Sie eine gültige lokale Themendatei oder einen gültigen Ordner."
+            "value": "Wählen Sie eine lokale Themendatei."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Elige un archivo de tema o una carpeta local válidos."
+            "value": "Elige un archivo de tema local."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choisissez un fichier de thème ou un dossier local valide."
+            "value": "Choisissez un fichier de thème local."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scegli un file di tema o una cartella locale validi."
+            "value": "Scegli un file di tema locale."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "有効なローカルのテーマファイルまたはフォルダを選択してください。"
+            "value": "ローカルのテーマファイルを選択してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "유효한 로컬 테마 파일이나 폴더를 선택하십시오."
+            "value": "로컬 테마 파일을 선택하십시오."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Escolha um arquivo de tema ou uma pasta local válidos."
+            "value": "Escolha um arquivo de tema local."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Выберите допустимый локальный файл темы или папку."
+            "value": "Выберите локальный файл темы."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请选取有效的本地主题文件或文件夹。"
+            "value": "请选择本地主题文件。"
           }
         }
       }
@@ -19363,67 +19363,67 @@
         }
       }
     },
-    "Reduce the theme document size below 1 MiB.": {
-      "comment": "Recovery suggestion when a theme document or file exceeds the 1 MiB limit.",
+    "Reduce the theme document size to %@ or less.": {
+      "comment": "Recovery suggestion giving the maximum allowed size of a theme document or file.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reduce the theme document size below 1 MiB."
+            "value": "Reduce the theme document size to %@ or less."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verkleinern Sie das Themendokument auf unter 1 MiB."
+            "value": "Verkleinern Sie das Themendokument auf höchstens %@."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reduce el tamaño del documento del tema a menos de 1 MiB."
+            "value": "Reduce el tamaño del documento del tema a %@ o menos."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Réduisez la taille du document de thème à moins de 1 Mio."
+            "value": "Réduisez la taille du document de thème à %@ ou moins."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Riduci le dimensioni del documento del tema a meno di 1 MiB."
+            "value": "Riduci le dimensioni del documento del tema a un massimo di %@."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "テーマ書類のサイズを1 MiB未満にしてください。"
+            "value": "テーマ書類のサイズを%@以下にしてください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "테마 문서 크기를 1MiB 미만으로 줄이십시오."
+            "value": "테마 문서 크기를 %@ 이하로 줄이십시오."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reduza o tamanho do documento do tema para menos de 1 MiB."
+            "value": "Reduza o tamanho do documento do tema para %@ ou menos."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Уменьшите размер документа темы до менее чем 1 МиБ."
+            "value": "Уменьшите размер документа темы до %@ или меньше."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请将主题文稿大小减少到1 MiB以下。"
+            "value": "请将主题文稿大小减至不超过%@。"
           }
         }
       }
@@ -25444,67 +25444,67 @@
         }
       }
     },
-    "Update the theme document to schema version 1.": {
+    "Update the theme document to schema version %lld.": {
       "comment": "Recovery suggestion when a theme document specifies an unsupported schema version.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update the theme document to schema version 1."
+            "value": "Update the theme document to schema version %lld."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aktualisieren Sie das Themendokument auf Schemaversion 1."
+            "value": "Aktualisieren Sie das Themendokument auf Schemaversion %lld."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actualiza el documento del tema a la versión 1 del esquema."
+            "value": "Actualiza el documento del tema a la versión %lld del esquema."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mettez le document de thème à jour vers la version 1 du schéma."
+            "value": "Mettez le document de thème à jour vers la version %lld du schéma."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aggiorna il documento del tema alla versione 1 dello schema."
+            "value": "Aggiorna il documento del tema alla versione %lld dello schema."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "テーマ書類をスキーマバージョン1にアップデートしてください。"
+            "value": "テーマ書類をスキーマバージョン%lldにアップデートしてください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "테마 문서를 스키마 버전 1로 업데이트하십시오."
+            "value": "테마 문서를 스키마 버전 %lld로 업데이트하십시오."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Atualize o documento do tema para a versão 1 do esquema."
+            "value": "Atualize o documento do tema para a versão %lld do esquema."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Обновите документ темы до версии схемы 1."
+            "value": "Обновите документ темы до версии схемы %lld."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请将主题文稿更新至架构版本1。"
+            "value": "请将主题文稿更新至架构版本%lld。"
           }
         }
       }
@@ -26051,6 +26051,12 @@
     },
     "Wait for this theme to finish saving before saving it again.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for this theme to finish saving before saving it again."
+          }
+        },
         "de": {
           "stringUnit": {
             "state": "translated",

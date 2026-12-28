@@ -12,7 +12,7 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct FileEvent: Equatable, Sendable {
+@MemberwiseInit(.internal) public struct FileEvent: Equatable, Sendable {
     public enum SelfEvents: Codable, Hashable, Sendable {
         case include
         case ignore
@@ -147,20 +147,13 @@ public struct FileEvent: Equatable, Sendable {
                     paths = try files.map(Self.absolutePath)
                     exclusions = try excluded.map(Self.absolutePath)
                     volume = nil
-                    let bindings = Set(paths).map { path -> (FilePath, UUID?) in
-                        let ancestors = sequence(first: path) { path in
-                            let parent = path.removingLastComponent()
-                            return parent == path ? nil : parent
-                        }
-                        let device = ancestors.lazy.map { ancestor in Result { () throws(Errno) in try ancestor.stat(followTargetSymlink: false).deviceID.rawValue } }.first { result in
-                            switch result {
-                            case .failure(.noSuchFileOrDirectory): false
-                            default: true
-                            }
-                        }?[case: \.success]
-                        return (path, device.flatMap(FSEventsCopyUUIDForDevice).map(UUID.init(_:)))
+                    let roots = Set(paths)
+                    let bindings = roots.compactMap { path -> (FilePath, UUID)? in
+                        let devices = path.ancestors.lazy.map { ancestor in Result { () throws(Errno) in try ancestor.stat(followTargetSymlink: false).deviceID.rawValue } }
+                        let device = devices.first { $0 != .failure(.noSuchFileOrDirectory) }?[case: \.success]
+                        return device.flatMap(FSEventsCopyUUIDForDevice).map { (path, UUID($0)) }
                     }
-                    scope = bindings.contains { $0.1 == nil } ? nil : .host(Dictionary(uniqueKeysWithValues: bindings.compactMap { path, database in database.map { (path, $0) } }))
+                    scope = bindings.count == roots.count ? .host(Dictionary(uniqueKeysWithValues: bindings)) : nil
                 case .volume(let path, mountedAt: let mountURL, excluding: let excluded):
                     let mount = try mountURL.canonical().filePath
                     paths = [try Self.relativePath(path)]
@@ -197,21 +190,15 @@ public struct FileEvent: Equatable, Sendable {
             var roots: [FilePath] { volume.map { [$0.mount.appending((paths.first ?? FilePath()).components)] } ?? paths }
 
             var isMounted: Bool {
-                switch volume {
-                case nil: true
-                case let volume?:
-                    switch Result(catching: { () throws(Errno) in try volume.mount.stat(followTargetSymlink: false) }) {
-                    case .success(let metadata) where metadata.deviceID.rawValue == volume.device && metadata.inode == volume.inode:
-                        (volume.database.map { FSEventsCopyUUIDForDevice(volume.device).map(UUID.init(_:)) == $0 } ?? true)
-                            && (volume.identifier.map { expected in
-                                switch Result(catching: { try volume.mount.url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString.flatMap { UUID(uuidString: $0) } }) {
-                                case .success(let identifier): identifier == expected
-                                case .failure: false
-                                }
-                            } ?? true)
-                    default: false
-                    }
-                }
+                volume.map { volume in
+                    let metadata = Result { () throws(Errno) in try volume.mount.stat(followTargetSymlink: false) }[case: \.success]
+                    return metadata?.deviceID.rawValue == volume.device && metadata?.inode == volume.inode
+                        && (volume.database.map { FSEventsCopyUUIDForDevice(volume.device).map(UUID.init(_:)) == $0 } ?? true)
+                        && (volume.identifier.map { expected in
+                            let root = Result { try volume.mount.url.resourceValues(forKeys: [.volumeUUIDStringKey]) }[case: \.success]
+                            return root?.volumeUUIDString.flatMap(UUID.init(uuidString:)) == expected
+                        } ?? true)
+                } ?? true
             }
         }
 
@@ -321,14 +308,15 @@ public struct FileEvent: Equatable, Sendable {
             case let watch?:
                 let (mount, root) = (watch.volume?.mount, watch.paths.first ?? FilePath("/"))
                 let events = zip(entries, zip(flags, ids)).compactMap { fields, event in FileEvent(fields, flags: event.0, id: event.1, mount: mount, root: root) }
-                let seen = flags.reduce(into: Flags()) { seen, flags in seen.formUnion(flags) }
-                let isMounted = seen.isDisjoint(with: [.mount, .unmount, .rootChanged]) || watch.isMounted
+                let seen = Flags(flags)
+                let sameRoot = seen.isDisjoint(with: [.mount, .unmount, .rootChanged])
+                let isMounted = sameRoot || watch.isMounted
                 let isMoved = mount != nil && events.contains { event in !event.flags.isDisjoint(with: [.itemRenamed, .itemRemoved, .itemCreated]) && watch.roots.contains(event.path) }
                 let lost = seen.intersection([.userDropped, .kernelDropped, .eventIdsWrapped]).union(events.count == flags.count ? [] : .userDropped).union(isMounted && !isMoved ? [] : .rootChanged)
                 let delivered = (lost.isEmpty ? [] : watch.roots.map { root in FileEvent.rescan(root, because: lost) }) + events
-                let needsRescan = delivered.contains { event in event.mustScanSubDirs }
+                let needsRescan = delivered.contains(where: \.mustScanSubDirs)
                 let latest = events.lazy.filter { event in !event.flags.contains(.historyDone) && event.id != .sinceNow }.map(\.id).max()
-                history = lost.isEmpty && seen.isDisjoint(with: [.rootChanged, .mount, .unmount]) ? history : nil
+                history = lost.isEmpty && sameRoot ? history : nil
                 let checkpoint = needsRescan ? nil : history?.advanced(to: latest)
                 history = checkpoint ?? history
                 deliver(Batch(events: delivered, needsRescan: needsRescan, history: checkpoint))
@@ -367,12 +355,8 @@ public struct FileEvent: Equatable, Sendable {
     public let path: FilePath
     public let flags: Flags
     public let id: FSEventStreamEventId
-    public let inode: Inode?
-    public let documentIdentifier: Int?
-
-    init(path: FilePath, flags: Flags, id: FSEventStreamEventId, inode: Inode? = nil, documentIdentifier: Int? = nil) {
-        (self.path, self.flags, self.id, self.inode, self.documentIdentifier) = (path, flags, id, inode, documentIdentifier)
-    }
+    @Init(default: nil) public let inode: Inode?
+    @Init(default: nil) public let documentIdentifier: Int?
 
     init?(_ fields: Fields, flags: Flags, id: FSEventStreamEventId, mount: FilePath? = nil, root: FilePath = FilePath("/")) {
         let path: FilePath? =
@@ -391,7 +375,7 @@ public struct FileEvent: Equatable, Sendable {
 
     private static func rescan(_ path: FilePath, because cause: Flags) -> Self { Self(path: path, flags: cause.union(.mustScanSubDirs), id: 0) }
 
-    public var url: URL { unsafe path.withPlatformString { path in unsafe URL(fileURLWithFileSystemRepresentation: path, isDirectory: flags.contains(.itemIsDir), relativeTo: nil) } }
+    public var url: URL { path.url(isDirectory: flags.contains(.itemIsDir)) }
 
     public var mustScanSubDirs: Bool { !flags.isDisjoint(with: [.mustScanSubDirs, .rootChanged, .userDropped, .kernelDropped, .eventIdsWrapped, .mount, .unmount]) }
 
@@ -437,7 +421,7 @@ public struct FileEvent: Equatable, Sendable {
     private static func modifications(of document: URL) throws(FileError) -> [FilePath: FileStamp] {
         var document = document
         document.removeAllCachedResourceValues()
-        let path = document.filePath
+        let path = try document.localPath
         return try FileError.ifPresent(document) { () throws(any Error) in
             let isPackage = try document.resourceValues(forKeys: [.isPackageKey]).isPackage == true
             let entries = try isPackage ? FileManager.default.subpathsOfDirectory(atPath: path.string).map { entry in path.appending(entry) } : []
@@ -472,19 +456,26 @@ extension FileDescriptor {
 
     func watch(_ watched: Changes) throws(Errno) -> (changes: AsyncStream<Changes>, end: @Sendable () async -> Void) {
         let duplicate = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_DUPFD_CLOEXEC, 0) }
+        return OwnedFileDescriptor(FileDescriptor(rawValue: duplicate)).watch(watched)
+    }
+}
+
+extension OwnedFileDescriptor {
+    package consuming func watch(_ watched: FileDescriptor.Changes) -> (changes: AsyncStream<FileDescriptor.Changes>, end: @Sendable () async -> Void) {
+        let file = relinquish()
         let closed = Deferred<Void, Never>()
-        let (changes, continuation) = AsyncStream<Changes>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let deliver = { (seen: Changes) in
+        let (changes, continuation) = AsyncStream<FileDescriptor.Changes>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let deliver = { (seen: FileDescriptor.Changes) in
             switch continuation.yield(seen) {
             case .dropped(let unread): continuation.yield(seen.union(unread))
             default: ()
             }
         }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: duplicate, eventMask: DispatchSource.FileSystemEvent(rawValue: watched.rawValue))
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: file.rawValue, eventMask: DispatchSource.FileSystemEvent(rawValue: watched.rawValue))
         source.setRegistrationHandler { deliver([]) }
-        source.setEventHandler { deliver(Changes(rawValue: source.data.rawValue)) }
+        source.setEventHandler { deliver(FileDescriptor.Changes(rawValue: source.data.rawValue)) }
         source.setCancelHandler {
-            _ = Darwin.close(duplicate)
+            _ = Darwin.close(file.rawValue)
             closed.resolve()
         }
         continuation.onTermination = { _ in source.cancel() }
@@ -505,4 +496,4 @@ extension FSEventStreamEventId {
     fileprivate var isCursor: Bool { self != 0 && self != .sinceNow }
 }
 
-extension UUID { fileprivate init(_ identifier: CFUUID) { unsafe self.init(uuid: unsafeBitCast(CFUUIDGetUUIDBytes(identifier), to: uuid_t.self)) } }
+extension UUID { package init(_ identifier: CFUUID) { unsafe self.init(uuid: unsafeBitCast(CFUUIDGetUUIDBytes(identifier), to: uuid_t.self)) } }

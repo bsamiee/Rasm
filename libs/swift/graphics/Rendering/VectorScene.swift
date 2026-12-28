@@ -69,7 +69,7 @@ public struct VectorPaint: Sendable {
         func ramp(_ gradient: Gradient, _ kind: vector_paint_kind) throws(RenderingError) {
             let count = tables.stops.count + gradient.stops.count
             try RenderingError.require(count <= tables.stopCapacity, .capacity(count, limit: tables.stopCapacity))
-            try RenderingError.require(zip(gradient.stops, gradient.stops.dropFirst()).allSatisfy { one, next in one.position <= next.position }, .parameters)
+            try RenderingError.require(gradient.stops.adjacentPairs().allSatisfy { one, next in one.position <= next.position }, .parameters)
             (record.kind, record.first, record.count) = (kind, UInt32(tables.stops.count), UInt32(gradient.stops.count))
             (record.across, record.interpolation) = (gradient.across, gradient.interpolation)
             tables.stops += gradient.stops
@@ -141,7 +141,7 @@ struct VectorRecords: Sendable {
         contours += spans.reductions(vector_contour(first_curve: first, curve_count: 0, closed: 0, length: 0)) { previous, span in
             vector_contour(first_curve: previous.first_curve + previous.curve_count, curve_count: span.count, closed: span.closed ? 1 : 0, length: 0)
         }.dropFirst()
-        curves += points.chunks(ofCount: 4).map { vector_curve(start: $0[$0.startIndex], start_control: $0[$0.startIndex + 1], end_control: $0[$0.startIndex + 2], end: $0[$0.startIndex + 3]) }
+        curves += points.chunks(ofCount: 4).map { vector_curve(from: $0[$0.startIndex], startControl: $0[$0.startIndex + 1], endControl: $0[$0.startIndex + 2], to: $0[$0.startIndex + 3]) }
         return first
     }
 
@@ -193,7 +193,14 @@ private final class VectorArrangement: Sendable {
                 }
             }
         }
-        deepest = storage.references > 0 && vector_drawable(view, storage) ? depth() : 0
+        let visible = records.bodies.lazy.filter { index in placements[Int(index)].shown.extent.min() > 0 }
+        deepest =
+            switch storage.references {
+            case 0: 0
+            case _ where !vector_drawable(view, storage): 0
+            case _ where visible.dropFirst().isEmpty: 1
+            default: depth()
+            }
         self.placements = placements
         self.storage = storage
     }
@@ -208,7 +215,7 @@ public final class VectorScene: Sendable {
 
     public var shapes: [vector_shape] { records.shapes }
     public var curves: [vector_curve] { records.curves }
-    var images: [any MTLTexture] { Array(records.paints.compactMap(\.image).uniqued(on: { ObjectIdentifier($0) })) }
+    var images: [any MTLTexture] { Array(records.paints.lazy.compactMap(\.image).uniqued(on: ObjectIdentifier.init)) }
     var imageReads: [PassResourceUsage] { images.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } }
 
     init(view: vector_view, records: VectorRecords, pathIndices: [Int], uniqueCount: Int) {

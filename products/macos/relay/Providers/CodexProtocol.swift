@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CasePathsCore
 internal import Encoding
 internal import Foundation
@@ -30,7 +31,7 @@ nonisolated enum CodexProtocol {
 
     struct RateLimitsReadParams: Encodable, Sendable { let excludeResetCreditDetails: Bool }
 
-    struct LoginStartParams: Encodable, Sendable { let type = CodexLogin.authMode }
+    struct LoginStartParams: Encodable, Sendable { let type = AccountRead.ProviderAccount.Kind.chatgpt.rawValue }
 
     struct LoginCancelParams: Encodable, Sendable { let loginId: String }
 
@@ -71,12 +72,21 @@ nonisolated enum CodexProtocol {
 
         var signIn: SignInCause? { account == nil && requiresOpenaiAuth ? .ended : nil }
 
-        func holds(_ identity: AccountIdentity) -> Bool { account?.type == .known(.chatgpt) && userId == identity.accountID && workspaceRouting?.chatgptAccountId == identity.organizationID }
+        private func holds(_ identity: AccountIdentity) -> Bool { account?.type == .known(.chatgpt) && userId == identity.accountID && workspaceRouting?.chatgptAccountId == identity.organizationID }
 
-        func enriching(_ identity: AccountIdentity) -> AccountIdentity {
-            switch account {
-            case let account? where holds(identity): identity.enriched(email: account.email, plan: account.planType == "unknown" ? nil : account.planType, workspaceName: account.workspaceName)
-            case .some, nil: identity
+        func requireAccount(_ expected: AccountIdentity?) throws(AccountError) {
+            switch expected {
+            case let identity? where !holds(identity): throw AccountError.otherAccountActive(.openAI, held: account?.email)
+            case .some, nil: break
+            }
+        }
+
+        func enriching(_ identity: AccountIdentity) throws(AccountError) -> AccountIdentity {
+            switch (userId, workspaceRouting, account) {
+            case (_, let route?, _) where route.chatgptAccountId != identity.organizationID: throw AccountError.usageWorkspaceMismatch(reported: route.chatgptAccountId)
+            case (let user?, _, _) where user != identity.accountID: throw AccountError.identityUnconfirmed
+            case (_, _, let account?) where holds(identity): identity.enriched(email: account.email, plan: account.planType == "unknown" ? nil : account.planType, workspaceName: account.workspaceName)
+            default: identity
             }
         }
     }
@@ -108,19 +118,22 @@ nonisolated enum CodexProtocol {
 
         struct SpendControl: Decodable, Sendable {
             let limit: String
-            let used: String
+            let used: String?
             let unit: String?
-            let remainingPercent: Int
-            let resetsAt: Int
+            let remainingPercent: AccountUsage.Reported<Int>?
+            let resetsAt: AccountUsage.Reported<Int>?
 
             private var isUnlimited: Bool { limit == "unlimited" }
 
             func window(in bucketID: String?, named name: String?, observedAt: Date) -> Relay.RateLimitWindow? {
-                isUnlimited ? nil : .init(reported: RateLimitKind(.spendControl(bucketID)), percent: 100 - Double(remainingPercent), resetsAt: resetsAt, observedAt: observedAt, bucketName: name)
+                (isUnlimited ? nil : remainingPercent?.value).flatMap { remaining in
+                    let percent = Relay.RateLimitWindow.validPercent.upperBound - Double(remaining)
+                    return .init(reported: RateLimitKind(.spendControl(bucketID)), percent: percent, resetsAt: resetsAt?.value, observedAt: observedAt, bucketName: name)
+                }
             }
 
             var unlimitedSpend: AccountUsage.UnlimitedSpend? {
-                let amount = isUnlimited ? Decimal(string: used, locale: Locale(identifier: "en_US_POSIX")) : nil
+                let amount = (isUnlimited ? used : nil).flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
                 return amount.map { amount in .init(amount: amount, unit: unit.map(AccountUsage.SpendUnit.init(rawValue:)) ?? .credit) }
             }
         }
@@ -132,7 +145,7 @@ nonisolated enum CodexProtocol {
         let secondary: AccountUsage.Reported<RateLimitWindow>?
         let individualLimit: AccountUsage.Reported<SpendControl>?
         let spendControlReached: Bool?
-        let rateLimitReachedType: String?
+        let rateLimitReachedType: OpenEnum<Reached>?
 
         var name: String? { limitName?.value?.filled ?? normalModelSlug?.filled }
 
@@ -162,31 +175,34 @@ nonisolated enum CodexProtocol {
 
         private func usage(observedAt: Date) throws(AccountError) -> AccountUsage {
             let codex = "codex"
-            let listed = rateLimitsByLimitId?.value?.compactMapValues(\.value).filter { id, snapshot in (snapshot.limitId ?? id) == id }.mapValues { [$0] } ?? [:]
+            let reports = rateLimitsByLimitId?.value?.compactMapValues(\.value) ?? [:]
+            let listed = reports.filter { id, report in (report.limitId ?? id) == id }.mapValues { [$0] }
             let legacy = (rateLimits?.value).map { snapshot in [snapshot.limitId ?? codex: [snapshot]] } ?? [:]
             let buckets = listed.merging(legacy) { stated, legacy in stated + legacy }
-            let names = Dictionary(uniqueKeysWithValues: buckets.filter { id, _ in id != codex }.map { id, sources in (id, sources.lazy.compactMap(\.name).first ?? id) })
-            let uses = Dictionary(grouping: names.values, by: \.self)
+            let names = buckets.filter { id, _ in id != codex }.compactMapKeyedValues { id, sources in sources.firstNonNil(\.name) ?? id }
+            let occurrences = names.values.lazy.map { ($0, 1) }
+            let uses = [String: Int](occurrences, uniquingKeysWith: +)
             let windows = buckets.sorted { first, second in second.key != codex && (first.key == codex || first.key < second.key) }.flatMap { id, sources in
-                let (bucketID, name) = (names[id].map { _ in id }, names[id].map { name in uses[name]?.count == 1 ? name : "\(name) (\(id))" })
+                let bucket = names[id].map { name in (id: id, name: uses[name] == 1 ? name : "\(name) (\(id))") }
                 let rolling = OrderedDictionary(
-                    sources.flatMap { source in OrderedDictionary(grouping: source.windows(in: bucketID, named: name, observedAt: observedAt), by: \.kind) }, uniquingKeysWith: { stated, _ in stated })
+                    sources.flatMap { source in OrderedDictionary(grouping: source.windows(in: bucket?.id, named: bucket?.name, observedAt: observedAt), by: \.kind) },
+                    uniquingKeysWith: { stated, _ in stated })
                 return rolling.values.joined().sorted { lhs, rhs in (lhs.kind.minutes ?? 0) < (rhs.kind.minutes ?? 0) }
-                    + sources.lazy.compactMap { $0.individualLimit?.value }.prefix(1).compactMap { limit in limit.window(in: bucketID, named: name, observedAt: observedAt) }
+                    + sources.lazy.compactMap { $0.individualLimit?.value }.prefix(1).compactMap { limit in limit.window(in: bucket?.id, named: bucket?.name, observedAt: observedAt) }
             }
             let account = buckets[codex] ?? []
-            let reached = account.lazy.compactMap(\.rateLimitReachedType).first.flatMap(RateLimitSnapshot.Reached.init(rawValue:))?.restriction
-            let stated: [(AccountUsage.Restriction, Bool?)] = [
-                (.spendControl, account.lazy.compactMap(\.spendControlReached).first), (.includedUsage, ordinaryUsageAllowed.map { isAllowed in !isAllowed })
-            ]
-            let blocks = Dictionary(uniqueKeysWithValues: stated.compactMap { restriction, holds in holds.map { holds in (restriction, holds) } }).merging(
-                reached.map { restriction in [restriction: true] } ?? [:]
-            ) { _, reached in reached }
-            let usage = AccountUsage(
-                windows: IdentifiedArray(tightest: windows), observedAt: observedAt, blocks: blocks, unlimitedSpend: account.lazy.compactMap { $0.individualLimit?.value }.first?.unlimitedSpend)
-            switch usage {
-            case AccountUsage(observedAt: observedAt): throw AccountError.usageUnavailable(.openAI)
-            default: return usage
+            let reached = account.firstNonNil { source -> AccountUsage.Restriction? in
+                switch source.rateLimitReachedType {
+                case .known(let reason): reason.restriction
+                case .unknown, nil: nil
+                }
+            }
+            let stated: [AccountUsage.Restriction: Bool?] = [.spendControl: account.firstNonNil(\.spendControlReached), .includedUsage: ordinaryUsageAllowed.map(!)]
+            let blocks = stated.compactMapValues(\.self).merging(reached.map { [$0: true] } ?? [:]) { _, reached in reached }
+            let spend = account.firstNonNil(\.individualLimit?.value)?.unlimitedSpend
+            return switch windows {
+            case []: throw AccountError.usageUnavailable(.openAI, blocks: blocks, unlimitedSpend: spend)
+            default: AccountUsage(windows: IdentifiedArray(tightest: windows), observedAt: observedAt, blocks: blocks, unlimitedSpend: spend)
             }
         }
     }
@@ -211,7 +227,7 @@ nonisolated struct CodexLogin: ProviderLogin {
             let accountId: String?
         }
 
-        let authMode: String?
+        let authMode: OpenEnum<CodexProtocol.AccountRead.ProviderAccount.Kind>?
         let tokens: Tokens?
         let lastRefresh: AccountUsage.Reported<Date>?
     }
@@ -238,7 +254,6 @@ nonisolated struct CodexLogin: ProviderLogin {
 
     private struct Expiry: Decodable, Sendable { let exp: TimeInterval? }
 
-    static let authMode = "chatgpt"
     private static let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
     private static let renewal: (window: TimeInterval, interval: TimeInterval) = (5 * 60, 8 * 24 * 60 * 60)
 
@@ -255,7 +270,7 @@ nonisolated struct CodexLogin: ProviderLogin {
         case let data?:
             let document = try AccountError.catching { try decoder.decode(Document.self, from: data) }
             switch (document.authMode, document.tokens, document.tokens?.idToken) {
-            case (let mode?, _, _) where mode != Self.authMode: return .unidentified(AccountError.unmanagedActiveLogin)
+            case (let mode?, _, _) where mode != .known(.chatgpt): return .unidentified(AccountError.unmanagedActiveLogin)
             case (_, nil, _): return .unidentified(AccountError.unmanagedActiveLogin)
             case (_, _, nil): throw AccountError.identityUnconfirmed
             case (_, let tokens?, let token?):

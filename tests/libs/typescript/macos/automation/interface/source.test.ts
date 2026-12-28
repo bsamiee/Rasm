@@ -152,9 +152,9 @@ describe('InterfaceSource.toolbar', () => {
             const source = InterfaceSource.toolbar({
                 activeTool: Effect.succeed(TOOLS[1]),
                 selectTool: () => Effect.die('unexpected selection'),
-                options: { describe: (tool) => Effect.succeed([{ locator: Array.append(tool, ['number', 'thickness'] as const), kind: 'number', value: { _tag: 'integer', value: 3 } }]), operate: () => Effect.die('unexpected operation') },
+                options: { describe: (tool) => Effect.succeed([{ locator: Array.append(tool, ['number', 'thickness'] as const), kind: 'number', value: { _tag: 'integer', value: '3' } }]), operate: () => Effect.die('unexpected operation') },
             });
-            assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls[1], { locator: [...Toolbar.tool('pen'), ['number', 'thickness']], kind: 'number', value: { _tag: 'integer', value: 3 } });
+            assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls[1], { locator: [...Toolbar.tool('pen'), ['number', 'thickness']], kind: 'number', value: { _tag: 'integer', value: '3' } });
         }),
     );
 

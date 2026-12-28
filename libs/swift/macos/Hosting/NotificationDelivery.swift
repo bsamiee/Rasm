@@ -1,6 +1,9 @@
+internal import AsyncAlgorithms
+internal import Concurrency
 internal import Encoding
 public import Foundation
 internal import Synchronization
+internal import UniformTypeIdentifiers
 public import UserNotifications
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,71 +27,74 @@ public final class NotificationDelivery: NSObject, Sendable {
     private let received: AsyncStream<Response>.Continuation
     private let presentation: UNNotificationPresentationOptions
     private let authorization: UNAuthorizationOptions
-    private let posted = Mutex(Set<String>())
+    private static let schedules = AsyncLock(keyedBy: String.self)
+    private static let displayed = Mutex(Set<String>())
 
     public init?(
         presenting presentation: UNNotificationPresentationOptions = [.banner, .list, .sound], asking authorization: UNAuthorizationOptions = [.alert, .sound, .badge, .provisional],
-        for bundle: Bundle = .main
+        for bundle: Bundle = .main, bufferingPolicy: AsyncStream<Response>.Continuation.BufferingPolicy = .bufferingNewest(64)
     ) {
-        switch bundle.bundleURL.pathExtension {
-        case "app": ()
-        case _: return nil
+        switch UTType.applicationBundle.preferredFilenameExtension {
+        case let suffix? where suffix == bundle.bundleURL.pathExtension: (responses, received) = AsyncStream.makeStream(bufferingPolicy: bufferingPolicy)
+        default: return nil
         }
-        (responses, received) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(64))
         (self.presentation, self.authorization) = (presentation, authorization)
         super.init()
         UNUserNotificationCenter.current().delegate = self
     }
 
+    deinit { received.finish() }
+
     // --- [SCHEDULING]
 
     @discardableResult public func schedule(_ wanted: [(name: String, content: UNNotificationContent, trigger: UNNotificationTrigger?)], in scope: String) async throws(HostingError) -> Bool {
-        let requests = wanted.map { entry in UNNotificationRequest(identifier: "\(scope).\(entry.name)", content: entry.content, trigger: entry.trigger) }
-        let kept = Set(requests.map(\.identifier))
-        let immediate = Set(requests.filter { request in request.trigger == nil }.map(\.identifier))
-        let isAllowed = requests.isEmpty ? true : try await isAuthorized()
-        let before = posted.withLock { held in exchange(&held, with: Self.posted(held, wanted: isAllowed ? immediate : [], in: scope)) }
-        let entered = isAllowed ? requests.filter { request in !before.contains(request.identifier) } : []
-        let outcomes = await add(entered).prefix(entered.count).reduce(into: [(identifier: String, refusal: HostingError?)]()) { outcomes, outcome in outcomes.append(outcome) }
-        posted.withLock { held in held.subtract(Self.refused(outcomes)) }
-        let pending: [String] = await withCheckedContinuation { identifiers in
-            UNUserNotificationCenter.current().getPendingNotificationRequests { pending in identifiers.resume(returning: pending.map(\.identifier)) }
-        }
-        let delivered: [String] = await withCheckedContinuation { identifiers in
-            UNUserNotificationCenter.current().getDeliveredNotifications { delivered in identifiers.resume(returning: delivered.map(\.request.identifier)) }
-        }
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: Self.stale(pending, keeping: kept, in: scope))
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Self.stale(delivered, keeping: kept, in: scope))
-        switch HostingError(outcomes.map(\.refusal)) {
-        case let refusal?: throw refusal
-        case nil: return isAllowed
-        }
-    }
-
-    static func posted(_ before: Set<String>, wanted: Set<String>, in scope: String) -> Set<String> { before.subtracting(stale(Array(before), keeping: wanted, in: scope)).union(wanted) }
-
-    static func refused(_ outcomes: [(identifier: String, refusal: HostingError?)]) -> [String] { outcomes.filter { outcome in outcome.refusal != nil }.map(\.identifier) }
-
-    static func stale(_ identifiers: [String], keeping kept: Set<String>, in scope: String) -> [String] {
-        identifiers.filter { identifier in identifier.hasPrefix("\(scope).") && !kept.contains(identifier) }
-    }
-
-    private func isAuthorized() async throws(HostingError) -> Bool {
-        let answer: Result<Bool, HostingError> = await withCheckedContinuation { answered in
-            UNUserNotificationCenter.current().requestAuthorization(options: authorization) { isGranted, error in
-                answered.resume(returning: error.map { error in .failure(HostingError(classifying: error)) } ?? .success(isGranted))
+        try await Self.schedules.withLock(for: scope) { () async throws(HostingError) in
+            let prefix = Self.prefix(for: scope)
+            let requests = wanted.map { UNNotificationRequest(identifier: prefix + $0.name, content: $0.content, trigger: $0.trigger) }
+            let isAllowed = requests.isEmpty ? true : try await HostingError.catching { try await UNUserNotificationCenter.current().requestAuthorization(options: authorization) }
+            try HostingError.checkCancellation()
+            let before = Self.displayed.withLock(\.self)
+            let entered = requests.filter { isAllowed && ($0.trigger != nil || !before.contains($0.identifier)) }
+            let additions = entered.async.map { request -> (identifier: String, refusal: HostingError?) in
+                do {
+                    try await UNUserNotificationCenter.current().add(request)
+                    return (request.identifier, nil)
+                } catch { return (request.identifier, HostingError(classifying: error)) }
+            }
+            let outcomes = await withTaskCancellationShield {
+                var batch = additions.chunks(ofCount: max(1, entered.count)).makeAsyncIterator()
+                return await batch.next(isolation: #isolation) ?? []
+            }
+            let immediate = Set(requests.lazy.filter { isAllowed && $0.trigger == nil }.map(\.identifier)).subtracting(Self.refused(outcomes))
+            Self.displayed.withLock { held in held = Self.posted(held, wanted: immediate, in: scope) }
+            await Self.removeStale(keeping: Set(requests.lazy.map(\.identifier)), in: scope)
+            switch HostingError(outcomes.map(\.refusal)) {
+            case let refusal?: throw refusal
+            case nil: return isAllowed
             }
         }
-        return try answer.get()
     }
 
-    private func add(_ requests: [UNNotificationRequest]) -> AsyncStream<(identifier: String, refusal: HostingError?)> {
-        let (outcomes, added) = AsyncStream<(identifier: String, refusal: HostingError?)>.makeStream()
-        requests.forEach { request in
-            let identifier = request.identifier
-            UNUserNotificationCenter.current().add(request) { error in added.yield((identifier, error.map(HostingError.init(classifying:)))) }
-        }
-        return outcomes
+    private static func prefix(for scope: String) -> String {
+        let scalars = scope.precomposedStringWithCanonicalMapping.unicodeScalars
+        return String(scalars.replacing("%".unicodeScalars, with: "%25".unicodeScalars).replacing(".".unicodeScalars, with: "%2E".unicodeScalars)) + "."
+    }
+
+    static func posted(_ before: Set<String>, wanted: Set<String>, in scope: String) -> Set<String> { before.subtracting(stale(before, keeping: wanted, in: scope)).union(wanted) }
+
+    static func refused(_ outcomes: [(identifier: String, refusal: HostingError?)]) -> [String] { outcomes.compactMap { identifier, refusal in refusal.map { _ in identifier } } }
+
+    static func stale(_ identifiers: some Sequence<String>, keeping kept: Set<String>, in scope: String) -> [String] {
+        let prefix = Self.prefix(for: scope)
+        return identifiers.filter { $0.utf8.starts(with: prefix.utf8) && !kept.contains($0) }
+    }
+
+    @concurrent private static func removeStale(keeping kept: Set<String>, in scope: String) async {
+        let center = UNUserNotificationCenter.current()
+        let pending = stale(await center.pendingNotificationRequests().lazy.map(\.identifier), keeping: kept, in: scope)
+        let delivered = stale(await center.deliveredNotifications().lazy.map(\.request.identifier), keeping: kept, in: scope)
+        center.removePendingNotificationRequests(withIdentifiers: pending)
+        center.removeDeliveredNotifications(withIdentifiers: delivered)
     }
 }
 

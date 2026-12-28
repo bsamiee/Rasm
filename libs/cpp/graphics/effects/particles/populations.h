@@ -420,7 +420,7 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
             };
             return metal::length(offset) < limit && stamp.framed(element, limit) ? stamped() : held;
         };
-        return population_fold<Most>(population, view, reach, read, float4(0.0F), near, mean, averaged);
+        return population_fold<Most>(population, view, reach, read, read, float4(0.0F), near, mean, averaged);
     };
     const auto simply = [&]() __attribute__((always_inline)) {
         return walked([&](const float4 held, const Stamp placed) __attribute__((always_inline)) { return stamp.laid(held, stamp.simply(stamp.carried(placed), tint(placed.element.draw.x), ink)); });

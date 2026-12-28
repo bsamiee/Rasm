@@ -2,6 +2,7 @@ internal import Algorithms
 public import Charts
 public import Foundation
 internal import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,29 +49,24 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
             let count = Double(samples.count)
             let isWithinReach = (high - low) / count > max(low.ulp, high.ulp, Double.leastNormalMagnitude.squareRoot()) && max(abs(low), abs(high)) < (largest / (4 * count)).squareRoot()
             let round = binCount == nil && isWithinReach ? NumberBins(data: samples, minimumStride: (high - low) / Double(limit)).thresholds : []
-            let parts = binCount ?? (low == high ? 1 : min(limit, Int(count.squareRoot().rounded(.up))))
-            let even = (0...parts).map { part -> Double in
-                let fraction = Double(part) / Double(parts)
-                return (lower * (1 - fraction)).addingProduct(upper, fraction)
-            }
-            return switch (round.first, round.last) {
-            case (let first?, let last?): Array(chain(chain([min(lower, first)], round), [max(upper, last)]).uniqued())
-            default: Array(even.sorted().uniqued())
+            switch (round.first, round.last) {
+            case (let first?, let last?): return Array(chain(chain([min(lower, first)], round), [max(upper, last)]).uniqued())
+            default:
+                let parts = binCount ?? (low == high ? 1 : min(limit, Int(count.squareRoot().rounded(.up))))
+                let even = (0...parts).map { part -> Double in
+                    let fraction = Double(part) / Double(parts)
+                    return (lower * (1 - fraction)).addingProduct(upper, fraction)
+                }
+                return Array(even.sorted().uniqued())
             }
         } ?? []
     }
 }
 
-public struct HistogramReadings: ChartReadings, Sendable {
-    private let data: HistogramData
-    private let values: ChartDimension<Double>
-    private let counts: ChartDimension<Int>
-
-    public init(_ data: HistogramData, values: ChartDimension<Double>, counts: ChartDimension<Int>) {
-        self.data = data
-        self.values = values
-        self.counts = counts
-    }
+@MemberwiseInit(.public) public struct HistogramReadings: ChartReadings, Sendable {
+    @Init(.public, label: "_") private let data: HistogramData
+    @Init(.public) private let values: ChartDimension<Double>
+    @Init(.public) private let counts: ChartDimension<Int>
 
     public var positions: Range<Int> { data.bins.indices }
 
@@ -155,8 +151,9 @@ public struct Histogram: View {
             title: title.resolved(in: locale), summary: (description?.summary ?? summary)?.resolved(in: locale), axisTitles: (values.title.resolved(in: locale), count),
             valueRange: 0...Double(highest?.count ?? 1), valueText: { [locale] value in value.formatted(.number.locale(locale)) }, layoutDirection: layoutDirection,
             content: { [data, locale] in
-                let points = data.bins.map { bin -> (x: ChartSpeech.Place, y: Double?) in (.category(readings.label(of: bin, in: locale)), Double(bin.count)) }
-                return (.categorical(data.bins.map { bin in readings.label(of: bin, in: locale) }), [ChartSpeech.Series(name: count, isContinuous: false, points: points)])
+                let labels = data.bins.map { readings.label(of: $0, in: locale) }
+                let points = zip(labels, data.bins).map { label, bin -> (x: ChartSpeech.Place, y: Double?) in (.category(label), Double(bin.count)) }
+                return (.categorical(labels), [ChartSpeech.Series(name: count, isContinuous: false, points: points)])
             })
     }
 }

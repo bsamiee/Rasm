@@ -17,8 +17,7 @@ final class FrameSchedule: Sendable {
     struct Fault: Sendable {
         let first: GPUCommitMetrics.ID
         let failure: RenderingError
-
-        var reason: GPUFault { failure.gpuFault ?? .internal }
+        let reason: GPUFault
 
         var isRecoverable: Bool {
             switch reason {
@@ -27,7 +26,10 @@ final class FrameSchedule: Sendable {
             }
         }
 
-        func joined(by other: Self) -> Self { Self(first: min(first, other.first), failure: other.reason > reason ? other.failure : failure) }
+        func joined(by other: Self) -> Self {
+            let cause = other.reason > reason ? other : self
+            return Self(first: min(first, other.first), failure: cause.failure, reason: cause.reason)
+        }
     }
 
     private struct Frame: Sendable {
@@ -81,31 +83,20 @@ final class FrameSchedule: Sendable {
 
         mutating func abandon(_ id: GPUCommitMetrics.ID) -> Abandonment {
             let failure = RenderingError.renderTimedOut(deadline.limit)
-            let lost = Abandonment(id: id, failure: failure, frames: frames, waiting: exchange(&waiting, with: []), draining: exchange(&draining, with: nil))
+            let lost = Abandonment(id: id, failure: failure, frames: frames, waiting: exchange(&waiting, with: []), draining: draining.take())
             overdue = failure
-            fault = Fault(first: fault?.first ?? id, failure: failure)
+            let timeout = Fault(first: id, failure: failure, reason: .timedOut)
+            fault = fault?.joined(by: timeout) ?? timeout
             frames.indices.forEach { frames[$0].answer = nil }
             return lost
         }
 
-        mutating func reopen() -> Bool {
-            switch (overdue, frames.isEmpty) {
-            case (.some, true):
-                overdue = nil
-                return true
-            case (.some, false), (nil, _): return false
-            }
-        }
-
         mutating func drain() -> Deferred<Void, RenderingError>? {
-            draining = frames.isEmpty ? nil : draining ?? Deferred()
+            draining = draining ?? (frames.isEmpty ? nil : Deferred())
             return draining
         }
 
-        mutating func watch() -> Bool {
-            defer { isWatched = true }
-            return !isWatched
-        }
+        mutating func watch() -> Bool { !exchange(&isWatched, with: true) }
 
         mutating func retired() -> [(frame: Frame, outcome: Result<Feedback, RenderingError>)] {
             let finished = frames.prefix { $0.feedback != nil }
@@ -207,29 +198,25 @@ final class FrameSchedule: Sendable {
     }
 
     func complete(_ id: GPUCommitMetrics.ID, with feedback: Feedback) {
-        let failure = feedback.error.map { RenderingError.submissionFailed(id, $0) }
+        let fault = feedback.error.map { Fault(first: id, failure: .submissionFailed(id, $0), reason: GPUFault($0)) }
         let now = access.scheduler.elapsed()
-        let (known, refused, retired, reopened) = state.withLock { held in
+        let (refused, retired) = state.withLock { held in
             let known = held.fault?.reason
             held.deadline.completed(id, at: now)
-            let fault = failure.map { Fault(first: id, failure: $0) }
             held.fault = held.fault.map { earlier in fault.map(earlier.joined(by:)) ?? earlier } ?? fault
             held.frames.indices.filter { held.frames[$0].id == id }.forEach { held.frames[$0].feedback = feedback }
             let retired = held.retired()
-            return (known, fault == nil ? [] : exchange(&held.waiting, with: []), retired, held.reopen())
+            held.overdue = held.frames.isEmpty ? nil : held.overdue
+            access.record(fault, following: known, for: self, overdue: held.overdue, at: now)
+            return (fault.map { _ in exchange(&held.waiting, with: []) } ?? [], retired)
         }
-        access.record(failure, following: known)
         refused.forEach { $0.resolve(with: .failure(.ringFaulted(id))) }
         retired.forEach { frame, outcome in
-            frame.answer?(outcome)
             frame.retire()
+            frame.answer?(outcome)
             release(frame.slot)
         }
-        switch reopened {
-        case true: access.resume(self)
-        case false: ()
-        }
-        state.withLock { held in held.frames.isEmpty || held.fault?.isRecoverable == false ? exchange(&held.draining, with: nil) : nil }?.resolve()
+        state.withLock { held in held.frames.isEmpty || held.fault?.isRecoverable == false ? held.draining.take() : nil }?.resolve()
     }
 
     // --- [DEADLINE]
@@ -250,14 +237,16 @@ final class FrameSchedule: Sendable {
             case .waiting(let remaining):
                 held.isWatched = true
                 return (remaining, nil)
-            case .overdue(let id): return (nil, held.abandon(id))
+            case .overdue(let id):
+                let known = held.fault?.reason
+                let lost = held.abandon(id)
+                access.record(held.fault, following: known, for: self, overdue: held.overdue, at: now)
+                return (nil, lost)
             }
         }
         watch(after: remaining)
         switch abandonment {
         case let lost?:
-            access.suspend(self, after: lost.failure)
-            access.record(lost.failure)
             lost.frames.forEach { frame in frame.answer?(.failure(frame.id == lost.id ? lost.failure : .ringFaulted(lost.id))) }
             lost.waiting.forEach { $0.resolve(with: .failure(lost.failure)) }
             lost.draining?.resolve(with: .failure(lost.failure))
@@ -272,14 +261,9 @@ final class FrameSchedule: Sendable {
         _ = try clearFault()
         let slot = try await acquire()
         let result = Deferred<Value, RenderingError>()
-        let refused: @Sendable (GPUCommitMetrics.ID, Result<Feedback, RenderingError>) -> Void = { _, outcome in
-            switch outcome {
-            case .failure(let failure): result.resolve(with: .failure(failure))
-            case .success: ()
-            }
-        }
+        let answer = Deferred<Feedback, RenderingError>()
         do {
-            let id = try begin(on: slot, answer: refused)
+            let id = try begin(on: slot, answer: { _, outcome in answer.resolve(with: outcome) })
             queue.async { [self] in
                 let outcome = Result(catching: work)
                 complete(id, with: Feedback(start: 0, end: 0, error: nil))
@@ -289,7 +273,10 @@ final class FrameSchedule: Sendable {
             release(slot)
             throw error
         }
-        return try await withTaskCancellationShield { () async throws(RenderingError) in try await result.value() }
+        return try await withTaskCancellationShield { () async throws(RenderingError) in
+            _ = try await answer.value()
+            return try await result.value()
+        }
     }
 
     // --- [RECOVERY]

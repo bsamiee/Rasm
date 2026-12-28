@@ -61,7 +61,7 @@ public enum BlurEffect: Sendable {
 
         public func recipe(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> Recipe {
             let reach = BlurEffect.reach(radius)
-            return Recipe(passes: reach < 0.25 ? .copy : .kawase(radius: reach, passes: count(in: budget), karis: applyKarisFilter), scalars: [reach], edge: edge)
+            return Recipe(passes: reach < least_blur ? .copy : .kawase(radius: reach, passes: count(in: budget), karis: applyKarisFilter), scalars: [reach], edge: edge)
         }
     }
 
@@ -97,14 +97,9 @@ public enum BlurEffect: Sendable {
         }
 
         public func recipe(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> Recipe {
-            let records = axis.spatialOrder.map { axis in record(along: axis, budget: budget) }
             let reach = BlurEffect.reach(radius)
-            let passes: Recipe.Passes =
-                switch records.first {
-                case _ where reach < 0.25: .copy
-                case _ where axis == .both: .single(.init(.field, record(along: .both, budget: budget)), support: deviation)
-                default: .axes(records)
-                }
+            let support = axis == .both ? deviation : 0
+            let passes: Recipe.Passes = reach < least_blur ? .copy : .single(.init(.field, record(along: axis, budget: budget)), support: support)
             return Recipe(passes: passes, scalars: [reach, deviation])
         }
     }
@@ -136,10 +131,11 @@ public enum BlurEffect: Sendable {
         public func recipe(in _: CGSize, context: EffectContext, budget: EffectBudget) -> Recipe {
             let record = record(along: .both, context: context, budget: budget)
             let (reach, coverage) = (abs(record.radius.value), record.radius.coverage)
+            let endpoints = coverage.kind == .light ? [] : [coverage.shape.x, coverage.shape.y]
             return Recipe(
-                passes: reach < 0.25 ? .copy : .single(.init(.field, record), support: reach * record.deviation),
-                scalars: [reach, record.radius.least, record.deviation, coverage.shape.x, coverage.shape.y, coverage.shape.z, coverage.shape.w, coverage.radius, coverage.feather],
-                field: reach >= 0.25 && radius.follows?.readsPicture == true ? .required : .optional, fit: radius.follows?.picture(in: CGSize(width: 1, height: 1))?.fit)
+                passes: reach < least_blur ? .copy : .single(.init(.field, record), support: reach * record.deviation),
+                scalars: [reach, record.radius.least, record.deviation, coverage.shape.z, coverage.shape.w, coverage.radius, coverage.feather] + endpoints,
+                field: reach >= least_blur && radius.follows?.readsPicture == true ? .required : .optional, fit: radius.follows?.pictureFit)
         }
     }
 
@@ -170,7 +166,7 @@ public enum BlurEffect: Sendable {
         public func recipe(in _: CGSize, context: EffectContext, budget: EffectBudget) -> Recipe {
             let record = record(radius: radius, budget: budget)
             let color = EffectContext.convertLinearDisplayP3(wash(in: context), to: .extendedLinearSRGB)
-            let neutral = record.radius < 0.25 && record.saturation == 1 && record.brightness == 1 && color.w == 0
+            let neutral = record.radius < least_blur && record.saturation == 1 && record.brightness == 1 && color.w == 0
             return Recipe(
                 passes: neutral ? .copy : .single(.init(.backdrop, record), support: record.radius * record.falloff), scalars: [record.radius, record.saturation, record.falloff, record.brightness],
                 tint: color)
@@ -204,14 +200,14 @@ public enum BlurEffect: Sendable {
 
         public func recipe(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> Recipe {
             let record = record(in: budget)
-            let longest = max(abs(record.travel.x), abs(record.travel.y)) + hypot(record.zoom, record.spin)
-            return Recipe(passes: longest < 0.1 ? .copy : .single(.init(.directional, record)), scalars: [record.travel.x, record.travel.y, record.zoom, record.spin, record.center.x, record.center.y])
+            let still = record.travel == .zero && record.zoom == 0 && record.spin == 0
+            return Recipe(passes: still ? .copy : .single(.init(.directional, record)), scalars: [record.travel.x, record.travel.y, record.zoom, record.spin, record.center.x, record.center.y])
         }
     }
 
     fileprivate static func signed(_ length: CGFloat) -> Float { Float(length).isFinite ? Float(length) : 0 }
 
-    fileprivate static func reach(_ radius: CGFloat) -> Float { Float(radius).isFinite ? max(0, Float(radius)) : 0 }
+    fileprivate static func reach(_ radius: CGFloat) -> Float { max(0, signed(radius)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

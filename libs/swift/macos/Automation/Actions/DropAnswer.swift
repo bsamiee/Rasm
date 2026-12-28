@@ -46,7 +46,8 @@ enum DropAnswer: Equatable, Sendable {
         switch (self, confirmed) {
         case (_, .failure), (.silent, _), (.open, _): confirmed
         case (.refusing, .success), (.settled(accepted: false), .success): .failure(.dropRefused)
-        case (.settled(accepted: true), .success(let outcome)): [.unanswered, .posted, .delivered].contains(outcome.proof) ? .success(ActionStep.StepOutcome(proof: .accepted)) : confirmed
+        case (.settled(accepted: true), .success(let outcome)) where [.unanswered, .posted, .delivered].contains(outcome.proof): .success(outcome.with { $0.proof = .accepted })
+        case (.settled(accepted: true), .success): confirmed
         }
     }
 }
@@ -59,7 +60,7 @@ extension ActionStep.Delivery {
         case nil: return try await confirm()
         case let notices?:
             let heard = Mutex(DropAnswer.silent)
-            let listening = Task {
+            let listening = Task.immediate {
                 _ = await notices.first { notice in
                     heard.withLock { answer in
                         answer = answer.hearing(notice)
@@ -67,10 +68,9 @@ extension ActionStep.Delivery {
                     }
                 }
             }
-            defer { listening.cancel() }
             let confirmed = await Result(catching: confirm)
             switch heard.withLock(\.self) {
-            case .open, .refusing:
+            case .silent, .open, .refusing:
                 _ = await Task.withDeadline(in: environment.policy.inputTiming.settle, clock: environment.clock) { () async -> Void in
                     await withTaskCancellationHandler {
                         await listening.value
@@ -78,8 +78,10 @@ extension ActionStep.Delivery {
                         listening.cancel()
                     }
                 }
-            case .silent, .settled: ()
+            case .settled: ()
             }
+            listening.cancel()
+            await listening.value
             return try heard.withLock(\.self).deciding(confirmed).get()
         }
     }

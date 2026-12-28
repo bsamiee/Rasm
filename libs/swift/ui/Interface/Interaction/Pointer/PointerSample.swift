@@ -82,19 +82,15 @@ public struct PointerSample: Equatable, Sendable {
         case .some, nil: ()
         }
         channel = next
-        switch latest {
-        case let latest?: next?.update(latest.surfaceInteraction(in: bounds.size, at: bounds.origin), from: source)
-        case nil: ()
-        }
+        next?.update(latest?.surfaceInteraction(in: bounds.size, at: bounds.origin), from: source)
     }
 
     private func sample(at location: CGPoint, timestamp: TimeInterval, isInside: Bool = true, buttons: MouseButton.Mask, pen: Contact.Pen?, on channel: SurfaceInteractionChannel?) -> PointerSample? {
         velocity = velocity.recording(location, at: timestamp)
         let next = PointerSample(location: location, velocity: velocity.velocity, modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags), pressedButtons: buttons, isInside: isInside, pen: pen)
-        let isRepeated = next == latest
-        latest = next
+        let previous = exchange(&latest, with: next)
         show(on: channel)
-        return isRepeated ? nil : next
+        return next == previous ? nil : next
     }
 
     private func leave() -> PointerSample? {
@@ -145,7 +141,7 @@ struct PointerSampling<Outline: Shape, Space: CoordinateSpaceProtocol>: ViewModi
     private func report(_ sample: PointerSample?) {
         switch sample {
         case let sample?: perform(sample)
-        case nil: ()
+        case nil: break
         }
     }
 }

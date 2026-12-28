@@ -42,30 +42,36 @@ private enum CanvasGesture: Equatable {
         case .transform: .transform
         }
     }
-
-    var anchor: CGPoint? {
-        switch self {
-        case .pan: nil
-        case .transform(_, _, let anchor): anchor
-        }
-    }
-
-    func projected(from origin: CanvasViewport, anchor: CGPoint?) -> CanvasViewport {
-        switch self {
-        case .pan(_, let translation, _, _): origin.translated(by: translation)
-        case .transform(let scale, let rotation, _): origin.transformed(anchoredAt: anchor ?? origin.center, by: scale, rotation: rotation)
-        }
-    }
 }
 
 private struct CanvasDrag {
     let source: CanvasGesture.Source
     let origin: CanvasViewport
     let base: CanvasViewport
-    let preview: CanvasViewport
-    let anchor: CGPoint?
-    let worldAnchor: CGPoint?
-    let recentVelocity: (vector: CGVector, timestamp: TimeInterval)?
+    var preview: CanvasViewport
+    var anchor: (screen: CGPoint, world: CGPoint)?
+    var recentVelocity: (vector: CGVector, timestamp: TimeInterval)?
+
+    func tracking(_ input: CanvasGesture, within region: CGRect?, rubberBand: RubberBand? = nil) -> Self {
+        var next = self
+        let moved: CanvasViewport
+        switch input {
+        case .pan(_, let translation, let velocity, let timestamp):
+            let valid = velocity.finiteOrZero
+            next.recentVelocity = hypot(valid.dx, valid.dy) > 1 ? (valid, timestamp) : recentVelocity
+            moved = base.translated(by: translation)
+        case .transform(let factor, let rotation, let location):
+            let live = location.flatMap { $0.isFinite ? $0 : nil }
+            next.anchor = anchor ?? live.map { ($0, $0.applying(base.viewportToWorld)) }
+            let focalPoint = live ?? anchor?.screen ?? base.center
+            let pinned = next.anchor.flatMap { $0.world.isFinite ? $0.world : nil } ?? focalPoint.applying(base.viewportToWorld)
+            let scale = (base.scale * (factor > 0 ? factor : 1))[within: base.scaleRange]
+            moved =
+                base.placing(pinned, at: focalPoint, scale: scale, rotation: base.rotation + rotation, followsFit: false) ?? base.transformed(anchoredAt: focalPoint, by: factor, rotation: rotation)
+        }
+        next.preview = moved.constrained(to: region, rubberBand: rubberBand)
+        return next
+    }
 }
 
 private struct CanvasInertia {
@@ -308,7 +314,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         return accessible.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size) }.onChange(of: displayScale) { resize(to: viewport.viewportSize) }.onChange(of: contentBounds) {
             resize(to: viewport.viewportSize)
         }.onChange(of: fit) { resize(to: viewport.viewportSize) }.onChange(of: limits) { resize(to: viewport.viewportSize) }.onChange(of: viewport.destination, initial: true) { _, destination in
-            _ = destination.map { target in motion?.flying?.0.glide?.target == target || fly(to: target.constrained(to: region)) }
+            follow(destination)
         }.onChange(of: touchOwner, endReleasedGesture).onChange(of: transformOwner, endReleasedGesture).onChange(of: animates) { _, animates in (animates ? nil : land)?() }.onChange(
             of: enabledNavigation
         ) { cancelNavigation() }.observeWindow(onEvent: { event, state in
@@ -380,7 +386,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     private func update(_ input: CanvasGesture) {
         let drag = motion?.dragging
         switch (!enabledNavigation.isEmpty && !interruptedSources.contains(input.source), drag) {
-        case (true, let current?) where current.source == input.source && current.origin == viewport: motion = .dragging(tracking(input, from: current))
+        case (true, let current?) where current.source == input.source && current.origin == viewport: motion = .dragging(current.tracking(input, within: region, rubberBand: rubberBand))
         case (true, _) where drag == nil || input.source == .transform && drag?.source != .transform:
             let starting = drag.map(rendered) ?? viewport.settled
             interruptedSources.formUnion(drag.map { previous in [previous.source] } ?? [])
@@ -388,10 +394,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             let base = starting.removingRubberBand(rubberBand, within: region)
             focused = canNavigateWithKeyboard
             onNavigation?()
-            let initialAnchor = input.anchor.flatMap { $0.isFinite ? $0 : nil }
-            let initialWorldAnchor = initialAnchor.map { $0.applying(base.viewportToWorld) }.flatMap { $0.isFinite ? $0 : nil }
-            let started = CanvasDrag(source: input.source, origin: starting, base: base, preview: starting, anchor: initialAnchor, worldAnchor: initialWorldAnchor, recentVelocity: nil)
-            motion = .dragging(tracking(input, from: started))
+            let started = CanvasDrag(source: input.source, origin: starting, base: base, preview: starting)
+            motion = .dragging(started.tracking(input, within: region, rubberBand: rubberBand))
         default: break
         }
     }
@@ -402,59 +406,22 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             motion = nil
             switch (viewport, input) {
             case (current.origin, .pan(_, _, let velocity, let time)) where !enabledNavigation.isEmpty:
-                let released = effectiveReleaseVelocity(release: velocity, at: time, recent: current.recentVelocity)
-                let coast = animates ? CanvasInertia(from: current.preview, velocity: released, region: region, rubberBand: rubberBand) : nil
-                let destination = snapped(coast == nil ? current.preview.constrained(to: region) : current.preview)
+                let final = current.tracking(input, within: region, rubberBand: rubberBand)
+                let released =
+                    final.recentVelocity.flatMap { sample -> CGVector? in
+                        switch VelocityEstimator.Method.window() {
+                        case .window(let span) where time - sample.timestamp <= span: sample.vector
+                        default: nil
+                        }
+                    } ?? velocity.finiteOrZero
+                let coast = animates ? CanvasInertia(from: final.preview, velocity: released, region: region, rubberBand: rubberBand) : nil
+                let destination = snapped(coast == nil ? final.preview.constrained(to: region) : final.preview)
                 motion = coast.map { coast in CanvasMotion.flying(.coast(coast), since: time, applied: destination) }
                 viewport = destination
-            case (current.origin, .transform) where !enabledNavigation.isEmpty: viewport = projectTransform(input, from: current).constrained(to: region)
+            case (current.origin, .transform) where !enabledNavigation.isEmpty: viewport = current.tracking(input, within: region).preview
             default: break
             }
         default: break
-        }
-    }
-
-    private func effectiveReleaseVelocity(release: CGVector, at timestamp: TimeInterval, recent: (vector: CGVector, timestamp: TimeInterval)?) -> CGVector {
-        let validRelease = release.finiteOrZero
-        let releaseSpeed = hypot(validRelease.dx, validRelease.dy)
-        return switch (releaseSpeed > 1, recent) {
-        case (true, _): validRelease
-        case (false, let sample?) where timestamp - sample.timestamp <= 0.08: sample.vector
-        default: validRelease
-        }
-    }
-
-    private func tracking(_ input: CanvasGesture, from current: CanvasDrag) -> CanvasDrag {
-        let anchor = current.anchor ?? input.anchor.flatMap { $0.isFinite ? $0 : nil }
-        let worldAnchor = current.worldAnchor ?? anchor.map { $0.applying(current.base.viewportToWorld) }.flatMap { $0.isFinite ? $0 : nil }
-        let updated = CanvasDrag(
-            source: current.source, origin: current.origin, base: current.base, preview: current.preview, anchor: anchor, worldAnchor: worldAnchor, recentVelocity: current.recentVelocity)
-        let preview =
-            switch input {
-            case .pan: input.projected(from: current.base, anchor: anchor).constrained(to: region, rubberBand: rubberBand)
-            case .transform: projectTransform(input, from: updated).constrained(to: region, rubberBand: rubberBand)
-            }
-        let velocitySample: (vector: CGVector, timestamp: TimeInterval)? =
-            switch input {
-            case .pan(_, _, let velocity, let timestamp):
-                {
-                    let valid = velocity.finiteOrZero
-                    return hypot(valid.dx, valid.dy) > 1 ? (valid, timestamp) : current.recentVelocity
-                }()
-            case .transform: nil
-            }
-        return CanvasDrag(source: current.source, origin: current.origin, base: current.base, preview: preview, anchor: anchor, worldAnchor: worldAnchor, recentVelocity: velocitySample)
-    }
-
-    private func projectTransform(_ input: CanvasGesture, from current: CanvasDrag) -> CanvasViewport {
-        switch input {
-        case .transform(let scaleFactor, let rotationDelta, let liveAnchor):
-            let focalPoint = liveAnchor.flatMap { $0.isFinite ? $0 : nil } ?? current.anchor ?? current.base.center
-            let pinnedWorld = current.worldAnchor ?? focalPoint.applying(current.base.viewportToWorld)
-            let targetScale = min(max(current.base.scale * (scaleFactor > 0 ? scaleFactor : 1), current.base.scaleRange.lowerBound), current.base.scaleRange.upperBound)
-            let targetRotation = current.base.rotation + rotationDelta
-            return current.base.placing(pinnedWorld, at: focalPoint, scale: targetScale, rotation: targetRotation, followsFit: false) ?? input.projected(from: current.base, anchor: focalPoint)
-        case .pan: return input.projected(from: current.base, anchor: current.anchor)
         }
     }
 
@@ -596,6 +563,13 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     // --- [MOTION]
 
+    private func follow(_ destination: CanvasViewport?) {
+        switch destination {
+        case let target? where motion?.flying?.0.glide?.target != target: _ = fly(to: target.constrained(to: region))
+        default: ()
+        }
+    }
+
     private func fly(to target: CanvasViewport) -> Bool {
         let now = CACurrentMediaTime()
         let start = liveViewport
@@ -623,7 +597,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             viewport = next
         case .some:
             motion = nil
-            _ = viewport.destination.map { target in fly(to: target.constrained(to: region)) }
+            follow(viewport.destination)
         case nil: break
         }
     }
@@ -667,109 +641,42 @@ extension InfiniteCanvas where Background == CanvasDotGrid {
 }
 
 public struct CanvasDotGrid: View {
-    @Environment(\.canvasStyle) private var canvasStyle
-    @Environment(\.theme.colors.border) private var border
+    @Environment(\.canvasStyle.grid) private var policy
+    @Environment(\.pixelLength) private var pixelLength
     private let viewport: CanvasViewport
 
     public init(viewport: CanvasViewport) { self.viewport = viewport }
 
-    public var body: some View {
-        let activePolicy = canvasStyle.grid
-        let pattern: PatternGrid.Pattern = viewport.showsPixelGrid ? .grid : activePolicy.pattern
-        let worldStep = activePolicy.worldStep(in: viewport)
-        let screenStep = worldStep * viewport.scale
-        let radius = min(max(0, activePolicy.diameter), screenStep) / 2
-        let ink = activePolicy.color.map { color in AnyShapeStyle(color) } ?? AnyShapeStyle(border)
-        let tint = GraphicsContext.Shading.style(ink.opacity(Double(min(max(0, activePolicy.opacity), 1))))
+    public var body: some View { GeometryReader { geometry in grid(in: geometry.size).map { Color.clear.surfaceEffect($0) } }.clipped().allowsHitTesting(false).accessibilityHidden(true) }
 
-        SwiftUI.Canvas(opaque: false, rendersAsynchronously: false) { graphics, size in
-            let validViewport = size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0 && worldStep.isFinite && worldStep > 0 && screenStep.isFinite && screenStep > 0
-            switch validViewport {
-            case false: ()
-            case true:
-                let drawBounds = CGRect(origin: .zero, size: size)
-                let visibleWorld = viewport.visibleWorldBounds(in: drawBounds, margin: max(screenStep * 2, 16))
-                switch visibleWorld.isNull {
-                case true: ()
-                case false: Self.drawPattern(pattern, in: graphics, visibleWorld: visibleWorld, worldStep: worldStep, viewport: viewport, radius: radius, policy: activePolicy, tint: tint)
-                }
-            }
-        }.clipped().allowsHitTesting(false).accessibilityHidden(true)
-    }
-
-    private static func drawPattern(
-        _ pattern: PatternGrid.Pattern, in graphics: GraphicsContext, visibleWorld: CGRect, worldStep: CGFloat, viewport: CanvasViewport, radius: CGFloat, policy: CanvasGridPolicy,
-        tint: GraphicsContext.Shading
-    ) {
-        let minimumPitch = max(visibleWorld.width, visibleWorld.height) / CGFloat(max(1, policy.maximumVisibleIntervals))
-        let matchedPitch = worldStep * max(1, ceil(minimumPitch / worldStep))
-        let pitch = matchedPitch.isFinite ? matchedPitch : max(minimumPitch, worldStep)
-        let xStep = pattern == .hexagon ? 1.5 * pitch : pitch
-        let yStep: CGFloat =
-            switch pattern {
-            case .hexagon: sqrt(3.0) * pitch
-            case .triangle: sqrt(3.0) * 0.5 * pitch
-            default: pitch
-            }
-        func axis(_ lower: CGFloat, length: CGFloat, step: CGFloat) -> (indices: ClosedRange<Int>, first: CGFloat, odd: Bool)? {
-            let period = step * 2
-            let phase = lower.truncatingRemainder(dividingBy: period)
-            let local = phase < 0 ? phase + period : phase
-            let first = local.truncatingRemainder(dividingBy: step)
-            return Int(exactly: ceil((length + first) / step)).map { count in (0...max(0, count), -first, local >= step) }
+    private func grid(in size: CGSize) -> PatternGrid? {
+        let step = policy.worldStep(in: viewport)
+        let screenStep = step * viewport.scale
+        let visible = viewport.visibleWorldBounds(in: CGRect(origin: .zero, size: size), margin: max(screenStep * 2, 16))
+        let minimum = max(visible.width, visible.height) / CGFloat(max(1, policy.maximumVisibleIntervals))
+        let pitch = screenStep * max(1, ceil(minimum / step))
+        switch pitch {
+        case 0... where size.isPositiveFinite && pitch.isFinite && pitch > 0 && !visible.isNull: ()
+        default: return nil
         }
-        switch (axis(visibleWorld.minX, length: visibleWorld.width, step: xStep), axis(visibleWorld.minY, length: visibleWorld.height, step: yStep)) {
-        case (let columns?, let rows?):
-            let origin = visibleWorld.origin.applying(viewport.worldToViewport)
-            let local = CGAffineTransform(translationX: origin.x, y: origin.y).rotated(by: viewport.rotation.radians).scaledBy(x: viewport.scale, y: viewport.scale)
-            let dotRadius = max(0.5 / viewport.scale, radius * 2 / viewport.scale) * 0.5
-            let left = columns.first
-            let right = left + CGFloat(columns.indices.upperBound) * xStep
-            let top = rows.first
-            let bottom = top + CGFloat(rows.indices.upperBound) * yStep
-            let vertices: [CGPoint] =
-                pattern == .hexagon
-                ? (0..<6).map { index in
-                    let angle = CGFloat(index) * .pi / 3
-                    return CGPoint(x: cos(angle) * pitch, y: sin(angle) * pitch)
-                } : []
-            let path = Path { path in
-                rows.indices.forEach { row in
-                    let y = top + CGFloat(row) * yStep
-                    let oddRow = row.isMultiple(of: 2) == rows.odd
-                    switch pattern {
-                    case .grid, .triangle, .brick: path.addLines([CGPoint(x: left, y: y), CGPoint(x: right + pitch / 2, y: y)])
-                    default: ()
-                    }
-                    let columnCount = pattern == .grid && row != rows.indices.lowerBound ? 0 : columns.indices.count
-                    (0..<columnCount).forEach { column in
-                        let x = left + CGFloat(column) * xStep
-                        let oddColumn = column.isMultiple(of: 2) == columns.odd
-                        switch pattern {
-                        case .dots: path.addEllipse(in: CGRect(x: x - dotRadius, y: y - dotRadius, width: dotRadius * 2, height: dotRadius * 2))
-                        case .grid: path.addLines([CGPoint(x: x, y: top), CGPoint(x: x, y: bottom)])
-                        case .checker where oddColumn == oddRow: path.addRect(CGRect(x: x, y: y, width: xStep, height: yStep))
-                        case .checker: ()
-                        case .brick:
-                            let start = x + (oddRow ? pitch / 2 : 0)
-                            path.addLines([CGPoint(x: start, y: y), CGPoint(x: start, y: y + yStep)])
-                        case .hexagon:
-                            let center = y + (oddColumn ? yStep / 2 : 0)
-                            path.addLines(vertices.map { CGPoint(x: x + $0.x, y: center + $0.y) })
-                            path.closeSubpath()
-                        case .triangle:
-                            let start = x + (oddRow ? pitch / 2 : 0)
-                            path.addLines([CGPoint(x: start - pitch / 2, y: y + yStep), CGPoint(x: start, y: y), CGPoint(x: start + pitch / 2, y: y + yStep)])
-                        }
-                    }
-                }
-            }.applying(local)
+        let pattern: PatternGrid.Pattern = viewport.showsPixelGrid ? .grid : policy.pattern
+        let period: CGSize =
             switch pattern {
-            case .dots, .checker: graphics.fill(path, with: tint)
-            case .grid, .brick, .hexagon, .triangle: graphics.stroke(path, with: tint, lineWidth: max(0.5, policy.strokeWidth))
+            case .hexagon: CGSize(width: 3 * pitch, height: sqrt(3) * pitch)
+            case .triangle: CGSize(width: pitch, height: sqrt(3) * pitch)
+            case .grid, .dots, .checker, .brick: CGSize(width: 2 * pitch, height: 2 * pitch)
             }
-        default: ()
-        }
+        let rotation = CGAffineTransform(rotationAngle: -viewport.rotation.radians)
+        let camera = viewport.offset.applying(rotation)
+        let x = (-camera.x).remainder(dividingBy: period.width) + (pattern == .dots || pattern == .brick ? pitch / 2 : 0)
+        let y = (-camera.y).remainder(dividingBy: period.height) + (pattern == .dots ? pitch / 2 : 0)
+        let frame = rotation.concatenating(CGAffineTransform(translationX: x, y: y))
+        let side = min(size.width, size.height)
+        let stroke = pattern == .checker ? 0 : max(pixelLength, policy.strokeWidth)
+        let radius = max(pixelLength, min(policy.diameter, screenStep)) / 2
+        return PatternGrid(
+            pattern: pattern, frame: frame, spacing: pitch / side, strokeWidth: stroke / side, dotRadius: radius / side, color: policy.color, opacity: policy.opacity,
+            cellColor: pattern == .checker ? nil : .clear, alternateColor: .clear, offset: pattern == .brick ? 0.5 : 0)
     }
 }
 

@@ -12,14 +12,14 @@ internal import UniformTypeIdentifiers
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
-    public enum Appearance: String, Codable, CodingKeyRepresentable, Hashable, Sendable {
+    public enum Appearance: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case all
         case light
         case dark
         case lightIncreasedContrast
         case darkIncreasedContrast
 
-        public static let resolvedCases: [Self] = [.light, .dark, .lightIncreasedContrast, .darkIncreasedContrast]
+        public static let resolvedCases: [Self] = allCases.filter { $0.traits != nil }
 
         init(scheme: ColorScheme, contrast: ColorSchemeContrast) {
             self =
@@ -146,11 +146,6 @@ internal import UniformTypeIdentifiers
 
     public func duplicate(name: String) -> Self { Self(name: name, parent: parent, colors: colors, tokens: tokens, seeds: seeds, variant: variant, metrics: metrics, typography: typography) }
 
-    private static func channels(_ color: PerceptualColor) -> SIMD4<Float> {
-        let linear = color.linear(.sRGB)
-        return SIMD4(Float(linear.x), Float(linear.y), Float(linear.z), Float(color.alpha))
-    }
-
     private static func color(_ channels: SIMD4<Float>) -> PerceptualColor {
         PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)), alpha: Double(channels.w))
     }
@@ -187,7 +182,7 @@ internal import UniformTypeIdentifiers
         let name = try fields.decode(String.self, forKey: .name)
         let linearColors = try fields.decodeIfPresent([Appearance: [SolvedColorScheme.Role: SIMD4<Float>]].self, forKey: .colors) ?? [:]
         let linearTokens = try fields.decodeIfPresent([Appearance: [String: SIMD4<Float>]].self, forKey: .tokens) ?? [:]
-        switch Self.invalidField(name: name, colors: chain(linearColors.values.flatMap(\.values), linearTokens.values.flatMap(\.values))) {
+        switch Self.invalidField(name: name, colors: chain(linearColors.values.lazy.flatMap(\.values), linearTokens.values.lazy.flatMap(\.values))) {
         case let invalid?: throw DecodingError.dataCorruptedError(forKey: invalid.key, in: fields, debugDescription: invalid.description)
         case nil: break
         }
@@ -199,9 +194,9 @@ internal import UniformTypeIdentifiers
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let linearColors: [Appearance: [SolvedColorScheme.Role: SIMD4<Float>]] = colors.mapValues { layer in layer.mapValues(Self.channels) }
-        let linearTokens: [Appearance: [String: SIMD4<Float>]] = tokens.mapValues { layer in layer.mapValues(Self.channels) }
-        switch Self.invalidField(name: name, colors: chain(linearColors.values.flatMap(\.values), linearTokens.values.flatMap(\.values))) {
+        let linearColors = colors.mapValues { layer in layer.mapValues { $0.linearRGBA(.sRGB) } }
+        let linearTokens = tokens.mapValues { layer in layer.mapValues { $0.linearRGBA(.sRGB) } }
+        switch Self.invalidField(name: name, colors: chain(linearColors.values.lazy.flatMap(\.values), linearTokens.values.lazy.flatMap(\.values))) {
         case let invalid?: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath + [invalid.key], debugDescription: invalid.description))
         case nil: break
         }
@@ -296,7 +291,7 @@ internal import UniformTypeIdentifiers
     }
 
     private func resolving(over inherited: Resolved?) -> Result<Resolved, InterfaceError> {
-        let channels = chain(colors.values.flatMap(\.values), tokens.values.flatMap(\.values)).map(Self.channels)
+        let channels = chain(colors.values.lazy.flatMap(\.values), tokens.values.lazy.flatMap(\.values)).lazy.map { $0.linearRGBA(.sRGB) }
         return Self.invalidField(name: name, colors: channels).map { invalid in Result.failure(invalid.key == .name ? .invalidName(id) : .invalidColor(id)) } ?? merging(over: inherited)
     }
 
@@ -325,14 +320,10 @@ internal import UniformTypeIdentifiers
 extension ThemeDocument.Resolved {
     public func css(over inherited: Theme = .default, tokens: [ColorToken] = [], selector: String = ":root", property: (String) -> String = { name in "--\(name.replacing(".", with: "-"))" }) -> String
     {
-        let palette = applying(to: inherited).colors
-        let rules = ThemeDocument.Appearance.resolvedCases.compactMap { appearance in
-            appearance.traits.map { traits in
-                let colors = palette.resolved(for: traits.scheme, contrast: traits.contrast).named(tokens)
-                let declarations = colors.map { name, color in "  \(property(name)): \(color.css);" }.joined(separator: "\n")
-                let rule = "\(selector) {\n\(declarations)\n}"
-                return appearance.mediaQuery.map { query in "@media \(query) {\n\(rule)\n}" } ?? rule
-            }
+        let rules = applying(to: inherited).colors.variants().map { appearance, palette in
+            let declarations = palette.named(tokens).map { name, color in "  \(property(name)): \(color.css);" }.joined(separator: "\n")
+            let rule = "\(selector) {\n\(declarations)\n}"
+            return appearance.mediaQuery.map { query in "@media \(query) {\n\(rule)\n}" } ?? rule
         }
         return rules.joined(separator: "\n\n") + "\n"
     }

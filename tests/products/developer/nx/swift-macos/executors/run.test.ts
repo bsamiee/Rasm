@@ -51,7 +51,7 @@ it('names a test that ends its process at once, and keeps the result of each tes
 import Testing
 
 @Suite struct Loops {
-    @Test func ends() { kill(getpid(), SIGKILL) }
+    @Test func ends() { abort() }
     @Test func one() async throws { try await Task.sleep(for: .milliseconds(200)) }
     @Test(arguments: 1...3) func two(_ value: Int) { #expect(value > 0) }
 }

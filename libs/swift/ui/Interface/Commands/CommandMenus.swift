@@ -54,15 +54,15 @@ public struct CommandMenus: Commands {
         let offered = routing.centers.flatMap { center in
             center.groups.map { group in
                 let commands = group.ids.compactMap { id in routing.owner(of: id) === center ? center.inventory[id] : nil }
-                let entries = commands.map { command in Entry(command: command, center: center, shortcut: routing.shortcut(for: command, in: center)) }
+                let entries = commands.map { command in Entry(command: command, center: center, shortcut: routing.available(center.inventory.shortcut(for: command), in: center)) }
                 return Menu(title: group.title, placement: group.placement, entries: entries)
             }
         }
         let live = Dictionary(offered.flatMap(\.entries).map { entry in (entry.id, entry) }, uniquingKeysWith: { first, _ in first })
         let declared = CommandInventory(catalog.flatMap(\.commands), shortcuts: shortcuts)
         let standing = catalog.map { section in
-            let entries = section.commands.map { command in
-                live[command.id] ?? Entry(command: command, center: nil, shortcut: declared.shortcut(for: command).flatMap { routing.isTaken($0) ? nil : $0 })
+            let entries = section.commands.compactMap { command in
+                live[command.id] ?? declared[command.id].map { Entry(command: $0, center: nil, shortcut: routing.available(declared.shortcut(for: $0))) }
             }
             return Menu(title: section.title, placement: section.placement, entries: entries)
         }

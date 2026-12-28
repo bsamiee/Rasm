@@ -353,7 +353,7 @@ extension ParticleSystem.Emission {
 extension ParticleSystem {
     private var longest: (primary: Double, chain: Double) {
         let primary = max(0, Double(flight.lifetime.upperBound))
-        return (primary, primary + max(0, Double(stages.map(\.flight.lifetime.upperBound).max() ?? 0)))
+        return (primary, primary + max(0, Double(stages.lazy.map(\.flight.lifetime.upperBound).max() ?? 0)))
     }
 
     private var flocks: ParticleSystem.Flocking? { flocking.flatMap { flock in flock.isActive ? flock : nil } }
@@ -493,11 +493,11 @@ extension ParticleSystem {
 
     private func appearance(primaries: Int, in context: EffectContext) -> (flights: [shader_particle_flight], stops: [SIMD4<Float>], ramps: [SIMD2<UInt32>]) {
         let palettes = ([colors] + stages.compactMap(\.colors)).map { mode in mode.colors(in: context) }
-        let starts = palettes.map(\.count).reductions(0, +)
+        let starts = palettes.reductions(0) { first, palette in first + palette.count }
         let palettesPerStage: [Int] = stages.map { stage in stage.colors == nil ? 0 : 1 }
-        let owned = palettesPerStage.reductions(0) { total, count in total + count }.dropFirst()
+        let owned = palettesPerStage.reductions(0, +).dropFirst()
         let groups = [1] + stages.map(\.count)
-        let firsts = groups.map { count in count * primaries }.reductions(0, +)
+        let firsts = groups.reductions(0) { first, count in first + count * primaries }
         let chosen: [Int] = [0] + zip(stages, owned).map { stage, index in stage.colors == nil ? 0 : index }
         let occasions: [shader_particle_occasion] = [.death] + stages.map(\.occasion.record)
         let stated = [flight] + stages.map(\.flight)
@@ -513,11 +513,10 @@ extension ParticleSystem {
         var unused = flights[0]
         unused.first = .max
         let ramps = palettes.flatMap(\.self)
-        let offsets = ramps.map(\.count).reductions(0, +)
+        let offsets = ramps.lazy.reductions(0) { first, ramp in first + ramp.count }
         return (
             flights + repeatElement(unused, count: Int(shader_particle_most_stages) - stages.count),
-            ramps.flatMap { ramp in ramp.map { color in EffectContext.convertLinearDisplayP3(color, to: context.destination) } },
-            zip(offsets, ramps).map { offset, ramp in SIMD2(UInt32(offset), UInt32(ramp.count)) }
+            ramps.joined().map { color in EffectContext.convertLinearDisplayP3(color, to: context.destination) }, zip(offsets, ramps).map { offset, ramp in SIMD2(UInt32(offset), UInt32(ramp.count)) }
         )
     }
 
@@ -545,7 +544,7 @@ extension ParticleSystem {
     }
 
     private static func sheet(of pictures: [CGImage], in space: PixelColorSpace, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
-        let side = min(max(1, pictures.map { picture in max(picture.width, picture.height) }.max() ?? 1), 256)
+        let side = min(max(1, pictures.lazy.map { picture in max(picture.width, picture.height) }.max() ?? 1), 256)
         let levels = Int.bitWidth - side.leadingZeroBitCount
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: side, height: side, mipmapped: false)
         descriptor.textureType = .type2DArray

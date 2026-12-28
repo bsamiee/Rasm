@@ -68,7 +68,7 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     }
 
     public init(oklch: OKLCH, headroom: Double? = nil) {
-        let radians = (oklch.hue ?? 0) * .pi / 180
+        let radians = normalizedAngle(oklch.hue ?? 0) * .pi / 180
         self.init(oklab: SIMD3(oklch.lightness, oklch.chroma * cos(radians), oklch.chroma * sin(radians)), alpha: oklch.alpha, headroom: headroom)
     }
 
@@ -78,9 +78,9 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
 
     public init?(cgColor: CGColor) {
         let converted = extendedLinearDisplayP3.flatMap { space in cgColor.converted(to: space, intent: .relativeColorimetric, options: nil) }
-        switch converted?.components.map({ components in components.map(Double.init) }) {
+        switch converted?.components {
         case let components? where components.count == 4:
-            self.init(gamut: .displayP3, linear: SIMD3(components[0], components[1], components[2]), alpha: components[3], headroom: Double(cgColor.contentHeadroom))
+            self.init(gamut: .displayP3, linear: SIMD3(components.prefix(3).lazy.map(Double.init)), alpha: Double(components[3]), headroom: Double(cgColor.contentHeadroom))
         default: return nil
         }
     }
@@ -139,11 +139,14 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         let gamut = gamut ?? self.gamut ?? .sRGB
         var target = oklch
         change(&target)
-        let hue = target.hue.flatMap { hue in hue.isFinite && target.chroma.isFinite && target.chroma > 1e-5 ? hue : nil }
         let lightness = target.lightness.isFinite ? min(max(target.lightness, 0), 1) : 0
-        func candidate(_ chroma: Double) -> Self { Self(oklch: OKLCH(lightness: lightness, chroma: chroma, hue: hue)) }
-        let wanted = candidate(hue == nil ? 0 : min(target.chroma, gamut.maximumChroma))
-        let fitted = wanted.inGamut(gamut) ? wanted : candidate(hue.map { hue in gamut.maximumChroma(lightness: lightness, hue: hue) } ?? 0)
+        let fitted: Self
+        switch target.hue {
+        case let hue? where hue.isFinite && target.chroma.isFinite && target.chroma > 1e-5:
+            let chroma = gamut.maximumChroma(lightness: lightness, hue: hue, upTo: target.chroma)
+            fitted = Self(oklch: OKLCH(lightness: lightness, chroma: chroma, hue: hue))
+        default: fitted = Self(oklab: SIMD3(lightness, 0, 0))
+        }
         return Self(gamut: gamut, linear: simd_clamp(fitted.linear(gamut), .zero, .one), alpha: target.alpha, headroom: headroom)
     }
 
@@ -181,7 +184,7 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         }
     }
 
-    private static func headroom(_ layers: [(color: Self, weight: Double)]) -> Double? { layers.filter { layer in layer.weight > 0 }.compactMap(\.color.headroom).max() }
+    private static func headroom(_ layers: [(color: Self, weight: Double)]) -> Double? { layers.lazy.filter { layer in layer.weight > 0 }.compactMap(\.color.headroom).max() }
 
     // --- [MEASUREMENTS]
 

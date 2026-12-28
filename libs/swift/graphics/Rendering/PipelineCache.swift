@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import Containers
 internal import Synchronization
@@ -7,35 +8,33 @@ internal import Synchronization
 final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
     private enum Entry: Sendable {
         case compiling(Task<Result<Value, RenderingError>, Never>)
-        case ready(Value)
-        case failed(RenderingError)
-
-        init(_ outcome: Result<Value, RenderingError>) {
-            switch outcome {
-            case .success(let value): self = .ready(value)
-            case .failure(let error): self = .failed(error)
-            }
-        }
+        case completed(Result<Value, RenderingError>)
     }
 
     private let entries: Mutex<BoundedCache<Key, Entry>>
 
-    init(limit: Int? = nil) { entries = Mutex(BoundedCache(capacity: limit)) }
+    init(limit: Int? = nil) {
+        entries = Mutex(
+            BoundedCache(capacity: limit) { _, entry in
+                switch entry {
+                case .compiling: (cost: 1, pinned: true)
+                case .completed: (cost: 1, pinned: false)
+                }
+            })
+    }
 
     var keys: [Key] { entries.withLock { $0.keys } }
 
     func value(for key: Key, compile: @escaping @Sendable () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
         switch entry(for: key, repeatingFailure: true, compile) {
-        case .ready(let value): value
-        case .failed(let error): throw error
+        case .completed(let outcome): try outcome.get()
         case .compiling(let task): try await task.value.get()
         }
     }
 
     func ready(for key: Key, compile: @escaping @Sendable () async throws(RenderingError) -> Value) throws(RenderingError) -> Value? {
         switch entry(for: key, repeatingFailure: false, compile) {
-        case .ready(let value): return value
-        case .failed(let error): throw error
+        case .completed(let outcome): return try outcome.get()
         case .compiling(let task):
             PipelineWaits.current?.append { () async throws(RenderingError) in _ = try await task.value.get() }
             return nil
@@ -45,10 +44,10 @@ final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
     private func entry(for key: Key, repeatingFailure: Bool, _ compile: @escaping @Sendable () async throws(RenderingError) -> Value) -> Entry {
         entries.withLock { cache in
             switch cache[key] {
-            case .failed? where repeatingFailure, nil:
+            case .completed(.failure)? where repeatingFailure, nil:
                 let task = Task {
                     let outcome = await Result(catching: compile)
-                    entries.withLock { $0[key] = Entry(outcome) }
+                    entries.withLock { $0[key] = .completed(outcome) }
                     return outcome
                 }
                 cache[key] = .compiling(task)
@@ -73,7 +72,7 @@ final class PipelineWaits: Sendable {
     static func retrying<Value>(_ body: (PipelineWaits) async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
         let compiling = PipelineWaits()
         do throws(RenderingError) { return try await body(compiling) } catch .unmet(.preparedPipeline) where !compiling.waits.withLock(\.isEmpty) {
-            _ = try await compiling.waits.withLock { $0 }.concurrentMap(maxConcurrent: 1) { wait async throws(RenderingError) in try await wait() }
+            try await compiling.waits.withLock { $0 }.async.forEach { wait async throws(RenderingError) in try await wait() }
             return try await retrying(body)
         }
     }

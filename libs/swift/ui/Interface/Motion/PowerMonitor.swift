@@ -32,8 +32,6 @@ public import SwiftUI
             ] : []
     }
 
-    isolated deinit { observers = [] }
-
     public func load(prefersReducedUsage: Bool = false) -> Load {
         switch (thermalState, isLowPowerModeEnabled || prefersReducedUsage) {
         case (.critical, _): .critical

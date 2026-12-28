@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 internal import Interface
 internal import MemberwiseInit
@@ -22,25 +23,20 @@ public import SwiftUI
 
     internal var dashes: [(start: Double, length: Double, opacity: Double)] {
         let stops = beam.map { stop in Stop(location: min(max(0, stop.location), 1), strength: min(max(0, stop.strength), 1)) }.sorted { left, right in left.location < right.location }
-        let peak = stops.indices.max { left, right in stops[left].strength < stops[right].strength }
+        let peak = stops.lazy.map(\.strength).max() ?? 0
         let count = min(max(bands, 1), 64)
-        let crest: Double = peak.map { index in stops[index].strength } ?? 0
-        let levels: [Double] = (0...count).map { (step: Int) -> Double in crest * Double(step) / Double(count) }
-        func crossing(_ level: Double, from peak: Int, through path: some Sequence<Int>) -> Double {
-            let slopes = zip([peak] + path, path)
-            let edge = slopes.first { _, outer in stops[outer].strength < level }
-            return edge.map { inner, outer in
-                let (near, far) = (stops[inner], stops[outer])
-                return far.location + (near.location - far.location) * (level - far.strength) / (near.strength - far.strength)
-            } ?? Array(path).last.map { stops[$0].location } ?? stops[peak].location
-        }
-        return peak.map { peak in
-            zip(levels, levels.dropFirst()).compactMap { below, level -> (start: Double, length: Double, opacity: Double)? in
-                let start = crossing(level, from: peak, through: stops.indices[..<peak].reversed())
-                let end = crossing(level, from: peak, through: stops.indices[(peak + 1)...])
-                return level > below ? (start: start, length: end - start, opacity: 1 - (1 - level) / (1 - below)) : nil
+        let levels = (0...count).lazy.map { peak * (Double($0) / Double(count)) }
+        let start = Stop(location: stops.first?.location ?? 0, strength: 0)
+        let end = Stop(location: stops.last?.location ?? 1, strength: 0)
+        let edges = ([start] + stops + [end]).adjacentPairs()
+        return levels.adjacentPairs().filter { below, level in level > below }.flatMap { below, level in
+            let threshold = (below + level) / 2
+            let crossings = edges.lazy.filter { left, right in (left.strength < threshold) != (right.strength < threshold) }.map { left, right in
+                left.location.addingProduct(right.location - left.location, (threshold - left.strength) / (right.strength - left.strength))
             }
-        } ?? []
+            let opacity = (level - below) / (1 - below)
+            return crossings.adjacentPairs().striding(by: 2).filter { start, end in end > start }.map { start, end in (start: start, length: end - start, opacity: opacity) }
+        }
     }
 }
 

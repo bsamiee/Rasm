@@ -37,7 +37,7 @@ public import SwiftUI
         self.isMiniaturized = window.isMiniaturized
         self.isFullScreen = window.styleMask.contains(.fullScreen)
         self.isLiveResizing = window.inLiveResize
-        self.isOccluded = !window.isVisible || !window.occlusionState.contains(.visible)
+        self.isOccluded = !isVisible || !window.occlusionState.contains(.visible)
         self.isActiveApplication = application.isActive
         self.screenHeadroom = resolvedScreen?.maximumExtendedDynamicRangeColorComponentValue ?? 1
     }
@@ -50,7 +50,7 @@ public import SwiftUI
 }
 
 @MemberwiseInit(.public) public struct WindowVisibility: Equatable, Hashable, Sendable {
-    public static let detached = Self(windowNumber: 0, isVisible: false, isOccluded: true, isMiniaturized: false)
+    public static let detached = Self()
 
     public var windowNumber: Int = 0
     public var isVisible: Bool = false

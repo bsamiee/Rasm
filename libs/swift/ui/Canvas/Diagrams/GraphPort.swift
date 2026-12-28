@@ -63,7 +63,7 @@ public struct GraphPort<ID: Hashable & Sendable, Kind: Hashable & Sendable>: Equ
         self.direction = direction
         self.kind = kind
         self.cardinality = cardinality
-        self.offsetFraction = offsetFraction.flatMap { value in value.isFinite ? min(max(0, value), 1) : nil }
+        self.offsetFraction = offsetFraction.flatMap { value in value.isFinite ? value[within: 0...1] : nil }
         self.tangent = tangent?.unit
         self.title = title
     }
@@ -161,13 +161,7 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
         let active = selected || isConnected || isHighlighted || isHovered || isDragging
         let fillColor = active ? theme.colors.accent : theme.colors.surface
         let borderColor = active ? theme.colors.accent : theme.colors.border
-        let pointerStyle: PointerStyle? =
-            switch (isEnabled && !suppressesPointerHover, onDrag != nil, isDragging, activation != nil) {
-            case (true, true, true, _): .grabActive
-            case (true, true, false, _): .grabIdle
-            case (true, false, _, true): .link
-            default: nil
-            }
+        let pointerStyle = PointerStyle.interactive(isEnabled: isEnabled && !suppressesPointerHover, canActivate: activation != nil, canDrag: onDrag != nil, isDragging: isDragging)
         let glyph = Circle().fill(fillColor).frame(width: diameter, height: diameter).hairlineBorder(
             borderColor, in: Circle(), widthMultiplier: active ? portStyle.activeBorderWidthMultiplier : portStyle.borderWidthMultiplier
         ).scaleEffect((isHovered || isDragging) && isEnabled ? portStyle.hoverScaleFactor : 1.0).contentShape(Circle().inset(by: -portStyle.hitTargetOutset)).onHoverIntent { admitted in
@@ -192,16 +186,11 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
         ).accessibilityValue(isConnected ? Text("\(Text(port.direction.label)), connected", bundle: .module) : Text(port.direction.label)).accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityActions {
                 switch (isConnected, onDetach) {
-                case (true, let detach?): Button(action: detach) { Text("Detach Connections", bundle: .module) }
+                case (true, let detach?): Button(LocalizedStringResource("Detach Connections", bundle: .module), action: detach)
                 default: EmptyView()
                 }
                 switch (pending?.wrappedValue != nil, pending) {
-                case (true, let pending?):
-                    Button {
-                        pending.wrappedValue = nil
-                    } label: {
-                        Text("Cancel Connection", bundle: .module)
-                    }
+                case (true, let pending?): Button(LocalizedStringResource("Cancel Connection", bundle: .module)) { pending.wrappedValue = nil }
                 default: EmptyView()
                 }
             }
@@ -234,7 +223,7 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
 extension CGVector {
     var unit: Self? {
         let length = hypot(dx, dy)
-        return length.isFinite && length > 1e-6 ? Self(dx: dx / length, dy: dy / length) : nil
+        return length.isFinite && length > 0 ? Self(dx: dx / length, dy: dy / length) : nil
     }
 }
 

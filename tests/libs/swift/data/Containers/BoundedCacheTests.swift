@@ -1,6 +1,7 @@
 internal import Containers
 internal import CustomDump
 internal import PropertyBased
+internal import Synchronization
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -34,21 +35,17 @@ private struct Model {
     var cost: Int { entries.reduce(0) { total, entry in total + entry.item.cost } }
 
     mutating func insert(_ item: Item, forKey key: Int) -> [Int] {
-        let replaced = entries.contains { entry in entry.key == key } ? [key] : []
-        entries = entries.filter { entry in entry.key != key } + [(key, item)]
-        let kept = entries
-        let unpinned = kept.filter { entry in !entry.item.isPinned }.map(\.key)
-        let fitting = (0...unpinned.count).lazy.map { count in unpinned.prefix(count) }.first { victims in
-            entries = kept.filter { entry in !victims.contains(entry.key) }
-            return capacity.map { limit in entries.count > limit } != true && costLimit.map { limit in cost > limit } != true
+        let replaced = entries.filter { $0.key == key }.map(\.key)
+        let kept = entries.filter { $0.key != key } + [(key: key, item: item)]
+        let unpinned = kept.filter { !$0.item.isPinned }.map(\.key)
+        let fitting = (0...unpinned.count).lazy.map { unpinned.prefix($0) }.first { victims in
+            let remaining = kept.filter { !victims.contains($0.key) }
+            return remaining.count <= (capacity ?? .max) && remaining.lazy.map(\.item.cost).reduce(0, +) <= (costLimit ?? .max)
         }
-        let evicted = Array(fitting ?? unpinned[...])
-        switch evicted.last {
-        case key:
-            entries = kept.filter { entry in entry.key != key }
-            return replaced + [key]
-        default: return replaced + evicted
-        }
+        let victims = fitting ?? unpinned[...]
+        let evicted = victims.last == key ? [key] : Array(victims)
+        entries = kept.filter { !evicted.contains($0.key) }
+        return replaced + evicted
     }
 
     mutating func read(_ key: Int) -> Item? {
@@ -65,8 +62,7 @@ private struct Model {
 }
 
 private let operations = Gen.oneOf(
-    zip(Gen.int(in: 0...6), Gen.int(in: 0...12)).map { key, cost in Operation.insert(key: key, cost: cost) }, Gen.int(in: 0...6).map { key in Operation.read(key: key) },
-    Gen.int(in: 0...6).map { key in Operation.remove(key: key) }, Gen.int(in: 6...12).map { cost in Operation.removeCosts(above: cost) }
+    zip(Gen.int(in: 0...6), Gen.int(in: 0...12)).map(Operation.insert), Gen.int(in: 0...6).map(Operation.read), Gen.int(in: 0...6).map(Operation.remove), Gen.int(in: 6...12).map(Operation.removeCosts)
 ).array(of: 0...40)
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -96,7 +92,7 @@ struct BoundedCacheTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func buildsAMissingValueOnceAndKeepsNoneAfterAFailure() {
+    @Test func buildsAMissingValueOnceAndKeepsNoneAfterAFailure() throws {
         struct Refusal: Error, Equatable {}
         var cache = BoundedCache<String, Int>(capacity: 2)
         var builds = 0
@@ -107,9 +103,16 @@ struct BoundedCacheTests {
             default: builds
             }
         }
-        expectNoDifference(#expect(throws: Refusal.self) { try cache.value(forKey: "a", orInsert: build) }, Refusal())
+        #expect(throws: Refusal()) { try cache.value(forKey: "a", orInsert: build) }
         expectNoDifference(cache["a"], nil)
-        expectNoDifference(Result { () throws(Refusal) in try [cache.value(forKey: "a", orInsert: build), cache.value(forKey: "a", orInsert: build)] }, .success([2, 2]))
+        expectNoDifference(try [cache.value(forKey: "a", orInsert: build), cache.value(forKey: "a", orInsert: build)], [2, 2])
+        let shared = Mutex(BoundedCache<String, Int>(capacity: 2))
+        let held = shared.value(forKey: "a") {
+            expectNoDifference(shared.value(forKey: "a") { 3 }, 3)
+            return 4
+        }
+        expectNoDifference(held, 3)
+        expectNoDifference(shared.withLock { $0.peek("a") }, 3)
     }
 
     @Test func sumsCostsNoIntegerHolds() {

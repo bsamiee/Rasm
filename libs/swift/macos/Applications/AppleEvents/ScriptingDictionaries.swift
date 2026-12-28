@@ -26,15 +26,15 @@ extension ScriptingDictionary {
 
 private struct DefinitionSources: Hashable, Sendable {
     private enum Source {
-        case running(ProcessInstance, within: Duration?, cache: URL?)
+        case running(RunningApplication, within: Duration?, cache: URL?)
         case file(URL)
         case bundle(URL)
 
         func read() async throws(ApplicationError) -> ScriptingDictionary? {
             switch self {
-            case .running(let process, _, _) where process.hasExited: return nil
-            case .running(let process, let deadline, let cache):
-                let data = try await ScriptingDictionary.definition(of: NSAppleEventDescriptor(processIdentifier: process.pid), within: deadline)
+            case .running(let application, _, _) where !application.isAlive: return nil
+            case .running(let application, let deadline, let cache):
+                let data = try await ScriptingDictionary.definition(of: application, within: deadline)
                 let dictionary = try ScriptingDictionary(definition: data)
                 do throws(FileError) { try cache?.writeAtomically(data, durability: .atomic) } catch {
                     Logger(label: String(reflecting: ScriptingDictionary.Discovery.self)).error("cache write failed", error: error)
@@ -51,10 +51,10 @@ private struct DefinitionSources: Hashable, Sendable {
     private let cache: URL?
     private let fallback: URL?
     private let modified: [Duration?]
-    private let running: ProcessInstance?
+    private let running: RunningApplication?
     private let deadline: Duration?
 
-    init(of installation: Installation, running: ProcessInstance?, _ discovery: ScriptingDictionary.Discovery) throws(ApplicationError) {
+    init(of installation: Installation, running: RunningApplication?, _ discovery: ScriptingDictionary.Discovery) throws(ApplicationError) {
         let bundle = Bundle(url: installation.url)
         self.installation = installation
         resources = [
@@ -77,7 +77,7 @@ private struct DefinitionSources: Hashable, Sendable {
 
     func read() async throws(ApplicationError) -> ScriptingDictionary {
         let declared = [Source.bundle(installation.url)] + resources.map(Source.file)
-        let live = [running.map { process in Source.running(process, within: deadline, cache: cache) }, cache.map(Source.file), fallback.map(Source.file)].compactMap(\.self)
+        let live = [running.map { Source.running($0, within: deadline, cache: cache) }, cache.map(Source.file), fallback.map(Source.file)].compactMap(\.self)
         let sources = installation.scriptingDefinitionIsDynamic ? live + declared : declared + live
         var dictionary = try await Self.read(sources[...])
         dictionary.isDynamic = installation.scriptingDefinitionIsDynamic
@@ -119,7 +119,7 @@ public final class ScriptingDictionaries: Sendable {
     // --- [DICTIONARIES]
 
     @concurrent public func dictionary(of installation: Installation) async throws(ApplicationError) -> ScriptingDictionary {
-        let newest = try await installation.runningInstances.map(\.process).max { first, second in (first.started, first.pid) < (second.started, second.pid) }
+        let newest = try await installation.runningInstances.max { first, second in (first.process.started, first.process.pid) < (second.process.started, second.process.pid) }
         let sources = try DefinitionSources(of: installation, running: newest, discovery)
         return installation.scriptingDefinitionIsDynamic
             ? try await readings.value(for: .installation(sources)) { () async throws(ApplicationError) in try await sources.read() } : try await dictionary(for: .installation(sources), sources.read)
@@ -127,7 +127,7 @@ public final class ScriptingDictionaries: Sendable {
 
     @concurrent public func dictionary(of application: RunningApplication, refreshing: Bool = false) async throws(ApplicationError) -> ScriptingDictionary {
         try await dictionary(for: .process(application.process), refreshing: refreshing) { [discovery] () async throws(ApplicationError) in
-            try await DefinitionSources(of: application.installation, running: application.process, discovery).read()
+            try await DefinitionSources(of: application.installation, running: application, discovery).read()
         }
     }
 
@@ -146,9 +146,12 @@ public final class ScriptingDictionaries: Sendable {
     // --- [COMMANDS]
 
     public func command(
-        _ query: ScriptingDictionary.Command.Query, taking arguments: Set<String> = [], of application: RunningApplication
+        _ query: ScriptingDictionary.Command.Query, taking arguments: Set<String> = [], of application: RunningApplication, by deadline: ContinuousClock.Instant? = nil
     ) async throws(ApplicationError) -> (dictionary: ScriptingDictionary, command: ScriptingDictionary.Command) {
-        try await Self.command(query, taking: arguments) { refreshing throws(ApplicationError) in try await self.dictionary(of: application, refreshing: refreshing) }
+        try ApplicationError.checkCancellation()
+        return try await NSAppleEventDescriptor.withDeadline(deadline) { () async throws(ApplicationError) in
+            try await Self.command(query, taking: arguments) { refreshing throws(ApplicationError) in try await self.dictionary(of: application, refreshing: refreshing) }
+        }
     }
 
     static func command(
@@ -156,16 +159,12 @@ public final class ScriptingDictionaries: Sendable {
     ) async throws(ApplicationError) -> (dictionary: ScriptingDictionary, command: ScriptingDictionary.Command) {
         let known =
             switch await Result(catching: { () async throws(ApplicationError) in try await dictionary(false) }) {
-            case .success(let declared): declared
             case .failure(.undeclared): try ScriptingDictionary.undeclared.get()
-            case .failure(let failure): throw failure
+            case let result: try result.get()
             }
-        switch Result(catching: { () throws(ApplicationError) in try known.command(query, taking: arguments) }) {
-        case .success(let command): return (known, command)
-        case .failure where known.isDynamic:
+        do throws(ApplicationError) { return (known, try known.command(query, taking: arguments)) } catch where known.isDynamic {
             let current = try await dictionary(true)
             return (current, try current.command(query, taking: arguments))
-        case .failure(let failure): throw failure
         }
     }
 }
@@ -178,7 +177,7 @@ extension RunningApplication {
         dictionaries: ScriptingDictionaries = .shared
     ) async throws(ApplicationError) -> AppleEventValue {
         let deadline = limit.map { limit in ContinuousClock.now.advanced(by: limit) }
-        let (dictionary, command) = try await dictionaries.command(query, taking: Set(arguments.keys), of: self)
-        return try await dictionary.send(command, arguments, to: process.pid, by: deadline, activation: activation)
+        let (dictionary, command) = try await dictionaries.command(query, taking: Set(arguments.keys), of: self, by: deadline)
+        return try await dictionary.send(command, arguments, to: self, by: deadline, activation: activation)
     }
 }

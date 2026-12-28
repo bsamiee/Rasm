@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import CoreGraphics
 internal import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import SwiftUI
@@ -88,14 +89,9 @@ public enum PathVisualization: Sendable {
             arrowApex: Float = 0.5)
     }
 
-    public struct Track: Sendable {
-        public let geometry: PlotStroke
+    @MemberwiseInit(.public) public struct Track: Sendable {
+        @Init(label: "_") public let geometry: PlotStroke
         public let treatment: Treatment
-
-        public init(_ geometry: PlotStroke, treatment: Treatment) {
-            self.geometry = geometry
-            self.treatment = treatment
-        }
 
         fileprivate func record(over span: SIMD2<UInt32>) -> shader_stroke_track {
             let bounds = geometry.bounds

@@ -7,7 +7,7 @@ macOS app services: peers and secrets, login items and intents, updates and metr
 `XPCListener` checks each peer against its `XPCPeerRequirement`, and the data protection keychain (`kSecUseDataProtectionKeychain`) holds credentials behind an access control that an `LAContext` satisfies:
 
 ```swift
-func createTeamXPCListener(service: String, peerSigningID: String) throws -> XPCListener {
+func createTeamXPCListener(service: String, peerSigningID: String) throws(any Error) -> XPCListener {
     try XPCListener(service: service, requirement: .isFromSameTeam(andMatchesSigningIdentifier: peerSigningID)) { request in
         request.accept { (_: Data) in Data() }
     }
@@ -55,7 +55,7 @@ struct RefreshCatalogIntent: AppIntent {
     static let title: LocalizedStringResource = "Refresh Catalog"
     static let supportedModes: IntentModes = [.background]
     @Parameter(title: "Force Reload") var force: Bool
-    func perform() async throws -> some IntentResult { .result() }
+    func perform() async -> some IntentResult { .result() }
 }
 ```
 

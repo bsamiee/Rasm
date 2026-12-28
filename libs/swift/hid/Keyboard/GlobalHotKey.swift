@@ -2,6 +2,7 @@ internal import Algorithms
 internal import AsyncAlgorithms
 internal import Carbon.HIToolbox
 internal import Concurrency
+internal import Foundation
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,11 +15,7 @@ internal import Synchronization
         @MainActor fileprivate var shortcut: SystemShortcut? {
             switch self {
             case .shortcut(let shortcut): shortcut
-            case .chord(let chord):
-                switch Result(catching: { () throws(KeyboardError) in try chord.shortcut(on: KeyboardLayout.layouts()) }) {
-                case .success(let shortcut): shortcut
-                case .failure: nil
-                }
+            case .chord(let chord): try? chord.shortcut(on: followsLayout ? KeyboardLayout.layouts() : [])
             }
         }
 
@@ -75,39 +72,48 @@ internal import Synchronization
 
     @MainActor final class EventQueue {
         private var waiting: [Event] = []
+        private var latest: [Trigger: Phase] = [:]
 
         func add(_ event: Event) {
-            let last = waiting.last { other in other.trigger == event.trigger }
-            waiting += [event].filter { event in event != last }
+            switch latest.updateValue(event.phase, forKey: event.trigger) {
+            case .some(event.phase): ()
+            default: waiting.append(event)
+            }
         }
 
-        func drain() -> [Event] { exchange(&waiting, with: []) }
+        func drain() -> [Event] {
+            latest.removeAll(keepingCapacity: true)
+            return exchange(&waiting, with: [])
+        }
     }
 
     private enum Placement {
         case listening(HotKeyDispatcher.Listener)
-        case refused(Int32)
+        case refused(SystemShortcut, Int32)
         case unmapped
         case cancelled
     }
 
+    private static let refused = NSHashTable<GlobalHotKey>.weakObjects()
+
     public let trigger: Trigger
     private let sharing: Sharing
-    private let listener: (SystemShortcut) -> HotKeyDispatcher.Listener
+    private let menu: MenuPolicy
+    private let repeats: RepeatPolicy
+    private let handler: @MainActor @Sendable (Phase) -> Void
     private var placement = Placement.unmapped
     private var layoutChanges: Task<Void, Never>?
 
     public init(
         _ trigger: Trigger, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress, handler: @escaping @MainActor @Sendable (Phase) -> Void
     ) throws(KeyboardError) {
-        (self.trigger, self.sharing) = (trigger, sharing)
-        listener = { shortcut in HotKeyDispatcher.Listener(shortcut: shortcut, menu: menu, repeats: repeats, handler: handler) }
+        (self.trigger, self.sharing, self.menu, self.repeats, self.handler) = (trigger, sharing, menu, repeats, handler)
         placement =
             switch trigger.shortcut {
             case let shortcut?: .listening(try listen(to: shortcut))
             case nil: .unmapped
             }
-        layoutChanges = trigger.followsLayout ? Task { [weak self] in await KeyboardLayout.inputSourceChanges().forEach { _ in self?.follow(tell: handler) } } : nil
+        layoutChanges = trigger.followsLayout ? Task { [weak self] in await KeyboardLayout.inputSourceNotifications.forEach { _ in self?.follow(trigger.shortcut) } } : nil
     }
 
     isolated deinit { cancel() }
@@ -126,7 +132,7 @@ internal import Synchronization
     public var availability: Availability {
         switch placement {
         case .listening(let listener): listener.availability
-        case .refused(let status): .unavailable(status)
+        case .refused(_, let status): .unavailable(status)
         case .unmapped: .unmapped
         case .cancelled: .cancelled
         }
@@ -149,42 +155,74 @@ internal import Synchronization
         return arrivals.prefix { _ in isServed }.flatMap { _ in await queue.drain().async }
     }
 
-    public static func retryUnavailable() { HotKeyDispatcher.shared.update() }
+    public static func retryUnavailable() {
+        HotKeyDispatcher.shared.update()
+        retryRefused()
+    }
+
+    private static func retryRefused(for released: SystemShortcut? = nil) {
+        refused.allObjects.forEach { key in
+            switch key.placement {
+            case .refused(let shortcut, _) where released == nil || released == shortcut: key.follow(shortcut)
+            default: ()
+            }
+        }
+    }
 
     public func cancel() {
-        layoutChanges?.cancel()
+        layoutChanges.take()?.cancel()
         leave(for: .cancelled)
     }
 
     private func listen(to shortcut: SystemShortcut, keepingRefused keepsRefused: Bool = false) throws(KeyboardError) -> HotKeyDispatcher.Listener {
-        let added = listener(shortcut)
+        let added = HotKeyDispatcher.Listener(shortcut: shortcut, menu: menu, repeats: repeats, handler: handler)
         try HotKeyDispatcher.shared.add(added, sharing: sharing, keepingRefused: keepsRefused)
         return added
     }
 
     private func leave(for next: Placement) {
         switch exchange(&placement, with: next) {
-        case .listening(let listener): HotKeyDispatcher.shared.remove(listener)
-        case .refused, .unmapped, .cancelled: ()
+        case .listening(let listener):
+            HotKeyDispatcher.shared.remove(listener)
+            Self.retryRefused(for: listener.shortcut)
+        case .refused: Self.refused.remove(self)
+        case .unmapped, .cancelled: ()
         }
     }
 
-    private func follow(tell handler: @MainActor @Sendable (Phase) -> Void) {
-        let (next, former) = (trigger.shortcut, availability)
+    private func follow(_ next: SystemShortcut?) {
+        let former = availability
         switch (next, former) {
         case (_, .cancelled), (nil, .unmapped),
             (.some, _) where next == shortcut:
-            ()
-        case (.some, _), (nil, _):
-            leave(for: .unmapped)
-            placement =
-                switch next.map({ shortcut in Result { () throws(KeyboardError) in try listen(to: shortcut, keepingRefused: true) } }) {
-                case .success(let listener)?: .listening(listener)
-                case .failure(.eventHandler(let status))?: .refused(status)
-                case .failure?: .refused(Int32(eventHotKeyExistsErr))
-                case nil: .unmapped
-                }
-            [availability].filter { current in current != former }.forEach { current in handler(.availability(current)) }
+            return
+        case (.some, _), (nil, _): leave(for: .unmapped)
+        }
+        switch placement {
+        case .unmapped: placement = next.map(rebinding) ?? .unmapped
+        default: return
+        }
+        switch availability {
+        case former, .cancelled: ()
+        case let current: handler(.availability(current))
+        }
+    }
+
+    private func rebinding(_ shortcut: SystemShortcut) -> Placement {
+        do throws(KeyboardError) {
+            let listener = try listen(to: shortcut, keepingRefused: true)
+            switch placement {
+            case .cancelled:
+                HotKeyDispatcher.shared.remove(listener)
+                return .cancelled
+            default: return .listening(listener)
+            }
+        } catch {
+            Self.refused.add(self)
+            return switch error {
+            case .eventHandler(let status), .hotKeyRegistration(_, let status): .refused(shortcut, status)
+            default: .refused(shortcut, Int32(eventHotKeyExistsErr))
+            }
         }
     }
 }

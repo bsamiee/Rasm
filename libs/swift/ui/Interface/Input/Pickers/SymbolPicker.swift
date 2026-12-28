@@ -43,7 +43,7 @@ public struct SymbolPicker<Cell: View>: View {
                     SearchField(text: $request.query)
                     Picker(LocalizedStringResource.category, selection: $request.category) {
                         Text(.all).tag(String?.none)
-                        ForEach(catalog.categories) { category in Label(category.title, systemImage: category.icon.name).tag(Optional(category.id)) }
+                        ForEach(catalog.categories) { category in Label(category.title, systemImage: category.icon.name) }
                     }.labelsHidden().fixedSize()
                 }
                 SelectableGrid(shown, selection: Binding(get: { selection }, set: { chosen in selection = chosen ?? selection })) { symbol, _ in
@@ -52,8 +52,7 @@ public struct SymbolPicker<Cell: View>: View {
                     shown.isEmpty && !request.query.isEmpty ? ContentUnavailableView.search(text: request.query) : nil
                 }
             case .failure(let error)?:
-                TextField(text: Binding(get: { selection ?? "" }, set: { typed in selection = typed.isEmpty ? nil : typed }), prompt: Text(title)) { Text(title) }.textFieldStyle(.framed)
-                    .fieldValidation(.warning(Text(verbatim: error.localizedDescription)))
+                TextField(text: $selection[omitting: ""], prompt: Text(title)) { Text(title) }.textFieldStyle(.framed).fieldValidation(.warning(Text(verbatim: error.localizedDescription)))
             case nil: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.accessibilityElement(children: .contain).accessibilityLabel(Text(title)).task(id: locale) { await load() }.task(id: request) {

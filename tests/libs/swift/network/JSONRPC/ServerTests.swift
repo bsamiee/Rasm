@@ -10,20 +10,10 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension JSONValue {
-    var fields: [String: JSONValue]? {
-        switch self {
-        case .object(let fields): fields
-        default: nil
-        }
-    }
-}
-
-private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: JSONValue]]) {
-    let fields = reply.fields
-    let cause = fields?["error"]?.fields
+private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [JSONValue]) {
+    let cause = reply["error"]
     switch (cause?["_tag"], cause?["data"]) {
-    case (.string("Cause"), .array(let reasons)): return (fields?["id"], reasons.map { reason in reason.fields ?? [:] })
+    case (.string("Cause"), .array(let reasons)): return (reply["id"], reasons)
     default: return (nil, [])
     }
 }
@@ -133,7 +123,7 @@ struct Session: Sendable {
 
     func event() async -> Event? { await events.first { _ in true } }
 
-    func failure(_ id: Int, _ method: String, _ params: [String: JSONValue]) async throws -> (id: JSONValue?, reasons: [[String: JSONValue]], rest: [JSONValue]) {
+    func failure(_ id: Int, _ method: String, _ params: [String: JSONValue]) async throws -> (id: JSONValue?, reasons: [JSONValue], rest: [JSONValue]) {
         try call(id, method, params)
         let failed = cause(of: try await reply())
         return (failed.id, failed.reasons, try await closed())
@@ -258,14 +248,10 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func encodesAnUndecodableRequestAsAFailCauseNamingItsMethodMalformed() async throws {
         try await Session.run { session in
             let failed = try await session.failure(3, "missing", [:])
-            let error = failed.reasons.first?["error"]?.fields ?? [:]
+            let error = try #require(failed.reasons.first?["error"])
             expectNoDifference(failed.id, .integer(3))
             expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
-            let method: JSONValue? =
-                switch error["values"] {
-                case .array(let values): values.first
-                default: nil
-                }
+            let method = error["values"]?[case: \.array]?.first
             expectNoDifference([error["_tag"], error["reason"], method], [.string("JSONRPCError"), .string("malformed"), .string("missing")])
             expectNoDifference(failed.rest, [])
         }
@@ -329,7 +315,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             try session.call(3, "subtract", ["left": .integer(3), "right": .integer(1)])
             let served = try await session.reply()
             expectNoDifference([refused.id, interrupted.id], [.integer(2), .integer(1)])
-            expectNoDifference(refused.reasons.first?["error"]?.fields?["reason"], .string("atCapacity"))
+            expectNoDifference(refused.reasons.first?["error"]?["reason"], .string("atCapacity"))
             expectNoDifference(served, answer(3, .integer(2)))
         }
     }
@@ -356,7 +342,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             let replies = try await session.closed()
             expectNoDifference([started, cancelled], [.started(6), .cancelled(6)])
             expectNoDifference(replies.map { reply in cause(of: reply).id }, [.integer(6)])
-            expectNoDifference(replies.map { reply in cause(of: reply).reasons }, [[["_tag": .string("Interrupt"), "fiberId": .null]]])
+            expectNoDifference(replies.map { reply in cause(of: reply).reasons }, [[.object(["_tag": .string("Interrupt"), "fiberId": .null])]])
         }
     }
 

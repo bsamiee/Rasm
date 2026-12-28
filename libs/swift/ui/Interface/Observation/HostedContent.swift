@@ -15,7 +15,10 @@ struct HostedContent<Content: View>: View {
 
     init(_ content: Content, environment: EnvironmentValues) { source = Source(content, environment: environment) }
 
-    var body: some View { source.shown.content.environment(\.self, source.shown.environment) }
+    var body: some View {
+        let (content, environment) = source.shown
+        content.environment(\.self, environment)
+    }
 
     func update(_ content: Content, environment: EnvironmentValues, transaction: Transaction) { withTransaction(transaction) { source.shown = (content, environment) } }
 }

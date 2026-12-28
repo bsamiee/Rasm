@@ -5,6 +5,7 @@ internal import Files
 public import Foundation
 internal import IOKit
 internal import IOKit.pwr_mgt
+internal import Processes
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -54,10 +55,9 @@ extension ProcessInfo {
 
     public var hardwareUUID: UUID {
         get throws(HostError) {
-            var host: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-            var wait = timespec()
-            _ = try HostError.catching(fileCall { withUnsafeMutableBytes(of: &host) { buffer in unsafe gethostuuid(buffer.baseAddress?.assumingMemoryBound(to: UInt8.self), &wait) } }) { code in
-                .system(.hostUUID, code)
+            let host: uuid_t = try unsafe readKernel { buffer throws(HostError) in
+                var wait = timespec()
+                _ = try HostError.catching(fileCall { unsafe gethostuuid(buffer.bindMemory(to: UInt8.self).baseAddress, &wait) }) { code in .system(.hostUUID, code) }
             }
             return UUID(uuid: host)
         }
@@ -79,10 +79,11 @@ extension ProcessInfo {
 
     public var bootSessionUUID: UUID {
         get throws(HostError) {
-            let text = try Sysctl("kern.bootsessionuuid").string()
+            let query = Sysctl("kern.bootsessionuuid")
+            let text = try query.string()
             return switch UUID(uuidString: text) {
             case let session?: session
-            case nil: throw .unrecognized(.sysctl("kern.bootsessionuuid"), text)
+            case nil: throw .unrecognized(.sysctl(query.name), text)
             }
         }
     }

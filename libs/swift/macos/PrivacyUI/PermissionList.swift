@@ -42,7 +42,7 @@ enum PermissionAccess: Hashable {
         }
     }
 
-    static func settled(_ status: Permission.Status) -> Self { status == .notDetermined ? .refused : next(after: .asking, status) }
+    static func settled(_ status: Permission.Status) -> Self { next(after: .refused, status) }
 }
 
 private struct PermissionRow: View {
@@ -93,11 +93,8 @@ private struct PermissionRow: View {
     }
 
     private func follow() async {
-        settle(await Self.status(of: item.permission))
-        switch Result(catching: { () throws(PrivacyError) in try Permission.changes(of: [item.permission]) }) {
-        case .success(let changes): await changes.forEach { statuses in statuses[item.permission].map(settle) }
-        case .failure: ()
-        }
+        let permission = item.permission
+        do throws(PrivacyError) { try await Permission.changes(of: [permission]).compactMap { $0[permission] }.forEach { settle($0) } } catch { settle(await Self.status(of: permission)) }
     }
 
     private func settle(_ status: Permission.Status) { access = .next(after: access, status) }

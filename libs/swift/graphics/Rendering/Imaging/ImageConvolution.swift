@@ -34,7 +34,8 @@ public struct ImageConvolution: Sendable {
 
     var tile: MTLSize? {
         let (width, height) = size.x == 1 && size.y > 1 ? (8, 32) : (32, 8)
-        return (width + Int(size.x) - 1) * (height + Int(size.y) - 1) <= 1_024 ? MTLSize(width: width, height: height, depth: 1) : nil
+        let capacity = Int(convolution_tile_bytes) / MemoryLayout<SIMD4<Float>>.stride
+        return (width + Int(size.x) - 1) * (height + Int(size.y) - 1) <= capacity ? MTLSize(width: width, height: height, depth: 1) : nil
     }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -55,8 +56,7 @@ public struct ImageConvolution: Sendable {
 
     func sharesWindow(with other: Self) -> Bool { size == other.size && origin == other.origin && across == other.across && down == other.down }
 
-    static func gaussianWeights(sigma: Double) -> [Float] {
-        let reach = Int(ceil(3 * sigma))
+    package static func gaussianWeights(sigma: Double, reach: Int) -> [Float] {
         switch reach {
         case 0: return [1]
         default:
@@ -80,7 +80,7 @@ public struct ImageConvolution: Sendable {
             let resampling = halvings > 0 ? (5 * scale * scale - 1) / 12 : 0
             let spread = max(0, sigma * sigma - resampling).squareRoot() / scale
             try RenderingError.require(spread <= Double((Convolution.tapLimit - 1) / 6), .parameters)
-            return gaussianWeights(sigma: spread)
+            return gaussianWeights(sigma: spread, reach: Int(ceil(3 * spread)))
         }
         switch sigma {
         case 0: return []

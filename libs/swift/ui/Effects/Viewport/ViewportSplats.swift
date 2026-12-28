@@ -7,7 +7,7 @@ internal import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension ViewportGaussian {
-    public struct Harmonics: Sendable {
+    @MemberwiseInit(.public) public struct Harmonics: Sendable {
         public enum Degree: UInt32, Sendable {
             case constant
             case linear
@@ -17,13 +17,8 @@ extension ViewportGaussian {
             public var coefficients: Int { Int((rawValue + 1) * (rawValue + 1)) }
         }
 
-        public let coefficients: ViewportGeometryBuffer<ViewportGaussian.Harmonic>
+        @Init(label: "_") public let coefficients: ViewportGeometryBuffer<ViewportGaussian.Harmonic>
         public let degree: Degree
-
-        public init(_ coefficients: ViewportGeometryBuffer<ViewportGaussian.Harmonic>, degree: Degree) {
-            self.coefficients = coefficients
-            self.degree = degree
-        }
     }
 
     @MemberwiseInit(.public) public struct Crop: Sendable {
@@ -49,13 +44,13 @@ extension ViewportGeometryBuffer where Element == ViewportGaussian {
         let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))
         let length = max(1, count)
         let keys = try graph.buffer(of: SIMD2<UInt32>.self, count: length, label: "Viewport.Splats.Keys")
-        let projections = try graph.buffer(of: SIMD4<Float>.self, count: 3 * length, label: "Viewport.Splats.Projections")
+        let projections = try graph.buffer(of: shader_splat_projection.self, count: length, label: "Viewport.Splats.Projections")
         let project = EffectLibrary.pass(
             "viewport_splat_keys", buffers: [.buffer(keys), .buffer(buffer), settings, .buffer(harmonics.coefficients.buffer), .buffer(projections), .buffer(indirect.buffer, offset: indirect.offset)],
             grid: .threads(MTLSize(width: length, height: 1, depth: 1)))
         let sort = try ImageSorting.pairs(in: keys, count: length, descending: true)
         let descriptor = try MTL4RenderPassDescriptor.behind(depth, into: target, load: load)
-        let tested = RenderState(depthStencil: try viewportDepthState(on: target.device))
+        let tested = try camera.depthState(on: target.device)
         let quads = Pass.RenderCommand.draw(
             .viewport("viewport_splat_vertex", "viewport_splat_fragment"), .indirect(.triangleStrip, arguments: indirect.buffer, offset: indirect.offset),
             vertexBindings: [.buffer(1): .buffer(projections), .buffer(2): .buffer(keys)], sharedBindings: [.buffer(0): settings], state: tested)

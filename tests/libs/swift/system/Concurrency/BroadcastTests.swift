@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import CustomDump
 internal import Dispatch
@@ -13,8 +14,6 @@ internal import Testing
     deinit { release() }
 }
 
-private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream.reduce(into: []) { elements, element in elements.append(element) } }
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct BroadcastTests {
@@ -26,9 +25,9 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
         broadcast.yield(2)
         broadcast.finish()
         broadcast.yield(3)
-        #expect(await elements(of: first) == [1, 2])
-        #expect(await elements(of: second) == [10, 2])
-        #expect(await elements(of: broadcast.stream(initial: [20])) == [20])
+        #expect(await Array(first) == [1, 2])
+        #expect(await Array(second) == [10, 2])
+        #expect(await Array(broadcast.stream(initial: [20])) == [20])
     }
 
     // --- [SOURCES]
@@ -71,7 +70,7 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
             streams.withLock { held in held.append(stream) }
         }
         #expect(starts.load(ordering: .relaxed) == 1)
-        withExtendedLifetime(streams) {}
+        extendLifetime(streams)
     }
 
     @Test func aSourceSubscribesToItsOwnBroadcastAsItStartsAndStops() async {
@@ -92,7 +91,7 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
             }
         }
         expectNoDifference(nested.withLock(\.self), 0)
-        withExtendedLifetime(stream) {}
+        extendLifetime(stream)
         stream = nil
         _ = await stopped.outcome()
         expectNoDifference(nested.withLock(\.self), 1)
@@ -108,7 +107,7 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
             return {}
         }
         #expect(starts.load(ordering: .relaxed) == 1)
-        withExtendedLifetime((listener, stream)) {}
+        extendLifetime((listener, stream))
     }
 
     @Test func aFailedStartEndsTheStreamsThatJoinedIt() async {
@@ -122,9 +121,9 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
             }
         }
         broadcast.yield(1)
-        #expect(await elements(of: joined.withLock { streams in streams[0] }) == [])
+        #expect(await Array(joined.withLock { streams in streams[0] }) == [])
         broadcast.finish()
-        #expect(await elements(of: earlier) == [1])
+        #expect(await Array(earlier) == [1])
     }
 
     @Test func aBroadcastFinishedDuringItsStartStopsThatSource() async {
@@ -147,7 +146,7 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
         broadcast?.yield(2)
         end(&broadcast)
         #expect(stops.load(ordering: .relaxed) == 1)
-        #expect(await elements(of: stream) == [1])
+        #expect(await Array(stream) == [1])
     }
 
     // --- [RELEASES]
@@ -157,7 +156,7 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
         let (answers, answer) = AsyncStream<Bool>.makeStream()
         var stream: AsyncStream<Snapshot>? = broadcast.stream()
         broadcast.yield(Snapshot { answer.yield(broadcast.hasSubscribers) })
-        withExtendedLifetime(stream) {}
+        extendLifetime(stream)
         stream = nil
         #expect(await answers.first { _ in true } == false)
     }

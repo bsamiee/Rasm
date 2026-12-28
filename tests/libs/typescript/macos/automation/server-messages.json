@@ -7,6 +7,14 @@
         { "method": "watch", "params": { "instance": "42@1700000000", "mode": "active" } },
         { "method": "release", "params": { "instance": "42@1700000000" } },
         { "method": "interface", "params": { "instance": "42@1700000000", "scope": { "_tag": "rows", "ref": 3, "from": 0, "count": 25 }, "known": { "build": "2026.1", "containers": ["win:0/toolbar:0"], "labels": ["Save"] } } },
+        { "method": "query", "params": { "instance": "42@1700000000", "query": { "root": { "_tag": "application" }, "candidates": { "_tag": "root" }, "attributes": ["AXChildren"], "maxArrayCount": 2, "arrayOffsets": { "AXChildren": 2 } } } },
+        {
+            "method": "query",
+            "params": {
+                "instance": "42@1700000000",
+                "query": { "root": { "_tag": "point", "at": [18, 42], "window": 101 }, "inspection": { "attributes": ["AXParent", "AXIndex", "AXValue"], "relationships": ["AXChildren"], "maxArrayCount": 3, "arrayOffsets": { "AXChildren": 2 }, "details": ["actionDescriptions", "parameterizedAttributes"], "xml": "unprotected" } }
+            }
+        },
         { "method": "intern", "params": { "instance": "42@1700000000", "locators": ["[{\"key\":{\"identifier\":{\"value\":\"toolbar\"}},\"role\":\"AXWindow\"}]", "[{\"key\":{\"label\":{\"value\":\"saveas\"}},\"role\":\"AXMenuItem\"}]"] } },
         { "method": "installationsOpening", "params": { "document": "file:///tmp/notes.txt" } },
         { "method": "launch", "params": { "url": "file:///System/Applications/TextEdit.app", "documents": ["file:///tmp/notes.txt"], "arguments": ["--clean"], "environment": { "LANG": "en_US.UTF-8" }, "new": true, "openParameters": { "mode": "readOnly" } } },
@@ -18,6 +26,7 @@
                     { "_tag": "key", "key": "k", "modifiers": ["command"], "hold": 120, "count": 1, "from": "accessibility" },
                     { "_tag": "pointer", "pointer": [12.5, 48, 0.75, 0.1, -0.2], "path": [[20, 50, 0.5, 0, 0]], "button": "left", "modifiers": [], "windows": [101], "from": "window" },
                     { "_tag": "press", "at": 7, "action": "AXPress", "to": "Updated", "range": { "location": 0, "length": 4 }, "from": "accessibility" },
+                    { "_tag": "press", "at": 11, "to": { "date": "2001-01-01T00:00:00Z" } },
                     { "_tag": "press", "at": 12, "to": { "_tag": "text", "value": "copied" } },
                     { "_tag": "press", "at": 12, "to": { "_tag": "styled", "value": "copied", "html": "<b>copied</b>" } },
                     { "_tag": "press", "at": 12, "to": { "_tag": "files", "urls": ["file:///Users/jane/a.png"] } },
@@ -277,7 +286,6 @@
                                 "label": { "text": "Save", "source": "value" },
                                 "shortcut": { "key": "s", "modifiers": ["command"] },
                                 "enabled": true,
-                                "actions": ["AXPress"],
                                 "children": [{ "_tag": "option", "ref": 3, "label": "Fast", "help": "Fast save" }]
                             },
                             { "_tag": "control", "ref": 4, "locator": "win:0/slider:quality", "kind": "number", "value": { "_tag": "real", "value": 0.5 }, "valueDescription": "Medium", "orientation": "horizontal" },
@@ -295,6 +303,50 @@
                     "draggingFrame": [
                         [10, 10],
                         [50, 50]
+                    ]
+                }
+            }
+        },
+        {
+            "method": "query",
+            "result": {
+                "matches": [],
+                "visited": 2,
+                "limits": ["results", "array"],
+                "inspection": {
+                    "root": { "session": "550e8400-e29b-41d4-a716-446655440000", "slot": 0 },
+                    "unbound": 2,
+                    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><hierarchy root=\"0\" visited=\"2\"><element depth=\"0\" id=\"0\" source=\"element\"><relationship count=\"10\" name=\"AXChildren\" offset=\"2\"><reference id=\"1\"/><reference state=\"unresolved\"/></relationship></element><element depth=\"1\" id=\"1\" source=\"element\"/></hierarchy>",
+                    "nodes": [
+                        {
+                            "reference": { "session": "550e8400-e29b-41d4-a716-446655440000", "slot": 0 },
+                            "depth": 0,
+                            "source": "element",
+                            "limits": ["array"],
+                            "attributes": [
+                                { "name": "AXParent", "observation": { "_tag": "value", "value": { "_tag": "unresolved" } } },
+                                { "name": "AXIndex", "observation": { "_tag": "value", "value": { "_tag": "integer", "value": "9223372036854775807" } } },
+                                { "name": "AXValue", "observation": { "_tag": "value", "value": { "_tag": "attributedText", "value": { "text": "Visit", "runs": [{ "range": [0, 5], "attributes": { "AXAttachment": { "_tag": "unresolved" }, "AXDetails": { "_tag": "truncated" } } }] } } } }
+                            ],
+                            "edges": [
+                                { "name": "AXChildren", "count": 10, "offset": 2, "observation": { "_tag": "value", "value": { "_tag": "list", "values": [{ "_tag": "element", "id": { "session": "550e8400-e29b-41d4-a716-446655440000", "slot": 1 } }, { "_tag": "unresolved" }, { "_tag": "malformed" }] } } }
+                            ],
+                            "actions": [
+                                { "identifier": "AXPress", "description": null },
+                                { "identifier": "AXShowMenu", "description": { "$error": { "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "action description unanswered" } } }
+                            ],
+                            "parameterizedAttributes": { "$error": { "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "parameterized attributes unanswered" } }
+                        },
+                        {
+                            "reference": { "session": "550e8400-e29b-41d4-a716-446655440000", "slot": 1 },
+                            "depth": 1,
+                            "source": "element",
+                            "limits": [],
+                            "attributes": [{ "name": "AXValue", "observation": { "_tag": "malformed" } }],
+                            "edges": [],
+                            "actions": [],
+                            "parameterizedAttributes": []
+                        }
                     ]
                 }
             }

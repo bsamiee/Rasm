@@ -94,7 +94,7 @@ struct Adjusting: ViewModifier {
             move(adjustment.hold(at: sample.startLocation, values: session.value), with: sample, isLanding: true)
         case (.ended, let sample?, .drag(let hold)):
             let last = adjustment.move(hold, with: sample, values: session.value)
-            let isSecondClick = last.hold.isStill && last.values == session.origin
+            let isSecondClick = last.hold.isStill && session.origin.map { Edit.matches(last.values, $0) } == true
             apply((last.hold, valueOfSecondClick.flatMap { isSecondClick ? SIMD2(repeating: $0) : nil } ?? last.values), isLanding: last.hold.isStill)
             release()
         case (.ended, _, _): release()
@@ -112,37 +112,31 @@ struct Adjusting: ViewModifier {
     // --- [WHEEL]
 
     private func scroll(_ delivery: WheelDelivery) -> Bool {
+        let input: (event: WheelEvent, hold: Adjustment.Hold, factor: Double, onset: WheelEvent?)
         switch (delivery, hand) {
         case (.packet, .drag): return false
-        case (.packet(let event, _, let location, let onset?), _):
-            let hold = adjustment.hold(at: location, values: session.value)
-            let factor = theme.adjustment.factor(for: EventModifiers(appKitFlags: onset.modifiers))
-            let turns = theme.adjustment.respondsToScroll && adjustment.runsAlong(event.delta)
-            let moved: (hold: Adjustment.Hold, values: SIMD2<Double>) = turns ? adjustment.scroll(hold, by: event, factor: factor, values: session.value) : (hold, session.value)
-            switch moved.hold.cursor {
-            case hold.cursor: return false
-            default:
-                session.begin()
-                turn(moved, factor: factor, stage: event.timing.stage)
-                return true
-            }
-        case (.packet(let event, _, _, nil), .wheel(let hold, let factor, _)):
-            turn(adjustment.scroll(hold, by: event, factor: factor, values: session.value), factor: factor, stage: event.timing.stage)
-            return true
+        case (.packet(let event, _, let location, let start?), _) where theme.adjustment.respondsToScroll && adjustment.runsAlong(event.delta):
+            input = (event, adjustment.hold(at: location, values: session.value), theme.adjustment.factor(for: EventModifiers(appKitFlags: start.modifiers)), start)
+        case (.packet(let event, _, _, nil), .wheel(let hold, let factor, _)): input = (event, hold, factor, nil)
         case (.interrupted, .wheel):
             release()
             return false
-        case (.interrupted, _), (.packet(_, _, _, nil), nil): return false
+        default: return false
         }
-    }
-
-    private func turn(_ moved: (hold: Adjustment.Hold, values: SIMD2<Double>), factor: Double, stage: WheelEvent.Timing.Stage) {
-        hand = .wheel(moved.hold, factor: factor, isCoasting: stage == .gesture(.ended))
+        let moved = adjustment.scroll(input.hold, by: input.event, factor: input.factor, values: session.value)
+        switch input.onset {
+        case .some where Edit.matches(moved.hold.cursor, input.hold.cursor): return false
+        case .some: session.begin()
+        case nil: break
+        }
+        let stage = input.event.timing.stage
+        hand = .wheel(moved.hold, factor: input.factor, isCoasting: stage == .gesture(.ended))
         apply(moved, isLanding: false)
         switch stage {
         case .impulse, .gesture(.cancelled), .momentum(.ended), .momentum(.cancelled): release()
         case .gesture, .momentum, .preview, .ignored: break
         }
+        return true
     }
 }
 
@@ -235,7 +229,14 @@ extension Double {
 extension FixedWidthInteger {
     fileprivate var real: Double {
         get { Double(self) }
-        set { self = newValue.isNaN ? self : Self(clamping: Int128(Swift.min(Swift.max(newValue.rounded(), -0x1p126), 0x1p126))) }
+        set {
+            self =
+                switch Self(exactly: newValue.rounded()) {
+                case let value?: value
+                case nil where newValue.isNaN: self
+                case nil: newValue < 0 ? .min : .max
+                }
+        }
     }
 }
 

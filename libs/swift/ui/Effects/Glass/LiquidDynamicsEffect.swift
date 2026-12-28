@@ -50,8 +50,8 @@ public enum LiquidDynamicsEffect: Sendable {
             let record = EffectsLayout.shader_organic_glass(
                 glass: body.record, center: orbit * Float(1 - context.interaction.presence) + pointed, footprint: Float(min(max(footprint, 0), 1)), corner: Float(min(max(corner, 0), 1)),
                 smoothness: Float(max(0, morphSmoothness)), droplet: Float(max(dropletScale, 0)) * 0.5 * side)
-            let colors = [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), .zero, .zero, context.theme.shadow]
-            return EffectDraw(LiquidFunction.organicGlass, record, payload: body.lamps, colors: colors, reach: body.reach())
+            let ink = context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1))
+            return body.draw(LiquidFunction.organicGlass, record, tint: ink, shadow: context.theme.shadow)
         }
     }
 
@@ -81,11 +81,9 @@ public enum LiquidDynamicsEffect: Sendable {
                 density: density.record(at: context.time), glass: body.record, phase: SIMD2(context.phase(spacingDrift), context.phase(radiansPerSecond)),
                 count: UInt32(min(max(dropCount, 1), Int(shader_most_glass_drops))), seed: seed, radius: radius, orbit: min(Float(max(orbitRadius, 0)), side * 0.425),
                 smoothness: Float(max(morphSmoothness, 0)))
-            let bent = body.reach()
-            let site = CGFloat(record.radius + record.smoothness + pixel)
-            return EffectDraw(
-                LiquidFunction.drops, record, payload: body.lamps, colors: [.zero, context.resolveColor(rimColor, fallback: \.border)], images: [density.follows?.picture(in: size)?.image],
-                reach: CGSize(width: max(bent.width, site), height: max(bent.height, site)))
+            return body.draw(
+                LiquidFunction.drops, record, rim: context.resolveColor(rimColor, fallback: \.border), images: [density.follows?.picture(in: size)?.image],
+                reach: body.reach(minimum: record.radius + record.smoothness + pixel))
         }
     }
 
@@ -113,9 +111,9 @@ public enum LiquidDynamicsEffect: Sendable {
             let record = shader_glass_drops(drops: population, glass: body.record, softness: min(max(softness, 0), 1))
             let spread: Float = (1 - scatter.evenness) * scatter.spacing * exp2(Float(scatter.levels) - 1) * side
             let siteReach = drops.needsLight ? (radius + spread) * Float(2).squareRoot() : 0
-            return EffectDraw(
-                LiquidFunction.droplets, record, payload: body.lamps, colors: [.zero, context.resolveColor(rimColor, fallback: \.border)], images: drops.pictures(in: size),
-                reach: .square(max(deep * (radius + 4 * scatter.size.value * side), siteReach)))
+            return body.draw(
+                LiquidFunction.droplets, record, rim: context.resolveColor(rimColor, fallback: \.border), images: drops.pictures(in: size),
+                reach: .square(max(deep * radius + Float(shader_widest_glass_exit) * body.record.lift, siteReach)))
         }
     }
 
@@ -136,7 +134,7 @@ public enum LiquidDynamicsEffect: Sendable {
         public var glass: metal_lens_glass = metal_lens_glass(curve: dielectric_soda_lime_clear.index, index: 0, spread: 0)
 
         public var drivers: EffectDriver { swell != 0 && drift != .zero ? .clock : [] }
-        public var authoredColors: Set<Color> { .stated(tint, specularColor).union(specularColor == nil ? lighting.glassLightColors : []) }
+        public var authoredColors: Set<Color> { .stated(tint, specularColor).union(lighting.glassLightColors) }
         public var degradesOnReduceTransparency: Bool { true }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
@@ -153,8 +151,7 @@ public enum LiquidDynamicsEffect: Sendable {
             let record = EffectsLayout.shader_jelly(
                 glass: body.record, phase: SIMD2(context.phase(drift.dx), context.phase(drift.dy)), frequency: Float(frequency), swell: Float(min(max(swell, 0), 1)),
                 squash: Float(min(max(squash, -0.95), 0.95)), edge: edge, footprint: Float(min(max(footprint, 0), 1)))
-            return EffectDraw(
-                LiquidFunction.jelly, record, payload: body.lamps, colors: [.zero, .zero, .zero, SIMD4(0, 0, 0, Float(min(max(shadowOpacity, 0), 1)))], reach: body.reach(rising: depth * record.swell))
+            return body.draw(LiquidFunction.jelly, record, shadow: SIMD4(0, 0, 0, Float(min(max(shadowOpacity, 0), 1))), reach: body.reach(rising: depth * record.swell))
         }
     }
 

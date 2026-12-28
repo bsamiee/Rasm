@@ -3,6 +3,7 @@ internal import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import Keyboard
+internal import OrderedCollections
 internal import Pointer
 internal import Tagged
 internal import WindowServer
@@ -99,8 +100,11 @@ struct DragGrip: Hashable, Sendable {
     let origin: CGPoint
     var kind = DragKind.move
     var isModifierDrag = false
+    var creationRank: Int?
 
     var windowID: WindowSnapshot.ID { WindowSnapshot.ID(rawValue: window.id) }
+
+    func matches(_ snapshot: WindowSnapshot) -> Bool { snapshot.matches(window) && (creationRank ?? snapshot.creationRank) == snapshot.creationRank }
 
     func travel(to cursor: CGPoint) -> CGVector { CGVector(dx: cursor.x - origin.x, dy: cursor.y - origin.y) }
 }
@@ -120,7 +124,7 @@ struct DragHoverEvent: Hashable, Sendable {
         let travel = grip.travel(to: cursor)
         let isFollowed =
             switch (grip.window.bounds, window) {
-            case (let start, let end?) where grip.window.ownerPID == end.ownerPID && end.bounds.isFiniteNonEmpty:
+            case (let start, let end?) where grip.window.sameOwner(as: end) && end.bounds.isFiniteNonEmpty:
                 grip.kind != .move || (end.bounds.minX - start.minX) * travel.dx + (end.bounds.minY - start.minY) * travel.dy > 0
             default: false
             }
@@ -177,6 +181,15 @@ struct DragConfirmation: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SystemWindowCommand {
+    static func switcherShortcuts(on layout: KeyboardLayout?) -> OrderedDictionary<SystemShortcut, Self> {
+        let layouts = [layout].compactMap(\.self)
+        return OrderedDictionary(
+            allCases.compactMap { command in
+                let binding = command.switcherShortcut
+                return (try? KeyChord(Key(binding.key), binding.modifiers).shortcut(on: layouts)).map { ($0, command) }
+            }, uniquingKeysWith: { first, _ in first })
+    }
+
     var switcherShortcut: (key: Character, modifiers: Set<Modifier>) {
         switch self {
         case .close: ("w", [.command])

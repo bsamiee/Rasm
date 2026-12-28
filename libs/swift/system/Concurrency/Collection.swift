@@ -17,7 +17,7 @@ extension Collection where Element: Sendable {
                 }
             }
 
-            (0..<width).prefix(count).forEach { _ in startNext(in: &group) }
+            outputs.indices.prefix(width).forEach { _ in startNext(in: &group) }
             while let finished = await group.next() {
                 switch finished.outcome {
                 case .success(let output):

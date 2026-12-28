@@ -35,8 +35,8 @@ extension WarpEffect {
         internal func animationWindows(in size: CGSize, budget _: EffectBudget) -> [Range<Double>]? { waves.compactMap { wave in wave.lifetime(in: size) } }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let live = waves.filter { wave in wave.lifetime(in: size)?.contains(context.time) == true }.suffix(Int(shader_ripple_most_waves))
-            let records = live.map { wave in wave.record(at: context.time) }
+            let live = waves.lazy.filter { wave in wave.lifetime(in: size)?.contains(context.time) == true }.suffix(Int(shader_ripple_most_waves))
+            let records: [shader_ripple_wave] = live.map { wave in wave.record(at: context.time) }
             let reach: CGFloat = records.reduce(0) { total, wave in total + CGFloat(abs(wave.amplitude)) }
             let record = EffectsLayout.shader_ripple(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
             return records.isEmpty ? .unchanged : EffectDraw(WarpFunction.ripple, record, payload: Data(elements: records), reach: CGSize(width: reach, height: reach))
@@ -49,12 +49,13 @@ extension WarpEffect {
 extension SurfaceEffect where Self == WarpEffect.Ripple { public static var ripple: Self { Self() } }
 
 extension WarpEffect.Ripple.Wave {
-    private var decay: Double { 1 / max(.leastNormalMagnitude, Double(style.trail)) }
+    private var speed: Float { min(max(0, Float(style.speed)), .greatestFiniteMagnitude) }
+    private var decay: Float { 1 / max(.leastNormalMagnitude, Float(style.trail)) }
 
     internal func lifetime(in size: CGSize) -> Range<Double>? {
         let far = Double(hypot(max(origin.x, size.width - origin.x), max(origin.y, size.height - origin.y)))
-        let levels: Double = log(Double(abs(style.amplitude))) - log(max(1.0 / 65536, Double(style.threshold)))
-        let passed: Double = (levels + far * decay) / (style.damping + Double(style.speed) * decay)
+        let levels = log(Double(abs(style.amplitude))) - log(max(Double(Float.ulpOfOne), Double(style.threshold)))
+        let passed = (levels + far * Double(decay)) / (style.damping + Double(speed) * Double(decay))
         let end = startTime + min(levels / style.damping, passed)
         return startTime.isFinite && far.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
@@ -65,7 +66,6 @@ extension WarpEffect.Ripple.Wave {
         let crest = Float(min(max(style.highlight, 0), 1)) * attenuation
         let turn: CGFloat = 2 * .pi / max(1, style.wavelength)
         return shader_ripple_wave(
-            origin: SIMD2(Float(origin.x), Float(origin.y)), elapsed: Float(elapsed), crest: crest, amplitude: Float(style.amplitude) * attenuation, frequency: Float(turn),
-            speed: Float(max(style.speed, 0)), decay: Float(decay))
+            origin: SIMD2(Float(origin.x), Float(origin.y)), elapsed: Float(elapsed), crest: crest, amplitude: Float(style.amplitude) * attenuation, frequency: Float(turn), speed: speed, decay: decay)
     }
 }

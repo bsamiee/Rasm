@@ -42,9 +42,11 @@ struct NSRegularExpressionTests {
         }
     }
 
-    @Test func aSearchWithinItsLimitFindsEveryPlace() throws {
-        let search = try NSRegularExpression(pattern: "(a+)b").matches(in: "aab ab b aaab", range: NSRange(0..<13), within: .seconds(5))
-        expectNoDifference(search.found.map(\.range), [NSRange(location: 0, length: 3), NSRange(location: 4, length: 2), NSRange(location: 9, length: 4)])
-        #expect(search.isComplete)
+    @Test(arguments: [(.seconds(5), [NSRange(location: 0, length: 3), NSRange(location: 4, length: 2), NSRange(location: 9, length: 4)]), (.zero, [])] as [(Duration, [NSRange])])
+    func aSearchFindsPlacesUpToItsDeadline(limit: Duration, expected: [NSRange]) throws {
+        let clock = ContinuousClock()
+        let search = try NSRegularExpression(pattern: "(a+)b").matches(in: "aab ab b aaab", range: NSRange(0..<13), until: clock.now.advanced(by: limit), clock: clock)
+        expectNoDifference(search.found.map(\.range), expected)
+        #expect(search.isComplete == (limit > .zero))
     }
 }

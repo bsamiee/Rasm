@@ -58,15 +58,13 @@ public import SwiftUI
     fileprivate func pop(id: UUID?, restoresFocus: Bool, requireKeyWindow: Bool) -> Bool {
         (id ?? entries.ids.last).flatMap(entries.index(id:)).map { index in
             let removed = entries.remove(at: index)
+            let target = restoresFocus ? removed.view : nil
             switch (entries.indices.contains(index), removed.root) {
             case (true, let root?) where FocusTrap.containsResponder(entries[index].view, inside: root):
-                let successor = entries[index]
-                let target = restoresFocus ? removed.view : nil
-                entries[index] = WeakEntry(id: successor.id, view: target, window: successor.window, root: successor.root)
+                entries[index].view = target
                 return false
             case (true, _): return false
             case (false, _):
-                let target = restoresFocus ? removed.view : nil
                 return switch (removed.window, target) {
                 case (let window?, let view?) where Self.canRestore(view, in: window, requireKeyWindow: requireKeyWindow): FocusTrap.focus(view, in: window)
                 default: false
@@ -217,11 +215,9 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
 
     public static func keyViews(inside root: NSView) -> [NSView] {
         sequence(state: Array(root.subviews.reversed())) { views -> NSView? in
-            switch views.popLast() {
-            case let view?:
+            views.popLast().map { view in
                 views.append(contentsOf: view.subviews.reversed())
                 return view
-            case nil: return nil
             }
         }.filter(isEligibleKeyView)
     }

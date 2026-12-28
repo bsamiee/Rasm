@@ -42,27 +42,25 @@ enum HoverPresence: Equatable, Sendable {
 
     func settle(after exitDelay: Duration, _ close: @escaping @MainActor () -> Void) {
         deliveries = [label.window, card.window].compactMap(\.self).map(MouseMoveDelivery.acquire)
-        let frames: [CGRect] = [label.frame, card.window?.frame].compactMap(\.self)
-        let region = frames.reduce(CGRect.null) { region, frame in region.union(frame) }
+        let region = (label.frame ?? .null).union(card.window?.frame ?? .null)
         presence = presence.next(isInside: region.contains(NSEvent.mouseLocation))
         switch (presence, exit) {
         case (.left, nil):
             exit = Task { @MainActor in
-                switch await Result(catching: { () async throws(any Error) in try await Task.sleep(for: exitDelay) }) {
-                case .success: close()
-                case .failure: break
-                }
+                do {
+                    try await Task.sleep(for: exitDelay)
+                    try Task.checkCancellation()
+                } catch { return }
+                close()
             }
         case (.left, .some): break
-        case (.awaited, let pending), (.inside, let pending):
-            pending?.cancel()
-            exit = nil
+        case (.awaited, _), (.inside, _): exit.take()?.cancel()
         }
     }
 
     func end() {
-        exit?.cancel()
-        (presence, monitors, deliveries, exit, hold) = (.awaited, [], [], nil, nil)
+        exit.take()?.cancel()
+        (presence, monitors, deliveries, hold) = (.awaited, [], [], nil)
     }
 }
 
@@ -80,7 +78,8 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         let session = shared ?? own
-        let settle: @MainActor () -> Void = { pointer.settle(after: dwell.exitDelay) { isPresented = false } }
+        let close = { @MainActor [presentation = $isPresented] in presentation.wrappedValue = false }
+        let settle: @MainActor () -> Void = { pointer.settle(after: dwell.exitDelay, close) }
         let label = Button {
             isPresented = true
         } label: {
@@ -94,7 +93,7 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
                 .onHover { _ in settle() }
         }.onChange(of: isPresented) { _, isOpen in
             switch isOpen {
-            case true: pointer.follow(in: session, exitDelay: dwell.exitDelay) { isPresented = false }
+            case true: pointer.follow(in: session, exitDelay: dwell.exitDelay, close: close)
             case false: pointer.end()
             }
         }.onDisappear {

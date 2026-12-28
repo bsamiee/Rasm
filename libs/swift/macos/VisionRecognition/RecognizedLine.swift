@@ -58,9 +58,10 @@ extension String {
     fileprivate var wordRanges: [Range<Index>] {
         let tokenizer = NLTokenizer(unit: .word)
         tokenizer.string = self
-        let words = tokenizer.tokens(for: startIndex..<endIndex)
-        let gaps = zip([startIndex] + words.map(\.upperBound), words.map(\.lowerBound) + [endIndex])
-        let symbols = gaps.flatMap { lower, upper in self[lower..<upper].split(whereSeparator: \.isWhitespace).map { symbol in symbol.startIndex..<symbol.endIndex } }
+        let bounds = startIndex..<endIndex
+        let words = tokenizer.tokens(for: bounds)
+        let gaps = RangeSet(bounds).subtracting(RangeSet(words)).ranges
+        let symbols = gaps.flatMap { self[$0].split(whereSeparator: \.isWhitespace).map { symbol in symbol.startIndex..<symbol.endIndex } }
         return (words + symbols).sorted { left, right in left.lowerBound < right.lowerBound }
     }
 }

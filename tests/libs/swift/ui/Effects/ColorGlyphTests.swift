@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import CoreText
+internal import Fixtures
 internal import Foundation
 internal import Rendering
 internal import Testing
@@ -17,23 +18,22 @@ struct ColorGlyphTests {
         let instances = try GlyphVisualization.instances(in: [(line: line, clipTransform: matrix_identity_float4x4)], source: emoji, color: .one, rasterScale: scale)
         let glyph = try #require(instances.first?.bitmap)
         let (width, height) = (Int(glyph.size.x), Int(glyph.size.y))
-        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
-        let format = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
-        let direct = unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: format)
-        let context = try #require(direct)
-        context.scaleBy(x: scale, y: scale)
-        context.translateBy(x: -CGFloat(glyph.bounds.x), y: -CGFloat(glyph.bounds.y))
-        CTLineDraw(line, context)
-        let data = unsafe context.data
-        let drawn = try unsafe #require(unsafe data)
-        let codes = unsafe Array(UnsafeBufferPointer(start: drawn.assumingMemoryBound(to: SIMD4<UInt8>.self), count: width * height))
+        let image = try CGImage.drawn(width: width, height: height) { context in
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -CGFloat(glyph.bounds.x), y: -CGFloat(glyph.bounds.y))
+            CTLineDraw(line, context)
+        }
+        let codes = try Raster<SIMD4<UInt8>>(image).values
         let code = { (light: Float) -> Float in 255 * (light <= 0.0031308 ? 12.92 * max(0, light) : 1.055 * pow(light, 1 / 2.4) - 0.055) }
         let isEven = { (index: Int) -> Bool in
-            let around = (-2...2).flatMap { row in (-2...2).map { column in index + row * width + column } }.filter(codes.indices.contains).map { near in codes[near] }
-            let (least, most) = (around.reduce(codes[index], pointwiseMin), around.reduce(codes[index], pointwiseMax))
-            return least.w == .max && (most &- least).max() <= 2
+            let (y, x) = index.quotientAndRemainder(dividingBy: width)
+            let columns = (x - 2...x + 2).clamped(to: 0...(width - 1))
+            let rows = (y - 2...y + 2).clamped(to: 0...(height - 1))
+            let neighbors = rows.lazy.flatMap { row in columns.lazy.map { codes[row * width + $0] } }
+            let (least, most) = neighbors.reduce((codes[index], codes[index])) { bounds, pixel in (pointwiseMin(bounds.0, pixel), pointwiseMax(bounds.1, pixel)) }
+            return least.w == .max && most.maximumDifference(from: least) <= 2
         }
-        let errors = codes.indices.filter(isEven).flatMap { index -> [Float] in (0..<3).map { channel in abs(code(Float(glyph.pixels[index][channel])) - Float(codes[index][channel])) } }
+        let errors = codes.indices.lazy.filter(isEven).flatMap { index in (0..<3).lazy.map { channel in abs(code(Float(glyph.pixels[index][channel])) - Float(codes[index][channel])) } }
         let largest = try #require(errors.max(), "No area of the emoji is even")
         #expect(largest < 2)
     }

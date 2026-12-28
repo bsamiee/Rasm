@@ -62,7 +62,7 @@ extension FinishingEffect {
                 Coherent_lines(
                     ink: Self.light(ink, in: context, for: source.pixelFormat), paper: Self.light(paper, in: context, for: source.pixelFormat),
                     width: simd_clamp(lineWidth, 0.25, Float(max(width, height))), threshold: threshold, softness: sharpnessScale / sharpness, coherence: structure.share, fill: max(0, fill)))
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
+            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
                 let (tensor, preparation) = try structure.passes(source: input, session: session, in: graph)
                 return preparation + [
                     Pass("line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .rendering),
@@ -112,11 +112,10 @@ extension FinishingEffect {
             let strength = orientationStrength.isFinite ? simd_clamp(orientationStrength, 0, 1) : 1
             let strokes = try layers.map { layer throws(RenderingError) in try layer.record() }
             try RenderingError.require(strokes.count <= Int(hatch_most_layers), .capacity(strokes.count, limit: Int(hatch_most_layers)))
-            let weights = Gamut.sRGB.luminanceWeights
             let record = ImagingLayout.Hatching(
-                ink: Contours.light(ink, in: context, for: source.pixelFormat), paper: Contours.light(paper, in: context, for: source.pixelFormat),
-                luminance: .init(x: weights.x, y: weights.y, z: weights.z), angle: fallbackAngle.turned, following: strength, layers: UInt32(strokes.count), seed: seed)
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
+                ink: Contours.light(ink, in: context, for: source.pixelFormat), paper: Contours.light(paper, in: context, for: source.pixelFormat), luminance: .init(Gamut.sRGB.luminanceWeights),
+                angle: fallbackAngle.turned, following: strength, layers: UInt32(strokes.count), seed: seed)
+            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
                 let (tensor, preparation): ((any MTLTexture)?, [Pass]) =
                     switch strength > 0 && !strokes.isEmpty {
                     case true: try structure.passes(source: input, session: session, in: graph)
@@ -191,7 +190,7 @@ extension FinishingEffect {
             func stage(_ kernel: String, _ textures: [(any MTLTexture)?], constants: FunctionConstants = [:]) -> Pass {
                 Pass(kernel, bindings: Pass.bindings(textures, buffers: [record]), library: .rendering, constants: constants)
             }
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
+            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
                 var flat = ImageKuwahara.flat(radius: 0.5 * flattenRadius)
                 flat.regions = regions
                 let flattened = flattenRadius > 0 ? try flat.passes(from: input, into: planes[5]) : []

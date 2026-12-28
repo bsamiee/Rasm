@@ -48,6 +48,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
     @Test(arguments: [
         (launched: "2026-11-30 16:53:26.2509 -0600", started: "1796079206250899", isWritten: false), (launched: "2026-11-30 16:53:26.2509 -0600", started: "1796079206250900", isWritten: true),
         (launched: "2026-11-30 16:53:26.2509 -0600", started: "1796079206250999", isWritten: true), (launched: "2026-11-30 16:53:26.2509 -0600", started: "1796079206251000", isWritten: false),
+        (launched: "2026-11-30 16:53:26.0000 -0600", started: "1796079206000099", isWritten: true), (launched: "2026-11-30 16:53:26.0000 -0600", started: "1796079206000100", isWritten: false),
         (launched: "2026-11-30 16:53:26 -0600", started: "1796079205999999", isWritten: false), (launched: "2026-11-30 16:53:26 -0600", started: "1796079206250942", isWritten: true),
         (launched: "2026-11-30 16:53:26 -0600", started: "1796079207000000", isWritten: false), (launched: nil, started: "1796079206250942", isWritten: false)
     ]) func matchesAProcessStartedWithinTheLastDigitOfItsLaunch(launched: String?, started: String, isWritten: Bool) throws {

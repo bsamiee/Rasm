@@ -1,50 +1,16 @@
-internal import AppKit
-public import ApplicationServices.HIServices
+public import AccessibilityControl
+internal import ApplicationServices.HIServices
 public import CasePaths
 public import Concurrency
+public import CoreGraphics
 public import Desktop
 public import Encoding
 public import Foundation
-internal import MemberwiseInit
 public import Privacy
-internal import Processes
 public import Rendering
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum AccessibilityCall: Sendable {
-    case read
-    case action
-}
-
-@MemberwiseInit(.public) public struct AccessibilityStatus: StatusCode {
-    public static let errorDomain = "AXError"
-
-    @Init(label: "_") public let code: AXError
-
-    public var name: String {
-        switch code {
-        case .success: "kAXErrorSuccess"
-        case .failure: "kAXErrorFailure"
-        case .illegalArgument: "kAXErrorIllegalArgument"
-        case .invalidUIElement: "kAXErrorInvalidUIElement"
-        case .invalidUIElementObserver: "kAXErrorInvalidUIElementObserver"
-        case .cannotComplete: "kAXErrorCannotComplete"
-        case .attributeUnsupported: "kAXErrorAttributeUnsupported"
-        case .actionUnsupported: "kAXErrorActionUnsupported"
-        case .notificationUnsupported: "kAXErrorNotificationUnsupported"
-        case .notImplemented: "kAXErrorNotImplemented"
-        case .notificationAlreadyRegistered: "kAXErrorNotificationAlreadyRegistered"
-        case .notificationNotRegistered: "kAXErrorNotificationNotRegistered"
-        case .apiDisabled: "kAXErrorAPIDisabled"
-        case .noValue: "kAXErrorNoValue"
-        case .parameterizedAttributeUnsupported: "kAXErrorParameterizedAttributeUnsupported"
-        case .notEnoughPrecision: "kAXErrorNotEnoughPrecision"
-        @unknown default: String(code.rawValue)
-        }
-    }
-}
 
 @CasePathable @DomainError public enum WindowServerError: AggregateError, CancellableError, ClassifyingError, Equatable {
     case privacy(PrivacyError)
@@ -72,6 +38,7 @@ public enum AccessibilityCall: Sendable {
         self =
             switch error {
             case is CancellationError: .cancelled
+            case let value as AccessibilityError: Self(value)
             case let value as PrivacyError: .privacy(value)
             case let value as AccessibilityStatus: .accessibility(value)
             case let value as GraphicsStatus: .windowServer(value)
@@ -85,18 +52,25 @@ public enum AccessibilityCall: Sendable {
 extension WindowServerError {
     public init(_ code: CGError) { self = .windowServer(GraphicsStatus(code)) }
 
-    public init(_ error: AXError, process: pid_t? = nil, call: AccessibilityCall = .read) {
-        let exited = { process.map { pid in Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess) } ?? false }
+    public init(_ error: AccessibilityError) {
         self =
-            switch (error, call) {
-            case (.apiDisabled, _):
-                Permission.accessibility(of: [process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }].compactMap(\.self)).missing.map(Self.privacy)
-                    ?? .accessibility(AccessibilityStatus(error))
-            case (.cannotComplete, _) where exited(), (.invalidUIElement, _) where exited(): .noSuchProcess
-            case (.cannotComplete, .action): .unansweredMayHaveRun
-            case (.cannotComplete, .read): .unanswered
-            case (.invalidUIElement, _): .notOpen
-            default: .accessibility(AccessibilityStatus(error))
+            switch error {
+            case .at(_, _, let cause): Self(cause)
+            case .privacy(let cause): .privacy(cause)
+            case .accessibility(let status): .accessibility(status)
+            case .system(let code): .system(code)
+            case .foundation(let cause): .foundation(cause)
+            case .absent, .missing, .null: .absent
+            case .malformed, .incomplete: .foundation(error as NSError)
+            case .unsupported: .accessibility(.init(.notImplemented))
+            case .invalidValue(let value): .invalidValue(value)
+            case .unanswered: .unanswered
+            case .unansweredMayHaveRun: .unansweredMayHaveRun
+            case .notOpen: .notOpen
+            case .noSuchProcess: .noSuchProcess
+            case .unresponsive(let stall): .unresponsive(stall: stall)
+            case .circuitOpen(let delay): .circuitOpen(retryAfter: delay)
+            case .cancelled: .cancelled
             }
     }
 

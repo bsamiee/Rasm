@@ -12,6 +12,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+enum { match_bins = 256U };
+
 typedef struct Color_match_round {
     uint32_t round MEANING("Directions matched so far. The first starts from the picture as it is");
     uint32_t seed MEANING("Set of directions and sample places");

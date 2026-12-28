@@ -32,11 +32,9 @@ extension CGRect {
     public func flippedTopLeft(in container: CGRect) -> CGRect { CGRect(x: minX - container.minX, y: container.maxY - maxY, width: width, height: height) }
 
     public func pixelAligned(scale: CGFloat) -> CGRect {
-        let alignedMinX = minX.pixelAligned(scale: scale)
-        let alignedMinY = minY.pixelAligned(scale: scale)
-        let alignedMaxX = maxX.pixelAligned(scale: scale)
-        let alignedMaxY = maxY.pixelAligned(scale: scale)
-        return CGRect(x: alignedMinX, y: alignedMinY, width: max(0, alignedMaxX - alignedMinX), height: max(0, alignedMaxY - alignedMinY))
+        let near = CGPoint(x: minX, y: minY).pixelAligned(scale: scale)
+        let far = CGPoint(x: maxX, y: maxY).pixelAligned(scale: scale)
+        return CGRect(origin: near, size: CGSize(width: max(0, far.x - near.x), height: max(0, far.y - near.y)))
     }
 
     public func clamped(to bounds: CGRect, minSize: CGSize = .zero) -> CGRect {
@@ -77,18 +75,19 @@ extension CGRect {
     public func parked(beyond edge: Direction, of bounds: CGRect, peek: CGFloat, avoiding others: [CGRect] = []) -> CGRect {
         let place = { (side: Direction) -> CGRect in
             let (rect, limit) = (facing(side), bounds.facing(side))
-            return CGRect(x: limit.maxX - peek, y: rect.minY, width: rect.width, height: rect.height).turned(side.outward.inverted())
+            return CGRect(x: limit.maxX - peek, y: rect.minY, width: rect.width, height: rect.height).applying(side.outward.inverted())
         }
-        let covered = { (rect: Self) -> Double in others.reduce(0) { area, other in area + (rect.overlapArea(with: other) ?? 0) } }
-        return ([edge] + Direction.allCases).map(place).min { lhs, rhs in covered(lhs) < covered(rhs) } ?? place(edge)
+        let edges = chain([edge], Direction.allCases.lazy.filter { $0 != edge })
+        let candidates = edges.lazy.map { side -> (frame: CGRect, area: Double) in
+            let frame = place(side)
+            let area: Double = others.reduce(0) { total, other in total + (frame.overlapArea(with: other) ?? 0) }
+            return (frame, area)
+        }
+        let leastCovered = candidates.min { first, second in first.area < second.area }
+        return leastCovered?.frame ?? place(edge)
     }
 
-    func facing(_ direction: Direction) -> CGRect { turned(direction.outward) }
-
-    fileprivate func turned(_ transform: CGAffineTransform) -> CGRect {
-        let (near, far, extent) = (origin.applying(transform), CGPoint(x: maxX, y: maxY).applying(transform), size.applying(transform))
-        return CGRect(x: min(near.x, far.x), y: min(near.y, far.y), width: abs(extent.width), height: abs(extent.height))
-    }
+    func facing(_ direction: Direction) -> CGRect { applying(direction.outward) }
 
     func overlap(_ other: CGRect, across direction: Direction) -> (shared: CGFloat, shorter: CGFloat) {
         let (lhs, rhs) = (facing(direction), other.facing(direction))
@@ -103,7 +102,7 @@ extension CGRect {
 
 extension Collection<Double> {
     func stacked(from origin: Double = 0, gap: Double = 0) -> [(start: Double, length: Double)] {
-        zip(reductions(origin) { start, length in start + (length + gap) }, self).map { start, length in (start: start, length: length) }
+        zip(lazy.reductions(origin) { start, length in start + (length + gap) }, self).map { start, length in (start: start, length: length) }
     }
 }
 

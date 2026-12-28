@@ -38,28 +38,29 @@ Imported declarations are trusted, so a value that breaks one fails later or nev
 |  [06]   | Value outside an `NS_ENUM`                                      | Continues into `@unknown default`                                |
 |  [07]   | Value outside an `NS_CLOSED_ENUM`                               | `Fatal error: unexpected enum case '<Type>(rawValue: 9)'`        |
 
-Interface that Swift sees tells which annotation is wrong:
+Match the target’s SDK, dialect, defines and search paths when reading the imported interface.
 
 ```bash
-xcrun swift-synthesize-interface -module-name <module> -I <headers> -sdk "${ xcrun --show-sdk-path;}" -target arm64-apple-macosx<version>
+xcrun swift-synthesize-interface -module-name "$module" -include-submodules -sdk "$sdk" -target "$target" "${importFlags[@]}"
 ```
 
-`-cxx-interoperability-mode=default` adds C++ declarations, and one missing from its output was not imported at all.
+Copy the target’s import flags into `importFlags`. Pass Clang arguments through `-Xcc` and enable `-cxx-interoperability-mode=default` for C++. When a declaration is missing, inspect submodules, API notes, imported names and Swift overlays. Synthesis can omit overlay declarations.
 
 ## [03]-[RETAIN_COUNTS]
 
-`Unmanaged` and Core Foundation references move ownership by hand, so one release too many frees an object that its owner still reads. Crashes come later, at a stray address inside `_swift_release_dealloc`, `objc_retain`, or `objc_msgSend`, and an optimized build can exit 0:
+Inspect the imported result type. ARC manages Core Foundation objects returned directly. An extra release can cause a later crash in `_swift_release_dealloc`, `objc_retain` or `objc_msgSend`. An optimized build can also exit successfully.
 
-| [INDEX] | [OBJECT]                    | [COMMAND]                                           | [PROVES]                                             |
+| [INDEX] | [OBJECT]                    | [COMMAND]                                           | [EVIDENCE]                                           |
 | :-----: | :-------------------------- | :-------------------------------------------------- | :--------------------------------------------------- |
 |  [01]   | Objective-C class           | `NSZombieEnabled=YES MallocStackLogging=1 <binary>` | `message sent to deallocated instance`, its selector |
 |  [02]   | Address of that message     | `malloc_history <pid> <address>` at its LLDB stop   | Line that allocated the object                       |
-|  [03]   | Swift class                 | `breakpoint set -n <Type>.deinit`, then `bt`        | Release that freed it while its owner runs           |
-|  [04]   | Property racing threads set | Thread sanitizer                                    | Both unordered accesses                              |
+|  [03]   | Swift class                 | `breakpoint set -n <Type>.deinit`, then `bt`        | Stack at deinitialization                            |
+|  [04]   | Shared property             | Thread Sanitizer                                    | Access stacks to compare for ordering                |
 
 - `NSZombieEnabled` prints nothing for a Swift class, and the address sanitizer reports a fault inside the runtime with no free stack for one
-- Results of C functions named `Create` or `Copy` take one `takeRetainedValue()`, and every other result takes `takeUnretainedValue()`
-- Callback contexts read `fromOpaque(_:).takeUnretainedValue()` at each call, and the code that ends the callback releases `passRetained` once
+- For `Unmanaged`, consume a transferred +1 once with `takeRetainedValue()`. Read a borrowed +0 with `takeUnretainedValue()` while its owner lives
+- Read an opaque Swift context with `Unmanaged<Context>.fromOpaque(pointer).takeUnretainedValue()`
+- Balance `passRetained` once on registration failure or after unregistering and draining all outstanding callbacks
 
 ## [04]-[LOAD_FAILURES]
 
@@ -79,5 +80,5 @@ xcrun swift-synthesize-interface -module-name <module> -I <headers> -sdk "${ xcr
 
 Modules without library evolution compile field offsets into each client, so a client not rebuilt after a dependency changed a stored property reads its neighbor:
 - Process loads and runs with no message, as only a missing symbol stops `dyld` and a moved field keeps every symbol
-- Clean build of library and client in a new `--scratch-path` that gives the right value proves this cause
-- Libraries built apart from their clients take `-enable-library-evolution`, which keeps old clients correct at the cost of indirect access
+- Rebuild library and client together in a fresh `--scratch-path`. A change in behavior warrants comparing the layouts each build used
+- For separately distributed libraries, `-enable-library-evolution` lets nonfrozen types change layout across compatible releases

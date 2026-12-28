@@ -139,8 +139,7 @@ public struct RadialState: Hashable, Sendable {
 
     public func steering(by delta: CGVector = .zero, rings: Int = 0, metrics: RadialMetrics = .standard) -> Self {
         let swipe: Double? = hypot(delta.dx, delta.dy) >= metrics.swipeStepThreshold ? Self.degrees(of: delta) : nil
-        let (sum, overflow) = ringIndex.addingReportingOverflow(rings)
-        let ring = max(0, overflow ? (rings > 0 ? Int.max : 0) : sum)
+        let ring = ring(offsetBy: rings)
         var next = Self(
             origin: origin, slotCount: slotCount, lastAngleDegrees: swipe ?? lastAngleDegrees, unwrappedAngleDegrees: unwrappedAngleDegrees,
             currentSlot: swipe.map { angle in slotIndex(at: angle, metrics: metrics) } ?? currentSlot, ringIndex: ring, maxVisitedRing: max(maxVisitedRing, ring), cancelled: cancelled && swipe == nil,
@@ -159,37 +158,34 @@ public struct RadialState: Hashable, Sendable {
     }
 
     public func stepping(slotOffset: Int = 0, ringDelta: Int = 0, maxRings: Int = 1, eligibleSlots: [Int]? = nil, metrics: RadialMetrics = .standard) -> Self {
-        let candidates = (eligibleSlots ?? Array(0..<slotCount)).filter { (0..<slotCount).contains($0) }
-        let clampedMaxRing = max(0, maxRings - 1)
-        let nextRing = min(clampedMaxRing, max(0, ringIndex + ringDelta))
-        let nextSlot: Int? =
-            switch (slotOffset, candidates.isEmpty) {
-            case (_, true): nil
-            case (0, false): currentSlot.flatMap { candidates.contains($0) ? $0 : nil } ?? candidates.first
-            case (let offset, false): RovingFocus.step(in: candidates, current: currentSlot, offset: offset, boundary: .wrap)
-            }
-        let angle = nextSlot.map { metrics.sector(at: $0, count: slotCount).angle } ?? lastAngleDegrees
-        var next = Self(
-            origin: origin, slotCount: slotCount, lastAngleDegrees: angle, unwrappedAngleDegrees: angle ?? unwrappedAngleDegrees, currentSlot: nextSlot, ringIndex: nextRing,
-            maxVisitedRing: max(maxVisitedRing, nextRing), cancelled: false, pointer: pointer, accumulatedDelta: accumulatedDelta)
-        next.magnificationStep = magnificationStep
-        return next
+        let nextRing = min(max(1, maxRings) - 1, ring(offsetBy: ringDelta))
+        let next = RovingFocus.step(in: candidates(in: eligibleSlots), current: currentSlot, offset: slotOffset, boundary: .wrap)
+        return selecting(next, ring: nextRing, reach: max(maxVisitedRing, nextRing), metrics: metrics)
     }
 
     public func stepping(toward heading: Double, hasCenter: Bool = false, eligibleSlots: [Int]? = nil, metrics: RadialMetrics = .standard) -> Self {
-        let gaps = (eligibleSlots ?? Array(0..<slotCount)).filter { (0..<slotCount).contains($0) }.map { slot in
-            (slot: slot, gap: (heading - metrics.sector(at: slot, count: slotCount).angle).remainder(dividingBy: 360))
-        }
+        let gaps = candidates(in: eligibleSlots).map { slot in (slot: slot, gap: (heading - metrics.sector(at: slot, count: slotCount).angle).remainder(dividingBy: 360)) }
         let next: Int? =
             switch gaps.first(where: { $0.slot == currentSlot })?.gap {
             case nil: gaps.min { first, second in abs(first.gap) < abs(second.gap) }?.slot
             case let turn? where hasCenter && abs(turn) >= metrics.originCrossingDegrees: nil
-            case let turn?: gaps.filter { abs($0.gap) + 1 < abs(turn) }.min { first, second in abs(turn - first.gap) < abs(turn - second.gap) }?.slot ?? currentSlot
+            case let turn?: gaps.lazy.filter { abs($0.gap) < abs(turn) }.min { first, second in abs(turn - first.gap) < abs(turn - second.gap) }?.slot ?? currentSlot
             }
-        let angle = next.map { metrics.sector(at: $0, count: slotCount).angle } ?? lastAngleDegrees
+        return selecting(next, ring: next == nil ? 0 : ringIndex, reach: maxVisitedRing, metrics: metrics)
+    }
+
+    private func ring(offsetBy delta: Int) -> Int { Int(clamping: max(0, Int128(ringIndex) + Int128(delta))) }
+
+    private func candidates(in slots: [Int]?) -> [Int] {
+        let indices = 0..<slotCount
+        return slots?.filter(indices.contains) ?? Array(indices)
+    }
+
+    private func selecting(_ slot: Int?, ring: Int, reach: Int, metrics: RadialMetrics) -> Self {
+        let angle = slot.map { metrics.sector(at: $0, count: slotCount).angle } ?? lastAngleDegrees
         var state = Self(
-            origin: origin, slotCount: slotCount, lastAngleDegrees: angle, unwrappedAngleDegrees: angle ?? unwrappedAngleDegrees, currentSlot: next, ringIndex: next == nil ? 0 : ringIndex,
-            maxVisitedRing: maxVisitedRing, pointer: pointer, accumulatedDelta: accumulatedDelta)
+            origin: origin, slotCount: slotCount, lastAngleDegrees: angle, unwrappedAngleDegrees: angle ?? unwrappedAngleDegrees, currentSlot: slot, ringIndex: ring, maxVisitedRing: reach,
+            pointer: pointer, accumulatedDelta: accumulatedDelta)
         state.magnificationStep = magnificationStep
         return state
     }

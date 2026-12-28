@@ -20,8 +20,7 @@ public struct SystemLoad: Encodable, Sendable {
         public static let notification = DarwinNotification(name: kIOSystemLoadAdvisoryNotifyName)
 
         public static func constraints() throws(HostError) -> [Constraint: Self] {
-            let query = HostQuery.loadAdvisory
-            let levels: [String: Int] = try unsafe query.decode(query.require(IOCopySystemLoadAdvisoryDetailed()?.takeRetainedValue()))
+            let levels: [String: Int] = try unsafe HostQuery.loadAdvisory.decode(IOCopySystemLoadAdvisoryDetailed()?.takeRetainedValue())
             return [.user: kIOSystemLoadAdvisoryUserLevelKey, .battery: kIOSystemLoadAdvisoryBatteryLevelKey, .thermal: kIOSystemLoadAdvisoryThermalLevelKey].compactMapValues { key in
                 levels[key].flatMap { level in UInt64(exactly: level) }.flatMap(Self.init(rawValue:))
             }

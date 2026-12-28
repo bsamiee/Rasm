@@ -20,7 +20,7 @@ internal import Synchronization
         func receive(_ phase: GlobalHotKey.Phase, isHeld: Bool) {
             switch phase {
             case .pressed where isHeld && !isDown && availability != .cancelled: isDown = true
-            case .repeated where isDown: ()
+            case .repeated where isHeld && isDown && availability != .cancelled: ()
             case .released where isDown, .cancelled where isDown: isDown = false
             case .availability(availability): ()
             case .pressed, .repeated, .released, .cancelled, .availability: return
@@ -57,7 +57,7 @@ internal import Synchronization
 
     @MemberwiseInit(.fileprivate) @MainActor private final class Press {
         fileprivate let source: PressSource
-        fileprivate let repeats: Timer?
+        fileprivate var repeats: Timer?
 
         isolated deinit { repeats?.invalidate() }
     }
@@ -146,13 +146,17 @@ internal import Synchronization
 
     func add(_ listener: Listener, sharing: GlobalHotKey.Sharing, keepingRefused keepsRefused: Bool = false) throws(KeyboardError) {
         let shortcut = listener.shortcut
-        try install()
-        var registration = registrations[shortcut] ?? Registration(sharing: sharing)
+        var registration =
+            switch registrations[shortcut] {
+            case let existing? where existing.sharing != sharing: throw KeyboardError.sharingConflict(shortcut)
+            case let existing?: existing
+            case nil: Registration(sharing: sharing)
+            }
+        unsafe handler = try installedHandler()
         registration.native = native(for: shortcut, in: registration)
-        switch (registration.sharing == sharing, registration.native) {
-        case (false, _): throw .sharingConflict(shortcut)
-        case (true, .failed(let status)) where !keepsRefused: throw .hotKeyRegistration(shortcut, status)
-        case (true, .registered), (true, .inactive), (true, .failed):
+        switch registration.native {
+        case .failed(let status) where !keepsRefused: throw .hotKeyRegistration(shortcut, status)
+        case .registered, .inactive, .failed:
             registration.listeners.append(listener)
             listener.availability = registration.availability(of: listener, in: mode)
             registrations[shortcut] = registration
@@ -165,7 +169,11 @@ internal import Synchronization
         listener.availability = .cancelled
         deliveries.append((listener, .cancelled))
         registrations[shortcut]?.listeners.removeAll { other in other === listener }
-        registrations[shortcut] = registrations[shortcut].flatMap { registration in registration.listeners.isEmpty ? nil : registration }
+        switch registrations[shortcut] {
+        case let registration? where registration.listeners.isEmpty: registrations[shortcut] = nil
+        case let registration? where !registration.listeners.contains(where: { $0.repeats == .systemCadence }): registration.press?.repeats.take()?.invalidate()
+        default: ()
+        }
         settle()
     }
 
@@ -173,7 +181,7 @@ internal import Synchronization
         let admits = mode == .global
         Self.acceptsInput.withLock { accepts in accepts = admits }
         cancelPresses()
-        update()
+        GlobalHotKey.retryUnavailable()
     }
 
     func update() {
@@ -214,17 +222,15 @@ internal import Synchronization
         return unsafe reference.map { reference in unsafe .registered(Handle(id: issued, reference: reference)) } ?? .failed(status)
     }
 
-    private func install() throws(KeyboardError) {
-        let kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map { kind in EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kind)) }
-        let current: EventHandlerRef =
-            switch unsafe handler {
-            case let installed?: unsafe installed
-            case nil:
-                try unsafe KeyboardError.checking(as: KeyboardError.eventHandler) { (installed: inout EventHandlerRef?) -> OSStatus in
-                    unsafe InstallEventHandler(GetApplicationEventTarget(), Self.callback, kinds.count, kinds, nil, &installed)
-                }
+    private func installedHandler() throws(KeyboardError) -> EventHandlerRef {
+        switch unsafe handler {
+        case let installed?: unsafe installed
+        case nil:
+            try unsafe KeyboardError.checking(as: KeyboardError.eventHandler) { (installed: inout EventHandlerRef?) -> OSStatus in
+                let kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map { kind in EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kind)) }
+                return unsafe InstallEventHandler(GetApplicationEventTarget(), Self.callback, kinds.count, kinds, nil, &installed)
             }
-        unsafe handler = current
+        }
     }
 
     // --- [PRESSES]
@@ -241,9 +247,9 @@ internal import Synchronization
     }
 
     private func begin(_ shortcut: SystemShortcut, from source: PressSource) {
-        let listeners = registrations[shortcut]?.listeners.filter { listener in source == .carbon || listener.menu == .appLocalWhileTracking } ?? []
         switch registrations[shortcut]?.press {
         case nil:
+            let listeners = registrations[shortcut]?.listeners.filter { listener in source == .carbon || listener.menu == .appLocalWhileTracking } ?? []
             let timed = source == .carbon && listeners.contains { listener in listener.repeats == .systemCadence }
             registrations[shortcut]?.press = Press(source: source, repeats: timed ? repeats(of: shortcut) : nil)
             deliveries += listeners.map { listener in (listener, .pressed) }
@@ -280,7 +286,7 @@ internal import Synchronization
         switch exchange(&isDelivering, with: true) {
         case true: ()
         case false:
-            sequence(state: ()) { [self] _ in deliveries.isEmpty ? nil : deliveries.removeFirst() }.forEach { listener, phase in
+            sequence(state: ()) { [self] _ in deliveries.isEmpty ? nil : exchange(&deliveries, with: []) }.joined().forEach { listener, phase in
                 listener.receive(phase, isHeld: registrations[listener.shortcut]?.press != nil)
             }
             isDelivering = false
@@ -299,14 +305,13 @@ internal import Synchronization
     }
 
     private func target(for event: NSEvent) -> SystemShortcut? {
-        let claimed = claims[event.keyCode]
         switch event.type {
-        case .keyDown where !event.isARepeat && claimed.flatMap { shortcut in registrations[shortcut]?.press?.source } != .menu:
+        case .keyDown where !event.isARepeat && claims[event.keyCode].flatMap({ shortcut in registrations[shortcut]?.press?.source }) != .menu:
             claims[event.keyCode] = nil
             let functionHeld = event.modifierFlags.contains(.function) && CGEventSource.keyState(.combinedSessionState, key: Key.Special.fn.codes.key)
             let pressed = mode == .menu ? SystemShortcut(event: event, functionHeld: functionHeld) : nil
             return pressed.flatMap { pressed in [pressed, pressed.ignoringCapsLock].first { shortcut in registrations[shortcut]?.takesMenuEvents == true } }
-        case .keyDown, .keyUp: return claimed
+        case .keyDown, .keyUp: return claims[event.keyCode]
         default: return nil
         }
     }

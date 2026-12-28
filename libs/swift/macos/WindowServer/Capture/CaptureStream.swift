@@ -32,94 +32,82 @@ public struct CaptureStream: Sendable {
 }
 
 final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCRecordingOutputDelegate, Sendable {
-    private enum Phase {
-        case running
-        case ended(WindowServerError?)
-    }
-
     private struct State {
+        var signal: ThrowingStream<Void, WindowServerError>.Continuation?
+        var failure: WindowServerError?
         var pending: CaptureStream.Change?
         var isMoving = false
-        var phase = Phase.running
 
-        var isRunning: Bool {
-            switch phase {
-            case .running: true
-            case .ended: false
+        mutating func change(_ frame: StreamedWindowFrame?) -> ThrowingStream<Void, WindowServerError>.Continuation? {
+            switch (signal, frame) {
+            case (nil, _): return nil
+            case (.some, let frame?):
+                let dirty =
+                    switch pending?.frame {
+                    case let skipped? where skipped.bounds != frame.bounds: frame.bounds
+                    default: (frame.dirtyBounds ?? frame.bounds).union(pending?.changed ?? .null)
+                    }
+                pending = CaptureStream.Change(frame: frame, changed: dirty, isSettled: false)
+            case (.some, nil) where isMoving: pending = CaptureStream.Change(frame: pending?.frame, changed: pending?.changed, isSettled: true)
+            case (.some, nil): return nil
             }
+            isMoving = frame != nil
+            return signal
         }
-
-        var failure: WindowServerError? {
-            switch phase {
-            case .running: nil
-            case .ended(let failure): failure
-            }
-        }
-
-        mutating func show(_ frame: StreamedWindowFrame) {
-            let dirty = frame.dirtyBounds ?? frame.bounds
-            let joint = pending.flatMap { unread in unread.frame.map { skipped in skipped.bounds == frame.bounds ? dirty.union(unread.changed ?? .null) : frame.bounds } }
-            (pending, isMoving) = (CaptureStream.Change(frame: frame, changed: joint ?? dirty, isSettled: pending?.isSettled ?? false), true)
-        }
-
-        mutating func settle() { (pending, isMoving) = (isMoving ? CaptureStream.Change(frame: pending?.frame, changed: pending?.changed, isSettled: true) : pending, false) }
     }
 
     private let copier = StreamedWindowFrame.Copier()
     private let recordingStarted = Atomic(false)
     private let recorded = Deferred<Void, WindowServerError>()
-    private let signals = ThrowingStream<Void, WindowServerError>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    private let state = Mutex(State())
+    private let signals: ThrowingStream<Void, WindowServerError>
+    private let state: Mutex<State>
     private let scope: StreamedWindowFrame.Scope
     private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
 
-    init(scope: StreamedWindowFrame.Scope, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil) { (self.scope, self.sound) = (scope, sound) }
+    init(scope: StreamedWindowFrame.Scope, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil) {
+        let (stream, signal) = ThrowingStream<Void, WindowServerError>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        (self.scope, self.sound, signals) = (scope, sound, stream)
+        state = Mutex(State(signal: signal))
+    }
 
-    var changes: some AsyncSequence<CaptureStream.Change, WindowServerError> { signals.stream.compactMap { [self] _ in state.withLock { held in held.pending.take() } } }
+    var changes: some AsyncSequence<CaptureStream.Change, WindowServerError> { signals.compactMap { [self] _ in state.withLock { held in held.pending.take() } } }
 
     // --- [SAMPLES]
 
     func receive(_ sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        let isRunning = state.withLock(\.isRunning)
-        switch (type, isRunning && sample.isValid && sample.dataReadiness == .ready ? ScreenFrameInfo(sample) : nil) {
-        case (.screen, let info?): receive(sample, info: info)
-        case (.audio, _) where isRunning, (.microphone, _) where isRunning: sound?(sample, type)
+        let isRunning = state.withLock { $0.signal != nil }
+        switch (isRunning, type) {
+        case (true, .screen) where sample.isValid:
+            switch ScreenFrameInfo(sample) {
+            case let info?: receive(sample, info: info)
+            case nil: ()
+            }
+        case (true, .audio), (true, .microphone): sound?(sample, type)
         default: ()
         }
     }
 
     private func receive(_ sample: CMSampleBuffer, info: ScreenFrameInfo) {
-        switch info.status {
-        case .complete, .started:
+        switch (info.status, sample.dataReadiness) {
+        case (.complete, .ready), (.started, .ready):
             do throws(WindowServerError) {
                 let frame = try StreamedWindowFrame(sample, info: info, scope: scope, copier: copier)
-                change { held in held.show(frame) }
+                state.withLock { $0.change(frame) }?.yield(())
             } catch { finish(error) }
-        case .idle, .blank, .suspended: change { held in held.settle() }
-        case .stopped: ()
+        case (.idle, _): state.withLock { $0.change(nil) }?.yield(())
+        case (.blank, _), (.suspended, _), (.complete, _), (.started, _): state.withLock { $0.isMoving = false }
+        case (.stopped, _): finish()
         @unknown default: ()
         }
     }
 
-    private func change(_ transition: (inout State) -> Void) {
-        let hasNews = state.withLock { held in
-            let wasMoving = held.isMoving
-            switch held.phase {
-            case .running: transition(&held)
-            case .ended: return false
-            }
-            return wasMoving || held.isMoving
-        }
-        switch hasNews {
-        case true: signals.continuation.yield(())
-        case false: ()
-        }
-    }
-
     func finish(_ failure: WindowServerError? = nil) {
-        state.withLock { held in held.phase = held.isRunning ? .ended(failure) : held.phase }
-        signals.continuation.yield(())
-        signals.continuation.finish(throwing: failure)
+        let signal = state.withLock { held in
+            held.failure = held.failure ?? failure
+            return held.signal.take()
+        }
+        signal?.yield(())
+        signal?.finish(throwing: failure)
     }
 
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) { receive(sample, of: type) }
@@ -206,7 +194,7 @@ extension CaptureService {
     ) async throws(WindowServerError) -> Value {
         let configuration = configured ?? SCStreamConfiguration()
         switch (configured, fittedPixelSize(for: filter.contentRect, at: CGFloat(filter.pointPixelScale), longestSide: nil)) {
-        case (nil, let size?): (configuration.width, configuration.height, configuration.queueDepth) = (size.width, size.height, 8)
+        case (nil, let size?): (configuration.width, configuration.height) = (size.width, size.height)
         case (nil, nil): throw WindowServerError(CGError.illegalArgument)
         case (.some, _): ()
         }
@@ -215,7 +203,7 @@ extension CaptureService {
         try WindowServerError.checkCancellation()
         let output = CaptureStreamOutput(scope: StreamedWindowFrame.Scope(filter, showing: configuration.sourceRect), sound: sound)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
-        let receiving = DispatchQueue(label: "SCStream", qos: .userInteractive)
+        let receiving = DispatchQueue(label: String(reflecting: SCStream.self), qos: .userInteractive)
         let attachments = types.map { type in Result { try stream.addStreamOutput(output, type: type, sampleHandlerQueue: receiving) }.map { type } }
         let movie = recording.map { recording in (output: SCRecordingOutput(configuration: recording.configuration, delegate: output), timeout: recording.finishTimeout) }
         let attached: Result<Void, any Error> = Result {
@@ -262,9 +250,9 @@ extension StreamedWindowFrame.Scope {
     fileprivate init(_ filter: SCContentFilter, showing sourceRect: CGRect) {
         let origin = filter.includedDisplays.first?.frame.origin ?? filter.contentRect.origin
         self =
-            switch filter.style == .window ? filter.includedWindows.first : nil {
-            case let window?: .window(window.windowID, initialBounds: window.frame)
-            case nil: .region(sourceRect.isFiniteNonEmpty ? sourceRect.offsetBy(dx: origin.x, dy: origin.y) : filter.contentRect)
+            switch (filter.style, filter.includedWindows.first) {
+            case (.window, let window?): .window(window.windowID, initialBounds: window.frame)
+            default: .region(sourceRect.isFiniteNonEmpty ? sourceRect.offsetBy(dx: origin.x, dy: origin.y) : filter.contentRect)
             }
     }
 }

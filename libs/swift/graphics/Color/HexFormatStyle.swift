@@ -43,10 +43,10 @@ extension PerceptualColor {
     private init?(_ text: String, after prefixes: [String], in gamut: Gamut) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = trimmed.dropFirst(prefixes.first { prefix in !prefix.isEmpty && trimmed.hasPrefix(prefix) }?.count ?? 0)
-        let digits = body.count < 5 ? body.flatMap { digit in [digit, digit] } : Array(body)
-        switch Result(catching: { () throws(CodingError) in try [UInt8](hexEncoded: String(digits)) }).map({ bytes in bytes.map { byte in Double(byte) / 255 } }) {
-        case .success(let channels) where 3...4 ~= channels.count: self.init(gamut: gamut, encoded: SIMD3(channels[0], channels[1], channels[2]), alpha: channels.count == 4 ? channels[3] : 1)
-        case .success, .failure: return nil
+        let digits = body.count < 5 ? String(body.flatMap { digit in [digit, digit] }) : String(body)
+        switch try? [UInt8](hexEncoded: digits).lazy.map({ byte in Double(byte) / 255 }) {
+        case let channels? where 3...4 ~= channels.count: self.init(gamut: gamut, encoded: SIMD3(channels.prefix(3)), alpha: channels.dropFirst(3).first ?? 1)
+        default: return nil
         }
     }
 

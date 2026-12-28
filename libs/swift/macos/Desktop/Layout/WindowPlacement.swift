@@ -309,19 +309,6 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Direction {
-    fileprivate var coordinate: KeyPath<CGRect, CGFloat> {
-        switch self {
-        case .left: \.minX
-        case .right: \.maxX
-        case .up: \.minY
-        case .down: \.maxY
-        }
-    }
-
-    package func displacement(_ distance: Double) -> CGVector { CGVector(dx: Double(step.dx) * distance, dy: Double(step.dy) * distance) }
-}
-
 extension CGRect {
     fileprivate func spanning(_ length: CGFloat, along axis: LayoutAxis, centeredOn center: CGFloat) -> CGRect {
         switch axis {

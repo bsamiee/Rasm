@@ -93,7 +93,7 @@ struct ProcessIdentity: Hashable, Sendable {
 ```swift
 func serve<Ask: Decodable & Sendable, Answer: Encodable & Sendable>(
     at path: FilePath, failed: @escaping @Sendable (any Error) -> Void, _ answer: @escaping @Sendable (Ask) async -> Answer
-) async throws {
+) async throws(any Error) {
     let messages = NWParametersBuilder.parameters { Coder(receiving: Ask.self, sending: Answer.self, using: .json) { TCP() } }
     try await NetworkListener(using: messages.localEndpoint(.unix(path: path.string))).run { connection in
         do { try await connection.messages.reduce(into: ()) { _, message in try await connection.send(await answer(message.content)) } } catch { failed(error) }
@@ -112,7 +112,7 @@ func serve<Ask: Decodable & Sendable, Answer: Encodable & Sendable>(
 `ConfigReader` reads its providers in order, the first one holding a key answering, and one `ServiceGroup` runs every long-lived task of a process and turns signals into graceful shutdown, with `import UnixSignals` for signal names:
 
 ```swift
-func runManagedService(config: ConfigReader, services: [any Service], logger: Logging.Logger) async throws {
+func runManagedService(config: ConfigReader, services: [any Service], logger: Logging.Logger) async throws(any Error) {
     let signposter = OSSignposter(subsystem: "com.example.service", category: "Lifecycle")
     let interval = signposter.beginInterval("RunServiceGroup", id: signposter.makeSignpostID())
     defer { signposter.endInterval("RunServiceGroup", interval) }

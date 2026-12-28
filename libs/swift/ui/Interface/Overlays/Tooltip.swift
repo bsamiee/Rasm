@@ -21,8 +21,7 @@ struct ScreenAnchorProbe: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            let isAttached = (unsafe window) != nil
-            Task { @MainActor [weak anchor = anchor] in anchor?.isAttached = isAttached }
+            Task { @MainActor [weak anchor] in anchor?.isAttached = anchor?.window != nil }
         }
     }
 
@@ -97,16 +96,20 @@ private struct TooltipModifier<Card: View>: ViewModifier {
     }
 
     private func settle(isOpen: Bool) {
-        hold = isOpen ? session.hold() : nil
-        monitor =
-            isOpen && isPresented == nil
-            ? EventMonitor.local(matching: Self.interruptions) { event in
-                switch event.type == .keyDown || event.window === anchor.window {
-                case true: interrupt()
-                case false: break
+        switch (isOpen, isPresented) {
+        case (false, _): (hovered, hold, monitor) = ((false, false), nil, nil)
+        case (true, .some): hold = session.hold()
+        case (true, nil):
+            hold = session.hold()
+            monitor = EventMonitor.local(matching: Self.interruptions) { event in
+                switch event.type {
+                case .keyDown: interrupt()
+                case _ where event.window === anchor.window: interrupt()
+                default: break
                 }
                 return event
-            } : nil
+            }
+        }
     }
 
     private func interrupt() {

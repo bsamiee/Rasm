@@ -17,7 +17,9 @@ public struct SubmissionBudget: Equatable, Sendable {
             let latest = seconds / Double(submitted)
             let expected = max(latest, 0.3 * (cost ?? latest) + 0.7 * latest)
             cost = expected
-            units = Int(max(1, min(Double(ceiling), Double(max(units, 2 * submitted)), (target / expected).rounded(.down))))
+            let growth = max(units, Int(clamping: 2 * Int128(submitted)))
+            let fitting = Int(exactly: max(1, (target / expected).rounded(.down))) ?? ceiling
+            units = min(ceiling, growth, fitting)
         case false: ()
         }
     }

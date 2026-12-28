@@ -89,6 +89,7 @@ const State = Schema.TaggedUnion({
         usage: Schema.optionalKey(AutomationError.Result(Schema.Struct({ cause: Schema.Literals(['running', 'runnable', 'paging', 'reading', 'writing', 'idle']), duration: Schema.DurationFromMillis, ...usageFields, end: ResourceUsage }))),
         windows: Schema.Array(Window),
         statusItems: Schema.optionalKey(AutomationError.Result(Schema.Natural)),
+        statusItemFailure: Schema.optionalKey(AutomationError.Json),
     },
     failed: { failure: AutomationError.Json },
     exited: { termination: Termination },

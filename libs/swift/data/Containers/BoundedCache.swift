@@ -84,12 +84,13 @@ public struct BoundedCache<Key: Hashable, Value> {
 
     @discardableResult public mutating func removeValue(forKey key: Key) -> Value? {
         indices[key].map { index in
+            let last = entries.endIndex - 1
             unlink(index)
             charge(-entries[index].cost, to: entries[index].ring)
-            relink(entries.endIndex - 1, as: index)
-            indices[entries[entries.endIndex - 1].key] = index
+            relink(last, as: index)
+            indices[entries[last].key] = index
             indices[key] = nil
-            entries.swapAt(index, entries.endIndex - 1)
+            entries.swapAt(index, last)
             links.removeLast()
             return entries.removeLast().value
         }
@@ -101,12 +102,12 @@ public struct BoundedCache<Key: Hashable, Value> {
 
     public mutating func removeAll() { self = Self(capacity: capacity, costLimit: costLimit, policy: policy) }
 
-    private func exceedsLimit(_ cost: Int128) -> Bool { costLimit.map { limit in cost > Int128(limit) } == true }
+    private func exceedsLimit(_ cost: Int128) -> Bool { costLimit.map { cost > $0 } ?? false }
 
     private var excess: [Key] {
         Array(
             sequence(state: (node: links[Ring.evictable.rawValue].newer, count: count, cost: cost)) { rest in
-                let isOver = capacity.map { limit in rest.count > limit } == true || exceedsLimit(rest.cost)
+                let isOver = rest.count > (capacity ?? .max) || exceedsLimit(rest.cost)
                 return (isOver && rest.node != Ring.evictable.rawValue ? entries[rest.node - Ring.allCases.count] : nil).map { oldest in
                     rest = (links[rest.node].newer, rest.count - 1, rest.cost - oldest.cost)
                     return oldest.key
@@ -149,8 +150,7 @@ extension Mutex {
         case let held?: return held
         case nil:
             let made = try make()
-            withLock { cache in _ = cache.insert(made, forKey: key) }
-            return made
+            return withLock { cache in cache.value(forKey: key) { made } }
         }
     }
 }

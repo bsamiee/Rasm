@@ -14,6 +14,8 @@
 #include "graphics/shading/scatter.h"
 #include "particles/populations.h"
 
+enum { shader_radiance_reduction_bits = 2U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_reaction_diffusion_uniforms {
@@ -24,11 +26,16 @@ typedef struct shader_reaction_diffusion_uniforms {
     float delta_time;
 } shader_reaction_diffusion_uniforms;
 
-typedef struct shader_starfield {
-    shader_coverage density MEANING("Where stars stand, how large they are, how bright, and where they gather. Each stands in for the texture of that number in the sky");
+typedef struct shader_scatter_coverage {
+    shader_coverage density;
     shader_coverage size;
     shader_coverage gain;
     shader_coverage attractor;
+} shader_scatter_coverage;
+
+typedef struct shader_starfield {
+    shader_scatter_coverage stars;
+    shader_scatter_coverage clusters;
     Starfield_layer sky MEANING("Sky over places counted from the middle of the view in its short sides, which take the part of its frame");
     uint32_t colors MEANING("Colors of the stars, then of the nebula, bound with the view");
 } shader_starfield;
@@ -67,7 +74,7 @@ typedef struct shader_alpha_outline {
 } shader_alpha_outline;
 
 static_assert(sizeof(shader_reaction_diffusion_uniforms) == 144U && alignof(shader_reaction_diffusion_uniforms) == 16U);
-static_assert(sizeof(shader_starfield) == 1328U && alignof(shader_starfield) == 16U);
+static_assert(sizeof(shader_starfield) == 1520U && alignof(shader_starfield) == 16U);
 static_assert(sizeof(shader_lightning) == 100U && alignof(shader_lightning) == 4U);
 static_assert(sizeof(shader_shape) == 220U && alignof(shader_shape) == 4U);
 static_assert(sizeof(shader_population_field) == 1184U && alignof(shader_population_field) == 16U);

@@ -51,7 +51,6 @@ extension FinishingEffect {
             }
             let (labels, neighbors, field) = try EffectLibrary.jumpFlood(width: width, height: height, session: session, in: graph)
             let maximum = Float(max(width, height))
-            let weights = Gamut.sRGB.luminanceWeights
             let space = context.destination.stored(in: source.pixelFormat).linear
             let light = { (color: Color) in
                 let light = EffectContext.convertLinearDisplayP3(context.resolveRGBA(color), to: space)
@@ -59,41 +58,36 @@ extension FinishingEffect {
             }
             let record = Pass.Argument.value(
                 Stippling(
-                    ink: light(ink), paper: light(paper), luminance: .init(x: weights.x, y: weights.y, z: weights.z), least_radius: min(radius.lowerBound, maximum),
+                    ink: light(ink), paper: light(paper), luminance: .init(space.gamut.luminanceWeights), least_radius: min(radius.lowerBound, maximum),
                     greatest_radius: min(radius.upperBound, maximum), jitter: jitter, relaxation: relaxation, power: densityPower, faint: faintDotThreshold, width: UInt32(width),
                     height: UInt32(height), columns: UInt32(columns), rows: UInt32(rows), dots: UInt32(dotCount), seed: seed))
-            let state = Pass.Argument.buffer(storage.state)
-            func stage(_ kernel: String, _ textures: [(any MTLTexture)?], width: Int? = nil, height: Int? = nil) -> Pass {
-                Pass(
-                    kernel, bindings: Pass.bindings(textures, buffers: [record]).merging([.buffer(2): state]) { _, held in held }, library: .rendering,
-                    grid: width.flatMap { width in height.map { height in .threads(MTLSize(width: width, height: height, depth: 1)) } })
+            let buffers: [Pass.Argument?] = [record, nil, .buffer(storage.state)]
+            let cells = Pass.Grid.threads(MTLSize(width: columns, height: rows, depth: 1))
+            let frame = Pass.Grid.threads(MTLSize(width: width, height: height, depth: 1))
+            func stage(_ kernel: String, _ textures: [(any MTLTexture)?], grid: Pass.Grid? = nil) -> Pass {
+                Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .rendering, grid: grid)
             }
             func flood(_ seeds: any MTLTexture) -> [Pass] {
-                [
-                    Pass.fill(storage.state, range: 0..<storage.state.length, value: 0), stage("stipple_stamp", [seeds], width: columns, height: rows),
-                    stage("stipple_labels", [labels], width: width, height: height)
-                ] + neighbors
+                [Pass.fill(storage.state, range: 0..<storage.state.length, value: 0), stage("stipple_stamp", [seeds], grid: cells), stage("stipple_labels", [labels], grid: frame)] + neighbors
             }
             func round(_ picture: any MTLTexture, from seeds: any MTLTexture, into moved: any MTLTexture) -> [Pass] {
-                flood(seeds) + [stage("stipple_measure", [picture, field], width: width, height: height), stage("stipple_centroid", [moved, seeds])]
+                flood(seeds) + [stage("stipple_measure", [picture, field], grid: frame), stage("stipple_centroid", [moved, seeds])]
             }
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
-                let settled = max(0, Int(rounds) - 1)
-                let first = settled.isMultiple(of: 2) ? storage.seeds[0] : storage.seeds[1]
-                let settling =
-                    [Pass("stipple_seeds", bindings: Pass.bindings([first], buffers: [record]), library: .rendering)]
-                    + (0..<settled).flatMap { index in
-                        let here = (settled - index) % 2
-                        return round(input, from: storage.seeds[here], into: storage.seeds[1 - here])
-                    }
-                switch (context.frameTiming, storage.hasDots.withLock { $0 }) {
-                case (nil, _): try EffectLibrary.encode(settling, into: &graph)
-                case (.some, true): ()
-                case (.some, false):
-                    try graph.prepare(storage.seeds[0], onSubmission: { storage.hasDots.withLock { $0 = true } }, { graph throws(RenderingError) in try EffectLibrary.encode(settling, into: &graph) })
+            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
+                func settle() -> [Pass] {
+                    let count = max(0, Int(rounds) - 1)
+                    let first = storage.seeds[count % 2]
+                    return [Pass("stipple_seeds", bindings: Pass.bindings([first], buffers: [record]), library: .rendering)]
+                        + (0..<count).reversed().flatMap { index in round(input, from: storage.seeds[(index + 1) % 2], into: storage.seeds[index % 2]) }
                 }
+                let settling: [Pass] =
+                    switch (context.frameTiming, storage.hasDots.withLock { $0 }) {
+                    case (nil, _): settle()
+                    case (.some, true): []
+                    case (.some, false): try graph.prepare(storage.seeds[0], onSubmission: { storage.hasDots.withLock { $0 = true } }) { _ in settle() } ?? []
+                    }
                 let relaxed = rounds > 0 ? round(input, from: storage.seeds[0], into: storage.seeds[1]) + [Pass.copy(from: storage.seeds[1], to: storage.seeds[0])] : []
-                return relaxed + flood(storage.seeds[0]) + [stage("stipple_dots", [output, input, field, storage.seeds[0]])]
+                return settling + relaxed + flood(storage.seeds[0]) + [stage("stipple_dots", [output, input, field, storage.seeds[0]])]
             }
         }
     }

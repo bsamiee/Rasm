@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
@@ -44,7 +45,7 @@ struct DiagramTests {
     }
 
     @Test func aRouteSearchThroughACrowdedGraphEndsAtItsLimit() {
-        let boxes = (0..<12).flatMap { column in (0..<12).map { row in CGRect(x: 100 + 60 * column, y: 60 * row, width: 40, height: 40) } }
+        let boxes = product(0..<12, 0..<12).map { column, row in CGRect(x: 100 + 60 * column, y: 60 * row, width: 40, height: 40) }
         func route(_ limits: GraphStyle.Edge) -> Result<GraphEdgeRoute, GraphRouteFailure> {
             GraphEdgeRouter.route(GraphRouteRequest(start: CGPoint(x: 0, y: 20), end: CGPoint(x: 900, y: 680), style: .obstacleAware(clearance: 8), obstacles: boxes, edgeStyle: limits))
         }
@@ -153,33 +154,45 @@ struct DiagramTests {
         expectNoDifference(graph.edges.map { edge in graph.routeRequest(for: edge)?.start }, [nil, CGPoint(x: 120, y: 20)])
     }
 
-    @Test func aCancelledRoutingPassKeepsWhatItFoundAndNoFalseFailure() async {
+    @Test func aCancelledRoutingPassKeepsWhatItFoundAndNoFalseFailure() async throws {
         func request(to x: CGFloat) -> GraphRouteRequest { GraphRouteRequest(start: .zero, end: CGPoint(x: x, y: 90), style: .obstacleAware()) }
+        let original = request(to: 200)
+        let moved = request(to: 300)
+        let requests = [0: original, 1: moved]
+        let live = GraphRouteRequests(requests)
         let cancelled = Task {
-            do { try await Task.waitForCancellation() } catch {}
-            var cache = GraphRouteCache<Int>()
-            _ = cache.resolve(edgeID: 0, request: GraphRouteRequest(start: .zero, end: CGPoint(x: 200, y: 90), style: .obstacleAware()))
-            return cache.count
+            do { try await Task.waitForCancellation() } catch {
+                var cache = GraphRouteCache<Int>()
+                _ = cache.resolve(edgeID: 0, request: original)
+                let found = await cache.resolving(live)
+                return [cache.count, found.count]
+            }
         }
         cancelled.cancel()
-        let stored = await cancelled.value
-        expectNoDifference(stored, 0)
+        #expect(await cancelled.value == [0, 0])
 
-        var early = GraphRouteCache<Int>()
-        _ = early.resolve(edgeID: 0, request: request(to: 200))
-        _ = early.resolve(edgeID: 1, request: request(to: 200))
-        var late = GraphRouteCache<Int>()
-        _ = late.resolve(edgeID: 1, request: request(to: 300))
-        late.add(early, since: GraphRouteCache(), for: GraphRouteRequests([0: request(to: 200), 1: request(to: 300)]))
-        #expect(late.cachedOutcome(for: 0, request: request(to: 200)) != nil)
-        #expect(late.cachedOutcome(for: 1, request: request(to: 300)) != nil)
+        let start = GraphRouteCache<Int>()
+        let early = await start.resolving(GraphRouteRequests([0: original, 1: original]))
+        let late = await start.resolving(GraphRouteRequests([1: moved]))
+        try #require(early.cachedRoute(for: 1)?.end == original.end)
+        try [(early, late), (late, early)].forEach { first, second in
+            var cache = start
+            cache.add(first, for: live)
+            #expect(cache.cachedOutcome(for: 1, request: original) == nil)
+            cache.add(second, for: live)
+            try requests.forEach { id, request in
+                let route = try #require(cache.cachedOutcome(for: id, request: request)).get()
+                #expect(route.start == request.start)
+                #expect(route.end == request.end)
+            }
+        }
     }
 
     @Test(arguments: Edge.allCases, Edge.allCases) func anOrthogonalEdgeLeavesAndMeetsItsPortsOutward(startEdge: Edge, endEdge: Edge) {
         let ends = [CGPoint(x: 120, y: 80), CGPoint(x: -120, y: 80), CGPoint(x: 0, y: 80), CGPoint(x: 120, y: 0), CGPoint(x: -60, y: -200)]
         ends.forEach { end in
             let vertices = GraphRouteRequest(start: .zero, end: end, startEdge: startEdge, endEdge: endEdge, style: .orthogonal(), clearance: 10).orthogonalVertices()
-            let legs = zip(vertices, vertices.dropFirst()).map { from, to in CGVector(dx: to.x - from.x, dy: to.y - from.y) }
+            let legs = vertices.adjacentPairs().map { from, to in CGVector(dx: to.x - from.x, dy: to.y - from.y) }
             func outward(_ leg: CGVector, _ edge: Edge) -> CGFloat { leg.dx * edge.outwardNormal.dx + leg.dy * edge.outwardNormal.dy }
             #expect(legs.allSatisfy { $0.dx == 0 || $0.dy == 0 }, "to \(end)")
             #expect(outward(legs[0], startEdge) > 0 && outward(legs[1], startEdge) >= 0, "to \(end)")

@@ -1,4 +1,6 @@
+internal import Algorithms
 public import Rendering
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -60,7 +62,7 @@ extension RasterVisualization {
 
         public init(toward: SIMD3<Float>, weight: Float = 1) throws(RenderingError) {
             try RenderingError.require(toward.indices.allSatisfy { toward[$0].isFinite } && weight.isFinite, .parameters)
-            let peak = max(toward.max(), -toward.min())
+            let peak = simd_reduce_max(simd_abs(toward))
             let (direction, share) = peak > 0 ? (toward / peak, max(weight, 0)) : (SIMD3(0, 0, 1), 0)
             self.toward = direction / (direction * direction).sum().squareRoot()
             self.weight = share
@@ -72,14 +74,12 @@ extension RasterVisualization {
 
 extension SIMD4<Float> {
     fileprivate var axes: Self {
-        let magnitude = pointwiseMax(lowHalf.magnitude, (lowHalf + highHalf).magnitude)
+        let magnitude = pointwiseMax(simd_abs(lowHalf), simd_abs(lowHalf + highHalf))
         let margin = 0.05 * pointwiseMax(magnitude, SIMD2(repeating: 1))
         let isFlat = highHalf .<= pointwiseMax(magnitude * .ulpOfOne, SIMD2(repeating: .leastNormalMagnitude))
         return Self(lowHalf: lowHalf.replacing(with: lowHalf - margin, where: isFlat), highHalf: highHalf.replacing(with: 2 * margin, where: isFlat))
     }
 }
-
-extension SIMD2<Float> { fileprivate var magnitude: Self { pointwiseMax(self, -self) } }
 
 extension ClosedRange<Float> {
     func axis() throws(RenderingError) -> SIMD2<Float> {
@@ -98,7 +98,7 @@ extension Array {
         let ordered = map { element in (element: element, span: span(element)) }.filter { entry in entry.span.lowerBound.isFinite && entry.span.upperBound.isFinite }.sorted { first, second in
             first.span.lowerBound < second.span.lowerBound
         }
-        let ends = ordered.reduce(into: [-Float.greatestFiniteMagnitude]) { ends, entry in ends.append(Swift.max(ends[ends.count - 1], entry.span.upperBound)) }
+        let ends = ordered.lazy.reductions(-Float.greatestFiniteMagnitude) { end, entry in Swift.max(end, entry.span.upperBound) }
         return zip(ordered, ends).compactMap { entry, end in
             let start = Swift.max(entry.span.lowerBound, end)
             return start < entry.span.upperBound ? (entry.element, start..<entry.span.upperBound) : nil

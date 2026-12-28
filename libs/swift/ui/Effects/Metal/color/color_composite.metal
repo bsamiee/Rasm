@@ -2,11 +2,13 @@
 
 #include "effect.h"
 #include "graphics/effects/color.h"
+#include "graphics/imaging/color/channels.h"
 #include "graphics/imaging/color/composite.h"
 #include "graphics/imaging/color/gamuts.h"
 #include "graphics/imaging/color/grading.h"
 #include "graphics/imaging/color/keying.h"
 #include "graphics/imaging/color/luts.h"
+#include "graphics/imaging/color/sight.h"
 #include "graphics/imaging/color/steps.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/color/transfers.h"
@@ -18,6 +20,12 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto film_from(const float3 color, const Film_parameters, const Table_texels table) -> float3 { return Film_table{table}(color); }
+
+inline auto channels_applied(const float4 color, const float2, const Channels_parameters routes) -> float4 {
+    const float4 input = unpremultiply_translucent(color);
+    const auto pick = [&](const Channel_source_code route) { return channel_routed(input, float4(0.0F), route); };
+    return premultiply_translucent(float4(pick(routes.red), pick(routes.green), pick(routes.blue), pick(routes.alpha)));
+}
 
 // --- [VIEWS]
 
@@ -62,12 +70,14 @@ INSTANTIATE_STEP_VIEW(hue_range);
 INSTANTIATE_STEP_VIEW(hue_weight);
 INSTANTIATE_STEP_VIEW(wheels);
 INSTANTIATE_STEP_VIEW(eetf);
+INSTANTIATE_STEP_VIEW(night_sight);
 INSTANTIATE_CURVE_VIEW(tone_curve_sigmoid, Tone_curve_sigmoid_parameters);
 INSTANTIATE_CURVE_VIEW(tone_curve_segmented, Tone_curve_segmented_parameters);
 INSTANTIATE_CURVE_VIEW(tone_curve_drago, Tone_curve_drago_parameters);
 INSTANTIATE_CURVE_VIEW(tone_curve_reinhard, Tone_curve_parameters);
 INSTANTIATE_CURVE_VIEW(tone_curve_reinhard_extended, Tone_curve_reinhard_extended_parameters);
 INSTANTIATE_CURVE_VIEW(tone_curve_hable, Tone_curve_hable_parameters);
+INSTANTIATE_CURVE_VIEW(tone_curve_peak, Tone_curve_peak_parameters);
 INSTANTIATE_EFFECT("cube", half4, Color_view<cube_from<Table_texels>>);
 INSTANTIATE_EFFECT("primary_gamut_compression", half4, Color_view<primary_applied, gamut_compression_applied>);
 INSTANTIATE_EFFECT("rgb_curve", half4, Color_view<rgb_curve_from<Table_texels>>);
@@ -78,6 +88,7 @@ INSTANTIATE_TONE_VIEW(aces_fitted, Tone_curve_parameters);
 INSTANTIATE_TONE_VIEW(pbr_neutral, Tone_curve_parameters);
 INSTANTIATE_TONE_VIEW(tone_curve_reinhard, Tone_curve_parameters);
 INSTANTIATE_TONE_VIEW(tone_curve_hable, Tone_curve_hable_parameters);
+INSTANTIATE_EFFECT("channels", half4, Layer_view<channels_applied>);
 INSTANTIATE_EFFECT("color_fill", half4, Layer_view<color_fill_applied>);
 INSTANTIATE_EFFECT("chroma_key", half4, Layer_view<chroma_key_applied>);
 INSTANTIATE_EFFECT("threshold_matte", half4, Layer_view<threshold_matte_applied>);

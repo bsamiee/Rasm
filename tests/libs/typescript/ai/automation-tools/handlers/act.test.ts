@@ -17,6 +17,7 @@ const decodeFrames = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ mar
 const { container, control, entry, frame, instance, open, storedControl, window } = FakeApplication;
 const canvasRefusal = AutomationError.of({ _tag: 'notOpen' }, 'canvas');
 const opening = { action: 'open', application: instance.instance } as const;
+const bound = { session: '550e8400-e29b-41d4-a716-446655440000', slot: 1 } as const;
 const refusalOf = ({ reason, message }: AutomationError) => ({ $error: { _tag: 'AutomationError', reason: reason._tag, values: [], message } });
 const proved = (steps: readonly unknown[], outcome: Parameters<typeof Action.StepOutcome.make>[0]) => ({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make(outcome))), state: instance.state, released: [] });
 
@@ -24,7 +25,17 @@ const proved = (steps: readonly unknown[], outcome: Parameters<typeof Action.Ste
 
 it.effect.each([
     { last: Action.StepOutcome.make({ proof: 'accepted' }), continues: true },
-    { last: Action.StepOutcome.make({ proof: 'posted', inputDelivery: { posted: 2, processReceipt: false }, tried: [{ route: 'window', failure: AutomationError.of({ _tag: 'unansweredMayHaveRun' }, 'return') }] }), continues: false },
+    {
+        last: Action.StepOutcome.make({
+            proof: 'posted',
+            inputDelivery: { posted: 2, processReceipt: false, uncertain: true },
+            tried: [
+                { route: 'window', failure: AutomationError.of({ _tag: 'unansweredMayHaveRun' }, 'return') },
+                { route: 'window', failure: canvasRefusal },
+            ],
+        }),
+        continues: false,
+    },
 ])('keeps a key held within a batch, and sends the next batch only where the last reply permits it ($last.proof)', ({ last, continues }) =>
     Effect.gen(function* () {
         const batches = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
@@ -105,6 +116,20 @@ it.effect('records a run whose file is named, whether or not it is asked to reco
         const { value } = yield* call('act', { steps: [{ key: 'return' }, { key: 'a' }], record: false, movie: '/synthetic/run.mov' });
         assert.deepStrictEqual(yield* Ref.get(recorded), ['file:///synthetic/run.mov', 'file:///synthetic/run-1.mov']);
         assertUndefined(value['frames']);
+    }),
+);
+
+it.effect.each([
+    { steps: [{ pointer: bound, path: [[150, 245]], in: window.number, space: 'screen' }], source: { _tag: 'windows', numbers: [window.number] } },
+    { steps: [{ at: bound }], source: { _tag: 'element', ref: bound } },
+    { steps: [{ at: 59 }], source: { _tag: 'windows', numbers: [window.number] } },
+] as const)('records $steps using $source._tag', ({ steps, source }) =>
+    Effect.gen(function* () {
+        const requested = yield* Ref.make<readonly unknown[]>([]);
+        const { call } = yield* open({ client: { act: (request) => Ref.update(requested, Array.append(request.record?.source)).pipe(Effect.as(proved(request.steps, { proof: 'delivered' }))) } });
+        yield* call('applications', opening);
+        yield* call('act', { steps, record: true });
+        assert.deepStrictEqual(yield* Ref.get(requested), [source]);
     }),
 );
 

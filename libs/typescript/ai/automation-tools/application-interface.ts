@@ -50,7 +50,7 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
                     ),
                 { concurrency: 'unbounded' },
             );
-            const complete = reads.filter(({ read }) => Result.isSuccess(read)).map(Struct.get('ref'));
+            const complete = reads.filter(({ read, total }) => Result.isSuccess(read) && read.success >= total).map(Struct.get('ref'));
             yield* this.update((outline) => outline.markRowsRead(complete));
             return reads;
         });

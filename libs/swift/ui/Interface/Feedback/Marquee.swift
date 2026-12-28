@@ -50,8 +50,9 @@ struct MarqueeLaps: Equatable {
         let travelTime: Duration
         let pause: Duration
         let returns: Bool
+        let repeats: Int?
 
-        var lap: Duration { (pause + travelTime) * (returns ? 2 : 1) }
+        var duration: Duration? { repeats.map { (pause + travelTime) * (returns ? 2 : 1) * $0 } }
     }
 
     private var finished: Run?
@@ -107,7 +108,7 @@ private struct MarqueeModifier: ViewModifier {
         let isCutOff = containerWidth > 0 && overflow > pixelLength
         let run =
             isTriggered && mayMove && isCutOff && marquee.speed > 0
-            ? MarqueeLaps.Run(distance: distance, travelTime: .seconds(distance / marquee.speed), pause: marquee.pause, returns: travel == .bounce) : nil
+            ? MarqueeLaps.Run(distance: distance, travelTime: .seconds(distance / marquee.speed), pause: marquee.pause, returns: travel == .bounce, repeats: marquee.repeats) : nil
         let current = laps.current(run)
         let fade = min(marquee.maximumFadeFraction, (marquee.fadeWidth ?? spacing.md) / max(containerWidth, 1))
 
@@ -133,14 +134,13 @@ private struct MarqueeModifier: ViewModifier {
             }
         }.background { content.lineLimit(1).fixedSize().hidden().onGeometryChange(for: CGFloat.self, of: \.size.width) { width in contentWidth = width } }.onGeometryChange(
             for: CGFloat.self, of: \.size.width
-        ) { width in containerWidth = width }.onHoverIntent { isHovered = $0 }.onChange(of: isHovered || trigger == .active(true)) { _, isWanted in laps.ask(isWanted) }.task(id: current) {
-            switch (current, marquee.repeats) {
-            case (let run?, let repeats?):
-                switch await Result(catching: { () async throws(any Error) in try await clock.sleep(for: run.lap * repeats) }) {
-                case .success: laps.finish(run)
-                case .failure: ()
-                }
-            case (nil, _), (_, nil): ()
+        ) { width in containerWidth = width }.onHoverIntent { hovered in
+            isHovered = hovered
+            laps.ask(hovered && (trigger == .automatic || trigger == .hover))
+        }.onChange(of: trigger) { laps.ask(isTriggered) }.task(id: current) {
+            switch (current, current?.duration) {
+            case (let run?, let duration?) where (try? await clock.sleep(for: duration)) != nil && !Task.isCancelled: laps.finish(run)
+            default: break
             }
         }.help(isCutOff ? help ?? Text(verbatim: "") : Text(verbatim: "")).accessibilityRepresentation { content }
     }

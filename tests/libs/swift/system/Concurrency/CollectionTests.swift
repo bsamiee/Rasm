@@ -30,7 +30,7 @@ internal import Testing
 
     @Test func theFirstFailureEndsTheRest() async {
         let starts = Mutex<Set<Int>>([])
-        let outcome = await Result { () async throws(Refusal) in
+        await #expect(throws: Refusal(field: "1")) {
             try await (0..<5).concurrentMap(maxConcurrent: 2) { index async throws(Refusal) in
                 starts.withLock { started in _ = started.insert(index) }
                 switch index {
@@ -39,7 +39,6 @@ internal import Testing
                 }
             }
         }
-        #expect(throws: Refusal(field: "1")) { try outcome.get() }
         expectNoDifference(starts.withLock(\.self), [0, 1])
     }
 }

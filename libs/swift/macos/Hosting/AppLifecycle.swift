@@ -95,24 +95,23 @@ public import UnixSignals
     // --- [RUNNING]
 
     public func main() -> Never {
-        switch Result(catching: disclaim) {
-        case .failure(let error):
-            _ = Result { () throws(any Error) in try FileDescriptor.standardError.writeAll(Data("\(error)\n".utf8)) }
+        do throws(HostingError) { try disclaim() } catch {
+            _ = try? FileDescriptor.standardError.writeAll(Data("\(error)\n".utf8))
             exit(EXIT_FAILURE)
-        case .success:
-            let app = NSApplication.shared
-            let delegate = Delegate(preparing: prepare) { delegate in
-                switch await Result(catching: { () async throws(HostingError) in try await host(quitting: delegate.quitting) }) {
-                case .success: delegate.finish(in: app)
-                case .failure(let failure):
-                    logger.critical("Application service failed", error: failure)
-                    exit(EXIT_FAILURE)
-                }
-            }
-            app.delegate = delegate
-            withExtendedLifetime(delegate) { app.run() }
-            exit(EXIT_SUCCESS)
         }
+        let app = NSApplication.shared
+        let delegate = Delegate(preparing: prepare) { delegate in
+            do throws(HostingError) {
+                try await host(quitting: delegate.quitting)
+                delegate.finish(in: app)
+            } catch {
+                logger.critical("Application service failed", error: error)
+                exit(EXIT_FAILURE)
+            }
+        }
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+        exit(EXIT_SUCCESS)
     }
 
     public func run() async throws(HostingError) {

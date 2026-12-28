@@ -11,10 +11,11 @@ private struct ScrollPullSource: ViewModifier {
 
     func body(content: Content) -> some View {
         content.onScrollGeometryChange(for: [Edge: CGFloat].self) { [direction] geometry in
-            Edge.allCases.reduce(into: [:]) { distances, edge in
-                let distance = geometry.overscroll(past: edge, layoutDirection: direction)
-                distances[edge] = distance > 0 ? distance : nil
-            }
+            Dictionary(
+                uniqueKeysWithValues: Edge.allCases.compactMap { edge in
+                    let distance = geometry.overscroll(past: edge, layoutDirection: direction)
+                    return distance > 0 ? (edge, distance) : nil
+                })
         } action: { _, distances in
             pull.distances = distances
         }.environment(\.scrollPull, pull)
@@ -29,8 +30,7 @@ private struct ScrollPullStretch: ViewModifier {
     func body(content: Content) -> some View {
         content.visualEffect { [edge, distance = pull?.distances[edge] ?? 0] artwork, proxy in
             let length = edge.isHorizontal ? proxy.size.width : proxy.size.height
-            let inward = edge.opposite.outwardNormal
-            return artwork.scaleEffect(1 + distance / max(1, length), anchor: UnitPoint(x: (1 + inward.dx) / 2, y: (1 + inward.dy) / 2))
+            return artwork.scaleEffect(1 + distance / max(1, length), anchor: edge.opposite.unitPoint)
         }
     }
 }

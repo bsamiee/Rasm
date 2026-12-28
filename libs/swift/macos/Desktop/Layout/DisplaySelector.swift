@@ -20,14 +20,21 @@ public enum Direction: String, Hashable, Codable, Sendable, CaseIterable {
 
     public var rectEdge: CGRectEdge { traits.rectEdge }
 
-    var outward: CGAffineTransform { CGAffineTransform(a: CGFloat(step.dx), b: CGFloat(abs(step.dy)), c: CGFloat(step.dy), d: CGFloat(abs(step.dx)), tx: 0, ty: 0) }
+    var coordinate: KeyPath<CGRect, CGFloat> { traits.coordinate }
 
-    private var traits: (step: (dx: Int, dy: Int), opposite: Self, rectEdge: CGRectEdge) {
+    var outward: CGAffineTransform {
+        let (x, y) = step
+        return CGAffineTransform(a: CGFloat(x), b: CGFloat(abs(y)), c: CGFloat(y), d: CGFloat(abs(x)), tx: 0, ty: 0)
+    }
+
+    package func displacement(_ distance: Double) -> CGVector { CGVector(dx: Double(step.dx) * distance, dy: Double(step.dy) * distance) }
+
+    private var traits: (step: (dx: Int, dy: Int), opposite: Self, rectEdge: CGRectEdge, coordinate: KeyPath<CGRect, CGFloat>) {
         switch self {
-        case .left: ((-1, 0), .right, .minXEdge)
-        case .right: ((1, 0), .left, .maxXEdge)
-        case .up: ((0, -1), .down, .minYEdge)
-        case .down: ((0, 1), .up, .maxYEdge)
+        case .left: ((-1, 0), .right, .minXEdge, \.minX)
+        case .right: ((1, 0), .left, .maxXEdge, \.maxX)
+        case .up: ((0, -1), .down, .minYEdge, \.minY)
+        case .down: ((0, 1), .up, .maxYEdge, \.maxY)
         }
     }
 }
@@ -100,7 +107,8 @@ extension Collection<Display> {
     public func display(_ selector: DisplaySelector, from origin: Display.ID, order: DisplaySelector.Order = .clockwise, wraps: Bool = true) -> Display? {
         switch selector {
         case .direction(let direction): return neighbor(of: origin, toward: direction, wraps: wraps)
-        case .index(let slot): return zip(1..., usable.arranged(.rows, by: \.bounds)).first { number, _ in number == slot }?.1
+        case .index(let slot) where slot > 0: return usable.arranged(.rows, by: \.bounds).element(at: slot - 1)
+        case .index: return nil
         case .next, .previous:
             let usable = usable
             let ring = usable.arranged(usable.count > 2 ? order : .rows, by: \.bounds)
@@ -169,7 +177,8 @@ extension Sequence where Element: Identifiable, Element.ID: Comparable {
                     (lhs.frame.facing(walk).minX, lhs.frame.facing(side.opposite).minX, lhs.item.id) < (rhs.frame.facing(walk).minX, rhs.frame.facing(side.opposite).minX, rhs.item.id)
                 }
             }.uniqued { entry in entry.item.id }
-            remaining.removeAll { entry in shell.contains { held in held.item.id == entry.item.id } }
+            let ids = Set(shell.lazy.map(\.item.id))
+            remaining.removeAll { entry in ids.contains(entry.item.id) }
             return shell.isEmpty ? nil : shell
         }
         return shells.joined().map(\.item)

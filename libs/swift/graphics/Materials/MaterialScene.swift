@@ -44,13 +44,16 @@ public enum MaterialSurface: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Surroundings: Sendable {
-        public var backdrop: metal_studio = .photographic
+        public var backdrop: metal_studio = unsafe material_lighting.photographic.backdrop
         public var panorama: (any MTLTexture)? = nil
-        public var turn: metal_packed_quaternion = metal_packed_quaternion(0, 0, 0, 1)
-        public var gain: SIMD3<Float> = .one
-        public var size: Float = 1
-        public var side: UInt32 = 512
-        public var filteredSide: UInt32 = 128
+        public var turn: metal_packed_quaternion = unsafe material_lighting.photographic.turn
+        public var gain: SIMD3<Float> = {
+            let gain = unsafe material_lighting.photographic.gain
+            return SIMD3(gain.x, gain.y, gain.z)
+        }()
+        public var size: Float = unsafe material_lighting.photographic.size
+        public var side: UInt32 = unsafe material_lighting.photographic.side
+        public var filteredSide: UInt32 = unsafe material_lighting.photographic.filtered_side
     }
 
     fileprivate let library: MaterialLibrary
@@ -59,15 +62,14 @@ public enum MaterialSurface: Sendable {
     public init(_ lights: [Light], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
         let arena = Arena()
         defer { withExtendedLifetime((library, arena, lights, surroundings)) {} }
-        let isTextured = lights.contains { $0.picture != nil || $0.profile != nil || $0.mask != nil }
-        let textures = try unsafe lights.map { light throws(RenderingError) in
+        let textured = lights.contains { $0.picture != nil || $0.profile != nil || $0.mask != nil } ? lights : []
+        let textures = try unsafe textured.map { light throws(RenderingError) in
             try unsafe material_light_textures(picture: light.picture.map(library.opaque), profile: light.profile.map(library.opaque), mask: light.mask.map(library.opaque))
         }
-        let gain = packed_float3(x: surroundings.gain.x, y: surroundings.gain.y, z: surroundings.gain.z)
         let lighting = try unsafe material_lighting(
-            lights: lights.isEmpty ? nil : arena.copy(lights.map(\.record)), textures: isTextured ? arena.copy(textures) : nil, light_count: lights.count,
-            panorama: surroundings.panorama.map(library.opaque), backdrop: surroundings.backdrop, turn: surroundings.turn, gain: gain, size: surroundings.size, side: surroundings.side,
-            filtered_side: surroundings.filteredSide)
+            lights: arena.buffer(lights.lazy.map(\.record)), textures: arena.buffer(textures), light_count: lights.count, panorama: surroundings.panorama.map(library.opaque),
+            backdrop: surroundings.backdrop, turn: surroundings.turn, gain: packed_float3(surroundings.gain), size: surroundings.size, side: surroundings.side, filtered_side: surroundings.filteredSide
+        )
         self.library = library
         unsafe handle = try library.runtime.made { studio, error in unsafe library.runtime.studio_create(library.handle, arena.stored(lighting), studio, error) }
     }
@@ -102,10 +104,12 @@ public enum MaterialSurface: Sendable {
         public var positions: (any MTLTexture)? = nil
     }
 
-    @MemberwiseInit(.public) public struct Strands: Sendable {
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Strands: Sendable {
         @Init(label: "_") public var surface: MaterialSurface
         public var points: any MTLBuffer
+        public var pointCount: Int?
         public var segments: any MTLBuffer
+        public var segmentCount: Int?
         public var fiber: metal_fiber = .hair
     }
 
@@ -133,8 +137,8 @@ public enum MaterialSurface: Sendable {
         }
         let fibers = try unsafe strands.map { strand throws(RenderingError) in
             try unsafe material_strand_set(
-                maps: strand.surface.record(in: library), points: library.opaque(strand.points), point_count: strand.points.length / MemoryLayout<material_strand_point>.stride,
-                segments: library.opaque(strand.segments), segment_count: strand.segments.length / MemoryLayout<UInt32>.stride, fiber: strand.fiber)
+                maps: strand.surface.record(in: library), points: library.opaque(strand.points), point_count: strand.pointCount ?? strand.points.length / MemoryLayout<material_strand_point>.stride,
+                segments: library.opaque(strand.segments), segment_count: strand.segmentCount ?? strand.segments.length / MemoryLayout<UInt32>.stride, fiber: strand.fiber)
         }
         self.library = library
         unsafe handle = try library.runtime.made { scene, error in
@@ -189,8 +193,8 @@ extension MaterialLibrary {
         public var turn: metal_packed_quaternion = metal_packed_quaternion(0, 0, 0, 1)
     }
 
-    public func camera(from eye: SIMD3<Float>, toward target: SIMD3<Float>, isPerspective: Bool = true, reach: Float, aspect: Float = 1) -> material_camera {
-        withExtendedLifetime(self) { runtime.camera_aim(packed_float3(x: eye.x, y: eye.y, z: eye.z), packed_float3(x: target.x, y: target.y, z: target.z), isPerspective ? 1 : 0, reach, aspect) }
+    public func camera(from eye: SIMD3<Float>, toward target: SIMD3<Float>, perspective: Float = 1, reach: Float, aspect: Float = 1) -> material_camera {
+        withExtendedLifetime(self) { runtime.camera_aim(packed_float3(eye), packed_float3(target), perspective, reach, aspect) }
     }
 
     @concurrent public static func preview(_ layers: [Layer], on sheet: material_sheet = .quick, by studio: Studio? = nil, pixels: Int? = nil) async throws(RenderingError) -> any MTLTexture {
@@ -203,7 +207,7 @@ extension MaterialLibrary {
         try studio?.library.require(library)
         let records = try layers.map { layer throws(RenderingError) in
             try library.require(layer.program.library)
-            return unsafe material_sheet_layer(program: layer.program.handle, center: packed_float3(x: layer.center.x, y: layer.center.y, z: layer.center.z), turn: layer.turn)
+            return unsafe material_sheet_layer(program: layer.program.handle, center: packed_float3(layer.center), turn: layer.turn)
         }
         let device = library.device
         let side = pixels ?? Int(sheet.texels)

@@ -56,9 +56,10 @@ extension ChartReadings {
     public var axes: Axis.Set { .horizontal }
 
     public func neighbor(of position: Positions.Element, toward direction: MoveCommandDirection) -> Positions.Element? {
-        positions.firstIndex(of: position).flatMap { index in
+        let positions = positions
+        return positions.firstIndex(of: position).flatMap { index in
             switch direction {
-            case .left, .up: index > positions.startIndex ? positions[positions.index(before: index)] : nil
+            case .left, .up: positions[..<index].last
             case .right, .down: positions[index...].dropFirst().first
             @unknown default: nil
             }
@@ -125,9 +126,10 @@ private struct ChartInspection<Readings: ChartReadings>: ViewModifier {
     }
 
     private func toggle(_ position: Readings.Positions.Element?) {
-        switch isEnabled {
-        case true: selected.wrappedValue = position == selected.wrappedValue ? nil : position
-        case false: ()
+        switch position {
+        case _ where !isEnabled: return
+        case selected.wrappedValue: selected.wrappedValue = nil
+        default: selected.wrappedValue = position
         }
     }
 

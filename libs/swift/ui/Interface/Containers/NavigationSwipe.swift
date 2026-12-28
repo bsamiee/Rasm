@@ -53,7 +53,7 @@ private struct NavigationSwipeModifier: ViewModifier {
             let moved = current.moved(by: wheel.delta.dx)
             switch (wheel.timing.stage, moved.completes) {
             case (.gesture(.began), _), (.gesture(.changed), _): swipe = moved
-            case (.gesture(.ended), true):
+            case (.gesture(.ended), true) where canStep(moved.direction):
                 swipe = nil
                 step(moved.direction)
             case (.gesture(.ended), false), (_, _): settle()
@@ -69,8 +69,7 @@ private struct NavigationSwipeModifier: ViewModifier {
     private func settle() { withAnimation(motion.animation(.snappy, policy: motionPolicy)) { swipe = nil } }
 
     private static func scrolls(under event: NSEvent, by distance: CGFloat) -> Bool {
-        let hit = event.window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow) }
-        return hit.map { hit in sequence(first: hit) { view in unsafe view.superview }.contains { view in (view as? NSScrollView)?.hasContent(toward: distance) == true } } ?? false
+        event.hitView.map { hit in sequence(first: hit) { view in unsafe view.superview }.contains { view in (view as? NSScrollView)?.hasContent(toward: distance) == true } } ?? false
     }
 }
 

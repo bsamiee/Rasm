@@ -113,15 +113,13 @@ public enum WindowEvent: Equatable, Sendable {
     public static func existing(for window: NSWindow) -> WindowObserver? { registry.object(forKey: window) }
 
     public func synchronize(emitting event: WindowEvent? = nil) {
-        switch window {
-        case let window?:
+        let updated = window.map { window in
             trackContentView(of: window)
-            let updated = WindowState(window: window)
-            switch isParkedRedundant(event: event, updated: updated) ? nil as WindowState? : updated {
-            case let next?: receive(event, state: next)
-            case nil: break
-            }
-        case nil: ()
+            return WindowState(window: window)
+        }
+        switch updated {
+        case let state? where !isParkedRedundant(event: event, updated: state): receive(event, state: state)
+        default: break
         }
     }
 
@@ -158,12 +156,11 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     private func apply(_ updated: WindowState) {
-        let previous = currentState
-        currentState = updated
+        let previous = exchange(&currentState, with: updated)
         reports.values.forEach { report in report(self, previous) }
     }
 
-    private func emit(_ event: WindowEvent, state: WindowState) { Array(handlers.values).forEach { handler in handler(event, state) } }
+    private func emit(_ event: WindowEvent, state: WindowState) { handlers.values.forEach { handler in handler(event, state) } }
 }
 
 @MainActor @Observable private final class WindowAttachment {
@@ -172,38 +169,16 @@ public enum WindowEvent: Equatable, Sendable {
     @ObservationIgnored var onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
     @ObservationIgnored private var attachment: Task<Void, Never>?
     @ObservationIgnored private weak var pendingWindow: NSWindow?
-    @ObservationIgnored private var hasPendingWindow = false
     @ObservationIgnored private weak var shown: NSWindow?
-
-    isolated deinit { attachment?.cancel() }
 
     func schedule(_ window: NSWindow?) {
         pendingWindow = window
-        hasPendingWindow = true
-        switch attachment {
-        case .some: break
-        case nil:
-            attachment = Task { @MainActor [weak self] in
-                switch self {
-                case let owner? where !Task.isCancelled: owner.flushPending()
-                default: break
-                }
-            }
-        }
+        attachment = attachment ?? Task { @MainActor [weak self] in self?.attach() }
     }
 
-    private func flushPending() {
+    private func attach() {
         attachment = nil
-        switch hasPendingWindow ? Optional(pendingWindow) : nil {
-        case let target?:
-            hasPendingWindow = false
-            pendingWindow = nil
-            attach(to: target)
-        case nil: break
-        }
-    }
-
-    private func attach(to window: NSWindow?) {
+        let window = pendingWindow.take()
         let next = window.map(WindowObserver.observing)
         switch observation?.observer {
         case let current where current === next: break

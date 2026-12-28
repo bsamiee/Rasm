@@ -236,8 +236,6 @@ private struct SurfaceHostState: Sendable {
         self.renderActivity = renderActivity
         self.pipelines = pipelines
 
-        progress.pacing = previousConfiguration.pacing == configuration.pacing ? progress.pacing : FramePacing(limits: configuration.pacing)
-
         let signatureChanged = isReconfigured && !changedDevice && configureLayer()
         switch (metalLayer, previousConfiguration.ringDepth == configuration.ringDepth, isRescheduled) {
         case (.some, _, _) where changedDevice:
@@ -270,14 +268,10 @@ private struct SurfaceHostState: Sendable {
     }
 
     private func stopScopedWorkers() {
-        presentationContinuation?.finish()
-        presentationContinuation = nil
-        presentationTask?.cancel()
-        presentationTask = nil
-        statusContinuation?.finish()
-        statusContinuation = nil
-        statusTask?.cancel()
-        statusTask = nil
+        presentationContinuation.take()?.finish()
+        presentationTask.take()?.cancel()
+        statusContinuation.take()?.finish()
+        statusTask.take()?.cancel()
     }
 
     // --- [VIEW_EVENTS]
@@ -305,25 +299,23 @@ private struct SurfaceHostState: Sendable {
         case let window?:
             windowObservation = WindowObservation(for: window) { [weak self] event, _ in
                 switch event {
-                case .changedOcclusion, .miniaturized, .deminiaturized: self?.syncScheduling(invalidatingDemand: false)
+                case .changedOcclusion, .miniaturized, .deminiaturized: self?.syncScheduling()
                 case .willClose:
                     self?.stopScheduling()
                     self?.publishStatus()
-                case .changedScreen, .screenParametersChanged, .changedBackingProperties: self?.refreshDisplayCapabilities(invalidatingDemand: false)
+                case .changedScreen, .screenParametersChanged, .changedBackingProperties: self?.refreshDisplayCapabilities()
                 case .becameKey, .resignedKey:
                     let changed = self?.configureLayer() ?? false
                     self?.syncScheduling(invalidatingPresentation: changed)
                 default: ()
                 }
             }
-            screenProfileObserver = NotificationCenter.default.addObserver(of: window, for: NSWindow.DidChangeScreenProfileMessage.self) { [weak self] _ in
-                self?.refreshDisplayCapabilities(invalidatingDemand: false)
-            }
+            screenProfileObserver = NotificationCenter.default.addObserver(of: window, for: NSWindow.DidChangeScreenProfileMessage.self) { [weak self] _ in self?.refreshDisplayCapabilities() }
         case nil:
             windowObservation = nil
             screenProfileObserver = nil
         }
-        refreshDisplayCapabilities(invalidatingDemand: false)
+        refreshDisplayCapabilities()
     }
 
     public override func viewDidHide() {
@@ -333,7 +325,7 @@ private struct SurfaceHostState: Sendable {
 
     public override func viewDidUnhide() {
         super.viewDidUnhide()
-        refreshDisplayCapabilities(invalidatingDemand: false)
+        refreshDisplayCapabilities()
     }
 
     public override func viewDidChangeBackingProperties() {
@@ -612,6 +604,7 @@ private struct SurfaceHostState: Sendable {
         startPreparation()
         computeSession?.isResident = canSubmit && cadence == .display
         needsPreparation && prepared == nil ? stopRunner() : syncRunner(invalidatingFrame: invalidatingDemand, invalidatingPresentation: invalidatingPresentation)
+        progress.pacing.target(nominalFrameInterval, limits: configuration.pacing)
         publishStatus()
     }
 

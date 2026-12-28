@@ -108,8 +108,12 @@ internal import SwiftUI
     private func refreshDisplayGeometry() {
         let screen = attachment?.offscreen == nil ? attachment?.choice.screen(orElse: attachment?.reference) : nil
         let resolved = screen.map { NotchGeometry.resolve(for: $0, clearance: clearanceProvider($0)) }
-        change(.regionChanged(under: NSEvent.mouseLocation)) { [attachment] scene in
-            scene.geometry = resolved ?? attachment?.offscreen.map { NotchGeometry(screenFrame: $0.screenFrame) } ?? scene.geometry
+        let offscreen = attachment?.offscreen.map { display in
+            let frame = display.screenFrame.isFiniteNonEmpty ? display.screenFrame : display.screenVisibleFrame
+            return NotchGeometry(screenFrame: frame, backingScaleFactor: display.backingScaleFactor)
+        }
+        change(.regionChanged(under: NSEvent.mouseLocation)) { scene in
+            scene.geometry = resolved ?? offscreen ?? NotchGeometry()
             scene.geometry.floatingGap = scene.style.floatingGap
         }
     }

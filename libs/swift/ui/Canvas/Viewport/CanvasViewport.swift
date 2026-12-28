@@ -133,7 +133,7 @@ public struct CanvasViewport: Equatable, Sendable {
         scaleRange: ClosedRange<CGFloat> = Self.defaultScaleRange, nearestSamplingMinimumZoom: CGFloat = Self.defaultNearestSamplingMinimumZoom,
         pixelGridMinimumZoom: CGFloat = Self.defaultPixelGridMinimumZoom
     ) {
-        let target = min(max(scale, scaleRange.lowerBound), scaleRange.upperBound)
+        let target = scale[within: scaleRange]
         let usableScale = scale.isFinite && scaleRange.lowerBound > 0 && (1 / scaleRange.lowerBound).isFinite && scaleRange.upperBound.isFinite
         let usableDisplay = rotation.radians.isFinite && backingScale > 0 && (1 / backingScale).isFinite && (target * backingScale).isFinite
         let usableThresholds = nearestSamplingMinimumZoom.isFinite && nearestSamplingMinimumZoom > 0 && pixelGridMinimumZoom.isFinite && pixelGridMinimumZoom > 0
@@ -166,7 +166,9 @@ public struct CanvasViewport: Equatable, Sendable {
 
     public var worldToViewport: CGAffineTransform { CGAffineTransform(translationX: offset.x, y: offset.y).rotated(by: rotation.radians).scaledBy(x: scale, y: scale) }
 
-    public var viewportToWorld: CGAffineTransform { CGAffineTransform(scaleX: 1 / scale, y: 1 / scale).rotated(by: -rotation.radians).translatedBy(x: -offset.x, y: -offset.y) }
+    fileprivate var inverseLinearTransform: CGAffineTransform { CGAffineTransform(scaleX: 1 / scale, y: 1 / scale).rotated(by: -rotation.radians) }
+
+    public var viewportToWorld: CGAffineTransform { inverseLinearTransform.translatedBy(x: -offset.x, y: -offset.y) }
 
     var destination: Self? {
         viewportSize.isPositiveFinite ? heading.flatMap { heading in replacing(offset: heading.offset, scale: heading.scale, rotation: heading.rotation, followsFit: heading.followsFit) } : nil
@@ -181,9 +183,8 @@ public struct CanvasViewport: Equatable, Sendable {
     }
 
     private static func normalizedAngle(_ angle: Angle) -> Angle {
-        let full = 2 * Double.pi
-        let radians = angle.radians.truncatingRemainder(dividingBy: full)
-        return .radians(radians > .pi ? radians - full : (radians <= -.pi ? radians + full : radians))
+        let radians = angle.radians.remainder(dividingBy: 2 * .pi)
+        return .radians(radians == -.pi ? .pi : radians)
     }
 
     // --- [VISIBILITY]
@@ -263,7 +264,7 @@ public struct CanvasViewport: Equatable, Sendable {
         let inset = policy.margin.isFinite ? max(0, policy.margin) : 0
         let available = CGSize(width: bounds.width - 2 * inset, height: bounds.height - 2 * inset)
         let requestedScale = min(max(0, available.width) / rotated.width, max(0, available.height) / rotated.height, policy.maximumScale)
-        let fitted = min(max(requestedScale, scaleRange.lowerBound), scaleRange.upperBound)
+        let fitted = requestedScale[within: scaleRange]
         return !bounds.isFiniteNonEmpty || !content.isFiniteNonEmpty || policy.maximumScale.isNaN || policy.maximumScale <= 0
             ? nil
             : placing(CGPoint(x: content.midX, y: content.midY), at: CGPoint(x: bounds.midX, y: bounds.midY), scale: fitted, rotation: rotation, followsFit: policy.followsContent)?.replacing(
@@ -271,7 +272,7 @@ public struct CanvasViewport: Equatable, Sendable {
     }
 
     public func centering(on worldPoint: CGPoint, at anchor: CGPoint? = nil, scale requestedScale: CGFloat? = nil) -> Self {
-        let targetScale = requestedScale.map { min(max($0, scaleRange.lowerBound), scaleRange.upperBound) } ?? scale
+        let targetScale = requestedScale?[within: scaleRange] ?? scale
         let viewportAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
         return worldPoint.isFinite && targetScale.isFinite && targetScale > 0 ? (placing(worldPoint, at: viewportAnchor, scale: targetScale, rotation: rotation, followsFit: false) ?? self) : self
     }
@@ -312,7 +313,7 @@ public struct CanvasViewport: Equatable, Sendable {
 
     public func transformed(to requestedScale: CGFloat, anchoredAt anchor: CGPoint, rotation requestedRotation: Angle? = nil) -> Self {
         let requestedRotation = requestedRotation ?? rotation
-        let targetScale = min(max(requestedScale, scaleRange.lowerBound), scaleRange.upperBound)
+        let targetScale = requestedScale[within: scaleRange]
         let targetRotation = Self.normalizedAngle(requestedRotation)
         return requestedScale.isNaN || !requestedRotation.radians.isFinite || (targetScale == scale && targetRotation == rotation)
             ? self : placing(anchor.applying(viewportToWorld), at: anchor, scale: targetScale, rotation: targetRotation, followsFit: false) ?? self
@@ -453,7 +454,7 @@ struct CanvasGlide: Equatable, Sendable {
         case ..<duration:
             let share = spring.value(target: 1, initialVelocity: launch, time: max(0, elapsed))
             let growth = CGFloat(exp(zoom * share))
-            let scale = min(max(start.scale * growth, start.scaleRange.lowerBound), start.scaleRange.upperBound)
+            let scale = (start.scale * growth)[within: start.scaleRange]
             let anchor = pivot ?? start.offset
             let turned = CGPoint(x: start.offset.x - anchor.x, y: start.offset.y - anchor.y).applying(Self.motion(scale: scale / start.scale, turn: turn * share))
             let travelled = pivot == nil ? CGFloat(share) : 0
@@ -477,8 +478,7 @@ public struct CanvasRegion: Equatable, Sendable {
         scale = viewport.scale
         rotation = viewport.rotation
         backingScale = viewport.backingScale
-        let turned = CGAffineTransform(scaleX: 1 / viewport.scale, y: 1 / viewport.scale).rotated(by: -viewport.rotation.radians)
-        let extent = viewport.bounds.applying(turned).size
+        let extent = viewport.bounds.applying(viewport.inverseLinearTransform).size
         let step = CGSize(width: extent.width / 2, height: extent.height / 2)
         let visible = viewport.visibleWorldBounds()
         let origin = CGPoint(x: floor(visible.minX / step.width) * step.width, y: floor(visible.minY / step.height) * step.height)

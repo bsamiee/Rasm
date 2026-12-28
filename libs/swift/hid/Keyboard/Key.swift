@@ -64,79 +64,71 @@ public enum Key: Codable, Hashable, Sendable {
         public static let byCode: [CGKeyCode: Self] = Dictionary(uniqueKeysWithValues: allCases.map { special in (special.codes.key, special) })
         static let characters: [Character: Self] = Dictionary(
             uniqueKeysWithValues: [("\r\n", .return), ("\n", .return), ("\r", .return), ("\t", .tab)]
-                + zip(
-                    [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .pageUp, .pageDown, .deleteForward, .help]
-                        + (0..<20).map { offset in NSEvent.SpecialKey(rawValue: NSEvent.SpecialKey.f1.rawValue + offset) },
-                    [.up, .down, .left, .right, .home, .end, .pageUp, .pageDown, .forwardDelete, .help] + allCases.drop { special in special != .f1 }.prefix(20)
-                ).map { (event: NSEvent.SpecialKey, special: Self) in (Character(event.unicodeScalar), special) })
+                + allCases.compactMap { special in special.mapping.function.map { event in (Character(event.unicodeScalar), special) } })
+
+        private var mapping: (key: Int, glyph: Int?, function: NSEvent.SpecialKey?) {
+            switch self {
+            case .return: (kVK_Return, kMenuReturnGlyph, nil)
+            case .enter: (kVK_ANSI_KeypadEnter, kMenuEnterGlyph, nil)
+            case .tab: (kVK_Tab, kMenuTabRightGlyph, nil)
+            case .space: (kVK_Space, kMenuSpaceGlyph, nil)
+            case .delete: (kVK_Delete, kMenuDeleteLeftGlyph, nil)
+            case .forwardDelete: (kVK_ForwardDelete, kMenuDeleteRightGlyph, .deleteForward)
+            case .escape: (kVK_Escape, kMenuEscapeGlyph, nil)
+            case .clear: (kVK_ANSI_KeypadClear, kMenuClearGlyph, nil)
+            case .home: (kVK_Home, kMenuNorthwestArrowGlyph, .home)
+            case .end: (kVK_End, kMenuSoutheastArrowGlyph, .end)
+            case .pageUp: (kVK_PageUp, kMenuPageUpGlyph, .pageUp)
+            case .pageDown: (kVK_PageDown, kMenuPageDownGlyph, .pageDown)
+            case .left: (kVK_LeftArrow, kMenuLeftArrowGlyph, .leftArrow)
+            case .right: (kVK_RightArrow, kMenuRightArrowGlyph, .rightArrow)
+            case .down: (kVK_DownArrow, kMenuDownArrowGlyph, .downArrow)
+            case .up: (kVK_UpArrow, kMenuUpArrowGlyph, .upArrow)
+            case .help: (kVK_Help, kMenuHelpGlyph, .help)
+            case .contextualMenu: (kVK_ContextualMenu, kMenuContextualMenuGlyph, nil)
+            case .eisu: (kVK_JIS_Eisu, kMenuEisuGlyph, nil)
+            case .kana: (kVK_JIS_Kana, kMenuKanaGlyph, nil)
+            case .f1: (kVK_F1, kMenuF1Glyph, .f1)
+            case .f2: (kVK_F2, kMenuF2Glyph, .f2)
+            case .f3: (kVK_F3, kMenuF3Glyph, .f3)
+            case .f4: (kVK_F4, kMenuF4Glyph, .f4)
+            case .f5: (kVK_F5, kMenuF5Glyph, .f5)
+            case .f6: (kVK_F6, kMenuF6Glyph, .f6)
+            case .f7: (kVK_F7, kMenuF7Glyph, .f7)
+            case .f8: (kVK_F8, kMenuF8Glyph, .f8)
+            case .f9: (kVK_F9, kMenuF9Glyph, .f9)
+            case .f10: (kVK_F10, kMenuF10Glyph, .f10)
+            case .f11: (kVK_F11, kMenuF11Glyph, .f11)
+            case .f12: (kVK_F12, kMenuF12Glyph, .f12)
+            case .f13: (kVK_F13, kMenuF13Glyph, .f13)
+            case .f14: (kVK_F14, kMenuF14Glyph, .f14)
+            case .f15: (kVK_F15, kMenuF15Glyph, .f15)
+            case .f16: (kVK_F16, kMenuF16Glyph, .f16)
+            case .f17: (kVK_F17, kMenuF17Glyph, .f17)
+            case .f18: (kVK_F18, kMenuF18Glyph, .f18)
+            case .f19: (kVK_F19, kMenuF19Glyph, .f19)
+            case .f20: (kVK_F20, nil, .f20)
+            case .missionControl: (0xA0, nil, nil)
+            case .spotlight: (0xB1, nil, nil)
+            case .dictation: (0xB0, nil, nil)
+            case .doNotDisturb: (0xB2, nil, nil)
+            case .globe: (0xB3, nil, nil)
+            case .fn: (kVK_Function, nil, nil)
+            case .capsLock: (kVK_CapsLock, kMenuCapsLockGlyph, nil)
+            case .volumeUp: (kVK_VolumeUp, nil, nil)
+            case .volumeDown: (kVK_VolumeDown, nil, nil)
+            case .mute: (kVK_Mute, nil, nil)
+            }
+        }
 
         public var codes: (key: CGKeyCode, glyph: Int?) {
-            let (key, glyph): (Int, Int?) =
-                switch self {
-                case .return: (kVK_Return, kMenuReturnGlyph)
-                case .enter: (kVK_ANSI_KeypadEnter, kMenuEnterGlyph)
-                case .tab: (kVK_Tab, kMenuTabRightGlyph)
-                case .space: (kVK_Space, kMenuSpaceGlyph)
-                case .delete: (kVK_Delete, kMenuDeleteLeftGlyph)
-                case .forwardDelete: (kVK_ForwardDelete, kMenuDeleteRightGlyph)
-                case .escape: (kVK_Escape, kMenuEscapeGlyph)
-                case .clear: (kVK_ANSI_KeypadClear, kMenuClearGlyph)
-                case .home: (kVK_Home, kMenuNorthwestArrowGlyph)
-                case .end: (kVK_End, kMenuSoutheastArrowGlyph)
-                case .pageUp: (kVK_PageUp, kMenuPageUpGlyph)
-                case .pageDown: (kVK_PageDown, kMenuPageDownGlyph)
-                case .left: (kVK_LeftArrow, kMenuLeftArrowGlyph)
-                case .right: (kVK_RightArrow, kMenuRightArrowGlyph)
-                case .down: (kVK_DownArrow, kMenuDownArrowGlyph)
-                case .up: (kVK_UpArrow, kMenuUpArrowGlyph)
-                case .help: (kVK_Help, kMenuHelpGlyph)
-                case .contextualMenu: (kVK_ContextualMenu, kMenuContextualMenuGlyph)
-                case .eisu: (kVK_JIS_Eisu, kMenuEisuGlyph)
-                case .kana: (kVK_JIS_Kana, kMenuKanaGlyph)
-                case .f1: (kVK_F1, kMenuF1Glyph)
-                case .f2: (kVK_F2, kMenuF2Glyph)
-                case .f3: (kVK_F3, kMenuF3Glyph)
-                case .f4: (kVK_F4, kMenuF4Glyph)
-                case .f5: (kVK_F5, kMenuF5Glyph)
-                case .f6: (kVK_F6, kMenuF6Glyph)
-                case .f7: (kVK_F7, kMenuF7Glyph)
-                case .f8: (kVK_F8, kMenuF8Glyph)
-                case .f9: (kVK_F9, kMenuF9Glyph)
-                case .f10: (kVK_F10, kMenuF10Glyph)
-                case .f11: (kVK_F11, kMenuF11Glyph)
-                case .f12: (kVK_F12, kMenuF12Glyph)
-                case .f13: (kVK_F13, kMenuF13Glyph)
-                case .f14: (kVK_F14, kMenuF14Glyph)
-                case .f15: (kVK_F15, kMenuF15Glyph)
-                case .f16: (kVK_F16, kMenuF16Glyph)
-                case .f17: (kVK_F17, kMenuF17Glyph)
-                case .f18: (kVK_F18, kMenuF18Glyph)
-                case .f19: (kVK_F19, kMenuF19Glyph)
-                case .f20: (kVK_F20, nil)
-                case .missionControl: (0xA0, nil)
-                case .spotlight: (0xB1, nil)
-                case .dictation: (0xB0, nil)
-                case .doNotDisturb: (0xB2, nil)
-                case .globe: (0xB3, nil)
-                case .fn: (kVK_Function, nil)
-                case .capsLock: (kVK_CapsLock, kMenuCapsLockGlyph)
-                case .volumeUp: (kVK_VolumeUp, nil)
-                case .volumeDown: (kVK_VolumeDown, nil)
-                case .mute: (kVK_Mute, nil)
-                }
+            let (key, glyph, _) = mapping
             return (CGKeyCode(key), glyph)
         }
 
         var stroke: Stroke { Stroke(code: codes.key) }
 
-        public var synthesizesFunctionModifier: Bool {
-            switch self {
-            case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20, .missionControl, .spotlight, .dictation, .doNotDisturb, .home, .end,
-                .pageUp, .pageDown, .left, .right, .down, .up, .help, .forwardDelete:
-                true
-            case .return, .enter, .tab, .space, .delete, .escape, .clear, .contextualMenu, .eisu, .kana, .globe, .fn, .capsLock, .volumeUp, .volumeDown, .mute: false
-            }
-        }
+        public var synthesizesFunctionModifier: Bool { mapping.function != nil || [.missionControl, .spotlight, .dictation, .doNotDisturb].contains(self) }
     }
 
     case special(Special)
@@ -152,7 +144,7 @@ public enum Key: Codable, Hashable, Sendable {
 
     public var followsLayout: Bool {
         switch self {
-        case .character: true
+        case .character(let character): Special.characters[character] == nil
         case .special, .code: false
         }
     }
@@ -195,18 +187,25 @@ public enum Key: Codable, Hashable, Sendable {
 
     public static func typing(_ text: String, maxUTF16ChunkLength: Int = 20) -> [Self] {
         let limit = max(1, maxUTF16ChunkLength)
-        let pieces: [String] = text.flatMap { (character: Character) -> [String] in character.utf16.count > limit ? character.unicodeScalars.map { scalar in String(scalar) } : [String(character)] }
-        let runs: [(special: Key.Special?, run: ArraySlice<String>)] = pieces.chunked(on: { (piece: String) -> Key.Special? in piece.first.flatMap { character in Key.Special.characters[character] } })
-        return runs.flatMap { (special: Key.Special?, run: ArraySlice<String>) -> [Self] in
+        return text.chunked(on: { Key.Special.characters[$0] }).flatMap { special, run -> [Self] in
             switch special {
-            case let special?: run.map { _ in special.stroke }
+            case let special?: return run.map { _ in special.stroke }
             case nil:
-                Array(
-                    sequence(state: run) { remaining in
-                        let units = remaining.lazy.map(\.utf16.count).reductions(0, +).dropFirst()
-                        let chunk = zip(remaining, units).prefix { _, count in count <= limit }.map(\.0)
-                        remaining = remaining.dropFirst(chunk.count)
-                        return chunk.isEmpty ? nil : Self(code: Key.unmappedCode, text: .unicode(chunk.joined()))
+                let pieces = run.flatMap { character -> [Character] in
+                    switch character.utf16.count {
+                    case ...limit: [character]
+                    default: character.unicodeScalars.map { scalar in Character(scalar) }
+                    }
+                }
+                return Array(
+                    sequence(state: pieces[...]) { remaining in
+                        remaining.first.map { first in
+                            let capacity = max(limit, first.utf16.count)
+                            let lengths = remaining.lazy.map(\.utf16.count).reductions(+)
+                            let chunk = remaining.prefix(lengths.prefix { $0 <= capacity }.count)
+                            remaining.removeFirst(chunk.count)
+                            return Self(code: Key.unmappedCode, text: .unicode(String(chunk)))
+                        }
                     })
             }
         }
@@ -253,14 +252,12 @@ public enum Key: Codable, Hashable, Sendable {
 
     public func strokes(on layout: KeyboardLayout?) throws(KeyboardError) -> [Stroke] { try strokes { character, held in layout?.strokes(typing: character, holding: held) } }
 
-    public func shortcut(on layouts: [KeyboardLayout] = []) throws(KeyboardError) -> SystemShortcut {
-        try shortcut(typedBy: layouts.map { layout in { character, held in layout.stroke(forShortcut: character, holding: held) } })
-    }
+    public func shortcut(on layouts: [KeyboardLayout] = []) throws(KeyboardError) -> SystemShortcut { try shortcut(typedBy: layouts.lazy.map { layout in layout.stroke(forShortcut:holding:) }) }
 
-    func shortcut(typedBy layouts: [(Character, Set<Modifier>) -> Stroke?]) throws(KeyboardError) -> SystemShortcut {
+    func shortcut(typedBy layouts: some Sequence<(Character, Set<Modifier>) -> Stroke?>) throws(KeyboardError) -> SystemShortcut {
         let strokes = try strokes { character, held in layouts.firstNonNil { stroke in stroke(character, held) }.map { [$0] } }
-        switch strokes.count == 1 ? strokes[0] : nil {
-        case let stroke? where stroke.code != Key.unmappedCode: return SystemShortcut(keyCode: stroke.code, flags: stroke.flags, functionHeld: true)
+        switch strokes.first {
+        case let stroke? where strokes.count == 1 && stroke.code != Key.unmappedCode: return SystemShortcut(keyCode: stroke.code, flags: stroke.flags, functionHeld: true)
         default: throw .unmapped(self)
         }
     }

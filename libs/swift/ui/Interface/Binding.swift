@@ -97,18 +97,18 @@ extension Comparable where Self: Hashable {
 extension CasePathable {
     fileprivate subscript<Member>(case path: CaseKeyPath<Self, Member>, last last: LastValue<Member>) -> Member {
         get { self[case: path] ?? last.value }
-        set { self = self[case: path] == nil ? self : path(newValue) }
+        set { self[case: path] = newValue }
     }
 }
 
 extension Optional where Wrapped: CasePathable {
     fileprivate subscript<Member>(payload path: CaseKeyPath<Wrapped, Member>) -> Member? {
         get { self?[case: path] }
-        set { self = self?[case: path] == nil ? self : newValue.map { path($0) } }
+        set { self = self?.is(path) == true ? newValue.map { path($0) } : self }
     }
 
     fileprivate subscript(holds path: CaseKeyPath<Wrapped, Void>) -> Bool {
-        get { self?[case: path] != nil }
-        set { self = newValue || self?[case: path] == nil ? self : nil }
+        get { self?.is(path) == true }
+        set { self = !newValue && self[holds: path] ? nil : self }
     }
 }

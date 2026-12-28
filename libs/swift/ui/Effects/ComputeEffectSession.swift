@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import ConcurrencyExtras
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -94,8 +95,7 @@ public final class ComputeEffectSession: Sendable {
         var resources: [ResourceSlot: CachedEntry] = [:]
 
         var residentRoots: [ObjectIdentifier: any MTLAllocation] {
-            let roots = isResident ? ResidencyLedger.roots(of: resources.values.lazy.flatMap(\.retentions.allocations)) : []
-            return Dictionary(uniqueKeysWithValues: roots.map { root in (ObjectIdentifier(root), root) })
+            isResident ? ResidencyLedger.roots(of: resources.values.lazy.flatMap(\.retentions.allocations)).keyed(by: ObjectIdentifier.init) : [:]
         }
 
         func requireQueue(_ queue: any MTL4CommandQueue, device: any MTLDevice) throws(RenderingError) {
@@ -124,7 +124,7 @@ public final class ComputeEffectSession: Sendable {
             edit(&state)
             let after = state.residentRoots
             let owner = ObjectIdentifier(self)
-            ring?.residency.updatePersistent(adding: after.filter { before[$0.key] == nil }.map(\.value), removing: before.filter { after[$0.key] == nil }.map(\.value), owner: owner)
+            ring?.residency.updatePersistent(adding: after.lazy.filter { before[$0.key] == nil }.map(\.value), removing: before.lazy.filter { after[$0.key] == nil }.map(\.value), owner: owner)
             ring?.residency.setRequested(!after.isEmpty, owner: owner)
         }
     }

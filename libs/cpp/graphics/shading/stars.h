@@ -252,8 +252,9 @@ template <typename Tint>
     return squared < radius * radius && star.gain > 0.0F ? shone() : float3(0.0F);
 }
 
-template <uint Most = metal_star_budget, typename Read, typename Tint>
-[[gnu::always_inline]] static inline auto star_field(const metal_star_parameters stars, const float2 at, const float pixel, const Read read, const Tint tint) -> float3 {
+template <uint Most = metal_star_budget, typename Read, typename Read_cluster, typename Tint>
+[[gnu::always_inline]] static inline auto star_field(const metal_star_parameters stars, const float2 at, const float pixel, const Read read, const Read_cluster read_cluster, const Tint tint)
+    -> float3 {
     constexpr float widest = 4.0F;
     const metal_scatter_parameters elements = stars.population.elements;
     const auto smeared = [&](const float2 place, const Scatter_lattice lattice) { return star_smear(stars, place, lattice.depth, lattice.scale); };
@@ -276,6 +277,6 @@ template <uint Most = metal_star_budget, typename Read, typename Tint>
         const float air = air_mass(metal::dot(float3(stars.zenith), float3(at, 1.0F)));
         return held + light * metal::exp(-air * float3(stars.extinction)) * (count * lattice.scale * lattice.scale * star_light(values.x, values.y));
     };
-    return population_fold<Most>(stars.population, Population_view{at, pixel * pixel, stars.crowding}, reach, read, float3(0.0F), lit, mean, averaged, sweep);
+    return population_fold<Most>(stars.population, Population_view{at, pixel * pixel, stars.crowding}, reach, read, read_cluster, float3(0.0F), lit, mean, averaged, sweep);
 }
 #endif

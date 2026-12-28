@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -29,11 +30,10 @@ extension ViewportLineSegment {
         public var cap: Cap = .round
 
         fileprivate var uniforms: shader_draft_stroke {
-            let pattern = Array(dash.prefix(8)).map { length in length.isFinite ? max(0, length) : 0 }
-            let lengths = pattern + Array(repeating: 0, count: 8 - pattern.count)
-            let first = SIMD4(lengths[0], lengths[1], lengths[2], lengths[3])
-            let second = SIMD4(lengths[4], lengths[5], lengths[6], lengths[7])
-            return shader_draft_stroke(color: color, first: first, second: second, width: max(0, width), phase: phase, reach: cap.shape.reach, rounding: cap.shape.rounding)
+            let count = SIMD8<Float>.scalarCount
+            let pattern = SIMD8<Float>(chain(dash, repeatElement(Float.zero, count: count)).prefix(count))
+            let lengths = SIMD8<Float>.zero.replacing(with: pattern, where: (pattern .>= 0) .& (pattern .<= .greatestFiniteMagnitude))
+            return shader_draft_stroke(color: color, first: lengths.lowHalf, second: lengths.highHalf, width: max(0, width), phase: phase, reach: cap.shape.reach, rounding: cap.shape.rounding)
         }
     }
 
@@ -135,7 +135,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
         let settings = shader_xray(
             camera: try camera.view(of: target), density: max(0, density), rim_exponent: max(0.01, rimExponent), facing: held(minimumDensity, in: 0...1),
             others: held(focus?.othersDensity ?? 1, in: 0...1), focus: focus?.object ?? .max, bias: max(0, depthBias))
-        let tested = RenderState(depthStencil: try viewportDepthState(on: target.device), depthClip: .clamp)
+        let tested = try camera.depthState(on: target.device, clip: .clamp)
         let accumulate = Pass.RenderCommand.draw(
             .viewport("viewport_xray_vertex", "viewport_xray_accumulate", blends: [.additive, .additive], masks: [[], .all]), .primitives(.triangle, vertexCount: count),
             vertexBindings: [.buffer(1): .buffer(buffer)], sharedBindings: [.buffer(0): .value(settings)], state: tested)
@@ -157,7 +157,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
             shader_glass_layers(
                 camera: try camera.view(of: target), tint: tint, depth_bias: max(0, depthBias), tail_depth_falloff: held(tailDepthFalloff, in: 0...Float.greatestFiniteMagnitude),
                 tail_opacity: held(tailOpacity, in: 0...1), reserved: 0))
-        let tested = RenderState(depthStencil: try viewportDepthState(on: target.device), depthClip: .clamp)
+        let tested = try camera.depthState(on: target.device, clip: .clamp)
         let fullscreen = Pass.Draw.primitives(.triangle, vertexCount: 3)
         let layers: [Pass.RenderCommand] = [
             .draw(.viewport("viewport_fullscreen_vertex", "viewport_glass_initialize", blends: [.disabled], masks: [[]]), fullscreen),

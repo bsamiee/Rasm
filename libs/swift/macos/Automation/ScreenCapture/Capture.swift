@@ -6,7 +6,6 @@ internal import Desktop
 internal import Encoding
 public import Foundation
 internal import MemberwiseInit
-internal import Privacy
 internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import WindowServer
@@ -16,7 +15,7 @@ internal import WindowServer
 public struct Capture: Encodable, Sendable {
     @CasePathable @dynamicMemberLookup @TaggedDecodable public enum Source: Hashable, Sendable {
         case windows(numbers: [CGWindowID])
-        case element(ref: Int)
+        case element(ref: ElementReference)
         case region(frame: CGRect, window: CGWindowID? = nil)
     }
 
@@ -111,10 +110,8 @@ public struct Capture: Encodable, Sendable {
     }
 
     static func granted<Value>(_ work: () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
-        switch Permission.screenCapture.missing {
-        case let missing?: throw .init(missing)
-        case nil: try await work()
-        }
+        try await AutomationError.catching { try await CaptureTurns.shared.requireAccess() }
+        return try await work()
     }
 }
 
@@ -128,24 +125,23 @@ extension ApplicationSession {
         try requireOpen()
         try await LoginSession.require()
         return try await Capture.granted { () async throws(AutomationError) in
-            let reading: Locale.Language? = recognizeText ? language : nil
             let spoken: Locale.Language = language
             let readsPixels = recognizeText || nameControls
-            let menus: Bool = hasOpenMenus()
-            let (shots, activation, restored) = try await presenting(source.element.map { ref in [ref] } ?? [], foreground: nil) { _ async in
-                await capturePlan(source, showing: menus).concurrentMap { entry in
+            let captureSide = readsPixels ? nil : longestSide
+            let (shots, activation, restored) = try await withCaptureSource(source) {
+                let targets = await capturePlan(source, showing: hasOpenMenus()).map { entry in entry.map { plan in (plan, nameControls ? namelessPictures(in: plan.windows) : nil) } }
+                return await targets.concurrentMap { entry in
                     await Result { () async throws(AutomationError) in
-                        let plan = try entry.get()
-                        return (shot: try await plan.capture(longestSide: readsPixels ? nil : longestSide), windows: plan.windows)
+                        let (plan, pictures) = try entry.get()
+                        return (shot: try await plan.capture(longestSide: captureSide), windows: plan.windows, pictures: pictures)
                     }
                 }
             }
             let shown: [CGWindowID: URL] = documents()
             let recognitionPolicy = policy.recognition
-            let nameless = nameControls ? shots.map { shot in namelessPictures(in: (try? shot.get())?.windows ?? []) } : []
-            let frames: [Result<Capture, AutomationError>] = await Array(shots.enumerated()).concurrentMap { index, shot in
+            let frames: [Result<Capture, AutomationError>] = await shots.concurrentMap { shot in
                 await Result { () async throws(AutomationError) -> Capture in
-                    let (captured, windows) = try shot.get()
+                    let (captured, windows, pictures) = try shot.get()
                     let raw = captured.image
                     let sized: CGImage =
                         switch (readsPixels, longestSide) {
@@ -153,14 +149,17 @@ extension ApplicationSession {
                         case (false, _), (true, nil): raw
                         }
                     let recognized: Recognition? =
-                        switch reading {
-                        case let language?:
+                        switch recognizeText {
+                        case true:
                             try await Recognition.recognize(
-                                in: raw, frame: captured.frame, language: language, purpose: .capture(delivered: CGSize(width: sized.width, height: sized.height)), policy: recognitionPolicy)
-                        case nil: nil
+                                in: raw, frame: captured.frame, language: spoken, purpose: .capture(delivered: CGSize(width: sized.width, height: sized.height)), policy: recognitionPolicy)
+                        case false: nil
                         }
                     let names: Result<[PictureName], AutomationError>? =
-                        nameControls ? await Result { () async throws(AutomationError) in try await PictureName.names(of: nameless[index], in: raw, showing: captured.frame, language: spoken) } : nil
+                        switch pictures {
+                        case let pictures?: await Result { () async throws(AutomationError) in try await PictureName.names(of: pictures, in: raw, showing: captured.frame, language: spoken) }
+                        case nil: nil
+                        }
                     return Capture(
                         image: try sized.annotated(with: annotations, in: captured.frame, style: annotationStyle), frame: captured.frame, windows: windows, backingStore: captured.backingStore,
                         document: windows.firstNonNil { number in shown[number] }, activation: activation, recognized: recognized, generatedNames: names)
@@ -174,6 +173,16 @@ extension ApplicationSession {
         try await Capture.granted { () async throws(AutomationError) in
             let plan = try (await capturePlan(source, showing: hasOpenMenus()).first ?? .failure(.absent)).get()
             return try await plan.capture(longestSide: nil).image
+        }
+    }
+
+    func withCaptureSource<Value>(
+        _ source: Capture.Source, _ work: () async throws(AutomationError) -> Value
+    ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
+        switch source {
+        case .element(.control(let ref)) where requiresMenuPresentation(for: ref):
+            try await presenting([ref], foreground: nil, validating: true) { _ async throws(AutomationError) in try await work() }
+        default: (try await work(), nil, nil)
         }
     }
 

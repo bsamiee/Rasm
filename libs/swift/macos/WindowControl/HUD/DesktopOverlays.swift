@@ -39,7 +39,7 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
     var cursor: CGPoint?
 
     var target: CGRect {
-        let union = (spannedIndices.isEmpty ? activeIndices : spannedIndices).filter(zoneRects.indices.contains).reduce(CGRect.null) { union, index in union.union(zoneRects[index]) }
+        let union = (spannedIndices.isEmpty ? activeIndices : spannedIndices).lazy.filter(zoneRects.indices.contains).reduce(CGRect.null) { union, index in union.union(zoneRects[index]) }
         return union.isNull ? canvasBounds : union
     }
 
@@ -59,7 +59,7 @@ struct StripEdgePeek: Hashable, Sendable {
     let column: UUID
     let index: Int
     let edge: Direction
-    var titles: [String] = []
+    let titles: [String]
 }
 
 struct WorkspaceNavigation: Equatable, Sendable {
@@ -90,33 +90,27 @@ struct WorkspaceNavigation: Equatable, Sendable {
             let settings = desktop.settings.overlays.navigation
             peeks =
                 settings.peekSize > 0 && settings.marginRatio < 0.5
-                ? shown.strip.map { strip in
-                    strip.edgePeeks(parked: shown.offscreen).map { peek in
-                        var named = peek
-                        named.titles = strip.columns[peek.index].members.compactMap { id in desktop.windows[id] }.map { window in window.title.isEmpty ? window.appName : window.title }
-                        return named
-                    }
-                } ?? [] : []
+                ? shown.strip?.edgePeeks(parked: shown.offscreen) { id in desktop.windows[id].map { window in window.title.isEmpty ? window.appName : window.title } } ?? [] : []
             let order = shown.strip?.columns.flatMap(\.members) ?? shown.tree?.windowIDs ?? []
-            let tiled = Dictionary(grouping: order) { shown.backgroundTabs[$0] ?? $0 }.compactMap { owner, ids -> Tabs? in
+            let tiled = Dictionary(grouping: order) { shown.backgroundTabs[$0] ?? $0 }.lazy.compactMap { owner, ids -> Tabs? in
                 let members = IdentifiedArray(ids.compactMap { id in desktop.windows[id] }) { first, _ in first }
                 return switch (members.first, desktop.windows[owner], shown.frames[owner]) {
                 case (let first?, let active?, let region?) where members.count > 1: Tabs(id: .layout(first.id), active: active, members: members, region: region)
                 default: nil
                 }
             }
-            let zoned = desktop.zoneTabs.compactMap { slot, group -> Tabs? in
+            let zoned = desktop.zoneTabs.lazy.filter { slot, _ in slot.surface == key.surface }.compactMap { slot, group -> Tabs? in
                 let members = IdentifiedArray(group.windowIDs.compactMap { id in shown.floatingFrames[id].flatMap { _ in desktop.windows[id] } }) { first, _ in first }
                 let active = group.activeWindowID.flatMap { id in members[id: id] } ?? members.first
                 return switch (active, active.flatMap { shown.floatingFrames[$0.id] }) {
-                case (let active?, let region?) where slot.surface == key.surface && members.count > 1: Tabs(id: .zone(slot), active: active, members: members, region: region)
+                case (let active?, let region?) where members.count > 1: Tabs(id: .zone(slot), active: active, members: members, region: region)
                 default: nil
                 }
             }
             tabs =
                 settings.tabHeight == 0
                 ? []
-                : (tiled + zoned).sorted { lhs, rhs in
+                : chain(tiled, zoned).sorted { lhs, rhs in
                     switch (lhs.id, rhs.id) {
                     case (.layout(let left), .layout(let right)): left < right
                     case (.zone(let left), .zone(let right)): left.zoneIndex < right.zoneIndex
@@ -136,7 +130,7 @@ struct WorkspaceNavigation: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension StripWorkspace {
-    func edgePeeks(parked: Set<WindowID> = []) -> [StripEdgePeek] {
+    func edgePeeks(parked: Set<WindowID> = [], title: (WindowID) -> String? = { _ in nil }) -> [StripEdgePeek] {
         zip(columns.indexed(), tracks).compactMap { column, track -> StripEdgePeek? in
             let start = track.start - viewport.offset
             let edge: Direction? =
@@ -146,7 +140,7 @@ extension StripWorkspace {
                 case _ where column.element.members.allSatisfy(parked.contains): start + track.length / 2 < viewportLength / 2 ? axis.lanes.edges.near : axis.lanes.edges.far
                 default: nil
                 }
-            return edge.map { side in StripEdgePeek(column: column.element.id, index: column.index, edge: side) }
+            return edge.map { side in StripEdgePeek(column: column.element.id, index: column.index, edge: side, titles: column.element.members.compactMap(title)) }
         }
     }
 }
@@ -178,7 +172,7 @@ extension DesktopState {
             case .capturingWorkspace(let draft): (.capture(draft), nil)
             }
         let border = focusedWindowID.flatMap { id in windows[id] }.flatMap { window in !unresponsive.contains(window.pid) && isProjectedVisible(window) ? window : nil }
-        let navigation = displays.compactMap { display in WorkspaceNavigation(workspaceKey(on: surfaceKey(for: display)), in: self).map { shown in (display.uuid, shown) } }
+        let navigation = displays.lazy.compactMap { display in WorkspaceNavigation(workspaceKey(on: surfaceKey(for: display)), in: self).map { shown in (display.uuid, shown) } }
         return isMissionControlActive
             ? DesktopOverlays() : DesktopOverlays(panel: interaction.panel, preview: interaction.preview, border: border, navigation: Dictionary(navigation) { first, _ in first })
     }

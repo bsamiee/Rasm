@@ -9,11 +9,10 @@ internal import SwiftSyntaxMacros
 struct AnnotatedEnum {
     struct Case {
         let syntax: EnumCaseElementSyntax
-        let parameters: [(key: String?, isLabeled: Bool, type: TypeSyntax, binding: String, standard: ExprSyntax?)]
+        let parameters: [(key: String?, label: String?, type: TypeSyntax, binding: String, standard: ExprSyntax?)]
 
         var name: String { unescape(syntax.name) }
         var keys: [String] { parameters.compactMap(\.key) }
-        var holdsErrors: Bool { name == "aggregate" && parameters.count == 1 && parameters.allSatisfy { $0.type.is(ArrayTypeSyntax.self) } }
         var pattern: String { ".\(syntax.name.trimmed)" + (parameters.isEmpty ? "" : "(\(parameters.map { "let \($0.binding)" }.joined(separator: ", ")))") }
     }
 
@@ -30,7 +29,7 @@ extension AnnotatedEnum {
     init(_ declaration: some DeclGroupSyntax, annotatedBy attribute: AttributeSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) {
         let (target, access, active) = try declaration.members(as: EnumDeclSyntax.self, kind: "an enum", annotatedBy: attribute, in: context)
         let cases = active.all(EnumCaseDeclSyntax.self).flatMap(\.elements).map { element -> Case in
-            let parameters = element.parameterClause.map { clause in Array(clause.parameters) } ?? []
+            let parameters = element.parameterClause?.parameters ?? []
             let labels = parameters.map { parameter in parameter.firstName.flatMap { $0.tokenKind == .wildcard ? nil : unescape($0) } }
             let isPositional = labels.count { $0 == nil } > 1
             return Case(
@@ -38,7 +37,7 @@ extension AnnotatedEnum {
                 parameters: zip(labels, parameters).enumerated().map { position, field in
                     let (label, parameter) = field
                     let key = label ?? (isPositional ? "_\(position)" : nil)
-                    return (key, label != nil, parameter.type.trimmed, context.makeUniqueName("value").text, parameter.defaultValue?.value.trimmed)
+                    return (key, label, parameter.type.trimmed, context.makeUniqueName("value").text, parameter.defaultValue?.value.trimmed)
                 })
         }
         let patterns = active.all(VariableDeclSyntax.self).flatMap(\.bindings).compactMap { $0.pattern.as(IdentifierPatternSyntax.self) }

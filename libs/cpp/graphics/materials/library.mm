@@ -3,6 +3,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 
 #include "graphics/shading/noise.h"
 
@@ -39,14 +40,29 @@ auto each_item(NSDictionary<NSString*, id>* of, NSString* key, std::invocable<NS
 
 // --- [LISTING]
 
+auto unique_keys(const std::ranges::sized_range auto& rows, auto key, std::string_view owner) -> std::expected<void, Failure> {
+    std::unordered_set<std::string> names;
+    names.reserve(std::ranges::size(rows));
+    return each(rows | std::views::transform(key), [&](const char* name) -> std::expected<void, Failure> {
+        const bool inserted = names.emplace(scheduling::text([@(name) precomposedStringWithCanonicalMapping])).second;
+        return inserted ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("{} repeats {}", owner, name));
+    });
+}
+
 template <typename Value>
 auto decode_enum(NSDictionary<NSString*, NSNumber*>* known, NSString* _Nullable name) -> std::optional<Value> {
-    return scheduling::filled(name).and_then([&](NSString* key) { return scheduling::filled(known[key]); }).transform([](NSNumber* value) static {
-        return static_cast<Value>(value.unsignedIntValue);
+    return scheduling::filled(name).and_then([&](NSString* key) { return scheduling::filled(known[key]); }).and_then([](NSNumber* value) static -> std::optional<Value> {
+        const auto raw = value.unsignedIntValue;
+        return [value isEqualToNumber:@(raw)] ? std::optional{static_cast<Value>(raw)} : std::nullopt;
     });
 }
 
 auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role, NSDictionary<NSString*, NSNumber*>* scalars) -> std::expected<std::unique_ptr<Record_definition>, Failure> {
+    static constexpr std::array types{
+#define MATERIAL_TYPE(name, type) std::pair{std::string_view{#name}, material_scalar_##name},
+        MATERIAL_SCALARS(MATERIAL_TYPE)
+#undef MATERIAL_TYPE
+    };
     const auto whole = [](NSDictionary<NSString*, id>* of, NSString* key) static { return static_cast<NSNumber*>(of[key]).unsignedIntValue; };
     auto made = std::make_unique<Record_definition>(Record_definition{
         .definition = stage,
@@ -62,7 +78,8 @@ auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role, N
     const auto registered = each(std::views::indices(controls.count), [&](std::size_t index) -> std::expected<void, Failure> {
         auto* const parameter = controls[index];
         const auto path = text(parameter, @"path");
-        const auto scalar = decode_enum<material_scalar>(scalars, parameter[@"scalar"]);
+        NSString* const type = parameter[@"scalar"];
+        const auto scalar = decode_enum<material_scalar>(scalars, type);
         const auto offset = whole(parameter, @"offset");
         const auto lanes = whole(parameter, @"lanes");
         const auto add = [&] -> std::expected<void, Failure> {
@@ -95,7 +112,8 @@ auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role, N
             });
             return {};
         };
-        return !scalar ? failure(Cause::unsupported, std::format("{}.{} uses the unknown scalar {}", made->name, path, text(parameter, @"scalar")))
+        return !scalar || !std::ranges::contains(types, std::pair{scheduling::text(type), *scalar})
+                   ? failure(Cause::unsupported, std::format("{}.{} uses the unknown scalar {}", made->name, path, scheduling::text(type)))
                : lanes == 0U || lanes > 4U || offset % material_scalar_size(*scalar) != 0U || offset + std::size_t{lanes} * material_scalar_size(*scalar) > made->size
                    ? failure(Cause::invalid, std::format("{}.{} lies outside its listed record", made->name, path))
                    : add();
@@ -142,7 +160,13 @@ auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role, N
             });
         });
     };
-    return registered.and_then(records).transform([&] { return std::move(made); });
+    return registered.and_then([&] { return unique_keys(made->parameters, &material_parameter::path, made->name); })
+        .and_then([&] { return each(made->cases, [&](const auto& cases) { return unique_keys(cases, &material_case::name, made->name); }); })
+        .and_then(records)
+        .and_then([&] { return unique_keys(made->members, &material_member::path, made->name); })
+        .and_then([&] { return unique_keys(made->presets, &material_preset::name, made->name); })
+        .and_then([&] { return each(made->entries, [&](const auto& entries) { return unique_keys(entries, &material_entry::place, made->name); }); })
+        .transform([&] { return std::move(made); });
 }
 
 }
@@ -315,7 +339,7 @@ auto Library::open(const material_shaders& source) -> std::expected<void, Failur
             const auto keep = [&] -> std::expected<void, Failure> {
                 channel_definition = stated_channels;
                 each_item(document, @"channels", channelled);
-                return {};
+                return unique_keys(channels, &material_channel::name, "the material channel listing");
             };
             return stated_channels.count == 0U                           ? std::expected<void, Failure>{}
                    : channel_definition == nil                           ? keep()
@@ -407,7 +431,9 @@ auto Library::describe() -> std::expected<void, Failure> {
             .width = stage->width,
         };
     });
-    return each(records | std::views::values, [&](const Record_definition* stage) { return resolve(*stage); }).transform([&] {
+    const auto definitions = records | std::views::values;
+    const auto named = unique_keys(definitions, [](const Record_definition* stage) static { return stage->name.c_str(); }, "the material listing");
+    return named.and_then([&] { return each(definitions, [&](const Record_definition* stage) { return resolve(*stage); }); }).transform([&] {
         stages.assign_range(listings | described);
         parts.assign_range(components | described);
         channel_definition = nil;
@@ -464,7 +490,7 @@ auto Library::controls(const Record_definition& stage, std::span<const material_
         };
         const std::array values{field.scale, field.radius, field.least, field.most, field.offset.x, field.offset.y, field.offset.z};
         const auto invalid = [&](std::string_view reason) { return failure(Cause::invalid, std::format("{}.varying[{}] {}", stage.name, index, reason)); };
-        return control.lanes == 0U || control.offset % material_scalar_size(control.scalar) != 0U || std::ranges::none_of(stage.parameters, accepts)
+        return control.lanes == 0U || std::ranges::none_of(stage.parameters, accepts) || control.offset % material_scalar_size(control.scalar) != 0U
                    ? invalid("does not address lanes of one numeric parameter")
                : std::ranges::any_of(varying.first(index), intersects) ? invalid("overlaps another varying control")
                : field.curve.count > knots.size() || !curve()          ? invalid("has a curve outside its domain")

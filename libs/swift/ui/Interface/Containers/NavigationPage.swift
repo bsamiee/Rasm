@@ -34,6 +34,7 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
 @MainActor protocol NavigationStackModel: AnyObject {
     var parent: NavigationPage? { get }
     var root: NavigationPage { get }
+    var top: NavigationPage { get }
     var pages: [NavigationPage] { get }
     var sheet: NavigationPage? { get }
 
@@ -62,7 +63,13 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
 
     // --- [PLACE]
 
-    var trail: [NavigationPage] { Array(sequence(first: self) { page in page.stack.flatMap { stack in stack.pages.prefix { $0 !== page }.last ?? stack.parent } }) }
+    var trail: [NavigationPage] {
+        sequence(first: self) { $0.stack?.parent }.flatMap { page in
+            let pages = page.stack?.pages ?? []
+            let position = pages.firstIndex { $0 === page } ?? pages.startIndex
+            return chain(CollectionOfOne(page), pages[..<position].reversed())
+        }
+    }
 
     var isActive: Bool { isWindow || stack.map { stack in stack.pages.contains { $0 === self } && (stack.parent?.isActive ?? true) } == true }
 
@@ -71,9 +78,9 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
     var isHeld: Bool { !locks.isEmpty || children.contains { child in child.stack?.pages.contains { $0.isHeld } == true } }
 
     private var windowPages: [NavigationPage] {
-        let top = trail.last ?? self
+        let roots = isActive ? stack?.pages ?? [self] : []
         return Array(
-            sequence(state: top.stack?.pages.reversed() ?? [top]) { pending in
+            sequence(state: Array(roots.reversed())) { pending in
                 pending.popLast().map { page in
                     pending += page.children.reversed().flatMap { child in child.stack?.pages.reversed() ?? [] }
                     return page
@@ -99,7 +106,12 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
     }
 
     func register<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, by token: UUID, deliver: @escaping @MainActor (Value) -> Void) {
-        let delivering: @MainActor (any Sendable) -> Void = { value in (value as? Value).map(deliver) }
+        let delivering: @MainActor (any Sendable) -> Void = { value in
+            switch value as? Value {
+            case let typed?: deliver(typed)
+            case nil: break
+            }
+        }
         checkpoints[token] = (AnyHashable(checkpoint), delivering)
     }
 
@@ -143,21 +155,20 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
         to checkpoint: NavigationCheckpoint<Value>, ignoringLocks: Bool
     ) -> Result<(unwinds: [(stack: any NavigationStackModel, page: NavigationPage)], deliver: @MainActor (any Sendable) -> Void), NavigationError> {
         let key = AnyHashable(checkpoint)
-        let found = trail.lazy.compactMap { page in page.checkpoints.values.last { $0.id == key }.map { (page: page, deliver: $0.deliver) } }.first
-        return switch (isActive, found) {
-        case (false, _): .failure(.inactive)
-        case (true, nil): .failure(.checkpointNotFound)
+        let path = trail
+        let found = path.firstNonNil { page in page.checkpoints.values.last { $0.id == key }.map { (page: page, deliver: $0.deliver) } }
+        switch (isActive, found) {
+        case (false, _): return .failure(.inactive)
+        case (true, nil): return .failure(.checkpointNotFound)
         case (true, let target?):
-            {
-                let pages = unwinds(to: target.page)
-                let isLocked = !ignoringLocks && pages.contains { stack, page in stack.pages(above: page).contains { $0.isHeld } }
-                return isLocked ? .failure(.locked) : .success((pages, target.deliver))
-            }()
+            let pages = unwinds(to: target.page, along: path)
+            let isLocked = !ignoringLocks && pages.contains { stack, page in stack.pages(above: page).contains { $0.isHeld } }
+            return isLocked ? .failure(.locked) : .success((pages, target.deliver))
         }
     }
 
-    private func unwinds(to target: NavigationPage) -> [(stack: any NavigationStackModel, page: NavigationPage)] {
-        let nested = trail.prefix { $0 !== target }.reversed().compactMap { $0.stack }.uniqued { ObjectIdentifier($0) }.filter { $0 !== target.stack }
+    private func unwinds(to target: NavigationPage, along path: [NavigationPage]) -> [(stack: any NavigationStackModel, page: NavigationPage)] {
+        let nested = path.prefix { $0 !== target }.reversed().compactMap { $0.stack }.uniqued { ObjectIdentifier($0) }.filter { $0 !== target.stack }
         let hosts = [target] + nested.map { $0.root }
         let emptied = zip(nested, hosts).prefix { stack, host in stack.parent === host }.map { stack, _ in (stack: stack, page: stack.root) }
         return [target.stack.map { stack in (stack: stack, page: target) }].compactMap(\.self) + emptied
@@ -173,23 +184,27 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
 
     private func deliver<Route: Hashable & Sendable>(_ route: Route, in window: NavigationPage, waiting limit: Duration) async throws(any Error) {
         let type = ObjectIdentifier(Route.self)
-        switch receiver(of: type, in: window) {
+        let ready = receiver(of: type, in: window)
+        switch ready {
         case .some: break
         case nil: _ = await Task.withDeadline(in: limit) { [self] in await Observations { @MainActor in self.receiver(of: type, in: window) != nil }.contains(true) }
         }
         try Task.checkCancellation()
-        switch receiver(of: type, in: window) {
+        let target = ready ?? receiver(of: type, in: window)
+        let sheets = target.map { window.sheets(covering: $0.page) } ?? []
+        switch target {
         case nil: throw window.isActive ? NavigationError.unanswered : .inactive
-        case let receiver? where window.sheets(covering: receiver.page).contains { $0.isHeld }: throw NavigationError.locked
+        case .some where sheets.contains(where: { $0.isHeld }): throw NavigationError.locked
         case let receiver?:
-            window.sheets(covering: receiver.page).forEach { sheet in sheet.trail.dropFirst().first.map { below in sheet.stack?.unwind(to: below) } }
+            sheets.lazy.compactMap { $0.stack }.forEach { stack in stack.unwind(to: stack.top) }
             try await receiver.perform(route)
         }
     }
 
     private func receiver(of type: ObjectIdentifier, in window: NavigationPage) -> (page: NavigationPage, perform: @MainActor (any Sendable) async throws(any Error) -> Void)? {
         let answering = { (page: NavigationPage) in page.receivers.values.last { $0.route == type }.map { (page: page, perform: $0.perform) } }
-        let above = trail.last === window ? trail.lazy.compactMap(answering).first : nil
+        let path = isActive ? trail : []
+        let above = path.last === window ? path.firstNonNil(answering) : nil
         return above ?? window.windowPages.reversed().compactMap(answering).min { lhs, rhs in lhs.page.trail.count < rhs.page.trail.count }
     }
 
@@ -229,7 +244,10 @@ private struct NavigationClaimModifier<Revision: Equatable, Handler>: ViewModifi
 
     private func update() {
         claim.move(to: page)
-        page.map { page in register(page, claim) }
+        switch page {
+        case let page?: register(page, claim)
+        case nil: break
+        }
     }
 }
 

@@ -6,7 +6,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { neural_pictures = 16 };
+enum { neural_pictures = 16, neural_group_width = 8, neural_group_height = neural_rows / neural_group_width };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

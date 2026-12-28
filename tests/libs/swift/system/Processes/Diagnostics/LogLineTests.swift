@@ -12,8 +12,9 @@ internal import Testing
 private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Never> & Sendable, until awaited: Set<String>) async throws -> [LogLine] {
     var (awaited, read) = (awaited, [LogLine]())
     _ = try await reads.first { line in
-        read.append(try line.get())
-        awaited.remove(read.last?.text ?? "")
+        let line = try line.get()
+        read.append(line)
+        awaited.remove(line.text)
         return awaited.isEmpty
     }
     return read
@@ -70,7 +71,7 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
 
     @Test func followReadsNestedFoldersAndEndsALineAtANewlineAlone() async throws {
         let nested = folder.appending(components: "nested", "server.log")
-        try FileManager.default.createDirectory(at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try nested.deletingLastPathComponent().createDirectory()
         try Data().write(to: current)
         let reads = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log"))
         try Data("nested\n".utf8).write(to: nested)
@@ -134,7 +135,7 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
 
     private func write(_ text: String, to name: String, modified: TimeInterval) throws -> URL {
         let file = folder.appending(components: name, "process.log")
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try file.deletingLastPathComponent().createDirectory()
         try Data(text.utf8).write(to: file)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)], ofItemAtPath: file.path(percentEncoded: false))
         return file

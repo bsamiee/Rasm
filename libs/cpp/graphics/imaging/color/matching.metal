@@ -5,7 +5,6 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-constexpr constant uint match_bins = 256U;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

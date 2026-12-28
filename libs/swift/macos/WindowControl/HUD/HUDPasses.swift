@@ -8,6 +8,7 @@ internal import MemberwiseInit
 internal import OverlayLayout
 internal import QuartzCore
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -107,9 +108,10 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
         let level = ambient.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil } ?? defaultAmbient
         let (bearing, rise) = (SIMD2<Float>(cos(angle), sin(angle)), Float(0.8))
         let across = bearing * (1 - rise * rise).squareRoot()
-        let studio = metal_studio(
-            sky: packed_float3(x: 0.14, y: 0.17, z: 0.21), ground: 0.25, horizon: packed_float3(x: 0.2, y: 0.15, z: 0.11), horizon_height: -0.18, softbox: packed_float3(x: 0.31, y: 0.31, z: 0.31),
-            softbox_side: -0.37, horizon_width: 0.12, softbox_width: 0.11)
+        var studio = metal_studio.photographic
+        studio.sky = .init(x: 0.14, y: 0.17, z: 0.21)
+        studio.horizon = .init(x: 0.2, y: 0.15, z: 0.11)
+        studio.softbox = .init(x: 0.31, y: 0.31, z: 0.31)
         return (
             shader_illumination(studio: studio, roughness: 0.24, lamps: 1, reflectance: SIMD2(0, reflectance), bearing: bearing, shade: level),
             shader_finish_light(direction: SIMD4(across.x, across.y, rise, 0.28), color: SIMD4(2.4, 2.4, 2.4, 0))
@@ -179,8 +181,8 @@ enum HUDShaderPass: Hashable, Sendable {
 
     var functionConstants: FunctionConstants {
         switch self {
-        case .radialMenu, .zoneQuad, .zoneField, .tilingGuide, .focusBorder: FunctionConstants()
-        case .windowProxy(let mode, let textured): FunctionConstants([0: .uint32(mode.rawValue), 1: .bool(textured)])
+        case .radialMenu, .zoneQuad, .zoneField, .tilingGuide, .focusBorder: [:]
+        case .windowProxy(let mode, let textured): [Int(overlay_proxy_mode_index): .uint32(mode.rawValue), Int(overlay_proxy_texture_index): .bool(textured)]
         }
     }
 }
@@ -190,7 +192,7 @@ struct HUDOverlayViewport {
     let pixelScale: Float
 
     func frame(
-        flags: overlay_flags = [], headroom: Float = 0, shadowColor: SIMD4<Float> = .zero, shadowFeather: Float = 0, glowExtent: Float = Float(overlay_standard_falloff_extent),
+        flags: overlay_flags = [], headroom: Float = 0, shadowColor: SIMD4<Float> = .zero, shadowFeather: Float = 0, glowExtent: Float = Float(overlay_standard_glow_extent),
         lighting: OverlayLighting? = nil, ambient: Float = 0.35, reflectance: Float = 1, thickness: Float = 0
     ) -> overlay_frame {
         let light = (lighting ?? .init()).abi(ambient: ambient, reflectance: reflectance)
@@ -209,20 +211,16 @@ struct ZonePassInput {
     var zoneCount: UInt32 = .max
     var flags = overlay_flags.continuous_corners
 
-    var merged: Self {
-        var field = self
-        field.zoneCount = min(zoneCount, UInt32(overlay_most_merged_zones))
-        return field
-    }
-
     var indices: Range<Int> { instances.indices.dropFirst(Int(zoneOffset)).prefix(Int(zoneCount)) }
 
-    func abi(in viewport: HUDOverlayViewport) -> overlay_zone_pass_uniforms {
-        overlay_zone_pass_uniforms(
+    fileprivate func bindings(in viewport: HUDOverlayViewport, scratch: inout ScratchArena) throws(RenderingError) -> [BufferBinding] {
+        let zones = instances.span.extracting(indices)
+        let uniforms = overlay_zone_pass_uniforms(
             frame: viewport.frame(
                 flags: flags, headroom: configuration.hdrBoost, shadowColor: shadowColor, shadowFeather: configuration.shadowFeather, lighting: configuration.lighting,
                 reflectance: configuration.glassRimIntensity, thickness: configuration.appearance == .glass ? clampedHUDMetric(configuration.glassThickness ?? 6) : 0), glow_color: glowColor,
-            morph_k: configuration.mergeDistance, accent: configuration.appearance == .custom ? 1 : 0, halo_strength: 0.5, zone_offset: UInt32(indices.lowerBound), zone_count: UInt32(indices.count))
+            morph_k: configuration.mergeDistance, accent: configuration.appearance == .custom ? 1 : 0, halo_strength: 0.5, zone_offset: 0, zone_count: UInt32(zones.count))
+        return try scratch.bind(uniforms, zones)
     }
 }
 
@@ -241,7 +239,7 @@ struct FocusBorderPassInput {
     }
 
     fileprivate func bindings(in viewport: HUDOverlayViewport, scratch: inout ScratchArena) throws(RenderingError) -> [BufferBinding] {
-        let buffers = try scratch.bind(abi(in: viewport), instances)
+        let buffers = try scratch.bind(abi(in: viewport), instances.span)
         let colors = ramp.isEmpty ? [SIMD4<Float>.zero] : ramp
         let samples = try scratch.allocate(colors.span)
         return buffers + [samples.binding]
@@ -353,20 +351,26 @@ enum HUDPass {
         in viewport: HUDOverlayViewport, device: any MTLDevice
     ) throws(RenderingError) -> (texture: (any MTLTexture)?, vertices: Int, instances: Int, bind: (inout ScratchArena) throws(RenderingError) -> [BufferBinding])? {
         switch self {
-        case .radialMenu(let uniforms):
-            (nil, (Int(max(uniforms.segment_count, RadialMenuConfiguration.minimumSegments)) + 1) * 2, 1, { arena throws(RenderingError) in try arena.bind(uniforms, [] as [UInt32]) })
+        case .radialMenu(let uniforms): (nil, (max(Int(uniforms.segment_count), Int(overlay_minimum_segments)) + 1) * 2, 1, { arena throws(RenderingError) in [try arena.allocate(uniforms).binding] })
         case .zoneQuads(let input) where input.indices.isEmpty, .zoneField(let input) where input.indices.isEmpty: nil
-        case .zoneQuads(let input): (nil, 4, input.indices.count, { arena throws(RenderingError) in try arena.bind(input.abi(in: viewport), input.instances) })
-        case .zoneField(let input): (nil, 4, 1, { arena throws(RenderingError) in try arena.bind(input.merged.abi(in: viewport), input.instances) })
+        case .zoneQuads(let input): (nil, 4, input.indices.count, { arena throws(RenderingError) in try input.bindings(in: viewport, scratch: &arena) })
+        case .zoneField(let input): (nil, 4, 1, { arena throws(RenderingError) in try input.bindings(in: viewport, scratch: &arena) })
         case .tilingGuides(let guides) where guides.isEmpty: nil
-        case .tilingGuides(let guides): (nil, 4, guides.count, { arena throws(RenderingError) in try arena.bind(viewport.frame(), guides) })
+        case .tilingGuides(let guides): (nil, 4, guides.count, { arena throws(RenderingError) in try arena.bind(viewport.frame(), guides.span) })
         case .focusBorders(let input) where input.instances.isEmpty: nil
         case .focusBorders(let input): (nil, 10, input.instances.count, { arena throws(RenderingError) in try input.bindings(in: viewport, scratch: &arena) })
         case .windowProxies(_, let texture?) where texture.device !== device: throw .unmet(.sameDevice)
         case .windowProxies(_, let texture?) where texture.textureType != .type2D: throw .unmet(.textureType(.type2D))
         case .windowProxies(_, let texture?) where texture.isFramebufferOnly || (!texture.usage.isEmpty && !texture.usage.contains(.shaderRead)): throw .unmet(.textureUsage(.shaderRead))
         case .windowProxies(let input, let texture) where !input.instances.isEmpty && (texture != nil || input.mode == .edgePeek):
-            (texture, 4, input.instances.count, { arena throws(RenderingError) in try arena.bind(input.abi(in: viewport), input.instances.map { $0.abi(mode: input.presented, style: input.style) }) })
+            (
+                texture, 4, input.instances.count,
+                { arena throws(RenderingError) in
+                    let mode = input.presented
+                    let windows = input.instances.map { $0.abi(mode: mode, style: input.style) }
+                    return try arena.bind(input.abi(in: viewport), windows.span)
+                }
+            )
         case .windowProxies: nil
         }
     }
@@ -437,9 +441,9 @@ extension PassGraph {
 }
 
 extension ScratchArena {
-    fileprivate mutating func bind<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>(_ uniforms: Uniforms, _ instances: [Instance]) throws(RenderingError) -> [BufferBinding] {
+    fileprivate mutating func bind<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>(_ uniforms: Uniforms, _ instances: Span<Instance>) throws(RenderingError) -> [BufferBinding] {
         let header = try allocate(uniforms)
-        let payload = try allocate(instances.span)
+        let payload = try allocate(instances)
         return [header.binding, payload.binding]
     }
 }

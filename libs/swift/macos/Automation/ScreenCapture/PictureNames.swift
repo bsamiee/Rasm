@@ -15,12 +15,7 @@ public struct PictureName: Encodable, Equatable, Sendable {
     public let frame: CGRect
     public let name: String
 
-    static func cut(_ picture: CGRect, from image: CGImage, showing shown: CGRect) -> CGImage? {
-        let scale = CGSize(width: CGFloat(image.width) / shown.width, height: CGFloat(image.height) / shown.height)
-        let framed = picture.insetBy(dx: -margin, dy: -margin).intersection(shown)
-        let pixels = framed.offsetBy(dx: -shown.minX, dy: -shown.minY).applying(CGAffineTransform(scaleX: scale.width, y: scale.height)).integral
-        return framed.isEmpty ? nil : image.cropping(to: pixels)
-    }
+    static func cut(_ picture: CGRect, from image: CGImage, showing shown: CGRect) -> CGImage? { image.captureCrop(picture.insetBy(dx: -margin, dy: -margin), in: shown)?.image }
 
     static func names(of pictures: [(ref: Int, frame: CGRect)], in image: CGImage, showing shown: CGRect, language: Locale.Language) async throws(AutomationError) -> [Self] {
         try await pictures.concurrentMap(maxConcurrent: 1) { picture throws(AutomationError) -> Self? in

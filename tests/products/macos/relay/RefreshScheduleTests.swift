@@ -18,7 +18,8 @@ struct RefreshScheduleTests {
     }
 
     private func wait(_ schedule: RefreshSchedule, after elapsed: TimeInterval = 0, resets: [TimeInterval] = [], signInEnds: [TimeInterval] = []) -> Duration? {
-        schedule.next(resets: resets.map((Date.testEpoch + elapsed).addingTimeInterval), signInEnds: signInEnds.map((Date.testEpoch + elapsed).addingTimeInterval), now: .testEpoch + elapsed)?.wait
+        let now = Date.testEpoch + elapsed
+        return schedule.next(resets: resets.map(now.addingTimeInterval), signInEnds: signInEnds.map(now.addingTimeInterval), now: now)?.wait
     }
 
     @Test(arguments: [(minutes: 1, rest: 5), (14, 5), (15, 15), (59, 15), (60, 30)]) func readsThinOutAfterTheMenuCloses(minutes: Int, rest: Int) {

@@ -22,26 +22,25 @@ public struct ScreenFrameInfo: Sendable {
     public let dirtyRects: [CGRect]
 
     public init?(_ sample: CMSampleBuffer) {
-        let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
-        switch (info?[.status] as? Int).flatMap(SCFrameStatus.init(rawValue:)) {
-        case let status?: self.status = status
-        case nil: return nil
+        let attachments = sample.sampleAttachments.first
+        func value(_ key: SCStreamFrameInfo) -> Any? { attachments?[.init(rawValue: key.rawValue as CFString)] }
+        let content = value(.contentRect)
+        let area = Self.rect(content)
+        switch ((value(.status) as? Int).flatMap(SCFrameStatus.init(rawValue:)), content, area) {
+        case (nil, _, _), (.complete?, .some, nil), (.started?, .some, nil): return nil
+        case (let status?, _, _): self.status = status
         }
-        screenRect = Self.rect(info?[.screenRect])
-        contentRect = Self.rect(info?[.contentRect])
-        scaleFactor = (info?[.scaleFactor] as? CGFloat).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        contentScale = (info?[.contentScale] as? CGFloat).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        displayTime = info?[.displayTime] as? UInt64
-        dirtyRects = (info?[.dirtyRects] as? [Any] ?? []).compactMap(Self.rect)
+        screenRect = Self.rect(value(.screenRect))
+        contentRect = area
+        scaleFactor = (value(.scaleFactor) as? CGFloat).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        contentScale = (value(.contentScale) as? CGFloat).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        displayTime = value(.displayTime) as? UInt64
+        dirtyRects = (value(.dirtyRects) as? [Any] ?? []).compactMap(Self.rect)
     }
 
     private static func rect(_ value: Any?) -> CGRect? {
-        switch value {
-        case let rect as CGRect: rect.isFiniteNonEmpty ? rect : nil
-        case let value as NSValue: value.rectValue.isFiniteNonEmpty ? value.rectValue : nil
-        case let fields as [String: Any]: CGRect(dictionaryRepresentation: fields as CFDictionary).flatMap { $0.isFiniteNonEmpty ? $0 : nil }
-        default: nil
-        }
+        let rect = value as? CGRect ?? (value as? [String: Any]).flatMap { fields in CGRect(dictionaryRepresentation: fields as CFDictionary) }
+        return rect.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
     }
 }
 
@@ -117,33 +116,36 @@ public struct StreamedWindowFrame: Sendable {
 
     public let scope: Scope
     public let info: ScreenFrameInfo
+    public let contentPixels: CGRect
     private let copier: Copier
     private let pixels: CVReadOnlyPixelBuffer
 
-    private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer, copier: Copier) { (self.scope, self.info, self.pixels, self.copier) = (scope, info, pixels, copier) }
+    private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer, copier: Copier) throws(WindowServerError) {
+        let extent = CGRect(origin: .zero, size: CGSize(pixels.size))
+        let density = info.scaleFactor ?? 1
+        contentPixels = info.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)).integral.intersection(extent) ?? extent
+        (self.scope, self.info, self.pixels, self.copier) = (scope, info, pixels, copier)
+        try WindowServerError.check(contentPixels.isFiniteNonEmpty && bounds.isFiniteNonEmpty ? .success : .illegalArgument)
+    }
 
     public init(_ sample: CMSampleBuffer, info: ScreenFrameInfo, scope: Scope, copier: Copier = Copier()) throws(WindowServerError) {
         switch sample.isValid && sample.dataReadiness == .ready ? sample.imageBuffer : nil {
-        case let source? where scope.bounds(for: info).isFiniteNonEmpty:
+        case let source?:
             nonisolated(unsafe) let pixels = source
-            self.init(scope: scope, info: info, pixels: unsafe CVReadOnlyPixelBuffer(unsafeBuffer: pixels), copier: copier)
-        case .some: throw WindowServerError(CGError.illegalArgument)
+            try self.init(scope: scope, info: info, pixels: unsafe CVReadOnlyPixelBuffer(unsafeBuffer: pixels), copier: copier)
         case nil: throw WindowServerError.absent
         }
     }
 
-    public func detached() throws(WindowServerError) -> Self { Self(scope: scope, info: info, pixels: try WindowServerError.catching { try copier.copy(pixels) }, copier: copier) }
+    public func detached() throws(WindowServerError) -> Self { try Self(scope: scope, info: info, pixels: WindowServerError.catching { try copier.copy(pixels) }, copier: copier) }
 
     public var surface: IOSurfaceRef? { pixels.withUnsafeBuffer { buffer in unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() } }
 
     public var bounds: CGRect { scope.bounds(for: info) }
 
-    public var contentPixels: CGRect { contentPixels(in: CGRect(origin: .zero, size: CGSize(pixels.size))) }
-
     public var image: CIImage {
         let raster = pixels.withUnsafeBuffer { buffer in CIImage(cvPixelBuffer: buffer) }
-        let content = contentPixels(in: raster.extent)
-        let crop = CGRect(x: content.minX, y: raster.extent.maxY - content.maxY, width: content.width, height: content.height)
+        let crop = contentPixels.flippedTopLeft(in: raster.extent)
         return crop == raster.extent ? raster : raster.cropped(to: crop)
     }
 
@@ -152,13 +154,8 @@ public struct StreamedWindowFrame: Sendable {
         let content = contentPixels
         let placing = CGAffineTransform(translationX: region.minX, y: region.minY).scaledBy(x: region.width / content.width, y: region.height / content.height).translatedBy(
             x: -content.minX, y: -content.minY)
-        let dirty = info.dirtyRects.map { $0.applying(placing).intersection(region) }.reduce(CGRect.null) { joint, rect in joint.union(rect) }
+        let dirty = info.dirtyRects.reduce(CGRect.null) { joint, rect in joint.union(rect.applying(placing).intersection(region)) }
         return dirty.isFiniteNonEmpty ? dirty : nil
     }
 
-    private func contentPixels(in extent: CGRect) -> CGRect {
-        let density = info.scaleFactor ?? 1
-        let region = info.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)).integral.intersection(extent)
-        return region.flatMap { $0.isFiniteNonEmpty ? $0 : nil } ?? extent
-    }
 }

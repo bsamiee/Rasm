@@ -47,7 +47,7 @@ extension KernelEffect {
         source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         let kernel = kernel(in: CGSize(width: source.width, height: source.height))
-        try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
+        try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
             try kernel.passes(from: input, into: output)
         }
     }
@@ -122,7 +122,9 @@ public struct EffectDraw: Sendable {
     private let reach: CGSize
     private let limit: (record: shader_limit, image: Image?)?
     private let inlineFailure: InlinePass.Requirement?
+}
 
+extension EffectDraw {
     public init(
         _ name: String, in library: ShaderLibrary, usage: Shader.UsageType, record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], images: [Image] = [],
         reach: CGSize = .zero, dithersColor: Bool = false, movesPixels: Bool = false, textureFunction: TextureFunction? = nil
@@ -141,38 +143,18 @@ public struct EffectDraw: Sendable {
             record: Self.bytes(of: record, before: payload), colors: colors, images: images.compactMap(\.self), reach: reach, limit: nil, inlineFailure: inlineFailure)
     }
 
-    internal init(_ function: some EffectFunction, bytes: Data) {
-        self.init(
-            library: EffectLibrary.shaderLibrary, textureFunction: function.textureName.map { TextureFunction($0, library: .bundle(EffectLibrary.bundle)) }, function: function, record: bytes,
-            colors: [], images: [], reach: .zero, limit: nil, inlineFailure: nil)
-    }
-
-    private init(
-        library: ShaderLibrary, textureFunction: TextureFunction?, function: any EffectFunction, record: Data, colors: [SIMD4<Float>], images: [Image], reach: CGSize,
-        limit: (record: shader_limit, image: Image?)?, inlineFailure: InlinePass.Requirement?
-    ) {
-        self.library = library
-        self.textureFunction = textureFunction
-        self.function = function
-        self.record = record
-        self.colors = colors
-        self.images = images
-        self.reach = reach
-        self.limit = limit
-        self.inlineFailure = inlineFailure
-    }
-
-    private static func bytes(of record: some BitwiseCopyable, before payload: Data) -> Data {
-        let bytes = Data(elements: [record])
-        return payload.isEmpty ? bytes : bytes + Data(count: (16 - bytes.count % 16) % 16) + payload
-    }
+    private static func bytes(of record: some BitwiseCopyable, before payload: Data) -> Data { payload.isEmpty ? Data(elements: [record]) : Data(padded: record, payload: payload) }
 
     private var shareImage: Bool { images.dropFirst().allSatisfy { $0 == images.first } }
 
     internal func limited(by limit: EffectLimit, at time: Double, in size: CGSize) -> Self {
-        Self(
-            library: library, textureFunction: textureFunction, function: function, record: record, colors: colors, images: images, reach: reach,
-            limit: (limit.record(at: time), limit.coverage.picture(in: size)?.image), inlineFailure: inlineFailure)
+        switch limit.mix {
+        case 0: .unchanged
+        default:
+            Self(
+                library: library, textureFunction: textureFunction, function: function, record: record, colors: colors, images: images, reach: reach,
+                limit: (limit.record(at: time), limit.usesPicture ? limit.coverage.picture(in: size)?.image : nil), inlineFailure: inlineFailure)
+        }
     }
 
     // --- [DRAWING]
@@ -231,7 +213,22 @@ extension CGSize { internal static func square(_ points: Float) -> Self { Self(w
 
 extension Set<Color> { internal static func stated(_ colors: Color?...) -> Self { Self(colors.compactMap(\.self)) } }
 
-extension Data { internal init(elements: [some BitwiseCopyable]) { self = elements.withUnsafeBytes { bytes in unsafe Data(bytes) } } }
+extension Data {
+    internal init(elements: [some BitwiseCopyable]) { self = elements.withUnsafeBytes { bytes in unsafe Data(bytes) } }
+
+    internal init(padded record: some BitwiseCopyable, payload: Data = Data()) {
+        self.init(elements: [record])
+        let alignment = MemoryLayout<metal_step_header>.stride
+        count += (alignment - count % alignment) % alignment
+        append(payload)
+    }
+
+    internal init(step: some BitwiseCopyable, payload: Data = Data()) {
+        let body = Data(padded: step, payload: payload)
+        self.init(elements: [metal_step_header(stride: UInt32(MemoryLayout<metal_step_header>.stride + body.count), reserved: (0, 0, 0))])
+        append(body)
+    }
+}
 
 extension shader_effect_frame {
     internal init(_ context: EffectContext, in format: MTLPixelFormat, size: Int) {

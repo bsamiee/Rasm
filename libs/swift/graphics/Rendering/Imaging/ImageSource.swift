@@ -1,4 +1,5 @@
 internal import AVFoundation
+internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
@@ -123,7 +124,7 @@ public enum ImageSource: Hashable, Sendable {
 
     private func auxiliaryKinds(listedIn contents: [CFString: Any]) -> Set<AuxiliaryImageKind> {
         let listed = contents[kCGImagePropertyAuxiliaryData] as? [[CFString: Any]] ?? []
-        return Set(listed.compactMap { entry in entry[kCGImagePropertyAuxiliaryDataType] as? String }.map { kind in AuxiliaryImageKind(kind as CFString) })
+        return Set(listed.lazy.compactMap { entry in entry[kCGImagePropertyAuxiliaryDataType] as? String }.map { kind in AuxiliaryImageKind(kind as CFString) })
     }
 
     public func auxiliaryData(ofType type: AuxiliaryImageKind, at requestedIndex: Int? = nil) throws(RenderingError) -> CFDictionary? {
@@ -151,11 +152,11 @@ public enum ImageSource: Hashable, Sendable {
         let isWhole = region == nil && colorSpace == nil
         func preview(_ revision: RasterRevision) async throws(RenderingError) -> CGImage {
             let layout: StreamingPixelLayout? = range.map { range in range.isExtended ? .rgba16Float : .rgba8 }
-            return try await revision.preview(maximumPixelDimension: maximumPixelDimension, in: region, layout: layout, colorSpace: colorSpace)
+            return try await revision.preview(maximumPixelDimension: maximumPixelDimension, in: region, layout: layout, colorSpace: colorSpace, within: memory)
         }
         switch self {
         case .movie(let url, let time):
-            let frame = try await Self.frame(of: url, at: time, longestSide: region == nil ? maximumPixelDimension : nil, range: range)
+            let frame = try await frame(of: url, at: time, longestSide: region == nil ? maximumPixelDimension : nil, range: range, within: memory)
             return try await isWhole ? frame : preview(RasterRevision(frame))
         case .file, .data:
             let source = try openSource()
@@ -173,7 +174,7 @@ public enum ImageSource: Hashable, Sendable {
         let version = fileVersion
         let revision: RasterRevision
         switch self {
-        case .movie(let url, let time): revision = try await RasterRevision(Self.frame(of: url, at: time, longestSide: nil, range: range))
+        case .movie(let url, let time): revision = try await RasterRevision(frame(of: url, at: time, longestSide: nil, range: range, within: memory))
         case .file, .data:
             let source = try openSource()
             let index = try index(requestedIndex, in: source)
@@ -192,36 +193,56 @@ public enum ImageSource: Hashable, Sendable {
         let properties = try properties(of: source, at: index).0
         let (width, height) = try size(in: properties)
         let embedded = allowsEmbedded ? contents(of: source, at: index)[kCGImagePropertyThumbnailImages] as? [[CFString: Any]] ?? [] : []
-        let matches = embedded.allSatisfy { picture in
-            let (wide, high) = (picture[kCGImagePropertyWidth] as? Int ?? 0, picture[kCGImagePropertyHeight] as? Int ?? 0)
-            return max(wide, high) >= longestSide && abs(wide * height - high * width) <= max(width, height)
+        let candidates = embedded.map { picture in
+            (width: picture[kCGImagePropertyWidth] as? Int ?? 0, height: picture[kCGImagePropertyHeight] as? Int ?? 0, bytesPerPixel: bytesPerPixel(in: picture, range: range))
         }
-        let suffices = matches && !embedded.isEmpty
-        let origin = suffices ? kCGImageSourceCreateThumbnailFromImageIfAbsent : kCGImageSourceCreateThumbnailFromImageAlways
-        _ = try (suffices ? nil : bytesPerPixel(in: properties, range: range)).map { depth throws(RenderingError) in try memory.admit(width: width, height: height, bytesPerPixel: depth) }
+        func load(_ sizes: [(width: Int, height: Int, bytesPerPixel: Int)], fromImage: Bool) throws(RenderingError) -> CGImage? {
+            try memory.admit(sizes)
+            try RenderingError.checkCancellation()
+            var options = decodeOptions(range)
+            options[kCGImageSourceCreateThumbnailWithTransform] = true
+            options[kCGImageSourceThumbnailMaxPixelSize] = longestSide
+            options[kCGImageSourceCreateThumbnailFromImageAlways] = fromImage
+            return CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary)
+        }
+        let sufficient = candidates.allSatisfy { wide, high, _ in
+            min(wide, high) > 0 && max(wide, high) >= longestSide && abs(Int128(wide) * Int128(height) - Int128(high) * Int128(width)) <= max(width, height)
+        }
+        let supplied: CGImage? =
+            switch candidates.count {
+            case 1... where sufficient: try load(candidates, fromImage: false)
+            default: nil
+            }
+        let thumbnail =
+            switch supplied {
+            case let image?: image
+            case nil: try read(load([(width, height, bytesPerPixel(in: properties, range: range))], fromImage: true))
+            }
         try RenderingError.checkCancellation()
-        var options = decodeOptions(range)
-        options[origin] = true
-        options[kCGImageSourceCreateThumbnailWithTransform] = true
-        options[kCGImageSourceThumbnailMaxPixelSize] = longestSide
-        let thumbnail = try read(CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary))
-        try RenderingError.checkCancellation()
+        try memory.admit(thumbnail)
         return thumbnail
     }
 
     private func pixels(of source: CGImageSource, at index: Int, range: DynamicRangeMode?, longestSide: Int?, in region: CGRect?, within memory: PixelBudget) throws(RenderingError) -> RasterRevision {
         let (properties, orientation) = try properties(of: source, at: index)
         let (width, height) = try size(in: properties)
-        try memory.admit(width: width, height: height, bytesPerPixel: bytesPerPixel(in: properties, range: range))
-        try RenderingError.checkCancellation()
         let isTurned = orientation.rawValue > CGImagePropertyOrientation.downMirrored.rawValue
         let bounds = CGRect(x: 0, y: 0, width: isTurned ? height : width, height: isTurned ? width : height)
         let shown = region.map(bounds.intersection) ?? bounds
         let gainMaps: Set<AuxiliaryImageKind> = [.hdrGainMap, .isoGainMap]
         let combinesGainMap = range != .sdr && !auxiliaryKinds(listedIn: contents(of: source, at: index)).isDisjoint(with: gainMaps)
+        let decoding = range ?? .edr(headroom: 1)
+        try memory.admit(width: width, height: height, bytesPerPixel: bytesPerPixel(in: properties, range: combinesGainMap ? decoding : range))
+        try RenderingError.checkCancellation()
         let (longer, shorter) = (max(shown.width, shown.height), min(shown.width, shown.height))
-        let factor = combinesGainMap ? nil : longestSide.flatMap { side in [8, 4, 2].first { factor in CGFloat(side * factor) <= longer && CGFloat(2 * factor) < shorter } }
-        var options = decodeOptions(range ?? .edr(headroom: 1))
+        let factor = (combinesGainMap ? nil : longestSide).flatMap { side -> Int? in
+            let requested = CGFloat(side)
+            return [8, 4, 2].first { (factor: Int) in
+                let scale = CGFloat(factor)
+                return requested * scale <= longer && 2 * scale < shorter
+            }
+        }
+        var options = decodeOptions(decoding)
         options[kCGImageSourceSubsampleFactor] = factor
         let pixels = try read(CGImageSourceCreateImageAtIndex(source, index, options as CFDictionary))
         let metadata = CGImageSourceCopyMetadataAtIndex(source, index, nil)
@@ -234,7 +255,8 @@ public enum ImageSource: Hashable, Sendable {
         let (right, top): (CGFloat, CGFloat) = (shown.maxX < bounds.maxX ? 1 : 0, shown.maxY < bounds.maxY ? 1 : 0)
         let unmixed = CGRect(x: reduced.minX + left, y: reduced.minY + bottom, width: reduced.width - left - right, height: reduced.height - bottom - top)
         let stated = pixels.width < width ? image.cropped(to: unmixed).clampedToExtent().transformed(by: scale).cropped(to: bounds) : image
-        let layout: StreamingPixelLayout = decoded.contentHeadroom > 1 || pixels.bitsPerComponent > 8 ? .rgba16Float : .rgba8
+        let layout: StreamingPixelLayout = decoded.contentHeadroom > 1 || pixels.bitsPerComponent > UInt8.bitWidth ? .rgba16Float : .rgba8
+        try memory.admit(pixels, as: layout)
         return try RasterRevision(stated, metadata: metadata, layout: layout, colorSpace: pixels.colorSpace)
     }
 
@@ -252,14 +274,11 @@ public enum ImageSource: Hashable, Sendable {
         let area = region.map(paper.intersection) ?? paper
         try RenderingError.require(area.hasFinitePixels, .region)
         let scale = longestSide.map { side in CGFloat(side) / max(area.width, area.height) } ?? 1
-        let (width, height): (Int, Int) =
-            switch (Int(exactly: (area.width * scale).rounded()), Int(exactly: (area.height * scale).rounded())) {
-            case (let width?, let height?): (max(1, width), max(1, height))
-            default: throw .unmet(.region)
-            }
-        try memory.admit(width: width, height: height, bytesPerPixel: MemoryLayout<UInt32>.size)
+        let (width, height) = try area.size.scaledPixels(by: scale)
+        let layout = StreamingPixelLayout.rgba8
+        try memory.admit(width: width, height: height, bytesPerPixel: layout.bytesPerPixel)
         let space = colorSpace.map { space in CGColorSpaceCreateCopyWithStandardRange(space) } ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        switch unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast)) {
+        switch unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: layout.bitsPerComponent, bytesPerRow: 0, space: space, bitmapInfo: layout.bitmapInfo) {
         case let context?:
             context.setFillColor(gray: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -272,22 +291,47 @@ public enum ImageSource: Hashable, Sendable {
         }
     }
 
-    @concurrent private static func frame(of url: URL, at time: Duration, longestSide: Int?, range: DynamicRangeMode?) async throws(RenderingError) -> CGImage {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+    @concurrent private func frame(of url: URL, at time: Duration, longestSide: Int?, range: DynamicRangeMode?, within memory: PixelBudget) async throws(RenderingError) -> CGImage {
+        let asset = AVURLAsset(url: url)
+        let failure: (NSError) -> RenderingError = { _ in Task.isCancelled ? .cancelled : .unreadableImage(url) }
+        let sizes: [CGSize] = try await RenderingError.bridging(as: failure) {
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            let track = try await read(tracks.async.first { track in try await track.load(.isEnabled) })
+            let descriptions = try await track.load(.formatDescriptions)
+            return switch descriptions.isEmpty {
+            case false: descriptions.map { $0.presentationDimensions() }
+            case true: [try await track.load(.naturalSize)]
+            }
+        }
+        let layout: StreamingPixelLayout = range?.isExtended == true ? .rgba16Float : .rgba8
+        try memory.admit(
+            sizes.map { size throws(RenderingError) in
+                let (width, height) = try size.fittedPixels(longestSide: longestSide ?? .max)
+                return (width, height, layout.bytesPerPixel)
+            })
+        try RenderingError.checkCancellation()
+        let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        generator.dynamicRangePolicy = range?.isExtended == true ? .matchSource : .forceSDR
+        generator.dynamicRangePolicy = layout == .rgba16Float ? .matchSource : .forceSDR
         generator.maximumSize = longestSide.map { side in CGSize(width: side, height: side) } ?? .zero
         let moment = CMTime(seconds: time / .seconds(1), preferredTimescale: CMTimeScale(NSEC_PER_SEC))
-        do { return try await generator.image(at: moment).image } catch { throw Task.isCancelled ? .cancelled : .unreadableImage(url) }
+        let frame = try await RenderingError.bridging(as: failure) { try await generator.image(at: moment).image }
+        try RenderingError.checkCancellation()
+        try memory.admit(frame, as: layout)
+        return frame
     }
 
     private func size(in properties: [CFString: Any]) throws(RenderingError) -> (width: Int, height: Int) {
         try (read(properties[kCGImagePropertyPixelWidth] as? Int), read(properties[kCGImagePropertyPixelHeight] as? Int))
     }
 
-    private func bytesPerPixel(in properties: [CFString: Any], range: DynamicRangeMode?) -> Int { 4 * max((properties[kCGImagePropertyDepth] as? Int ?? 8) / 8, range?.isExtended == true ? 2 : 1) }
+    private func bytesPerPixel(in properties: [CFString: Any], range: DynamicRangeMode?) -> Int {
+        let bits = max(1, properties[kCGImagePropertyDepth] as? Int ?? UInt8.bitWidth)
+        let layout: StreamingPixelLayout = range?.isExtended == true || bits > UInt8.bitWidth ? .rgba16Float : .rgba8
+        return max(layout.bytesPerPixel, SIMD4<UInt8>.scalarCount * (1 + (bits - 1) / UInt8.bitWidth))
+    }
 
     private func decodeOptions(_ range: DynamicRangeMode?) -> [CFString: Any] {
         var options: [CFString: Any] = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true]
@@ -323,8 +367,10 @@ public enum ImageSource: Hashable, Sendable {
             options[kCGImageDestinationMetadata] = metadata
             options[kCGImageDestinationMergeMetadata] = merging
         case .capture? where removingLocation:
-            try rewrite(to: url, removingLocation: true)
-            try Self.file(url).rewrite(to: url, edit)
+            try replaceFile(at: url) { staged throws(RenderingError) in
+                try rewrite(to: staged, removingLocation: true)
+                try Self.file(staged).rewrite(to: staged, edit)
+            }
             return
         case .capture(let orientation, let date)?:
             options[kCGImageDestinationOrientation] = orientation?.rawValue

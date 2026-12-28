@@ -2,7 +2,6 @@ internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 internal import NIOCore
-internal import NIOFoundationEssentialsCompat
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,22 +44,24 @@ struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
     mutating func decode(buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
         switch (framing, announced) {
         case (.lines, _): try line(in: &buffer)
-        case (.contentLength, nil):
-            switch try header(in: &buffer) {
-            case let length?: try body(of: length, in: &buffer)
-            case nil: nil
-            }
+        case (.contentLength, nil): try header(in: &buffer).flatMap { length throws(JSONRPCError) in try body(of: length, in: &buffer) }
         case (.contentLength, let length?): try body(of: length, in: &buffer)
         }
     }
 
-    mutating func decodeLast(buffer: inout ByteBuffer, seenEOF _: Bool) throws(JSONRPCError) -> ByteBuffer? {
+    mutating func decodeLast(buffer: inout ByteBuffer, seenEOF: Bool) throws(JSONRPCError) -> ByteBuffer? {
         let rest = try decode(buffer: &buffer)
-        return framing == .lines && rest == nil && buffer.readableBytes > 0 ? buffer.readSlice(length: buffer.readableBytes) : rest
+        switch (framing, rest) {
+        case (.lines, nil) where buffer.readableBytes > 0: return buffer.readSlice(length: buffer.readableBytes)
+        case (.contentLength, nil) where seenEOF && (announced != nil || buffer.readableBytes > 0):
+            throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "The input ended within a Content-Length frame")))
+        default: return rest
+        }
     }
 
     private mutating func line(in buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
-        let end = buffer.readableBytesView.dropFirst(scanned).firstIndex(of: UInt8(ascii: "\n")).map { index in index - buffer.readerIndex }
+        let scan = limit < buffer.readableBytes ? max(0, limit + 1) : buffer.readableBytes
+        let end = buffer.readableBytesView.prefix(scan).dropFirst(scanned).firstIndex(of: UInt8(ascii: "\n")).map { index in index - buffer.readerIndex }
         let length = min(end ?? buffer.readableBytes, splitsAtLimit ? limit : .max)
         try admit(length)
         switch (end, length == limit && splitsAtLimit) {
@@ -75,16 +76,20 @@ struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
     }
 
     private mutating func header(in buffer: inout ByteBuffer) throws(JSONRPCError) -> Int? {
-        let separator = "\r\n\r\n"
-        switch buffer.readableBytesView.dropFirst(max(0, scanned - separator.utf8.count)).firstRange(of: separator.utf8) {
+        let separator = Dialect.Framing.separator.utf8
+        let header = buffer.readableBytesView.prefix(max(0, limit)).dropFirst(max(0, scanned - separator.count))
+        switch header.firstRange(of: separator) {
         case nil:
             try admit(buffer.readableBytes)
             scanned = buffer.readableBytes
             return nil
         case let end?:
+            let size = end.upperBound - buffer.readerIndex
             scanned = 0
-            let fields = buffer.readString(length: end.upperBound - buffer.readerIndex)?.split(whereSeparator: \.isNewline).map { field in field.split(separator: ":", maxSplits: 1) }
-            let length = fields?.first { field in field.first?.lowercased() == "content-length" }?.last.flatMap { text in UInt32(text.trimmingCharacters(in: .whitespaces)) }
+            let fields = buffer.readString(length: size)?.split(whereSeparator: \.isNewline).map { field in field.split(separator: ":", maxSplits: 1) }
+            let length = fields?.first { field in field.first?.caseInsensitiveCompare(Dialect.Framing.lengthField) == .orderedSame }?.last.flatMap { text in
+                UInt32(text.trimmingCharacters(in: .whitespaces))
+            }
             switch length {
             case let length?: return Int(length)
             case nil: throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "A message header states no Content-Length")))
@@ -110,10 +115,19 @@ struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Dialect.Framing {
+    fileprivate static let lengthField = "Content-Length"
+    fileprivate static let separator = "\r\n\r\n"
+
     func framed(_ message: Data) -> ByteBuffer {
-        switch self {
-        case .lines: ByteBuffer(data: message + [UInt8(ascii: "\n")])
-        case .contentLength: ByteBuffer(data: Data("Content-Length: \(message.count)\r\n\r\n".utf8) + message)
-        }
+        let (header, trailer) =
+            switch self {
+            case .lines: ("", "\n")
+            case .contentLength: ("\(Self.lengthField): \(message.count)\(Self.separator)", "")
+            }
+        var frame = ByteBufferAllocator().buffer(capacity: header.utf8.count + message.count + trailer.utf8.count)
+        frame.writeString(header)
+        frame.writeBytes(message.bytes)
+        frame.writeString(trailer)
+        return frame
     }
 }

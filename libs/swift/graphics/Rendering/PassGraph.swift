@@ -102,13 +102,16 @@ public struct PassGraph: ~Copyable, ~Sendable {
 
     package func isPrepared(_ resource: any MTLAllocation) -> Bool { submittedHistory[ObjectIdentifier(resource)] != nil }
 
-    package mutating func prepare(_ resource: any MTLAllocation, onSubmission: @escaping @Sendable () -> Void, _ encode: (inout Self) throws(RenderingError) -> Void) throws(RenderingError) {
+    @discardableResult package mutating func prepare<Value>(
+        _ resource: any MTLAllocation, onSubmission: @escaping @Sendable () -> Void, _ encode: (inout Self) throws(RenderingError) -> Value
+    ) throws(RenderingError) -> Value? {
         let identity = ObjectIdentifier(resource)
         switch submittedHistory[identity] {
-        case .some: ()
+        case .some: return nil
         case nil:
-            try encode(&self)
+            let value = try encode(&self)
             submittedHistory[identity] = onSubmission
+            return value
         }
     }
 

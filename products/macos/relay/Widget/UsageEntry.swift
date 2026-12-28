@@ -12,6 +12,15 @@ public import WidgetKit
         public let fraction: Double
         public let resetsAt: Date?
         public let isCurrent: Bool
+
+        enum State { case previous, reset, current }
+
+        func state(at date: Date) -> State {
+            switch resetsAt {
+            case let reset? where reset <= date: .reset
+            case .some, nil: isCurrent ? .current : .previous
+            }
+        }
     }
 
     @MemberwiseInit(.public) public struct Account: Codable, Equatable, Identifiable, Sendable {
@@ -21,8 +30,6 @@ public import WidgetKit
         public let needsSignIn: Bool
         public let balance: String?
         public let meters: [Meter]
-
-        fileprivate var highest: Meter? { meters.lazy.filter(\.isCurrent).max { lhs, rhs in lhs.fraction < rhs.fraction } }
     }
 
     static let sample = Self(
@@ -40,11 +47,12 @@ public import WidgetKit
     public let accounts: [Account]
 
     var highest: (account: Account, meter: Meter)? {
-        let peaks: [(account: Account, meter: Meter)] = accounts.compactMap { account in account.highest.map { meter in (account: account, meter: meter) } }
-        return peaks.max { lhs, rhs in lhs.meter.fraction < rhs.meter.fraction }
+        let current = accounts.lazy.filter { !$0.needsSignIn }.flatMap { account in
+            let meters = account.meters.lazy.filter { $0.state(at: date) == .current }
+            return meters.map { meter in (account: account, meter: meter) }
+        }
+        return current.max { first, second in first.meter.fraction < second.meter.fraction }
     }
-
-    func dated(_ date: Date) -> Self { Self(date: date, accounts: accounts) }
 }
 
 public struct UsageFile: Sendable {
@@ -81,4 +89,8 @@ extension Double {
     }
 }
 
-extension [UsageEntry] { func timeline(at now: Date) -> Self { [(last { entry in entry.date <= now } ?? UsageEntry(date: now, accounts: [])).dated(now)] + filter { entry in entry.date > now } } }
+extension [UsageEntry] {
+    func current(at now: Date) -> UsageEntry { UsageEntry(date: now, accounts: last { $0.date <= now }?.accounts ?? []) }
+
+    func timeline(at now: Date) -> Self { [current(at: now)] + filter { $0.date > now } }
+}

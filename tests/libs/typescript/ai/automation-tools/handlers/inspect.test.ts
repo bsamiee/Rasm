@@ -5,6 +5,7 @@ import { InstanceEvent } from '@rasm/macos-automation/application/instance-event
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import type { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { Array, DateTime, Deferred, Duration, Effect, Fiber, Match, Number, Option, Ref, Result, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
@@ -16,7 +17,7 @@ const decodeTree = Schema.decodeUnknownEffect(Schema.Struct({ tree: Schema.Struc
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, installation, instance, open, storedControl, withSupervisor } = FakeApplication;
+const { container, control, entry, installation, instance, open, storedControl, window, withSupervisor } = FakeApplication;
 const opening = { action: 'open', application: instance.instance } as const;
 const swatches = (children: readonly ReturnType<typeof control>[]) => container(1, 'main', { title: 'Canvas', children: [control(5, 'palette', { text: 'Swatches', kind: 'collection', total: 29, children })] });
 const canvas = (...children: readonly InterfaceElement[]) => [container(1, 'main', { title: 'Canvas', children })];
@@ -38,6 +39,34 @@ const watched = Effect.fnUntraced(function* (first: InterfaceTree) {
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+it.effect('passes point inspection options to the server and returns XML as a resource', () =>
+    Effect.gen(function* () {
+        const requests = yield* Ref.make<readonly InterfaceQuery[]>([]);
+        const reference = { session: '550e8400-e29b-41d4-a716-446655440000', slot: 0 };
+        const xml = '<?xml version="1.0" encoding="UTF-8"?><hierarchy root="0" visited="1"/>';
+        const graph = { root: reference, unbound: 0, nodes: [], xml };
+        const answer = { matches: [], visited: 1, limits: [] };
+        const { call } = yield* open({ client: { query: ({ query }) => Ref.update(requests, Array.append(query)).pipe(Effect.as({ ...answer, inspection: query.inspection?.xml === undefined ? { root: reference, unbound: 0, nodes: [] } : graph })) } });
+        yield* call('applications', opening);
+        const point = { at: [150, 245], in: window.number, space: 'screen' } as const;
+        const inspection = { attributes: [], details: [], relationships: ['AXChildren'], maxDepth: 2, arrayOffsets: { AXChildren: 2 }, xml: 'metadata' } as const;
+        const omitted = yield* call('inspect', point);
+        const { value, content } = yield* call('inspect', { ...point, inspection });
+        const root: InterfaceQuery['root'] = { _tag: 'point', at: point.at, window: window.number };
+        assert.deepStrictEqual(yield* Ref.get(requests), [
+            { root, inspection: {} },
+            { root, inspection },
+        ]);
+        const projected = { root: reference, unbound: 0, nodes: [], visited: 1, limits: [], window: window.number, at: point.at };
+        assert.deepStrictEqual(omitted.value['inspection'], projected);
+        assert.deepStrictEqual(value['inspection'], projected);
+        assert.deepStrictEqual(
+            content.filter(({ type }) => type === 'resource'),
+            [{ type: 'resource', resource: { uri: `urn:uuid:${reference.session}#${reference.slot}`, mimeType: 'application/xml', text: xml } }],
+        );
+    }),
+);
 
 it.effect('continues a collection after the rows actually read, and names no next row past its total', () =>
     Effect.gen(function* () {

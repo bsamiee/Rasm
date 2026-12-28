@@ -36,7 +36,7 @@ const openCatalog = Effect.fnUntraced(function* <E extends Error = never>(
     yield* offer(initial);
     yield* Queue.offer(pushes, AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(instances) }));
     const handlers = AutomationRpcs.toLayer({
-        ...Struct.Record(['installationsOpening', 'dictionary', 'pasteboard', 'watch', 'release', 'activate', 'quit', 'interface', 'query', 'actions', 'intern', 'act', 'execute', 'capture', 'screen', 'scale', 'diagnostics'], () => Effect.die(new Error('unexpected host call'))),
+        ...Struct.Record(['installationsOpening', 'dictionary', 'pasteboard', 'watch', 'release', 'activate', 'quit', 'interface', 'query', 'intern', 'act', 'execute', 'capture', 'screen', 'scale', 'diagnostics'], () => Effect.die(new Error('unexpected host call'))),
         launch: () => Stream.die(new Error('unexpected launch')),
         subscribe: () => Stream.fromQueue(pushes).pipe(Stream.mapEffect((event) => Effect.orDie(encodeEvent(event)))),
         installations: ({ name }) => Effect.as(Ref.update(searchCount, Number.increment), listing(additional.filter((row) => row.name === name || row.identifier === name))),

@@ -3,6 +3,7 @@ internal import Concurrency
 public import Denoising
 internal import Dispatch
 public import Foundation
+internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
@@ -90,36 +91,30 @@ public struct Denoiser: Sendable {
         try RenderingError.require(([output] + inputs).allSatisfy { !$0.isFramebufferOnly && $0.storageMode != .memoryless }, .framebufferAccess)
         try RenderingError.require(output.pixelFormat == image.pixelFormat, .pixelFormat(output.pixelFormat))
         try RenderingError.require(albedo != nil || (normal == nil && !cleanAuxiliary), .parameters)
-        let layout = try inputs.map { texture throws(RenderingError) -> (format: metal_pixel_format, row: Int, bytes: Int) in
+        let region = MTLRegionMake2D(0, 0, image.width, image.height)
+        let layout = try inputs.map { texture throws(RenderingError) -> (format: metal_pixel_format, row: Int, bytes: Int, alignment: Int) in
             switch metal_pixel_format(texture: texture.pixelFormat) {
             case let format?:
-                let row = texture.width * format.bytesPerPixel
-                return (format, row, row * texture.height)
+                let block = pixel_layout(format: texture.pixelFormat, options: []).block
+                let transfer = pixel_transfer(block: block, extent: region.size, rowStride: 0, imageStride: .init(packing: .tight, bytes: 0))
+                return (format, transfer.row_stride, transfer.required_bytes, block.bytes)
             case nil: throw .unmet(.pixelFormat(texture.pixelFormat))
             }
         }
-        let alignment = layout.map(\.format.bytesPerPixel).max() ?? 1
-        let copies = layout.reduce(into: (end: 0, offsets: [Int]())) { plan, plane in
-            let offset = (plan.end + alignment - 1) / alignment * alignment
-            plan.offsets.append(offset)
-            plan.end = offset + plane.bytes
-        }
+        let alignment = layout.lazy.map(\.alignment).max() ?? 1
+        let ends = layout.reductions(0) { end, plane in (end + alignment - 1) / alignment * alignment + plane.bytes }
         func allocate(_ bytes: Int) throws(RenderingError) -> any MTLBuffer { try device.buffer(of: UInt8.self, count: bytes, options: [.storageModePrivate, .hazardTrackingModeTracked]) }
-        let (planes, buffers): ([Plane], [any MTLBuffer]) =
-            switch copies.end <= device.maxBufferLength {
-            case true:
-                try { () throws(RenderingError) -> ([Plane], [any MTLBuffer]) in
-                    let buffer = try allocate(copies.end)
-                    let planes = zip(layout, copies.offsets).map { plane, offset in Plane(buffer: buffer, format: plane.format, byteOffset: UInt64(offset), rowBytes: UInt64(plane.row)) }
-                    return (planes, [buffer])
-                }()
-            case false:
-                try { () throws(RenderingError) -> ([Plane], [any MTLBuffer]) in
-                    let planes = try layout.map { plane throws(RenderingError) in Plane(buffer: try allocate(plane.bytes), format: plane.format, rowBytes: UInt64(plane.row)) }
-                    return (planes, planes.map(\.buffer))
-                }()
-            }
-        let region = MTLRegionMake2D(0, 0, image.width, image.height)
+        let planes: [Plane]
+        let buffers: [any MTLBuffer]
+        switch ends[layout.count] {
+        case let bytes where bytes <= device.maxBufferLength:
+            let buffer = try allocate(bytes)
+            planes = zip(layout, ends.dropFirst()).map { plane, end in Plane(buffer: buffer, format: plane.format, byteOffset: UInt64(end - plane.bytes), rowBytes: UInt64(plane.row)) }
+            buffers = [buffer]
+        default:
+            planes = try layout.map { plane throws(RenderingError) in Plane(buffer: try allocate(plane.bytes), format: plane.format, rowBytes: UInt64(plane.row)) }
+            buffers = planes.map(\.buffer)
+        }
         let upload = Pass.encode(label: "Denoiser.Upload", reads: inputs, writes: buffers, stages: .blit) { scope in
             zip(inputs, planes).forEach { texture, plane in
                 scope.encoder.copy(
@@ -210,12 +205,7 @@ extension metal_pixel_format {
         }
     }
 
-    public var bytesPerPixel: Int {
-        switch self {
-        case .float4: MemoryLayout<SIMD4<Float>>.stride
-        case .half4: MemoryLayout<SIMD4<UInt16>>.stride
-        }
-    }
+    public var bytesPerPixel: Int { pixel_layout(format: metalPixelFormat, options: []).block.bytes }
 }
 
 @safe private final class DenoiserHandle: Sendable {

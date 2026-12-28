@@ -107,10 +107,7 @@ public struct PowerSources: Equatable, Sendable {
 
 extension PowerSources.Source {
     init(_ description: [String: Any]) throws(HostError) {
-        func field<Value>(_ key: String) throws(HostError) -> Value {
-            let query = HostQuery.powerSourceField(key)
-            return try query.decode(query.require(description[key]))
-        }
+        func field<Value>(_ key: String) throws(HostError) -> Value { try HostQuery.powerSourceField(key).decode(description[key]) }
         func time(_ key: String) -> Duration? { (description[key] as? Int).flatMap { minutes in (0...Int.max / 60).contains(minutes) ? .seconds(60 * minutes) : nil } }
         let named: String = try field(kIOPSTypeKey)
         let type: Kind =
@@ -151,10 +148,8 @@ extension PowerSources {
     }
 
     private static func descriptions(in info: CFTypeRef) throws(HostError) -> [[String: Any]] {
-        let list: [AnyObject] = try unsafe HostQuery.powerSourceList.decode(HostQuery.powerSourceList.require(IOPSCopyPowerSourcesList(info)?.takeRetainedValue()))
-        return try list.map { source throws(HostError) in
-            try unsafe HostQuery.powerSourceDescription.decode(HostQuery.powerSourceDescription.require(IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue()))
-        }
+        let list: [AnyObject] = try unsafe HostQuery.powerSourceList.decode(IOPSCopyPowerSourcesList(info)?.takeRetainedValue())
+        return try list.map { source throws(HostError) in try unsafe HostQuery.powerSourceDescription.decode(IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue()) }
     }
 
     init(

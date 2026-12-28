@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -39,11 +40,11 @@ public struct ImageNetwork: Sendable {
         }
 
         func record(after previous: Int) throws(RenderingError) -> Neural_pass {
-            let pictures = guides + previous
+            let pictures = Int128(guides) + Int128(previous)
             let most = Int(neural_pictures)
             try RenderingError.require(
-                (1...most).contains(pictures) && guides >= 0 && (1...min(most, width / 4)).contains(targets) && [32, 64].contains(width) && (0..<Int(neural_products)).contains(hidden) && side % 2 == 1
-                    && (1...9).contains(side) && (!weighs || side * side <= width) && [negativeSlope, spacing, narrowing, widening, kept].allSatisfy { $0.isFinite && $0 >= 0 }
+                pictures > 0 && pictures <= most && guides >= 0 && [32, 64].contains(width) && (1...min(most, width / 4)).contains(targets) && (0..<Int(neural_products)).contains(hidden)
+                    && side % 2 == 1 && (1...9).contains(side) && (!weighs || side * side <= width) && [negativeSlope, spacing, narrowing, widening, kept].allSatisfy { $0.isFinite && $0 >= 0 }
                     && weights.allSatisfy(\.isFinite), .parameters)
             var record = Neural_pass(
                 network: .init(inputs: 0, width: UInt32(width), hidden: UInt32(hidden), slope: negativeSlope), pictures: UInt32(pictures), targets: UInt32(targets), side: UInt32(side),
@@ -69,7 +70,7 @@ public struct ImageNetwork: Sendable {
     public init(layers: [Layer]) throws(RenderingError) {
         try RenderingError.require(!layers.isEmpty, .parameters)
         self.layers = layers
-        records = try zip(layers, [0] + layers.map(\.targets)).map { layer, previous throws(RenderingError) in try layer.record(after: previous) }
+        records = try zip(layers, chain(CollectionOfOne(0), layers.lazy.map(\.targets))).map { layer, previous throws(RenderingError) in try layer.record(after: previous) }
     }
 
     // --- [PASSES]
@@ -77,13 +78,14 @@ public struct ImageNetwork: Sendable {
     public func passes(from guides: [any MTLTexture], into targets: [any MTLTexture]) throws(RenderingError) -> [Pass] {
         try RenderingError.require(!targets.isEmpty && targets.count == layers.last?.targets && layers.allSatisfy { $0.guides <= guides.count }, .parameters)
         let (target, slots) = (targets[0], Int(neural_pictures))
-        try ImageGPU.requireMatchingExtent(targets, target)
-        _ = try targets.map { output throws(RenderingError) in try ImageGPU.requireDisjoint(guides, from: output) }
-        let group = MTLSize(width: 8, height: 4, depth: 1)
+        try ImageGPU.requireMatchingExtent(targets, target, sampling: guides)
+        try RenderingError.require(!StorageIdentity.overlaps(guides.flatMap { StorageIdentity.regions(of: $0) }, targets.flatMap { StorageIdentity.regions(of: $0) }), .disjointStorage)
+        let group = MTLSize(width: Int(neural_group_width), height: Int(neural_group_height), depth: 1)
         let grid = Pass.Grid.threadgroups(MTLSize(width: 1 + (target.width - 1) / group.width, height: 1 + (target.height - 1) / group.height, depth: 1), threadsPerThreadgroup: group)
         let held = try layers.dropLast().map { layer throws(RenderingError) in try (0..<layer.targets).map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) } }
-        func filled(_ textures: [any MTLTexture]) -> Pass.Argument { .textures(textures + Array(repeating: nil, count: slots - textures.count)) }
-        return try zip(zip(layers, records), zip([[]] + held, held + [targets])).map { stage, pictures throws(RenderingError) in
+        func filled(_ textures: [any MTLTexture]) -> Pass.Argument { .textures(textures + repeatElement(nil, count: slots - textures.count)) }
+        let pictures = [[]] + held + [targets]
+        return try zip(zip(layers, records), pictures.adjacentPairs()).map { stage, pictures throws(RenderingError) in
             let ((layer, record), (previous, written)) = (stage, pictures)
             let stored = try target.device.buffer(of: Float16.self, count: Int(neural_stored_count(record.network)), options: .storageModePrivate, label: "Network.Weights")
             let weights = try target.device.buffer(copying: layer.weights.span)
@@ -95,7 +97,7 @@ public struct ImageNetwork: Sendable {
                     "neural_pass",
                     bindings: [
                         .texture(0): filled(written), .texture(slots): filled(Array(guides.prefix(layer.guides)) + previous), .buffer(0): .value(record), .buffer(1): .buffer(stored),
-                        .threadgroupMemory(0): .threadgroupMemory((Int(neural_scratch_bytes(record)) + 15) & ~15)
+                        .threadgroupMemory(0): .threadgroupMemory(Int(neural_scratch_bytes(record)))
                     ], library: .rendering, constants: [Int(neural_constant_width.rawValue): .uint32(record.network.width), Int(neural_constant_weighs.rawValue): .bool(layer.weighs)], grid: grid)
             ]
         }.flatMap(\.self)
@@ -103,11 +105,10 @@ public struct ImageNetwork: Sendable {
 
     public func graded(_ source: any MTLTexture, thumbnail: any MTLTexture, by grade: Grade, grid: SIMD2<Int> = SIMD2(16, 16), into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
+        let slices = layers.last?.targets ?? 0
         try RenderingError.require(
             grid.x > 0 && grid.y > 0 && (grade.range.upperBound - grade.range.lowerBound).isNormal && grade.stops.lowerBound.isFinite && grade.stops.upperBound.isFinite
-                && (0...1).contains(grade.strength) && [grade.luminance.x, grade.luminance.y, grade.luminance.z].allSatisfy(\.isFinite)
-                && layers.last.map { $0.targets >= 4 && $0.targets.isMultiple(of: 2) } ?? false, .parameters)
-        let slices = layers.last?.targets ?? 0
+                && (0...1).contains(grade.strength) && [grade.luminance.x, grade.luminance.y, grade.luminance.z].allSatisfy(\.isFinite) && slices >= 4 && slices.isMultiple(of: 2), .parameters)
         let layout = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: grid.x, height: grid.y, mipmapped: false)
         (layout.textureType, layout.arrayLength, layout.storageMode, layout.usage) = (.type2DArray, slices, .private, [.shaderRead, .shaderWrite])
         let lattice = try target.device.texture(layout)

@@ -19,6 +19,8 @@ internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [RECORDING]
+
 public enum Recording: Sendable {
     public enum Unrecorded: Sendable {
         case run
@@ -42,15 +44,13 @@ public enum Recording: Sendable {
         case window(CGWindowID)
 
         init(_ wanted: Set<CGWindowID>, over area: CGRect, on displays: [CGRect], among stack: [InstanceState.Window]) {
-            let shown = stack.filter(\.onScreen)
-            let ahead = wanted.count == 1 ? shown.prefix { row in !wanted.contains(row.number) } : shown[...]
-            let isMixed = ahead.contains { row in !wanted.contains(row.number) && row.frame.intersects(area) }
-            let isWhole = shown.contains { row in wanted.contains(row.number) } && displays.count(where: area.intersects) == 1
+            let sole = wanted.count == 1 ? wanted.first : nil
+            let first = sole.flatMap { number in stack.firstIndex { row in row.onScreen && row.number == number } }
+            let intersecting = displays.lazy.filter(area.intersects).prefix(2)
             self =
-                switch (wanted.first, wanted.count == 1 && !isWhole, isMixed) {
-                case (let sole?, true, _): .window(sole)
-                case (_, _, true): .windows
-                case (_, _, false): .application
+                switch sole {
+                case let number? where first == nil || intersecting.count != 1 || intersecting.first?.contains(area) != true: .window(number)
+                default: stack[..<(first ?? stack.endIndex)].contains { row in row.onScreen && !wanted.contains(row.number) && row.frame.intersects(area) } ? .windows : .application
                 }
         }
     }
@@ -96,7 +96,9 @@ public enum Recording: Sendable {
     }
 }
 
-private struct HostTime: Sendable {
+// --- [FRAME_SELECTION]
+
+private struct RecordingClock: Sendable {
     private let anchor = (date: Date.now, time: CMClock.hostTimeClock.time)
 
     var now: Date { date(of: CMClock.hostTimeClock.time) }
@@ -109,10 +111,10 @@ private struct HostTime: Sendable {
     }
 }
 
-private struct Sample: Sendable {
+private struct WindowFrameSample: Sendable {
     let frame: StreamedWindowFrame
     let at: Date
-    var changed: CGRect
+    let changed: CGRect
 }
 
 private struct RecordedFrame: Sendable {
@@ -120,53 +122,72 @@ private struct RecordedFrame: Sendable {
     let at: Date
     let bounds: CGRect
     let changed: CGRect?
-
-    init(_ sample: Sample) async throws(AutomationError) {
-        let raster = sample.frame.image
-        let space = raster.colorSpace.flatMap { space in space.model == .rgb && space.supportsOutput ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
-        let region = sample.changed.intersection(sample.frame.bounds)
-        image = try await AutomationError.catching { try await CapturePlan.imageContext.cgImage(of: raster, in: raster.extent, format: .RGBA8, colorSpace: space) }
-        at = sample.at
-        bounds = sample.frame.bounds
-        changed = region.isEmpty ? nil : region
-    }
-
-    init(image: CGImage, at: Date, bounds: CGRect, changed: CGRect?) { (self.image, self.at, self.bounds, self.changed) = (image, at, bounds, changed) }
 }
 
-private struct Selection: Sendable {
+extension RecordedFrame {
+    init(_ sample: WindowFrameSample, viewport: CGRect?, longestSide: Capture.LongestSide?) async throws(AutomationError) {
+        let raster = sample.frame.image
+        let space = raster.colorSpace.flatMap { space in space.model == .rgb && space.supportsOutput ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
+        let source = sample.frame.bounds
+        let region = viewport?.offsetBy(dx: source.minX, dy: source.minY) ?? source
+        let extent = raster.extent
+        let crop =
+            switch region.capturePixels(in: source, size: extent.size, aligning: .alignAllEdgesInward) {
+            case let crop?: crop
+            case nil: throw AutomationError.outsideWindow
+            }
+        let pixels = crop.pixels.flippedTopLeft(in: CGRect(origin: .zero, size: extent.size)).offsetBy(dx: extent.minX, dy: extent.minY)
+        let image = try await AutomationError.catching {
+            let clipped = raster.cropped(to: pixels)
+            let result = try longestSide.map { try clipped.fitted(longestSide: $0.rawValue).image } ?? clipped
+            return try await CapturePlan.imageContext.cgImage(of: result, in: result.extent, format: .RGBA8, colorSpace: space)
+        }
+        let dirty = sample.changed.intersection(crop.frame)
+        self.init(image: image, at: sample.at, bounds: crop.frame, changed: dirty.isEmpty ? nil : dirty)
+    }
+}
+
+private struct KeyFrameSelection: Sendable {
     let windows: [CGWindowID]
     let document: URL?
     let limit: Int
-    let time: HostTime
+    let time: RecordingClock
+    let viewport: CGRect?
+    let longestSide: Capture.LongestSide?
     var kept: [RecordedFrame]
-    var pending: Sample?
+    var lastBounds: CGRect
+    var pending: WindowFrameSample?
     var markers: [Recording.KeyFrame.Marker] = []
 
     mutating func take(_ change: CaptureStream.Change) async throws(AutomationError) {
-        switch change.frame {
-        case let frame?:
-            let dirty = change.changed ?? frame.bounds
-            let joint = pending.map { previous in previous.frame.bounds == frame.bounds ? dirty.union(previous.changed).intersection(frame.bounds) : frame.bounds }
-            let shown = time.date(of: frame)
-            pending = Sample(frame: frame, at: max(shown, pending?.at ?? kept.last?.at ?? shown), changed: joint ?? dirty)
-        case nil: ()
+        pending =
+            change.frame.flatMap { frame -> WindowFrameSample? in
+                let bounds = frame.bounds
+                let visible = viewport?.offsetBy(dx: bounds.minX, dy: bounds.minY) ?? bounds
+                let dirty =
+                    switch change.changed {
+                    case let region? where (pending?.frame.bounds ?? lastBounds) == bounds: region.intersection(visible).union(pending?.changed ?? .null)
+                    default: bounds
+                    }
+                let shown = time.date(of: frame)
+                return dirty.isEmpty ? nil : WindowFrameSample(frame: frame, at: max(shown, pending?.at ?? kept.last?.at ?? shown), changed: dirty)
+            } ?? pending
+        switch change.isSettled {
+        case true: try await settle()
+        case false: ()
         }
-        let settled = change.isSettled ? pending.take() : nil
-        try await retain(settled)
     }
 
-    mutating func retain(_ sample: Sample?) async throws(AutomationError) {
-        let shown: RecordedFrame? =
-            switch sample {
-            case let sample?: try await RecordedFrame(sample)
-            case nil: nil
-            }
-        switch shown {
-        case nil: ()
-        case let frame? where kept.count < limit: kept.append(frame)
-        case let frame?:
-            kept.append(frame)
+    mutating func settle() async throws(AutomationError) {
+        switch pending.take() {
+        case nil: return
+        case let sample?:
+            kept.append(try await RecordedFrame(sample, viewport: viewport, longestSide: longestSide))
+            lastBounds = sample.frame.bounds
+        }
+        switch kept.count {
+        case ...limit: return
+        default:
             let eligible = kept.indices.dropFirst(limit > 1 ? 1 : 0).dropLast()
             let index =
                 eligible.min { first, second in
@@ -184,13 +205,8 @@ private struct Selection: Sendable {
     func frames(activation: ApplicationSession.ActivationState?) -> [Recording.KeyFrame] {
         let owners = Dictionary(grouping: markers.sorted { first, second in first.at < second.at }) { marker in max(kept.partitioningIndex { shown in shown.at > marker.at } - 1, kept.startIndex) }
         return kept.indexed().map { index, shown in
-            let pixel = CGAffineTransform(scaleX: CGFloat(shown.image.width) / shown.bounds.width, y: CGFloat(shown.image.height) / shown.bounds.height).translatedBy(
-                x: -shown.bounds.minX, y: -shown.bounds.minY)
-            let region =
-                (index == kept.indices.last ? nil : shown.changed).map { change in
-                    change.applying(pixel).integral.intersection(CGRect(x: 0, y: 0, width: shown.image.width, height: shown.image.height))
-                } ?? .null
-            let (image, frame) = shown.image.cropping(to: region).map { image in (image, region.applying(pixel.inverted())) } ?? (shown.image, shown.bounds)
+            let change = index == kept.indices.last ? nil : shown.changed
+            let (image, frame) = change.flatMap { shown.image.captureCrop($0, in: shown.bounds) } ?? (shown.image, shown.bounds)
             return Recording.KeyFrame(
                 at: shown.at, changed: shown.changed, screenshot: Capture(image: image, frame: frame, windows: windows, document: document, activation: index == kept.startIndex ? activation : nil),
                 markers: owners[index] ?? [])
@@ -211,14 +227,14 @@ extension ApplicationSession {
             try requireOpen()
             try await LoginSession.require()
             return try await Capture.granted { () async throws(AutomationError) in
-                try await presenting(options.source.element.map { ref in [ref] } ?? [], foreground: nil) { _ async -> Result<Selection, AutomationError> in
-                    await Result { () async throws(AutomationError) -> Selection in
+                try await withCaptureSource(options.source) { () async -> Result<KeyFrameSelection, AutomationError> in
+                    await Result { () async throws(AutomationError) -> KeyFrameSelection in
                         let requested = options.source.windows.map { numbers in Array(numbers.uniqued()) }
-                        let content = try await CapturePlan.shareable(onScreenWindowsOnly: requested?.count != 1)
+                        let content = try await CapturePlan.shareable(onScreenWindowsOnly: requested.map { $0.count != 1 } ?? (options.source.element == nil && options.source.region?.window == nil))
                         let plans: [CapturePlan] =
                             switch requested {
                             case .some: []
-                            case nil: try await capturePlan(options.source, showing: false, content: content).map { plan throws(AutomationError) in try plan.get() }
+                            case nil: try await capturePlan(options.source, showing: hasOpenMenus(), content: content).map { plan throws(AutomationError) in try plan.get() }
                             }
                         let windows = requested ?? Array(plans.flatMap(\.windows).uniqued())
                         let label = "\(SCStream.self) of \(windows.map { number in "window \(number)" }.formatted(.list(type: .and)))"
@@ -226,42 +242,46 @@ extension ApplicationSession {
                         let owners = Dictionary(plans.flatMap { plan in plan.windows.map { number in (number, plan.ownerPID) } }) { first, _ in first }
                         let recorded = Set(owners.values).union([pid])
                         let selected = content.windows.filter { window in wanted.contains(window.windowID) && window.owningApplication?.processID == (owners[window.windowID] ?? pid) }
-                        let area = (requested == nil ? plans.map(\.frame) : selected.map(\.frame)).reduce(CGRect.null) { joint, frame in joint.union(frame) }
+                        let frames = requested.map { _ in selected.map(\.frame) } ?? plans.map(\.frame)
+                        let area = frames.reduce(CGRect.null) { joint, frame in joint.union(frame) }
                         let displays = content.displays.filter { display in display.frame.intersects(area) }
                         let framing = try Recording.Framing(
                             wanted, over: area, on: displays.map(\.frame), among: InstanceState.Window.listed(in: connection, reading: []) { row in recorded.contains(row.owner) })
-                        let region = { (display: SCDisplay) in (scope: StreamedWindowFrame.Scope.region(area.intersection(display.frame)), origin: Optional(display.frame.origin)) }
-                        let (filter, (scope, origin)): (SCContentFilter, (scope: StreamedWindowFrame.Scope, origin: CGPoint?)) =
+                        let (filter, display, viewport): (SCContentFilter, SCDisplay?, CGRect?) =
                             switch (selected.first, selected.count == wanted.count, framing, displays.first, displays.count) {
                             case (nil, _, _, _, _), (_, false, _, _, _): throw .absent
-                            case (let window?, true, .window, _, _): (SCContentFilter(desktopIndependentWindow: window), (.window(window.windowID, initialBounds: window.frame), nil))
+                            case (let window?, true, .window, _, _) where requested == nil:
+                                switch (options.movie, displays.count) {
+                                case (.some, 2...): throw .spansDisplays
+                                case (.some, _) where displays.first?.frame.contains(area) != true: throw .outsideDisplays
+                                case (.some, _): throw .noBackingStore
+                                case (nil, _): (SCContentFilter(desktopIndependentWindow: window), nil, area.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY))
+                                }
+                            case (let window?, true, .window, _, _): (SCContentFilter(desktopIndependentWindow: window), nil, nil)
                             case (_, true, _, nil, _): throw .outsideDisplays
-                            case (_, true, .windows, let display?, 1): (SCContentFilter(display: display, including: selected), region(display))
-                            case (_, true, .application, let display?, 1):
+                            case (_, true, .application, let display?, 1) where requested != nil:
                                 (
                                     SCContentFilter(display: display, excludingApplications: content.applications.filter { running in !recorded.contains(running.processID) }, exceptingWindows: []),
-                                    region(display)
+                                    display, nil
                                 )
+                            case (_, true, _, let display?, 1): (SCContentFilter(display: display, including: selected), display, nil)
                             case (_, true, _, .some, _): throw .spansDisplays
                             }
-                        let shown = scope.bounds(for: nil)
+                        let shown = display.map { area.intersection($0.frame) } ?? selected.first?.frame ?? filter.contentRect
                         let size =
-                            switch fittedPixelSize(for: shown, at: CGFloat(filter.pointPixelScale), longestSide: options.longestSide?.rawValue) {
+                            switch fittedPixelSize(for: shown, at: CGFloat(filter.pointPixelScale), longestSide: viewport == nil ? options.longestSide?.rawValue : nil) {
                             case let size?: size
                             case nil: throw AutomationError(CGError.illegalArgument)
                             }
                         let configuration = SCStreamConfiguration()
                         configuration.width = size.width
                         configuration.height = size.height
-                        configuration.queueDepth = 8
                         configuration.showsCursor = false
                         configuration.includeChildWindows = false
-                        switch origin {
-                        case let origin?:
-                            configuration.sourceRect = shown.offsetBy(dx: -origin.x, dy: -origin.y)
-                            configuration.ignoreShadowsDisplay = true
-                        case nil: configuration.ignoreShadowsSingleWindow = true
-                        }
+                        configuration.ignoreGlobalClipSingleWindow = true
+                        configuration.ignoreShadowsSingleWindow = true
+                        configuration.ignoreShadowsDisplay = true
+                        configuration.sourceRect = display.map { shown.offsetBy(dx: -$0.frame.minX, dy: -$0.frame.minY) } ?? .zero
                         let movie = try options.movie.map { url throws(AutomationError) in
                             let file = SCRecordingOutputConfiguration()
                             let type = UTType(filenameExtension: url.pathExtension)
@@ -275,31 +295,36 @@ extension ApplicationSession {
                         }
                         let activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: label)
                         defer { ProcessInfo.processInfo.endActivity(activity) }
-                        let time = HostTime()
+                        let time = RecordingClock()
                         let marks = Mutex<[Recording.KeyFrame.Marker]>([])
                         let bound = policy.recordingTimeout
-                        var consumed = Result<Selection, AutomationError>.failure(.cancelled)
+                        var consumed = Result<KeyFrameSelection, AutomationError>.failure(.cancelled)
                         let streamed = await Result { () async throws(WindowServerError) in
                             try await CaptureService.stream(filter, configuration: configuration, recording: movie) { stream async throws(WindowServerError) in
-                                consumed = await Result { () async throws(AutomationError) -> Selection in
-                                    let opening = try await Task.withDeadline(in: bound) { () async throws(AutomationError) -> RecordedFrame? in
+                                consumed = await Result { () async throws(AutomationError) -> KeyFrameSelection in
+                                    let opening = try await Task.withDeadline(in: bound) { () async throws(AutomationError) -> (RecordedFrame, CGRect)? in
                                         let shown = try await AutomationError.catching { try await stream.changes.first { change in change.frame != nil }?.frame }
                                         switch shown {
-                                        case let frame?: return try await RecordedFrame(Sample(frame: frame, at: time.date(of: frame), changed: frame.bounds))
+                                        case let frame?:
+                                            return (
+                                                try await RecordedFrame(
+                                                    WindowFrameSample(frame: frame, at: time.date(of: frame), changed: .null), viewport: viewport, longestSide: options.longestSide), frame.bounds
+                                            )
                                         case nil: return nil
                                         }
                                     }
-                                    let first: RecordedFrame =
+                                    let (first, initialBounds): (RecordedFrame, CGRect) =
                                         switch opening {
-                                        case let frame??: RecordedFrame(image: frame.image, at: frame.at, bounds: frame.bounds, changed: nil)
+                                        case let frame??: frame
                                         case .some(nil): throw .cancelled
                                         case nil: throw .unanswered
                                         }
-                                    let selection = Selection(
-                                        windows: windows, document: windows.firstNonNil { number in documents[number] }, limit: options.keyFrameLimit.rawValue, time: time, kept: [first])
-                                    let folded = Deferred<Selection, AutomationError>()
+                                    let selection = KeyFrameSelection(
+                                        windows: windows, document: windows.firstNonNil { number in documents[number] }, limit: options.keyFrameLimit.rawValue, time: time, viewport: viewport,
+                                        longestSide: options.longestSide, kept: [first], lastBounds: initialBounds)
+                                    let folded = Deferred<KeyFrameSelection, AutomationError>()
                                     return try await Task.race(
-                                        { () async throws(AutomationError) -> Selection in
+                                        { () async throws(AutomationError) -> KeyFrameSelection in
                                             try AutomationError.checkCancellation()
                                             let events = self.live.stream().compactMap(\.event)
                                             async let _ = events.forEach { event in marks.withLock { held in held.append(.event(event)) } }
@@ -312,12 +337,11 @@ extension ApplicationSession {
                                             stream.finish()
                                             var selection = try await folded.value()
                                             selection.markers = markers
-                                            let pending = selection.pending.take()
-                                            try await selection.retain(pending)
+                                            try await selection.settle()
                                             return selection
                                         },
                                         against: {
-                                            let read = await Result { () async throws(AutomationError) -> Selection in
+                                            let read = await Result { () async throws(AutomationError) -> KeyFrameSelection in
                                                 try await AutomationError.catching { try await stream.changes.reduce(into: selection) { held, change in try await held.take(change) } }
                                             }
                                             switch (read, ran.withLock { held in held != nil }) {

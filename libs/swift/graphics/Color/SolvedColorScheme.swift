@@ -157,7 +157,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
             role == ground ? nil : policy.separation[role].map { steps in max(0, steps) * distinction } ?? (grounds.contains(role) ? distinction : nil)
         }
 
-        fileprivate var chartContrast: [Contrast] { Array(policy.chartContrast.map { minimum in minimum.promoted(for: contrast, through: policy.promotion) }.uniqued()) }
+        fileprivate var chartContrast: [Contrast] { Array(policy.chartContrast.lazy.map { minimum in minimum.promoted(for: contrast, through: policy.promotion) }.uniqued()) }
     }
 
     public struct Appearance: Codable, Hashable, Sendable {
@@ -227,17 +227,16 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         let derivations = Derivation.modes(of: configuration)
         let (light, dark) = (derivations.light.solved(), derivations.dark.solved())
         let floor = configuration.policy.chartSeparation * configuration.distinction
+        let limit = configuration.chartContrast.count
         let search = sequence(first: (accepted: [(index: Int, light: PerceptualColor, dark: PerceptualColor)](), misses: 0, index: 0)) { state in
-            let isSearching = state.index < configuration.policy.chartCandidateLimit && state.misses < configuration.chartContrast.count
-            return (isSearching ? (light.candidate(state.index), dark.candidate(state.index)) : nil).map { bright, dim in
-                bright.isMet && dim.isMet && isToldApart(bright.color, from: state.accepted.map(\.light), by: floor) && isToldApart(dim.color, from: state.accepted.map(\.dark), by: floor)
-                    ? (state.accepted + [(state.index, bright.color, dim.color)], 0, state.index + 1) : (state.accepted, state.misses + 1, state.index + 1)
-            }
+            let (bright, dim) = (light.candidate(state.index), dark.candidate(state.index))
+            return bright.isMet && dim.isMet && isToldApart(bright.color, from: state.accepted.lazy.map(\.light), by: floor) && isToldApart(dim.color, from: state.accepted.lazy.map(\.dark), by: floor)
+                ? (state.accepted + [(state.index, bright.color, dim.color)], 0, state.index + 1) : (state.accepted, state.misses + 1, state.index + 1)
         }
-        let chart = Array(search).last?.accepted ?? []
+        let chart = search.first { state in state.index >= configuration.policy.chartCandidateLimit || state.misses >= limit }?.accepted ?? []
         self.configuration = configuration
-        self.light = light.appearance(chart: OrderedDictionary(uniqueKeysWithValues: chart.map { index, color, _ in (index, color) }))
-        self.dark = dark.appearance(chart: OrderedDictionary(uniqueKeysWithValues: chart.map { index, _, color in (index, color) }))
+        self.light = light.appearance(chart: OrderedDictionary(uniqueKeysWithValues: chart.lazy.map { index, color, _ in (index, color) }))
+        self.dark = dark.appearance(chart: OrderedDictionary(uniqueKeysWithValues: chart.lazy.map { index, _, color in (index, color) }))
     }
 
     private func corrected(_ modes: [Mode]) throws(ColorError) -> Self {
@@ -436,7 +435,7 @@ private struct Derivation {
 
         let layouts = (0..<planes.count).reversed().lazy.map { poleward in
             let flat = planes.enumerated().map { index, role in (role, index <= poleward ? rung(index, toward: pole) : rung(index - poleward, toward: opposite)) }
-            let lightest = flat.map { _, color in color }.max { lhs, rhs in lhs.luminance < rhs.luminance } ?? canvas
+            let lightest = flat.lazy.map(\.1).max { lhs, rhs in lhs.luminance < rhs.luminance } ?? canvas
             return Dictionary(uniqueKeysWithValues: flat + raised.enumerated().map { index, role in (role, rung(index + 1, from: lightest, toward: white)) })
         }
         return layouts.first(where: isFeasible).map { colors in (colors, true) }
@@ -445,9 +444,9 @@ private struct Derivation {
                 let origin = rung(0, toward: pole)
                 let placed = grounds.dropFirst().reduce(into: [(ray: -1, color: origin)]) { placed, _ in
                     let candidates = ends.enumerated().map { ray, end in (ray: ray, color: rung(placed.count { place in place.ray == ray } + 1, toward: end)) }
-                    placed.append(candidates.first { candidate in isReadable(candidate.color) && isApart(candidate.color, from: placed.map(\.color)) } ?? candidates[0])
+                    placed.append(candidates.first { candidate in isReadable(candidate.color) && isApart(candidate.color, from: placed.lazy.map(\.color)) } ?? candidates[0])
                 }
-                let colors = Dictionary(uniqueKeysWithValues: zip(grounds, placed.map(\.color)))
+                let colors = Dictionary(uniqueKeysWithValues: zip(grounds, placed.lazy.map(\.color)))
                 return (colors, isFeasible(colors))
             }()
     }
@@ -542,7 +541,7 @@ private struct Derivation {
 
 private func isDistinct(_ distance: Double, by minimum: Double) -> Bool { distance + 1e-9 >= minimum }
 
-private func isToldApart(_ color: PerceptualColor, from others: [PerceptualColor], by gap: Double) -> Bool {
+private func isToldApart(_ color: PerceptualColor, from others: some Sequence<PerceptualColor>, by gap: Double) -> Bool {
     others.allSatisfy { other in other.deltaE(to: color) >= gap && !other.isConfusable(with: color, minimumDistance: gap) }
 }
 

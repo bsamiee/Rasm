@@ -1,3 +1,5 @@
+internal import Algorithms
+internal import EffectsLayout
 public import Foundation
 public import Interface
 public import SwiftUI
@@ -88,7 +90,7 @@ public struct EffectBudget: Hashable, Sendable {
     ) {
         self.activity = activity
         self.permitsShaders = permitsShaders
-        self.maxBlurTaps = min(max(0, maxBlurTaps), 256)
+        self.maxBlurTaps = min(max(0, maxBlurTaps), Int(shader_blur_most_taps))
         self.sampleScale = sampleScale.isFinite ? min(max(0, sampleScale), 1) : 0
         self.transitionDuration = transitionDuration.isFinite ? max(0, transitionDuration) : 0
         self.prefersTransitionCrossfade = !permitsShaders || prefersTransitionCrossfade
@@ -128,7 +130,7 @@ public struct EffectBudget: Hashable, Sendable {
         let effectiveActivity = demand.renderActivity.merged(with: visibilityActivity)
         let resolved = metalUnavailable ? configuration.minimal : resolve(activity: effectiveActivity, motionPolicy: demand.motionPolicy, load: demand.load, configuration: configuration)
         let displayHz = configuration.respectsRendererCapabilities ? demand.capabilities?.display.maximumFramesPerSecond : nil
-        let ceilingHz = [demand.preferredFrameRate, configuration.preferredMaximumFrameRate, displayHz].compactMap { hz in hz.flatMap { $0 > 0 ? $0 : nil } }.min()
+        let ceilingHz = [demand.preferredFrameRate, configuration.preferredMaximumFrameRate, displayHz].compacted().lazy.filter { $0 > 0 }.min()
         return ceilingHz.map { resolved.with(activity: resolved.activity.merged(with: .throttled(hz: $0))) } ?? resolved
     }
 }

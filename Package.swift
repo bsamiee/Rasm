@@ -154,7 +154,11 @@ let exported: [(target: Target, suite: Suite?)] = [
     // --- [APPLICATIONS]
 
     (library("Atelier", "products/apps/adobe/atelier", ["Applications", "Automation"], exclude: ["Info.plist", "icons", "server"], packageAccess: false), nil),
-    (library("Rasad", "products/macos/rasad", ["Automation"], exclude: ["icons", "server"], packageAccess: false), nil),
+    (
+        library(
+            "Inspector", "products/macos/inspector", ["AccessibilityControl", "Applications", "Concurrency", "Desktop", "Encoding", "Interface", "Privacy", "PrivacyUI", "Processes"],
+            exclude: ["Info.plist", "InspectorMain.swift", "icons"], packageAccess: false, swift: swiftSettings + [.defaultIsolation(MainActor.self)]), nil
+    ), (library("Rasad", "products/macos/rasad", ["Automation"], exclude: ["icons", "server"], packageAccess: false), nil),
     (
         library(
             "Relay", "products/macos/relay",
@@ -203,6 +207,12 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     (
         library(
+            "AccessibilityControl", "libs/swift/macos/AccessibilityControl",
+            ["Concurrency", "Containers", "Desktop", "Encoding", "MacOSSPI", "Privacy", "Processes", "Algorithms", "CasePaths", "CasePathsCore", "DequeModule", "MemberwiseInit", "OrderedCollections"]),
+        ["Concurrency", "Processes", "AsyncAlgorithms", "PropertyBased"]
+    ),
+    (
+        library(
             "Applications", "libs/swift/macos/Applications",
             [
                 "CDarwin", "Concurrency", "Containers", "Encoding", "Files", "Privacy", "Processes", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Logging",
@@ -213,14 +223,14 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Automation", "libs/swift/macos/Automation",
             [
-                "Applications", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Pointer", "Privacy", "Processes", "Rendering", "Search",
-                "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "DequeModule", "IdentifiedCollections", "Logging", "MemberwiseInit",
+                "AccessibilityControl", "Applications", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Pointer", "Privacy", "Processes",
+                "Rendering", "Search", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "IdentifiedCollections", "Logging", "MemberwiseInit",
                 "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tagged", "VisionRecognition"
             ]),
         Suite(
             [
-                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore",
-                "IdentifiedCollections", "Clocks", "OrderedCollections", "PropertyBased", "Subprocess", "Tagged"
+                "AccessibilityControl", "Applications", "Concurrency", "Desktop", "Encoding", "Files", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore",
+                "IdentifiedCollections", "Clocks", "OrderedCollections", "PropertyBased", "Subprocess"
             ], resources: [.copy("server-messages.json")])
     ),
     (
@@ -253,9 +263,9 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "WindowControl", "libs/swift/macos/WindowControl",
             [
-                "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "Encoding", "Files", "Host", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Privacy",
-                "Processes", "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections", "Logging",
-                "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Tagged"
+                "AccessibilityControl", "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "Encoding", "Files", "Host", "Interface", "JSONRPC", "Keyboard", "OverlayLayout",
+                "Pointer", "Privacy", "Processes", "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks",
+                "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             [
@@ -267,10 +277,10 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "WindowServer", "libs/swift/macos/WindowServer",
             [
-                "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
-                "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
+                "AccessibilityControl", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "Algorithms", "AsyncAlgorithms",
+                "CasePaths", "CasePathsCore", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
             ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]),
-        Suite(["Concurrency", "Desktop", "Encoding", "MacOSSPI", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections", "Tagged"], metal: ["Encoding", "Rendering"])
+        Suite(["AccessibilityControl", "Concurrency", "Desktop", "Encoding", "MacOSSPI", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections", "Tagged"], metal: ["Encoding", "Rendering"])
     ),
 
     // --- [NETWORK]
@@ -374,7 +384,7 @@ let plugins: [Target] = [
     .plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin")
 ]
 
-let testSupport = library("TestSupport", "tests/support/swift/TestSupport", ["Concurrency", "Fixtures", "Files", "MemberwiseInit"], swift: suiteSwiftSettings)
+let testSupport = library("TestSupport", "tests/support/swift/TestSupport", ["Concurrency", "Fixtures", "Files", "MemberwiseInit"], swift: suiteSwiftSettings + [softDeprecations])
 
 let internalTargets: [Target] = [
 

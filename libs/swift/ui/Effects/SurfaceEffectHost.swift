@@ -15,9 +15,7 @@ struct SurfaceEffectClock: Equatable, Sendable {
 
     var isRunning: Bool { resumed != nil }
 
-    var frozenTime: TimeInterval { elapsed }
-
-    func time(at timestamp: TimeInterval) -> TimeInterval { elapsed + (resumed.map { max(0, max(timestamp, reachedBoundary) - $0) } ?? 0) }
+    func time(at timestamp: @autoclosure () -> TimeInterval) -> TimeInterval { elapsed + (resumed.map { max(0, max(timestamp(), reachedBoundary) - $0) } ?? 0) }
 
     func timestamp(for elapsed: TimeInterval) -> TimeInterval? { resumed.map { $0 + elapsed - self.elapsed } }
 
@@ -54,20 +52,13 @@ struct SurfaceEffectClock: Equatable, Sendable {
 
 @MainActor private final class SurfaceEffectFrameCursor {
     private var lastSampleTimestamp: TimeInterval?
-    private var wasRunning = false
-
-    func sample(clock: SurfaceEffectClock, running: Bool, at timestamp: TimeInterval, nominalInterval: TimeInterval?) -> (time: TimeInterval, timing: EffectContext.FrameTiming) {
-        let previous = running && clock.isRunning && wasRunning ? lastSampleTimestamp : nil
-        let sampled = clock.step(at: timestamp, previousSample: previous, nominalInterval: nominalInterval)
-        wasRunning = running && clock.isRunning
-        lastSampleTimestamp = running ? sampled.nextSample : nil
+    func sample(clock: SurfaceEffectClock, at timestamp: TimeInterval, nominalInterval: TimeInterval?) -> (time: TimeInterval, timing: EffectContext.FrameTiming) {
+        let sampled = clock.step(at: timestamp, previousSample: lastSampleTimestamp, nominalInterval: nominalInterval)
+        lastSampleTimestamp = sampled.nextSample
         return (sampled.time, sampled.timing)
     }
 
-    func reset() {
-        lastSampleTimestamp = nil
-        wasRunning = false
-    }
+    func reset() { lastSampleTimestamp = nil }
 }
 
 @MemberwiseInit(.public) public struct EffectEvent: Hashable, Sendable {
@@ -100,7 +91,7 @@ struct EffectPlay {
     }
 
     func live(_ events: some Sequence<EffectEvent>, at time: TimeInterval, in size: CGSize) -> [EffectEvent] {
-        events.filter { event in
+        events.lazy.filter { event in
             let chain = effect([event])
             return !chain.drivers.contains(.clock) || chain.animationWindows(in: size, context: .idle, budget: .full)?.contains { window in time < window.upperBound } ?? true
         }.suffix(limit)
@@ -145,7 +136,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let requested = effect.drivers(context: colors, budget: budget).union(drivers)
         let drawnSize = CGSize(width: surfaceSize.width + 2 * margin, height: surfaceSize.height + 2 * margin)
         let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: drawnSize, context: colors, budget: budget)
-        let elapsed = clock.isRunning ? clock.time(at: CACurrentMediaTime()) : clock.frozenTime
+        let elapsed = clock.time(at: CACurrentMediaTime())
         let clockRunning = motionAllowed && requested.contains(.clock) && (windows.map { clock.hasActiveWindow(in: $0, at: elapsed) } ?? true)
         let wakeup = motionAllowed ? windows.flatMap { clock.nextBoundary(in: $0, at: elapsed) }.flatMap(clock.timestamp(for:)) : nil
         let readsPointer = !requested.isDisjoint(with: [.hover, .drag])
@@ -169,7 +160,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                 case .minutes: 60.0
                 @unknown default: budget.activity.frameInterval
                 }
-            let sampled = ticks ? frameCursor.sample(clock: clock, running: true, at: CACurrentMediaTime(), nominalInterval: nominalInterval) : nil
+            let sampled = ticks ? frameCursor.sample(clock: clock, at: CACurrentMediaTime(), nominalInterval: nominalInterval) : nil
             content.padding(margin).motionAnimation(.custom(follow)) { view in
                 view.modifier(
                     InlineEffects(interaction: interaction, isEnabled: rendersEffect, slots: slots) { eased in

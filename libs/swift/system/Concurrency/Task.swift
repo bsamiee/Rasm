@@ -8,8 +8,7 @@ extension Task where Success == Never, Failure == Never {
             defer { group.cancelAll() }
             group.addTask { await Result(catching: work) }
             group.addTask { await rival() }
-            var answers = group.compactMap(\.self).makeAsyncIterator()
-            return switch await answers.next(isolation: #isolation) {
+            return switch await group.compactMap(\.self).first(where: { _ in true }) {
             case let first?: first
             case nil: preconditionFailure("The work must return an outcome")
             }
@@ -19,18 +18,15 @@ extension Task where Success == Never, Failure == Never {
     public static func withDeadline<Value: Sendable, E: Error, C: Clock>(
         in limit: C.Duration, clock: C = SuspendingClock(), _ work: @escaping @Sendable () async throws(E) -> Value
     ) async throws(E) -> Value? {
-        let deadline = clock.now.advanced(by: limit)
-        return limit > .zero
-            ? try await race(
+        switch limit {
+        case ...C.Duration.zero: return nil
+        default:
+            let deadline = clock.now.advanced(by: limit)
+            return try await race(
                 { () async throws(E) -> Value? in
-                    let value = try await work()
-                    return clock.now < deadline ? value : nil
-                },
-                against: {
-                    switch await Result(catching: { try await clock.sleep(until: deadline, tolerance: nil) }) {
-                    case .success: .success(nil)
-                    case .failure: nil
-                    }
-                }) : nil
+                    let outcome = await Result(catching: work)
+                    return clock.now < deadline ? try outcome.get() : nil
+                }, against: { (try? await clock.sleep(until: deadline, tolerance: nil)).map { _ in .success(nil) } })
+        }
     }
 }

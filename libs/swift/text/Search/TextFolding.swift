@@ -9,7 +9,7 @@ struct LetterSet: OptionSet, Sendable {
 
     init(rawValue: UInt64) { self.rawValue = rawValue }
 
-    init(_ characters: some Sequence<Character>) { rawValue = characters.reduce(0) { bits, character in bits | 1 << (character.asciiValue.map { UInt64($0 & 63) } ?? 0) } }
+    init(_ characters: some Sequence<Character>) { rawValue = characters.reduce(0) { bits, character in bits | 1 &<< (character.asciiValue ?? 0) } }
 }
 
 struct FoldedCandidate: Sendable {
@@ -38,20 +38,34 @@ struct TextFolding: Sendable {
     let options: String.CompareOptions
     let locale: Locale
 
-    func folded(_ text: some StringProtocol) -> String { canonical(text).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+    func folded(_ text: some StringProtocol) -> String {
+        switch text.utf8.allSatisfy({ $0 < 128 }) {
+        case true: canonical(text).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        case false: String(normalized(String(text)).map(\.character))
+        }
+    }
 
-    func folded(_ candidate: SearchableCandidate, title: String) -> FoldedCandidate {
-        let (keywords, subtitle) = (candidate.keywords.map(folded), candidate.subtitle.map(folded) ?? "")
+    func folded(_ candidate: SearchableCandidate, title: String, subtitle: String? = nil) -> FoldedCandidate {
+        let (keywords, subtitle) = (candidate.keywords.map(folded), subtitle ?? candidate.subtitle.map(folded) ?? "")
         let titleLetters = LetterSet(title)
         return FoldedCandidate(
             source: candidate.title, title: title, keywords: keywords, subtitle: subtitle, titleLetters: titleLetters, letters: titleLetters.union(LetterSet(chain(keywords.joined(), subtitle))))
     }
 
     func traced(_ source: String) -> TracedText {
-        let units = source.trimming(while: \.isWhitespace).chunked { first, second in first.isWhitespace && second.isWhitespace }.map { unit in
-            (text: unit.first?.isWhitespace == true ? " " : canonical(unit), source: unit.startIndex..<unit.endIndex)
+        let units = normalized(source)
+        return TracedText(folded: String(units.map(\.character)), origins: units.flatMap { unit in repeatElement(unit.origin, count: unit.character.unicodeScalars.count) })
+    }
+
+    private func normalized(_ source: String) -> [(character: Character, origin: Range<String.Index>)] {
+        let letters = source.indices.flatMap { start in
+            let origin = start..<source.index(after: start)
+            return canonical(source[origin]).lazy.map { (character: $0, origin: origin) }
         }
-        return TracedText(folded: units.map(\.text).joined(), origins: units.flatMap { unit in repeatElement(unit.source, count: unit.text.unicodeScalars.count) })
+        return letters.trimming(while: \.character.isWhitespace).chunked { first, second in first.character.isWhitespace && second.character.isWhitespace }.map { run in
+            let (first, last) = (run[run.startIndex], run[run.index(before: run.endIndex)])
+            return (first.character.isWhitespace ? " " : first.character, first.origin.lowerBound..<last.origin.upperBound)
+        }
     }
 
     private func canonical(_ text: some StringProtocol) -> String {

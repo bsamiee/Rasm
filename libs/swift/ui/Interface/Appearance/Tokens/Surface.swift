@@ -149,7 +149,7 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
             drawing.border.map { outline.stroke($0, lineWidth: drawing.borderWidth ?? hairline).allowsHitTesting(false).accessibilityHidden(true) }
         }.glassEffect(drawing.glass, in: outline).background { drawing.fill.map { outline.fill($0).allowsHitTesting(false).accessibilityHidden(true) } }.background {
             let casting = ZStack {
-                ForEach(Array(shadows.enumerated()), id: \.offset) { _, shadow in
+                ForEach(shadows.enumerated(), id: \.offset) { _, shadow in
                     outline.fill(.black).shadow(color: theme.colors[shadow.role].swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, x: shadow.xOffset, y: shadow.yOffset)
                 }
             }.overlay { outline.fill(.white).blendMode(.destinationOut) }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)
@@ -157,8 +157,8 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
             case (true, _): EmptyView()
             case (false, .all): casting
             case (false, _):
-                let fade = shadows.map(\.radius).max() ?? 0
-                let reach = shadows.map { 3 * $0.radius + max(abs($0.xOffset), abs($0.yOffset)) }.max() ?? 0
+                let fade = shadows.lazy.map(\.radius).max() ?? 0
+                let reach = shadows.lazy.map { 3 * $0.radius + max(abs($0.xOffset), abs($0.yOffset)) }.max() ?? 0
                 casting.mask { Rectangle().padding(shadowEdges, -reach).padding(Edge.Set.all.subtracting(shadowEdges), fade).blur(radius: fade / 2) }
             }
         }.contentShape([.interaction, .focusEffect], outline)

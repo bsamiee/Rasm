@@ -119,12 +119,12 @@ enum AccountOperation: String, Sendable {
     case signIn = "Signing in"
     case remove = "Removing account"
 
-    var traits: (level: Logger.Level, awaitsPrevious: Bool) {
-        switch self {
-        case .refresh: (.debug, true)
-        case .activate, .signIn: (.notice, false)
-        case .remove: (.notice, true)
-        }
+    struct Run: Sendable {
+        let account: UUID
+        let token: UUID
+        let kind: AccountOperation
+        let cancel: @Sendable () -> Void
+        let wait: @Sendable () async -> Void
     }
 }
 
@@ -145,12 +145,12 @@ struct SignInAttempt: Sendable {
 
     let id: UUID
     let provider: Provider
-    let task: Task<Void, Never>
+    let run: AccountOperation.Run
     var phase = Phase.pending
 
     var isRunning: Bool { phase.is(\.pending) || phase.is(\.cancelling) }
 
-    func ended(_ phase: Phase, id: UUID? = nil) -> Self { Self(id: id ?? self.id, provider: provider, task: task, phase: phase) }
+    func ended(_ phase: Phase, id: UUID? = nil) -> Self { Self(id: id ?? self.id, provider: provider, run: run, phase: phase) }
 }
 
 @CasePathable @DomainError nonisolated enum AccountError: AggregateError, CancellableError, ClassifyingError {
@@ -160,7 +160,7 @@ struct SignInAttempt: Sendable {
     case accessTokenMissing
     case accountEntryMissing
     case outOfRange(RateLimitKind, percent: Double)
-    case usageUnavailable(Provider)
+    case usageUnavailable(Provider, blocks: [AccountUsage.Restriction: Bool] = [:], unlimitedSpend: AccountUsage.UnlimitedSpend? = nil)
     case usageWorkspaceMismatch(reported: String)
     case decoding(DecodingError)
     case encoding(EncodingError)

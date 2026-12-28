@@ -8,7 +8,10 @@ public import SwiftUI
 private struct MotionKeyframesModifier<Trigger: Equatable & SendableMetatype, Value: Sendable, Effect: VisualEffect, Track: Keyframes<Value> & SendableMetatype>: ViewModifier {
     @Environment(\.motionPolicy) private var policy
     @Environment(\.renderActivity) private var activity
+    @Environment(\.configuredTheme.motion.reducedDuration) private var duration
+    @Environment(\.configuredTheme.controls.inactiveOpacity) private var opacity
     @State private var plays = 0
+    @State private var fades = 0
 
     let trigger: Trigger
     let initialValue: Value
@@ -17,17 +20,29 @@ private struct MotionKeyframesModifier<Trigger: Equatable & SendableMetatype, Va
     let keyframes: (Value) -> Track
 
     func body(content: Content) -> some View {
-        content.keyframeAnimator(initialValue: initialValue, trigger: plays) { [effect] view, value in
-            view.visualEffect { base, proxy in effect(base, value, proxy) }
+        let mode = activity.isPaused ? .disabled : policy.limited(by: fallback)
+        let playback: Binding<Int>? =
+            switch mode {
+            case .system: $plays
+            case .reduced: $fades
+            case .disabled: nil
+            }
+        content.keyframeAnimator(initialValue: initialValue, trigger: plays) { [effect, initialValue] view, value in
+            view.visualEffect { base, proxy in effect(base, mode.permitsMotion ? value : initialValue, proxy) }
         } keyframes: { value in
             keyframes(value)
-        }.onChange(of: trigger) { plays += policy.limited(by: fallback).permitsCrossfade && !activity.isPaused ? 1 : 0 }
+        }.keyframeAnimator(initialValue: CGFloat(1), trigger: fades) { view, value in
+            view.opacity(mode == .reduced ? Double(value) : 1)
+        } keyframes: { value in
+            pulseTrack(CGFloat(opacity), from: value, duration: duration, delay: 0)
+        }.onChange(of: trigger) { playback?.wrappedValue += 1 }
     }
 }
 
 private struct RepeatingKeyframesModifier<Value: Sendable, Effect: VisualEffect, Track: Keyframes<Value> & SendableMetatype>: ViewModifier {
     @Environment(\.motionPolicy) private var policy
     @Environment(\.renderActivity) private var activity
+    @Environment(\.configuredTheme.controls.inactiveOpacity) private var opacity
 
     let isActive: Bool
     let initialValue: Value
@@ -36,10 +51,16 @@ private struct RepeatingKeyframesModifier<Value: Sendable, Effect: VisualEffect,
     let keyframes: (Value) -> Track
 
     func body(content: Content) -> some View {
-        content.keyframeAnimator(initialValue: initialValue, repeating: isActive && policy.limited(by: fallback).permitsCrossfade && !activity.isPaused) { [effect] view, value in
-            view.visualEffect { base, proxy in effect(base, value, proxy) }
+        let mode = isActive && !activity.isPaused ? policy.limited(by: fallback) : .disabled
+        content.keyframeAnimator(initialValue: initialValue, repeating: mode.permitsMotion) { [effect, initialValue] view, value in
+            view.visualEffect { base, proxy in effect(base, mode.permitsMotion ? value : initialValue, proxy) }
         } keyframes: { value in
             keyframes(value)
+        }.keyframeAnimator(initialValue: CGFloat(1), repeating: mode == .reduced) { view, value in
+            view.opacity(mode == .reduced ? Double(value) : 1)
+        } keyframes: { value in
+            let period = mode == .reduced ? KeyframeTimeline(initialValue: initialValue) { keyframes(initialValue) }.duration : 0
+            pulseTrack(CGFloat(opacity), from: value, duration: period, delay: 0)
         }
     }
 }

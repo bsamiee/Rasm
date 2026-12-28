@@ -40,8 +40,8 @@ public enum ContainerArrangement: RawRepresentable, Hashable, Codable, Sendable 
 
     public init?(rawValue: String) {
         let (axis, name) = LayoutAxis.naming(rawValue)
-        switch (name, ContainerStyle(rawValue: rawValue)) {
-        case (_, let style?): self = .styled(style)
+        switch (name, ContainerStyle.Kind(rawValue: name)) {
+        case (_, let kind?): self = .styled(ContainerStyle(kind: kind, axis: axis))
         case ("split", nil): self = .split(axis)
         case (_, nil): return nil
         }
@@ -128,8 +128,8 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         fileprivate let after: TilePlacement<WindowID>
 
         public var position: Double {
-            let forward = axis.lanes.edges.far
-            return Double(before.bounds.facing(forward).maxX + after.bounds.facing(forward).minX) / 2
+            let edges = axis.lanes.edges
+            return Double(before.bounds[keyPath: edges.far.coordinate] + after.bounds[keyPath: edges.near.coordinate]) / 2
         }
 
         public func edge(for id: WindowID) -> Direction? {
@@ -140,7 +140,27 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
             }
         }
 
-        fileprivate func distance(to point: CGPoint) -> Double { abs(Double(point.applying(axis.lanes.edges.far.outward).x) - position) }
+        fileprivate func distance(to point: CGPoint?, for window: WindowID?, touching edge: Direction?, windowFrame: CGRect?) -> Double? {
+            let (near, far) = axis.lanes.edges
+            switch (window, edge) {
+            case (_, let edge?) where edge.axis != axis: return nil
+            case (nil, _): return point.map { abs(Double($0.applying(far.outward).x) - position) } ?? 0
+            case (let id?, _):
+                let border: (side: Direction, frame: CGRect)? =
+                    switch (before.frame(of: id, touching: far), after.frame(of: id, touching: near)) {
+                    case (let frame?, nil) where edge == nil || edge == far: (far, frame)
+                    case (nil, let frame?) where edge == nil || edge == near: (near, frame)
+                    default: nil
+                    }
+                return border.map { side, projected in
+                    let span = (windowFrame ?? projected).facing(side)
+                    return point.map { point in
+                        let cursor = point.applying(side.outward)
+                        return Double(max(abs(cursor.x - span.maxX), span.minY - cursor.y, cursor.y - span.maxY))
+                    } ?? 0
+                }
+            }
+        }
 
         func ratio(movingTo point: CGPoint, from origin: CGPoint) -> Double {
             let forward = axis.lanes.edges.far
@@ -171,7 +191,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
     public var activeWindow: WindowID? {
         switch self {
         case .stack(let stack): stack.active
-        case .container(let container): container.children.dropFirst(container.activeIndex).first?.node.activeWindow
+        case .container(let container): container.children.element(at: container.activeIndex)?.node.activeWindow
         }
     }
 
@@ -205,8 +225,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         case .container(let container):
             container.children.firstIndex { child in child.node.contains(id) }.flatMap { index in
                 let next = container.arrangement.steps(toward: direction, includingTabs: includingTabs) ? index + direction.step.dx + direction.step.dy : -1
-                return container.children[index].node.neighbor(of: id, toward: direction, includingTabs: includingTabs)
-                    ?? (container.children.indices.contains(next) ? container.children[next].node.entered(toward: direction) : nil)
+                return container.children[index].node.neighbor(of: id, toward: direction, includingTabs: includingTabs) ?? container.children.element(at: next)?.node.entered(toward: direction)
             }
         }
     }
@@ -223,34 +242,26 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     public func frames(in bounds: CGRect, gap: Double = 0, accordionOffset: Double = 24, minimumSize: CGSize = .zero) -> [WindowID: CGRect] {
         let placements = TilePlacement(self, window: minimumSize, gap: gap).filling(bounds, gap: gap, accordionOffset: accordionOffset).all
-        let frames = placements.flatMap { placement -> [(WindowID, CGRect)] in
-            switch placement.node {
-            case .stack(let stack) where !placement.bounds.isEmpty: stack.members.map { id in (id, placement.bounds) }
-            case .stack, .container: []
-            }
-        }
+        let frames = placements.lazy.flatMap { placement in placement.members.map { id in (id, placement.bounds) } }
         return Dictionary(frames) { _, latest in latest }
     }
 
     public func divider(
         at point: CGPoint? = nil, in bounds: CGRect, gap: Double = 0, accordionOffset: Double = 24, minimumSize: CGSize = .zero, tolerance: Double = 12, for window: WindowID? = nil,
-        touching edge: Direction? = nil
+        touching edge: Direction? = nil, windowFrame: CGRect? = nil
     ) -> Divider? {
-        let distance = { (divider: Divider) in point.map(divider.distance(to:)) ?? 0 }
-        return TilePlacement(self, window: minimumSize, gap: gap).filling(bounds, gap: gap, accordionOffset: accordionOffset).all.filter { placement in point.map(placement.bounds.contains) ?? true }
-            .flatMap { placement -> [Divider] in
-                let reach = min(tolerance, Double(min(placement.bounds.width, placement.bounds.height)) / 10)
-                return placement.dividers.filter { divider in
-                    let touched =
-                        switch (window, window.flatMap(divider.edge(for:)), edge) {
-                        case (nil, _, nil), (_?, _?, nil): true
-                        case (nil, _, let edge?): edge.axis == divider.axis
-                        case (_?, let side, let edge?): side == edge
-                        case (_?, nil, nil): false
-                        }
-                    return touched && distance(divider) <= reach
+        let layout = TilePlacement(self, window: minimumSize, gap: gap).filling(bounds, gap: gap, accordionOffset: accordionOffset)
+        let candidates = layout.all.lazy.filter { placement in window != nil || point.map(placement.bounds.contains) ?? true }.flatMap { placement in
+            let reach = Double(min(placement.bounds.width, placement.bounds.height)) / 10
+            return placement.dividers.compactMap { divider -> (divider: Divider, distance: Double)? in
+                switch divider.distance(to: point, for: window, touching: edge, windowFrame: windowFrame) {
+                case let distance? where distance <= tolerance && (window != nil || distance <= reach): (divider, distance)
+                default: nil
                 }
-            }.reversed().min { lhs, rhs in distance(lhs) < distance(rhs) }
+            }
+        }
+        let nearest: (divider: Divider, distance: Double)? = candidates.reduce(nil) { best, candidate in (best?.distance ?? .infinity) < candidate.distance ? best : candidate }
+        return nearest?.divider
     }
 
     public func requiredSize(perWindow window: CGSize, gap: Double = 0) -> CGSize { TilePlacement(self, window: window, gap: gap).minimum }
@@ -260,7 +271,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
     public func retaining(stackLimit limit: Int = .max, where includes: (WindowID) -> Bool = { _ in true }) -> Self? {
         switch self {
         case .stack(let stack):
-            let retained = TileStack(stack.members.filter(includes).prefix(limit), recent: stack.recent.elements)
+            let retained = TileStack(stack.members.filter(includes).prefix(max(0, limit)), recent: stack.recent.elements)
             return retained.members.isEmpty ? nil : .stack(retained)
         case .container(let container): return container.retaining { node in node.retaining(stackLimit: limit, where: includes) }
         }
@@ -291,17 +302,10 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         switch self {
         case .stack: .container(Container(.styled(style), children: [.init(self)]))
         case .container(let container):
-            switch container.children.enumerated().first(where: { _, child in id.map(child.node.contains) ?? false }) {
-            case (let index, let child)? where child.node.isContainer: .container(container.replacing(index, with: child.node.styling(style, containing: id)))
-            case let holding: .container(Container(.styled(style), children: container.children, activeIndex: holding?.offset ?? container.activeIndex))
+            switch id.flatMap({ id in container.children.lazy.map(\.node).indexed().first { _, node in node.contains(id) } }) {
+            case (let index, .container)?: .container(container.replacing(index, with: container.children[index].node.styling(style, containing: id)))
+            case let holding: .container(Container(.styled(style), children: container.children, activeIndex: holding?.index ?? container.activeIndex))
             }
-        }
-    }
-
-    private var isContainer: Bool {
-        switch self {
-        case .stack: false
-        case .container: true
         }
     }
 
@@ -356,14 +360,39 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Hashable, Sendable 
         case .container(let container):
             let measured = container.children.map { child in Self(child.node, window: window, gap: gap) }
             let extent = { (axis: LayoutAxis) -> CGFloat in
-                let lengths = measured.map { child in child.minimum[keyPath: axis.lanes.length] }
+                let lengths = measured.lazy.map { child in child.minimum[keyPath: axis.lanes.length] }
                 return container.arrangement.tiledAxis == axis ? lengths.reduce(CGFloat(max(0, gap)) * CGFloat(max(0, lengths.count - 1)), +) : lengths.max() ?? 0
             }
             (minimum, children) = (CGSize(width: extent(.horizontal), height: extent(.vertical)), measured)
         }
     }
 
-    var all: [Self] { [self] + children.flatMap(\.all) }
+    var all: some Sequence<Self> {
+        sequence(state: [self]) { pending in
+            pending.popLast().map { placement in
+                pending.append(contentsOf: placement.children.reversed())
+                return placement
+            }
+        }
+    }
+
+    var members: OrderedSet<WindowID> {
+        switch node {
+        case .stack(let stack) where !bounds.isEmpty: stack.members
+        case .stack, .container: []
+        }
+    }
+
+    func frame(of id: WindowID, touching edge: Direction) -> CGRect? {
+        let visible = children.lazy.filter { !$0.bounds.isEmpty }
+        return switch node {
+        case .stack where members.contains(id): bounds
+        case .stack: nil
+        case .container(let container) where container.arrangement.steps(toward: edge, includingTabs: false):
+            (edge == edge.axis.lanes.edges.far ? visible.last : visible.first)?.frame(of: id, touching: edge)
+        case .container: visible.firstNonNil { child in child.frame(of: id, touching: edge) }
+        }
+    }
 
     var dividers: [TilingNode<WindowID>.Divider] {
         switch node {
@@ -383,16 +412,15 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Hashable, Sendable 
         }
     }
 
-    func filling(_ bounds: CGRect, gap: Double, accordionOffset: Double) -> Self {
+    consuming func filling(_ bounds: CGRect, gap: Double, accordionOffset: Double) -> Self {
         let areas: [CGRect] =
             switch node {
             case .stack: []
             case .container(let container): container.areas(in: bounds, gap: gap, accordionOffset: accordionOffset, minima: children.map(\.minimum))
             }
-        var filled = self
-        filled.bounds = bounds
-        filled.children = zip(children, areas).map { child, area in child.filling(area, gap: gap, accordionOffset: accordionOffset) }
-        return filled
+        self.bounds = bounds
+        children = zip(children, areas).map { child, area in child.filling(area, gap: gap, accordionOffset: accordionOffset) }
+        return self
     }
 }
 

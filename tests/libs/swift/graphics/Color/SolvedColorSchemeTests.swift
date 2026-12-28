@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Color
 internal import CustomDump
 internal import Foundation
@@ -73,9 +74,7 @@ struct SolvedColorSchemeTests {
         let scheme = try SolvedColorScheme(.init(seeds: seeds, contrast: contrast))
         let roles: [SolvedColorScheme.Role] = [.success, .warning, .destructive, .info]
         let confused = [scheme.light, scheme.dark].flatMap { appearance in
-            roles.indices.flatMap { index in
-                roles[(index + 1)...].filter { other in appearance[roles[index]].isConfusable(with: appearance[other], minimumDistance: 0.0399) }.map { other in "\(roles[index]) \(other)" }
-            }
+            roles.combinations(ofCount: 2).filter { pair in appearance[pair[0]].isConfusable(with: appearance[pair[1]], minimumDistance: 0.0399) }.map { pair in "\(pair[0]) \(pair[1])" }
         }
         expectNoDifference(confused, [])
     }
@@ -178,8 +177,8 @@ struct SolvedColorSchemeTests {
             case .gamut(_, let excess): 1 / (1 + excess)
             }
         }
-        #expect(Set(findings.map(\.target)).count > 1)
+        #expect(Set(findings.lazy.map(\.target)).count > 1)
         #expect(shares.allSatisfy { share in share < 1 })
-        #expect(zip(shares, shares.dropFirst()).allSatisfy { worse, better in worse <= better })
+        #expect(shares.adjacentPairs().allSatisfy { worse, better in worse <= better })
     }
 }

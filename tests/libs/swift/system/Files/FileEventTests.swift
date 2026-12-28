@@ -39,8 +39,9 @@ import Testing
         var changes = try writer.descriptor.changes([.written, .extended, .deleted, .renamed]).makeAsyncIterator()
         #expect(await changes.next(isolation: #isolation) == [])
         try writer.descriptor.writeAll(Data("written while held\n".utf8))
-        try file.rename(to: file.removingLastComponent().appending("moved.log"))
-        try file.removingLastComponent().appending("moved.log").unlink()
+        let moved = file.removingLastComponent().appending("moved.log")
+        try file.rename(to: moved)
+        try moved.unlink()
         var seen: FileDescriptor.Changes = []
         while !seen.isSuperset(of: [.written, .renamed, .deleted]), let next = await changes.next(isolation: #isolation) { seen.formUnion(next) }
         #expect(seen.isSuperset(of: [.written, .renamed, .deleted]))
@@ -60,11 +61,11 @@ import Testing
     @Test(.temporaryFolder) func aPackageHoldingADanglingSymlinkReportsItsWrite() async throws {
         let folder = try TemporaryFolder.current.url
         let package = folder.appending(component: "document.rtfd")
-        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
-        try Data("before".utf8).write(to: package.appending(component: "TXT.rtf"))
+        let document = package.appending(component: "TXT.rtf")
+        try package.createDirectory()
+        try Data("before".utf8).write(to: document)
         try FileManager.default.createSymbolicLink(at: package.appending(component: "attachment"), withDestinationURL: folder.appending(component: "missing"))
-        let (_, written) = await FileEvent.written([package]) { () async throws(Never) in do { try Data("after".utf8).write(to: package.appending(component: "TXT.rtf")) } catch { Issue.record(error) }
-        }
+        let (_, written) = try await FileEvent.written([package]) { try Data("after".utf8).write(to: document) }
         expectNoDifference(try written.get(), [package])
     }
 }

@@ -33,7 +33,6 @@ extension BlurEffect {
         internal enum Passes: Sendable {
             case copy
             case single(Stage, support: Float = 0)
-            case axes([shader_field_blur])
             case kawase(radius: Float, passes: Int, karis: Bool)
         }
 
@@ -53,14 +52,14 @@ extension BlurEffect {
         fileprivate var isCopy: Bool {
             switch passes {
             case .copy: true
-            case .single, .axes, .kawase: false
+            case .single, .kawase: false
             }
         }
 
         fileprivate var support: Float {
             switch passes {
             case .single(_, let support): support
-            case .copy, .axes, .kawase: 0
+            case .copy, .kawase: 0
             }
         }
     }
@@ -105,13 +104,6 @@ extension BlurEffect {
         switch recipe.passes {
         case .copy: return ([.copy], [])
         case .single(let stage, _): return ([stage], [])
-        case .axes(let axes):
-            let intermediates = try axes.dropFirst().prefix(1).map { _ throws(RenderingError) in
-                try session.resources(of: shader_field_blur.self, for: (width, height, format), in: graph) { allocator throws(RenderingError) in
-                    try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.FieldBlur.Intermediate")
-                }
-            }
-            return (axes.map { axis in Recipe.Stage(.field, axis) }, intermediates)
         case .kawase(let radius, let passes, let karis):
             let reach = radius / pixelLength
             let stride = 1 + reach / 5

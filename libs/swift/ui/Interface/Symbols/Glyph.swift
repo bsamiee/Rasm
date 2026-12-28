@@ -15,11 +15,12 @@ public import SwiftUI
     public var body: some View {
         let size = size ?? themeSize
         let font = font ?? .body
+        let symbolFont = size.map(font.pointSize) ?? font
         let side = size ?? font.resolve(in: fontContext).pointSize
         Group {
             switch source {
-            case .artwork(let artwork): drawing(of: artwork, font: size.map(font.pointSize) ?? font, side: side)
-            case .file, .contentType: LoadedArtwork(source: source, size: side) { artwork in drawing(of: artwork, font: size.map(font.pointSize) ?? font, side: side) }
+            case .artwork(let artwork): drawing(of: artwork, font: symbolFont, side: side)
+            case .file, .contentType: LoadedArtwork(source: source, size: side) { artwork in drawing(of: artwork, font: symbolFont, side: side) }
             }
         }.frame(width: size, height: size).accessibilityElement(children: .ignore).accessibilityLabel(label ?? Text(verbatim: "")).accessibilityAddTraits(.isImage).accessibilityHidden(label == nil)
     }

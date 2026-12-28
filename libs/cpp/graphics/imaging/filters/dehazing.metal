@@ -9,7 +9,6 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler half_step(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-constexpr constant uint airlight_side = 32U;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

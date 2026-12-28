@@ -25,7 +25,7 @@ public struct ColorCube: Equatable, Sendable {
         self.interpolation = interpolation
         let rgba = samples.map { SIMD4($0, 1) }
         self.samples = rgba
-        bytes = rgba.withUnsafeBytes { bytes in unsafe Data(bytes) }
+        bytes = rgba.withUnsafeBufferPointer { buffer in unsafe Data(buffer: buffer) }
     }
 
     public init(contentsOf url: URL, interpolation: Lut_interpolation_code = .lut_interpolation_code_tetrahedral) throws(RenderingError) {

@@ -50,18 +50,18 @@ public enum FieldImageEffect: ComputeEffect {
         let baseProbes = SIMD2((scene.width - 1) / spacing + 1, (scene.height - 1) / spacing + 1)
         let atlasLevels = Int.bitWidth - min(baseProbes.x, baseProbes.y).leadingZeroBitCount
         let diagonal = hypot(Float(scene.width), Float(scene.height))
-        let reaches = sequence(first: interval) { reach in 4 * reach + interval }.prefix(max(0, min(atlasLevels, levelLimit, 8) - 1))
+        let rayLevels = Float.significandBitCount / 2
+        let reaches = sequence(first: interval) { reach in 4 * reach + interval }.prefix(min(atlasLevels, levelLimit, rayLevels) - 1)
         let coverageLevels = reaches.prefix { $0 < diagonal }.count + 1
         let longest = interval * Float(1 << (2 * (coverageLevels - 1)))
-        let reductionBits = 2
-        let occupancyTile = 1 << (4 * reductionBits)
-        let occupancyPage = occupancyTile >> reductionBits
-        let mipCount = occupancyPage.trailingZeroBitCount + 1
-        let grid = longest >= Float(occupancyPage) && coverageLevels > 1 ? SIMD2((scene.width - 1) / occupancyTile + 1, (scene.height - 1) / occupancyTile + 1) : SIMD2<Int>.zero
+        let reductionBits = Int(shader_radiance_reduction_bits)
+        let mipCount = Int(pyramid_tile_levels) + 1
+        let usesOccupancy = coverageLevels > 1 && longest >= Float(1 << pyramid_tile_levels)
         let wide = scene.device.supports32BitFloatFiltering && (scene.pixelFormat == .rgba32Float || output.pixelFormat == .rgba32Float)
         let format: MTLPixelFormat = wide ? .rgba32Float : .rgba16Float
-        let (cascades, tiles) = try session.resources(of: Self.self, for: (scene.width, scene.height, baseProbes, coverageLevels, grid, format), in: graph) { allocator throws(RenderingError) in
-            let maps = grid == .zero ? nil : try allocator.pyramid(width: max(1, scene.width >> reductionBits), height: max(1, scene.height >> reductionBits), pixelFormat: .r8Unorm, levels: mipCount)
+        let (cascades, tiles) = try session.resources(of: Self.self, for: (scene.width, scene.height, baseProbes, coverageLevels, usesOccupancy, format), in: graph) {
+            allocator throws(RenderingError) in
+            let maps = usesOccupancy ? try allocator.pyramid(width: max(1, scene.width >> reductionBits), height: max(1, scene.height >> reductionBits), pixelFormat: .r8Unorm, levels: mipCount) : nil
             let probes = try (0..<coverageLevels).reversed().map { level throws(RenderingError) in
                 let side = 2 << level
                 let extent = SIMD2(side * max(1, baseProbes.x >> level), side * max(1, baseProbes.y >> level))
@@ -71,9 +71,9 @@ public enum FieldImageEffect: ComputeEffect {
         }
         let filling = (name: "field_radiance_occupancy", library: Pass.Library.bundle(EffectLibrary.bundle), settings: [Pass.Argument]())
         let occupancy: [Pass]? = try tiles.map { maps throws(RenderingError) -> [Pass] in
-            let finer: [(any MTLTexture)?] = Array(repeating: nil, count: reductionBits)
-            let coarser: [(any MTLTexture)?] = maps.levels.map(Optional.some)
-            return try ImagePyramid.passes(of: scene, into: finer + coarser, reduction: .maximum, by: filling)
+            let skipped: [(any MTLTexture)?] = Array(repeating: nil, count: reductionBits - 1)
+            let levels = maps.levels.striding(by: reductionBits).flatMap { skipped + [$0] }
+            return try ImagePyramid.passes(of: scene, into: [nil] + levels, reduction: .maximum, by: filling)
         }
         let passes: [Pass] = cascades.indices.map { index -> Pass in
             let upper = cascades[..<index].last?.atlas

@@ -26,26 +26,24 @@ const Bounds = Schema.Tuple([Pair, Pair]).pipe(
                 ] as const,
         }),
     ),
+    Schema.optionalKey,
 );
-const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-const Geometry = { quad: Schema.optionalKey(Corners), confidence: Schema.optionalKey(Unit) };
-const Word = Schema.Struct({ text: Schema.String, ...Geometry });
-const Line = Schema.Struct({
-    ...Word.fields,
-    words: Schema.Array(Word),
-    alternatives: Schema.Struct({ text: Schema.String, confidence: Geometry.confidence }).pipe(Schema.Array, Schema.optionalKey),
-    languages: Schema.Array(Schema.String),
-    direction: Schema.optionalKey(Schema.String),
-    isTitle: Schema.optionalKey(Schema.Boolean),
-    shouldWrapToNextLine: Schema.optionalKey(Schema.Boolean),
-});
+const Word = Schema.Struct({ text: Schema.String, quad: Schema.optionalKey(Corners), confidence: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) });
+const Line = Schema.Struct({ ...Word.fields, words: Schema.Array(Word), alternatives: Schema.optionalKey(Schema.Array(Word)), languages: Schema.Array(Schema.String), direction: Schema.optionalKey(Schema.String), isTitle: Schema.optionalKey(Schema.Boolean), shouldWrapToNextLine: Schema.optionalKey(Schema.Boolean) });
 
-const Text = Schema.Struct({ transcript: Schema.String, bounds: Schema.optionalKey(Bounds), alignment: Schema.optionalKey(Schema.String), lines: Schema.Array(Line), words: Word.pipe(Schema.Array, Schema.optionalKey) });
+const Text = Schema.Struct({
+    transcript: Schema.String,
+    bounds: Bounds,
+    alignment: Schema.optionalKey(Schema.String),
+    lines: Schema.Array(Line),
+    words: Schema.optionalKey(Line.fields.words),
+    detectedData: Schema.Array(Schema.Struct({ text: Schema.optionalKey(Schema.String), details: Schema.Json, bounds: Bounds })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+});
 
 const Span = Schema.Tuple([Schema.Natural, Schema.Natural]);
 
 const container = {
-    bounds: Schema.optionalKey(Bounds),
+    bounds: Bounds,
     text: Text,
     title: Schema.optionalKey(Text),
     paragraphs: Schema.Array(Text),
@@ -58,7 +56,7 @@ const container = {
             supplementalPayloadData: Schema.optionalKey(Schema.Uint8ArrayFromBase64),
             isGS1DataCarrier: Schema.optionalKey(Schema.Boolean),
             isColorInverted: Schema.optionalKey(Schema.Boolean),
-            quad: Geometry.quad,
+            quad: Word.fields.quad,
         }),
     ),
 };
@@ -69,8 +67,8 @@ interface Container extends Schema.Struct.Type<typeof container> {
 const Child = Schema.suspend((): Schema.Codec<Container, unknown> => Container);
 const Container: Schema.Codec<Container, unknown> = Schema.Struct({
     ...container,
-    lists: Schema.Array(Schema.Struct({ bounds: Schema.optionalKey(Bounds), items: Schema.Array(Schema.Struct({ marker: Schema.String, markerType: Schema.optionalKey(Schema.String), transcript: Schema.String, content: Child })) })),
-    tables: Schema.Array(Schema.Struct({ bounds: Schema.optionalKey(Bounds), cells: Schema.Array(Schema.Struct({ rows: Span, columns: Span, content: Child })) })),
+    lists: Schema.Array(Schema.Struct({ bounds: Bounds, items: Schema.Array(Schema.Struct({ marker: Schema.String, markerType: Schema.optionalKey(Schema.String), transcript: Schema.String, content: Child })) })),
+    tables: Schema.Array(Schema.Struct({ bounds: Bounds, cells: Schema.Array(Schema.Struct({ rows: Span, columns: Span, content: Child })) })),
 });
 
 const Failure = Schema.Struct({ $error: Schema.TaggedStruct('DarwinExportsError', { reason: Schema.Literals(['malformed', 'unsupported', 'cancelled', 'vision', 'encoding']), values: Schema.Array(Schema.String), message: Schema.String }) });
@@ -112,8 +110,8 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
             const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(requestSchema));
             const decodeReply = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Failure, replySchema])));
             return Effect.fn(`Vision.${method}`)(
-                function* ({ data, width, height }: { readonly data: Uint8ClampedArray; readonly width: number; readonly height: number }, { timeout = '1 minute', ...options }: Partial<Options> & { readonly timeout?: Duration.Input | undefined } = {}) {
-                    const payload = Buffer.from(yield* encodeRequest({ ...defaults, ...options }).pipe(Effect.mapError((cause) => badArgument({ cause }))));
+                function* ({ data, width, height }: { readonly data: Uint8ClampedArray; readonly width: number; readonly height: number }, options: Partial<Options> & { readonly timeout?: Duration.Input | undefined } = {}) {
+                    const payload = Buffer.from(yield* encodeRequest({ ...defaults, ...Struct.omit(options, ['timeout']) }).pipe(Effect.mapError((cause) => badArgument({ cause }))));
                     const stack = yield* Ffi.scopedStack;
                     const space = yield* Effect.fromResult(create(stack, called, functions.CGColorSpaceCreateWithName, ffi.getUint64(symbols.kCGColorSpaceSRGB())));
                     const channels = Number(functions.CGColorSpaceGetNumberOfComponents(space)) + 1;
@@ -130,11 +128,10 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
                     );
                     const result = new BigUint64Array(1);
                     const { status, text } = yield* posted.pipe(
-                        Stream.map(() => ({ status: functions.darwin_vision_request_copy_result(job, result), text: readCopied(result[0] ?? 0n, readString) })),
+                        Stream.mapEffect(() => Effect.sync(() => ({ status: functions.darwin_vision_request_copy_result(job, result), text: readCopied(result[0] ?? 0n, readString) }))),
                         Stream.filter((read) => read.status !== darwin_vision_status_pending),
                         Stream.runHead,
                         Effect.flatMap(Effect.fromOption(() => invalid('recognition notification stream ended'))),
-                        Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(PlatformError.systemError({ _tag: 'TimedOut', ...called, description: 'recognition deadline elapsed' })) }),
                     );
                     const reply = yield* Effect.fromOption(
                         Option.filter(text, () => status === darwin_vision_status_ready),
@@ -143,7 +140,7 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
                     return yield* isFailure(reply) ? refuse(reply.$error) : Effect.succeed(reply);
                 },
                 Effect.scoped,
-                (effect) => admission.withPermit(effect),
+                (effect, ...[, options]) => Effect.timeoutOrElse(admission.withPermit(effect), { duration: options?.timeout ?? '1 minute', orElse: () => Effect.fail(PlatformError.systemError({ _tag: 'TimedOut', ...called, description: 'recognition deadline elapsed' })) }),
             );
         };
         return {

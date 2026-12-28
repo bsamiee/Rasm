@@ -114,9 +114,11 @@ public struct FormFieldState: Equatable, Sendable {
 
     public var isDirty: Bool { fields.values.contains(where: \.isDirty) }
 
-    public var invalidFields: [FieldID] { fields.filter(\.value.validation.isInvalid).keys.elements }
+    private var invalidIDs: some Collection<FieldID> { fields.elements.lazy.filter(\.value.validation.isInvalid).map(\.key) }
 
-    public var canSubmit: Bool { !isSubmitting && invalidFields.isEmpty }
+    public var invalidFields: [FieldID] { Array(invalidIDs) }
+
+    public var canSubmit: Bool { !isSubmitting && invalidIDs.isEmpty }
 
     // --- [VALIDATION]
 
@@ -160,7 +162,7 @@ public struct FormFieldState: Equatable, Sendable {
         case false:
             hasSubmitted = true
             validate()
-            let refused = invalidFields.first
+            let refused = invalidIDs.first
             focusRequest = (refused, focusRequest.attempt + 1)
             isSubmitting = refused == nil
             defer { isSubmitting = false }
@@ -177,22 +179,19 @@ public struct FormFieldState: Equatable, Sendable {
     }
 }
 
-@MainActor private final class LatestRule<Value> {
-    private var rule: FieldRule<Value>?
+@MainActor private final class LatestRule {
+    private(set) var evaluate: () -> FieldValidation = { .valid }
 
-    func outcome(of value: Value, by next: FieldRule<Value>?) -> FieldValidation {
-        rule = next
-        return outcome(of: value)
+    func outcome<Value>(of value: Binding<Value>, by rule: FieldRule<Value>?) -> FieldValidation {
+        evaluate = { rule?.evaluate(value.wrappedValue) ?? .valid }
+        return evaluate()
     }
-
-    func outcome(of value: Value) -> FieldValidation { rule?.evaluate(value) ?? .valid }
 }
 
 private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>: ViewModifier {
-    private struct Rule: Equatable {
+    private struct Field: Equatable {
         let id: FieldID
         let form: ObjectIdentifier
-        let outcome: FieldValidation
     }
 
     let id: FieldID
@@ -201,7 +200,7 @@ private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>
     let rule: FieldRule<Value>?
 
     @State private var original: Value
-    @State private var latest = LatestRule<Value>()
+    @State private var latest = LatestRule()
     @State private var registration: FormRegistration?
     @FocusState private var isFocused: Bool
 
@@ -211,10 +210,10 @@ private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>
     }
 
     func body(content: Content) -> some View {
-        let outcome = latest.outcome(of: value, by: rule)
-        content.fieldValidation(form.visibleValidation(for: id)).focused($isFocused).onChange(of: Rule(id: id, form: ObjectIdentifier(form), outcome: outcome), initial: true) {
-            registration = form.register(id) { latest.outcome(of: value) }
-        }.onChange(of: value) {
+        let outcome = latest.outcome(of: $value, by: rule)
+        content.fieldValidation(form.visibleValidation(for: id)).focused($isFocused).onChange(of: Field(id: id, form: ObjectIdentifier(form)), initial: true) { [weak latest] in
+            registration = form.register(id) { [weak latest] in latest?.evaluate() ?? .valid }
+        }.onChange(of: outcome) { form.update(id) }.onChange(of: value) {
             form.update(id) { field in
                 field.record(.change)
                 field.isDirty = value != original

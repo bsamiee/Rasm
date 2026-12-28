@@ -51,7 +51,6 @@ class AutomationRpcs extends RpcGroup.make(
     request('quit', { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))), within: Schema.optionalKey(Milliseconds) }, Schema.Struct({ state: Instance.State, released })),
     request('interface', { instance, scope: InterfaceTree.Scope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(InterfaceElement.Locator), labels: Schema.Array(Schema.String) })) }, InterfaceTree),
     request('query', { instance, query: InterfaceQuery }, InterfaceQuery.Results),
-    request('actions', { instance, ref: InterfaceQuery.ElementReference }, Schema.Array(InterfaceQuery.ElementAction)),
     request('intern', { instance, locators: Schema.Array(InterfaceElement.Locator) }, Schema.Array(InterfaceElement.Ref)),
     request('act', Action.fields, Action.Outcome),
     request('execute', { instance, arguments: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))) }, Schema.Struct({ reply: Schema.Json, written: Action.WrittenFiles, released })),

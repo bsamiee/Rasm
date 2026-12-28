@@ -398,7 +398,7 @@ extension Renderer {
 
     public func imageContext(color: PixelContract = .sdr) throws(RenderingError) -> ImagingQueue {
         let resources = try imageContexts.withLock { contexts throws(RenderingError) in
-            let key = color.prefersDisplayP3
+            let key = color.drawableColorSpace.linear
             switch contexts[key] {
             case let context?: return context
             case nil:

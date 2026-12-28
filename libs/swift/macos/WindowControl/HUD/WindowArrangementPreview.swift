@@ -20,11 +20,8 @@ public import SwiftUI
     public func accessibilityDimensionsLabel(within displayFrame: CGRect) -> String {
         let normalized = normalizedRect(within: displayFrame)
         let style = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
-        let widthText = Double(min(max(normalized.width, 0), 1)).formatted(style)
-        let heightText = Double(min(max(normalized.height, 0), 1)).formatted(style)
-        let leftText = Double(min(max(normalized.minX, 0), 1)).formatted(style)
-        let topText = Double(min(max(normalized.minY, 0), 1)).formatted(style)
-        return String(localized: "\(widthText) wide, \(heightText) high, \(leftText) from left, \(topText) from top", bundle: .module)
+        func percent(_ value: CGFloat) -> String { Double(min(max(value, 0), 1)).formatted(style) }
+        return String(localized: "\(percent(normalized.width)) wide, \(percent(normalized.height)) high, \(percent(normalized.minX)) from left, \(percent(normalized.minY)) from top", bundle: .module)
     }
 }
 
@@ -36,15 +33,9 @@ struct HUDCanvasLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         let size = referenceSize.isPositiveFinite ? referenceSize : CGSize(width: 1, height: 1)
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
-        let height = proposal.height.flatMap { $0.isFinite ? $0 : nil }
+        let axes = [(proposal.width, size.width), (proposal.height, size.height)]
         let scale =
-            switch (width, height) {
-            case (let width?, let height?): min(width / size.width, height / size.height)
-            case (let width?, nil): width / size.width
-            case (nil, let height?): height / size.height
-            case (nil, nil): idealScale(for: subviews, within: CGRect(origin: .zero, size: size))
-            }
+            axes.lazy.compactMap { offered, extent in offered.flatMap { value in value.isFinite ? value / extent : nil } }.min() ?? idealScale(for: subviews, within: CGRect(origin: .zero, size: size))
         return CGSize(width: size.width * scale, height: size.height * scale)
     }
 

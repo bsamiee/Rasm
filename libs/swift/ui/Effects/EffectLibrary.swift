@@ -14,13 +14,14 @@ public enum EffectLibrary: Sendable {
     }
 
     private enum JumpFlood {}
+    private enum Filter<Owner> {}
 
     public static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
     internal static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
 
     private static let families: [any EffectFunction.Type] = [
-        CoverageFunction.self, MediaFunction.self, ColorDrawing.Function.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self, LightFunction.self,
-        WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
+        CoverageFunction.self, MediaFunction.self, ColorDrawing.Function.self, ColorFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
+        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
     ]
 
     // --- [PIPELINES]
@@ -99,7 +100,7 @@ public enum EffectLibrary: Sendable {
     }
 
     internal static func filter<Owner>(
-        _: Owner.Type, source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
+        _: Owner.Type, source: any MTLTexture, image: (any MTLTexture)? = nil, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
         destinationSpace: PixelColorSpace? = nil, _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) {
         try destination.requireExtent(of: [source, image].compactMap(\.self))
@@ -108,7 +109,7 @@ public enum EffectLibrary: Sendable {
         let (width, height, isEncoded) = (source.width, source.height, color != color.linear)
         let needsEncoding = target != color.linear || !isEncoded && StorageIdentity.overlaps(source, destination)
         let format: MTLPixelFormat = (source.pixelFormat == .rgba32Float || destination.pixelFormat == .rgba32Float) && source.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
-        let linear = try session.resources(of: Owner.self, for: (width, height, format, isEncoded, needsEncoding), in: graph) { allocator throws(RenderingError) in
+        let linear = try session.resources(of: Filter<Owner>.self, for: (width, height, format, isEncoded, needsEncoding), in: graph) { allocator throws(RenderingError) in
             (
                 input: isEncoded ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Source") : nil,
                 output: needsEncoding ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Filtered") : nil

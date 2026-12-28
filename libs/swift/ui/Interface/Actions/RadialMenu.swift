@@ -12,7 +12,7 @@ public import SwiftUI
     public var isEnabled: Bool = true
 }
 
-public struct RadialMenuAppearance: Equatable, Hashable, Sendable {
+public struct RadialMenuAppearance: Hashable, Sendable {
     public static let standard = Self()
 
     public var highlightScale: CGFloat
@@ -29,6 +29,38 @@ public struct RadialMenuAppearance: Equatable, Hashable, Sendable {
 }
 
 public struct RadialMenu<ID: Hashable & Sendable>: View {
+    private struct Targets: Equatable {
+        let slots: [ID?]
+        let center: ID?
+        let enabledSlots: [Int]
+        let centerEnabled: Bool
+        let isEnabled: Bool
+        let rings: Int
+        let metrics: RadialMetrics
+        let direction: LayoutDirection
+        let appearance: RadialMenuAppearance
+        let outline: Path
+    }
+
+    private enum Tracking {
+        case active(RadialState, Targets)
+        case invalidated
+
+        var state: RadialState? {
+            switch self {
+            case .active(let state, _): state
+            case .invalidated: nil
+            }
+        }
+
+        func compared(to targets: Targets) -> Self {
+            switch self {
+            case .active(_, let original) where original != targets: .invalidated
+            default: self
+            }
+        }
+    }
+
     private let items: [RadialMenuItem<ID>?]
     private let centerItem: RadialMenuItem<ID>?
     private let ringCount: Int
@@ -43,7 +75,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
 
-    @State private var drag: RadialState?
+    @State private var drag: Tracking?
     @State private var chosen: ID?
     @State private var chosenRing = 0
     @FocusState private var isFocused: Bool
@@ -66,9 +98,9 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
 
     private var availableSlots: [Int] { items.indices.filter { items[$0]?.isEnabled == true } }
 
-    private var slot: Int? { drag.map(\.currentSlot) ?? chosen.flatMap { id in items.firstIndex { $0?.id == id } } }
+    private var slot: Int? { drag.map { $0.state?.currentSlot } ?? chosen.flatMap { id in items.firstIndex { $0?.id == id } } }
 
-    private var ring: Int { min(max(0, drag?.ringIndex ?? chosenRing), ringCount - 1) }
+    private var ring: Int { min(max(0, drag?.state?.ringIndex ?? chosenRing), ringCount - 1) }
 
     private var resting: RadialState { RadialState(origin: origin, slotCount: items.count, currentSlot: slot, ringIndex: ring) }
 
@@ -76,7 +108,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
 
     public var body: some View {
         let diameter = metrics.outerRadius * 2
-        let activeSlot = slot.flatMap { availableSlots.contains($0) ? $0 : nil }
+        let activeSlot = slot.flatMap { index in items.indices.contains(index) && items[index]?.isEnabled == true ? index : nil }
         let menu = slots(diameter: diameter, activeSlot: activeSlot)
         let keyboard = menu.focusable(isEnabled, interactions: .edit).focused($isFocused).defaultFocus($isFocused, true).focusEffectDisabled().onMoveCommand(perform: step).onKeyPress(
             keys: [.pageUp, .pageDown], phases: [.down, .repeat]
@@ -93,25 +125,26 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         return keyboard.onChange(of: spoken) { _, id in
             switch id {
             case let id? where id == centerItem?.id: (chosen, chosenRing) = (nil, 0)
-            case let id? where availableSlots.contains { items[$0]?.id == id }: chosen = id
+            case let id? where items.contains { $0?.isEnabled == true && $0?.id == id }: chosen = id
             case .some, nil: break
             }
-        }.onChange(of: items) { previous, current in
-            let order = { (items: [RadialMenuItem<ID>?]) in items.compactMap { item in item.flatMap { $0.isEnabled ? $0.id : nil } } }
-            drag = nil
-            move(to: RovingFocus.reconcile(in: order(current), current: chosen, previousOrder: order(previous)), ring: chosenRing)
-        }.onChange(of: metrics) { drag = nil }.accessibilityElement(children: .contain)
+        }.onChange(of: availableSlots.compactMap { items[$0]?.id }) { previous, current in move(to: RovingFocus.reconcile(in: current, current: chosen, previousOrder: previous), ring: chosenRing) }
+            .accessibilityElement(children: .contain)
     }
 
     private func slots(diameter: CGFloat, activeSlot: Int?) -> some View {
         let frame = CGRect(origin: .zero, size: CGSize(width: diameter, height: diameter))
-        let handlesInteraction = isEnabled && (!availableSlots.isEmpty || centerItem?.isEnabled == true)
+        let positioned = items.enumerated().compactMap { index, item in item.map { (slot: index, item: $0) } }
+        let targets = Targets(
+            slots: items.map { $0?.id }, center: centerItem?.id, enabledSlots: availableSlots, centerEnabled: centerItem?.isEnabled == true, isEnabled: isEnabled, rings: ringCount, metrics: metrics,
+            direction: layoutDirection, appearance: appearance, outline: outline.path(in: frame))
+        let handlesInteraction = isEnabled && (targets.centerEnabled || !targets.enabledSlots.isEmpty)
         let backdrop = outline.fill(.clear).surface(.panel, in: outline).contentShape(outline).pointerDrag(
-            Drag.Configuration(minimumDistance: 0, axisLock: .free, cancelsOnEscape: true), isEnabled: handlesInteraction, shouldBegin: { point in outline.path(in: frame).contains(point) },
-            onTransition: handleDrag)
+            Drag.Configuration(minimumDistance: 0), isEnabled: handlesInteraction, shouldBegin: { point in targets.outline.contains(point) }
+        ) { transition in handleDrag(transition, over: targets) }.onChange(of: targets) { _, targets in drag = drag.map { $0.compared(to: targets) } }
         return ZStack {
             backdrop
-            ForEach(items.enumerated(), id: \.offset) { index, item in item.map { button($0, slot: index, ring: ring, highlighted: activeSlot == index).offset(offset(for: index)) } }
+            ForEach(positioned, id: \.item.id) { index, item in button(item, slot: index, ring: ring, highlighted: activeSlot == index).offset(offset(for: index)) }
             centerHub(highlighted: activeSlot.flatMap { items[$0] })
         }.frame(width: diameter, height: diameter).contentShape(outline)
     }
@@ -139,7 +172,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             Circle().fill(theme.colors.surface).hairlineBorder(theme.colors.border, in: Circle()).allowsHitTesting(false)
 
             switch (centerItem, highlighted) {
-            case (let center?, _): button(center, slot: nil, ring: 0, highlighted: isFocused && center.isEnabled && drag == nil && slot == nil)
+            case (let center?, _): button(center, slot: nil, ring: 0, highlighted: isFocused && center.isEnabled && drag == nil && slot == nil).id(center.id)
             case (nil, let item?):
                 VStack(spacing: 0) {
                     Text(item.title).font(theme.typography.caption2).foregroundStyle(theme.colors.primary).lineLimit(1)
@@ -165,32 +198,24 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
 
     private func move(to next: RadialState) { move(to: next.currentSlot.flatMap { items[$0]?.id }, ring: next.ringIndex) }
 
-    private func handleDrag(_ transition: Drag.Transition) {
-        switch (transition.phase, transition.sample) {
-        case (.active, let sample?), (.ended, let sample?):
+    private func handleDrag(_ transition: Drag.Transition, over targets: Targets) {
+        func move(_ state: RadialState, with sample: Drag.Sample) -> (state: RadialState, outcome: RadialOutcome) {
             let location = sample.location
             let point = layoutDirection == .rightToLeft ? CGPoint(x: origin.x * 2 - location.x, y: location.y) : location
-            let step = (drag ?? RadialState(origin: origin, slotCount: items.count)).moving(to: point, metrics: metrics)
-
-            switch transition.phase {
-            case .active: drag = step.state
-            case .ended:
-                (drag, chosen, chosenRing) = (nil, nil, 0)
-                let didCommit =
-                    switch step.outcome {
-                    case .slot(let index, let ring): commit(index, ring: min(max(0, ring), ringCount - 1))
-                    case .resumeCurrent: commit(step.state.currentSlot, ring: min(max(0, step.state.ringIndex), ringCount - 1))
-                    case .center: commit(nil, ring: 0)
-                    case .cancelled: false
-                    }
-                switch (didCommit, isEnabled) {
-                case (false, true): onCancel()
-                default: break
-                }
-            case .idle, .pending, .cancelled: break
-            }
-        case (.cancelled, _): cancel()
-        case (.idle, _), (.pending, _), (.active, nil), (.ended, nil): break
+            return state.moving(to: point, metrics: metrics)
+        }
+        switch (drag.map { $0.compared(to: targets) }, transition.phase, transition.sample) {
+        case (.invalidated?, .active, _): drag = .invalidated
+        case (let tracking, .active, let sample?):
+            let state = tracking?.state ?? RadialState(origin: origin, slotCount: items.count)
+            drag = .active(move(state, with: sample).state, targets)
+        case (.active(let state, _)?, .ended, let sample?):
+            let step = move(state, with: sample)
+            (drag, chosen, chosenRing) = (nil, nil, 0)
+            let didCommit = step.outcome != .cancelled && commit(step.state.currentSlot, ring: min(max(0, step.state.ringIndex), ringCount - 1))
+            (isEnabled && !didCommit ? onCancel : nil)?()
+        case (_, .ended, _), (_, .cancelled, _): cancel()
+        case (_, .idle, _), (_, .pending, _), (_, .active, nil): break
         }
     }
 
@@ -221,10 +246,10 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     }
 
     private func commit(_ slot: Int?, ring: Int) -> Bool {
-        let candidate =
+        let candidate: RadialMenuItem<ID>? =
             switch slot {
             case let slot? where items.indices.contains(slot): items[slot]
-            case .some: nil as RadialMenuItem<ID>?
+            case .some: nil
             case nil: centerItem
             }
         switch candidate {

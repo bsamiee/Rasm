@@ -29,20 +29,19 @@ public import SwiftUI
         charts: (any MTLTexture)? = nil, colorAlpha: metal_pixel_alpha = .straight
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
-        let geometry = [positions, normals, objectIDs, charts].compactMap(\.self)
-        try RenderingError.require(geometry.allSatisfy { ($0.width, $0.height) == (output.width, output.height) }, .matchingExtent)
-        try RenderingError.require([.r8Uint, .r16Uint, .r32Uint].contains(objectIDs.pixelFormat), .pixelFormat(objectIDs.pixelFormat))
+        try output.requireExtent(of: [positions, normals, objectIDs, charts].compactMap(\.self))
+        try objectIDs.requireFormat(in: [.r8Uint, .r16Uint, .r32Uint])
         try charts?.requireFormat(in: [.r32Uint])
         let usesFloat32 = [.r32Float, .rg32Float, .rgba32Float].contains(image.pixelFormat)
         try RenderingError.require(device.supports32BitFloatFiltering || !usesFloat32, .pixelFormat(image.pixelFormat))
         try RenderingError.require(map == .color || output.pixelFormat.storesSignedNormal, .pixelFormat(output.pixelFormat))
-        let (code, tile): (UInt32, any MTLTexture) =
+        let (code, tile): (shader_tile_map, any MTLTexture) =
             switch (map, colorAlpha) {
-            case (.color, .straight): (0, try Self.colorPyramid(image, format: usesFloat32 ? .rgba32Float : .rgba16Float, into: &graph))
-            case (.color, .opaque): (1, image)
-            case (.color, _): (0, image)
-            case (.tangentNormal, _) where !image.pixelFormat.appliesSRGBTransfer: (2, image)
-            case (.signedTangentNormal, _) where image.pixelFormat.storesSignedNormal: (3, image)
+            case (.color, .straight): (.color, try Self.colorPyramid(image, format: usesFloat32 ? .rgba32Float : .rgba16Float, into: &graph))
+            case (.color, .opaque): (.opaque, image)
+            case (.color, _): (.color, image)
+            case (.tangentNormal, _) where !image.pixelFormat.appliesSRGBTransfer: (.encoded_normal, image)
+            case (.signedTangentNormal, _) where image.pixelFormat.storesSignedNormal: (.signed_normal, image)
             case (.tangentNormal, _), (.signedTangentNormal, _): throw RenderingError.unmet(.pixelFormat(image.pixelFormat))
             }
         let record = shader_world_texture(
@@ -50,7 +49,7 @@ public import SwiftUI
             variation: min(max(variation, 0), 1), seed: seed, rotation_variation: min(max(rotationVariation ?? variation, 0), 1), blend_exponent: min(max(blendExponent, 0.25), 16),
             normal_strength: max(normalStrength, 0))
         try EffectLibrary.encode(
-            [EffectLibrary.pass("world_texture", textures: [output, positions, normals, objectIDs, tile, charts], buffers: [.value(record)], constants: [0: .uint32(code)])], into: &graph)
+            [EffectLibrary.pass("world_texture", textures: [output, positions, normals, objectIDs, tile, charts], buffers: [.value(record)], constants: [0: .uint32(code.rawValue)])], into: &graph)
     }
 
     private static func colorPyramid(_ source: any MTLTexture, format: MTLPixelFormat, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {

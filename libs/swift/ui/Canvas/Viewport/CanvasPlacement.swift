@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CasePaths
 public import CoreGraphics
 internal import Desktop
@@ -39,18 +40,19 @@ public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Senda
     }
 
     public func snap(moving bounds: CGRect, excluding excluded: Set<ID>, in viewport: CanvasViewport, searchMargin: CGFloat = 400) -> CanvasAlignmentSnapResult {
-        let worldTolerance = viewport.scale > 0 && viewport.scale.isFinite ? viewportTolerance / viewport.scale : viewportTolerance
+        let worldTolerance = viewportTolerance / viewport.scale
         let margin = max(searchMargin, worldTolerance * 4)
         let search = bounds.isFiniteNonEmpty && worldTolerance.isFinite && worldTolerance > 0 ? bounds.insetBy(dx: -margin, dy: -margin) : nil
         return search.map { searchRect in
             let neighbors = index.entries(intersecting: searchRect).filter { !excluded.contains($0.id) }
-            func closest(_ positions: (CGRect) -> [CGFloat]) -> (delta: CGFloat, reference: CGFloat, rect: CGRect)? {
+            func closest(_ positions: @escaping (CGRect) -> [CGFloat]) -> (delta: CGFloat, reference: CGFloat, rect: CGRect)? {
                 let moving = positions(bounds)
-                let matches: [(delta: CGFloat, reference: CGFloat, rect: CGRect)] = neighbors.flatMap { entry in
-                    let candidates = positions(entry.bounds)
-                    return moving.flatMap { source in candidates.map { target in (target - source, target, entry.bounds) } }
+                let matches = neighbors.lazy.flatMap { entry in
+                    let pairs = product(moving, positions(entry.bounds))
+                    return pairs.lazy.map { source, target -> (delta: CGFloat, reference: CGFloat, rect: CGRect) in (target - source, target, entry.bounds) }
                 }
-                return matches.filter { abs($0.delta) <= worldTolerance }.min { lhs, rhs in abs(lhs.delta) < abs(rhs.delta) }
+                let eligible = matches.filter { abs($0.delta) <= worldTolerance }
+                return eligible.min { lhs, rhs in abs(lhs.delta) < abs(rhs.delta) }
             }
             let bestX = closest { [$0.minX, $0.midX, $0.maxX] }
             let bestY = closest { [$0.minY, $0.midY, $0.maxY] }
@@ -70,22 +72,11 @@ public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Senda
 
 public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatable, Sendable {
     public struct Targets: Equatable, Sendable {
-        fileprivate let points: [ID: CGPoint]
         fileprivate let index: SpatialIndex<ID>
 
-        public init(_ points: [ID: CGPoint]) {
-            let valid = points.filter(\.value.isFinite)
-            self.points = valid
-            let ordered = valid.sorted { lhs, rhs in lhs.key < rhs.key }.map { (id: $0.key, point: $0.value) }
-            index = SpatialIndex(points: ordered)
-        }
+        public init(_ points: [ID: CGPoint]) { index = SpatialIndex(points: points.sorted { lhs, rhs in lhs.key < rhs.key }.lazy.map { (id: $0.key, point: $0.value) }) }
 
-        fileprivate func near(_ bounds: CGRect?) -> [(id: ID, point: CGPoint)] {
-            switch bounds {
-            case let rect?: index.entries(intersecting: rect).map { ($0.id, $0.bounds.origin) }
-            case nil: index.entries.map { ($0.id, $0.bounds.origin) }
-            }
-        }
+        init(index: SpatialIndex<ID>) { self.index = index }
     }
 
     private let targets: Targets
@@ -112,7 +103,7 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
         }
     }
 
-    func target(near point: CGPoint, in transform: CGAffineTransform, retaining lockedID: ID?) -> [ID: CGPoint].Element? {
+    func target(near point: CGPoint, in transform: CGAffineTransform, retaining lockedID: ID?, where admits: @escaping (ID) -> Bool = { _ in true }) -> [ID: CGPoint].Element? {
         let radius = viewportRadii.lowerBound
         let search = CGRect(origin: point, size: .zero).insetBy(dx: -radius, dy: -radius).applying(transform.inverted())
         let determinant = transform.a * transform.d - transform.b * transform.c
@@ -122,12 +113,14 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
             let distance = hypot(projected.x - point.x, projected.y - point.y)
             return id != movingID && distance.isFinite ? (id, target, distance) : nil
         }
-        let captured = targets.near(finiteSearch ? search : nil).lazy.compactMap { candidate($0.id, $0.point) }.filter { $0.distance <= radius }.min { lhs, rhs in
-            (lhs.distance, lhs.id) < (rhs.distance, rhs.id)
+        let retained = lockedID.flatMap { id in targets.index.bounds(for: id).flatMap { candidate(id, $0.origin) } }.flatMap { entry in
+            entry.distance <= viewportRadii.upperBound && admits(entry.id) ? entry : nil
         }
-        let retained = lockedID.flatMap { id in targets.points[id].flatMap { candidate(id, $0) } }.flatMap { entry in entry.distance <= viewportRadii.upperBound ? entry : nil }
-        let solution = retained.flatMap { active in captured.map { candidate in candidate.distance + switchingDistance < active.distance ? candidate : active } ?? active } ?? captured
-        return solution.map { entry in (entry.id, entry.target) }
+        let entries = finiteSearch ? targets.index.entries(intersecting: search) : targets.index.entries
+        let captured = entries.lazy.compactMap { candidate($0.id, $0.bounds.origin) }.filter { entry in
+            entry.distance <= radius && entry.id != lockedID && retained.map { entry.distance + switchingDistance < $0.distance } != false && admits(entry.id)
+        }.min { lhs, rhs in (lhs.distance, lhs.id) < (rhs.distance, rhs.id) }
+        return (captured ?? retained).map { entry in (entry.id, entry.target) }
     }
 }
 
@@ -346,8 +339,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         switch projection?.viewport {
         case let viewport? where canNudge:
             let step = resolvedKeyboardStep * multiplier
-            let inverse = CGAffineTransform(scaleX: 1 / viewport.scale, y: 1 / viewport.scale).rotated(by: -viewport.rotation.radians)
-            let delta = CGSize(width: direction.width * step, height: direction.height * step).applying(inverse)
+            let delta = CGSize(width: direction.width * step, height: direction.height * step).applying(viewport.viewportToWorld)
             return commit(CGPoint(x: position.x + delta.width, y: position.y + delta.height))
         default: return false
         }
@@ -431,20 +423,14 @@ struct CanvasPlacementLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         let transform = viewport.worldToViewport.concatenating(CGAffineTransform(translationX: bounds.minX, y: bounds.minY))
         subviews.forEach { subview in
-            switch subview[CanvasPlacementKey.self] {
-            case .bounds(let worldBounds):
-                let center = CGPoint(x: worldBounds.midX, y: worldBounds.midY).applying(transform)
-                let scaledSize = CGSize(width: worldBounds.width * viewport.scale, height: worldBounds.height * viewport.scale)
-                switch (center, scaledSize) {
-                case (let center, let size) where center.isFinite && size.isFinite: subview.place(at: center, anchor: .center, proposal: ProposedViewSize(size))
-                default: break
+            let (world, anchor, size): (CGPoint, UnitPoint, CGSize?) =
+                switch subview[CanvasPlacementKey.self] {
+                case .bounds(let rect): (CGPoint(x: rect.midX, y: rect.midY), .center, CGSize(width: rect.width * viewport.scale, height: rect.height * viewport.scale))
+                case .point(let point, let anchor): (point, anchor, nil)
                 }
-            case .point(let worldPoint, let anchor):
-                let point = worldPoint.applying(transform)
-                switch point {
-                case let point where point.isFinite: subview.place(at: point, anchor: anchor, proposal: .unspecified)
-                default: break
-                }
+            switch world.applying(transform) {
+            case let point where point.isFinite && size?.isFinite != false: subview.place(at: point, anchor: anchor, proposal: size.map(ProposedViewSize.init) ?? .unspecified)
+            default: return
             }
         }
     }

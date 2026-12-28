@@ -18,7 +18,7 @@ public struct NumericScale: Hashable, Sendable {
         let (lower, upper) = (min(max(range.lowerBound, -limit), limit), min(max(range.upperBound, -limit), limit))
         let hundredth = lower > -limit && upper < limit ? upper / 100 - lower / 100 : 0
         self.range = lower...upper
-        self.step = step.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+        self.step = step.flatMap(\.positiveFinite)
         self.neutral = neutral.flatMap { lower...upper ~= $0 ? $0 : nil }
         self.neutralReach = neutralReach
         self.snaps = snaps
@@ -38,6 +38,8 @@ public struct NumericScale: Hashable, Sendable {
 
     public func clamp(_ value: Double) -> Double { min(max(value.isNaN ? origin : value, range.lowerBound), range.upperBound) }
 
+    func isEndOrNeutral(_ value: Double) -> Bool { value == range.lowerBound || value == range.upperBound || value == neutral }
+
     // --- [STOPS]
 
     public func nearestStop(to value: Double) -> Double {
@@ -45,9 +47,9 @@ public struct NumericScale: Hashable, Sendable {
         switch step {
         case nil: return value
         case let step?:
-            let nearest = ((value - origin) / step).rounded()
-            let stops: [Double] = [stop(nearest - 1, step: step), stop(nearest, step: step), stop(nearest + 1, step: step), end, neutral ?? end]
-            return stops.filter(range.contains).min { left, right in (abs(left - value), -abs(left)) < (abs(right - value), -abs(right)) } ?? value
+            let nearby = stops(near: value, step: step, rounded: .toNearestOrAwayFromZero)
+            let candidates = [nearby(-1), nearby(0), nearby(1), end, neutral ?? end]
+            return candidates.lazy.filter(range.contains).min { left, right in (abs(left - value), -abs(left)) < (abs(right - value), -abs(right)) } ?? value
         }
     }
 
@@ -61,7 +63,7 @@ public struct NumericScale: Hashable, Sendable {
 
     public func ticks(fitting count: Int) -> [Double] {
         switch step {
-        case nil: return Array([neutral].compacted())
+        case nil: return neutral.map { [$0] } ?? []
         case let step?:
             let (first, last) = (index(of: range.lowerBound, step: step, rounded: .up), index(of: range.upperBound, step: step, rounded: .down))
             let fitting = last - first < Double(count) ? 0..<max(Int(last - first) + 1, 0) : 0..<0
@@ -86,18 +88,23 @@ public struct NumericScale: Hashable, Sendable {
 
     public func advance(_ value: Double, by steps: Double) -> Double {
         let value = clamp(value)
+        let direction: FloatingPointRoundingRule = steps > 0 ? .down : .up
         let next: Double =
             switch step {
-            case let step? where snaps && steps == steps.rounded(): nearestStop(to: stop(index(of: value, step: step, rounded: steps > 0 ? .down : .up) + steps, step: step))
+            case let step? where snaps && steps == steps.rounded(): nearestStop(to: stops(near: value, step: step, rounded: direction)(steps))
             default: clamp(shortened(value + steps * increment, to: steps * increment, beside: value))
             }
-        return steps > 0 ? max(value, next) : steps < 0 ? min(value, next) : value
+        return switch steps {
+        case ..<0: min(value, next)
+        case let amount where amount > 0: max(value, next)
+        default: value
+        }
     }
 
     func resting(at cursor: Double, from value: Double? = nil, isFine: Bool = false) -> Double {
         let cursor = clamp(cursor)
         let snapped = isFine ? cursor : snap(cursor)
-        let isExact = !isFine && snaps && step != nil || snapped != cursor || [range.lowerBound, range.upperBound, neutral].contains(cursor)
+        let isExact = !isFine && snaps && step != nil || snapped != cursor || isEndOrNeutral(cursor)
         let next = isExact ? snapped : clamp(rounded(cursor, to: increment / (isFine ? 100 : 10)))
         return value.map { value in cursor < value ? min(value, next) : max(value, next) } ?? next
     }
@@ -105,8 +112,12 @@ public struct NumericScale: Hashable, Sendable {
     // --- [POSITION]
 
     public func fraction(of value: Double) -> Double {
-        let (lower, upper) = (range.lowerBound / 2, range.upperBound / 2)
-        return lower < upper ? (clamp(value) / 2 - lower) / (upper - lower) : 0
+        let (lower, upper) = (range.lowerBound, range.upperBound)
+        return switch upper - lower {
+        case 0: 0
+        case .infinity: (clamp(value) / 2 - lower / 2) / (upper / 2 - lower / 2)
+        case let width: (clamp(value) - lower) / width
+        }
     }
 
     public func value(at fraction: Double) -> Double {
@@ -116,16 +127,28 @@ public struct NumericScale: Hashable, Sendable {
 
     // --- [ROUNDING]
 
-    var fractionDigits: Int { min(max(Int(places(of: increment / 10)), 0), 15) }
+    var fractionDigits: Int { Int(min(max(places(of: increment) + 1, 0), places(of: .leastNonzeroMagnitude))) }
 
     private func places(of unit: Double) -> Double { (-log10(abs(unit))).rounded(.up) }
 
     private func index(of value: Double, step: Double, rounded rule: FloatingPointRoundingRule) -> Double {
-        let index = (value - origin) / step
+        let distance = value - origin
+        let index = distance.isFinite ? distance / step : value / step - origin / step
         return abs(index - index.rounded()) <= 4 * (index.ulp + max(value.ulp, origin.ulp) / step) ? index.rounded() : index.rounded(rule)
     }
 
-    private func stop(_ index: Double, step: Double) -> Double { min(shortened(origin + index * step, to: step, beside: origin), end) }
+    private func stops(near value: Double, step: Double, rounded rule: FloatingPointRoundingRule) -> (Double) -> Double {
+        let position = index(of: value, step: step, rounded: rule)
+        switch position {
+        case let index where index.isFinite: return { stop(index + $0, step: step) }
+        default:
+            let offset = (value.remainder(dividingBy: step) - origin.remainder(dividingBy: step)).remainder(dividingBy: step)
+            let index = (offset / step).rounded(rule)
+            return { (value - offset).addingProduct(index + $0, step) }
+        }
+    }
+
+    private func stop(_ index: Double, step: Double) -> Double { min(shortened(origin.addingProduct(index, step), to: step, beside: origin), end) }
 
     private func shortened(_ value: Double, to unit: Double, beside other: Double) -> Double {
         let short = rounded(value, to: unit / 1000)

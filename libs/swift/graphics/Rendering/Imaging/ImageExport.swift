@@ -27,8 +27,8 @@ public enum StreamingPixelLayout: Sendable {
 
     private var traits: (bitsPerComponent: Int, ciFormat: CIFormat, bitmapInfo: CGBitmapInfo) {
         switch self {
-        case .rgba8: (8, .RGBA8, CGBitmapInfo(alpha: .premultipliedLast))
-        case .rgba16Float: (16, .RGBAh, CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little))
+        case .rgba8: (UInt8.bitWidth, .RGBA8, CGBitmapInfo(alpha: .premultipliedLast))
+        case .rgba16Float: (MemoryLayout<Float16>.size * UInt8.bitWidth, .RGBAh, CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little))
         }
     }
 }
@@ -141,7 +141,7 @@ extension RasterRevision {
         let pixels = try RenderingError.bridging(as: RenderingError.exportFailed) { try Data(contentsOf: staging, options: .alwaysMapped) }
         let bitmap = CGDataProvider(data: pixels as CFData).flatMap { provider in
             unsafe CGImage(
-                width: width, height: height, bitsPerComponent: layout.bitsPerComponent, bitsPerPixel: layout.bytesPerPixel * 8, bytesPerRow: bytesPerRow, space: resolvedSpace,
+                width: width, height: height, bitsPerComponent: layout.bitsPerComponent, bitsPerPixel: layout.bytesPerPixel * UInt8.bitWidth, bytesPerRow: bytesPerRow, space: resolvedSpace,
                 bitmapInfo: layout.bitmapInfo, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         }
         let rendered: CGImage =
@@ -154,13 +154,14 @@ extension RasterRevision {
         }
     }
 
-    @concurrent public func preview(maximumPixelDimension: Int, in region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil) async throws(RenderingError) -> CGImage
-    {
+    @concurrent public func preview(
+        maximumPixelDimension: Int, in region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil, within memory: PixelBudget = .memory
+    ) async throws(RenderingError) -> CGImage {
         try RenderingError.checkCancellation()
-        let (image, _, _) = try image(in: region).fitted(longestSide: maximumPixelDimension)
+        let image = try image(in: region).fitted(longestSide: maximumPixelDimension).image
         let layout = layout ?? self.layout
         return try await ImagingContextCache.displayP3.cgImage(
-            of: image, in: image.extent, format: layout.ciFormat, colorSpace: colorSpace ?? outputColorSpace(for: layout), calculatesHDRStats: layout == .rgba16Float)
+            of: image, in: image.extent, format: layout.ciFormat, colorSpace: colorSpace ?? outputColorSpace(for: layout), calculatesHDRStats: layout == .rgba16Float, within: memory)
     }
 
     fileprivate func outputColorSpace(for layout: StreamingPixelLayout) -> CGColorSpace {

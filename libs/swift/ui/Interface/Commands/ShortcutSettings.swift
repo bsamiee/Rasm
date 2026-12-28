@@ -17,7 +17,7 @@ public struct ShortcutSettings: View {
         let inventory = CommandInventory(catalog.flatMap(\.commands), shortcuts: shortcuts)
         let owners = Dictionary(inventory.collisions.map { collision in (collision.blocked, collision.command) }, uniquingKeysWith: { first, _ in first })
         Form {
-            ForEach(Array(catalog.enumerated()), id: \.offset) { _, section in
+            ForEach(catalog.enumerated(), id: \.offset) { _, section in
                 Section {
                     ForEach(section.commands) { command in row(command, in: inventory, owner: owners[command.id].flatMap { inventory[$0] }) }
                 } header: {
@@ -63,17 +63,17 @@ extension CommandShortcut {
     }
 
     @MainActor fileprivate init?(_ chord: KeyChord) {
+        let modifiers = EventModifiers(chord.modifiers)
         let key: KeyEquivalent? =
             switch chord.key {
             case .special(let special): ShortcutDisplayFormatter.equivalents.first { equivalent in equivalent.value == special }?.key
             case .character(let character): KeyEquivalent(character)
+            case .code(let code) where Key.keypad.contains(code): nil
             case .code(let code): KeyboardLayout.current(from: .asciiCapable)?.legend(for: code)?.lowercased().first.map { KeyEquivalent($0) }
             }
-        let physical = Result(catching: { () throws(KeyboardError) in try PhysicalShortcut(chord.shortcut()) })
-        switch (key, physical) {
-        case (let key?, _): self = .key(key, modifiers: EventModifiers(chord.modifiers))
-        case (nil, .success(let shortcut)): self = .physical(shortcut)
-        case (nil, .failure): return nil
+        switch key {
+        case let key? where modifiers.modifiers == chord.modifiers: self = .key(key, modifiers: modifiers)
+        default: do throws(KeyboardError) { self = .physical(try PhysicalShortcut(chord.shortcut())) } catch { return nil }
         }
     }
 }

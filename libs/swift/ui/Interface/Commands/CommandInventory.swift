@@ -126,15 +126,11 @@ public struct CommandSection: Sendable {
 }
 
 @resultBuilder public enum CommandBuilder: Sendable {
-    public static func buildBlock() -> [Command] { [] }
+    public static func buildBlock(_ commands: [Command]...) -> [Command] { buildArray(commands) }
 
     public static func buildExpression(_ command: Command) -> [Command] { [command] }
 
     public static func buildExpression(_ commands: [Command]) -> [Command] { commands }
-
-    public static func buildPartialBlock(first: [Command]) -> [Command] { first }
-
-    public static func buildPartialBlock(accumulated: [Command], next: [Command]) -> [Command] { accumulated + next }
 
     public static func buildOptional(_ commands: [Command]?) -> [Command] { commands ?? [] }
 
@@ -177,7 +173,7 @@ struct CommandInventory: Sendable {
     private let searchIndexes = SearchIndexes()
 
     init(_ commands: [Command], shortcuts: [Command.ID: [CommandShortcut]] = [:]) {
-        let stating = commands.map { command in
+        let stating = commands.lazy.map { command in
             var command = command
             command.shortcuts = shortcuts[command.id] ?? command.shortcuts
             return command
@@ -192,7 +188,7 @@ struct CommandInventory: Sendable {
         let grouped = OrderedDictionary(grouping: ranked, by: \.shortcut)
         bindings = Dictionary(uniqueKeysWithValues: grouped.compactMap { shortcut, entries in entries.first.map { first in (shortcut, (id: first.id, rank: first.rank)) } })
         collisions = grouped.flatMap { shortcut, entries in
-            let ids = Array(entries.lazy.map(\.id).uniqued())
+            let ids = OrderedSet(entries.lazy.map(\.id))
             return ids.dropFirst().map { blocked in ShortcutCollision(shortcut: shortcut, command: ids[0], blocked: blocked) }
         }
     }
@@ -231,10 +227,10 @@ struct CommandInventory: Sendable {
         let terms = scope == nil ? query : String(query.dropFirst().drop(while: \.isWhitespace))
         let searched = sections.filter { section in scope == nil || section.scope.prefix == scope }
         let listed = searched.map { section in section.ids.compactMap { commands[id: $0] }.filter(including) }
-        let owners = listed.enumerated().reduce(into: [Command.ID: Int]()) { owners, group in group.element.forEach { command in owners[command.id] = owners[command.id] ?? group.offset } }
+        let owners = Dictionary(listed.enumerated().lazy.flatMap { owner, commands in commands.lazy.map { ($0.id, owner) } }, uniquingKeysWith: { first, _ in first })
         let isAtRest = SearchMatcher(terms, locale: locale).isEmpty
         let resting = searched.indices.filter { owner in scope != nil || searched[owner].scope.listsAtRest }
-        let recents = OrderedSet(recent.filter { owners[$0] != nil }.uniqued().prefix(isAtRest && scope == nil ? max(0, recentLimit) : 0))
+        let recents = OrderedSet(recent.lazy.filter { owners[$0] != nil }.uniqued().prefix(isAtRest && scope == nil ? max(0, recentLimit) : 0))
         let found: [(owner: Int, commands: [Command])] =
             switch isAtRest {
             case true: resting.map { owner in (owner, listed[owner].filter { command in !recents.contains(command.id) }) }

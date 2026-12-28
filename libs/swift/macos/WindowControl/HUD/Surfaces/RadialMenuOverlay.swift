@@ -2,6 +2,7 @@ internal import AppKit
 public import CoreGraphics
 internal import Desktop
 internal import Effects
+internal import Encoding
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
@@ -17,14 +18,12 @@ internal import SwiftUI
     public var title: String
 }
 
-@MemberwiseInit(.public) public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct RadialMenuConfiguration: Equatable, Sendable {
     public enum Labels: String, CaseIterable, Codable, Sendable {
         case hidden
         case symbols
         case symbolsAndTitle
     }
-
-    static let minimumSegments: UInt32 = 3
 
     public var size: CGSize = .zero
     public var cornerRadius: CGFloat = 40
@@ -32,6 +31,11 @@ internal import SwiftUI
     public var borderWidth: CGFloat? = nil
     public var rimIntensity: Float = 0.45
     public var rippleAmplitude: Float = 0.35
+    public var rippleWidth: Float = 0.35
+    public var rippleCyclesPerSecond: Float = 1
+    public var tickStrength: Float = 0.35
+    public var stepStrength: Float = 0.25
+    public var pointerStrength: Float = 0.5
     public var hdrBoost: Float = 0.15
     public var entryScale: Float = 0.84
     public var segmentCount: UInt32 = 48
@@ -46,11 +50,13 @@ internal import SwiftUI
     var clamped: Self {
         var value = self
         value.size = size.isPositiveFinite ? size : .zero
-        (value.cornerRadius, value.thickness, value.rimIntensity, value.rippleAmplitude, value.hdrBoost, value.glyphScaleRatio) = clampedHUDMetrics(
-            cornerRadius, thickness, rimIntensity, rippleAmplitude, hdrBoost, glyphScaleRatio)
+        (value.cornerRadius, value.thickness, value.rimIntensity, value.rippleAmplitude, value.rippleCyclesPerSecond, value.hdrBoost, value.glyphScaleRatio) = clampedHUDMetrics(
+            cornerRadius, thickness, rimIntensity, rippleAmplitude, rippleCyclesPerSecond, hdrBoost, glyphScaleRatio)
+        value.rippleWidth = min(0.5, clampedHUDMetric(rippleWidth))
+        (value.tickStrength, value.stepStrength, value.pointerStrength) = (min(1, clampedHUDMetric(tickStrength)), min(1, clampedHUDMetric(stepStrength)), min(1, clampedHUDMetric(pointerStrength)))
         value.borderWidth = borderWidth.flatMap { $0.isFinite ? max(0, $0) : nil }
         value.entryScale = entryScale.isFinite ? min(max(entryScale, 0), 1) : 1
-        value.segmentCount = max(Self.minimumSegments, segmentCount)
+        value.segmentCount = max(UInt32(overlay_minimum_segments), segmentCount)
         return value
     }
 
@@ -183,18 +189,27 @@ struct RadialMenuOverlayView: View {
     let actionDiameter: CGFloat
     let onTap: (@MainActor () -> Void)?
 
-    @State private var hasEntered = false
+    @State private var enteredAt: CFTimeInterval?
 
     var body: some View {
         let spatial = motionPolicy.permitsMotion
         let spring = theme.motion.snappy
+        let isEntering = enteredAt != appeared
+        let ripples = selected && !state.cancelled && state.currentSlot != nil && configuration.rippleAmplitude > 0 && configuration.rippleWidth > 0 && configuration.rippleCyclesPerSecond > 0
+        let cadence: EffectPass.Cadence =
+            switch (spatial, isEntering || ripples) {
+            case (true, true): .display
+            default: .demand
+            }
         ZStack {
-            HUDMetalCanvas(cadence: spatial && (!hasEntered || configuration.rippleAmplitude > 0) ? .display : .demand, accent: accent) { viewport, context, budget in
+            HUDMetalCanvas(cadence: cadence, accent: accent) { viewport, context, budget in
                 let elapsed = context.frameTiming.map { max(0, $0.presentationTimestamp - appeared) } ?? context.time
-                let entry: Float? = (spatial && !budget.isPaused ? spring : nil).map { spring in
-                    let progress: Double = spring.value(target: 1, time: elapsed)
-                    return Float(min(1, max(0, progress)))
-                }
+                let entry: Float? =
+                    switch (spatial && !budget.isPaused, isEntering) {
+                    case (false, _): nil
+                    case (true, false): 1
+                    case (true, true): Float(min(1, max(0, spring.value(target: Double(1), time: elapsed))))
+                    }
                 return [.radialMenu(state.uniforms(metrics: metrics, selected: selected, configuration: configuration, viewport: viewport, context: context, entry: entry))]
             }.allowsHitTesting(false).accessibilityHidden(true)
             ring.allowsHitTesting(false).accessibilityHidden(true)
@@ -208,7 +223,8 @@ struct RadialMenuOverlayView: View {
         }.task(id: appeared) {
             do {
                 try await Task.sleep(for: .seconds(spring.settlingDuration))
-                hasEntered = true
+                try Task.checkCancellation()
+                enteredAt = appeared
             } catch {}
         }
     }
@@ -266,17 +282,20 @@ extension RadialState {
             entry == nil ? .reduce_motion : [], context.reduceTransparency ? .reduce_transparency : [], hasSelection && currentSlot != nil ? .has_selection : [],
             configuration.fillRing ? .fill_ring : [], hasSelection && currentSlot == nil ? .center_selected : []
         ]
-        let perimeter = max(Double(RadialMenuConfiguration.minimumSegments), Double(outer) * Double(viewport.pixelScale) * (2 * .pi)).rounded(.up)
+        let perimeter = max(Double(overlay_minimum_segments), Double(outer) * Double(viewport.pixelScale) * (2 * .pi)).rounded(.up)
         let segments = UInt32(exactly: perimeter).map { count in min(configuration.segmentCount, count) } ?? configuration.segmentCount
         let border = configuration.borderWidth.map(Float.init) ?? context.theme.hairlineWidth
+        let rippleRate = Double(configuration.rippleCyclesPerSecond)
+        let ripplePhase = context.time.truncatingRemainder(dividingBy: 1 / rippleRate) * rippleRate
         return overlay_radial_menu_uniforms(
             frame: viewport.frame(
                 flags: flags, headroom: configuration.hdrBoost, lighting: configuration.lighting, ambient: 0.5, reflectance: configuration.rimIntensity, thickness: Float(configuration.thickness) / 4),
             primary_color: context.theme.accent, secondary_color: context.theme.selection, border_color: context.theme.border, glow_color: context.theme.accent, center: center, pointer: pointer,
-            sector_axis: axis, sector_cosine: Float(cos(sector.halfWidth * (.pi / 180))), commit_radius: Float(metrics.commitRadius), time: Float(context.time.truncatingRemainder(dividingBy: 1)),
-            progress: entry ?? 1, inner_radius: max(0, outer - Float(configuration.thickness)), outer_radius: outer, corner_radius: min(Float(configuration.cornerRadius), outer), border_width: border,
+            sector_axis: axis, sector_cosine: Float(cos(sector.halfWidth * (.pi / 180))), commit_radius: Float(metrics.commitRadius), time: Float(ripplePhase), progress: entry ?? 1,
+            inner_radius: max(0, outer - Float(configuration.thickness)), outer_radius: outer, corner_radius: min(Float(configuration.cornerRadius), outer), border_width: border,
             deadzone_radius: Float(metrics.deadzoneRadius), ring_origin: Float(metrics.innerRadius), ring_step_width: Float(metrics.ringStepWidth), rim_intensity: configuration.rimIntensity,
             entry_scale: configuration.entryScale, ring_index: UInt32(clamping: ringIndex), max_visited_ring: UInt32(clamping: maxVisitedRing), segment_count: segments,
-            ripple_amplitude: configuration.rippleAmplitude, ripple_width: 0.35, tick_strength: 0.35, step_strength: 0.25, pointer_strength: 0.5, pointer_radius: 2 * border)
+            ripple_amplitude: configuration.rippleAmplitude, ripple_width: configuration.rippleWidth, tick_strength: configuration.tickStrength, step_strength: configuration.stepStrength,
+            pointer_strength: configuration.pointerStrength, pointer_radius: 2 * border)
     }
 }

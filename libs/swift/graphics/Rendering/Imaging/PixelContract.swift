@@ -1,3 +1,4 @@
+public import Color
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
@@ -50,6 +51,8 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
 
     public var cgColorSpace: CGColorSpace? { CGColorSpace(name: name) }
 
+    public var gamut: Gamut { displayEncoding.primaries.gamut }
+
     public var displayEncoding: metal_display_encoding {
         switch self {
         case .extendedLinearSRGB: .linear_srgb
@@ -60,13 +63,7 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
         }
     }
 
-    public var linear: Self {
-        switch displayEncoding {
-        case .linear_display_p3, .display_p3: .extendedLinearDisplayP3
-        case .linear_srgb, .srgb: .extendedLinearSRGB
-        case .linear_bt2020: .extendedLinearBT2020
-        }
-    }
+    public var linear: Self { displayEncoding.primaries.space }
 
     public func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? linear : self }
 }
@@ -242,13 +239,15 @@ extension metal_pixel_encoding {
 }
 
 extension metal_display_encoding {
-    public var linear: Self {
+    fileprivate var primaries: (space: PixelColorSpace, gamut: Gamut) {
         switch self {
-        case .linear_srgb, .srgb: .linear_srgb
-        case .linear_display_p3, .display_p3: .linear_display_p3
-        case .linear_bt2020: .linear_bt2020
+        case .linear_srgb, .srgb: (.extendedLinearSRGB, .sRGB)
+        case .linear_display_p3, .display_p3: (.extendedLinearDisplayP3, .displayP3)
+        case .linear_bt2020: (.extendedLinearBT2020, .rec2020)
         }
     }
+
+    public var linear: Self { primaries.space.displayEncoding }
 }
 
 extension MTLPixelFormat {

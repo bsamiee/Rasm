@@ -15,7 +15,7 @@ typedef enum shader_working_space : uint32_t { shader_working_space_signal, shad
 
 typedef struct shader_color_view {
     shader_working_space space MEANING("Numbers the steps read: as stored, as light, as the logarithm of light, or as light the picture stores without a curve");
-    float share MEANING("Share of the change that shows, mixed in those numbers");
+    float share MEANING("Share of the result mixed in light after the steps, or in stored values for signal");
 } shader_color_view;
 
 static_assert(sizeof(shader_color_view) == 8U && alignof(shader_color_view) == 4U);

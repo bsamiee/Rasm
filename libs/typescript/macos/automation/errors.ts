@@ -6,6 +6,7 @@ import { Effect, ErrorReporter, Formatter, type LogLevel, Predicate, Record, Res
 
 const SEVERITY = {
     absent: 'Info',
+    accessibilityResponse: 'Warn',
     alreadyRunning: 'Info',
     cancelled: 'Info',
     dropRefused: 'Info',

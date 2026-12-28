@@ -75,7 +75,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         self.scheduler = scheduler
         self.statusChanged = statusChanged
         var pacing = progress.pacing
-        snapshot.nominalInterval.map { interval in pacing.target(interval) }
+        pacing.target(snapshot.nominalInterval, limits: snapshot.configuration.pacing)
         held = Mutex(Held(snapshot: snapshot, clock: progress.clock, pacing: pacing))
         let (stream, continuation) = AsyncStream.makeStream(of: SurfaceCompletion.self)
         completions = continuation
@@ -108,8 +108,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         held.withLock { current in
             let previous = current.snapshot
             current.snapshot = snapshot
-            current.pacing = previous.configuration.pacing == snapshot.configuration.pacing ? current.pacing : FramePacing(limits: snapshot.configuration.pacing)
-            snapshot.nominalInterval.map { interval in current.pacing.target(interval) }
+            current.pacing.target(snapshot.nominalInterval, limits: snapshot.configuration.pacing)
             let targetChanged = invalidatingPresentation || (previous.visibleExtent, previous.drawnExtent) != (snapshot.visibleExtent, snapshot.drawnExtent)
             current.clock = targetChanged || snapshot.budget.isPaused ? current.clock.paused : current.clock
             switch (targetChanged || !snapshot.isActive, invalidatingFrame) {

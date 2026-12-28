@@ -24,6 +24,15 @@ extension FixedWidthInteger where Self: UnsignedInteger {
 
 extension UInt64 { init(eventClass: AEEventClass, eventID: AEEventID) { self = UInt64(eventClass) << 32 | UInt64(eventID) } }
 
+extension Array where Element == (AEKeyword, NSAppleEventDescriptor) {
+    func requiringUniqueKeywords() throws(ApplicationError) -> Self {
+        switch Set(lazy.map(\.0)).count {
+        case count: self
+        default: throw .encodingFailed
+        }
+    }
+}
+
 extension NSAppleEventDescriptor {
     package static func event(
         class eventClass: AEEventClass, id eventID: AEEventID, target: NSAppleEventDescriptor?, parameters: some Sequence<(AEKeyword, NSAppleEventDescriptor)> = [],
@@ -57,23 +66,36 @@ extension NSAppleEventDescriptor {
         }
     }
 
-    package static func send<Value: Sendable>(
-        _ event: sending NSAppleEventDescriptor, within deadline: Duration? = nil, options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))],
-        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil, reading: @escaping @Sendable (NSAppleEventDescriptor) throws(ApplicationError) -> Value
+    static func withDeadline<Value: Sendable>(
+        _ deadline: ContinuousClock.Instant?, _ operation: @escaping @Sendable () async throws(ApplicationError) -> Value
     ) async throws(ApplicationError) -> Value {
-        let expires = deadline.map { duration in ContinuousClock.now.advanced(by: duration) }
+        switch deadline {
+        case nil: try await operation()
+        case let deadline?:
+            switch try await Task.withDeadline(in: ContinuousClock.now.duration(to: deadline), clock: ContinuousClock(), operation) {
+            case let value? where ContinuousClock.now < deadline: value
+            case .some, nil: throw .unanswered(AppleEventStatus(OSStatus(errAETimeout)))
+            }
+        }
+    }
+
+    package static func send<Value: Sendable>(
+        _ event: sending NSAppleEventDescriptor, to application: RunningApplication, by deadline: ContinuousClock.Instant?,
+        options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))], formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil,
+        reading: @escaping @Sendable (NSAppleEventDescriptor) throws(ApplicationError) -> Value
+    ) async throws(ApplicationError) -> Value {
         try ApplicationError.checkCancellation()
-        let (outcomes, outcome) = AsyncStream.makeStream(of: Result<Value, ApplicationError>.self, bufferingPolicy: .bufferingOldest(1))
+        let outcome = Deferred<Value, ApplicationError>()
         let worker = Task(executorPreference: blockingCalls) {
-            defer { outcome.finish() }
-            outcome.yield(
-                Result { () throws(ApplicationError) -> Value in
+            outcome.resolve(
+                with: Result { () throws(ApplicationError) -> Value in
                     try ApplicationError.checkCancellation()
                     let timeout: TimeInterval =
-                        switch expires.map({ instant in ContinuousClock.now.duration(to: instant) }) {
-                        case nil: NSAppleEventTimeOutDefault
-                        case let remaining? where remaining > .zero: remaining / .seconds(1)
-                        case .some: throw .unanswered(AppleEventStatus(OSStatus(errAETimeout)))
+                        switch (application.isAlive, deadline.map { ContinuousClock.now.duration(to: $0) }) {
+                        case (false, _): throw .notRunning
+                        case (true, nil): NSAppleEventTimeOutDefault
+                        case (true, let remaining?) where remaining > .zero: remaining / .seconds(1)
+                        case (true, .some): throw .unanswered(AppleEventStatus(OSStatus(errAETimeout)))
                         }
                     let reply = try ApplicationError.catching { try event.sendEvent(options: options, timeout: timeout) }
                     return switch reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr {
@@ -86,8 +108,11 @@ extension NSAppleEventDescriptor {
                     }
                 })
         }
-        outcome.onTermination = { _ in worker.cancel() }
-        return try await (outcomes.first { _ in true } ?? .failure(.cancelled)).get()
+        return try await withTaskCancellationHandler { () async throws(ApplicationError) in
+            try await withDeadline(deadline, outcome.value)
+        } onCancel: {
+            worker.cancel()
+        }
     }
 }
 

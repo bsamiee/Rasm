@@ -20,11 +20,9 @@ public struct MachineLock: Sendable {
     public init(_ file: URL, epoch: String = "") { (self.file, self.epoch) = (file, epoch) }
 
     private var holder: Holder? {
-        let mark = FileManager.default.contents(atPath: file.path(percentEncoded: false)) ?? Data()
-        return switch (mark.isEmpty, Result { try JSONDecoder().decode(Holder.self, from: mark) }) {
-        case (true, _): nil
-        case (false, .success(let holder)): holder
-        case (false, .failure): Holder(name: "An unknown process", process: 0, owner: 0, epoch: epoch)
+        switch FileManager.default.contents(atPath: file.path(percentEncoded: false)) {
+        case let mark? where !mark.isEmpty: do { return try JSONDecoder().decode(Holder.self, from: mark) } catch { return Holder(name: "An unknown process", process: 0, owner: 0, epoch: epoch) }
+        default: return nil
         }
     }
 

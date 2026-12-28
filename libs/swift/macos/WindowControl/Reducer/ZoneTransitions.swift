@@ -77,8 +77,18 @@ extension DesktopState {
 
     mutating func cycleZoneTab(on surface: ZoneSurfaceKey, zone: Int, order: SortOrder) -> [DesktopEffect] {
         let slot = ZoneSlotKey(surface: surface, zoneIndex: zone)
-        zoneTabs[slot] = zoneTabs[slot]?.retaining { id in windows[id]?.isVisible == true }?.cycling(order)
-        return focus(zoneTabs[slot]?.activeWindowID)
+        let key = workspaceKey(on: surface)
+        switch (zoneTabs[slot], projection(for: key)) {
+        case (let group?, let shown?) where isWorkspaceVisible(key):
+            let next = sequence(first: group.cycling(order)) { $0.cycling(order) }.prefix(group.windowIDs.count).first { candidate in
+                candidate.activeWindowID.flatMap { id in shown.floatingFrames[id] } != nil
+            }
+            return next.map { selected in
+                zoneTabs[slot] = selected
+                return focus(selected.activeWindowID)
+            } ?? []
+        default: return []
+        }
     }
 
     mutating func selectTab(_ member: WindowSnapshot, in key: LogicalWorkspaceKey) -> [DesktopEffect] {
@@ -98,12 +108,9 @@ extension DesktopState {
     // --- [EDITOR]
 
     mutating func beginZoneEditing(_ surface: ZoneSurfaceKey) -> [DesktopEffect] {
-        (display(uuid: surface.displayUUID) ?? activeDisplay).map { display in
+        display(uuid: surface.displayUUID).map { display in
             let teardown = exitInteractionMode()
-            interactionMode = .zoneEditing(
-                ZoneEditState(
-                    surface: surface, displayID: display.id, displayBounds: display.bounds,
-                    layout: zones.layout(for: surface) ?? ZoneLayout(name: String(localized: "Custom Grid", bundle: .module), kind: .columns(count: 2), spacing: policy.padding.windowGap)))
+            interactionMode = .zoneEditing(ZoneEditState(surface: surface, displayID: display.id, displayBounds: display.bounds, layout: zones.layout(for: surface)))
             return teardown
         } ?? []
     }
@@ -112,21 +119,40 @@ extension DesktopState {
 
     mutating func updateDisplays(_ next: [Display], active: Display.ID?, spaces: [UUID: Tagged<Space, UInt64>], managed: OrderedSet<ZoneSurfaceKey> = []) -> [DesktopEffect] {
         managedSurfaces = managed
-        let previous = displays.keyed(by: \.id)
+        let changed = displays != next
+        let renumbered = displays.filter { prior in next[id: prior.id]?.uuid != prior.uuid }.compactMap { prior in next[uuid: prior.uuid].map { display in (display.id, prior) } }
+        let previous = displays.keyed(by: \.id).merging(renumbered) { _, prior in prior }
+        switch renumbered.isEmpty {
+        case true: ()
+        case false:
+            let ids = Dictionary(uniqueKeysWithValues: renumbered.map { id, prior in (prior.id, id) })
+            windows = windows.mapValues { window in window.with { $0.displayID = ids[window.displayID] ?? window.displayID } }
+            stash.indices.forEach { index in
+                let prior = stash[index].displayID
+                stash[index].displayID = ids[prior] ?? prior
+            }
+        }
         displays = next
         activeDisplayID = active ?? next.first(where: \.isMain)?.id ?? next.first?.id
         activeSpaceByDisplay = spaces
         let unstashed = restoreDeferredStash()
-        let repositioned =
-            (policy.repositionOnDisplayChange ? activeDisplay : nil).map { (fallback: Display) -> [DesktopEffect] in
-                let moved: [FrameWriteRequest?] = projectedWindows { window in self.managed[window.id]?.isParked != true }.sorted { lhs, rhs in lhs.id < rhs.id }.map { window in
-                    switch stash[id: window.id] {
-                    case let stashed?: reanchor(stashed, display: successorDisplay(of: stashed.displayID, after: previous) ?? fallback)
-                    case nil: relocate(window, to: successorDisplay(of: window.displayID, after: previous) ?? fallback, after: previous)
-                    }
+        let repositioned: [DesktopEffect]
+        switch activeDisplay {
+        case let fallback? where changed && policy.repositionOnDisplayChange:
+            let moved = projectedWindows { window in self.managed[window.id]?.isParked != true }.sorted { lhs, rhs in lhs.id < rhs.id }.map { window -> FrameWriteRequest? in
+                let stashed = stash[id: window.id]
+                let anchor = stashed?.displayID ?? window.displayID
+                let source = display(id: anchor) ?? fallback
+                let target = stashed.flatMap { entry in displays.outermost(toward: entry.edge, from: source.id) } ?? source
+                return switch (needsRelocation(from: anchor, to: target, after: previous), stashed) {
+                case (true, let stashed?): reanchor(stashed, on: target)
+                case (true, nil): relocate(window, to: target, after: previous)
+                case (false, _): nil
                 }
-                return written(moved)
-            } ?? []
+            }
+            repositioned = written(moved)
+        default: repositioned = []
+        }
         let activated = completeWorkspaceActivation()
         return unstashed + repositioned + activated.effects + reconcileVisibleWorkspaces(excluding: activated.surface)
     }
@@ -144,13 +170,14 @@ extension DesktopState {
         return move(window.id, to: fitted ?? window.frame, on: display)
     }
 
-    private mutating func reanchor(_ stashed: StashedWindow<WindowSnapshot.ID>, display source: Display) -> FrameWriteRequest? {
-        let display = displays.outermost(toward: stashed.edge, from: source.id) ?? source
+    private mutating func reanchor(_ stashed: StashedWindow<WindowSnapshot.ID>, on display: Display) -> FrameWriteRequest? {
         let restored = stashed.restoredFrame.clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
         stash[id: stashed.id]?.displayID = display.id
         stash[id: stashed.id]?.restoredFrame = restored
         return park(stashed.id, animates: false)
     }
 
-    private func successorDisplay(of id: Display.ID, after previous: [Display.ID: Display]) -> Display? { previous[id].flatMap { prior in display(uuid: prior.uuid) } ?? display(id: id) }
+    private func needsRelocation(from id: Display.ID, to target: Display, after previous: [Display.ID: Display]) -> Bool {
+        previous[id].map { prior in prior.uuid != target.uuid || prior.bounds != target.bounds || prior.usableBounds != target.usableBounds } ?? (id != target.id)
+    }
 }

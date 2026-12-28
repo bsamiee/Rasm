@@ -16,28 +16,26 @@ struct SurfaceSleepState: Equatable, Sendable {
 
     var activity: RenderActivity {
         let isShown = session.onConsole && !session.asleep && (!session.locked || staysAboveLockScreen)
-        return isShown && !isWindowOccluded && !isWindowMiniaturized ? requestedThrottleHz.flatMap { $0 > 0 ? .throttled(hz: $0) : nil } ?? .active : .paused
+        return switch requestedThrottleHz {
+        case _ where !isShown || isWindowOccluded || isWindowMiniaturized: .paused
+        case let hz? where hz > 0: .throttled(hz: hz)
+        case .some, nil: .active
+        }
     }
 }
 
 @MainActor @Observable final class SurfaceSleepGate {
-    private(set) var state: SurfaceSleepState {
-        didSet {
-            let updated = state.activity
-            let transition = updated == oldValue.activity ? nil : updated
-            _ = transition.map(broadcast.yield)
-        }
-    }
+    private(set) var state: SurfaceSleepState
 
     @ObservationIgnored var onFailure: (@MainActor (DesktopError) -> Void)?
 
     @ObservationIgnored private var broadcast = Broadcast<RenderActivity>()
-    private var monitorTask: Task<Void, Never>?
-    private var observation: WindowObservation?
+    @ObservationIgnored private var monitorTask: Task<Void, Never>?
+    @ObservationIgnored private var observation: WindowObservation?
 
     init(initialState: SurfaceSleepState = .awake) { state = initialState }
 
-    isolated deinit { performTeardown() }
+    isolated deinit { monitorTask?.cancel() }
 
     var activity: RenderActivity { state.activity }
 
@@ -46,7 +44,23 @@ struct SurfaceSleepState: Equatable, Sendable {
     func startMonitoring() {
         monitorTask =
             monitorTask
-            ?? Task { @MainActor [weak self] in do throws(DesktopError) { try await LoginSession.changes().forEach { session in self?.setSession(session) } } catch { self?.onFailure?(error) } }
+            ?? Task { @MainActor [weak self] in
+                do {
+                    try Task.checkCancellation()
+                    switch Result(catching: { () throws(DesktopError) in try LoginSession.changes() }) {
+                    case .success(let changes):
+                        try await changes.forEach { session in
+                            try Task.checkCancellation()
+                            self?.setSession(session)
+                        }
+                        try Task.checkCancellation()
+                        self?.monitorTask = nil
+                    case .failure(let error):
+                        self?.monitorTask = nil
+                        self?.onFailure?(error)
+                    }
+                } catch { return }
+            }
     }
 
     func attach(to observer: WindowObserver) {
@@ -75,9 +89,11 @@ struct SurfaceSleepState: Equatable, Sendable {
     private func updateState(_ mutate: (inout SurfaceSleepState) -> Void) {
         var next = state
         mutate(&next)
-        switch next == state ? nil as SurfaceSleepState? : next {
-        case let updated?: state = updated
-        case nil: break
+        let previous = state.activity
+        state = next
+        switch next.activity {
+        case previous: break
+        case let activity: broadcast.yield(activity)
         }
     }
 

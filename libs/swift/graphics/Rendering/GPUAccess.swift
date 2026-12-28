@@ -44,18 +44,14 @@ final class GPUAccess: Sendable {
         }
     }
 
-    func record(_ failure: RenderingError?, following earlier: GPUFault? = nil) {
-        let now = scheduler.elapsed()
+    func record(_ fault: FrameSchedule.Fault?, following earlier: GPUFault?, for schedule: FrameSchedule, overdue: RenderingError?, at now: Duration) {
         state.withLock { held in
-            switch (failure?.gpuFault, earlier) {
-            case (.refused?, _): held.refusal = held.refusal ?? failure
+            held.overdue[ObjectIdentifier(schedule)] = overdue
+            switch (fault?.reason, earlier) {
+            case (.refused?, _): held.refusal = held.refusal ?? fault?.failure
             case (.timedOut?, nil), (.timedOut?, .displaced?), (.invalidAccess?, nil), (.invalidAccess?, .displaced?): held.offenses.append(now)
             default: ()
             }
         }
     }
-
-    func suspend(_ schedule: FrameSchedule, after failure: RenderingError) { state.withLock { $0.overdue[ObjectIdentifier(schedule)] = failure } }
-
-    func resume(_ schedule: FrameSchedule) { state.withLock { $0.overdue[ObjectIdentifier(schedule)] = nil } }
 }

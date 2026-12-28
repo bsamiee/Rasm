@@ -7,8 +7,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant uint window_proxy_mode [[function_constant(0)]];
-constant bool window_proxy_uses_texture [[function_constant(1)]];
+constant uint window_proxy_mode [[function_constant(overlay_proxy_mode_index)]];
+constant bool window_proxy_uses_texture [[function_constant(overlay_proxy_texture_index)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

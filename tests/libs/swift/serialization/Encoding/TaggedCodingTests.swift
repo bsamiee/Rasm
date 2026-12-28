@@ -95,6 +95,12 @@ private struct RequiredTag: Decodable {
 
 @TaggedDecodable private enum Tagless { case held(RequiredTag) }
 
+@TaggedCodable private enum ReservedPosition {
+    case scalar(Int, _0: Int)
+    case list([Int], _0: [Int])
+    case date(Date, _0: Date)
+}
+
 private let events: [(Event, String)] = [
     (.opened(Numbered(number: 3)), #"{"_tag":"opened","number":3}"#), (.moved(window: 7, title: "Untitled", extra: 9), #"{"_tag":"moved","extra":9,"title":"Untitled","window":7}"#),
     (.moved(window: 7, title: nil, extra: nil), #"{"_tag":"moved","window":7}"#), (.colliding(encoder: "a", fields: [1], tag: true), #"{"_tag":"colliding","encoder":"a","fields":[1],"tag":true}"#),
@@ -104,10 +110,6 @@ private let events: [(Event, String)] = [
     (.mapped(["a": "b"]), #"{"_tag":"mapped","a":"b"}"#), (.paired(1, 2), #"{"_0":1,"_1":2,"_tag":"paired"}"#),
     (.both(Numbered(number: 1), Numbered(number: 2)), #"{"_0":{"number":1},"_1":{"number":2},"_tag":"both"}"#), (.closed, #"{"_tag":"closed"}"#), (.default, #"{"_tag":"default"}"#)
 ]
-
-private func json(_ value: some Encodable) throws -> String { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
-
-private func decoded<Value: Decodable>(_ type: Value.Type, _ text: String) throws -> Value { try JSONDecoder().decode(type, from: Data(text.utf8)) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -124,12 +126,16 @@ struct TaggedCodingTests {
         ] as [(Dated, String)]) private func codesAPayloadByTheStrategiesOfItsCoder(value: Dated, text: String) throws
     {
         let (encoder, decoder) = (JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes], dateEncodingStrategy: .iso8601), JSONDecoder(dateDecodingStrategy: .iso8601))
-        expectNoDifference(String(decoding: try encoder.encode(value), as: UTF8.self), text)
-        expectNoDifference(try decoder.decode(Dated.self, from: Data(text.utf8)), value)
+        expectNoDifference(try json(value, using: encoder), text)
+        expectNoDifference(try decoded(Dated.self, text, using: decoder), value)
     }
 
     @Test func aFieldTheTextLeavesOutTakesTheDefaultOfItsCase() throws {
-        expectNoDifference(try decoded([Sizing].self, #"[{"_tag":"sized"},{"_tag":"sized","ratio":2,"note":null}]"#), [.sized(), .sized(ratio: 2, note: nil)])
+        let sizes = try decoded([Sizing].self, #"[{"_tag":"sized"},{"_tag":"sized","ratio":2,"note":null}]"#)
+        expectNoDifference(sizes, [.sized(), .sized(ratio: 2, note: nil)])
+        let encoded = try json(sizes)
+        expectNoDifference(encoded, #"[{"_tag":"sized","note":"a","ratio":0.5},{"_tag":"sized","note":null,"ratio":2}]"#)
+        expectNoDifference(try decoded([Sizing].self, encoded), sizes)
     }
 
     @Test func takesTheKeyAndCasingOfTheTagFromItsArguments() throws {
@@ -164,7 +170,7 @@ struct TaggedCodingTests {
 
     @Test func writesANestedPayloadContainer() throws {
         expectNoDifference(
-            String(decoding: try JSONEncoder(outputFormatting: .sortedKeys).encode(Branch.grown(Nested(list: "leaves", object: "parts"), number: 1)), as: UTF8.self),
+            try json(Branch.grown(Nested(list: "leaves", object: "parts"), number: 1), using: JSONEncoder(outputFormatting: .sortedKeys)),
             #"{"_tag":"grown","leaves":[7],"number":1,"parts":{"size":8}}"#)
     }
 
@@ -173,6 +179,14 @@ struct TaggedCodingTests {
         switch failure {
         case .keyNotFound(let key, _): expectNoDifference(key.stringValue, "_tag")
         default: Issue.record("Expected a missing key, found \(String(describing: failure))")
+        }
+        let date = Date(timeIntervalSinceReferenceDate: 0)
+        let positions: [(ReservedPosition, String)] = [
+            (.scalar(7, _0: 1), #"{"_tag":"scalar","_0":1}"#), (.list([7], _0: [1]), #"{"_tag":"list","_0":[1]}"#), (.date(date, _0: date), #"{"_tag":"date","_0":0}"#)
+        ]
+        positions.forEach { value, source in
+            #expect(throws: EncodingError.self) { try json(value) }
+            #expect(throws: DecodingError.self) { try decoded(ReservedPosition.self, source) }
         }
     }
 

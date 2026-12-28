@@ -88,16 +88,25 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
     const uint2 range = uint2(metal::clamp(bounds, ulong2(selected.x), ulong2(selected.y)));
     const uint length = range.y - range.x;
     const device float* const values = input + range.x;
-    const Summary reduced = fold_share<shader_most_series_samples>(length, {lane, width}, Summary{float2(INFINITY, -INFINITY), 0.0F, 0U}, [&](const uint index, const Summary held) {
-        const float sample = values[index];
-        const float level = plan.peak > 0.0F ? sample / plan.peak : 0.0F;
-        const float2 extent(metal::min(held.extent.x, sample), metal::max(held.extent.y, sample));
-        return metal::isfinite(sample) ? Summary{extent, held.energy + metal::min(level * level, float(length)), held.count + 1U} : held;
+    constexpr uint capacity = shader_most_series_samples;
+    constexpr uint chunks = 1U + (metal::numeric_limits<uint>::max() - 1U) / capacity;
+    const Summary empty{float2(-INFINITY), 0.0F, 0U};
+    const uint count_chunks = length / capacity + uint(length % capacity != 0U);
+    const Summary reduced = fold(Steps<chunks>(count_chunks), empty, [&](const uint chunk, const Summary previous) {
+        const uint first = chunk * capacity;
+        const Summary part = fold_share<capacity>(metal::min(length - first, capacity), {lane, width}, empty, [&](const uint index, const Summary held) {
+            const float sample = values[first + index];
+            const float level = plan.peak > 0.0F ? sample / plan.peak : 0.0F;
+            const float2 extent = metal::max(held.extent, float2(-sample, sample));
+            return metal::isfinite(sample) ? Summary{extent, held.energy + metal::min(level * level, float(length)), held.count + 1U} : held;
+        });
+        return Summary{metal::max(previous.extent, part.extent), previous.energy + part.energy, previous.count + part.count};
     });
-    const float2 extent(metal::simd_min(reduced.extent.x), metal::simd_max(reduced.extent.y));
+    const float2 extent = metal::simd_max(reduced.extent) * float2(-1.0F, 1.0F);
     const float energy = metal::simd_sum(reduced.energy);
     const uint count = metal::simd_sum(reduced.count);
-    lane == 0U ? void(columns[group] = {float2(values[0], values[length - 1U]), extent, metal::saturate(energy / float(metal::max(1U, count))), count, length}) : void();
+    const auto endpoints = [&] { return length > 0U ? float2(values[0], values[length - 1U]) : float2(NAN); };
+    lane == 0U ? void(columns[group] = {endpoints(), extent, metal::saturate(energy / float(metal::max(1U, count))), count, length}) : void();
 }
 
 [[fragment]] auto series_line(
@@ -159,7 +168,8 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         };
         const float3 level = envelope ? interpolated() : levels(bar);
         const float2 span = 0.5F * style.viewport.y * (1.0F - metal::clamp(level.yx / style.peak, -1.0F, 1.0F));
-        const float2 half_size = 0.5F * float2(metal::min(pitch - style.gap, style.width), metal::max(span.y - span.x, 1.0F));
+        const float gap = style.columns > 1U ? style.gap : 0.0F;
+        const float2 half_size = 0.5F * float2(metal::min(pitch - gap, style.width), metal::max(span.y - span.x, 1.0F));
         const float2 point(offset * pitch, at.y - 0.5F * (span.x + span.y));
         const auto leveled = [](const float height, const float reach) { return Mark{metal::abs(height) - reach, 2.0F * reach, float2(0.0F, 1.0F)}.area(); };
         const float peaks = envelope ? leveled(point.y, half_size.y) : Mark::of(rounded_box(half_size, metal::min(half_size.x, half_size.y)), point).area();

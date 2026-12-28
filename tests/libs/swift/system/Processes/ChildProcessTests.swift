@@ -31,6 +31,12 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
     return read
 }
 
+private func readFirstLine(of script: String, then leave: @escaping @Sendable (String?) async throws(ProcessError) -> Void) async {
+    _ = await Task {
+        await Result { () async throws(ProcessError) in try await shell(script, shutDownWithin: .seconds(5)).lines { lines async throws(ProcessError) in try await leave(first(of: lines)) } }
+    }.value
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ChildProcessTests {
@@ -93,31 +99,21 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
 
     @Test(arguments: departures) func endsWhatItsChildStartedThoughThatIgnoresTheRequest(leave: @escaping @Sendable () async throws(ProcessError) -> Void) async throws {
         let started = Deferred<ProcessInstance, Errno>()
-        _ = await Task {
-            await Result { () async throws(ProcessError) in
-                try await shell("trap '' TERM; sleep 5 & trap - TERM; echo $!; wait", shutDownWithin: .seconds(5)).lines { lines async throws(ProcessError) in
-                    let pid = try await first(of: lines).flatMap { line in pid_t(line) } ?? 0
-                    started.resolve(with: Result { () throws(Errno) in try ProcessInstance(of: pid) })
-                    try await leave()
-                }
-            }
-        }.value
+        await readFirstLine(of: "trap '' TERM; sleep 5 & trap - TERM; echo $!; wait") { line async throws(ProcessError) in
+            let pid = line.flatMap { pid_t($0) } ?? 0
+            started.resolve(with: Result { () throws(Errno) in try ProcessInstance(of: pid) })
+            try await leave()
+        }
         let grandchild = try #require(await started.outcome()).get()
         let ended = await Task.withDeadline(in: .seconds(2)) { await Result(catching: grandchild.waitForExit) }
-        #expect(ended != nil)
+        _ = try #require(ended).get()
+        #expect(grandchild.hasExited)
     }
 
     @Test(arguments: departures) func asksTheWholeSessionToEndBeforeItKillsIt(leave: @escaping @Sendable () async throws(ProcessError) -> Void) async throws {
         let log = try TemporaryFolder.current.path.appending("log")
         let script = "exec 2> /dev/null; trap 'wait; echo child >> \(log); exit' TERM; (trap 'echo grandchild >> \(log); exit' TERM; echo ready; sleep 5 & wait) & wait"
-        _ = await Task {
-            await Result { () async throws(ProcessError) in
-                try await shell(script, shutDownWithin: .seconds(5)).lines { lines async throws(ProcessError) in
-                    _ = try await first(of: lines)
-                    try await leave()
-                }
-            }
-        }.value
+        await readFirstLine(of: script) { _ async throws(ProcessError) in try await leave() }
         let endings = try String(contentsOf: log.url, encoding: .utf8)
         expectNoDifference(endings, "grandchild\nchild\n")
     }
@@ -127,14 +123,7 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
         let requests = try await (0..<40).concurrentMap { index in
             let log = folder.appending(String(index))
             let script = "trap 'echo asked >> \(log)' TERM; echo ready; sleep 5 & wait; sleep 0.05; sleep 0.05"
-            _ = await Task {
-                await Result { () async throws(ProcessError) in
-                    try await shell(script, shutDownWithin: .seconds(5)).lines { lines async throws(ProcessError) in
-                        _ = try await first(of: lines)
-                        try await Self.departures[2]()
-                    }
-                }
-            }.value
+            await readFirstLine(of: script) { _ async throws(ProcessError) in try await Self.departures[2]() }
             return try String(contentsOf: log.url, encoding: .utf8)
         }
         expectNoDifference(requests.filter { log in log != "asked\n" }, [])
@@ -177,7 +166,8 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
         }
         let failure = try await #require(throws: ProcessError.self) { try await shell("echo $$ >&$0; exec sleep 60", inheriting: [writeEnd]).output(within: .seconds(1), clock: clock) }
         expectNoDifference(failure[case: \.timedOut], .seconds(1))
-        let ended = try #require(pid.withLock { held in held })
+        let reportedPID = pid.withLock(\.self)
+        let ended = try #require(reportedPID)
         expectNoDifference(kill(ended, 0), -1)
     }
 

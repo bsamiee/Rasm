@@ -16,8 +16,8 @@ public struct InheritedPicker<Value: Hashable>: View {
 
     public var body: some View {
         Picker(title, selection: $selection) {
-            (inherited.map { value in Text("Inherit (\(label(value)))", bundle: .module) } ?? Text(.inherit)).tag(nil as Value?)
-            ForEach(values, id: \.self) { value in label(value).tag(Optional(value)) }
+            (inherited.map { value in Text("Inherit (\(label(value)))", bundle: .module) } ?? Text(.inherit)).tag(Value?.none)
+            ForEach(values, id: \.self, content: label)
         }
     }
 }

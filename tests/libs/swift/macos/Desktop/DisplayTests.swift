@@ -31,13 +31,13 @@ struct DisplayTests {
 
     @Test func settingsNobodyChangedMeanMacOSAnswersEveryEdgeItself() throws {
         let untouched = try #require(StoredDefaults())
-        let tiling = Display.SystemTiling(windowManager: untouched, dock: untouched, spaces: untouched)
+        let tiling = Display.SystemTiling(windowManager: untouched, dock: untouched, separateSpaces: true)
         expectNoDifference(tiling, [.edges, .top, .optionKey, .missionControlAtTop])
     }
 
     @Test func displaysSharingOneSpaceTurnTilingOffAndLeaveMissionControl() throws {
-        let (untouched, shared) = (try #require(StoredDefaults()), try #require(StoredDefaults(["spans-displays": true])))
-        let tiling = Display.SystemTiling(windowManager: untouched, dock: untouched, spaces: shared)
+        let untouched = try #require(StoredDefaults())
+        let tiling = Display.SystemTiling(windowManager: untouched, dock: untouched, separateSpaces: false)
         expectNoDifference(tiling, .missionControlAtTop)
     }
 
@@ -45,8 +45,8 @@ struct DisplayTests {
         ("EnableTilingByEdgeDrag", Display.SystemTiling.edges), ("EnableTopTilingByEdgeDrag", .top), ("EnableTilingOptionAccelerator", .optionKey),
         ("enterMissionControlByTopWindowDrag", .missionControlAtTop)
     ]) func eachSettingTurnedOffTakesItsOwnAnswerAlone(key: String, option: Display.SystemTiling) throws {
-        let (changed, untouched) = (try #require(StoredDefaults([key: false])), try #require(StoredDefaults()))
-        let tiling = Display.SystemTiling(windowManager: changed, dock: changed, spaces: untouched)
+        let changed = try #require(StoredDefaults([key: false]))
+        let tiling = Display.SystemTiling(windowManager: changed, dock: changed, separateSpaces: true)
         expectNoDifference(tiling, Display.SystemTiling([.edges, .top, .optionKey, .missionControlAtTop]).subtracting(option))
     }
 

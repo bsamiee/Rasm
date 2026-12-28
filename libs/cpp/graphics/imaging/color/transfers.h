@@ -100,6 +100,30 @@ static_assert(sizeof(Transfer_log_parameters) == 180U && alignof(Transfer_log_pa
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline Log_curve_parameters agx_log_curve(void) {
+    const float below = 10.0F;
+    const float above = 15.0F;
+    const float slope = 1.0F / (below + above);
+#ifdef __METAL_VERSION__
+    const float black = 0.18F * metal::exp2(-below);
+    const float offset = -slope * metal::log2(black);
+#else
+    const float black = 0.18F * __builtin_exp2f(-below);
+    const float offset = -slope * __builtin_log2f(black);
+#endif
+    const float toe = slope / (black * 0x1.62e430p-1F);
+    const Log_curve_parameters curve = {
+        .log2_slope = {slope, slope, slope},
+        .log_side_offset = {offset, offset, offset},
+        .linear_side_slope = {1.0F, 1.0F, 1.0F},
+        .linear_side_offset = {0.0F, 0.0F, 0.0F},
+        .has_camera = 1U,
+        .linear_side_break = {black, black, black},
+        .linear_slope = {toe, toe, toe},
+    };
+    return curve;
+}
+
 #ifdef __METAL_VERSION__
 // --- [LOGARITHMIC_AND_POWER]
 

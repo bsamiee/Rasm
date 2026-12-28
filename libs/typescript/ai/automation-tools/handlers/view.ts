@@ -26,7 +26,6 @@ const { source: Source } = Capture.fields;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const windowSource = (number: number): Capture['source'] => Source.cases.windows.make({ numbers: [number] });
-const isElementTarget = Predicate.or(Predicate.isNumber, Predicate.isString);
 const reportElapsed = (duration: Duration.Duration) => {
     const total = Duration.toSeconds(duration);
     return Stream.tick('1 second').pipe(
@@ -116,12 +115,12 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
             yield* ShownImages.add(png);
             return { object: { title, ...size } };
         });
-        const element = Effect.fnUntraced(function* (address: number | string) {
+        const element = Effect.fnUntraced(function* (address: typeof Source.cases.element.fields.ref.Type | string) {
             const application = yield* target;
-            const { source, ...menus } = yield* elementSource(application, address);
+            const { source, ...menus } = yield* Predicate.isObjectKeyword(address) ? Effect.succeed({ source: Source.cases.element.make({ ref: address }) }) : elementSource(application, address);
             return { shots: [{ snapshot: application.watched, source }], ...menus };
         });
-        const rectangle = Effect.fnUntraced(function* ([x, y, wide, high]: readonly [x: number, y: number, width: number, height: number]) {
+        const rectangle = Effect.fnUntraced(function* ([x, y, wide, high]: Predicate.Refinement.Out<typeof AutomationTools.isRectangle>) {
             const application = yield* target;
             const toScreenPoint = yield* application.screenPointOf({ state: application.watched.state, container, space });
             const [origin, corner] = yield* Effect.fromResult(Result.all([toScreenPoint([x, y]), toScreenPoint([x + wide, y + high], Number.isLessThanOrEqualTo)]));
@@ -142,8 +141,8 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
             Match.when('all', () => screenOrWindows),
             Match.when('document', () => document),
             Match.when('object', () => object),
-            Match.when(isElementTarget, element),
-            Match.orElse(rectangle),
+            Match.when(AutomationTools.isRectangle, rectangle),
+            Match.orElse(element),
         );
         const { shots = [], captures = [], opened = Effect.succeed([]), ...drawn } = subject;
         yield* Effect.forkScoped(duration === undefined ? Effect.void : reportElapsed(duration));

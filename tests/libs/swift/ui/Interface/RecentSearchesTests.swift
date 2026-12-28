@@ -7,22 +7,14 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct RecentSearchesTests {
-    @Test func aRepeatedSearchComesFirstOnce() {
+    @Test(arguments: [
+        (["invoice", "tax", " Invoice "], 10, ["Invoice", "tax"]), (["one", "two", "  ", "three"], 2, ["three", "two"]),
+        (["tax", "a pasted\nline", "Müller, 2026"], 10, ["Müller, 2026", "a pasted line", "tax"])
+    ]) func storedSearchesKeepTheMostRecentDistinctTerms(terms: [String], limit: Int, expected: [String]) throws {
         var recents = RecentSearches()
-        ["invoice", "tax", " Invoice "].forEach { search in recents.record(search, limit: 10) }
-        expectNoDifference(recents.searches, ["Invoice", "tax"])
-    }
-
-    @Test func theOldestSearchGivesWayAndABlankOneIsNotKept() {
-        var recents = RecentSearches()
-        ["one", "two", "  ", "three"].forEach { search in recents.record(search, limit: 2) }
-        expectNoDifference(recents.searches, ["three", "two"])
-    }
-
-    @Test func storedSearchesReadBackInTheirOrder() throws {
-        var recents = RecentSearches()
-        ["tax", "a pasted\nline", "Müller, 2026"].forEach { search in recents.record(search, limit: 10) }
-        expectNoDifference(RecentSearches(rawValue: recents.rawValue).searches, ["Müller, 2026", "a pasted line", "tax"])
+        terms.forEach { recents.record($0, limit: limit) }
+        expectNoDifference(recents.searches, expected)
+        expectNoDifference(RecentSearches(rawValue: recents.rawValue), recents)
         expectNoDifference(try JSONDecoder().decode(RecentSearches.self, from: JSONEncoder().encode(recents)), recents)
         recents.clear()
         expectNoDifference(RecentSearches(rawValue: recents.rawValue), RecentSearches())

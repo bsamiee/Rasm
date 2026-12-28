@@ -9,15 +9,15 @@ internal import Testing
 @MainActor private func origins(of widths: [CGFloat], in width: CGFloat, height: CGFloat? = nil, direction: LayoutDirection = .leftToRight, _ layout: FlowLayout) -> [CGPoint] {
     var origins: [Int: CGPoint] = [:]
     let content = layout {
-        ForEach(Array(widths.enumerated()), id: \.offset) { index, width in
+        ForEach(widths.enumerated(), id: \.offset) { index, width in
             Color.clear.frame(width: width, height: 10).onGeometryChange(for: CGPoint.self) { geometry in
                 geometry.frame(in: .named("flow")).origin
             } action: { origin in
                 origins[index] = origin
             }
         }
-    }.frame(width: width, height: height, alignment: .topLeading).coordinateSpace(.named("flow")).environment(\.layoutDirection, direction)
-    let host = Offscreen().host(content)
+    }.frame(width: width, height: height, alignment: .topLeading).coordinateSpace(.named("flow"))
+    let host = Offscreen(layoutDirection: direction).host(content)
     return withExtendedLifetime(host) { widths.indices.compactMap { origins[$0] } }
 }
 

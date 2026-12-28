@@ -1,6 +1,6 @@
 # [SWIFT_BENCHMARKS]
 
-Swift suites under `tests/benchmarks/swift/` run `ordo-one/package-benchmark` through `BenchmarkSupport`. Use `docs/benchmarks/gate.md` for configurations and metric names, and `docs/Swift.md` for manifests.
+Swift suites under `tests/benchmarks/swift/` run `ordo-one/benchmark` through `BenchmarkSupport`. Use `docs/benchmarks/gate.md` for configurations and metric names, and `docs/Swift.md` for manifests.
 
 ## [01]-[PACKAGES]
 
@@ -11,7 +11,7 @@ Swift suites under `tests/benchmarks/swift/` run `ordo-one/package-benchmark` th
 ```text
 tests/
 ├── benchmarks/swift/
-│   ├── headless/Benchmarks/<Suite>/       # Suites without a window or GPU
+│   ├── headless/Benchmarks/<Suite>/       # Suites that run without a Metal host
 │   └── metal/Benchmarks/MetalBenchmarks/  # Suites on a Metal 4 device, warming one renderer
 └── support/swift/BenchmarkSupport/        # Benchmark cases, phases, and units
 ```
@@ -22,33 +22,37 @@ tests/
 
 ## [03]-[CASES]
 
-`BenchmarkCase` states an operation of a headless suite by its input, its work, and a check of its answer:
+In this headless `BenchmarkCase`, `Lookup.nearest` queries the spatial index for each point. `nearestByScan` supplies reference distances after measurement.
 
 ```swift
-BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instructions, .timed], input: Lookup.init(rectangles:), run: \.nearest) { lookup, found in
-    found == lookup.nearestByScan
+BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instructions, .timed], input: { Lookup(rectangles: $0) }, run: \.nearest) { lookup, found in
+    found.elementsEqual(lookup.nearestByScan) { nearest, wanted in abs(nearest - wanted) < 1e-9 }
 }.register()
 ```
 
 - Names read `<operation>/<regime>/<size>-<unit>`, and exports write `_` for `/`
-- `moves` names each phase a case runs in, so a case skips phases its named change moves nothing in
-- `check` reads one answer of a call made after the series and fails the case on a wrong one
-- Checks take their expected value from a source outside the measured code (closed formula, plain search, recorded bytes)
-- Counting phases run a case for 0.1 seconds, as a count repeats from call to call, and the timed phase for 1 second
+- Use `moves` to select the phases that measure the cost a change can affect
+- Each series reuses one input. After measurement, `run` uses that input once more and `check` compares the answer
+- Derive the expected value independently from a formula, a plain search or recorded bytes
+- Release the input's resources in `register(teardown:)`. Teardown runs even when the final call or comparison fails
+- `BenchmarkCase` sets `maxDuration` to 100 ms for `instructions` and `counted`, and 1 s for `timed`
 - Timed runs refuse a Mac in Low Power Mode or above its nominal thermal state
 
 ## [04]-[METAL]
 
-`registerMetalWorkload`, `registerEffect`, and `registerSurfaceEffect` of `MetalRunner.swift` register GPU cases over a shared renderer:
+Use `registerMetalWorkload` or `registerEffect` in `MetalRunner.swift` for GPU cases that share a renderer.
+
 - Timed, counted, and instruction runs warm until successive medians of 8 GPU samples agree within 5% or warmup reaches its limit
-- Each measured step submits the next frame before awaiting the current frame
+- Each measured step submits the next frame and stops measurement as soon as the preceding frame completes
+- Only `timed` runs report the completed frame's GPU metrics. They count its allocations after measurement stops
 - `gpu_ns` measures only the completed interval beyond its predecessor's end time. Missing and nonpositive intervals fail the case
 - Cases take `<Type>.<member>` of the measured member, with parameters in `tags` under lowerCamelCase keys and values free of spaces and `/`
-- Alternating frames must differ, and the last one must match its warmup digest, or none of them where the case `evolves`
+- Warmup records distinct digests for two alternating frames. Teardown awaits the last frame before releasing the workload's residency set
+- The last digest must match its warmup frame. For an `evolves` case it must differ from both warmup digests
 - `prepareOnGPU` runs setup passes (pyramids, lookup tables) once, outside measurement
 - Cold compile samples use a specialization name unique to the run and iteration, and state the archive of their kernel and the shader library beside the time
 - Cases state one size and one resolution, as every build runs the same one, and a second joins only where a change can move it alone
-- `bounded` surrounds each wait for the GPU and ends the run once a command takes 8 seconds
+- `FrameRing.Configuration.commandLimit` bounds the wait for the oldest submission. The ring retains its resources until GPU feedback arrives
 
 ## [05]-[RUNS]
 
@@ -63,16 +67,19 @@ BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instr
 | :-----: | :-------------------------------------------------- | :------------------------------------------------------ | :------------- |
 |  [01]   | `instructions`                                      | Same name                                               | `instructions` |
 |  [02]   | `mallocCountTotal`, `mallocBytesCount`              | `alloc_count`, `alloc_bytes`                            | `counted`      |
-|  [03]   | `memoryLeakedBytes`                                 | `live_bytes`, with no growth tolerated                  | `counted`      |
+|  [03]   | `memoryLeakedBytes`                                 | `live_bytes`                                            | `counted`      |
 |  [04]   | `retainCount`, `releaseCount`, `retainReleaseDelta` | `retain_count`, `release_count`, `retain_release_delta` | `counted`      |
 |  [05]   | `wallClock`, `cpuTotal`                             | `wall_ns`, `cpu_ns`                                     | `timed`        |
-|  [06]   | Custom GPU metrics                                  | `gpu_ns`, `encode_ns`, `gpu_*`, `pass_<label>_ns`       | Every phase    |
+|  [06]   | Custom GPU metrics                                  | `gpu_ns`, `encode_ns`, `gpu_*`, `pass_<label>_ns`       | `timed`        |
+|  [07]   | Cold compilation                                    | `pipeline_archive_bytes`, `library_bytes`               | `timed`        |
 
-- Each run removes the earlier `*.bench.json` files of its output folder and writes one report, `<project>.bench.json`, naming entries of a suite other than the project `<suite>/<case>`
+- A comparison replaces earlier `*.bench.json` files in its output folder with `<project>.bench.json`. Other suites use `<suite>/<case>` names
 - Merge-base trees build in their own scratch path under `.cache/` of the merge-base checkout, reusing the user's SwiftPM downloads and build cache
-- Nx fails a run on a scaled export header, a repeated metric, or a phase holding part of its native metrics
+- Nx rejects scaled headers, partial sets of native metrics within a phase and any metric exported twice for one case, even across phases
 - Failures the benchmark output reports behind a clean exit fail the run too
-- Both sides build at `SWIFT_OPTIMIZATION_LEVEL` of `XCODE_XCCONFIG_FILE` for `Release`, which apps are released with
+- On macOS, Nx forms `--triple` from the compiler's unversioned triple and the deployment target in each checkout's benchmark manifest
+- Both sides use the `Release` value of `SWIFT_OPTIMIZATION_LEVEL` when `XCODE_XCCONFIG_FILE` supplies it
+- An increase in the worst observation of `live_bytes` or `retain_release_delta` fails the comparison
 - Swift counts depend on the compiler, so every count stays a paired metric and no case holds a counted assertion
 - Profilers attach to a built executable started directly with `BENCHMARK_MODE` and `--filter`
 

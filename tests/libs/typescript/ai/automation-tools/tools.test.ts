@@ -61,9 +61,9 @@ it.effect.each([
 it.effect('lets a request state a switch it does not read as off', () => applications.succeedEffect({ action: 'close', application: 'Sketchbook', activate: false, installed: false }));
 
 it.effect.each([
-    { input: { at: [10, 20], find: 'Brush', from: 20 }, refusal: 'not taken with at\n  at ["find"]\nnot taken with at\n  at ["from"]' },
+    { input: { at: [10, 20], find: 'Brush', from: 20 }, refusal: 'requires a semantic read\n  at ["find"]\nrequires a collection reference or path\n  at ["from"]' },
     { input: { space: 'screen' }, refusal: 'takes at\n  at ["space"]' },
-    { input: { from: 20 }, refusal: 'takes in\n  at ["from"]' },
+    { input: { from: 20 }, refusal: 'requires a collection reference or path\n  at ["from"]' },
     { input: { wait: 0 }, refusal: 'Expected a value greater than 0\n  at ["wait"]' },
 ])('refuses an inspect of $input, naming the field', ({ input, refusal }) => inspect.failEffect(input, refusal));
 

@@ -5,6 +5,7 @@
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
+#include "graphics/shading/varying.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,13 +58,8 @@ static inline auto scan_component_sample(const metal::texture2d<float, metal::ac
 // --- [SIGNAL_PROCESSING]
 
 template <auto& Shape, auto& Stage>
-[[kernel]] void video_stage(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant Video_path& path [[buffer(0)]],
-    const uint own [[thread_index_in_threadgroup]],
-    const uint2 group [[threads_per_threadgroup]]) {
-    threadgroup float4 weights[video_tap_limit];
-    const uint2 at = grid_position();
+[[gnu::always_inline]] static inline auto video_sample(
+    const Video_path path, const metal_table_texture input, const uint2 at, const uint own, const uint2 group, threadgroup float4* const weights) -> float4 {
     const uint threads = group.x * group.y;
     const video::Raster_clock clock{path, float(input.get_width()) / path.standard.raster.picture};
     const auto filter = Shape(clock);
@@ -73,7 +69,33 @@ template <auto& Shape, auto& Stage>
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const video::Filter<video::Stored_weights> stored{filter.first, filter.last, {weights, filter.first}};
-    output.write(Stage(clock, stored, float(at.x) + 0.5F, at.y, video::Video_scanlines{clock, input}), at);
+    return Stage(clock, stored, float(at.x) + 0.5F, at.y, video::Video_scanlines{clock, input});
+}
+
+template <auto& Shape, auto& Stage>
+[[kernel]] void video_stage(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    constant Video_path& path [[buffer(0)]],
+    const uint own [[thread_index_in_threadgroup]],
+    const uint2 group [[threads_per_threadgroup]]) {
+    threadgroup float4 weights[video_tap_limit];
+    const uint2 at = grid_position();
+    output.write(video_sample<Shape, Stage>(path, input, at, own, group, weights), at);
+}
+
+[[kernel]] void tape_record_covered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    metal::texture2d<float, metal::access::read> coverage [[texture(2)]],
+    constant Video_path& path [[buffer(0)]],
+    constant float& least [[buffer(1)]],
+    const uint own [[thread_index_in_threadgroup]],
+    const uint2 group [[threads_per_threadgroup]]) {
+    threadgroup float4 weights[video_tap_limit];
+    const uint2 at = grid_position();
+    const float2 uv = shading::sample_position(at) / float2(texture_extent(input));
+    const float dropouts = varied(path.tape.dropouts, least, coverage_read(coverage, uv));
+    const Video_path local = with<&Video_path::tape>(path, with<&Video_tape::dropouts>(path.tape, dropouts));
+    output.write(video_sample<video::recording_filter, video::recorded<video::Filter<video::Stored_weights>, video::Video_scanlines>>(local, input, at, own, group, weights), at);
 }
 
 #define INSTANTIATE_VIDEO_STAGE(name, shape, stage) INSTANTIATE_KERNEL(name, video_stage, video::shape, video::stage<video::Filter<video::Stored_weights>, video::Video_scanlines>)

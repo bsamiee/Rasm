@@ -39,7 +39,8 @@ struct UsageTests {
                 "windows": [{ "kind": { "scope": { "account": {} }, "minutes": 10080, "isSecondary": false }, "percent": 62, "resetsAt": 757641600, "observedAt": 757382400 },
                   { "kind": { "scope": { "model": { "_0": "Sonnet" } }, "isSecondary": false }, "percent": 25, "observedAt": 757296000 }] } }
             """#
-        let model = try JSONDecoder().decode(AccountModel.self, from: Data(stored.utf8))
+        let data = Data(stored.utf8)
+        let model = try JSONDecoder().decode(AccountModel.self, from: data)
         let usage = try #require(model.usage)
         expectNoDifference(model.account.identifyingName, "ada@example.com")
         expectNoDifference(usage.windows.map(\.kind), [.weekly, RateLimitKind(.model("Sonnet"))])
@@ -47,30 +48,31 @@ struct UsageTests {
         expectNoDifference(usage.reportedRestriction, .includedUsage)
         expectNoDifference(model.pendingReset, Date(timeIntervalSinceReferenceDate: 757_641_600))
         #expect(model.usageIsStale)
-        let written = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(model))
-        expectNoDifference(written, try JSONDecoder().decode(JSONValue.self, from: Data(stored.utf8)))
+        expectNoDifference(try JSONValue(encoding: model), try JSONDecoder().decode(JSONValue.self, from: data))
     }
 
     @Test func laterReadingKeepsWindowsItLeavesOut() throws {
         let before = Date.testEpoch.addingTimeInterval(-600)
-        let sonnet = try RateLimitWindow(kind: RateLimitKind(.model("Sonnet")), percent: 9, resetsAt: nil, observedAt: before)
+        let sonnet = try RateLimitWindow(kind: RateLimitKind(.model("Sonnet")), percent: 100, resetsAt: nil, observedAt: before)
         let earlier = AccountUsage(windows: [try window(40, resetsIn: 60), sonnet], observedAt: before, blocks: [.includedUsage: true])
-        let later = AccountUsage(windows: [try window(55, resetsIn: 60)], observedAt: .testEpoch).retainingWindows(from: earlier)
-        expectNoDifference(later.windows.map(\.percent), [55, 9])
+        let later = AccountUsage(windows: [try window(20, resetsIn: 60)], observedAt: .testEpoch).retainingWindows(from: earlier)
+        expectNoDifference(later.windows.map(\.percent), [20, 100])
         expectNoDifference(later.windows.map(later.isCurrent), [true, false])
+        expectNoDifference(later.usedFraction(at: .testEpoch), 0.2)
+        expectNoDifference(later.usedFraction(at: .testEpoch + 60), nil)
         expectNoDifference(later.retainedRestriction, .includedUsage)
     }
 
     @Test(
         arguments: [
-            ([.spendControl: true], nil, .spendControl), ([.spendControl: true], [.includedUsage: false], .spendControl), ([.spendControl: true], [.spendControl: false], nil),
+            ([.spendControl: true], [:], .spendControl), ([.spendControl: true], [.includedUsage: false], .spendControl), ([.spendControl: true], [.spendControl: false], nil),
             ([.rateLimit: true], [.includedUsage: false], nil), ([.rateLimit: true], [.spendControl: false], .rateLimit), ([.includedUsage: true], [.workspaceCredits: true], nil)
-        ] as [([AccountUsage.Restriction: Bool], [AccountUsage.Restriction: Bool]?, AccountUsage.Restriction?)]) func earlierBlockHoldsUntilAReportLiftsIt(
-            earlier: [AccountUsage.Restriction: Bool], later: [AccountUsage.Restriction: Bool]?, retained: AccountUsage.Restriction?
+        ] as [([AccountUsage.Restriction: Bool], [AccountUsage.Restriction: Bool], AccountUsage.Restriction?)]) func earlierBlockHoldsUntilAReportLiftsIt(
+            earlier: [AccountUsage.Restriction: Bool], later: [AccountUsage.Restriction: Bool], retained: AccountUsage.Restriction?
         )
     {
         let previous = AccountUsage(observedAt: .testEpoch, blocks: earlier)
-        expectNoDifference(AccountUsage(observedAt: .testEpoch, blocks: later ?? [:]).retainingWindows(from: previous).retainedRestriction, retained)
+        expectNoDifference(AccountUsage(observedAt: .testEpoch, blocks: later).retainingWindows(from: previous).retainedRestriction, retained)
     }
 
     @MainActor @Test func accountWhoseReadingNoLongerDecodesKeepsItsPlace() throws {
@@ -110,12 +112,12 @@ struct UsageTests {
         expectNoDifference(IdentifiedArray(tightest: reported).map(\.resetsAt), [Date.testEpoch.addingTimeInterval(300)])
     }
 
-    @Test(arguments: zip([59, 60, 3_599, 3_600, 86_399, 86_400, 518_399, 518_400] as [TimeInterval], ["<1m", "1m", "59m", "1h", "23h 59m", "Thu 12:00 AM", "Mon 11:59 PM", "Jan 7"]))
+    @Test(arguments: [(TimeInterval(59), "<1m"), (60, "1m"), (3_599, "59m"), (3_600, "1h"), (86_399, "23h 59m"), (86_400, "Thu 12:00 AM"), (518_399, "Mon 11:59 PM"), (518_400, "Jan 7")])
     func resetReadsShorterAsItNears(seconds: TimeInterval, text: String) throws {
         expectNoDifference(try window(50, resetsIn: seconds).resetText(at: .testEpoch, in: .testPOSIX, timeZone: .gmt)?.replacing("\u{202F}", with: " "), text)
     }
 
-    @Test(arguments: zip([0, 0.4, 62.9, 100], ["0%", "<1%", "62%", "100%"])) func percentageRoundsTowardWhatIsLeft(percent: Double, text: String) throws {
+    @Test(arguments: [(0.0, "0%"), (0.4, "<1%"), (62.9, "62%"), (100, "100%")]) func percentageRoundsTowardWhatIsLeft(percent: Double, text: String) throws {
         expectNoDifference(try window(percent, resetsIn: nil).reading(at: .testEpoch, in: .testPOSIX, timeZone: .gmt), text)
         expectNoDifference(try window(percent, resetsIn: -5).reading(at: .testEpoch, in: .testPOSIX, timeZone: .gmt), "Reset")
     }
@@ -159,7 +161,7 @@ struct UsageTests {
             return Result { () throws(AccountError) in try limits.usage(identity: identity, observedAt: .testEpoch) }[case: \.failure]
         }
         expectNoDifference(try refusal(#"{"accountId":"org-other"}"#)?[case: \.usageWorkspaceMismatch], "org-other")
-        expectNoDifference(try refusal(#"{"accountId":"org-1"}"#)?[case: \.usageUnavailable], .openAI)
+        expectNoDifference(try refusal(#"{"accountId":"org-1","ordinaryUsageAllowed":true}"#)?[case: \.usageUnavailable]?.0, .openAI)
     }
 
     @Test func antigravityReplyShowsOneWindowPerGroup() throws {

@@ -35,7 +35,8 @@ actor CodexClient: ProviderClient {
     private let locations: FileLocations
     private let tool: ProviderTool
     private let logger = Logger(label: String(reflecting: CodexClient.self))
-    private var servers: [URL: (connection: Connection<AccountError>, task: Task<Void, Never>, login: Data?, executable: Inode)] = [:]
+    private let serverTurns = AsyncLock(keyedBy: URL.self)
+    private var servers: [URL: (connection: Connection<AccountError>, task: Task<Void, Never>, login: Data?, executable: Inode, readers: Set<UUID>)] = [:]
     private var storesLoginInFile = false
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
@@ -55,7 +56,7 @@ actor CodexClient: ProviderClient {
 
     func read(_ store: LoginStore) throws(AccountError) -> StoredLogin<CodexLogin> {
         switch (store, try CodexLogin.stored(in: home(of: store))) {
-        case (.saved, .unidentified): .ended(.missing, of: nil)
+        case (.saved, .unidentified): .unidentified(.signInRequired(Self.provider, .missing))
         case (_, let stored): stored
         }
     }
@@ -74,7 +75,7 @@ actor CodexClient: ProviderClient {
         case (true, false): try await checkSwitch()
         case (true, true), (false, _): ()
         }
-        await withTaskCancellationShield { _ = await stores.concurrentMap { store in await self.stopServer(self.home(of: store)) } }
+        await withDiscardingTaskGroup { group in stores.forEach { store in group.addTask { await self.stopServer(self.home(of: store)) } } }
         return switch stores.contains(.active) {
         case false: try await work()
         case true:
@@ -124,12 +125,8 @@ actor CodexClient: ProviderClient {
             try await daemon("stop", executable: executable, within: Self.daemonLimit)
             value = try await AccountError.withCleanup(work) { () async throws(AccountError) in try await daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides) }
         }
-        let expected = try read(.active).held?.identity
-        let held = try await connection(for: activeHome).request(.accountRead, .init(refreshToken: false))
-        return switch expected.map(held.holds) {
-        case false?: throw AccountError.otherAccountActive(Self.provider, held: held.account?.email)
-        case true?, nil: value
-        }
+        try await connection(for: activeHome).request(.accountRead, .init(refreshToken: false)).requireAccount(remembered?.identity)
+        return value
     }
 
     private nonisolated func daemonOverrides() throws(AccountError) -> [String] {
@@ -161,7 +158,7 @@ actor CodexClient: ProviderClient {
     func authenticate(id: UUID, as _: AccountIdentity?) async throws(AccountError) {
         let home = locations.codexHome(id)
         let connection = try await connection(for: home)
-        defer { await withTaskCancellationShield { await stopServer(home) } }
+        defer { await stopServer(home, matching: connection) }
         let signedIn: Void? = try await Task.withDeadline(in: Self.signInLimit) { () async throws(AccountError) in
             let completions = connection.subscribe(to: .accountLoginCompleted)
             let started = try await connection.request(.accountLoginStart, .init())
@@ -197,22 +194,32 @@ actor CodexClient: ProviderClient {
     }
 
     func endLogin(of account: Account, in store: LoginStore) async throws(AccountError) {
-        let home = home(of: store)
-        defer { await stopServer(home) }
-        let server = try await connection(for: home)
-        _ = try read(store).login(of: account, in: store)
-        try await server.request(.accountLogout)
+        switch try read(store).hasLoginToRemove(of: account, in: store) {
+        case true:
+            let home = home(of: store)
+            let server = try await connection(for: home)
+            defer { await stopServer(home, matching: server) }
+            try await server.request(.accountRead, .init(refreshToken: false)).requireAccount(account.identity)
+            switch try read(store).hasLoginToRemove(of: account, in: store) {
+            case true: try await server.request(.accountLogout)
+            case false: break
+            }
+        case false: break
+        }
     }
 
     // --- [USAGE]
 
     func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
         _ = try read(store).login(of: account, in: store)
-        let connection = try await connection(for: home(of: store))
+        let home = home(of: store)
+        let reader = UUID()
+        let connection = try await connection(for: home, reader: reader)
         let state: @Sendable (Bool) async -> CodexProtocol.AccountRead? = { refreshToken in
-            await Result { () async throws(AccountError) in try await connection.request(.accountRead, .init(refreshToken: refreshToken)) }[case: \.success]
+            do throws(AccountError) { return try await connection.request(.accountRead, .init(refreshToken: refreshToken)) } catch { return nil }
         }
         return { () async throws(AccountError) in
+            defer { await self.stopServer(home, matching: connection, releasing: reader) }
             async let profile = state(false)
             let report =
                 switch await Result(catching: { () async throws(AccountError) in try await connection.request(.accountRateLimitsRead, .init(excludeResetCreditDetails: true)) }) {
@@ -220,9 +227,10 @@ actor CodexClient: ProviderClient {
                 case .failure(let error) where error.isInternalRefusal: throw await state(true)?.signIn.map { cause in AccountError.signInRequired(.openAI, cause) } ?? error
                 case .failure(let error): throw error
                 }
+            let details = await profile
+            try AccountError.checkCancellation()
             let current = try await self.read(store).login(of: account, in: store).identity
-            await self.releaseServer(of: store)
-            return (await profile?.enriching(current) ?? current, try report.usage(identity: current, observedAt: Date()))
+            return (try details?.enriching(current) ?? current, try report.usage(identity: current, observedAt: Date()))
         }
     }
 
@@ -245,13 +253,21 @@ actor CodexClient: ProviderClient {
         return found
     }
 
-    private func connection(for home: URL) async throws(AccountError) -> Connection<AccountError> {
-        let login = try CodexLogin.file(in: home).contents()
+    private func connection(for home: URL, reader: UUID? = nil) async throws(AccountError) -> Connection<AccountError> {
+        try await serverTurns.withLock(for: home) { () async throws(AccountError) in
+            let connection = try await connect(to: home)
+            _ = reader.map { reader in servers[home]?.readers.insert(reader) }
+            return connection
+        }
+    }
+
+    private func connect(to home: URL) async throws(AccountError) -> Connection<AccountError> {
         let executable = try await resolveExecutable()
+        let login = try CodexLogin.file(in: home).contents()
         let inode = try AccountError.catching(executable.stat().inode) { (code: Errno) in .file(FileError.system(code, at: executable)) }
         switch servers[home] {
         case let server? where server.login == login && server.executable == inode && !server.connection.isClosed: return server.connection
-        default: await stopServer(home)
+        default: await disconnect(home)
         }
         try home.createDirectory()
         let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
@@ -269,7 +285,7 @@ actor CodexClient: ProviderClient {
             logger.info("started codex app-server", metadata: fields.merging(["pid": "\(pid.map(String.init(describing:)) ?? "", privacy: .public)"]) { _, stated in stated })
             try await connection.request(.initialize, .init())
             try await connection.notify(.initialized)
-            servers[home] = (connection, task, login, inode)
+            servers[home] = (connection, task, login, inode, [])
             return connection
         } catch {
             task.cancel()
@@ -278,7 +294,24 @@ actor CodexClient: ProviderClient {
         }
     }
 
-    private func stopServer(_ home: URL) async {
+    private func stopServer(_ home: URL, matching connection: Connection<AccountError>? = nil, releasing reader: UUID? = nil) async {
+        await withTaskCancellationShield {
+            _ = try? await serverTurns.withLock(for: home) { () async throws(CancellationError) in
+                switch (servers[home], reader) {
+                case (let server?, _) where connection != nil && server.connection !== connection: break
+                case (.some, let reader?):
+                    switch servers[home]?.readers.remove(reader) {
+                    case .some where home != activeHome && servers[home]?.readers.isEmpty == true: await disconnect(home)
+                    default: break
+                    }
+                case (.some, nil): await disconnect(home)
+                case (nil, _): break
+                }
+            }
+        }
+    }
+
+    private func disconnect(_ home: URL) async {
         switch servers.removeValue(forKey: home) {
         case let server?:
             logger.info("stopping codex app-server", metadata: ["home": "\(home.path(percentEncoded: false), privacy: .private)"])
@@ -288,12 +321,5 @@ actor CodexClient: ProviderClient {
         }
     }
 
-    private func releaseServer(of store: LoginStore) async {
-        switch store {
-        case .active: ()
-        case .saved: await stopServer(home(of: store))
-        }
-    }
-
-    func shutdown() async { await withTaskCancellationShield { await Array(servers.keys).async.forEach { await stopServer($0) } } }
+    func shutdown() async { await Array(servers.keys).async.forEach { await stopServer($0) } }
 }

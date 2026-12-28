@@ -10,8 +10,9 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
     public let count: ClosedRange<Int>
 
     public init(_ ids: some Collection<ID>, anchor: ID? = nil, focus: ID? = nil, count: ClosedRange<Int> = 0...Int.max) {
-        self.ids = Set(ids.uniqued().prefix(count.upperBound))
-        self.count = count
+        let limits = max(0, count.lowerBound)...max(0, count.upperBound)
+        self.ids = Set(ids.lazy.uniqued().prefix(limits.upperBound))
+        self.count = limits
         let only = self.ids.count == 1 ? self.ids.first : nil
         self.anchor = anchor ?? only
         self.focus = focus ?? only
@@ -19,47 +20,53 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
 
     public init(count: ClosedRange<Int> = 0...Int.max) { self.init(EmptyCollection(), count: count) }
 
+    init(_ selected: Set<ID>, in order: some Collection<ID>, anchor: ID?, focus: ID?, count: ClosedRange<Int>) {
+        self.init(order.lazy.filter(selected.contains), anchor: anchor, focus: focus, count: count)
+        ids = adding(order, to: ids, upTo: self.count.lowerBound)
+        self.anchor = self.anchor.flatMap(ids.firstIndex(of:)).map { ids[$0] } ?? order.first(where: ids.contains)
+        self.focus = self.focus.flatMap(order.firstIndex(of:)).map { order[$0] } ?? (ids.count == 1 ? ids.first : nil)
+    }
+
     public mutating func select(_ id: ID, in order: some RandomAccessCollection<ID>, modifiers: EventModifiers = []) {
-        let target = order.firstIndex(of: id)
+        let selected = ids.intersection(order)
+        let target = count.upperBound > 0 ? order.firstIndex(of: id) : nil
         let start = count.upperBound > 1 && modifiers.contains(.shift) ? (anchor ?? focus).flatMap(order.firstIndex(of:)) : nil
         let isToggled = modifiers.contains(.command)
-        let survivor = anchor == id ? order.first { $0 != id && ids.contains($0) } : anchor
-        let next: (ids: Set<ID>, anchor: ID?) =
+        let survivor = isToggled && anchor == id ? order.first { $0 != id && selected.contains($0) } : anchor
+        let next: (selection: Set<ID>, anchor: ID?) =
             switch (target, start) {
-            case (nil, _): (ids, anchor)
-            case (let target?, let start?): (extended(isToggled ? ids : [], from: start, to: target, in: order), order[start])
-            case (.some, nil) where isToggled && ids.contains(id): ids.count > count.lowerBound ? (ids.subtracting([id]), survivor) : (ids, anchor)
-            case (.some, nil) where isToggled && count.upperBound > 1: ids.count < count.upperBound ? (ids.union([id]), id) : (ids, anchor)
+            case (nil, _): (selected, anchor)
+            case (let target?, let start?): (extended(isToggled ? selected : [], from: start, to: target, in: order), order[start])
+            case (.some, nil) where isToggled && selected.contains(id): selected.count > count.lowerBound ? (selected.subtracting([id]), survivor) : (selected, anchor)
+            case (.some, nil) where isToggled && count.upperBound > 1: selected.count < count.upperBound ? (selected.union([id]), id) : (selected, anchor)
             case (.some, nil): ([id], id)
             }
-        (ids, anchor, focus) = (next.ids, next.anchor, target == nil ? focus : id)
+        self = Self(next.selection, in: order, anchor: next.anchor, focus: target.map { order[$0] } ?? focus, count: count)
     }
 
     public mutating func selectAll(in order: some Collection<ID>) {
-        let all = Array(order.uniqued().prefix(count.upperBound))
-        (ids, anchor, focus) = count.upperBound > 1 && all.count >= count.lowerBound ? (Set(all), all.first, all.last) : (ids, anchor, focus)
+        let all = Array(order.lazy.uniqued().prefix(count.upperBound))
+        (ids, anchor, focus) = (Set(all), all.first, all.last)
     }
 
     public mutating func replace(with chosen: some Collection<ID>) {
-        let next = Set(chosen.uniqued().prefix(count.upperBound))
-        ids = next.count >= count.lowerBound ? next : ids
-        anchor = anchor.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+        let next = Set(chosen.lazy.uniqued().prefix(count.upperBound))
+        ids = next.count >= min(count.lowerBound, ids.count) ? next : ids
+        anchor = anchor.flatMap(ids.firstIndex(of:)).map { ids[$0] } ?? chosen.first(where: ids.contains) ?? ids.first
     }
+
+    mutating func replace(with chosen: Set<ID>, in order: some Collection<ID>) { self = Self(chosen, in: order, anchor: anchor, focus: focus, count: count) }
 
     public mutating func clear() { (ids, anchor) = count.lowerBound == 0 ? ([], nil) : (ids, anchor) }
 
-    public mutating func keep(only order: some Collection<ID>) {
-        let available = Set(order)
-        let kept = ids.intersection(available)
-        let survivors = [anchor, focus].map { id in id.flatMap { available.contains($0) ? $0 : nil } }
-        let fallback = (survivors[1] ?? survivors[0] ?? order.first).map { Set([$0]) } ?? []
-        ids = kept.isEmpty && count.lowerBound > 0 ? fallback : kept
-        let only = ids.count == 1 ? ids.first : nil
-        (anchor, focus) = (survivors[0] ?? only, survivors[1] ?? only)
-    }
+    public mutating func keep(only order: some Collection<ID>) { self = Self(ids, in: order, anchor: anchor, focus: focus, count: count) }
 
     private func extended<Order: RandomAccessCollection<ID>>(_ kept: Set<ID>, from start: Order.Index, to target: Order.Index, in order: Order) -> Set<ID> {
-        let range = start <= target ? Array(order[start...target]) : order[target...start].reversed()
-        return kept.union(range.lazy.filter { !kept.contains($0) }.prefix(max(0, count.upperBound - kept.count)))
+        let range = order[min(start, target)...max(start, target)]
+        return start <= target ? adding(range, to: kept, upTo: count.upperBound) : adding(range.reversed(), to: kept, upTo: count.upperBound)
+    }
+
+    private func adding(_ candidates: some Sequence<ID>, to kept: Set<ID>, upTo limit: Int) -> Set<ID> {
+        kept.union(candidates.lazy.filter { !kept.contains($0) }.uniqued().prefix(max(0, limit - kept.count)))
     }
 }

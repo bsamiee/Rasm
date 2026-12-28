@@ -28,17 +28,12 @@ public struct MouseButton: RawRepresentable, Codable, Hashable, Sendable {
         case cancelled
 
         public init?(_ event: NSEvent) {
-            switch event.type {
-            case .mouseCancelled: self = .cancelled
-            case .otherMouseDown, .otherMouseDragged, .otherMouseUp: self.init(event, buttonNumber: event.buttonNumber)
-            default: self.init(event, buttonNumber: 0)
-            }
-        }
-
-        private init?(_ event: NSEvent, buttonNumber: Int) {
-            switch CGEventType(rawValue: UInt32(event.type.rawValue)) {
-            case let type?: self.init(type, buttonNumber: Int64(buttonNumber))
-            case nil: return nil
+            let type = event.type
+            switch (type, UInt32(exactly: type.rawValue).flatMap(CGEventType.init(rawValue:))) {
+            case (.mouseCancelled, _): self = .cancelled
+            case (.otherMouseDown, let type?), (.otherMouseDragged, let type?), (.otherMouseUp, let type?): self.init(type, buttonNumber: Int64(event.buttonNumber))
+            case (_, let type?): self.init(type, buttonNumber: 0)
+            case (_, nil): return nil
             }
         }
 

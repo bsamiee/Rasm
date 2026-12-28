@@ -96,7 +96,12 @@ private final class CountedText: CustomStringConvertible, Sendable {
 
 private enum Session { @DomainError enum Failure { case ended } }
 
-@DomainError private enum Stepped: RepresentativeError { case ended }
+@DomainError private enum Stepped: RepresentativeError {
+    case ended
+    case blocked(PlainFailure)
+}
+
+@DomainError private enum NumericFailure { case aggregate([Int]) }
 
 @DomainError private enum Routed {
     case undelivered
@@ -135,7 +140,8 @@ private let statedErrors: [(any DomainError, String)] = [
     (Session.Failure.ended, #"{"_tag":"Session.Failure","message":"ended","reason":"ended","values":[]}"#), (Stepped.ended, #"{"_tag":"Stepped","message":"ended","reason":"ended","values":[]}"#),
     (Routed.undelivered, #"{"_tag":"Routed","cause":{"message":"offline","name":"PlainFailure"},"message":"undelivered","reason":"undelivered","values":[]}"#),
     (SampleError.waited(.microseconds(300), optional: nil), #"{"_tag":"SampleError","message":"waited 300μs","reason":"waited","values":["300μs"]}"#),
-    (SampleError.aggregate(function: "max"), #"{"_tag":"SampleError","message":"aggregate max","reason":"aggregate","values":["max"]}"#)
+    (SampleError.aggregate(function: "max"), #"{"_tag":"SampleError","message":"aggregate max","reason":"aggregate","values":["max"]}"#),
+    (NumericFailure.aggregate([1, 2]), #"{"_tag":"NumericFailure","message":"aggregate 1, 2","reason":"aggregate","values":["1, 2"]}"#)
 ]
 
 private let failures = Dictionary(uniqueKeysWithValues: (0..<20).map { index in ("\(index)", PlainFailure(errorDescription: "\(index)")) })
@@ -153,21 +159,22 @@ private let comparedErrors: [(SampleError, SampleError, Bool)] = [
 
 private let cause = PlainFailure(errorDescription: "offline")
 
-private let encodedCauses: [(any Error, EncodedError.Causes, String)] = {
+private let encodedCauses: [(any Error, EncodedError.Causes, Int, String)] = {
     let name = String(reflecting: ChainedError.self)
     let deep = (0..<3).reversed().reduce(ChainedError(label: "d3", underlying: nil)) { inner, depth in ChainedError(label: "d\(depth)", underlying: inner) }
     let branch = ChainedError(label: "deep", underlying: Miss(subject: "button"))
     let leaves: [any Error] = (0..<64).map { index in ChainedError(label: "leaf \(index)", underlying: nil) }
     let stated = SampleError.caused(Miss(subject: "button"))
+    let blocked = Stepped.blocked(PlainFailure(errorDescription: "offline"))
     return [
-        (deep, .promoted, #"{"cause":{"cause":{"message":"d2","name":"\#(name)"},"message":"d1","name":"\#(name)"},"message":"d0","name":"\#(name)"}"#),
-        (MultiCauseError(causes: [branch, Miss(subject: "window")]), .promoted, #"{"subject":"window"}"#), (MultiCauseError(causes: leaves + [branch]), .promoted, #"{"subject":"button"}"#),
-        (stated, .promoted, #"{"subject":"button"}"#),
-        (stated, .nested, #"{"_tag":"SampleError","cause":{"subject":"button"},"message":"caused Miss(subject: \"button\")","reason":"caused","values":["Miss(subject: \"button\")"]}"#)
+        (deep, .promoted, 2, #"{"cause":{"cause":{"message":"d2","name":"\#(name)"},"message":"d1","name":"\#(name)"},"message":"d0","name":"\#(name)"}"#),
+        (MultiCauseError(causes: [branch, Miss(subject: "window")]), .promoted, 2, #"{"subject":"window"}"#), (MultiCauseError(causes: leaves + [branch]), .promoted, 2, #"{"subject":"button"}"#),
+        (stated, .promoted, 2, #"{"subject":"button"}"#),
+        (stated, .nested, 2, #"{"_tag":"SampleError","cause":{"subject":"button"},"message":"caused Miss(subject: \"button\")","reason":"caused","values":["Miss(subject: \"button\")"]}"#),
+        (blocked, .promoted, 0, #"{"_tag":"Stepped","message":"blocked offline","reason":"blocked","values":["offline"]}"#),
+        (blocked, .promoted, 1, #"{"_tag":"Stepped","cause":{"message":"offline","name":"PlainFailure"},"message":"blocked offline","reason":"blocked","values":["offline"]}"#)
     ]
 }()
-
-private func json(_ value: some Encodable) throws -> String { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -225,10 +232,7 @@ struct DomainErrorTests {
     }
 
     @Test(arguments: [(CancellationError(), .cancelled), (SampleError.pair(1, "a"), .pair(1, "a")), (cause, .caused(cause))] as [(any Error, SampleError)])
-    private func classifiesForeignErrorsAndKeepsItsOwn(thrown: any Error, expected: SampleError) {
-        let caught = #expect(throws: SampleError.self) { try SampleError.catching { () throws -> Int in throw thrown } }
-        expectNoDifference(caught, expected)
-    }
+    private func classifiesForeignErrorsAndKeepsItsOwn(thrown: any Error, expected: SampleError) { #expect(throws: expected) { try SampleError.catching { () throws -> Int in throw thrown } } }
 }
 
 struct ErrorCauseTests {
@@ -251,20 +255,20 @@ struct ErrorCauseTests {
 
     @Test(.timeLimit(.minutes(1))) func endsWithTheLastCauseWhateverItsDepth() { expectNoDifference(NSError(domain: "Test", code: 1).causes(maximumDepth: .max).count, 1) }
 
-    @Test(arguments: encodedCauses) private func encodesTheNearestRepresentativeOrTheNestedCauses(error: any Error, causes: EncodedError.Causes, expected: String) throws {
-        expectNoDifference(try json(EncodedError(error, causes: causes)), expected)
+    @Test(arguments: encodedCauses) private func encodesTheNearestRepresentativeOrTheNestedCauses(error: any Error, causes: EncodedError.Causes, depth: Int, expected: String) throws {
+        expectNoDifference(try json(EncodedError(error, causes: causes, maximumDepth: depth)), expected)
     }
 
     @Test func encodesAResultAsItsValueOrItsErrorUnderOneKey() throws {
         let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes], dateEncodingStrategy: .fractionalISO8601)
         let results: [Result<Date, SampleError>] = [.success(Date(timeIntervalSince1970: 0.25)), .failure(.pair(3, "items"))]
         expectNoDifference(
-            String(decoding: try encoder.encode(results.map(EncodedResult.init)), as: UTF8.self),
+            try json(results.map(EncodedResult.init), using: encoder),
             #"["1970-01-01T00:00:00.250Z",{"$error":{"_tag":"SampleError","message":"pair 3, items","reason":"pair","values":["3","items"]}}]"#)
     }
 
     @Test func statesTheCodingPathOfADecodingFailure() throws {
-        let failure = #expect(throws: DecodingError.self) { try JSONDecoder().decode([String: [Int]].self, from: Data(#"{"request":[1,"two"]}"#.utf8)) }
+        let failure = #expect(throws: DecodingError.self) { try decoded([String: [Int]].self, #"{"request":[1,"two"]}"#) }
         let message = SampleError.caused(try #require(failure)).reason.description
         #expect(message.contains("request") && message.contains("1"), "\(message)")
     }

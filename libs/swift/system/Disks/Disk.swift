@@ -1,5 +1,6 @@
 internal import CDarwin.DiskArbitration
 internal import DiskArbitration
+internal import Files
 public import Foundation
 internal import MemberwiseInit
 public import Processes
@@ -71,10 +72,10 @@ public struct Disk: Equatable, Identifiable, Sendable {
         subscript<Value>(_ key: CFString) -> Value? { values[key as String] as? Value }
 
         func uuid(_ key: CFString) -> UUID? {
-            values[key as String].flatMap { value -> CFString? in
+            values[key as String].flatMap { value in
                 let value = value as CFTypeRef
-                return unsafe CFGetTypeID(value) == CFUUIDGetTypeID() ? CFUUIDCreateString(nil, unsafeDowncast(value, to: CFUUID.self)) : nil
-            }.flatMap { spelling in UUID(uuidString: spelling as String) }
+                return unsafe CFGetTypeID(value) == CFUUIDGetTypeID() ? UUID(unsafeDowncast(value, to: CFUUID.self)) : nil
+            }
         }
     }
 
@@ -95,7 +96,7 @@ public struct Disk: Equatable, Identifiable, Sendable {
             media = Media(fields)
             device = Device(fields)
             isRepairing = fields[kDADiskDescriptionRepairRunningKey]
-            appearanceDate = fields[kDADiskDescriptionAppearanceTimeKey].map { (seconds: Double) in Date(timeIntervalSinceReferenceDate: seconds) }
+            appearanceDate = fields[kDADiskDescriptionAppearanceTimeKey].map(Date.init(timeIntervalSinceReferenceDate:))
         }
     }
 }

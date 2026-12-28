@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
@@ -11,15 +12,21 @@ internal import ShadingLayout
     public var matching: Optical_flow = Optical_flow(contrast: 0.02, outlier: 0.1, steps: 4)
     public var agreement: Flow_agreement = Flow_agreement(tolerance: 1, relative: 0.1)
 
-    public func passes(from picture: any MTLTexture, to next: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+    public func passes(from picture: any MTLTexture, to next: any MTLTexture, into target: any MTLTexture, reverse: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([picture, next], target)
         try requireParameters()
+        let outputs =
+            try reverse.map { other throws(RenderingError) in
+                try ImageGPU.match([picture, next, target], other)
+                return [target, other]
+            } ?? [target]
         let (first, second) = (try pyramid(of: picture), try pyramid(of: next))
-        let forward = try descended(first.levels, second.levels)
-        let backward = try descended(second.levels, first.levels)
-        return first.passes + second.passes + forward.passes + backward.passes + [
-            ImageGPU.kernel("flow_agreement", into: target, reading: [forward.texture, backward.texture], buffers: [.value(agreement)])
-        ]
+        let still = try ImageGPU.table([.zero], on: target.device)
+        let forward = try descended(first.levels, second.levels, from: still)
+        let backward = try descended(second.levels, first.levels, from: still)
+        let directions = [[forward.texture, backward.texture], [backward.texture, forward.texture]]
+        let agreed = zip(outputs, directions).map { output, fields in ImageGPU.kernel("flow_agreement", into: output, reading: fields, buffers: [.value(agreement)]) }
+        return first.passes + second.passes + forward.passes + backward.passes + agreed
     }
 
     public func passes(between picture: any MTLTexture, and next: any MTLTexture, at moment: Float, into target: any MTLTexture, tile: Int = 32) throws(RenderingError) -> [Pass] {
@@ -31,7 +38,7 @@ internal import ShadingLayout
         let flat = try ImageGPU.table([.one], on: target.device)
         let (forward, backward) = (try ImageGPU.surface(target), try ImageGPU.surface(target))
         let (first, second) = (try blur.maximum(of: forward, depth: flat), try blur.maximum(of: backward, depth: flat))
-        return try passes(from: picture, to: next, into: forward) + passes(from: next, to: picture, into: backward) + [
+        return try passes(from: picture, to: next, into: forward, reverse: backward) + [
             first.pass, second.pass,
             ImageGPU.kernel(
                 "interpolated_frame", into: target, reading: [picture, next, forward, backward, first.texture, second.texture],
@@ -49,15 +56,14 @@ internal import ShadingLayout
         let short = min(picture.width, picture.height)
         let most = max(1, Int.bitWidth - 3 - short.leadingZeroBitCount)
         let count = min(max(1, Int(log2(max(reach, 1)).rounded(.up))), most, ImagePyramid.slots - 1)
-        let levels = try (0..<count).map { level throws(RenderingError) in try ImageGPU.surface(picture, width: max(1, picture.width >> (level + 1)), height: max(1, picture.height >> (level + 1))) }
+        let levels = try (1...count).map { level throws(RenderingError) in try ImageGPU.surface(picture, width: max(1, picture.width >> level), height: max(1, picture.height >> level)) }
         return (try ImagePyramid.passes(of: picture, into: [nil] + levels, reduction: .average), [picture] + levels)
     }
 
-    private func descended(_ reference: [any MTLTexture], _ target: [any MTLTexture]) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
-        let still = try ImageGPU.table([.zero], on: reference[0].device)
-        let sweeps = reference.indices.reversed().flatMap { level in Array(repeating: level, count: level == 0 ? 1 : 2) }
+    private func descended(_ reference: [any MTLTexture], _ target: [any MTLTexture], from still: any MTLTexture) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
+        let sweeps = reference.indices.reversed().flatMap { level in repeatElement(level, count: level == 0 ? 1 : 2) }
         let fields = try sweeps.map { level throws(RenderingError) in try ImageGPU.surface(reference[level]) }
-        let passes = zip(sweeps, zip([still] + fields, fields)).map { level, planes in
+        let passes = zip(sweeps, chain(CollectionOfOne(still), fields).adjacentPairs()).map { level, planes in
             ImageGPU.kernel("optical_flow", into: planes.1, reading: [reference[level], target[level], planes.0], buffers: [.value(matching)])
         }
         return (passes, fields[fields.count - 1])

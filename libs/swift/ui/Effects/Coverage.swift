@@ -108,7 +108,7 @@ public indirect enum Coverage: DrawnEffect {
 
     internal var readsPicture: Bool { pictured != nil }
 
-    fileprivate var pictureFit: ImageFit? {
+    internal var pictureFit: ImageFit? {
         switch pictured {
         case .image(_, let fit)?: fit
         case .drawing?: .stretch
@@ -189,6 +189,21 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     }
 }
 
+extension shader_varying {
+    internal func mask(over source: any MTLTexture, image: (any MTLTexture)?, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
+        switch coverage.kind {
+        case .constant: return nil
+        case _ where least == 1 || value == 0: return nil
+        default:
+            try RenderingError.require(image != nil || ![shader_coverage_kind.stretched, .contained, .covering].contains(coverage.kind), .requiredInput)
+            let field = try graph.effectTexture(like: source, format: .r16Float, label: "Effects.Coverage")
+            let working = context.withTime(context.time, destination: context.destination.stored(in: source.pixelFormat))
+            try EffectDraw(CoverageFunction.coverage, coverage).encode(source: source, destination: field, context: working, into: &graph, image: image)
+            return field
+        }
+    }
+}
+
 @MemberwiseInit(.public) public struct Scatter: Hashable, Sendable {
     public enum Spread: Equatable, Sendable {
         case fixed
@@ -219,10 +234,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         public var spread: SIMD3<Float> = .zero
         public var rate: SIMD3<Float> = .zero
 
-        fileprivate var record: metal_attitude_parameters {
-            let packed = { (value: SIMD3<Float>) in packed_float3(x: value.x, y: value.y, z: value.z) }
-            return metal_attitude_parameters(turn: packed(turn), spread: packed(spread), rate: packed(rate))
-        }
+        fileprivate var record: metal_attitude_parameters { metal_attitude_parameters(turn: .init(turn), spread: .init(spread), rate: .init(rate)) }
     }
 
     @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
@@ -265,8 +277,8 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     internal var needsLight: Bool { coverages.contains(where: \.needsLight) }
     internal var readsPicture: Bool { coverages.contains(where: \.readsPicture) }
 
-    internal func pictures(in size: CGSize) -> [Image] {
-        let sources = coverages.compactMap(\.pictured)
+    internal func pictures(in size: CGSize, with other: Self? = nil) -> [Image] {
+        let sources = (coverages + (other?.coverages ?? [])).compactMap(\.pictured)
         return sources.enumerated().filter { index, source in sources.firstIndex(of: source) == index }.compactMap { _, source in source.picture(in: size)?.image }
     }
 
@@ -279,7 +291,8 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     }
 
     internal func record(
-        at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: Any.Type = Scatter.self, masks: (density: Bool, size: Bool, gain: Bool) = (false, false, false)
+        at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: Any.Type = Scatter.self,
+        masks: (density: Bool, size: Bool, gain: Bool, attractor: Bool) = (false, false, false, false)
     ) -> shader_scatter {
         let levels = effectiveLevels
         let cell = effectiveSpacing
@@ -298,7 +311,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         let largest = 2 * cell * exp2(-max(0, Double(growth)) - max(0, Double(growth) - 1) * Double(levels - 1))
         let radius = Varying(min(max(size.value, 0), largest), follows: size.follows, least: size.least).record(at: time, textured: masks.size)
         let gain = Varying(exp2(brightness.value), follows: brightness.follows, least: brightness.least).record(at: time, textured: masks.gain)
-        let pull = Varying(1, follows: attractor).record(at: time)
+        let pull = Varying(1, follows: attractor).record(at: time, textured: masks.attractor)
         func number(_ value: shader_varying) -> metal_varying_parameters { metal_varying_parameters(coverage: .init(), value: value.value, least: value.coverage.kind == .constant ? 1 : value.least) }
         var elements = metal_scatter_parameters(density: number(density), size: number(radius), gain: number(gain), spacing: Float(cell), levels: UInt32(levels))
         elements.attractor = number(pull)
@@ -312,7 +325,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         elements.fall = motion.fall
         elements.evenness = evenness
         elements.separation = separation.map { share in min(max(finite(share), 0), 1) * Float(cell) } ?? evenness * Float(cell)
-        elements.attraction = attractor == nil ? 0 : finite(attraction)
+        elements.attraction = pull.coverage.kind == .constant ? 0 : finite(attraction)
         elements.launch = max(0, finite(motion.launch))
         elements.wander = max(0, finite(motion.wander))
         elements.wander_rate = max(0, finite(motion.wanderRate))
@@ -365,6 +378,10 @@ public struct EffectLimit: Equatable, Sendable {
     internal struct Prepared: Sendable {
         let record: shader_limit
         let texture: (any MTLTexture)?
+
+        func composite(_ picture: any MTLTexture, over source: any MTLTexture, into destination: any MTLTexture, frame: shader_effect_frame, presented: metal_display_encoding) -> Pass {
+            EffectLibrary.pass("limited_image", textures: [destination, source, texture, picture], buffers: [.value(frame), .value(record), .value(frame.encoding), .value(presented)])
+        }
     }
 
     public let coverage: Coverage
@@ -381,6 +398,8 @@ public struct EffectLimit: Equatable, Sendable {
         self.space = space
     }
 
+    internal var usesPicture: Bool { mix > 0 && least < 1 && coverage.readsPicture }
+
     internal func record(at time: Double, fit: Coverage.ImageFit? = nil) -> shader_limit {
         var shape = coverage.record(at: time)
         shape.kind = fit.map(\.kind) ?? shape.kind
@@ -390,8 +409,9 @@ public struct EffectLimit: Equatable, Sendable {
     internal func prepare(
         _ raster: Coverage.Raster?, over destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> Prepared {
-        try RenderingError.require(!coverage.readsPicture || raster != nil, .requiredInput)
-        let mask = try raster.map { raster throws(RenderingError) in try raster.mask(fit: coverage.pictureFit, over: destination, session: session, into: &graph) }
+        try RenderingError.require(!usesPicture || raster != nil, .requiredInput)
+        let activeRaster = mix > 0 && least < 1 ? raster : nil
+        let mask = try activeRaster.map { raster throws(RenderingError) in try raster.mask(fit: coverage.pictureFit, over: destination, session: session, into: &graph) }
         return Prepared(record: record(at: context.time, fit: mask?.fit), texture: mask?.texture)
     }
 
@@ -406,8 +426,7 @@ public struct EffectLimit: Equatable, Sendable {
         try draw(picture, working, &graph)
         let frame = shader_effect_frame(context, in: source.pixelFormat, size: 0)
         let presented = context.destination.stored(in: destination.pixelFormat).displayEncoding
-        let pass = EffectLibrary.pass(
-            "limited_image", textures: [destination, source, mask.texture, picture], buffers: [.value(frame), .value(mask.record), .value(working.destination.displayEncoding), .value(presented)])
+        let pass = mask.composite(picture, over: source, into: destination, frame: frame, presented: presented)
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.Limited")
     }
 }

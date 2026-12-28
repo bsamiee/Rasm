@@ -304,24 +304,24 @@ extension Input<ActionStep.Sample> {
         }
         let entered = try proximity(.down, path.first?.at, .zero)
         let left = try proximity(.up, path.last?.at, generated.last?.offset ?? .zero)
+        let added = Modifier.allCases.filter { modifier in modifiers.contains(modifier) && !strokes.contains { $0.code == modifier.key.code } }
         return try bracket(
-            Modifier.allCases.filter(modifiers.contains), holding: [], around: entered + generated + left, edges: edges, source: source,
+            added, holding: [], around: entered + generated + left, edges: edges, source: source,
             releasingAfter: isStationaryHover ? (starts.last ?? .zero) + hold : .zero)
     }
 
     private func bracket(
         _ added: [Modifier], holding base: CGEventFlags, around inner: [InputTimeline.TimedEvent], edges: Set<ActionStep.Edge>, source: CGEventSource?, releasingAfter minimum: Duration = .zero
     ) throws(AutomationError) -> [InputTimeline.TimedEvent] {
-        let holding: [CGEventFlags] = Array(added.reductions(base) { held, modifier in held.union(modifier.key.flag) }.dropFirst())
-        let leaving: [CGEventFlags] = Array(added.reversed().reductions(base.union(CGEventFlags(added.map(\.key.flag)))) { held, modifier in held.subtracting(modifier.key.flag) }.dropFirst())
+        let flags = added.reductions(base) { held, modifier in held.union(modifier.key.flag) }
         let pressed: [InputTimeline.TimedEvent] =
             try edges.contains(.down)
-            ? zip(added, holding).map { modifier, held throws(AutomationError) -> InputTimeline.TimedEvent in
+            ? zip(added, flags.dropFirst()).map { modifier, held throws(AutomationError) -> InputTimeline.TimedEvent in
                 try keyboard(modifier.key.code, .down, at: inner.first?.offset ?? .zero, flags: held, source: source)
             } : []
         let released: [InputTimeline.TimedEvent] =
             try edges.contains(.up)
-            ? zip(added.reversed(), leaving).map { modifier, held throws(AutomationError) -> InputTimeline.TimedEvent in
+            ? zip(added.reversed(), flags.dropLast().reversed()).map { modifier, held throws(AutomationError) -> InputTimeline.TimedEvent in
                 try keyboard(modifier.key.code, .up, at: max(minimum, inner.last?.offset ?? pacing.hold), flags: held, source: source)
             } : []
         return pressed + inner + released

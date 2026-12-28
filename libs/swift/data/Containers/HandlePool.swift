@@ -20,7 +20,7 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
     private var generations: [UInt32] = []
     private var vacancies: [UInt32] = []
 
-    public init(capacity: Int = Int(UInt32.max) - 1) { self.capacity = min(max(0, capacity), Int(UInt32.max) - 1) }
+    public init(capacity: Int = .max) { self.capacity = min(max(0, capacity), Int(UInt32.max) + 1) }
 
     public var isEmpty: Bool { count == 0 }
     public var handles: [Handle] { values.indices.compactMap { index in values[index] != nil ? Handle(index: UInt32(index), generation: generations[index], pool: serial) : nil } }
@@ -107,9 +107,12 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
 
     private mutating func vacate(index: UInt32) {
         count -= 1
-        let generation = generations[Int(index)] + 1
-        generations[Int(index)] = generation
-        vacancies.append(contentsOf: repeatElement(index, count: generation == .max ? 0 : 1))
+        switch generations[Int(index)].addingReportingOverflow(1) {
+        case (let generation, false):
+            generations[Int(index)] = generation
+            vacancies.append(index)
+        case (let retired, true): generations[Int(index)] = retired
+        }
     }
 }
 

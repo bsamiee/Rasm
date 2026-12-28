@@ -25,7 +25,7 @@ internal import Testing
     @Test func aTreeCopiedTwiceArrivesAtItsDestinationBothTimes() async throws {
         let folder = try TemporaryFolder.current.path
         let (source, copy) = (folder.appending("source"), folder.appending("copy"))
-        try FileManager.default.createDirectory(at: source.appending("inner").url, withIntermediateDirectories: true)
+        try source.appending("inner").url.createDirectory()
         try Data("text".utf8).write(to: source.appending("inner/file").url)
         try await source.copy(to: copy, options: [.data, .recursive])
         try await source.copy(to: copy, options: [.data, .recursive])

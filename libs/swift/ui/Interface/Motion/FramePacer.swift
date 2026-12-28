@@ -30,7 +30,7 @@ struct FramePacerState: Equatable, Sendable {
         switch activity.effectiveHz {
         case nil: preferredFrameRateRange
         case 0: nil
-        case let hz?: CAFrameRateRange(minimum: Float(hz), maximum: Float(hz), preferred: Float(hz))
+        case let hz?: (preferredFrameRateRange ?? .default).limited(to: Float(hz))
         }
     }
 
@@ -45,6 +45,14 @@ struct FramePacerState: Equatable, Sendable {
     }
 
     mutating func reset() { (elapsed, previousTarget) = (0, nil) }
+}
+
+extension CAFrameRateRange {
+    package func limited(to ceiling: Float) -> Self {
+        let upper = min(maximum.positiveFinite ?? ceiling, ceiling)
+        let lower = min(minimum, upper)
+        return Self(minimum: lower, maximum: upper, preferred: preferred.map { min(max($0, lower), upper) } ?? upper)
+    }
 }
 
 @MainActor public final class FramePacer {
@@ -106,8 +114,7 @@ struct FramePacerState: Equatable, Sendable {
     }
 
     public func stop() {
-        displayLink?.invalidate()
-        displayLink = nil
+        displayLink.take()?.invalidate()
         state.reset()
     }
 }

@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Clocks
 internal import Foundation
+internal import IdentifiedCollections
 internal import MemberwiseInit
 public import Observation
 public import SwiftUI
@@ -46,30 +47,31 @@ struct PageStrip<Item: Identifiable> where Item.ID: Sendable {
         let item: Item
     }
 
-    let items: [Item]
+    let items: IdentifiedArrayOf<Item>
     let laps: Int
 
-    init(_ items: [Item], wraps: Bool, reach: Int = 12) {
-        self.items = items
-        laps = wraps && items.count > 1 ? 2 * max(1, (reach + items.count - 1) / items.count) + 1 : 1
+    init(_ items: some RandomAccessCollection<Item>, wraps: Bool, reach: Int = 12) {
+        self.items = IdentifiedArray(items, uniquingIDsWith: { first, _ in first })
+        let count = self.items.count
+        laps = wraps && count > 1 ? 2 * max(1, (reach + count - 1) / count) + 1 : 1
     }
 
-    var pages: [Page] { (0..<laps).flatMap { lap in items.map { item in Page(id: Stop(lap: lap, id: item.id), item: item) } } }
+    var pages: some RandomAccessCollection<Page> { product(0..<laps, items).lazy.map { lap, item in Page(id: Stop(lap: lap, id: item.id), item: item) } }
 
     func resting(_ stop: Stop) -> Stop { Stop(lap: laps / 2, id: stop.id) }
 
     func stop(for id: Item.ID?, nearest held: Stop?) -> Stop? {
-        let origin = held.flatMap { held in items.firstIndex { $0.id == held.id }.map { min(held.lap, laps - 1) * items.count + $0 } }
-        let target = items.firstIndex { $0.id == id } ?? origin.map { $0 % items.count } ?? items.indices.first
+        let origin = held.flatMap { held in items.index(id: held.id).map { min(held.lap, laps - 1) * items.count + $0 } }
+        let target = id.flatMap(items.index(id:)) ?? origin.map { $0 % items.count } ?? items.indices.first
         return target.flatMap { target in
             let start = origin ?? laps / 2 * items.count + target
-            let ways = (0..<laps).map { lap in (pages: abs(lap * items.count + target - start), offCenter: abs(lap - laps / 2), lap: lap) }
+            let ways = (0..<laps).lazy.map { lap in (pages: abs(lap * items.count + target - start), offCenter: abs(lap - laps / 2), lap: lap) }
             return ways.min { first, second in first < second }.map { way in Stop(lap: way.lap, id: items[target].id) }
         }
     }
 
     func stop(_ offset: Int, from stop: Stop) -> Stop? {
-        items.firstIndex { $0.id == stop.id }.flatMap { index in
+        items.index(id: stop.id).flatMap { index in
             let next = stop.lap * items.count + index + offset
             let id = items[(next % items.count + items.count) % items.count].id
             return switch ((0..<laps * items.count).contains(next), laps > 1) {
@@ -83,7 +85,8 @@ struct PageStrip<Item: Identifiable> where Item.ID: Sendable {
 
 public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: Sendable {
     private struct Advance: Equatable {
-        let from: Item.ID
+        let from: PageStrip<Item>.Stop
+        let destination: PageStrip<Item>.Stop
         let interval: Duration
     }
 
@@ -115,7 +118,7 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
         advancingEvery interval: Duration? = nil, controls: CarouselControls = .all, @ContentBuilder content: @escaping (Item) -> Content
     ) {
         self.interval = interval.flatMap { interval in interval > .zero ? interval : nil }
-        strip = PageStrip(items.uniqued(on: \.id), wraps: boundary == .wrap || self.interval != nil)
+        strip = PageStrip(items, wraps: boundary == .wrap || self.interval != nil)
         self.axis = axis
         self.controls = controls
         self.content = content
@@ -130,8 +133,8 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     public var body: some View {
         let stop = current
         let count = strip.items.count
-        let index = strip.items.firstIndex { $0.id == stop?.id } ?? 0
-        let next = advance(from: stop?.id)
+        let index = stop.flatMap { strip.items.index(id: $0.id) } ?? 0
+        let next = advance(from: stop)
         AnyLayout(along: axis.paging.cross, spacing: theme.spacing.sm) {
             scroller(at: stop).accessibilityScrollAction { edge in turn(to: page(edge == .top || edge == .leading ? -1 : 1)) }.accessibilityScrollStatus(
                 Text("Page \(index + 1) of \(count)", bundle: .module), isEnabled: count > 1)
@@ -142,7 +145,7 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
             }
         }.task(id: next) {
             switch next {
-            case let next? where (try? await clock.sleep(for: next.interval)) != nil: turn(to: page(1))
+            case let next? where (try? await clock.sleep(for: next.interval)) != nil && !Task.isCancelled: turn(to: next.destination)
             case .some, nil: break
             }
         }.accessibilityElement(children: .contain)
@@ -200,9 +203,12 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
 
     // --- [PAGING]
 
-    private func advance(from current: Item.ID?) -> Advance? {
+    private func advance(from current: PageStrip<Item>.Stop?) -> Advance? {
         let isHeld = !isPlaying || isHovered || isFocused || isScrolling || isSpoken || !playsMotion || renderActivity.isPaused || !motionPolicy.permitsMotion
-        return isEnabled && !isHeld && strip.items.count > 1 ? current.flatMap { current in interval.map { Advance(from: current, interval: $0) } } : nil
+        return switch (current, interval) {
+        case (let stop?, let interval?) where isEnabled && !isHeld && strip.items.count > 1: strip.stop(1, from: stop).map { Advance(from: stop, destination: $0, interval: interval) }
+        default: nil
+        }
     }
 
     private func page(_ offset: Int) -> PageStrip<Item>.Stop? { current.flatMap { stop in strip.stop(offset, from: stop) } }

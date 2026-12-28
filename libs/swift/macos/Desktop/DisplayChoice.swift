@@ -11,7 +11,7 @@ public enum DisplayChoice: Hashable, Sendable {
 
     @MainActor public func screen(orElse fallback: NSScreen? = nil) -> NSScreen? {
         let screens = NSScreen.screens
-        let housing = screens.first { $0.safeAreaInsets.top > 0 }
+        lazy var housing = screens.first { $0.safeAreaInsets.top > 0 }
         let chosen: NSScreen? =
             switch self {
             case .housing: housing
@@ -19,7 +19,7 @@ public enum DisplayChoice: Hashable, Sendable {
             case .menuBar: screens.first
             case .id(let id): screens.first { $0.display()?.uuid == id }
             }
-        return [chosen, fallback, housing, .main, screens.first].compactMap(\.self).first
+        return chosen ?? fallback ?? housing ?? NSScreen.main ?? screens.first
     }
 }
 

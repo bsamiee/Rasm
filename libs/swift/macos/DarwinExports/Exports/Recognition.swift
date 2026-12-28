@@ -72,7 +72,12 @@ private struct RecognitionOptions: Decodable, Sendable {
 extension RecognitionOptions {
     @Sendable static func lines(in image: CGImage, _ options: Self) async throws(DarwinExportsError) -> [RecognizedLine] {
         var request = RecognizeTextRequest()
-        request.recognitionLevel = options.level == .fast ? .fast : .accurate
+        request.recognitionLevel =
+            switch options.level {
+            case .accurate: .accurate
+            case .fast: .fast
+            case nil: request.recognitionLevel
+            }
         request.customWords = options.words
         request.usesLanguageCorrection = options.usesLanguageCorrection ?? request.usesLanguageCorrection
         request.minimumTextHeightFraction = options.minimumTextHeightFraction?.value ?? request.minimumTextHeightFraction
@@ -95,13 +100,15 @@ extension RecognitionOptions {
         _ request: consuming Request, _ recognize: (Request, CGImagePropertyOrientation?) async throws(RecognitionError) -> Outcome
     ) async throws(DarwinExportsError) -> Outcome {
         request.regionOfInterest = regionOfInterest?.rect ?? request.regionOfInterest
-        let unsupported = request.preferLanguages(languages.map(Locale.Language.init(identifier:)), detectingLanguage: automaticallyDetectsLanguage)
-        switch unsupported.isEmpty {
-        case true: ()
-        case false: throw .unsupported(unsupported.map(\.minimalIdentifier))
-        }
-        let orientation = orientation.flatMap { orientation in CGImagePropertyOrientation(rawValue: orientation.value) }
-        do throws(RecognitionError) { return try await recognize(request, orientation) } catch { throw DarwinExportsError(error) }
+        let detectsLanguage = automaticallyDetectsLanguage ?? request.languagePreference.detectsLanguage
+        request.languagePreference.detectsLanguage = detectsLanguage
+        let unsupported = languages.isEmpty ? [] : request.preferLanguages(languages.map(Locale.Language.init(identifier:)), detectingLanguage: detectsLanguage)
+        let configured =
+            switch unsupported {
+            case []: request
+            default: throw DarwinExportsError.unsupported(unsupported.map(\.minimalIdentifier))
+            }
+        do throws(RecognitionError) { return try await recognize(configured, orientation.flatMap { CGImagePropertyOrientation(rawValue: $0.value) }) } catch { throw DarwinExportsError(error) }
     }
 }
 
@@ -116,7 +123,7 @@ private final class RecognitionJob: Sendable {
         let json = unsafe Data(options)
         task = Task.detached(executorPreference: recognitionQueue, priority: Task.currentPriority) { [response] in
             let outcome = await Result { () async throws(DarwinExportsError) in try await recognize(image, Self.decoded(json)) }
-            response.resolve(Self.encoded(outcome))
+            response.resolve(Self.encoded(Task.isCancelled ? .failure(.cancelled) : outcome))
             completed()
         }
     }
@@ -124,20 +131,23 @@ private final class RecognitionJob: Sendable {
     deinit { task.cancel() }
 
     private static func decoded(_ json: Data) throws(DarwinExportsError) -> RecognitionOptions {
-        do { return try JSONDecoder().decode(RecognitionOptions.self, from: json) } catch {
-            throw .malformed(error as? DecodingError ?? .dataCorrupted(.init(codingPath: [], debugDescription: "", underlyingError: error)))
+        do {
+            try Task.checkCancellation()
+            let bytes = try UTF8Span(validating: json.span)
+            return switch bytes.isEmpty || json.contains(0) {
+            case true: throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Empty input and unescaped NUL are invalid in JSON"))
+            case false: try JSONDecoder().decode(RecognitionOptions.self, from: json)
+            }
+        } catch is CancellationError { throw .cancelled } catch {
+            throw .malformed(error as? DecodingError ?? .dataCorrupted(.init(codingPath: [], debugDescription: "Options must be UTF-8 JSON", underlyingError: error)))
         }
     }
 
     private static func encoded(_ outcome: Result<some Encodable & Sendable, DarwinExportsError>) -> String? {
         let encoder = JSONEncoder()
-        let json = Result { try encoder.encode(EncodedResult(outcome)) }.flatMapError { error in
+        do { return String(decoding: try encoder.encode(EncodedResult(outcome)), as: UTF8.self) } catch {
             let refusal = error as? EncodingError ?? .invalidValue(outcome, .init(codingPath: [], debugDescription: "", underlyingError: error))
-            return Result { try encoder.encode(EncodedResult(Result<Never?, DarwinExportsError>.failure(.encoding(refusal)))) }
-        }
-        return switch json {
-        case .success(let json): String(decoding: json, as: UTF8.self)
-        case .failure: nil
+            return try? String(decoding: encoder.encode(EncodedResult(Result<Never?, DarwinExportsError>.failure(.encoding(refusal)))), as: UTF8.self)
         }
     }
 

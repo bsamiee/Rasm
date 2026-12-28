@@ -1,6 +1,7 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
+internal import Encoding
 public import Foundation
 internal import Observation
 public import SwiftUI
@@ -27,6 +28,7 @@ public import SwiftUI
     private let store: ThemeStore
     private var source: Source
     private var saving: ThemeDocument?
+    private var savedDraft: ThemeDocument?
     private var validation: Result<ThemeDocument.Resolved, InterfaceError>?
     private var observationFailure: InterfaceError?
 
@@ -44,16 +46,18 @@ public import SwiftUI
     public func edit(_ name: String? = nil, undoManager: UndoManager? = nil, _ change: (inout ThemeDocument) -> Void) {
         var next = draft
         change(&next)
-        switch (next.id, next) {
-        case (draft.id, draft): break
-        case (draft.id, _): restore(next, action: name, undoManager: undoManager)
+        switch next.id {
+        case draft.id where next != draft: restore(next, action: name, undoManager: undoManager)
         default: break
         }
     }
 
     private func restore(_ document: ThemeDocument, action: String?, undoManager: UndoManager?) {
         let inverse = draft
-        undoManager?.registerUndo(withTarget: self) { [weak undoManager] session in session.restore(inverse, action: action, undoManager: undoManager) }
+        undoManager?.registerUndo(withTarget: self) { [weak undoManager] session in
+            let restored = session.savedDraft == inverse ? session.source.document : inverse
+            session.restore(restored, action: action, undoManager: undoManager)
+        }
         switch action {
         case let action?: undoManager?.setActionName(action)
         case nil: break
@@ -74,12 +78,13 @@ public import SwiftUI
             }
         saving = submitted
         defer { saving = nil }
-        let entry = try await Result { () async throws(InterfaceError) in
+        let original: ThemeStore.Entry? =
             switch source {
-            case .document: try await store.save(submitted)
-            case .saved(let original): try await store.save(submitted, replacing: original)
+            case .document: nil
+            case .saved(let entry): entry
             }
-        }.get()
+        let entry = try await store.save(submitted, replacing: original)
+        (savedDraft, draft) = draft == submitted ? (nil, entry.document) : (submitted, draft)
         source = .saved(entry)
         return entry
     }
@@ -132,6 +137,12 @@ private struct ThemePreviewModifier: ViewModifier {
 }
 
 private struct StoredThemeModifier: ViewModifier {
+    private struct Failure: Equatable {
+        let store: ObjectIdentifier
+        let document: UUID?
+        let reason: ErrorReason
+    }
+
     let document: UUID?
     let store: ThemeStore
     let onFailure: (@MainActor (InterfaceError) -> Void)?
@@ -143,12 +154,8 @@ private struct StoredThemeModifier: ViewModifier {
         let snapshot = selection.flatMap { $0.store == identity ? $0 : nil }
         let resolution = snapshot?.catalog.flatMap { catalog in document.map { id in catalog.resolutions[id] ?? .failure(.staleDocument(id)) } }
         let failure = snapshot?.failure ?? resolution?[case: \.failure]
-        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: failure?.case, initial: true) { _, _ in
-            switch (failure, onFailure) {
-            case (let failure?, let onFailure?): onFailure(failure)
-            default: break
-            }
-        }.task(id: identity) {
+        let report = failure.map { error in (id: Failure(store: identity, document: document, reason: error.reason), send: { onFailure?(error) }) }
+        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: report?.id, initial: true) { report?.send() }.task(id: identity) {
             let observed = await Result { () async throws(InterfaceError) in try await store.updates().forEach { catalog in selection = Task.isCancelled ? selection : (identity, catalog, nil) } }
             switch observed {
             case .failure(let error) where !Task.isCancelled: selection = (identity, selection.flatMap { held in held.store == identity ? held.catalog : nil }, error)

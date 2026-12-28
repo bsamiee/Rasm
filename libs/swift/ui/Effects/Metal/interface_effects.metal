@@ -144,6 +144,7 @@ struct Contrast_veil {
     }
 };
 
+template <typename Source>
 struct Spotlight {
     shader_spotlight record;
 
@@ -161,7 +162,7 @@ struct Spotlight {
         return at.shown(blend_normal_premul(dimmed, premultiply(record.rim_color, rim)));
     }
 
-    [[gnu::always_inline]] auto operator()(const Layer_site source) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Source source) const -> half4 {
         const Site at = source;
         const half4 original = source.center();
         return swiftui_contains(at.position, at.bounds) && (record.dim.a > 0.0F || record.rim_color.a > 0.0F || record.desaturation > 0.0F) ? shade(at, original) : original;
@@ -193,8 +194,8 @@ struct Voice_orb {
         const float3 spun = record.frequency * (1.0F + record.agitation) * float3(around.x, at.y, around.y);
         const float3 drift(0.0F, loop);
         const float2 waves(gradient_noise(spun + drift, record.seed), gradient_noise(spun.yzx - drift, branch(record.seed, 1U)));
-        const float2 across = waves * (record.turbulence / record.sheet);
-        const float2 sheets = metal::exp(-across * across);
+        const float2 across = waves * safe_div(record.turbulence, record.sheet);
+        const float2 sheets = record.sheet > 0.0F ? metal::exp(-across * across) : float2(0.0F);
         const float3 shells = metal::saturate(1.0F - metal::abs(2.0F * radius - float3(0.0F, 1.0F, 2.0F)));
         const float energy = record.resting + record.level + metal::dot(float3(record.bands), shells);
         const float3 ribbons = record.ribbon.rgb * (record.ribbon.a * record.ribbon_gain * sheets.x * sheets.y);
@@ -307,7 +308,7 @@ struct Hold_fill {
         const float fill = record.progress <= 0.0F ? 0.0F : record.progress >= 1.0F ? mask : field_coverage(metal::max(distance, radial), at.pixel);
         const float active = float(record.progress > 0.0F && record.progress < 1.0F);
         const float rim = active * field_stroke(radial, record.edge, at.pixel) * mask;
-        const float wake = active * metal::exp(-metal::max(-radial, 0.0F) / record.wake.x) * fill;
+        const float wake = record.wake.x > 0.0F ? active * metal::exp(-metal::max(-radial, 0.0F) / record.wake.x) * fill : 0.0F;
         const float4 body = float4(record.fill.rgb + record.rim.rgb * (record.wake.y * wake), record.fill.a);
         return composited(at, blend_normal_premul(premultiply(body, fill), premultiply(record.rim, rim)));
     }
@@ -352,7 +353,8 @@ INSTANTIATE_IMAGE_EFFECT("control_merge", half4, Control_merge);
 INSTANTIATE_IMAGE_EFFECT("content_merge", SwiftUI::Layer, Content_merge);
 INSTANTIATE_IMAGE_EFFECT("pointer_light", half4, Pointer_light);
 INSTANTIATE_IMAGE_EFFECT("contrast_veil", SwiftUI::Layer, Contrast_veil);
-INSTANTIATE_IMAGE_EFFECT("spotlight", SwiftUI::Layer, Spotlight);
+INSTANTIATE_IMAGE_EFFECT("spotlight", SwiftUI::Layer, Spotlight<Layer_site>);
+INSTANTIATE_IMAGE_EFFECT("spotlight_color", half4, Spotlight<Site>);
 INSTANTIATE_EFFECT("selection_ants", half4, Selection_ants);
 INSTANTIATE_IMAGE_EFFECT("voice_orb", half4, Voice_orb);
 INSTANTIATE_IMAGE_EFFECT("pixel_loupe", SwiftUI::Layer, Pixel_loupe);

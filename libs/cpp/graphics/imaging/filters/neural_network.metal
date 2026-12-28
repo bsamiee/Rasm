@@ -34,7 +34,7 @@ inline auto evaluated(const metal_neural_network network, device half* const wei
     shading::Neural_weights{network, stored}.store(source, index);
 }
 
-[[kernel, required_threads_per_threadgroup(8, 4, 1)]] void neural_pass(metal::array<metal::texture2d<float, metal::access::write>, neural_pictures> targets [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(neural_group_width, neural_group_height, 1)]] void neural_pass(metal::array<metal::texture2d<float, metal::access::write>, neural_pictures> targets [[texture(0)]],
     metal::array<metal::texture2d<float, metal::access::sample>, neural_pictures> pictures [[texture(neural_pictures)]],
     constant Neural_pass& settings [[buffer(0)]],
     device half* weights [[buffer(1)]],
@@ -87,5 +87,5 @@ inline auto evaluated(const metal_neural_network network, device half* const wei
             targets[four].write(widened(float4(result[four]) + (leading ? carried : 0.0F), leading ? settings.widening : 0.0F), at);
         });
     };
-    neural_weighs ? weighed() : written();
+    metal::all(at < extent) ? (neural_weighs ? weighed() : written()) : void();
 }

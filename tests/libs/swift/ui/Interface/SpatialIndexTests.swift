@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CoreGraphics
 internal import CustomDump
 internal import Interface
@@ -23,18 +24,13 @@ struct SpatialIndexTests {
         await propertyCheck(
             input: coordinates, coordinates, Gen.double(in: -600...600), Gen.double(in: 0...300),
             perform: { placed, moved, x, reach in
-                var model = items(placed)
-                var index = SpatialIndex(model)
+                let initial = items(placed)
                 let changes = items(moved).filter { change in !change.id.isMultiple(of: 3) }
-                let removed = Set(model.map(\.id).filter { id in id % 5 == 1 })
-                changes.forEach { change in
-                    switch model.firstIndex(where: { $0.id == change.id }) {
-                    case let position?: model[position].bounds = change.bounds
-                    case nil: model.append(change)
-                    }
-                }
+                let removed = Set(initial.map(\.id).filter { id in id % 5 == 1 })
+                let replacements = Dictionary(uniqueKeysWithValues: changes.map { ($0.id, $0) })
+                let model = (initial + changes).uniqued(on: \.id).filter { !removed.contains($0.id) }.map { replacements[$0.id] ?? $0 }
+                var index = SpatialIndex(initial)
                 index.update(changes)
-                model.removeAll { removed.contains($0.id) }
                 index.remove(removed)
 
                 let point = CGPoint(x: x, y: -x / 2)

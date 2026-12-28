@@ -35,6 +35,11 @@ public struct CrashReport: Encodable, Hashable, Sendable {
         public let details: [String]?
     }
 
+    private enum CodingKeys: CodingKey {
+        case url, kind, date, pid, launched, name, executable, coalition, bundleIdentifier, event, exception, termination, applicationSpecificInformation, virtualMemoryRegionInfo, faultingThread,
+            lastExceptionBacktrace
+    }
+
     public static let directories: [URL] = FileManager.default.urls(for: .libraryDirectory, in: [.userDomainMask, .localDomainMask]).map { library in
         library.appending(components: "Logs", "DiagnosticReports", directoryHint: .isDirectory)
     }
@@ -44,6 +49,7 @@ public struct CrashReport: Encodable, Hashable, Sendable {
     public let date: Date
     public let pid: pid_t
     public internal(set) var launched: Date?
+    var launchResolution: Duration?
     public internal(set) var name: String?
     public internal(set) var executable: String?
     public internal(set) var coalition: String?
@@ -71,6 +77,19 @@ private struct AnalyticsReport {
     }
 
     struct Body: Decodable {
+        struct Launch: Decodable {
+            let date: Date
+            let resolution: Duration
+
+            init(from decoder: any Decoder) throws(any Error) {
+                let value = try decoder.singleValueContainer()
+                let text = try value.decode(String.self)
+                date = try value.decode(Date.self)
+                let fraction = text.split(separator: ".", maxSplits: 1).dropFirst().first?.prefix(while: \.isNumber) ?? ""
+                resolution = fraction.reduce(Duration.seconds(1)) { interval, _ in interval / 10 }
+            }
+        }
+
         struct Frame: Decodable {
             let imageIndex: Int
             let imageOffset: UInt64
@@ -90,7 +109,7 @@ private struct AnalyticsReport {
         let isSimulated: Int?
         let procName: String?
         let procPath: String?
-        let procLaunch: Date?
+        let procLaunch: Launch?
         let coalitionName: String?
         let bundleInfo: [String: String]?
         let exception: CrashReport.Exception?
@@ -157,8 +176,9 @@ extension CrashReport {
         case (_, 2...): throw DecodingError.dataCorrupted(.init(codingPath: [AnalyticsReport.Header.CodingKeys.bundleID], debugDescription: "Conflicting bundle identifiers"))
         case (_, _):
             self.init(
-                url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch, name: body.procName, executable: body.procPath, coalition: body.coalitionName,
-                bundleIdentifier: identifiers.first, exception: body.exception, termination: body.termination, applicationSpecificInformation: body.asi, virtualMemoryRegionInfo: body.vmRegionInfo,
+                url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch?.date, launchResolution: body.procLaunch?.resolution, name: body.procName,
+                executable: body.procPath, coalition: body.coalitionName, bundleIdentifier: identifiers.first, exception: body.exception, termination: body.termination,
+                applicationSpecificInformation: body.asi, virtualMemoryRegionInfo: body.vmRegionInfo,
                 faultingThread: body.threads?.first { thread in thread.triggered == true }?.frames.map(body.stack), lastExceptionBacktrace: body.lastExceptionBacktrace.map(body.stack))
         }
     }
@@ -189,10 +209,10 @@ extension CrashReport {
 
     public func isWritten(by process: ProcessInstance) -> Bool {
         let (stated, started) = ((launched ?? date).timeIntervalSince1970, Duration.microseconds(process.started))
-        let (instant, resolution): (Duration, Duration) = (.microseconds((stated * 1e6).rounded()), stated.rounded() == stated ? .seconds(1) : .microseconds(100))
+        let instant = Duration.microseconds((stated * Double(USEC_PER_SEC)).rounded())
         return switch (pid == process.pid, launched, kind) {
         case (false, _, _), (true, nil, .crash): false
-        case (true, .some, _): (instant..<instant + resolution).contains(started)
+        case (true, .some, _): (instant..<instant + (launchResolution ?? .seconds(1))).contains(started)
         case (true, nil, _): instant >= started
         }
     }
@@ -201,14 +221,14 @@ extension CrashReport {
         let isIdentified = bundleIdentifier == bundle.bundleIdentifier
         switch (executable.map { path in FilePath(path) }, bundle.executablePath.map { path in FilePath(path) }) {
         case (let reported?, let installed?) where reported.isAbsolute:
-            let (written, components) = (Array(reported.components), Array(installed.components))
+            let (written, components) = (reported.components, installed.components)
             switch written.firstIndex(of: "*") {
-            case nil: return written == components && (bundleIdentifier == nil || isIdentified)
+            case nil: return written.elementsEqual(components) && (bundleIdentifier == nil || isIdentified)
             case let marker?:
                 let (prefix, suffix) = (written[..<marker], written[marker...].dropFirst())
                 let hidesHome = prefix.starts(with: ["Users", "USER"]) && components.first == "Users"
                 let matchesPrefix = hidesHome ? components.dropFirst(2).starts(with: prefix.dropFirst(2)) : components.starts(with: prefix)
-                return bundleIdentifier != nil && isIdentified && !suffix.isEmpty && components.count >= written.count && matchesPrefix && components.suffix(suffix.count) == suffix
+                return bundleIdentifier != nil && isIdentified && !suffix.isEmpty && components.count >= written.count && matchesPrefix && components.suffix(suffix.count).elementsEqual(suffix)
             }
         case (_, _): return false
         }
@@ -239,7 +259,7 @@ extension CrashReport {
         files.compactMap { file in
             Result { () throws(FileError) -> WrittenFile? in
                 let values = try FileError.ifPresent(file) { try file.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]) }
-                return values.flatMap { values in values.isRegularFile == true ? values.contentModificationDate : nil }.flatMap { date in date >= earliest ? WrittenFile(url: file, at: date) : nil }
+                return values?.contentModificationDate.flatMap { date in values?.isRegularFile == true && date >= earliest ? WrittenFile(url: file, at: date) : nil }
             }.present()
         }
     }
@@ -258,7 +278,7 @@ extension CrashReport {
         }
         let initial: (seen: [URL: Date], found: [Result<Self, FileError>]) = ([:], [])
         return FileEvent.events(of: [directory]).reductions(into: initial) { held, batch in
-            let written = batch.needsRescan ? files(in: directory, since: earliest) : files(among: Set(batch.events.filter(isWrite).map(\.url)), since: earliest)
+            let written = batch.needsRescan ? files(in: directory, since: earliest) : files(among: Set(batch.events.lazy.filter(isWrite).map(\.url)), since: earliest)
             let unseen = written.filter { file in file[case: \.success].map { file in held.seen[file.url] != file.at } ?? true }
             held.seen.merge(unseen.compactMap { file in file[case: \.success].map { file in (file.url, file.at) } }) { _, latest in latest }
             held.found = unseen.compactMap(read)

@@ -1,7 +1,8 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0"?>
 <Workspace version="1.0">
     <FileRef location="group:../.."></FileRef>
     <FileRef location="group:../../products/apps/adobe/atelier/Atelier.xcodeproj"></FileRef>
+    <FileRef location="group:../../products/macos/inspector/Inspector.xcodeproj"></FileRef>
     <FileRef location="group:../../products/macos/rasad/Rasad.xcodeproj"></FileRef>
     <FileRef location="group:../../products/macos/relay/Relay.xcodeproj"></FileRef>
 </Workspace>

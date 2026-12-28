@@ -32,8 +32,10 @@ public import UniformTypeIdentifiers
     public var extensions: [String: JSONValue] = [:]
 
     public subscript(path: String) -> Token? {
-        let chain = Array(sequence(first: path) { step in tokens[step]?.target }.prefix(tokens.count + 1))
-        return chain.last.flatMap { end in tokens[end] }.flatMap { end in end.target == nil ? Token(type: chain.lazy.compactMap { step in tokens[step]?.type }.first, value: end.value) : nil }
+        tokens[path].flatMap { first in
+            let references = sequence(first: first) { token in token.target.flatMap { target in tokens[target] }.map { next in Token(type: token.type ?? next.type, value: next.value) } }
+            return references.prefix(tokens.count).first { token in token.target == nil }
+        }
     }
 
     // --- [DECODING]
@@ -63,8 +65,10 @@ public import UniformTypeIdentifiers
         switch (node.object, remaining) {
         case (let fields?, 0...) where node[.value] == nil:
             let path = node[.extends]?.string.flatMap(Self.path(of:)).flatMap { path in seen.contains(path) ? nil : path }
-            let extended = path.flatMap { path in path.split(separator: ".").reduce(Optional(root)) { group, name in group?[String(name)] } }
-            let base = extended.map { group in expanded(group, in: root, through: seen.union([path].compactMap(\.self)), remaining: &remaining) }
+            let base = path.flatMap { path in
+                let group = path.split(separator: ".").reduce(Optional(root)) { group, name in group?[String(name)] }
+                return group.map { expanded($0, in: root, through: seen.union([path]), remaining: &remaining) }
+            }
             let own = JSONValue.object(fields.filter { name, _ in name != Key.extends.rawValue }.mapValues { field in expanded(field, in: root, through: seen, remaining: &remaining) })
             return base.map { base in merged(own, over: base) } ?? own
         default: return node
@@ -93,18 +97,27 @@ public import UniformTypeIdentifiers
     // --- [ENCODING]
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let groups = Self.groups(tokens.map { path, token in (path: path.split(separator: ".").map { name in String(name) }[...], token: token) })
+        let prefixes = Set(tokens.keys.lazy.flatMap { path in path.indices.lazy.filter { path[$0] == "." }.map { path[..<$0] } })
+        let members = tokens.map { path, token in
+            let reference = token.target.flatMap { target in tokens[target] != nil && prefixes.contains(target[...]) ? JSONValue.string("{\(target).\(Key.root.rawValue)}") : nil }
+            return (path: path.split(separator: ".")[...], token: Token(type: token.type, value: reference ?? token.value))
+        }
+        let groups = try Self.groups(members, at: encoder.codingPath)
         let extensions: [String: JSONValue] = extensions.isEmpty ? [:] : [Key.extensions.rawValue: .object(extensions)]
         try groups.merging(extensions) { _, own in own }.encode(to: encoder)
     }
 
-    private static func groups(_ members: [(path: ArraySlice<String>, token: Token)]) -> [String: JSONValue] {
-        Dictionary(grouping: members) { member in member.path.first ?? Key.root.rawValue }.mapValues { members in
+    private static func groups(_ members: [(path: ArraySlice<Substring>, token: Token)], at path: [any CodingKey]) throws(EncodingError) -> [String: JSONValue] {
+        func name(_ parts: ArraySlice<Substring>) -> String { parts.first.map(String.init) ?? Key.root.rawValue }
+        return try Dictionary(grouping: members) { name($0.path) }.mapValues { members throws(EncodingError) in
             switch members.first {
             case let only? where members.count == 1 && only.path.count <= 1:
                 let type: [String: JSONValue] = only.token.type.map { type in [Key.type.rawValue: .string(type)] } ?? [:]
                 return .object(type.merging([Key.value.rawValue: only.token.value]) { _, value in value })
-            default: return .object(groups(members.map { member in (path: member.path.dropFirst(), token: member.token) }))
+            case let first? where members.contains(where: { !$0.path.isEmpty }):
+                let key = StringCodingKey(stringValue: name(first.path))
+                return .object(try groups(members.map { member in (path: member.path.dropFirst(), token: member.token) }, at: path + [key]))
+            default: throw .invalidValue(members.map(\.token), .init(codingPath: path, debugDescription: "Multiple values for the same token"))
             }
         }
     }
@@ -121,17 +134,17 @@ private enum ColorSpace: String {
     case oklch
     case xyz = "xyz-d65"
 
-    func color(_ components: SIMD3<Double>, alpha: Double) -> PerceptualColor {
+    func color(_ components: SIMD3<Double>) -> PerceptualColor {
         switch self {
-        case .srgb: PerceptualColor(gamut: .sRGB, encoded: components, alpha: alpha)
-        case .linear: PerceptualColor(gamut: .sRGB, linear: components, alpha: alpha)
-        case .displayP3: PerceptualColor(gamut: .displayP3, encoded: components, alpha: alpha)
-        case .a98: PerceptualColor(gamut: .a98RGB, encoded: components, alpha: alpha)
-        case .proPhoto: PerceptualColor(gamut: .proPhoto, encoded: components, alpha: alpha)
-        case .rec2020: PerceptualColor(gamut: .rec2020, encoded: components, alpha: alpha)
-        case .oklab: PerceptualColor(oklab: components, alpha: alpha)
-        case .oklch: PerceptualColor(oklch: PerceptualColor.OKLCH(lightness: components.x, chroma: components.y, hue: components.z, alpha: alpha))
-        case .xyz: PerceptualColor(xyz: components, alpha: alpha)
+        case .srgb: PerceptualColor(gamut: .sRGB, encoded: components)
+        case .linear: PerceptualColor(gamut: .sRGB, linear: components)
+        case .displayP3: PerceptualColor(gamut: .displayP3, encoded: components)
+        case .a98: PerceptualColor(gamut: .a98RGB, encoded: components)
+        case .proPhoto: PerceptualColor(gamut: .proPhoto, encoded: components)
+        case .rec2020: PerceptualColor(gamut: .rec2020, encoded: components)
+        case .oklab: PerceptualColor(oklab: components)
+        case .oklch: PerceptualColor(oklch: .init(lightness: components.x, chroma: components.y, hue: components.z))
+        case .xyz: PerceptualColor(xyz: components)
         }
     }
 }
@@ -142,11 +155,15 @@ extension JSONValue { fileprivate subscript(key: DesignTokens.Key) -> Self? { se
 
 extension PerceptualColor {
     fileprivate init?(token: JSONValue) {
-        let components = (token["components"]?.array ?? []).map { component in component.double ?? 0 }
-        let space = components.count == 3 ? token["colorSpace"]?.string.flatMap(ColorSpace.init(rawValue:)) : nil
-        let stated = space.map { space in space.color(SIMD3(components[0], components[1], components[2]), alpha: token["alpha"]?.double ?? 1) }
-        switch stated ?? (token["hex"] ?? token).string.flatMap({ hex in Self(hex: hex) }) {
-        case let color?: self = color
+        let values = token["components"]?.array ?? []
+        let components = values.compactMap { component in component == .string("none") ? 0 : component.double }
+        let color: Self? =
+            switch token["colorSpace"]?.string.flatMap(ColorSpace.init(rawValue:)) {
+            case let space? where components.count == SIMD3<Double>.scalarCount && components.count == values.count: space.color(SIMD3(components))
+            default: (token["hex"] ?? token).string.flatMap { hex in Self(hex: hex) }
+            }
+        switch color {
+        case let color?: self = token["alpha"]?.double.map(color.withAlpha) ?? color
         case nil: return nil
         }
     }
@@ -175,7 +192,7 @@ extension ThemeDocument {
     public init(_ tokens: DesignTokens, name: String, identifier: String = DesignTokens.identifier) throws(CodingError) {
         let own = tokens.extensions[identifier]
         let edited = tokens.tokens.keys.sorted().compactMap { path -> (appearance: Appearance, name: String, color: PerceptualColor)? in
-            let names = path.split(separator: ".").map { name in String(name) }.filter { name in name != DesignTokens.Key.root.rawValue }
+            let names: [String] = path.split(separator: ".").lazy.filter { $0 != DesignTokens.Key.root.rawValue }.map(String.init)
             let start = names.firstIndex { name in Appearance(rawValue: name) != nil }
             let stated: String? =
                 switch start {
@@ -183,7 +200,7 @@ extension ThemeDocument {
                 case nil: names.dropLast().contains { name in SolvedColorScheme.Role(rawValue: name) != nil } ? nil : names.last.flatMap(SolvedColorScheme.Role.init(rawValue:))?.rawValue
                 }
             let color = tokens[path].flatMap { token in PerceptualColor(token: token.value) }
-            let exported = own?["exported"]?[path].flatMap(PerceptualColor.init(token:))
+            let exported = own?["exported"]?[names.joined(separator: ".")].flatMap(PerceptualColor.init(token:))
             let isChanged = color.map { color in exported.map { exported in exported.alpha != color.alpha || exported.deltaE(to: color) > 1e-6 } ?? true } ?? false
             return switch (stated, color) {
             case (let stated?, let color?) where isChanged && !stated.isEmpty: (appearance: start.flatMap { start in Appearance(rawValue: names[start]) } ?? .all, name: stated, color: color)
@@ -204,11 +221,7 @@ extension ThemeDocument {
 
 extension ThemeDocument.Resolved {
     public func designTokens(over inherited: Theme = .default, tokens: [ColorToken] = [], identifier: String = DesignTokens.identifier) throws(InterfaceError) -> DesignTokens {
-        let palette = applying(to: inherited).colors
-        let written = ThemeDocument.Appearance.resolvedCases.flatMap { appearance -> [(String, JSONValue)] in
-            let colors = appearance.traits.map { traits in palette.resolved(for: traits.scheme, contrast: traits.contrast).named(tokens) } ?? []
-            return colors.map { name, color in ("\(appearance.rawValue).\(name)", color.token) }
-        }
+        let written = applying(to: inherited).colors.variants().flatMap { appearance, palette in palette.named(tokens).map { name, color in ("\(appearance.rawValue).\(name)", color.token) } }
         let exported = Dictionary(written) { first, _ in first }
         let document = try InterfaceError.catching(JSONValue(encoding: source)) { failure in .encoding(source.id, failure) }
         return DesignTokens(

@@ -4,26 +4,31 @@ internal import SwiftUI
 internal import Synchronization
 internal import Testing
 
-@testable import Interface
+@testable internal import Interface
+
+extension Binding where Value: Sendable {
+    init(storing value: Value) {
+        let state = Mutex(value)
+        self.init(get: { state.withLock(\.self) }, set: { next in state.withLock { $0 = next } })
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor @Test func closingOneCaseLeavesTheOneThatFollowedIt() {
-    let state = Mutex<Overlay.Phase?>(.confirmingClose(.escape))
-    let destination = Binding<Overlay.Phase?>(get: { state.withLock(\.self) }, set: { next in state.withLock { $0 = next } })
+    let destination = Binding<Overlay.Phase?>(storing: .confirmingClose(.escape))
     let (closing, queued): (Binding<DismissReason?>, Binding<Bool>) = (destination[case: \.confirmingClose], destination[case: \.queued])
     closing.wrappedValue = .backdrop
-    let edited = state.withLock(\.self)
+    let edited = destination.wrappedValue
     destination.wrappedValue = .queued
     closing.wrappedValue = nil
-    let followed = state.withLock(\.self)
+    let followed = destination.wrappedValue
     queued.wrappedValue = false
-    expectNoDifference([edited, followed, state.withLock(\.self)], [.confirmingClose(.backdrop), .queued, nil])
+    expectNoDifference([edited, followed, destination.wrappedValue], [.confirmingClose(.backdrop), .queued, nil])
 }
 
 @MainActor @Test func controlOfACaseKeepsItsLastValueOnceTheCaseIsGone() throws {
-    let state = Mutex(Overlay.Phase.confirmingClose(.escape))
-    let phase = Binding(get: { state.withLock(\.self) }, set: { next in state.withLock { $0 = next } })
+    let phase = Binding(storing: Overlay.Phase.confirmingClose(.escape))
     let reason: Binding<DismissReason> = try #require(phase[case: \.confirmingClose])
     phase.wrappedValue = .presented
     reason.wrappedValue = .backdrop

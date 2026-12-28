@@ -264,7 +264,12 @@ actor ClaudeClient: ProviderClient {
         }
     }
 
-    func endLogin(of _: Account, in store: LoginStore) async throws(AccountError) { try await run(["auth", "logout"], in: store, within: .seconds(60), output: .discarded) }
+    func endLogin(of account: Account, in store: LoginStore) async throws(AccountError) {
+        switch try await read(store).hasLoginToRemove(of: account, in: store) {
+        case true: try await run(["auth", "logout"], in: store, within: .seconds(60), output: .discarded)
+        case false: break
+        }
+    }
 
     // --- [USAGE]
 

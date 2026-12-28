@@ -14,12 +14,7 @@ public struct RecordLayout: Equatable, Sendable {
         case allocation
         case unreflected
 
-        fileprivate var isNumber: Bool {
-            switch self {
-            case .real, .integer: true
-            case .opaque, .sampler, .allocation, .unreflected: false
-            }
-        }
+        fileprivate var isNumber: Bool { self == .real || self == .integer }
     }
 
     struct Field: Equatable, Sendable {
@@ -28,12 +23,7 @@ public struct RecordLayout: Equatable, Sendable {
         let length: Int
         let scalar: Scalar
 
-        fileprivate func holds(_ other: Self, at place: Int) -> Bool {
-            switch scalar.isNumber && other.scalar.isNumber {
-            case true: (offset, length, scalar) == (place, other.length, other.scalar)
-            case false: true
-            }
-        }
+        fileprivate func holds(_ other: Self, at place: Int) -> Bool { !scalar.isNumber || !other.scalar.isNumber || (offset, length, scalar) == (place, other.length, other.scalar) }
     }
 
     indirect enum Content {
@@ -101,15 +91,12 @@ public struct RecordLayout: Equatable, Sendable {
         case (true, false): return .recordSize(binding: binding, host: host.stride, shader: stride)
         case (true, true), (false, _):
             let period = stride > 0 && host.stride > 0 ? (1...host.stride).first { ($0 * stride).isMultiple(of: host.stride) } ?? 0 : 0
-            let read = fields.filter { $0.length > 0 }
-            return (0..<min(period, count)).lazy.compactMap { [stride] index -> RenderingError.Requirement? in
-                read.lazy.compactMap { field -> RenderingError.Requirement? in
-                    let offset = field.offset + index * stride
-                    let place = offset % host.stride
-                    let held = host.field(at: place)
-                    return held?.holds(field, at: place) == true ? nil : .recordField(binding: binding, host: held?.name, shader: field.name, offset: offset)
-                }.first
-            }.first
+            return product(0..<min(period, count), fields.filter { $0.length > 0 }).firstNonNil { index, field in
+                let offset = field.offset + index * stride
+                let place = offset % host.stride
+                let held = host.field(at: place)
+                return held?.holds(field, at: place) == true ? nil : .recordField(binding: binding, host: held?.name, shader: field.name, offset: offset)
+            }
         }
     }
 
@@ -211,18 +198,19 @@ extension RecordLayout.Content {
             (.float, .real, 4), (.half, .real, 2), (.bfloat, .opaque, 2), (.int, .integer, 4), (.uint, .integer, 4), (.short, .integer, 2), (.ushort, .integer, 2), (.char, .integer, 1),
             (.uchar, .integer, 1), (.bool, .integer, 1), (.long, .integer, 8), (.ulong, .integer, 8)
         ]
-        return families.lazy.compactMap { first, scalar, width in
-            (0..<4).contains(Int(type.rawValue) - Int(first.rawValue)) ? .scalars(scalar, width: width, count: Int(type.rawValue - first.rawValue) + 1) : nil
-        }.first
+        return families.firstNonNil { first, scalar, width in
+            let index = Int(type.rawValue) - Int(first.rawValue)
+            return (0..<4).contains(index) ? .scalars(scalar, width: width, count: index + 1) : nil
+        }
     }
 
     private static func matrix(_ type: MTLDataType) -> Self? {
         let families: [(first: MTLDataType, width: Int)] = [(.float2x2, 4), (.half2x2, 2)]
-        return families.lazy.compactMap { first, width in
+        return families.firstNonNil { first, width in
             let index = Int(type.rawValue) - Int(first.rawValue)
             let rows = index % 3 + 2
             return (0..<9).contains(index) ? .array(.scalars(.real, width: width, count: rows), count: index / 3 + 2, stride: (rows == 3 ? 4 : rows) * width) : nil
-        }.first
+        }
     }
 }
 

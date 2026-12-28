@@ -22,23 +22,21 @@ public struct QuarticMomentum: Equatable, Hashable, Sendable {
         self.maxDuration = maxDuration.positiveFinite ?? Self.defaultMaxDuration
     }
 
-    public var duration: TimeInterval { initialVelocity == 0 ? 0 : min(maxDuration, abs(initialVelocity) / deceleration) }
+    public var duration: TimeInterval { min(maxDuration, abs(initialVelocity) / deceleration) }
 
     public var totalOffset: Double { initialVelocity * (duration / 4) }
 
     public func sample(at elapsed: TimeInterval) -> Sample {
         let totalDuration = duration
-        return switch elapsed {
-        case ...0 where totalDuration > 0 && elapsed.isFinite: Sample(offset: 0, velocity: initialVelocity, isFinished: false)
+        switch elapsed {
+        case ...0 where totalDuration > 0 && elapsed.isFinite: return Sample(offset: 0, velocity: initialVelocity, isFinished: false)
         case 0..<totalDuration:
-            {
-                let progress = elapsed / totalDuration
-                let remaining = 1 - progress
-                let squared = remaining * remaining
-                let offset = totalOffset * progress * (1 + remaining) * (1 + squared)
-                return Sample(offset: offset, velocity: initialVelocity * squared * remaining, isFinished: false)
-            }()
-        default: Sample(offset: totalOffset, velocity: 0, isFinished: true)
+            let progress = elapsed / totalDuration
+            let remaining = 1 - progress
+            let squared = remaining * remaining
+            let offset = totalOffset * progress * (1 + remaining) * (1 + squared)
+            return Sample(offset: offset, velocity: initialVelocity * squared * remaining, isFinished: false)
+        default: return Sample(offset: totalOffset, velocity: 0, isFinished: true)
         }
     }
 }

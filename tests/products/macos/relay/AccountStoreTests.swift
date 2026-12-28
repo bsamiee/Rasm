@@ -77,10 +77,16 @@ private actor InMemoryClient: ProviderClient {
         }
     }
 
-    func endLogin(of _: Account, in store: LoginStore) { logins[store] = nil }
+    func endLogin(of account: Account, in store: LoginStore) async throws(AccountError) {
+        switch try await read(store).hasLoginToRemove(of: account, in: store) {
+        case true: logins[store] = nil
+        case false: break
+        }
+    }
 
-    func usage(of account: Account, in _: LoginStore) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
-        { [readUsage] () async throws(AccountError) in (account.identity, try await AccountError.catching { try await readUsage(account.id) }) }
+    func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
+        let login = try await read(store).login(of: account, in: store)
+        return { [readUsage] () async throws(AccountError) in (login.identity, try await AccountError.catching { try await readUsage(account.id) }) }
     }
 }
 
@@ -104,11 +110,12 @@ private actor InMemoryClient: ProviderClient {
         let store = AccountStore(state: folder, concurrentReads: concurrentReads, tracer: tracer, now: { .testEpoch })
         let conditions = AsyncStream<RefreshSchedule.Conditions>.makeStream()
         let work = Task { await store.run(clients: { [client] }, conditions: conditions.stream, clock: clock) }
+        defer {
+            work.cancel()
+            await work.value
+        }
         await until { store.phase.is(\.ready) }
-        let outcome = await Result { try await body(Running(store: store, client: client, conditions: conditions.continuation)) }
-        work.cancel()
-        await work.value
-        try outcome.get()
+        try await body(Running(store: store, client: client, conditions: conditions.continuation))
     }
 
     static func identity(_ email: String) throws -> AccountIdentity { try AccountIdentity(accountID: email, organizationID: nil, email: email, plan: nil) }
@@ -117,7 +124,7 @@ private actor InMemoryClient: ProviderClient {
 
     var active: String? { store.accounts.first(where: \.isActive)?.account.identity.email }
 
-    static func until(_ isMet: @escaping @MainActor @Sendable () -> Bool) async { _ = await Observations(isMet).first { @Sendable isMet in isMet } }
+    static func until(_ isMet: @escaping @MainActor @Sendable () -> Bool) async { _ = await Observations(isMet).contains(true) }
 
     func settled(_ model: AccountModel) async { await Self.until { model.running == nil } }
 }
@@ -154,7 +161,8 @@ private actor InMemoryClient: ProviderClient {
 
     @Test func requestedSwitchEndsWithTheAccountOrWithItsReason() async throws {
         try await Running.store(["ada", "bo"], active: "ada", folder: TemporaryFolder.current.url) { running in
-            try await running.store.switchAccount(to: running.account("bo").id)
+            let account = try await running.store.switchAccount(to: running.account("bo").id)
+            #expect(account.isActive)
             expectNoDifference(running.active, "bo")
             await #expect(throws: AccountError.self) { try await running.store.switchAccount(to: UUID()) }
         }
@@ -176,11 +184,19 @@ private actor InMemoryClient: ProviderClient {
                 expectNoDifference(used, 0.4)
             })
         try await Running.store(
-            ["ada"], active: "ada", folder: TemporaryFolder.current.url, readUsage: { _ in throw CancellationError() },
+            ["ada"], active: "ada", usage: AccountUsage(windows: [window], observedAt: .testEpoch), folder: TemporaryFolder.current.url, readUsage: { _ in throw CancellationError() },
             { running in
                 let account = try running.account("ada")
-                account.confirmUsage(false)
-                await #expect(throws: AccountError.self) { try await running.store.readUse(of: account.id) }
+                let refusal = await #expect(throws: AccountError.self) { try await running.store.readUse(of: account.id) }
+                #expect(try #require(refusal).isCancellation)
+            })
+        try await Running.store(
+            ["ada"], active: "ada", usage: AccountUsage(windows: [window], observedAt: .testEpoch), folder: TemporaryFolder.current.url,
+            readUsage: { _ in AccountUsage(observedAt: .testEpoch, balance: .init(remaining: 2)) },
+            { running in
+                let account = try running.account("ada")
+                let refusal = await #expect(throws: AccountError.self) { try await running.store.readUse(of: account.id) }
+                #expect(try #require(refusal).is(\.usageUnavailable))
             })
     }
 
@@ -191,12 +207,12 @@ private actor InMemoryClient: ProviderClient {
             let bo = try running.account("bo")
             var arrivals = calls.makeAsyncIterator()
             running.store.checkUsage(bo)
-            let (late, replaced) = (try #require(await arrivals.next()), try #require(bo.running?.task))
+            let (late, replaced) = (try #require(await arrivals.next()), try #require(bo.running))
             running.store.activate(bo)
             try #require(await arrivals.next()).answer(AccountUsage(observedAt: .testEpoch, balance: .init(remaining: 2)))
             await running.settled(bo)
             late.answer(AccountUsage(observedAt: .testEpoch, balance: .init(remaining: 1)))
-            await replaced.value
+            await replaced.wait()
             expectNoDifference(bo.usage?.balance?.remaining, 2)
         }
     }
@@ -204,7 +220,7 @@ private actor InMemoryClient: ProviderClient {
     @Test func dueAccountsReadUsageTwoAtATime() async throws {
         let (calls, readUsage) = Call<UUID, AccountUsage>.held()
         try await Running.store((0..<8).map { index in "account-\(index)" }, folder: TemporaryFolder.current.url, readUsage: readUsage) { running in
-            running.store.accounts.forEach(running.store.checkUsage)
+            running.store.accounts.forEach { running.store.checkUsage($0) }
             var arrivals = calls.makeAsyncIterator()
             let first = [try #require(await arrivals.next()), try #require(await arrivals.next())]
             let third = await Task.withDeadline(in: .milliseconds(50)) { await calls.first { @Sendable _ in true }?.input }.flatMap(\.self)
@@ -215,26 +231,21 @@ private actor InMemoryClient: ProviderClient {
 
     @Test func failedReadAndPassedResetRestBeforeTheNextAttempt() async throws {
         let (pauses, pause) = Call<Duration, Void>.held()
-        let reads = Mutex(0)
-        let passed = AccountUsage(
-            windows: [try RateLimitWindow(kind: .weekly, percent: 40, resetsAt: .testEpoch.addingTimeInterval(-50), observedAt: .testEpoch.addingTimeInterval(-100))],
-            observedAt: .testEpoch.addingTimeInterval(-100))
-        @Sendable func readUsage(_: UUID) throws -> AccountUsage {
-            reads.withLock { count in count += 1 }
-            throw AccountError.usageUnavailable(.claude)
-        }
-        try await Running.store(["ada"], active: "ada", usage: passed, clock: HeldClock(pause: pause), folder: TemporaryFolder.current.url, readUsage: readUsage) { running in
-            running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
-            let rests = await Task.withDeadline(in: .seconds(3)) {
-                await Array(
-                    pauses.prefix(6).map { @Sendable pause in
-                        pause.answer()
-                        return pause.input
-                    })
+        let observedAt = Date.testEpoch - 100
+        let passed = AccountUsage(windows: [try RateLimitWindow(kind: .weekly, percent: 40, resetsAt: .testEpoch - 50, observedAt: observedAt)], observedAt: observedAt)
+        try await confirmation { read in
+            @Sendable func readUsage(_: UUID) throws -> AccountUsage {
+                read()
+                throw AccountError.usageUnavailable(.claude)
             }
-            expectNoDifference(rests, Array(repeating: RefreshSchedule.spacing.inactive, count: 6))
+            try await Running.store(["ada"], active: "ada", usage: passed, clock: HeldClock(pause: pause), folder: TemporaryFolder.current.url, readUsage: readUsage) { running in
+                let account = try running.account("ada")
+                running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
+                await Running.until { account.failure != nil && account.running == nil }
+                let rest = await pauses.first { @Sendable wait in wait.input == RefreshSchedule.spacing.active }?.input
+                expectNoDifference(rest, RefreshSchedule.spacing.active)
+            }
         }
-        expectNoDifference(reads.withLock(\.self), 1)
     }
 
     @Test func refreshReadsEveryAccountOfAProviderWhateverItsAgeAndEndsWithTheLast() async throws {
@@ -247,7 +258,7 @@ private actor InMemoryClient: ProviderClient {
             },
             { running in
                 await running.store.checkUsage(of: .claude)
-                expectNoDifference(reads.withLock { reads in reads }, Dictionary(uniqueKeysWithValues: running.store.accounts.ids.map { id in (id, 1) }))
+                expectNoDifference(reads.withLock(\.self), Dictionary(uniqueKeysWithValues: running.store.accounts.ids.map { ($0, 1) }))
             })
     }
 
@@ -306,7 +317,7 @@ private actor InMemoryClient: ProviderClient {
         try await Running.store([], tracer: tracer, folder: TemporaryFolder.current.url) { running in
             running.store.addAccount(.claude)
             let signIn = try #require(running.store.signIn)
-            await signIn.task.value
+            await signIn.run.wait()
         }
         let spans = Dictionary(grouping: tracer.finishedSpans, by: \.operationName)
         func failures(_ operation: AccountOperation) -> [Bool] { (spans[operation.rawValue] ?? []).map { span in span.status?.code == .error && !span.errors.isEmpty } }
@@ -321,10 +332,22 @@ private actor InMemoryClient: ProviderClient {
         let folder = try TemporaryFolder.current.url
         try await Running.store(["ada", "bo"], active: "ada", folder: folder) { running in
             let bo = try running.account("bo")
-            running.store.remove(bo)
+            running.store.remove(bo, from: bo.loginStore)
             await Running.until { running.store.accounts.count == 1 }
         }
         expectNoDifference(AccountStore(state: folder).accounts.map(\.account.identity.email), ["ada"])
+        try await Running.store(["ada", "bo"], active: "ada", folder: folder) { running in
+            let bo = try running.account("bo")
+            let confirmed = bo.loginStore
+            try await running.client.write(SignedIn(identity: bo.account.identity), to: .active)
+            running.store.remove(bo, from: confirmed)
+            await running.settled(bo)
+            expectNoDifference(bo.failure?.operation, .remove)
+            #expect(try #require(bo.failure).cause.is(\.activeAccountChanged))
+            let active = await running.client.login(in: .active)
+            expectNoDifference(active?.identity.email, "bo")
+            expectNoDifference(running.store.accounts.count, 2)
+        }
     }
 
     @Test func storeThatCannotBeReleasedLeavesNoOtherOneOnDisk() async throws {

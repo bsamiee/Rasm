@@ -780,6 +780,7 @@ template <uint Most = metal_population_budget,
     typename T,
     typename Reach,
     typename Read,
+    typename Read_cluster,
     typename Paint,
     typename Mean = Population_resolved,
     typename Average = Population_resolved,
@@ -788,6 +789,7 @@ template <uint Most = metal_population_budget,
     const Population_view view,
     const Reach reach,
     const Read read,
+    const Read_cluster read_cluster,
     const T initial,
     const Paint paint,
     const Mean mean = {},
@@ -863,7 +865,7 @@ template <uint Most = metal_population_budget,
         return near ? entered() : with<&Population_cursor::member, &Population_cursor::count>(held, (index + 1U) * levels, 0U);
     };
     const auto centered = [&](const Population_cursor held) __attribute__((always_inline)) {
-        const Scattered parent = scatter_element(centers, held.parents.lattice, held.parents.cell(held.parent), 0.0F, read);
+        const Scattered parent = scatter_element(centers, held.parents.lattice, held.parents.cell(held.parent), 0.0F, read_cluster);
         const bool near = parent.share > 0.0F && parent.gain > 0.0F && metal::distance(view.at, parent.site) < rim * parent.size + margin;
         const Cluster whole = near ? Cluster::of(shape, parent, held.parents.lattice.scale) : Cluster{};
         return with<&Population_cursor::whole, &Population_cursor::parent, &Population_cursor::member, &Population_cursor::wanted, &Population_cursor::count>(
@@ -899,7 +901,7 @@ template <typename Read>
         return held || (stronger && metal::length(offset) < apart(other.size));
     };
     return (clearance > 0.0F || contact > 0.0F)
-           && population_fold(population, Population_view{element.site}, [&](const float size, const float, const Scatter_lattice) { return apart(size); }, read, false, beaten);
+           && population_fold(population, Population_view{element.site}, [&](const float size, const float, const Scatter_lattice) { return apart(size); }, read, read, false, beaten);
 }
 
 // --- [COVERAGE]

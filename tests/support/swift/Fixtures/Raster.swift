@@ -65,22 +65,23 @@ extension Raster where Value: SIMD, Value.Scalar: FloatingPoint {
 extension Raster where Value: SIMD, Value.Scalar: FixedWidthInteger & UnsignedInteger {
     public func difference(from reference: Self, within tolerance: Value.Scalar, patch: Int = 32) -> RasterDifference {
         precondition(width == reference.width && height == reference.height, "\(width) by \(height) and \(reference.width) by \(reference.height) share no pixels")
-        let side = max(1, patch / 2)
-        let columns = (width + side - 1) / side
-        let rows = (height + side - 1) / side
-        let tiles = values.indices.reduce(into: Array(repeating: 0, count: columns * rows)) { (tiles: inout [Int], index: Int) in
-            let (y, x) = index.quotientAndRemainder(dividingBy: width)
-            tiles[y / side * columns + x / side] += values[index].maximumDifference(from: reference.values[index]) > tolerance ? 1 : 0
+        let changed: [UInt8] = zip(values, reference.values).map { value, target in value.maximumDifference(from: target) > tolerance ? 1 : 0 }
+        let differing = changed.count { $0 != 0 }
+        let side = max(1, patch)
+        let (across, down) = (min(width, side), min(height, side))
+        func peak(_ columns: [Int]) -> Int {
+            let first = columns.prefix(across).reduce(0, +)
+            return (across..<width).reduce((sum: first, peak: first)) { window, x in
+                let sum = window.sum - columns[x - across] + columns[x]
+                return (sum, max(window.peak, sum))
+            }.peak
         }
-        let patches = tiles.indices.map { (index: Int) -> Int in
-            let (row, column) = index.quotientAndRemainder(dividingBy: columns)
-            return (row..<min(row + 2, rows)).reduce(0) { (total: Int, row: Int) -> Int in
-                (column..<min(column + 2, columns)).reduce(total) { (total: Int, column: Int) -> Int in total + tiles[row * columns + column] }
-            }
-        }
-        let area = max(1, min(2 * side, width) * min(2 * side, height))
-        let differing = tiles.reduce(0) { (total: Int, tile: Int) -> Int in total + tile }
-        return RasterDifference(share: Double(differing) / Double(max(1, values.count)), densestPatch: Double(patches.max() ?? 0) / Double(area))
+        let first = (0..<width).map { x in (0..<down).reduce(0) { sum, y in sum + Int(changed[y * width + x]) } }
+        let densest = (down..<height).reduce((columns: first, peak: peak(first))) { band, y in
+            let columns = band.columns.indices.map { x in band.columns[x] - Int(changed[(y - down) * width + x]) + Int(changed[y * width + x]) }
+            return (columns, max(band.peak, peak(columns)))
+        }.peak
+        return RasterDifference(share: Double(differing) / Double(max(1, values.count)), densestPatch: Double(densest) / Double(max(1, across * down)))
     }
 }
 
@@ -110,9 +111,7 @@ extension Raster<SIMD4<UInt8>> {
         let bytes = unsafe UnsafeRawBufferPointer(start: context.data, count: width * height * MemoryLayout<SIMD4<UInt8>>.stride)
         self.init(width: width, height: height, values: withExtendedLifetime(context) { unsafe Array(bytes.bindMemory(to: SIMD4<UInt8>.self)) })
     }
-}
 
-extension Raster<SIMD4<UInt8>> {
     public func image(in space: CFString = CGColorSpace.sRGB) throws(AllocationError) -> CGImage {
         let context = try CGContext.bitmap(width, height, space, .rgba8, bitsPerComponent: 8, bytesPerRow: width * MemoryLayout<SIMD4<UInt8>>.stride)
         values.withUnsafeBytes { bytes in unsafe context.data.map { start in unsafe UnsafeMutableRawBufferPointer(start: start, count: bytes.count).copyMemory(from: bytes) } }

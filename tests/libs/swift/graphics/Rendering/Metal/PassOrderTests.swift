@@ -77,15 +77,14 @@ enum PassProgram: CaseIterable {
 private func expectSamePictures(of program: PassProgram, passesPerCommand: Int, on device: any MTLDevice) async throws {
     let library = try PipelineLibrary(device: device, library: await device.makeLibrary(source: shaders, options: nil))
     let ring = try FrameRing(device: device)
-    func send(_ passes: [Pass]) async throws -> GPUSubmission { try await ring.submit { graph throws(RenderingError) in try graph.encode(passes) } }
+    @Sendable func send(_ passes: [Pass]) async throws -> GPUSubmission { try await ring.submit { graph throws(RenderingError) in try graph.encode(passes) } }
 
     let alone = try program.prepared(on: device, using: library)
     try await alone.passes.async.forEach { pass in _ = try await send([pass]).completion() }
     let expected = try alone.pictures.map { picture in try picture.raster(.r32UInt).values }
     try await (0..<5).async.forEach { _ in
         let together = try program.prepared(on: device, using: library)
-        let starts = stride(from: 0, to: together.passes.count, by: passesPerCommand)
-        let commands = try await starts.async.reduce(into: [GPUSubmission]()) { commands, start in commands.append(try await send(Array(together.passes[start...].prefix(passesPerCommand)))) }
+        let commands = try await Array(together.passes.async.chunks(ofCount: passesPerCommand).map(send))
         try await commands.async.forEach { command in _ = try await command.completion() }
         let wrongTexels = try zip(together.pictures, expected).map { picture, texels in try zip(picture.raster(.r32UInt).values, texels).count { drawn, wanted in drawn != wanted } }
         #expect(wrongTexels == expected.map { _ in 0 })

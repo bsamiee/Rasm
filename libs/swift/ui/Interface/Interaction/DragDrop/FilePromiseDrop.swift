@@ -1,5 +1,6 @@
 internal import Algorithms
 public import AppKit
+private import AsyncAlgorithms
 internal import CasePaths
 internal import Files
 public import Foundation
@@ -10,7 +11,7 @@ public import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct FileDropPolicy: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct FileDropPolicy: Hashable, Sendable {
     public var allowedContentTypes: [UTType] = []
     public var allowsDirectories: Bool = false
     public var allowsMultiple: Bool = true
@@ -82,7 +83,7 @@ public final class FilePromise: NSFilePromiseProvider {
     }
 }
 
-final class FilePromiseDropReceiver: NSView {
+private final class FilePromiseDropReceiver: NSView {
     @CasePathable @dynamicMemberLookup fileprivate enum Candidate {
         case file(URL)
         case promise(NSFilePromiseReceiver)
@@ -91,9 +92,7 @@ final class FilePromiseDropReceiver: NSView {
     var policy = FileDropPolicy() {
         didSet {
             switch oldValue == policy {
-            case false:
-                clearTarget()
-                activeReceives.removeAll()
+            case false: invalidateDrops()
             case true: ()
             }
         }
@@ -102,9 +101,7 @@ final class FilePromiseDropReceiver: NSView {
     var isDropEnabled = true {
         didSet {
             switch (acceptedDrop, activeReceives.isEmpty, isDropEnabled) {
-            case (.some, _, false), (_, false, false):
-                clearTarget()
-                activeReceives.removeAll()
+            case (.some, _, false), (_, false, false): invalidateDrops()
             default: break
             }
         }
@@ -126,9 +123,13 @@ final class FilePromiseDropReceiver: NSView {
         registerForDraggedTypes([.fileURL] + promiseTypes)
     }
 
-    fileprivate func detach() {
+    private func invalidateDrops() {
         clearTarget()
         activeReceives.removeAll()
+    }
+
+    func detach() {
+        invalidateDrops()
         reportTarget = nil
         importFiles = nil
         unregisterDraggedTypes()
@@ -205,9 +206,8 @@ final class FilePromiseDropReceiver: NSView {
             queue.isSuspended = true
             let (stream, continuation) = AsyncStream<(index: Int, url: URL)>.makeStream()
             let remaining = Mutex(0)
-            let expected = receivers.enumerated().map { entry in
-                let index = entry.offset
-                entry.element.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: queue) { @Sendable url, error in
+            let expected = receivers.enumerated().lazy.map { index, receiver in
+                receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: queue) { @Sendable url, error in
                     switch error {
                     case nil: _ = continuation.yield((index, url))
                     case .some: break
@@ -221,7 +221,7 @@ final class FilePromiseDropReceiver: NSView {
                     default: break
                     }
                 }
-                return entry.element.fileNames.count
+                return receiver.fileNames.count
             }.reduce(0, +)
             switch expected {
             case 0:
@@ -238,16 +238,15 @@ final class FilePromiseDropReceiver: NSView {
             let id = UUID()
             activeReceives.insert(id)
             _ = Task.immediate { @MainActor [weak self] in
-                let received = await stream.reduce(into: [(index: Int, url: URL)]()) { @Sendable files, file in files.append(file) }
-                let files = Array(received.sorted { left, right in (left.index, left.url.lastPathComponent) < (right.index, right.url.lastPathComponent) }.map(\.url).uniqued())
+                let received = await Array(stream)
+                let files = Array(received.sorted { left, right in (left.index, left.url.lastPathComponent) < (right.index, right.url.lastPathComponent) }.lazy.map(\.url).uniqued())
                 let active = self?.activeReceives.remove(id) != nil && self?.policy == importPolicy
                 let accepted = importPolicy.accepted(files)
                 let isImported = active && !accepted.isEmpty && self?.importFiles?(accepted) == true
-                let handedOff: Set<URL> = isImported ? Set(accepted) : []
-                switch (temporaryDestination, handedOff.first) {
-                case (let temporary?, nil): _ = Result(catching: { try FileManager.default.removeItem(at: temporary) })
-                case (let temporary?, .some):
-                    let retainedNames = Set(handedOff.map(\.lastPathComponent))
+                switch (temporaryDestination, isImported) {
+                case (let temporary?, false): _ = Result(catching: { try FileManager.default.removeItem(at: temporary) })
+                case (let temporary?, true):
+                    let retainedNames = Set(accepted.lazy.map(\.lastPathComponent))
                     let children = Result(catching: { try FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil) })[case: \.success] ?? []
                     children.filter { child in !retainedNames.contains(child.lastPathComponent) }.forEach { child in _ = Result(catching: { try FileManager.default.removeItem(at: child) }) }
                 case (nil, _): break
@@ -320,12 +319,7 @@ private struct FilePromiseDropModifier: ViewModifier {
         }.onDisappear { report(false) }
     }
 
-    private func report(_ targeted: Bool) {
-        switch isTargeted?.wrappedValue == targeted {
-        case false: isTargeted?.wrappedValue = targeted
-        case true: ()
-        }
-    }
+    private func report(_ targeted: Bool) { isTargeted?.commit(targeted) }
 }
 
 private struct FilePromiseDropRepresentable: NSViewRepresentable {

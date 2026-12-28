@@ -1,6 +1,7 @@
 internal import AppKit
 internal import CustomDump
 internal import Desktop
+internal import Fixtures
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
@@ -139,7 +140,7 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
 }
 
 @Test func aPausedTimelineStandsAtItsFirstDate() {
-    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let start = Date.testEpoch
     let schedule = PausedTimelineSchedule(base: .periodic(from: start, by: 1), isPaused: true)
     expectNoDifference(Array(schedule.entries(from: start, mode: .normal)), [start])
 }

@@ -33,7 +33,7 @@ private enum Level: UInt64, DarwinNotification.State {
             var writer = reader
             try writer.set(state: 7)
             expectNoDifference(try reader.state, 7)
-            withExtendedLifetime(writer) {}
+            extendLifetime(writer)
         }
         expectNoDifference(try reader.state, 0)
     }

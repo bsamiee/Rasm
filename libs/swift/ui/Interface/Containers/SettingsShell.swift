@@ -1,7 +1,9 @@
 internal import Accessibility
+internal import Algorithms
 private import AppKit
 internal import ConcurrencyExtras
 public import Foundation
+internal import IdentifiedCollections
 internal import MemberwiseInit
 internal import Observation
 internal import OrderedCollections
@@ -47,7 +49,7 @@ private struct SettingsResult: Identifiable, Sendable {
 }
 
 private struct SettingsSelection: Equatable {
-    let catalog: [SettingsPane.ID]
+    let catalog: OrderedSet<SettingsPane.ID>
     let requested: SettingsPane.ID?
     let active: SettingsPane.ID?
     let page: ObjectIdentifier
@@ -121,14 +123,12 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
             let path = routes.plan.path
             let root = base.flatMap { catalog.contains($0) ? $0 : nil } ?? path.first(where: catalog.contains) ?? requested ?? catalog.first
             let activeID = path.last(where: catalog.contains) ?? root
-            let panes = entries.values.map(\.pane)
-            let groups = Dictionary(uniqueKeysWithValues: entries.map { id, entry in (id, entry.section) })
             let selectionState = SettingsSelection(
-                catalog: Array(catalog), requested: requestedID, active: activeID, page: ObjectIdentifier(routes.top),
-                activeTargets: Set(activeID.flatMap { entries[$0]?.pane.searchEntries.map(\.id) } ?? []))
+                catalog: catalog, requested: requestedID, active: activeID, page: ObjectIdentifier(routes.top), activeTargets: Set(activeID.flatMap { entries[$0]?.pane.searchEntries.map(\.id) } ?? [])
+            )
 
             NavigationSplitView {
-                SettingsNavigator(panes: panes, sections: groups, activeID: activeID, isSearchable: isSearchable, search: search) { visit($0, from: activeID) }.navigationSplitViewColumnWidth(
+                SettingsNavigator(entries: entries, activeID: activeID, isSearchable: isSearchable, search: search) { visit($0, from: activeID) }.navigationSplitViewColumnWidth(
                     sidebarWidth ?? theme.panels.sidebarWidth
                 ).toolbar(removing: .sidebarToggle)
             } detail: {
@@ -196,38 +196,41 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 }
 
 private struct SettingsNavigator: View {
-    let panes: [SettingsPane]
-    let sections: [SettingsPane.ID: SectionConfiguration]
+    let entries: OrderedDictionary<SettingsPane.ID, (pane: SettingsPane, subview: Subview, section: SectionConfiguration)>
     let activeID: SettingsPane.ID?
     let isSearchable: Bool
-    let search: SettingsSearch
+    @Bindable var search: SettingsSearch
     let visit: @MainActor (SettingsLocation?) -> Void
 
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let matcher = SearchMatcher(search.query, locale: locale)
-        let candidates = panes.flatMap { pane in [SettingsResult(pane: pane)] + pane.searchEntries.map { SettingsResult(pane: pane, row: $0) } }
-        let results = OrderedDictionary(candidates.map { result in (result.id, result) }, uniquingKeysWith: { first, _ in first }).values.elements
-        let matches = matcher.isEmpty ? results.filter { result in result.row == nil } : matcher.ranked(results) { result in result.candidate(in: locale) }
-        let headers = matcher.isEmpty ? Dictionary(uniqueKeysWithValues: matches.compactMap { result in sections[result.id.pane].map { (result.id, $0) } }) : [:]
+        let query = isSearchable ? $search.query : nil
+        let matcher = SearchMatcher(query?.wrappedValue ?? "", locale: locale)
         let currentPane = activeID.map { SettingsLocation(pane: $0) }
-        let location = search.reveal?.target
-        let current = matcher.isEmpty || location?.pane != activeID ? currentPane : location ?? currentPane
+        let target = search.reveal?.target
+        let selected = target?.pane == activeID ? target : currentPane
+        let (groups, current) =
+            matcher.isEmpty
+            ? (
+                OrderedDictionary(grouping: entries.values) { Optional($0.section.id) }.mapValues { group in (header: group.first?.section.header, results: group.map { SettingsResult(pane: $0.pane) })
+                }, currentPane
+            ) : (ranked(matcher), selected)
+        return SettingsSidebar(groups: groups, current: current, matcher: matcher, query: query, visit: visit)
+    }
 
-        SettingsSidebar(
-            groups: OrderedDictionary(grouping: matches) { result in headers[result.id]?.id }, headers: headers.mapValues(\.header), current: current, matcher: matcher, isSearchable: isSearchable,
-            search: search, visit: visit)
+    private func ranked(_ matcher: SearchMatcher) -> OrderedDictionary<SectionConfiguration.ID?, (header: SubviewsCollection?, results: [SettingsResult])> {
+        let candidates = entries.values.flatMap { entry in [SettingsResult(pane: entry.pane)] + entry.pane.searchEntries.uniqued(on: \.id).map { SettingsResult(pane: entry.pane, row: $0) } }
+        let results = matcher.ranked(candidates) { result in result.candidate(in: locale) }
+        return OrderedDictionary(grouping: results) { _ in SectionConfiguration.ID?.none }.mapValues { (nil, $0) }
     }
 }
 
 private struct SettingsSidebar: View {
-    let groups: OrderedDictionary<SectionConfiguration.ID?, [SettingsResult]>
-    let headers: [SettingsLocation: SubviewsCollection]
+    let groups: OrderedDictionary<SectionConfiguration.ID?, (header: SubviewsCollection?, results: [SettingsResult])>
     let current: SettingsLocation?
     let matcher: SearchMatcher
-    let isSearchable: Bool
-    @Bindable var search: SettingsSearch
+    let query: Binding<String>?
     let visit: @MainActor (SettingsLocation?) -> Void
 
     @Environment(\.locale) private var locale
@@ -237,34 +240,45 @@ private struct SettingsSidebar: View {
 
     var body: some View {
         let isSearching = !matcher.isEmpty
-        let results = Array(groups.values.joined())
-        let ids = results.map(\.id)
-        let highlightedID = highlighted.flatMap { ids.contains($0) ? $0 : nil }
-        let fallback = (isSearching ? nil : current.flatMap { ids.contains($0) ? $0 : nil }) ?? ids.first
+        let results = IdentifiedArray(uniqueElements: groups.values.lazy.flatMap(\.results))
+        let ids = results.ids
+        let text = query?.wrappedValue ?? ""
+        let fallback = isSearching ? ids.first : current.flatMap { results[id: $0]?.id } ?? ids.first
+        let target = { highlighted.flatMap { results[id: $0]?.id } ?? fallback }
+        let visibleHighlight = query != nil && (isSearchFocused || isSearching) ? target() : nil
 
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
-            isSearchable
-                ? SearchField(text: $search.query).focused($isSearchFocused).onSubmit { visit(highlightedID ?? fallback) }.onListStep { offset in
-                    let next = RovingFocus.step(in: ids, current: highlightedID ?? fallback, offset: offset)
+            query.map { query in
+                SearchField(text: query).focused($isSearchFocused).onSubmit { visit(target()) }.onListStep { offset in
+                    let next = RovingFocus.step(in: ids, current: target(), offset: offset)
                     highlighted = next ?? highlighted
                     next.flatMap(ids.firstIndex(of:)).map { index in AccessibilityNotification.Announcement(highlighting: results[index].title, at: index, of: ids.count) }?.post()
                     return next != nil
                 }.padding([.horizontal, .top], theme.spacing.sm).background {
                     Button(.find) { isSearchFocused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
-                } : nil
+                }
+            }
 
-            List(selection: Binding(get: { current }, set: { visit($0) })) {
-                ForEach(groups.elements, id: \.key) { group in
-                    Section {
-                        ForEach(group.value) { result in row(result, highlighted: isSearching && highlightedID == result.id).tag(result.id) }
-                    } header: {
-                        isSearching ? Text("^[\(results.count) result](inflect: true)", bundle: .module) : nil
-                        group.value.first.flatMap { headers[$0.id] }.flatMap { header in header.isEmpty ? nil : header }
+            ScrollViewReader { viewport in
+                List(selection: Binding(get: { current }, set: { visit($0) })) {
+                    ForEach(groups.elements, id: \.key) { group in
+                        Section {
+                            ForEach(group.value.results) { result in row(result, highlighted: visibleHighlight == result.id).tag(result.id) }
+                        } header: {
+                            isSearching ? Text("^[\(results.count) result](inflect: true)", bundle: .module) : nil
+                            group.value.header.flatMap { header in header.isEmpty ? nil : header }
+                        }
+                    }
+                }.listStyle(.sidebar).overlay { ids.isEmpty ? ContentUnavailableView.search(text: text) : nil }.onChange(of: visibleHighlight, initial: true) { _, highlight in
+                    switch highlight {
+                    case let id?: viewport.scrollTo(id)
+                    case nil: break
                     }
                 }
-            }.listStyle(.sidebar).overlay { ids.isEmpty ? ContentUnavailableView.search(text: search.query) : nil }
-        }.speaksMatches(results.count, of: search.query).onExitCommand(perform: search.query.isEmpty ? nil : { search.query = "" }).onChange(of: ids) { highlighted = highlightedID ?? fallback }
-            .onChange(of: search.query) { highlighted = fallback }.onChange(of: current, initial: true) { highlighted = isSearching ? highlightedID ?? fallback : fallback }
+            }
+        }.speaksMatches(results.count, of: text).onExitCommand(perform: text.isEmpty ? nil : { query?.wrappedValue = "" }).onChange(of: ids) { highlighted = target() }.onChange(of: text) {
+            highlighted = fallback
+        }.onChange(of: current, initial: true) { highlighted = isSearching ? target() : fallback }
     }
 
     private func row(_ result: SettingsResult, highlighted: Bool) -> some View {
@@ -309,6 +323,7 @@ private struct SettingsTargetModifier: ViewModifier {
     let id: String
 
     @Environment(\.theme) private var theme
+    @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.settingsSearch) private var search
     @Environment(\.settingsPaneID) private var pane
     @Environment(\.navigationPage) private var navigation
@@ -318,23 +333,23 @@ private struct SettingsTargetModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let location = pane.map { SettingsLocation(pane: $0, row: id) }
-        let request = search?.reveal.flatMap { $0.target == location && $0.isPending ? $0 : nil }
+        let request = search?.reveal.flatMap { $0.target == location && $0.isPending && navigation?.isCurrent != false ? $0 : nil }
 
         return content.id(location.map { AnyHashable($0) } ?? AnyHashable(id)).focused($isFocused).accessibilityFocused($hasAccessibilityFocus).background {
             theme.surfaceShape(.control).fill(theme.colors.selected).padding(-theme.spacing.xs).phaseAnimator([0.0, 1.0], trigger: reveals) { tint, opacity in
                 tint.opacity(opacity)
             } animation: { opacity in
-                opacity > 0 ? Animation.easeOut(duration: 0.2) : Animation.easeIn(duration: 0.6).delay(0.8)
+                let motion = theme.motion
+                let delay = motionPolicy.permitsMotion ? motion.gentle.duration : motion.reducedDuration
+                return opacity > 0 ? motion.animation(.micro, policy: motionPolicy) : motion.animation(.gentle, policy: motionPolicy)?.delay(delay)
             }.allowsHitTesting(false).accessibilityHidden(true)
         }.background {
             request.map { request in
                 Color.clear.windowAnchor { view, window in
-                    window.map { _ in
-                        request.reveal(view, while: { navigation?.isCurrent != false }) {
-                            isFocused = true
-                            hasAccessibilityFocus = true
-                            reveals += 1
-                        }
+                    (window == nil ? nil : request)?.reveal(view, while: { navigation?.isCurrent != false }) {
+                        isFocused = true
+                        hasAccessibilityFocus = true
+                        reveals += 1
                     }
                 }.allowsHitTesting(false).accessibilityHidden(true)
             }

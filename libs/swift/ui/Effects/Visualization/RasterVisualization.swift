@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import EffectsLayout
 internal import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -9,7 +10,7 @@ public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SpectrogramRing: Sendable {
+@MemberwiseInit(.private) public struct SpectrogramRing: Sendable {
     public enum Input: UInt32, Sendable {
         case amplitude
         case decibels
@@ -26,18 +27,9 @@ public struct SpectrogramRing: Sendable {
 
     public init(device: any MTLDevice, timeColumns: Int, frequencyBins: Int) throws(RenderingError) {
         try RenderingError.require(timeColumns > 0 && frequencyBins > 0, .parameters)
-        let ring = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: timeColumns, height: frequencyBins, mipmapped: false)
-        ring.storageMode = .private
-        ring.usage = [.shaderRead, .shaderWrite]
-        texture = try device.texture(ring, label: "Spectrogram")
+        texture = try RasterVisualization.scratch(on: device, .r32Float, width: timeColumns, height: frequencyBins, label: "Spectrogram")
         head = 0
         populatedColumns = 0
-    }
-
-    private init(texture: any MTLTexture, head: Int, populatedColumns: Int) {
-        self.texture = texture
-        self.head = head
-        self.populatedColumns = populatedColumns
     }
 
     public func appending(_ levels: any MTLBuffer, encoding: Input, offset: Int = 0) throws(RenderingError) -> (next: Self, pass: Pass) {
@@ -45,7 +37,7 @@ public struct SpectrogramRing: Sendable {
         try RenderingError.require(levels.device === texture.device, .sameDevice)
         try RenderingError.require(offset >= 0 && offset.isMultiple(of: MemoryLayout<Float>.alignment) && offset <= levels.length - bins * MemoryLayout<Float>.stride, .parameters)
         let pass = EffectLibrary.pass(
-            "spectrogram_append", textures: [texture], buffers: [.buffer(levels, offset: offset), .value(shader_spectrogram_column(column: UInt32(head), decibels: encoding == .decibels ? 1 : 0))],
+            "spectrogram_append", textures: [texture], buffers: [.buffer(levels, offset: offset), .value(shader_spectrogram_column(column: UInt32(head), decibels: encoding.rawValue))],
             grid: .threads(RasterVisualization.grid(bins)))
         return (Self(texture: texture, head: (head + 1) % texture.width, populatedColumns: min(populatedColumns + 1, texture.width)), pass)
     }
@@ -143,9 +135,7 @@ public enum RasterVisualization: Sendable {
         try RenderingError.require(slopeScale.x.isFinite && slopeScale.y.isFinite, .parameters)
         let most = Int(shader_most_terrain_lights)
         try RenderingError.require(lights.count <= most, .capacity(lights.count, limit: most))
-        let sources = lights.filter { light in light.weight > 0 }.map { light in
-            shader_terrain_light(toward: packed_float3(x: light.toward.x, y: light.toward.y, z: light.toward.z), weight: light.weight)
-        }
+        let sources = lights.filter { $0.weight > 0 }.map { shader_terrain_light(toward: packed_float3($0.toward), weight: $0.weight) }
         let record = shader_hillshade(rise: slopeScale, strength: unit(strength), ambient: unit(ambient), aspect: unit(aspectWeight), lights: UInt32(sources.count), colors: ramp.count)
         return EffectLibrary.pass(
             "hillshade", textures: [target, terrain], buffers: [.value(record), .array(ramp.stops, accesses: []), .array(sources.isEmpty ? [shader_terrain_light()] : sources, accesses: [])])
@@ -186,7 +176,9 @@ extension RasterVisualization {
 
     static func extent(_ texture: any MTLTexture) -> SIMD2<Float> { SIMD2(Float(texture.width), Float(texture.height)) }
 
-    static func unit(_ value: Float) -> Float { value.isFinite ? min(max(value, 0), 1) : 0 }
+    static func nonnegative(_ value: Float, fallback: Float = 0) -> Float { value.isFinite ? max(value, 0) : fallback }
+
+    static func unit(_ value: Float) -> Float { min(nonnegative(value), 1) }
 
     static func scratch(on device: any MTLDevice, _ format: MTLPixelFormat, width: Int, height: Int, label: String) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)

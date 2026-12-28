@@ -71,32 +71,29 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
     public var body: some View {
         let grid = theme.grid
         let columns = GridArrangement(width: width, metrics: grid).columns
+        let ids = items.map(\.id)
+        let current = selectionModel
+        let reconcile = { commit(current) }
         ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: grid.spacing), count: columns), spacing: grid.spacing) { ForEach(items) { item in tile(item) } }.scrollTargetLayout()
-                .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }.contentShape(.rect).marqueeSelection(
-                    selection: Binding(get: { selection }, set: { ids in change { $0.replace(with: ids) } }), itemFrames: frames, isEnabled: count.upperBound > 1,
-                    shouldBegin: { point in !frames().contains { $0.frame.contains(point) } })
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: grid.spacing), count: columns), spacing: grid.spacing) {
+                ForEach(items) { item in tile(item, isSelected: current.ids.contains(item.id)) }
+            }.scrollTargetLayout().onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }.contentShape(.rect).marqueeSelection(
+                selection: Binding(get: { selection }, set: { chosen in change { $0.replace(with: chosen, in: ids) } }), itemFrames: frames, isEnabled: count.upperBound > 1,
+                shouldBegin: { point in !frames().contains { $0.frame.contains(point) } })
         }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).scrollPosition($position).onScrollTargetVisibilityChange(idType: Item.ID.self) { ids in
             visibleRows = max(1, ids.count / columns)
         }.focusable(isEnabled && !items.isEmpty).focused($isFocused).focusEffectDisabled().onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in navigate(press, columns: columns) }
-            .onKeyPress(keys: [.return], phases: .down) { press in
-                switch (press.heldModifiers.isEmpty && !selection.isEmpty, open) {
-                case (true, let open?):
-                    open(selection)
-                    return .handled
-                case (_, _): return .ignored
-                }
-            }.onCommand(#selector(NSResponder.selectAll(_:)), perform: count.upperBound > 1 ? { change { $0.selectAll(in: items.map(\.id)) } } : nil).onChange(of: items.map(\.id)) { _, ids in
-                change { $0.keep(only: ids) }
-            }.onAppear(perform: reveal).offersReload().accessibilityElement(children: .contain)
+            .onKeyPress(keys: [.return], phases: .down) { press in press.heldModifiers.isEmpty ? openSelection() : .ignored }.onCommand(
+                #selector(NSResponder.selectAll(_:)), perform: isEnabled && count.upperBound > 1 ? { change { $0.selectAll(in: ids) } } : nil
+            ).onChange(of: ids, initial: true, reconcile).onChange(of: count, reconcile).onChange(of: selection, reconcile).onAppear(perform: reveal).offersReload().accessibilityElement(
+                children: .contain)
     }
 
-    private func tile(_ item: Item) -> some View {
-        let isSelected = selection.contains(item.id)
-        return cell(item, isSelected).frame(maxWidth: .infinity, maxHeight: .infinity).aspectRatio(theme.grid.aspectRatio, contentMode: .fit).contentShape(.rect).selectionCue(
+    private func tile(_ item: Item, isSelected: Bool) -> some View {
+        cell(item, isSelected).frame(maxWidth: .infinity, maxHeight: .infinity).aspectRatio(theme.grid.aspectRatio, contentMode: .fit).contentShape(.rect).selectionCue(
             isSelected, in: theme.surfaceShape(.control)
         ).focusVisibleRing(isFocused: isFocused && highlighted == item.id).onTapGesture { choose(item.id, modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags)) }.simultaneousGesture(
-            TapGesture(count: 2).onEnded { open?(selection) }
+            TapGesture(count: 2).onEnded { openSelection() }
         ).allowsWindowActivationEvents().accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction {
             choose(item.id, modifiers: count.upperBound > 1 ? .command : [])
         }.id(item.id)
@@ -109,15 +106,33 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
         return items.enumerated().map { index, item in (item.id, arrangement.frame(at: index, layoutDirection: layoutDirection)) }
     }
 
+    private var selectionModel: SelectionModel<Item.ID> { SelectionModel(selection, in: items.lazy.map(\.id), anchor: anchor, focus: highlighted, count: count) }
+
     private func change(_ edit: (inout SelectionModel<Item.ID>) -> Void) {
-        var model = SelectionModel(selection, anchor: anchor, focus: highlighted, count: count)
+        var model = selectionModel
         edit(&model)
+        commit(model)
+    }
+
+    private func commit(_ model: SelectionModel<Item.ID>) {
         (anchor, highlighted) = (model.anchor, model.focus)
         $selection.commit(model.ids)
     }
 
+    @discardableResult private func openSelection() -> KeyPress.Result {
+        let chosen = selectionModel.ids
+        switch open {
+        case let open? where isEnabled && !chosen.isEmpty:
+            open(chosen)
+            return .handled
+        default: return .ignored
+        }
+    }
+
+    private var firstSelection: Item.ID? { items.lazy.map(\.id).first(where: selectionModel.ids.contains) }
+
     private func reveal() {
-        switch selection.first {
+        switch firstSelection {
         case let id?: position.scrollTo(id: id, anchor: .center)
         case nil: ()
         }
@@ -130,8 +145,8 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
 
     private func navigate(_ press: KeyPress, columns: Int) -> KeyPress.Result {
         let held = press.heldModifiers
-        let delta = held.isSubset(of: .shift) ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection, pageSize: visibleRows) : nil
-        let next = delta.flatMap { delta in RovingFocus.step2D(in: items.map(\.id).chunks(ofCount: columns).map(Array.init), current: highlighted ?? selection.first, delta: delta) }
+        let delta = isEnabled && held.isSubset(of: .shift) ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection, pageSize: visibleRows) : nil
+        let next = delta.flatMap { delta in RovingFocus.step2D(in: items.map(\.id).chunks(ofCount: columns).map(Array.init), current: highlighted ?? firstSelection, delta: delta) }
         switch next {
         case let id?:
             choose(id, modifiers: held)

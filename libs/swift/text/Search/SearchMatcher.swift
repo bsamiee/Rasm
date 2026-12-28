@@ -65,7 +65,7 @@ public struct SearchMatcher: Sendable {
         words = matching == .phrase ? [] : phrase.split { !$0.isWordPart }.sorted { first, second in first.count > second.count }
         letters = matching == .fuzzy ? phrase.filter(\.isWordPart) : []
         positions = Dictionary(grouping: letters.indices.reversed()) { [letters] in letters[$0] }
-        required = LetterSet(words.isEmpty ? Array(phrase) : words.flatMap(\.self))
+        required = words.isEmpty ? LetterSet(phrase) : LetterSet(words.joined())
     }
 
     public var isEmpty: Bool { phrase.isEmpty }
@@ -78,8 +78,14 @@ public struct SearchMatcher: Sendable {
     }
 
     func ranked<Entry>(_ entries: some Sequence<Entry>, limit: Int?, distance: (Entry) -> Double?) -> [Entry] {
-        let hits: [(entry: Entry, distance: Double, offset: Int)] = entries.enumerated().compactMap { offset, entry in distance(entry).map { (entry, $0, offset) } }
-        return hits.min(count: max(0, limit ?? hits.count)) { left, right in (left.distance, left.offset) < (right.distance, right.offset) }.map(\.entry)
+        let count = limit ?? .max
+        switch count {
+        case ...0: return []
+        case _ where isEmpty: return withoutActuallyEscaping(distance) { distance in Array(entries.lazy.filter { distance($0) != nil }.prefix(count)) }
+        default:
+            let hits = entries.compactMap { entry in distance(entry).map { (entry: entry, distance: $0) } }
+            return hits.min(count: count) { left, right in left.distance < right.distance }.map(\.entry)
+        }
     }
 
     // --- [MATCHING]
@@ -88,16 +94,15 @@ public struct SearchMatcher: Sendable {
 
     public func match(_ candidate: SearchableCandidate) -> Match? {
         let (title, subtitle) = (folding.traced(candidate.title), candidate.subtitle.map(folding.traced))
-        let fields = SearchableCandidate(title: candidate.title, keywords: candidate.keywords, subtitle: subtitle?.folded)
-        return hit(in: fields, title: title.folded, breaker: WordBreaker(locale: folding.locale)).map { found in
+        return hit(in: candidate, title: title.folded, subtitle: subtitle?.folded, breaker: WordBreaker(locale: folding.locale)).map { found in
             Match(distance: found.distance, title: title.sources(of: found.title), subtitle: subtitle?.sources(of: found.subtitle) ?? [])
         }
     }
 
     func admits(_ letters: LetterSet) -> Bool { letters.isSuperset(of: required) }
 
-    private func hit(in candidate: SearchableCandidate, title: String, breaker: WordBreaker) -> Hit? {
-        nearestPhrase(in: title, starts: breaker.starts) ?? hit(beyondPhrase: folding.folded(candidate, title: title), starts: breaker.starts)
+    private func hit(in candidate: SearchableCandidate, title: String, subtitle: String? = nil, breaker: WordBreaker) -> Hit? {
+        nearestPhrase(in: title, starts: breaker.starts) ?? hit(beyondPhrase: folding.folded(candidate, title: title, subtitle: subtitle), starts: breaker.starts)
     }
 
     func hit(in candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? { nearestPhrase(in: candidate.title, starts: starts) ?? hit(beyondPhrase: candidate, starts: starts) }
@@ -128,16 +133,14 @@ public struct SearchMatcher: Sendable {
     }
 
     private func phrase(beside candidate: FoldedCandidate) -> Hit? {
-        let found = chain(candidate.keywords.lazy.map { (keyword: true, text: $0) }, [(keyword: false, text: candidate.subtitle)]).firstNonNil { field in
-            field.text.ranges(ofFolded: phrase).first { _ in true }.map { range in (field.keyword, range) }
-        }
-        return found.map { keyword, range in keyword ? Hit(.keywords) : Hit(.subtitle, subtitle: RangeSet(range)) }
+        func first(in text: String) -> Range<String.Index>? { text.ranges(ofFolded: phrase).first { _ in true } }
+        return candidate.keywords.firstNonNil(first).map { _ in Hit(.keywords) } ?? first(in: candidate.subtitle).map { Hit(.subtitle, subtitle: RangeSet($0)) }
     }
 
     private func spread(over candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? {
         let title = consume(words, in: candidate.title, starts: starts)
         let beside = candidate.keywords.reduce(title.pending) { pending, keyword in pending.isEmpty ? pending : consume(pending, in: keyword, starts: starts).pending }
-        let spelled = beside.isEmpty || !admits(candidate.titleLetters) ? nil : nearestLetters(in: candidate.title, starts: starts(candidate.title))
+        let spelled = beside.isEmpty || letters.isEmpty || !admits(candidate.titleLetters) ? nil : nearestLetters(in: candidate.title, starts: starts(candidate.title))
         switch (title.pending.isEmpty, beside.isEmpty, spelled) {
         case (true, _, _): return Hit(.words, title: title.ranges)
         case (false, true, _): return Hit(.keywords, title: title.ranges)
@@ -162,8 +165,8 @@ public struct SearchMatcher: Sendable {
 
     private func nearestLetters(in title: String, starts: [String.Index]) -> Hit? {
         let places = Array(title.indices.enumerated())
-        let initials = places.filter { place in starts.contains(place.element) }
-        return letters.isEmpty ? nil : tightestWindow(over: initials, of: title, as: .initials) ?? tightestWindow(over: places, of: title, as: .letters)
+        let initials = starts.count < letters.count ? nil : tightestWindow(over: places.filter { [boundaries = Set(starts)] in boundaries.contains($0.element) }, of: title, as: .initials)
+        return initials ?? tightestWindow(over: places, of: title, as: .letters)
     }
 
     private func tightestWindow(over places: [(offset: Int, element: String.Index)], of title: String, as tier: Tier) -> Hit? {

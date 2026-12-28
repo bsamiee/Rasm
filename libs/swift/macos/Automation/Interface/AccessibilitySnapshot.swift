@@ -1,8 +1,11 @@
+internal import AccessibilityControl
 internal import AppKit
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import CasePathsCore
 internal import CoreGraphics
+internal import Desktop
 internal import Foundation
 internal import OrderedCollections
-internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,6 +13,7 @@ struct AccessibilitySnapshot: Sendable {
     struct Page: Sendable {
         let collection: ElementID
         let rows: [ElementID]
+        var offset: Int? = nil
     }
 
     struct Anchor: Sendable {
@@ -19,10 +23,10 @@ struct AccessibilitySnapshot: Sendable {
         let title: String?
     }
 
-    private static let hostRoles: Set<NSAccessibility.Role> = [.window, .sheet, .popover, .drawer, .menu]
+    private static let transientRoles: Set<NSAccessibility.Role> = [.sheet, .popover, .drawer, .menu]
     private static let levels = (popUps: Set([CGWindowLevelForKey(.modalPanelWindow), CGWindowLevelForKey(.popUpMenuWindow)]), menuBar: CGWindowLevelForKey(.mainMenuWindow))
 
-    var elements: [AccessibilityElement<ElementID>]
+    var elements: [ElementSnapshot<ElementID>]
     var roots: [ElementID]
     let windows: [InstanceState.Window]
     let documents: [URL]
@@ -30,7 +34,7 @@ struct AccessibilitySnapshot: Sendable {
     let focused: ElementID?
     var truncated: [ElementID]
     let bars: OrderedDictionary<ElementID, NSAccessibility.Attribute>
-    var listedWindows: Set<ElementID>?
+    var listedWindows: (ids: Set<ElementID>, asked: ContinuousClock.Instant)?
     var full: Set<ElementID> = []
     var headers: Set<ElementID> = []
     var prioritized = false
@@ -39,41 +43,82 @@ struct AccessibilitySnapshot: Sendable {
     var page: Page?
     var anchors: [ElementID: Anchor] = [:]
 
+    var incomplete: Set<ElementID> {
+        let partial = elements.lazy.filter { element in
+            !element.referenceFailures.isEmpty || element.observations.contains(where: \.unresolved) || element.metadataFailures.contains { !$0.isAbsent || $0 == .missing || $0 == .null }
+        }
+        return Set(truncated).union(headers).union(page.map { [$0.collection] } ?? []).union(partial.map(\.id))
+    }
+
     consuming func with(_ edit: (inout Self) -> Void) -> Self {
         edit(&self)
         return self
     }
 
-    func window(of element: AccessibilityElement<ElementID>, within tolerance: CGFloat) -> CGWindowID? {
-        let measured =
-            element.role.map(Self.hostRoles.contains) == true
-            ? element.frame.flatMap { frame in
-                windows.first { row in
-                    row.onScreen && abs(row.frame.minX - frame.minX) <= tolerance && abs(row.frame.minY - frame.minY) <= tolerance && abs(row.frame.width - frame.width) <= tolerance
-                        && abs(row.frame.height - frame.height) <= tolerance
-                }?.number
-            } : nil
-        return switch element.role {
-        case .sheet, .popover, .drawer, .menu: measured ?? element.window
-        default: element.window ?? measured
+    func window(of element: ElementSnapshot<ElementID>, within tolerance: CGFloat) -> CGWindowID? {
+        let number = element.window
+        let role = element.role
+        switch (role, element.frame) {
+        case (.window, _) where number != nil: return number
+        case (let role?, let frame?) where frame.isFiniteNonEmpty && (role == .window || Self.transientRoles.contains(role)):
+            let matches = windows.lazy.filter { row in
+                let bounds = row.frame
+                let distance = max(abs(bounds.minX - frame.minX), abs(bounds.minY - frame.minY), abs(bounds.width - frame.width), abs(bounds.height - frame.height))
+                return row.onScreen && bounds.isFiniteNonEmpty && distance <= tolerance
+            }.prefix(2)
+            return switch matches.count {
+            case 1: matches.first?.number ?? number
+            default: number
+            }
+        default: return number
         }
     }
 
     func coverage(within tolerance: CGFloat) -> (described: Set<CGWindowID>, hosts: [CGWindowID: ElementID], drawn: [(window: InstanceState.Window, popUp: Bool)]) {
         let read = Set(elements.map(\.id))
-        let cut = Set(truncated)
-        let described = Set(
-            elements.filter { element in !element.children.isEmpty && (cut.contains(element.id) || element.children.contains(where: read.contains)) }.compactMap { element in
-                window(of: element, within: tolerance)
-            })
-        let hosts: [CGWindowID: ElementID] = Dictionary(
-            elements.filter { element in !headers.contains(element.id) && element.role.map(Self.hostRoles.contains) == true }.compactMap { element in
-                window(of: element, within: tolerance).flatMap { number in described.contains(number) ? nil : (number, element.id) }
-            }
-        ) { first, _ in first }
-        let drawn: [(window: InstanceState.Window, popUp: Bool)] = windows.filter { row in row.onScreen && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }.map {
-            row in (window: row, popUp: Self.levels.popUps.contains(row.layer))
-        }.filter { drawn in drawn.popUp || drawn.window.layer < Self.levels.menuBar }
+        let partial = incomplete
+        let surfaces = elements.compactMap { element in window(of: element, within: tolerance).map { (number: $0, element: element) } }
+        let covered = Set(surfaces.filter { _, element in partial.contains(element.id) || element.hidesValue || element.children(paging: page).contains(where: read.contains) }.map(\.number))
+        let candidates = surfaces.filter { number, element in !covered.contains(number) && (element.role == .window || element.role.map(Self.transientRoles.contains) == true) }
+        let owners: [CGWindowID: ElementID?] = Dictionary(candidates.map { ($0.number, Optional($0.element.id)) }) { first, next in first == next ? first : nil }
+        let hosts = owners.compactMapValues(\.self)
+        let described = covered.union(owners.keys.filter { hosts[$0] == nil })
+        let drawn: [(window: InstanceState.Window, popUp: Bool)] = windows.filter { row in
+            row.onScreen && row.frame.isFiniteNonEmpty && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil)
+        }.map { row in (window: row, popUp: Self.levels.popUps.contains(row.layer)) }.filter { drawn in drawn.popUp || drawn.window.layer < Self.levels.menuBar }
         return (described, hosts, drawn)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ElementSnapshot<ElementID> {
+    fileprivate var metadataFailures: [AccessibilityError] {
+        let failures = [metadata.actions?[case: \.failure], metadata.window?[case: \.failure], metadata.rowCount?[case: \.failure], metadata.settable?[case: \.failure]]
+        let descriptions = metadata.descriptions?.values.compactMap { $0[case: \.failure]?.cause } ?? []
+        return failures.compactMap { $0?.cause } + descriptions + metadata.counts.values.compactMap { $0[case: \.failure]?.cause }
+    }
+
+    var invalidated: Bool { metadataFailures.contains { $0 == .notOpen || $0 == .noSuchProcess } || observations.contains { $0.observation == .refused(.invalidUIElement) } }
+}
+
+extension ElementSnapshot.Field where Reference == ElementID {
+    fileprivate var unresolved: Bool {
+        switch observation {
+        case .refused(let status): !status.isAbsent || (count ?? 0) > offset
+        case .missing, .unanswered, .malformed, .value(.malformed), .value(.refused), .value(.unresolved), .value(.truncated), .value(.null): true
+        case .null: (count ?? 0) > offset || [NSAccessibility.Attribute.role, .subrole, .containsProtectedContent, .parent, .children, .value, .enabled, .position, .size].contains(name)
+        case .value(let value):
+            switch name {
+            case .role, .subrole: value.text?.isEmpty != false
+            case .containsProtectedContent, .enabled: value.flag == nil
+            case .parent: value.element == nil
+            case .position: value.point?.isFinite != true
+            case .size: value.size.map { $0.isFinite && $0.width >= 0 && $0.height >= 0 } != true
+            case .children, .rows, .columns, .visibleRows, .visibleColumns, .visibleChildren, .tabs:
+                offset != 0 || value.list.map { slots in (count ?? slots.count) != slots.count || Set(slots.lazy.compactMap(\.element)).count != slots.count } != false
+            default: false
+            }
+        }
     }
 }

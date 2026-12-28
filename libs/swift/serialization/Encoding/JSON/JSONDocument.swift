@@ -10,9 +10,10 @@ public struct JSONDocument<Known: Codable>: Codable {
         var read: Set<String> = []
         known = try decoder.decodePayload(Known.self, besides: []) { key in read.insert(key) }
         let fields = try decoder.container(keyedBy: StringCodingKey.self)
+        let keys = fields.allKeys
         unknown =
-            switch try decoder.objectKeys().subtracting(fields.allKeys.map(\.stringValue)).min() {
-            case nil: try Dictionary(uniqueKeysWithValues: fields.allKeys.filter { !read.contains($0.stringValue) }.map { ($0.stringValue, try fields.decode(JSONValue.self, forKey: $0)) })
+            switch try decoder.objectKeys().subtracting(keys.lazy.map(\.stringValue)).min() {
+            case nil: try Dictionary(uniqueKeysWithValues: keys.lazy.filter { !read.contains($0.stringValue) }.map { ($0.stringValue, try fields.decode(JSONValue.self, forKey: $0)) })
             case let renamed?:
                 throw DecodingError.dataCorrupted(
                     .init(codingPath: decoder.codingPath, debugDescription: "A document keeps each field under its written name, and the decoder's key strategy renames '\(renamed)'"))
@@ -22,7 +23,7 @@ public struct JSONDocument<Known: Codable>: Codable {
     public func encode(to encoder: any Encoder) throws(any Error) {
         let written = try encoder.encodePayload(known)
         var fields = encoder.container(keyedBy: StringCodingKey.self)
-        try unknown.filter { !written.contains($0.key) }.forEach { try fields.encode($0.value, forKey: StringCodingKey(stringValue: $0.key)) }
+        try unknown.lazy.filter { !written.contains($0.key) }.forEach { try fields.encode($0.value, forKey: StringCodingKey(stringValue: $0.key)) }
     }
 }
 

@@ -81,14 +81,15 @@ public struct SymbolCatalog: Sendable {
         let names = Set(lists.order)
         let scripts = Set(Locale.availableIdentifiers.compactMap { identifier in Locale(identifier: identifier).language.languageCode?.identifier }).union(["rtl"])
         let variants: [(name: String, base: String)] = lists.order.compactMap { name in
-            let parts = name.split(separator: ".")
-            let base = parts.dropLast().joined(separator: ".")
-            return names.contains(base) && parts.last.map { part in scripts.contains(String(part)) } == true ? (name, base) : nil
+            name.lastIndex(of: ".").flatMap { dot in
+                let base = String(name[..<dot])
+                return scripts.contains(String(name[name.index(after: dot)...])) && names.contains(base) ? (name, base) : nil
+            }
         }
         let bases = Dictionary(variants.map { variant in (variant.name, variant.base) }, uniquingKeysWith: { first, _ in first })
         let drawn = Dictionary(grouping: variants, by: \.base).mapValues { group in group.map(\.name) }
         let former = Dictionary(grouping: lists.aliases, by: \.value).mapValues { group in group.map(\.key).sorted() }
-        let symbols: [Symbol] = lists.order.filter { name in bases[name] == nil }.map { (name: String) -> Symbol in
+        let symbols: [Symbol] = lists.order.lazy.filter { name in bases[name] == nil }.map { (name: String) -> Symbol in
             let categories: [String] = lists.categories[name] ?? []
             return Symbol(
                 id: name, keywords: lists.words[name] ?? [], categories: categories.filter { category in !["variable", "multicolor"].contains(category) }, release: lists.availability.symbols[name],

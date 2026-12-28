@@ -37,12 +37,12 @@ struct Color_view {
     auto operator()(const Site at) const -> half4 {
         const metal_display_encoding encoding = encoding_of(at, view);
         const bool logarithmic = view.space == shader_working_space_logarithmic;
-        return map_straight(at.color, [&](const half3 stored) {
-            const float3 light = display_decoded(float3(stored), encoding);
+        return half4(map_unpremultiplied(float4(at.color), [&](const float3 stored) {
+            const float3 light = display_decoded(stored, encoding);
             const float3 entered = logarithmic ? agx_log<false>(light) : light;
-            const float3 worked = metal::mix(entered, run<Applied...>(float4(entered, 1.0F), float2(0.0F), at.payload).rgb, view.share);
-            return display_encoded(logarithmic ? agx_log<true>(worked) : worked, encoding);
-        });
+            const float3 worked = run<Applied...>(float4(entered, 1.0F), float2(0.0F), at.payload).rgb;
+            return display_encoded(metal::mix(light, logarithmic ? agx_log<true>(worked) : worked, view.share), encoding);
+        }));
     }
 };
 
@@ -51,6 +51,11 @@ struct Layer_view {
     shader_color_view view;
 
     auto operator()(const Site at) const -> half4 {
-        return layer_worked(at, view, at.color, [&](const float4 light, const float2 point, const metal_display_encoding) { return run<Applied>(light, point, at.payload); });
+        const bool logarithmic = view.space == shader_working_space_logarithmic;
+        return layer_worked(at, view, at.color, [&](const float4 light, const float2 point, const metal_display_encoding) {
+            const float4 entered = logarithmic ? map_unpremultiplied(light, [](const float3 rgb) { return agx_log<false>(rgb); }) : light;
+            const float4 worked = run<Applied>(entered, point, at.payload);
+            return logarithmic ? map_unpremultiplied(worked, [](const float3 rgb) { return agx_log<true>(rgb); }) : worked;
+        });
     }
 };

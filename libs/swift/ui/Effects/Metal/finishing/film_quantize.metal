@@ -81,26 +81,36 @@ struct Tape_static {
     shader_tape_static record;
 
     [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
-        constexpr float samples_per_cycle = 2.5F;
         const Site site = at;
         const Video_raster raster = record.path.standard.raster;
-        const auto dropouts = [&]() __attribute__((always_inline)) {
-            Video_path path = record.path;
-            path.tape.dropouts = record.dropouts.least < 1.0F ? varied(record.dropouts, site, [&] { return at.center(); }) : record.dropouts.value;
-            return path;
-        };
-        const video::Raster_clock clock{dropouts(), samples_per_cycle * record.path.tape.band.luma};
+        const Steps<video_copy_limit> copies(site.items<uint>()[0]);
+        const float rate = record.path.tape.band.luma > 0.0F ? 2.5F * record.path.tape.band.luma : site.extent().x / (site.pixel * raster.picture);
+        const video::Raster_clock clock{record.path, rate};
         const float2 signal(raster.picture * clock.rate, float(raster.active));
         const float2 place = site.uv() * signal;
         const uint row = metal::min(uint(place.y), raster.active - 1U);
-        const auto scanned = [&](const int column, const uint line) {
-            const float2 point = site.bounds.xy + (float2(float(column), float(line)) + 0.5F) / signal * site.bounds.zw;
-            const float3 straight = unpremultiply(float4(at.clamped(point))).rgb;
-            return float4(video::component_of(transferred(site.encoding) ? straight : srgb_encoded(straight)), 0.0F);
+        const auto position = [&](const int column, const uint line) {
+            return site.bounds.xy + (float2(float(column), float(line)) + 0.5F) / signal * site.bounds.zw;
         };
-        const auto playback = video::playback_filter(clock);
-        const auto track = [&](const int column, const uint line) { return video::read_tape_signal(clock, column, line, scanned); };
-        const auto component = [&](const float moved, const uint line) { return video::played(clock, playback, moved, line, track); };
+        const auto scanned = [&](const float2 point) {
+            const float3 straight = unpremultiply(float4(at.clamped(point))).rgb;
+            const float3 light = transferred(site.encoding) ? srgb_decoded(straight) : straight;
+            return float4(video::component_of(metal::powr(metal::max(light, 0.0F), 1.0F / clock.path.standard.gamma)), 0.0F);
+        };
+        const auto track = [&](const int column, const uint line) {
+            const float2 point = position(column, line);
+            const bool varies = record.dropouts.least != 1.0F && record.dropouts.value != 0.0F;
+            const float dropouts = varies ? varied(record.dropouts, with<&Site::position>(site, point), [&] { return at.clamped(point); }) : record.dropouts.value;
+            const Video_path path = with<&Video_path::tape>(clock.path, with<&Video_tape::dropouts>(clock.path.tape, dropouts));
+            return fold(copies, scanned(point), [&](const uint index, const float4 prior) {
+                const video::Raster_clock copy{with<&Video_path::generation>(path, path.generation + index), clock.rate};
+                return video::read_tape_signal(copy, column, line, [&](const int sample, const uint from) { return from == line ? prior : scanned(position(sample, from)); });
+            });
+        };
+        const video::Raster_clock playback{with<&Video_path::generation>(clock.path, clock.path.generation + metal::max(copies.count, 1U) - 1U), clock.rate};
+        const auto component = [&](const float moved, const uint line) {
+            return copies.count > 0U ? video::played(playback, video::playback_filter(playback), moved, line, track) : scanned(position(int(moved), line));
+        };
         const float3 light = video::render_scan_sample(clock, place.x, row, component);
         const float alpha = float(at.center().a);
         return half4(premultiply(float4(transferred(site.encoding) ? srgb_encoded(light) : light, alpha)));
@@ -193,7 +203,7 @@ struct Glyph_mosaic {
             const float4 mean = cell.mean(at);
             const float rank = metal::min(metal::floor(count * metal::saturate(straight_luma(mean))), count - 1.0F);
             const auto alignment = [&] {
-                const float2 gradient(luma(float2(1.0F, 0.0F)) - luma(float2(-1.0F, 0.0F)), luma(float2(0.0F, 1.0F)) - luma(float2(0.0F, -1.0F)));
+                const float2 gradient = central_difference(luma, float2(0.0F), 1.0F);
                 const float2 tangent = float2(gradient.y, -gradient.x) * metal::select(-1.0F, 1.0F, gradient.y >= 0.0F);
                 return metal::length_squared(tangent) > 0.0F ? record.follow * metal::precise::atan2(tangent.y, tangent.x) : 0.0F;
             };

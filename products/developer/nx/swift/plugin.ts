@@ -165,7 +165,7 @@ const plugin = Plugin({
         // --- [PACKAGES]
 
         const packageParts = locals.flatMap((local): readonly ProjectPart[] => {
-            const { file, folder, name, root, packageName, hasScheme, hasBenchmarks, products, targets, requirements } = local;
+            const { file, folder, name, root, packageName, hasScheme, hasBenchmarks, products, targets, requirements, deploymentArguments } = local;
             const technology = 'swift' as const;
             const scratch = SwiftPackage.scratchPath(cacheRoot, folder);
             const releaseProducts = SwiftPackage.binPath(scratch, 'Release');
@@ -183,7 +183,7 @@ const plugin = Plugin({
                 const bin = SwiftPackage.binPath(scratch, configuration);
                 return cacheable ? [...products.flatMap(({ binaries }) => binaries.flatMap((binary) => [binary, `${binary}.dSYM`])).map((artifact) => NxWorkspace.fileset(posix.join(bin, artifact))), ...['*.bundle', '*.framework'].map((bundle) => NxWorkspace.fileset(bin, bundle))] : [];
             };
-            const swiftFlags = ['--package-path', folder, '--scratch-path', scratch, ...(remote ? ['--force-resolved-versions'] : []), SwiftPackage.buildCaching, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
+            const swiftFlags = ['--package-path', folder, '--scratch-path', scratch, ...deploymentArguments, ...(remote ? ['--force-resolved-versions'] : []), SwiftPackage.buildCaching, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
             const debugBuild = ['swift', 'build', ...swiftFlags] as const;
             const releaseBuild = [...debugBuild, '--configuration', 'release'] as const;
             const builds = { debug: { commands: [debugBuild], outputs: outputsOf('Debug') }, release: { commands: [releaseBuild], outputs: outputsOf('Release') } };

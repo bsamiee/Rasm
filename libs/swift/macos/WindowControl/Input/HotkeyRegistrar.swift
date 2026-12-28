@@ -133,10 +133,9 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         self.broadcast = broadcast
     }
 
-    isolated deinit {
-        unregisterAll()
-        restoreSymbolicHotKeys()
-    }
+    isolated deinit { restore() }
+
+    @discardableResult func restore() -> WindowControlError? { WindowControlError([unregisterAll()] + restoreSymbolicHotKeys().failures.map(Optional.some)) }
 
     nonisolated var acceptsInput: Bool { suspended.withLock { !$0 } }
     var registrationAvailability: [SystemShortcut: GlobalHotKey.Availability] {
