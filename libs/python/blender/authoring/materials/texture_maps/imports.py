@@ -23,6 +23,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.images import IMAGE_EXTENSIONS
+from rasm.materials.baking.positions import unfold
 from rasm.materials.baking.surfaces import install_maps, PACKED_TEXELS, texture_folder
 from rasm.materials.designs.materials import active_item
 from rasm.materials.designs.trees import NAMESPACE
@@ -129,7 +130,7 @@ def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, se
 
 @Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=IMAGE_EXTENSIONS), draw=_texture_controls)
 def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
-    """Shade the active object with the texture files chosen, a new material named by the words their names share."""
+    """Shade the active object with the texture files chosen, a new material named by the words their names share. An object without a UV map gets one."""
 
     def assigned(found: Textured, unmatched: tuple[Path, ...]) -> Outcome[OperatorResult]:
         if not found.maps:
@@ -140,12 +141,14 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
         name = _shared_name(path for path in call.paths if path not in unmatched) or label(setup.ownership.key)
 
         def shaded(rollback: ExitStack, item: bpy.types.Object, /) -> Outcome[None]:
+            chart = form.uv_map if form.projection == "BOX" else unfold(rollback, call.context, item, item, form.uv_map, repeats=True)
+            laid = setup if isinstance(item.data, bpy.types.Mesh) and chart in item.data.uv_layers else msgspec.structs.replace(setup, uv_map=chart)
             made = setup.ownership.acquire(call.addon.manifest.id, lambda: bpy_call(name, bpy.data.materials.new, name).bind(emptied), scope=rollback)
-            surfaced = made.bind(lambda material: install_surface(material, setup.outputs(), call.addon.manifest.id, method="BOTH" if form.deform else None, scope=rollback))
+            surfaced = made.bind(lambda material: install_surface(material, laid.outputs(), call.addon.manifest.id, method="BOTH" if form.deform else None, scope=rollback))
             return surfaced.bind(partial(assign_material, rollback, item))
 
         with ExitStack() as rollback:
-            return commit(active_item(call.context).bind(partial(shaded, rollback)).map(lambda _: Finished(reports=_unmatched(unmatched))), rollback)
+            return commit(active_item(call.context).bind(lambda item: bpy_call(item, shaded, rollback, item).bind(lambda held: held)).map(lambda _: Finished(reports=_unmatched(unmatched))), rollback)
 
     return Textured.from_paths(call.paths).bind(lambda found: assigned(*found))
 
