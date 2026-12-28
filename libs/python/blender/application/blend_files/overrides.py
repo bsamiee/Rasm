@@ -1,6 +1,7 @@
 """Library overrides: creating them, listing what they change and bringing them back in step with their library."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from itertools import starmap
 from typing import Self
 
 import bpy
@@ -55,22 +56,41 @@ def overridden_properties(block: bpy.types.ID, /) -> Outcome[tuple[Descriptor[bp
     return _override(block).bind(lambda held: accumulated(Descriptor.resolve(block, item.rna_path, bpy.types.Property) for item in tuple(held.properties)))
 
 
-def resync_override(
-    block: bpy.types.ID,
+def resync_overrides(
     scene: bpy.types.Scene,
+    blocks: Iterable[bpy.types.ID] | None = None,
     /,
     *,
     view_layer: bpy.types.ViewLayer | None = None,
     residual_storage: bpy.types.Collection | None = None,
     do_hierarchy_enforce: bool = False,
     do_whole_hierarchy: bool = False,
-) -> Outcome[None]:
-    """Rebuilds an override hierarchy from its library, keeping the changes made to it. Arguments are those of `bpy.types.IDOverrideLibrary.resync`."""
+) -> Outcome[OverrideResync]:
+    """Rebuilds override hierarchies from their libraries, keeping the changes made to them.
 
-    def resynced(held: bpy.types.IDOverrideLibrary) -> bool:
-        return held.resync(scene, view_layer=view_layer, residual_storage=residual_storage, do_hierarchy_enforce=do_hierarchy_enforce, do_whole_hierarchy=do_whole_hierarchy)
+    Args:
+        scene: Scene new objects are placed in, beside the data-block they belong to.
+        blocks: Overrides to rebuild with what hangs below them, by default each hierarchy of the file from its root. Rebuilding replaces them, so hold them by `IdReference`.
+        view_layer: As in `bpy.types.IDOverrideLibrary.resync`, and so are the rest.
+        residual_storage: Collection taking what no hierarchy places any more.
+        do_hierarchy_enforce: Whether the library's own hierarchy wins over one an artist changed.
+        do_whole_hierarchy: Whether a data-block stands for its whole hierarchy.
 
-    return _override(block).bind(lambda held: bpy_call(block, resynced, held)).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, block, member="linked reference")).map(lambda _: None)
+    Returns:
+        What a person still has to settle, or a fault for each hierarchy that was not rebuilt, the others done.
+    """
+    local = (block.override_library for block in bpy.data.all_ids if block.library is None)
+    roots = {root: None for held in local if held is not None and (root := held.hierarchy_root) is not None and root.library is None} if blocks is None else blocks
+
+    def resynced(name: str, reference: IdReference[bpy.types.ID]) -> Outcome[bool]:
+        def rebuilt(held: bpy.types.IDOverrideLibrary) -> bool:
+            return held.resync(scene, view_layer=view_layer, residual_storage=residual_storage, do_hierarchy_enforce=do_hierarchy_enforce, do_whole_hierarchy=do_whole_hierarchy)
+
+        found = reference.resolve().bind(_override).bind(lambda held: bpy_call(name, rebuilt, held))
+        return found.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, name, member="linked reference"))
+
+    held_roots = tuple((root.name_full, IdReference.of(root)) for root in roots)
+    return accumulated(starmap(resynced, held_roots)).map(lambda _: OverrideResync.current())
 
 
 def _override(block: bpy.types.ID, /) -> Outcome[bpy.types.IDOverrideLibrary]:
@@ -79,4 +99,4 @@ def _override(block: bpy.types.ID, /) -> Outcome[bpy.types.IDOverrideLibrary]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["OverrideResync", "create_override", "create_override_hierarchy", "overridden_properties", "resync_override"]
+__all__ = ["OverrideResync", "create_override", "create_override_hierarchy", "overridden_properties", "resync_overrides"]

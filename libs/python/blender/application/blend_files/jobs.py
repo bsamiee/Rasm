@@ -1,18 +1,18 @@
 """File work that outlives the call starting it."""
 
-from collections.abc import Callable, Iterator
-from contextlib import ExitStack
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from datetime import timedelta
+from inspect import GEN_CLOSED, getgeneratorstate
 import math
 from pathlib import Path
 from threading import Event
 from time import monotonic
 from typing import Self
 
-from expression import Error, identity, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 
-from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome
 from rasm.records.transactions import unwrap
 
@@ -23,79 +23,58 @@ from rasm.records.transactions import unwrap
 class FileJob[T]:
     """Work on a file, advanced a step at a time on Blender's main thread.
 
-    A script calls `wait`. An add-on hands `then` to its scheduler, as a window session renders asset previews and downloads assets only while its event loop runs.
+    A script calls `wait`. An add-on hands the job to its scheduler, as a window session renders asset previews and downloads assets only while its event loop runs.
     """
 
     target: Path
-    poll: Callable[[], Outcome[Option[T]]]
-    cancel: Callable[[], None] = lambda: None
+    steps: Generator[None, None, Outcome[T]]
+    abandoned: Callable[[], None] = lambda: None
 
-    def advance(self) -> Outcome[Option[T]]:
-        """Runs one step, answering `NOTHING` while work remains."""
-        return bpy_call(self.target, self.poll).bind(identity)
+    def advanced(self) -> Outcome[Option[Self]]:
+        """Runs one step and returns the job while work remains."""
+        return Ok(Some(self)) if (ended := self._ended()) is None else ended.map(lambda _: NOTHING)
+
+    def close(self) -> None:
+        """Cancels work that has not ended."""
+        if getgeneratorstate(self.steps) != GEN_CLOSED:
+            self._cancel()
 
     def wait(self, *, timeout: timedelta | None = None, interval: timedelta = timedelta(milliseconds=20)) -> Outcome[T]:
         """Runs the work to its end, sleeping `interval` between steps and canceling it after `timeout`."""
-        deadline = math.inf if timeout is None else monotonic() + timeout.total_seconds()
+        deadline, pause = math.inf if timeout is None else monotonic() + timeout.total_seconds(), Event().wait
+        while (ended := self._ended()) is None:
+            if monotonic() >= deadline:
+                self.close()
+                return Error(Fault.of(BlenderReason.CANCELLED, self.target, timeout))
+            pause(interval.total_seconds())
+        return ended
 
-        def answers() -> Iterator[Outcome[Option[T]]]:
-            pause = Event().wait
-            yield self.advance()
-            while monotonic() < deadline:
-                pause(interval.total_seconds())
-                yield self.advance()
+    def then[R](self, finished: Callable[[Outcome[T]], Outcome[R]], /) -> "FileJob[R]":
+        """Returns the job that ends in what `finished` answers. It takes this job's outcome, a cancellation included."""
 
-        with ExitStack() as abandoned:
-            abandoned.callback(self.cancel)
-            match next((answer for answer in answers() if answer != Ok(NOTHING)), None):
-                case Ok(Some(value)):
-                    abandoned.pop_all()
-                    return Ok(value)
-                case Error() as refused:
-                    abandoned.pop_all()
-                    return refused
-                case _:
-                    return Error(Fault.of(BlenderReason.CANCELLED, self.target, timeout))
+        def continued() -> Generator[None, None, Outcome[R]]:
+            return finished((yield from self.steps))
 
-    def then(self, finished: Callable[[Outcome[T]], Outcome[object]], /) -> "JobStep[T]":
-        """Returns the step a scheduler advances to the end. `finished` takes the outcome, a cancellation included, and answers the faults to report."""
-        return JobStep(job=self, finished=finished)
+        def abandoned() -> None:
+            self._cancel()
+            cancelled = Fault.of(BlenderReason.CANCELLED, self.target)
+            if (answer := finished(Error(cancelled))) != Error(cancelled):
+                unwrap(answer)
 
+        return FileJob(target=self.target, steps=continued(), abandoned=abandoned)
 
-@dataclass(slots=True, kw_only=True, eq=False)
-class JobStep[T]:
-    """Job in a scheduler's queue, holding none once it ended."""
+    def _cancel(self) -> None:
+        self.steps.close()
+        self.abandoned()
 
-    job: FileJob[T] | None
-    finished: Callable[[Outcome[T]], Outcome[object]]
-
-    def advanced(self) -> Outcome[Option[Self]]:
-        """Runs one step and returns this one while work remains."""
-        if self.job is None:
-            return Ok(NOTHING)
-        match self.job.advance():
-            case Ok(Some(value)):
-                return self._ended(Ok(value)).map(lambda _: NOTHING)
-            case Error() as refused:
-                return self._ended(refused).map(lambda _: NOTHING)
-            case _:
-                return Ok(Some(self))
-
-    def close(self) -> None:
-        """Cancels unfinished work and raises any fault `finished` answers beyond the cancellation."""
-        if self.job is None:
-            return
-        cancelled = Fault.of(BlenderReason.CANCELLED, self.job.target)
+    def _ended(self) -> Outcome[T] | None:
+        """Runs one step and returns the outcome of the last."""
         try:
-            self.job.cancel()
-        finally:
-            answer = self._ended(Error(cancelled))
-        if answer != Error(cancelled):
-            unwrap(answer)
-
-    def _ended(self, outcome: Outcome[T], /) -> Outcome[object]:
-        self.job = None
-        return self.finished(outcome)
+            next(self.steps)
+        except StopIteration as ended:
+            outcome: Outcome[T] = ended.value
+            return outcome
+        return None
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

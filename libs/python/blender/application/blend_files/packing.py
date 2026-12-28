@@ -1,6 +1,6 @@
 """Copying a blend file and every file it reads into one folder."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 import os
@@ -11,7 +11,7 @@ from blender_asset_tracer.blendfile.exceptions import BlendFileError
 from blender_asset_tracer.file_usage import Options
 from blender_asset_tracer.pack import BATPacker, BATPackReporter, FileTransferProtocol
 from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunningError
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, option
 import msgspec
 
 from rasm.blend_files.jobs import FileJob
@@ -110,32 +110,23 @@ def pack(target: Path | FileTransferProtocol, /, *, project: Path | None = None,
     """
     session = BlendFile.current()
 
-    def started(source: Path) -> Outcome[FileJob[Pack]]:
-        failures = (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError)
+    def copying(source: Path) -> Generator[None, None, Outcome[Pack]]:
+        root, report = Path(os.path.abspath(project or session.project or source.parent)), PackReport()
         destination, transfer = (target.absolute(), None) if isinstance(target, Path) else (None, target)
-        report = PackReport()
         try:
-            packer = BATPacker(
-                Path(os.path.abspath(project or session.project or source.parent)), Options() if options is None else options, report, pack_target_dir=destination, file_transfer=transfer
-            )
-            with ExitStack() as release:
-                release.callback(packer.abort)
+            packer = BATPacker(root, Options() if options is None else options, report, pack_target_dir=destination, file_transfer=transfer)
+            with ExitStack() as abandoned:
+                abandoned.callback(packer.abort)
                 packer.start()
-                release.pop_all()
-        except failures as error:
-            return Error(Fault.of(Reason.UNREADABLE, source, error))
-
-        def poll() -> Outcome[Option[Pack]]:
-            try:
-                return Ok(NOTHING) if packer.step() else report.receipt(packer, optional).map(Some)
-            except failures as error:
-                packer.abort()
-                return Error(Fault.of(Reason.UNWRITABLE, source, error))
-
-        return Ok(FileJob(target=source, poll=poll, cancel=packer.abort))
+                while packer.step():
+                    yield
+                abandoned.pop_all()
+        except (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError) as error:
+            return Error(Fault.of(Reason.FAILED, source, error))
+        return report.receipt(packer, optional)
 
     saved = option.of_optional(session.path).filter(lambda _: not session.is_dirty)
-    return saved.to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file")).bind(started)
+    return saved.to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file")).map(lambda source: FileJob(target=source, steps=copying(source)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

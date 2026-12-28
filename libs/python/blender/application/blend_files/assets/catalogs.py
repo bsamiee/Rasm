@@ -14,7 +14,7 @@ import msgspec
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.files import atomic_write, remove_file
+from rasm.records.files import RecordFile
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -35,56 +35,46 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class CatalogFile(msgspec.Struct, frozen=True, kw_only=True):
-    """Blender's `blender_assets.cats.txt`, comments and unknown layout kept. `text` is `None` while the library has none."""
+    """Catalogs of an asset library, in Blender's `blender_assets.cats.txt` at its root."""
 
     path: Path
     catalogs: tuple[Catalog, ...] = ()
-    text: str | None = None
 
     @classmethod
     def read(cls, library: Path, /) -> Outcome[Self]:
         """Reads the catalogs of the library at a folder, none for a library without a definition file."""
         path = library / "blender_assets.cats.txt"
-        try:
-            text = path.read_text(encoding="utf-8", newline="")
-        except FileNotFoundError:
-            return Ok(cls(path=path))
-        except (OSError, UnicodeError) as error:
-            return Error(Fault.of(Reason.UNREADABLE, path, error))
-        return _parsed(text, path).map(lambda catalogs: cls(path=path, catalogs=catalogs, text=text))
+        return _record(path).found().bind(lambda text: _parsed(text.default_value(""), path)).map(lambda catalogs: cls(path=path, catalogs=catalogs))
 
     def find(self, catalog: UUID | str, /) -> Outcome[Catalog]:
         """Returns the catalog with a UUID, or the first at a path."""
         found = next((held for held in self.catalogs if (held.uuid if isinstance(catalog, UUID) else held.path) == catalog), None)
         return option.of_optional(found).to_result_with(lambda: Fault.of(Reason.ABSENT, self.path, member=catalog))
 
-    def extended(self, paths: Iterable[CatalogPath], /, *, namespace: str) -> "CatalogFile":
-        """Adds a catalog at each path the file lacks. A namespace gives a path the same UUID on every machine."""
-        taken = {held.uuid for held in self.catalogs}
+    def add(self, paths: Iterable[CatalogPath], /, *, namespace: str) -> Outcome[Self]:
+        """Adds a catalog to the file at each path it lacks, keeping its comments and what others wrote meanwhile. A namespace gives a path the same UUID on every machine."""
+        wanted = frozenset(paths)
+        if wanted <= {held.path for held in self.catalogs}:
+            return Ok(self)
 
-        def created(path: str) -> Catalog:
-            seed = uuid5(NAMESPACE_URL, f"{namespace}/{path}")
-            candidates = chain((seed,), (uuid5(seed, str(index)) for index in count()))
-            return Catalog(uuid=next(candidate for candidate in candidates if candidate not in taken), path=path, simple_name=_simple_name(path, _SIMPLE_NAME.length_max))
+        def extended(text: str) -> Outcome[str]:
+            return _parsed(text, self.path).map(lambda held: _appended(text, held, sorted(wanted - {catalog.path for catalog in held}), namespace))
 
-        added = tuple(map(created, sorted(set(paths) - {held.path for held in self.catalogs})))
-        return msgspec.structs.replace(self, catalogs=(*self.catalogs, *added), text=_appended(self.text, added)) if added else self
-
-    def write(self) -> Outcome[Path]:
-        """Writes the file whole, or removes it while `text` is `None`."""
-        return remove_file(self.path) if self.text is None else atomic_write(self.path, self.text.encode())
+        written = _record(self.path).update(extended, initial="")
+        return written.bind(lambda update: _parsed(update.after, self.path)).map(lambda catalogs: msgspec.structs.replace(self, catalogs=catalogs))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _simple_name(path: str, limit: int = 0, /) -> str:
-    name = path.replace("/", "-")
-    if not limit or len(encoded := name.encode()) < limit:
-        return name
-    prefix = "..."[: limit - 1]
-    tail = encoded[len(prefix) + 1 - limit :].decode(errors="ignore") if limit > len(prefix) + 1 else ""
-    return prefix + tail
+def _record(path: Path, /) -> RecordFile[str]:
+    return RecordFile(path=path, decoder=lambda raw: raw.decode(errors="surrogateescape"), encoder=lambda text: text.encode(errors="surrogateescape"))
+
+
+def _simple_name(path: str, /) -> str:
+    """Names a catalog as Blender does, by the end of its path where the whole is too long."""
+    encoded, limit = path.replace("/", "-").encode(), _SIMPLE_NAME.length_max
+    return encoded.decode() if len(encoded) < limit else f"...{encoded[4 - limit :].decode(errors='ignore')}"
 
 
 def _parsed(text: str, path: Path, /) -> Outcome[tuple[Catalog, ...]]:
@@ -110,13 +100,17 @@ def _parsed(text: str, path: Path, /) -> Outcome[tuple[Catalog, ...]]:
             return Error(refused(f"missing {_HEADER} header"))
 
 
-def _appended(text: str | None, added: tuple[Catalog, ...], /) -> str:
-    rows = tuple(f"{held.uuid}:{held.path}:{held.simple_name}" for held in added)
-    if text is None:
-        return "\n".join(("# Blender Asset Catalog Definition File", "", _HEADER, "", *rows, ""))
+def _appended(text: str, held: tuple[Catalog, ...], paths: list[str], namespace: str, /) -> str:
+    taken = {catalog.uuid for catalog in held}
+
+    def row(path: str) -> str:
+        seed = uuid5(NAMESPACE_URL, f"{namespace}/{path}")
+        uuid = next(candidate for candidate in chain((seed,), (uuid5(seed, str(index)) for index in count())) if candidate not in taken)
+        return f"{uuid}:{path}:{_simple_name(path)}"
+
     newline = "\r\n" if "\r\n" in text else "\n"
-    header = () if any(line.strip() == _HEADER for line in text.splitlines()) else (_HEADER, "")
-    return newline.join((*((text.removesuffix(newline),) if text else ()), *header, *rows, ""))
+    opening = () if any(line.strip() == _HEADER for line in text.splitlines()) else ("# Blender Asset Catalog Definition File", "", _HEADER, "")
+    return newline.join((*((text.removesuffix(newline),) if text else ()), *opening, *map(row, paths), ""))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
