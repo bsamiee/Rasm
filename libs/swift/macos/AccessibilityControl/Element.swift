@@ -22,6 +22,7 @@ public import Processes
     }
 
     public var rawValue: AXUIElement { element }
+    public var applicationProcess: ProcessInstance? { owner ?? process }
 
     // --- [IDENTITY]
 

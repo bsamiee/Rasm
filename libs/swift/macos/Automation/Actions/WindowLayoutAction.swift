@@ -30,6 +30,14 @@ public enum WindowLayoutAction: Sendable {
 extension ApplicationSession {
     private static let placeRequest = ElementSnapshotRequest(attributes: [.role, .subrole, .enabled, .position, .size], details: [.settableValue, .window], retryingOmissions: true)
 
+    private func reconcileFrame(_ frame: CGRect?, of window: CGWindowID?) {
+        let index = window.flatMap { number in reconciliation.rows.firstIndex { $0.number == number } }
+        switch (index, frame) {
+        case (let index?, let bounds?): reconciliation.rows[index].frame = bounds
+        default: break
+        }
+    }
+
     func place(_ element: Element, at frame: CGRect, among windowRecords: IdentifiedArrayOf<WindowRecord>, policy: ActionPolicy) async throws(AutomationError) -> ActionStep.PlannedStep {
         let displays = await Display.screens()
         let read = try await AutomationError.catching { try await element.snapshot(Self.placeRequest) }
@@ -47,7 +55,7 @@ extension ApplicationSession {
             case (nil, let number?): number
             }
         let owned: CGWindowID? =
-            switch (element.owner ?? element.process)?.pid {
+            switch element.applicationProcess?.pid {
             case instance.process.pid?: window
             default: nil
             }
@@ -73,11 +81,14 @@ extension ApplicationSession {
             arrangement.histories[number, default: WindowHistory(from: initial, in: display.usableBounds)].record(after, after: initial)
         case (_, _, _, _): ()
         }
-        return switch (written, observed, restored) {
-        case (.success(let after), _, _): ActionStep.PlannedStep(window: named, plan: .proven(.value), frame: after, restored: restored)
-        case (.failure(let failure), nil, nil): throw failure
-        case (.failure(let failure), _, _): ActionStep.PlannedStep(window: named, plan: .proven(.unanswered), tried: [.accessibility(failure)], frame: observed, restored: restored)
-        }
+        let result: ActionStep.PlannedStep =
+            switch (written, observed, restored) {
+            case (.success(let after), _, _): .init(window: named, plan: .proven(.value), frame: after, restored: restored)
+            case (.failure(let failure), nil, nil): throw failure
+            case (.failure(let failure), _, _): .init(window: named, plan: .proven(.unanswered), tried: [.accessibility(failure)], frame: observed, restored: restored)
+            }
+        reconcileFrame(result.frame, of: owned)
+        return result
     }
 
     func applyArrangement(
@@ -140,6 +151,10 @@ extension ApplicationSession {
             arrangement.histories[number, default: WindowHistory(from: initial, in: display.usableBounds)].record(settled, after: initial)
         case (let next?, .some, _): arrangement = next
         case (_, _, _): ()
+        }
+        switch current {
+        case .success: reconcileFrame(reached.frame, of: number)
+        case .failure: break
         }
         return ActionStep.StepOutcome(
             proof: reached.failure == nil ? .value : .unanswered, frame: reached.frame, route: .accessibility, tried: reached.failure.map { [.accessibility($0)] } ?? [], restored: restored)

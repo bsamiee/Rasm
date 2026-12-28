@@ -197,6 +197,10 @@ extension ActionStep {
 
 extension ActionStep.Planner {
     func write(_ value: AttributeScalar, requested: AttributeScalar, stepping: Double?) async throws(AutomationError) -> ActionStep.PlannedStep {
+        switch (read.role, value) {
+        case (.textField?, .text) where !asyncValueWrite && read.actions.contains(.confirm): _ = try await element.requestKeyboardFocus(within: session.policy.lineageLimit)
+        default: break
+        }
         let expected = expecting(value, before: shown)
         let encoded: AttributeValue<Element> =
             switch value {

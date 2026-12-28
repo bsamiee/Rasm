@@ -44,16 +44,15 @@ it.effect.each(['Inspect', 'Act refresh'] as const)('%s reads only the known con
             client: { act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'value' }))], state: instance.state, released: [] }) },
         });
         yield* call('applications', { action: 'open', application: instance.instance });
-        yield* Ref.set(scopes, []);
         yield* operation === 'Inspect' ? call('inspect', { in: draft.ref }) : call('act', { steps: [{ at: subject.ref, to: 'Hello' }] });
-        assert.deepStrictEqual(yield* Ref.get(scopes), [{ _tag: 'container', ref: draft.ref }]);
+        assert.deepStrictEqual(yield* Ref.get(scopes), [{ _tag: 'application' }, { _tag: 'container', ref: draft.ref }]);
     }),
 );
 
 it.effect('keeps a newer container when an older application-wide read arrives later', () =>
     Effect.gen(function* () {
         const reads = yield* Ref.make({ sequence: 10, elements: [container(1, 'main', { title: 'Canvas', children: [control(21, 'new', { text: 'New' })] })] });
-        const { run } = yield* open({ read: (scope) => (scope._tag === 'menus' ? Effect.succeed({ sequence: 0, elements: [] }) : Ref.get(reads)) });
+        const { run } = yield* open({ read: () => Ref.get(reads) });
         yield* run(target.read());
         yield* Ref.set(reads, { sequence: 4, elements: [container(1, 'main', { title: 'Canvas', children: [control(22, 'old', { text: 'Old' })] }), container(3, 'sidebar', { title: 'Layers', children: [] })] });
         const { value } = yield* run(target.read());
@@ -68,7 +67,7 @@ it.effect.each([
 ])('retains an unseen reference only when a later container read is truncated ($truncated)', ({ truncated, expected }) =>
     Effect.gen(function* () {
         const reads = yield* Ref.make({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'lost', { text: 'Layer 1' }), control(3, 'visible', { text: 'Layer 2' })] })] });
-        const { run } = yield* open({ read: (scope) => (scope._tag === 'menus' ? Effect.succeed({ sequence: 0, elements: [] }) : Ref.get(reads)) });
+        const { run } = yield* open({ read: () => Ref.get(reads) });
         yield* run(target.read());
         yield* Ref.set(reads, { sequence: 2, elements: [container(1, 'main', { title: 'Canvas', children: [control(3, 'visible', { text: 'Layer 2' })], truncated })] });
         const { value } = yield* run(target.read());
@@ -111,7 +110,7 @@ it.effect('keeps a container a close older than its read names, and refuses its 
 it.effect('follows a reference of a closed container to the same control once the container opens again', () =>
     Effect.gen(function* () {
         const reads = yield* Ref.make({ sequence: 8, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'draw', { text: 'Draw' })] })] });
-        const { run } = yield* open({ read: (scope) => (scope._tag === 'menus' ? Effect.succeed({ sequence: 8, elements: [] }) : Ref.get(reads)) });
+        const { run } = yield* open({ read: () => Ref.get(reads) });
         const { value } = yield* run(target.read());
         yield* run(Handle.use((handle) => handle.set(ApplicationInterface.Current, Option.some(value.close({ sequence: 9, ref: 1, facts: ['closed'] })))));
         yield* Ref.set(reads, { sequence: 10, elements: [container(11, 'main', { title: 'Canvas', children: [control(12, 'draw', { text: 'Draw' })] })] });
@@ -232,7 +231,7 @@ it.effect('expands unread menu bar items and submenus along a label path without
         const { run } = yield* open({
             read: (scope) =>
                 Match.value(scope).pipe(
-                    Match.tag('menus', () => ({ sequence: 1, elements: [bar] })),
+                    Match.tag('application', () => ({ sequence: 1, elements: [bar] })),
                     Match.tag('menu', ({ ref }) => menus.get(ref) ?? { sequence: 1, elements: [] }),
                     Match.orElse(() => ({ sequence: 1, elements: [] })),
                     Effect.succeed,
@@ -259,8 +258,7 @@ it.effect('expands a menu bar opener even when an empty menu container already e
         const { run } = yield* open({
             read: (scope) =>
                 Match.value(scope).pipe(
-                    Match.tag('application', () => ({ sequence: 1, elements: [main] })),
-                    Match.tag('menus', () => ({ sequence: 1, elements: [bar] })),
+                    Match.tag('application', () => ({ sequence: 1, elements: [main, bar] })),
                     Match.when({ _tag: 'menu', ref: 11 }, () => ({ sequence: 2, elements: [populated] })),
                     Match.orElse(() => ({ sequence: 1, elements: [] })),
                     Effect.succeed,

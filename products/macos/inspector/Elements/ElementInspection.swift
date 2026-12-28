@@ -8,7 +8,6 @@ internal import Foundation
 nonisolated struct ElementInspection: Sendable {
     enum Request: Sendable {
         case refresh
-        case capabilities
         case attribute(NSAccessibility.Attribute, offset: Int = 0)
         case parameter(NSAccessibility.ParameterizedAttribute, [String], @Sendable (Element, Duration) async throws(AccessibilityError) -> AttributeValue<Element>)
     }
@@ -86,7 +85,6 @@ nonisolated struct ElementInspection: Sendable {
 
     private(set) var refreshed: ElementSnapshot<Element>?
     private(set) var attribute: (name: NSAccessibility.Attribute, graph: Hierarchy<Element>)?
-    private(set) var capabilities: ElementMetadata?
     private(set) var response: (name: NSAccessibility.ParameterizedAttribute, arguments: [String], value: AttributeValue<Element>)?
 
     // --- [READING]
@@ -103,8 +101,10 @@ nonisolated struct ElementInspection: Sendable {
         var next = self
         switch request {
         case .refresh:
-            let reading = await snapshot(HierarchyCapture.attributes)
+            let reading = await snapshot(HierarchyCapture.attributes, details: HierarchyCapture.capabilities)
             next.refreshed = try? reading.get()
+            next.attribute = nil
+            next.response = nil
             return (next, reading)
         case .attribute(let name, let offset):
             let offsets: [NSAccessibility.Attribute: Int] =
@@ -118,10 +118,6 @@ nonisolated struct ElementInspection: Sendable {
                     excludingProtectedContent: true, checkingSettable: [name]))
             next.attribute = (name, graph)
             return (next, graph.rootReading)
-        case .capabilities:
-            let evidence = await snapshot(details: [.attributeNames, .parameterizedAttributes, .actionDescriptions, .settableValue])
-            next.capabilities = try? evidence.get().metadata
-            return (next, evidence)
         case .parameter(let name, let arguments, let read):
             let before = await snapshot()
             switch before {

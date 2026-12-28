@@ -69,7 +69,7 @@ internal import Processes
     private var grants: Set<Permission> = []
     @ObservationIgnored private var pendingFocus: Element?
     private var registrations: [Element: String] = [:]
-    private var change: NSAccessibility.Notification?
+    private(set) var change: (name: NSAccessibility.Notification, received: ContinuousClock.Instant)?
     @ObservationIgnored private var client: AccessibilityClient?
     @ObservationIgnored private var applicationChanges: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var minimizedWindow = false
@@ -81,7 +81,7 @@ internal import Processes
     var allowed: Bool { unrestricted || grants.contains(permission) }
     var pointerScope: ProcessInstance? { unrestricted ? nil : host }
     var observation: String? {
-        let messages = [change.map { "Latest change · " + $0.rawValue }, containingWindow.issue].compactMap(\.self) + registrations.values.sorted()
+        let messages = [containingWindow.issue].compactMap(\.self) + registrations.values.sorted()
         return switch row {
         case let item? where destroyed.contains(item.element): "Element removed. Live reads are unavailable."
         case .some where removed: "Containing window closed. Live reads are unavailable."
@@ -165,6 +165,11 @@ internal import Processes
         }
     }
 
+    func stop() {
+        highlights = false
+        reset(to: nil, host: nil)
+    }
+
     // --- [SELECTION]
 
     func focus() {
@@ -188,7 +193,10 @@ internal import Processes
                 case let point?:
                     let origin = try scope.map { process throws(AccessibilityError) in try client.application(process) } ?? client.systemWide
                     let hit = try await origin.withMessagingTimeout(Self.timeout).element(at: point, priority: .high)
-                    return hit?.process?.pid == ProcessInfo.processInfo.processIdentifier ? nil : hit
+                    switch hit?.applicationProcess?.pid {
+                    case ProcessInfo.processInfo.processIdentifier?: return nil
+                    default: return hit
+                    }
                 case nil: return nil
                 }
             }
@@ -257,22 +265,22 @@ internal import Processes
         request(pick: pick, resolve) { target in
             switch target {
             case let target?: self.reveal(target, host: host)
+            case nil where pick != nil: self.present(.failure("No control found. Move the pointer outside Inspector and keep it over a control until the countdown ends."))
             case nil: self.present(.failure("No accessibility element found."))
             }
         }
     }
 
     private func reveal(_ target: Element, host: ProcessInstance?) {
-        switch row {
+        let existing = outline.rows.first { !$0.item.isLink && $0.item.element == target }
+        switch existing {
         case _ where destroyed.contains(target): present(.failure("Element removed."))
-        case let current? where current.element == target: direct(current.ancestor ?? current.id)
-        default:
-            switch outline.rows.first(where: { entry in entry.item.element == target && !entry.item.isLink }) {
-            case let existing?: direct(existing.id)
-            case nil:
-                reset(to: target, host: host)
-                directedSelection = selection
-            }
+        case let current?:
+            direct(current.id)
+            capture(reloadable, reloading: true, explicit: false)
+        case nil:
+            reset(to: target, host: host ?? target.applicationProcess)
+            directedSelection = selection
         }
     }
 
@@ -363,7 +371,7 @@ internal import Processes
     private func capture(_ target: Row?, children: Range<Int>? = nil, reloading: Bool = false, explicit: Bool = true) {
         switch (target, client) {
         case (let row?, let client?):
-            let page = children ?? (explicit || row.id == root?.id ? firstPage(for: row) : nil)
+            let page = children ?? (explicit || row.id == root?.id || row.capture?.page != nil ? firstPage(for: row) : nil)
             request(explicit: explicit) { [destroyed] () async throws(AccessibilityError) in
                 try await HierarchyCapture.read(row.element, client: client, reusing: reloading ? nil : row.capture, children: page, excluding: destroyed, timeout: Self.timeout)
             } apply: { reading in
@@ -402,12 +410,17 @@ internal import Processes
         case (.refresh, let row?) where row.capture == nil: reload()
         case (_, let row?) where canRead:
             followsFocus = false
+            let started = ContinuousClock.now
             request { [details] () async throws(AccessibilityError) in
                 try await details.reading(operation, from: row.element, timeout: Self.timeout)
             } apply: { details, evidence in
                 switch evidence {
                 case .success(let snapshot) where snapshot.canDisclose:
                     self.details = details
+                    switch operation {
+                    case .refresh where self.change.map({ $0.received < started }) == true: self.change = nil
+                    default: break
+                    }
                     AccessibilityNotification.Announcement("Element detail updated.").post()
                 default:
                     self.reconcile([row.element: evidence])
@@ -518,7 +531,7 @@ internal import Processes
         }
         switch exited {
         case let process? where !Task.isCancelled && source == target.source && exitTarget.processes.contains(process):
-            reset(to: nil, host: nil)
+            stop()
             notice = .failure("The inspected process exited.")
         default: return
         }
@@ -538,7 +551,7 @@ internal import Processes
 
     private func observe(_ subject: Element, selected: Element, window: Bool, token: UUID) async {
         let geometry: [NSAccessibility.Notification] = window ? [.windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized] : [.moved, .resized]
-        let names = geometry + [.uiElementDestroyed] + [NSAccessibility.Notification.titleChanged, .valueChanged].filter { _ in subject == selected }
+        let names = geometry + [.uiElementDestroyed] + [NSAccessibility.Notification.titleChanged, .valueChanged, .selectedTextChanged].filter { _ in subject == selected }
         do throws(AccessibilityError) {
             try requireSelection(token)
             try await subject.withMessagingTimeout(Self.observationTimeout).withNotifications(names) { updates async throws(AccessibilityError) in
@@ -574,7 +587,7 @@ internal import Processes
                         minimizedWindow = false
                         visibilityChanged()
                     default:
-                        change = event.name
+                        change = (event.name, .now)
                         visibilityChanged()
                     }
                 }
@@ -620,9 +633,18 @@ internal import Processes
         visibilityChanged()
     }
 
+    func windowChanged(_ event: WindowEvent, _: WindowState) {
+        switch event {
+        case .miniaturized, .willClose: highlights = false
+        case .screenParametersChanged, .activeSpaceChanged: displayChanged()
+        default: break
+        }
+    }
+
     func applicationVisibilityChanged(_ notification: Notification) {
         let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         switch application?.processIdentifier {
+        case ProcessInfo.processInfo.processIdentifier? where application?.isHidden == true: highlights = false
         case let pid? where pid == host?.pid || pid == highlighted?.element.process?.pid || pid == containingWindow.element?.process?.pid: displayChanged()
         default: return
         }
@@ -678,6 +700,6 @@ internal import Processes
         applicationChanges.take()?.finish()
         grants = []
         notice = nil
-        reset(to: nil, host: nil)
+        stop()
     }
 }

@@ -84,10 +84,14 @@ it.effect('refuses a departed instance after restart even when the same PID runs
     }),
 );
 
-it.effect('targets a running instance by instance id without launching and activates when asked', () =>
+it.effect('repeats only the unanswered outline read when attaching to a running instance', () =>
     Effect.gen(function* () {
         const activations = yield* Ref.make<readonly string[]>([]);
-        const { call } = yield* open({ read: () => Effect.succeed({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [] })] }), client: { activate: ({ instance: id }) => Ref.update(activations, Array.append(id)).pipe(Effect.as({ _tag: 'foreground' as const })) } });
+        const first = yield* Ref.make(true);
+        const { call } = yield* open({
+            read: () => Effect.fail(AutomationError.of({ _tag: 'unanswered' }, 'attach')).pipe(Effect.when(Ref.getAndSet(first, false)), Effect.as({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [] })] })),
+            client: { activate: ({ instance: id }) => Ref.update(activations, Array.append(id)).pipe(Effect.as({ _tag: 'foreground' as const })) },
+        });
         const { value } = yield* call('applications', { action: 'open', application: instance.instance, activate: true, new: false });
         assert.deepStrictEqual(value, { target: instance.instance, activation: { _tag: 'foreground' }, tree: { sequence: 1, elements: [{ ref: 1, kind: 'window', title: 'Canvas' }] } });
         assert.deepStrictEqual(yield* Ref.get(activations), [instance.instance]);

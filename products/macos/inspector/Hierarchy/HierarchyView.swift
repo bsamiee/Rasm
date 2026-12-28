@@ -45,6 +45,12 @@ struct HierarchyView: View {
     private var treeHeader: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
+                switch inspection.root?.snapshot?.role {
+                case .application? where inspection.selected == inspection.root?.id: EmptyView()
+                default:
+                    Button("Application Root", systemImage: "arrow.backward") { inspection.open(inspection.host) }.labelStyle(.iconOnly).disabled(inspection.host == nil || inspection.busy).help(
+                        "Return to the application hierarchy")
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     let process = inspection.host ?? inspection.root?.element.process
                     Text(inspection.application?.displayName ?? process.map { "PID \($0.pid)" } ?? "System scope").font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
@@ -53,6 +59,10 @@ struct HierarchyView: View {
                 }
                 Spacer()
                 Button("Reload Branch", systemImage: "arrow.clockwise", action: inspection.reload).labelStyle(.iconOnly).help("Capture this branch again").disabled(!inspection.canReload)
+                switch inspection.busy {
+                case false: Button("Stop Inspecting", action: inspection.stop).keyboardShortcut(.cancelAction).help("Clear the selection, stop following focus and remove highlights (Esc)")
+                case true: EmptyView()
+                }
             }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -102,7 +112,7 @@ struct HierarchyView: View {
                     default: inspection.select(selected)
                     }
                 }
-            ) { ForEach(rows) { entry in row(entry, opened: opened.contains(entry.id)).tag(entry.id) } }.listStyle(.inset).alternatingRowBackgrounds().overlay {
+            ) { ForEach(rows) { entry in row(entry, opened: opened.contains(entry.id)).tag(entry.id) } }.listStyle(.inset).overlay {
                 switch rows.isEmpty {
                 case true: ContentUnavailableView.search(text: treeQuery)
                 case false: EmptyView()
@@ -140,7 +150,7 @@ struct HierarchyView: View {
             switch entry.item.preview {
             case _ where removed: "Removed"
             case .failure: "Unavailable"
-            case _ where capture?.isIncomplete == true: "Incomplete"
+            case _ where capture?.isIncomplete == true: "Partial"
             default: nil
             }
         let link: String? =
@@ -188,7 +198,9 @@ struct HierarchyView: View {
             default: EmptyView()
             }
         }.padding(.leading, min(CGFloat(entry.depth) * 14, 84)).padding(.vertical, 2).contentShape(.rect).help(tooltip).accessibilityElement(children: .contain).accessibilityLabel(spoken)
-            .accessibilityValue(disclosureState).accessibilityFocused($spokenRow, equals: entry.id).onHoverIntent(isPaused: phase != .active) { inside in inspection.hover(entry.id, inside: inside) }
+            .accessibilityValue(disclosureState).accessibilityAction { inspection.select(entry.id) }.accessibilityFocused($spokenRow, equals: entry.id).onHoverIntent(isPaused: phase != .active) {
+                inside in inspection.hover(entry.id, inside: inside)
+            }
     }
 
     @ViewBuilder private func disclosure(_ entry: Outline<Inspection.Row>.Row, opened: Bool, canExpand: Bool) -> some View {
@@ -247,7 +259,7 @@ extension ElementSnapshot where Reference == Element {
     var heading: String? {
         switch canDisclose {
         case false: "Content withheld"
-        case true: [NSAccessibility.Attribute.title, .description, .identifier].lazy.compactMap { self.text($0) }.first { !$0.isEmpty } ?? role?.rawValue
+        case true: [NSAccessibility.Attribute.title, .description, .identifier, .roleDescription].lazy.compactMap { self.text($0) }.first { !$0.isEmpty } ?? role?.rawValue
         }
     }
 

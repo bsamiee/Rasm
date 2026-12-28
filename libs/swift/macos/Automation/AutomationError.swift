@@ -81,7 +81,9 @@ public import WindowServer
     public var recoverySuggestion: String? {
         switch self {
         case .noBackingStore: "Bring the window onto an active display or Space before capturing it."
-        case .noChangeSeen: "No interface change was observed after posting the input. Press the element by reference or use the application’s scripting interface."
+        case .notOpen: "Read the nearest open container or application again. Resolve the current window or control before acting."
+        case .unanswered: "Narrow the read to the affected window or control and check whether the application is responding."
+        case .unansweredMayHaveRun, .noChangeSeen: "The input may have taken effect. Read the affected value or window before repeating the action."
         case .outsideWindow: "Aim at a point inside a window the target draws, or press the element by reference."
         case .startsWindowDrag:
             "The point lies on a title bar, toolbar background, or window edge, where a press starts the window server's own drag; move or size the window by pressing it with to [[x, y], [width, height]], or press a control by reference."

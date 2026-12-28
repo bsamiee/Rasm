@@ -34,7 +34,11 @@ nonisolated struct HierarchyCapture: Sendable {
         let previews: [Element: Result<ElementSnapshot<Element>, AccessibilityError>]
     }
 
-    static let attributes = preview.attributes + [.roleDescription, .value, .help, .enabled, .focused, .selected, .position, .size]
+    static let attributes: [NSAccessibility.Attribute] = [
+        .value, .valueDescription, .selectedText, .selectedTextRange, .numberOfCharacters, .placeholderValue, .role, .title, .identifier, .roleDescription, .description, .help, .position, .size,
+        .enabled, .focused, .selected, .expanded, .minValue, .maxValue
+    ]
+    static let capabilities: ElementSnapshotRequest.Details = [.attributeNames, .parameterizedAttributes, .actionDescriptions, .settableValue]
     static let pageSize = 24
     static let rowLimit = 600
 
@@ -65,15 +69,15 @@ nonisolated struct HierarchyCapture: Sendable {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         let offset = children?.lowerBound ?? 0
         let limit = children?.count ?? 0
-        let fields: [NSAccessibility.Attribute] =
+        let (fields, details): ([NSAccessibility.Attribute], ElementSnapshotRequest.Details) =
             switch cached {
-            case nil: attributes
-            case .some: []
+            case nil: (attributes, capabilities)
+            case .some: ([], [])
             }
         let graph = try await element.hierarchy(
             .init(
                 attributes: fields, maxDepth: 0, maxNodes: 1, maxArrayCount: max(pageSize, limit), maxBoundaryReferences: limit, arrayOffsets: [.children: offset], timeout: remaining(until: deadline),
-                excludingProtectedContent: true))
+                excludingProtectedContent: true, details: details))
         let current = Self(graph: graph, sample: graph.rootReading, page: nil)
         return switch current.sample {
         case .success(let snapshot) where snapshot.canDisclose && limit > 0 && (cached != nil || current.isBranch):

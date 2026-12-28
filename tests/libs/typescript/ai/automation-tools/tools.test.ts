@@ -23,7 +23,7 @@ const canvas = container(1, '["AXWindow","Canvas"]', {
     ],
 });
 const drawing = Effect.fnUntraced(function* (client: NonNullable<Parameters<typeof open>[0]>['client'] = {}) {
-    const application = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'menus' ? { sequence: 0, elements: [] } : { sequence: 1, elements: [canvas] }), client });
+    const application = yield* open({ read: () => Effect.succeed({ sequence: 1, elements: [canvas] }), client });
     return { ...application, opened: yield* application.call('applications', { action: 'open', application: instance.instance }) };
 });
 

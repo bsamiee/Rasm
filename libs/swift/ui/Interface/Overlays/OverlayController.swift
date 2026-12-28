@@ -67,7 +67,7 @@ extension Overlay {
     @ObservationIgnored let scope = WindowScope()
     @ObservationIgnored let canvas = ScreenAnchor()
     @ObservationIgnored private(set) weak var hostWindow: NSWindow?
-    @ObservationIgnored private var root: UUID?
+    private var root: UUID?
     @ObservationIgnored private var schedule = OverlaySchedule()
     @ObservationIgnored private var presentations: [Overlay.Presentation.ID: Overlay.Presentation] = [:]
     @ObservationIgnored private var lanes: [Overlay.Lane.ID: LaneContents] = [:]
@@ -187,12 +187,14 @@ extension Overlay {
 
     // --- [INPUT]
 
+    func canMount(from source: UUID) -> Bool { root == nil || root == source }
+
     func mount(_ window: NSWindow?, exposure: OverlaySchedule.Exposure, from source: UUID) {
-        switch root {
-        case nil where window != nil, source:
+        switch canMount(from: source) {
+        case true where window != nil || root != nil:
             (root, hostWindow) = (window.map { _ in source }, window)
             enter { ($0.isAttached, $0.exposure) = (window != nil, exposure) }
-        case nil, .some: break
+        default: break
         }
     }
 

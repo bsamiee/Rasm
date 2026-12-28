@@ -97,7 +97,7 @@ extension ActionStep {
         return switch holding.first(where: { $0.owner == process }) ?? holding.first {
         case let bar? where bar.owner != process:
             switch try await hit(at: point, root: { accessibility.systemWide }) {
-            case let item? where (item.owner ?? item.process)?.pid == process: WindowLanding(bar, element: item, host: bar.number)
+            case let item? where item.applicationProcess?.pid == process: WindowLanding(bar, element: item, host: bar.number)
             default: nil
             }
         case let row? where row.number == drawing || row.number == reported: WindowLanding(row, element: under, host: row.number)

@@ -190,7 +190,7 @@ extension Element {
                 case _ where try await focused.hasAncestor(self, within: budget): return true
                 case _ where try own.0.observedValue != true: return false
                 case _ where try await hasAncestor(focused, within: budget): return true
-                case (_, let surface?) where (surface.owner ?? surface.process) == logical:
+                case (_, let surface?) where surface.applicationProcess == logical:
                     let host = try own.1.observedValue
                     switch (try await surface.role(), host) {
                     case (.sheet, let host?), (.popover, let host?), (.drawer, let host?): return try await surface.hasAncestor(host, within: budget)

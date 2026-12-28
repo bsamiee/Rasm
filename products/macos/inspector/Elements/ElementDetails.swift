@@ -11,7 +11,7 @@ internal import SwiftUI
 struct ElementDetails: View {
     let inspection: Inspection
 
-    var body: some View { ScrollView { DetailContent(selection: inspection.selection).id(inspection.selection) }.environment(inspection).accessibilityLabel("Element details") }
+    var body: some View { ScrollView { DetailContent(selection: inspection.selection) }.id(inspection.selection).environment(inspection).accessibilityLabel("Element details") }
 }
 
 private struct DetailContent: View {
@@ -22,36 +22,41 @@ private struct DetailContent: View {
     var body: some View {
         switch inspection.row {
         case let row?:
-            LazyVStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 header(row)
-                Text("Captured Sample").font(.headline).accessibilityAddTraits(.isHeader)
-                switch inspection.sample {
-                case let graph?: sample(graph)
+                switch inspection.sample?.rootNode {
+                case let node?:
+                    let snapshot = inspection.details.refreshed ?? node.snapshot
+                    capabilities(snapshot.metadata)
+                    inspection.details.attribute.map { read in
+                        GroupBox {
+                            fields(read.graph, attribute: read.name)
+                            switch read.graph.rootNode?.metadata.writability[read.name] {
+                            case .failure(let failure)? where failure.cause == read.graph.rootNode?.error?.cause: EmptyView()
+                            case let writable?: result("Writability", writable) { value in LabeledContent("Writable", value: String(value)) }
+                            case nil: EmptyView()
+                            }
+                        }
+                    }
+                    Divider()
+                    switch inspection.details.refreshed {
+                    case .some:
+                        Text("Refreshed Values").font(.headline).accessibilityAddTraits(.isHeader)
+                        observations(snapshot)
+                        DisclosureGroup("Original Sample") { inspection.sample.map { fields($0) } }
+                    case nil: inspection.sample.map { fields($0) }
+                    }
+                    children(row)
                 case nil:
                     switch (inspection.busy, row.preview) {
                     case (true, _): ProgressView().controlSize(.small)
                     case (_, .failure(let failure)): warning(String(describing: failure.cause))
-                    case (_, .success(let snapshot)) where !snapshot.canDisclose: fields(snapshot)
+                    case (_, .success(let snapshot)) where !snapshot.canDisclose: withheld(snapshot)
                     case _ where inspection.removed: Text("No sample was captured.").foregroundStyle(.secondary)
                     default: Text("Reload the branch to capture this element.").foregroundStyle(.secondary)
                     }
                 }
                 inspection.observation.map { Text($0).font(.caption).foregroundStyle(.secondary) }
-                children(row)
-                inspection.details.refreshed.map { snapshot in
-                    Group {
-                        Text("Refreshed Detail").font(.headline).accessibilityAddTraits(.isHeader)
-                        fields(snapshot)
-                    }
-                }
-                capabilities
-                inspection.details.attribute.map { read in
-                    Group {
-                        Text(read.name.rawValue).font(.headline).accessibilityAddTraits(.isHeader)
-                        read.graph.rootNode?.metadata.writability[read.name].map { writable in result("Writability", writable) { value in LabeledContent("Writable", value: String(value)) } }
-                        sample(read.graph, attribute: read.name)
-                    }
-                }
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
         case nil: ContentUnavailableView("Select an Element", systemImage: "list.bullet.rectangle")
         }
@@ -61,82 +66,132 @@ private struct DetailContent: View {
         VStack(alignment: .leading, spacing: 7) {
             let snapshot = inspection.details.refreshed ?? row.snapshot
             snapshot?.heading.map { Text($0).font(.title2.weight(.semibold)).lineLimit(3).accessibilityAddTraits(.isHeader) }
-            let receiver = row.element.process
             let scope =
-                switch (inspection.host, receiver) {
+                switch (inspection.host, row.element.process) {
                 case (let host?, let process?) where host != process: "Host \(host.pid) · Receiver \(process.pid)"
-                case (_, let process?): "Receiver \(process.pid)"
+                case (_, let process?): "PID \(process.pid)"
                 default: "System scope"
                 }
-            CapturedText(text: "\(scope) · \(row.location)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Text([snapshot?.role?.rawValue, scope, row.location].compactMap(\.self).joined(separator: " · ")).font(.caption.monospacedDigit()).foregroundStyle(.secondary).textSelection(.enabled)
+            switch inspection.change {
+            case let change? where !inspection.removed: Label("Element changed. Refresh for current values.", systemImage: "clock.arrow.circlepath").font(.caption).help(change.name.rawValue)
+            default: EmptyView()
+            }
             HStack {
                 Button("Parent", systemImage: "arrow.up") { inspection.parent(for: selection) }.disabled(inspection.removed && row.id == inspection.root?.id).help("Select the parent element")
-                Button("Open Branch as Root", systemImage: "rectangle.stack") { inspection.openBranch(for: selection) }.disabled(!inspection.canReload).help("Start a new hierarchy at this element")
-                Button("Refresh Detail", systemImage: "arrow.clockwise", action: { inspection.read(.refresh, for: selection) }).disabled(inspection.removed).help(
-                    "Read the current element without replacing the captured sample")
-                Button("Copy Metadata XML", systemImage: "doc.badge.ellipsis") { inspection.copy(.metadata, for: selection) }.disabled(inspection.sample == nil).help(
-                    "Copy captured metadata without labels or values to this Mac")
-                Button("Copy Sample XML", systemImage: "doc.on.clipboard") { inspection.copy(.sample, for: selection) }.disabled(!inspection.canRead).help(
-                    "Copy the captured sample with its labels and values to this Mac")
-            }.controlSize(.small).labelStyle(.iconOnly).disabled(inspection.busy)
+                Button("Refresh", systemImage: "arrow.clockwise") { inspection.read(.refresh, for: selection) }.disabled(inspection.removed).help("Read all capabilities and update the values")
+                Menu("Copy", systemImage: "doc.on.doc") {
+                    Button("Copy Metadata XML") { inspection.copy(.metadata, for: selection) }.disabled(inspection.sample == nil)
+                    Button("Copy Sample XML") { inspection.copy(.sample, for: selection) }.disabled(!inspection.canRead)
+                    Button("Copy Branch Metadata XML") { inspection.copy(.branch, for: selection) }.disabled(!inspection.canRead)
+                }.fixedSize()
+                Button("Open Branch as Root", systemImage: "rectangle.stack") { inspection.openBranch(for: selection) }.labelStyle(.iconOnly).disabled(!inspection.canReload).help(
+                    "Start a hierarchy at this element")
+            }.controlSize(.small).disabled(inspection.busy)
         }
     }
 
     // --- [ATTRIBUTES]
 
-    @ViewBuilder private func sample(_ graph: Hierarchy<Element>, attribute: NSAccessibility.Attribute? = nil) -> some View {
+    @ViewBuilder private func fields(_ graph: Hierarchy<Element>, attribute: NSAccessibility.Attribute? = nil) -> some View {
         switch graph.rootNode {
-        case let node?:
-            Text("Source · \(node.source.rawValue)").font(.caption).foregroundStyle(.secondary)
-            node.error.map { warning(String(describing: $0.cause)) }
-            fields(node.snapshot, attribute: attribute)
+        case let node?: observations(node.snapshot, attribute: attribute, graph: graph)
         case nil: warning("No node was returned.")
-        }
-        switch graph.limits {
-        case []: EmptyView()
-        default: Text("Limits · " + graph.limits.map(\.rawValue).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
         }
     }
 
-    @ViewBuilder private func fields(_ snapshot: ElementSnapshot<Element>, attribute: NSAccessibility.Attribute? = nil) -> some View {
-        switch (snapshot.canDisclose, snapshot.subrole, snapshot.values[.containsProtectedContent]) {
-        case (true, _, _):
-            let selected = snapshot.observations.indices.filter { attribute == nil || snapshot.observations[$0].name == attribute }
-            switch (selected.isEmpty, attribute) {
-            case (true, let name?): warning("\(name.rawValue) was not returned.")
+    @ViewBuilder private func observations(_ snapshot: ElementSnapshot<Element>, attribute: NSAccessibility.Attribute? = nil, graph: Hierarchy<Element>? = nil) -> some View {
+        switch snapshot.canDisclose {
+        case false: withheld(snapshot)
+        case true:
+            let selected = snapshot.observations.enumerated().filter { attribute == nil || $0.element.name == attribute }
+            switch attribute {
+            case let name? where selected.isEmpty: warning("\(name.rawValue) was not returned.")
+            case nil:
+                let failed = selected.filter(\.element.failed)
+                let absent = selected.filter { !$0.element.hasValue && !$0.element.failed }
+                DisclosureGroup("Diagnostics · \(failed.count) failed · \(absent.count) unavailable") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(failed, id: \.element.name) { index, entry in field(entry, explicit: false, failures: snapshot.referenceFailures[index] ?? []) }
+                        switch graph?.rootNode?.error?.cause {
+                        case .accessibility(let status)? where failed.contains(where: { $0.element.observation == .refused(status.code) }): EmptyView()
+                        case let cause?: warning(String(describing: cause))
+                        case nil: EmptyView()
+                        }
+                        graph?.rootNode.map { Text("Source · \($0.source.rawValue)").foregroundStyle(.secondary) }
+                        switch graph?.limits {
+                        case let limits? where !limits.isEmpty: Text("Limits · " + limits.map(\.rawValue).joined(separator: ", "))
+                        default: EmptyView()
+                        }
+                        switch absent.isEmpty {
+                        case false:
+                            DisclosureGroup("Unavailable attributes (\(absent.count))") {
+                                ForEach(absent, id: \.element.name) { index, entry in field(entry, explicit: false, failures: snapshot.referenceFailures[index] ?? []) }
+                            }
+                        case true: EmptyView()
+                        }
+                    }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                }.font(.callout)
             default: EmptyView()
             }
-            ForEach(selected, id: \.self) { index in
-                let field = snapshot.observations[index]
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(field.name.rawValue).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    field.count.map { Text("\($0) reported").font(.caption).foregroundStyle(.secondary) }
-                    field.countError.map { warning("Count unavailable · \($0.cause)") }
-                    field.error.map { warning("Read failed · \($0.cause)") }
-                    switch field.observation {
-                    case .value(.list(let items)) where items.isEmpty && (field.count ?? 0) > 0: Text("No items captured").foregroundStyle(.secondary)
-                    case .value(let value): AttributeView(value: value, offset: field.offset)
-                    case .null: Text("Null")
-                    case .missing: warning("Missing reply")
-                    case .refused(let reason): warning("Refused · \(AccessibilityStatus(reason).name) (\(reason.rawValue))")
-                    case .unanswered: warning("Unanswered")
-                    case .malformed: warning("Malformed reply")
-                    }
-                    switch attribute {
-                    case let name?:
-                        HStack {
-                            switch field.offset {
-                            case 1...: Button("First Page") { inspection.read(.attribute(name), for: selection) }
-                            default: EmptyView()
-                            }
-                            field.nextOffset(requesting: HierarchyCapture.pageSize).map { offset in Button("Next Page") { inspection.read(.attribute(name, offset: offset), for: selection) } }
-                        }.disabled(inspection.busy || !inspection.canRead)
-                    case nil: EmptyView()
-                    }
-                    ForEach(snapshot.referenceFailures[index, default: []].enumerated(), id: \.offset) { _, failure in warning(String(describing: failure.cause)) }
+            ForEach(selected.filter { $0.element.hasValue || attribute != nil }, id: \.element.name) { index, entry in
+                field(entry, explicit: attribute != nil, failures: snapshot.referenceFailures[index] ?? [])
+            }
+        }
+    }
+
+    @ViewBuilder private func field(_ field: ElementSnapshot<Element>.Field, explicit: Bool, failures: [AccessibilityError]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(field.name.rawValue).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                field.count.map { Text("\($0) reported").font(.caption).foregroundStyle(.secondary) }
+                switch field.failed && !explicit {
+                case true:
+                    Button("Retry") { inspection.read(.attribute(field.name), for: selection) }.controlSize(.mini).disabled(inspection.busy || !inspection.canRead).accessibilityLabel(
+                        "Retry \(field.name.rawValue)")
+                default: EmptyView()
                 }
             }
-        case (_, .secureTextField, _), (_, _, .bool(true)?): warning("Protected content")
+            field.countError.map { warning("Count unavailable · \($0.cause)") }
+            field.error.map { warning("Read failed · \($0.cause)") }
+            switch field.observation {
+            case .value(.list(let items)) where items.isEmpty && (field.count ?? 0) > 0: Text("No items captured").foregroundStyle(.secondary)
+            case .value(let value): AttributeView(value: value, offset: field.offset)
+            case .null: Text("Null")
+            case .missing: warning("Missing reply")
+            case .refused(let reason):
+                let status = AccessibilityStatus(reason)
+                let message = "\(status.name) (\(reason.rawValue))"
+                switch reason {
+                case .attributeUnsupported, .noValue: Text(message).foregroundStyle(.secondary)
+                case .failure where explicit:
+                    warning(message)
+                    Text("The app did not return this attribute on its own. Other captured values remain available.").font(.caption)
+                default:
+                    warning(message)
+                    status.recoverySuggestion.map { Text($0).font(.caption) }
+                }
+            case .unanswered: warning("Unanswered")
+            case .malformed: warning("Malformed reply")
+            }
+            switch explicit {
+            case true:
+                HStack {
+                    switch field.offset {
+                    case 1...: Button("First Page") { inspection.read(.attribute(field.name), for: selection) }
+                    default: EmptyView()
+                    }
+                    field.nextOffset(requesting: HierarchyCapture.pageSize).map { offset in Button("Next Page") { inspection.read(.attribute(field.name, offset: offset), for: selection) } }
+                }.disabled(inspection.busy || !inspection.canRead)
+            case false: EmptyView()
+            }
+            ForEach(failures.enumerated(), id: \.offset) { _, error in warning(String(describing: error.cause)) }
+        }
+    }
+
+    @ViewBuilder private func withheld(_ snapshot: ElementSnapshot<Element>) -> some View {
+        switch (snapshot.subrole, snapshot.values[.containsProtectedContent]) {
+        case (.secureTextField, _), (_, .bool(true)?): warning("Protected content")
         default: warning("Content withheld. Protection could not be determined for this sample.")
         }
     }
@@ -165,20 +220,21 @@ private struct DetailContent: View {
 
     // --- [CAPABILITIES]
 
-    @ViewBuilder private var capabilities: some View {
-        let action = inspection.details.capabilities.map { _ in "Refresh Capabilities" } ?? "Read Capabilities"
-        Button(action, systemImage: "list.bullet", action: { inspection.read(.capabilities, for: selection) }).controlSize(.small).disabled(inspection.busy || !inspection.canRead)
-        switch (inspection.canRead, inspection.details.capabilities) {
-        case (true, let report?):
+    @ViewBuilder private func capabilities(_ report: ElementMetadata) -> some View {
+        switch inspection.canRead {
+        case true:
             result("Attributes", report.attributeNames) { names in
                 Menu("Read Attribute (\(names.count))", systemImage: "text.magnifyingglass") {
                     ForEach(names, id: \.self) { name in Button(name.rawValue) { inspection.read(.attribute(name), for: selection) } }
                 }.disabled(names.isEmpty || inspection.busy)
             }
+            switch (inspection.details.refreshed, inspection.sample?.limits.contains(.array)) {
+            case (nil, true?): Button("Load All Capabilities") { inspection.read(.refresh, for: selection) }.disabled(inspection.busy)
+            default: EmptyView()
+            }
             result("Actions", report.actions) { advertised in
-                let names = Set(advertised).sorted { left, right in left.rawValue < right.rawValue }
-                DisclosureGroup("Advertised Actions (\(names.count))") {
-                    ForEach(names, id: \.self) { name in
+                DisclosureGroup("Actions (\(advertised.count))") {
+                    ForEach(advertised, id: \.self) { name in
                         LabeledContent(name.rawValue) {
                             switch report.descriptions?[name] {
                             case .success(let description?)?: CapturedText(text: description)
@@ -191,11 +247,14 @@ private struct DetailContent: View {
                 }
             }
             let writable = "\(NSAccessibility.Attribute.value.rawValue) writable"
-            result(writable, report.settable) { value in LabeledContent(writable, value: String(value)) }
+            switch report.settable {
+            case .failure(let error)? where error.isAbsent: EmptyView()
+            default: result(writable, report.settable) { value in LabeledContent(writable, value: String(value)).font(.caption) }
+            }
             result("Parameterized attributes", report.parameterizedAttributeNames) { names in
                 DisclosureGroup("Parameterized Attributes (\(names.count))") {
-                    ForEach(names, id: \.self) { name in CapturedText(text: name.rawValue) }
                     parameterControls(names)
+                    ForEach(names, id: \.self) { name in CapturedText(text: name.rawValue) }
                 }
             }
         default: EmptyView()
@@ -209,7 +268,12 @@ private struct DetailContent: View {
             let chosen = available.first { $0.id == parameter } ?? fallback
             Picker("Attribute", selection: Binding(get: { chosen.id }, set: { parameter = $0 })) { ForEach(available) { Text($0.id.rawValue).tag($0.id) } }
             ParameterEditor(parameter: chosen, selection: selection).id(chosen.id)
-            inspection.details.response.map { response in
+            inspection.details.response.flatMap { response in
+                switch response.name {
+                case chosen.id: response
+                default: nil
+                }
+            }.map { response in
                 let arguments = response.arguments.joined(separator: ", ")
                 return LabeledContent("\(response.name.rawValue)(\(arguments))") { AttributeView(value: response.value) }
             }
@@ -315,12 +379,32 @@ private struct CapturedText: View {
             let excerpt = text.prefix(256)
             switch excerpt.endIndex {
             case text.startIndex: Text("\"\"").accessibilityLabel("Empty string")
-            case text.endIndex: Text(verbatim: text)
-            default: DisclosureGroup(String(excerpt) + "…") { Text(verbatim: text) }
+            case text.endIndex: Text(verbatim: text).textSelection(.enabled)
+            default: DisclosureGroup(String(excerpt) + "…") { Text(verbatim: text).textSelection(.enabled) }
             }
             Button("Copy to This Mac", systemImage: "doc.on.doc") { [token = inspection.selection] in inspection.copy(.value(text), for: token) }.buttonStyle(.borderless).labelStyle(.iconOnly).help(
                 "Copy this value to this Mac"
             ).disabled(inspection.busy || !inspection.canRead)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ElementSnapshot.Field {
+    fileprivate var failed: Bool {
+        switch observation {
+        case .value(.malformed): true
+        case .null, .refused(.attributeUnsupported), .refused(.noValue), .value: false
+        default: true
+        }
+    }
+
+    fileprivate var hasValue: Bool {
+        switch observation {
+        case .value(.malformed): false
+        case .value: true
+        default: false
         }
     }
 }
