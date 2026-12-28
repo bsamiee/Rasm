@@ -174,24 +174,32 @@ internal sealed record HitMap {
 
     internal Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> Drops(Key pane, SKPoint at, Option<Seq<Key>> source)
         => from over in Hit(pane, at).Head.ToSeq()
-           from target in over.Inits.Rev()
-           from tree in target.Head.Bind(Presented).ToSeq()
-           where !source.Exists(carried => carried == target || (carried.StartsWith(target) && Lift.At(tree, carried).Exists(lift => Lift.At(tree, target) == Some(lift))))
-           from layout in tree.Index.Find(target).ToSeq()
-           from drop in layout.Drop.ToSeq()
-           let child = Item(tree, target, over) || over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1)))
-           from frame in (child.Bind(held => tree.Frame(held.Path)) | tree.Frame(target)).ToSeq()
-           from placement in layout.View.MainAxis.Match(
+           from taker in Takers(over)
+           let target = taker.Layout.Path
+           where !source.Exists(carried => carried == target || (carried.StartsWith(target) && Lift.At(taker.Tree, carried).Exists(lift => Lift.At(taker.Tree, target) == Some(lift))))
+           from frame in (taker.Child.Bind(child => taker.Tree.Frame(child.Path)) | taker.Tree.Frame(target)).ToSeq()
+           from placement in taker.Layout.View.MainAxis.Match(
                Some: axis => Some(Placement.At(axis.Of(frame.Size) > 0f
                    ? Fraction.Clamped((axis.Of(at) - axis.Of(frame.Location)) / axis.Of(frame.Size))
-                   : Fraction.Half, drop.Nests)),
+                   : Fraction.Half, taker.Drop.Nests)),
                None: static () => Some(Placement.Inside)).ToSeq()
-           select (Target: target, Drop: drop, Child: child.Bind(static held => held.View.Key), Placement: placement);
+           select (Target: target, taker.Drop, Child: taker.Child.Bind(static held => held.View.Key), Placement: placement);
 
-    private static Option<LayoutNode> Item(PaneTree tree, Seq<Key> target, Seq<Key> over)
-        => over.Inits.Filter(path => path.Count >= target.Count).Choose(tree.Index.Find)
-            .Choose(node => node.View.Behavior.Interaction.Bind(held => held is Interaction.Choose choose ? new ChoiceTiles(choose, node).Under(over) : None))
-            .Head.Map(static tile => tile.Layout);
+    internal Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> Pastes(Seq<Key> focus)
+        => Takers(focus).Map(static taker => (Target: taker.Layout.Path, taker.Drop,
+            Child: taker.Item.Map(static item => item.Key) || taker.Choices.Choose(static tiles => tiles.Leading()).Head || taker.Child.Bind(static held => held.View.Key),
+            Placement: Placement.Inside));
+
+    private Seq<(PaneTree Tree, LayoutNode Layout, Drop Drop, Seq<ChoiceTiles> Choices, Option<(Key Key, LayoutNode Layout)> Item, Option<LayoutNode> Child)> Takers(Seq<Key> over)
+        => from target in over.Inits.Rev()
+           from tree in target.Head.Bind(Presented).ToSeq()
+           from layout in tree.Index.Find(target).ToSeq()
+           from drop in layout.Drop.ToSeq()
+           let choices = over.Inits.Filter(path => path.Count >= target.Count).Choose(tree.Index.Find)
+               .Choose(static node => node.View.Behavior.Interaction.Bind(held => held is Interaction.Choose choose ? Some(new ChoiceTiles(choose, node)) : None)).Strict()
+           let item = choices.Choose(tiles => tiles.Under(over)).Head
+           select (Tree: tree, Layout: layout, Drop: drop, Choices: choices, Item: item,
+               Child: item.Map(static held => held.Layout) || over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
