@@ -94,16 +94,16 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Search {
-    public static IO<Seq<(int First, int Second)>> Overlaps(Sets<BoundingBox> boxes, double distance)
-        => IO.lift(Fault.Unless(distance is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, distance)).Bind(_ => boxes switch {
-            Sets<BoundingBox>.Within within => Planted(within.Items)
-                .Bind(tree => Collected(tree.Count > 0, found => tree.SearchOverlaps(distance, found, tag: null), static found => (First: found.Id, Second: found.IdB))),
-            Sets<BoundingBox>.Between between => from first in Planted(between.First)
-                                                 from second in Planted(between.Second)
-                                                 from pairs in Collected(first.Count > 0 && second.Count > 0, found => RTree.SearchOverlaps(first, second, distance, found),
-                                                     static found => (First: found.Id, Second: found.IdB))
-                                                 select pairs,
-        }).Bracket();
+    public static IO<Seq<(int First, int Second)>> Overlaps(Seq<BoundingBox> boxes, double distance, Option<Seq<BoundingBox>> against = default)
+        => (from valid in IO.lift(Fault.Unless(distance is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, distance))
+            from tree in Planted(boxes)
+            from other in against.Traverse(Planted).As()
+            from pairs in Collected(tree.Count > 0 && other.ForAll(static held => held.Count > 0),
+                found => other.Match(
+                    Some: held => RTree.SearchOverlaps(tree, held, distance, found),
+                    None: () => tree.SearchOverlaps(distance, found, tag: null)),
+                static found => (First: found.Id, Second: found.IdB))
+            select pairs).Bracket();
 
     public static IO<Seq<Seq<int>>> Within(Seq<BoundingBox> boxes, Seq<SearchRegion> regions)
         => Planted(boxes).Bind(tree => Calls.Each(regions.Map((region, index) => region switch {

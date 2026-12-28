@@ -16,6 +16,6 @@ public sealed record ContactLines : IOperation<(Seq<PlacedMesh> Subject, Seq<Pla
 
     private static IO<Seq<Curve>> Between(Conditions conditions, Seq<Mesh> subject, PlacedMesh neighbor)
         => (from body in Scopes.Acquired(neighbor.Joined(conditions.Tolerances))
-            from crossed in new MeshCrossing { Overlaps = true }.Run(conditions, new Sets<Mesh>.Between(subject, [body]))
+            from crossed in new MeshCrossing { Overlaps = true }.Run(conditions, new Operands<Mesh>(subject, Seq(body)))
             select toSeq(crossed.Geometry.OfType<Curve>()).Strict()).Bracket();
 }
