@@ -6,7 +6,7 @@ from functools import partial
 from typing import Literal
 
 import bpy
-from expression import Ok, option
+from expression import Error, Ok, option
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
@@ -26,19 +26,21 @@ def build_id[B: bpy.types.ID, T](made: Outcome[B], fill: Callable[[B], Outcome[T
 
     def filled(block: B) -> Outcome[T]:
         with ExitStack() as rollback:
-            rollback.callback((bpy.data if data is None else data).batch_remove, ids=(block,))
+            rollback.callback(remove_ids, (block,), data=data)
             return commit(fill(block), rollback, scope)
 
     return made.bind(filled)
 
 
 def remove_ids(blocks: tuple[bpy.types.ID, ...], *, data: bpy.types.BlendData | None = None) -> Outcome[int]:
-    """Removes blocks in one `batch_remove`, returning their count."""
-    return (
-        (catch((bpy.data if data is None else data).batch_remove, exception=RuntimeError)(ids=blocks) if blocks else Ok(None))
-        .map(lambda _: len(blocks))
-        .map_error(partial(Fault.of, BlenderReason.REFUSED, blocks))
-    )
+    """Returns the count of data-blocks it removed together, a fault before any goes when an undo or a file load has freed one, as Blender crashes on a freed one."""
+    try:
+        present = {block.session_uid: block for block in blocks}
+        if present:
+            (bpy.data if data is None else data).batch_remove(ids=tuple(present.values()))
+        return Ok(len(present))
+    except (ReferenceError, RuntimeError) as error:
+        return Error(Fault.of(BlenderReason.REFUSED, blocks, error))
 
 
 def rename_id(

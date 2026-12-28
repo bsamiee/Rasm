@@ -9,7 +9,6 @@ from typing import Literal
 import bpy
 from expression import Error, NOTHING, Ok, Some
 import gpu
-import msgspec
 import numpy
 import PyOpenColorIO
 import pytest
@@ -19,6 +18,7 @@ from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.plugin import BlendFile
 from rasm.blender_host.scenes import add_file_output
 from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.proxies import use_original, use_proxy
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
@@ -26,8 +26,8 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Reason
 from rasm.render.errors import OutputReason
-from rasm.render.formats.images import code_step, OutputFormat, rounds_straight
-from rasm.render.formats.video import validate_hdr_video, VideoFormat
+from rasm.render.execution.preflight import preflight_scene
+from rasm.render.formats.images import OutputFormat
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.resolution.overscan import base_framing, FrameSize
 from rasm.render.resolution.regions import capacity, Framing, RenderRegion, Whole
@@ -191,21 +191,18 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
 def test_output_format_exr_policy(output: Output, file_format: str, depth: str, codec: str, *, layered: bool) -> None:
     """Apply depth, codec, and multipart policy per output class."""
     fmt = settled(OutputFormat.exr(output, layered=layered))
-    assert (fmt.file_format, fmt.color_depth, fmt.exr_codec, fmt.layered) == (file_format, depth, codec, layered)
-    assert fmt.use_exr_interleave is (False if layered else msgspec.UNSET)
+    assert (fmt.file_format, fmt.values["color_depth"], fmt.values["exr_codec"], fmt.layered) == (file_format, depth, codec, layered)
+    assert fmt.values.get("use_exr_interleave") is (False if layered else None)
 
 
 def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.Scene) -> None:
-    """Refuse preview EXR and read back native FFmpeg settings."""
+    """Refuse preview EXR, and an HDR movie in a codec that cannot hold it."""
     refused(OutputFormat.exr(Output.PREVIEW, layered=False), Reason.OUTSIDE)
     scene.render.image_settings.media_type = "VIDEO"
     scene.render.image_settings.color_depth = "8"
-    ffmpeg = scene.render.ffmpeg
-    settled(VideoFormat(format="MPEG4", codec="H264", gopsize=7, encoder="SOFTWARE").applied(ffmpeg))
-    stored = VideoFormat.stored(ffmpeg)
-    assert (stored.format, stored.codec, stored.gopsize, stored.encoder) == ("MPEG4", "H264", 7, "SOFTWARE")
+    settled(write(scene.render.ffmpeg, {"format": "MPEG4", "codec": "H264", "encoder": "SOFTWARE"}))
     expected = Error(OutputReason.UNSUPPORTED_FORMAT) if scene.view_settings.is_hdr else Ok(None)
-    assert validate_hdr_video(scene).map_error(lambda faults: faults[0].reason) == expected
+    assert preflight_scene(scene).map_error(lambda faults: faults[0].reason) == expected
 
 
 def test_output_format_held_restoration_and_proxies(scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
@@ -215,14 +212,14 @@ def test_output_format_held_restoration_and_proxies(scene: bpy.types.Scene, tmp_
     settings.file_format = "PNG"
     settings.color_mode = "RGBA"
     settings.color_depth = "8"
-    assert code_step(settings) == pytest.approx(1.0 / 255.0)
-    assert rounds_straight(settings)
+    assert OutputFormat.stored(settings).code_step == pytest.approx(1.0 / 255.0)
+    assert OutputFormat.stored(settings).rounds_straight
 
     with data.held(settings) as applied:
         settled(applied)
         assert scene.render.image_settings.file_format == "OPEN_EXR"
-        assert code_step(settings) == 0.0
-        assert not rounds_straight(settings)
+        assert OutputFormat.stored(settings).code_step == 0.0
+        assert not OutputFormat.stored(settings).rounds_straight
     assert (scene.render.image_settings.file_format, scene.render.image_settings.color_depth) == ("PNG", "8")
 
     src = tmp_path / "plate.png"

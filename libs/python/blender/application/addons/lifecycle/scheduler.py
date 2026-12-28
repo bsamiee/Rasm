@@ -61,13 +61,15 @@ class CapturedContext:
             region.as_pointer() if area and region else None,
         )
 
-    def override(self) -> "bpy.types.ContextTempOverride | None":
-        """Reopen the captured context while its scene, editor and region still match."""
+    def override(self, /, *, editor: bool = True) -> "bpy.types.ContextTempOverride | None":
+        """Reopen the captured context while its scene, editor and region still match, or its window and scene alone without `editor`."""
         context = bpy.context
         manager = context.window_manager
         window = next((held for held in manager.windows if held.as_pointer() == self.window), None) if manager else None
         if window is None or (window.screen.session_uid, window.scene.session_uid, window.view_layer.as_pointer()) != (self.screen, self.scene, self.view_layer):
             return None
+        if not editor:
+            return context.temp_override(window=window)
         area = next((held for areas in (window.screen.areas, window.global_areas) for held in areas if (held.as_pointer(), (held.spaces.active or held).as_pointer()) == self.editor), None)
         region = next((held for held in area.regions if held.as_pointer() == self.region), None) if area else None
         return context.temp_override(window=window, area=area, region=region) if (area or self.editor is None) and (region or self.region is None) else None
@@ -77,6 +79,7 @@ class CapturedContext:
 class _Write:
     arguments: tuple[tuple[object, ...], dict[str, object]]
     captured: CapturedContext | None
+    named: bool
     scope: Event
     apply: Callable[[], Outcome[Option[str]]] = field(compare=False)
     current: Callable[[], bool] = field(compare=False)
@@ -86,14 +89,15 @@ class _Write:
         if not self.scope.is_set():
             self.close()
             return Ok(NOTHING)
-        match nullcontext() if self.captured is None else self.captured.override():
+        captured = self.captured
+        match nullcontext() if captured is None else captured.override() or (None if self.named else captured.override(editor=False) or nullcontext()):
             case None:
                 return Error(Fault.of(Reason.ABSENT, "deferred write", member="originating window or editor"))
             case override:
                 with override:
                     answer = self.apply()
                     match answer:
-                        case Ok(Some(message)) if self.captured is not None and self.current():
+                        case Ok(Some(message)) if captured is not None and self.current():
                             return Ok(NOTHING) if bpy.ops.ed.undo_push(message=message) == {"FINISHED"} else Error(Fault.of(BlenderReason.REFUSED, message, member="undo step"))
                         case _:
                             return answer.map(lambda _: NOTHING)
@@ -237,6 +241,8 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         timers, running = bpy.app.timers, self._repeating
         if running is None or self._background or ((held := running.get(step)) is not None and timers.is_registered(held)):
             return
+        for ended in tuple(asked for asked, held in running.items() if not timers.is_registered(held)):
+            del running[ended]
 
         def tick() -> float | None:
             return self._backoff if self._blocked() else bpy_call(step, step).bind(identity).map_error(self._on_fault).default_value(None)
@@ -252,9 +258,10 @@ class Scheduler(AbstractContextManager["Scheduler"]):
     def deferred[**P](
         self, write: Callable[P, Outcome[Option[str]]], /, *, abandon: Callable[P, None] | None = None, captured: Callable[P, CapturedContext | None] | None = None
     ) -> Generator[Callable[P, None]]:
-        """Yield a call that queues the write, once per pass for equal arguments, in the captured editor.
+        """Yield a call that queues the write, once per pass for equal arguments, in the editor it is called from or what is open once that has closed.
 
-        The text a write returns names its undo step. `abandon` receives the arguments of a write that never ran.
+        `captured` names another editor, without which the write is refused. The text a write returns names its undo step.
+        `abandon` receives the arguments of a write that never ran.
         """
         scope = Event()
         scope.set()
@@ -270,6 +277,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             request = _Write(
                 arguments=(tuple(args), dict(kwargs)),
                 captured=self.captured() if captured is None else captured(*args, **kwargs),
+                named=captured is not None,
                 scope=scope,
                 apply=partial(write, *args, **kwargs),
                 current=lambda: self._queue is queue,

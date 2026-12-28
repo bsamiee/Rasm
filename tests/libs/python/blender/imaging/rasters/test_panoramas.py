@@ -7,6 +7,8 @@ from hypothesis import given, strategies
 import numpy
 import OpenImageIO
 import pytest
+from scipy.spatial.transform import RigidTransform, Rotation
+
 from rasm.rasters.arithmetic import ARRAYS, gaussian, periodic, smoothstep, WaveProfile
 from rasm.rasters.camera.panoramas import (
     Camera,
@@ -26,7 +28,6 @@ from rasm.rasters.camera.panoramas import (
     to_polar,
 )
 from rasm.rasters.frames import Quad
-from scipy.spatial.transform import RigidTransform, Rotation
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

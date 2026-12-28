@@ -138,4 +138,4 @@ def scene_view(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DISPLAY_NODE", "DisplayFollowing", "HdrWindow", "display_nodes", "followed", "scene_view"]
+__all__ = ["DISPLAY_NODE", "DisplayFollowing", "HdrWindow", "display_nodes", "scene_view"]

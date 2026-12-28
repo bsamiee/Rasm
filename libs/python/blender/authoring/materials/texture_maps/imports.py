@@ -1,7 +1,8 @@
-"""Assign a material from texture maps chosen in the file browser."""
+"""Command that shades the active object with texture files."""
 
 from contextlib import ExitStack
 from functools import partial
+from itertools import takewhile
 from pathlib import Path
 from typing import Annotated, Final
 
@@ -13,12 +14,15 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.file_browser import OpenFiles
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.materials.overrides import material
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
-from rasm.materials.texture_maps.sets import DisplacementMap, Textured
+from rasm.materials.surfaces.outputs import install_surface
+from rasm.materials.texture_maps.sets import Textured
+from rasm.nodes.trees.editing import emptied
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.names import label, words
 from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -46,7 +50,7 @@ class TextureImport(bpy.types.PropertyGroup):
     opacity_channel: Annotated[str, bpy.props.EnumProperty(name="Opacity Channel", items=enum_items((channel, channel, None) for channel in ("Color", "Alpha")), default="Color")]
     deform: Annotated[bool, bpy.props.BoolProperty(name="Displacement", description="Use the selected height map for material displacement")]
     displacement_scale: Annotated[float, bpy.props.FloatProperty(name="Scale", subtype="DISTANCE", default=1.0)]
-    displacement_midlevel: Annotated[float, bpy.props.FloatProperty(name="Midlevel", description="Texture value at rest", default=0.5)]
+    midlevel: Annotated[float, bpy.props.FloatProperty(name="Midlevel", description="Texture value at rest", default=0.5)]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -68,12 +72,12 @@ def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, se
     relief = layout.column()
     relief.enabled = setup.deform
     relief.prop(setup, "displacement_scale")
-    relief.prop(setup, "displacement_midlevel")
+    relief.prop(setup, "midlevel")
 
 
 @Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=lambda _: _IMAGE_EXTENSIONS), draw=_texture_controls)
 def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
-    """Builds texture set material from chosen files into active object's active slot, noting unmatched files."""
+    """Shade the active object with the texture files chosen, a new material named by the words their names share."""
 
     def assigned(setup: Textured, unmatched: tuple[Path, ...]) -> Outcome[OperatorResult]:
         if not setup.maps:
@@ -88,22 +92,26 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
             uv_map=form.uv_map,
             repeat=(form.repeat[0], form.repeat[1]),
             opacity_channel="Alpha" if form.opacity_channel == "Alpha" else "Color",
-            displacement=DisplacementMap(scale=form.displacement_scale, midlevel=form.displacement_midlevel) if form.deform else None,
+            displacement_scale=form.displacement_scale if form.deform else None,
+            midlevel=form.midlevel,
         )
         notes: tuple[Report, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
+        shared = takewhile(lambda row: len(set(row)) == 1, zip(*(words(path.stem) for path in call.paths if path not in unmatched), strict=False))
+        name = " ".join(first for first, *_ in shared) or label(setup.ownership.key)
+        shader, displacement = setup.shader()
+
+        def shaded(rollback: ExitStack, item: bpy.types.Object, /) -> Outcome[None]:
+            made = setup.ownership.acquire(call.addon.manifest.id, lambda: bpy_call(name, bpy.data.materials.new, name).bind(emptied), scope=rollback)
+            surfaced = made.bind(lambda material: install_surface(material, shader, call.addon.manifest.id, displacement=displacement, scope=rollback))
+            return surfaced.bind(partial(assign_material, rollback, item))
+
         with ExitStack() as rollback:
-            return commit(
-                option
-                .of_optional(call.context.active_object)
-                .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
-                .bind(lambda item: material(setup, call.addon, rollback).bind(partial(assign_material, rollback, item)))
-                .map(lambda _: Finished(reports=notes)),
-                rollback,
-            )
+            item = option.of_optional(call.context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
+            return commit(item.bind(partial(shaded, rollback)).map(lambda _: Finished(reports=notes)), rollback)
 
     return Textured.from_paths(call.paths).bind(lambda found: assigned(*found))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TextureImport", "import_texture_set"]
+__all__ = ["import_texture_set"]

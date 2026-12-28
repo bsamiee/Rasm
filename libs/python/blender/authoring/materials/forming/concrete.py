@@ -5,47 +5,14 @@ from typing import Annotated, override
 import msgspec
 
 from rasm.materials.forming.fields import Courses, deviate, patches, profile, ruggedness
-from rasm.materials.forming.processes import Layer, Length, number, Offset, Place, Process, Share, Substance, SurfaceState
-from rasm.materials.surfaces.inputs import Color, Ior
+from rasm.materials.forming.processes import Length, number, Offset, Place, Process, Share, Substance, SurfaceState
+from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.expressions.values import clamp, combine_xyz, Input, math, mix, positive, vector_math
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Toning = Annotated[Input[float], msgspec.Meta(ge=-2.0, le=2.0)]
-
-
-class Paste(Process, frozen=True, kw_only=True):
-    """Hardens cement paste, clouded in two shades, with weak pale fines where it bled."""
-
-    color: Color = (0.40, 0.385, 0.36, 1.0)
-    shade: Annotated[Color, msgspec.Meta(description="Color of the darker clouds")] = (0.27, 0.25, 0.225, 1.0)
-    roughness: Annotated[Share, msgspec.Meta(description="Roughness of the skin", extra={"usual": (0.5, 0.95)})] = 0.86
-    ior: Ior = 1.52
-    shaded: Annotated[Share, msgspec.Meta(description="Share of the face the darker clouds take")] = 0.33
-    cloud: Annotated[Length, msgspec.Meta(description="Size of the largest cloud", extra={"usual": (0.1, 1.5)})] = 0.7
-    stretch: Annotated[Input[float], msgspec.Meta(ge=0.05, le=20.0, description="Height of a cloud over its width", extra={"usual": (0.3, 3.0)})] = 1.8
-    contrast: Annotated[Share, msgspec.Meta(description="Sharpness of the border between shades", extra={"usual": (0.0, 0.7)})] = 0.35
-    flour: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between grains of cement and filler", extra={"usual": (0.0, 0.1)})] = 0.04
-    grain: Annotated[Length, msgspec.Meta(description="Distance between those grains", extra={"usual": (0.0002, 0.001)})] = 0.0006
-    relief: Annotated[Length, msgspec.Meta(description="Standard deviation of the skin over them", extra={"usual": (0.0, 0.0002)})] = 0.00002
-    laitance: Annotated[Share, msgspec.Meta(description="Share of the face under weak pale fines that bled up")] = 0.2
-    fines: Annotated[Color, msgspec.Meta(description="Color of those fines")] = (0.56, 0.545, 0.51, 1.0)
-    crust: Annotated[Length, msgspec.Meta(description="Thickness of the fines, which wear off first", extra={"usual": (0.0, 0.0005)})] = 0.00012
-    porosity: Annotated[Share, msgspec.Meta(description="Open share, which water darkens", extra={"usual": (0.05, 0.3)})] = 0.16
-    hardness: Annotated[Share, msgspec.Meta(description="Resistance to wear, Mohs over 10")] = 0.45
-
-    @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
-        """Clouds the paste, and lays the fines on it as a skin of their own."""
-        seed, stretched = held.object + self.seed, held.stock / combine_xyz(1.0, self.stretch, 1.0)
-        shaded = patches(ruggedness(stretched, self.cloud, 0.55, seed=seed + 1.0, octaves=6.0), self.shaded, mix(self.contrast, 3.0, 0.3))
-        flour = ruggedness(held.stock, self.grain, 0.5, seed=seed + 2.0, octaves=2.0)
-        bled = patches(ruggedness(stretched, math("MULTIPLY", self.cloud, 0.45), 0.6, seed=seed + 3.0), self.laitance, 0.9)
-        paste = Substance.of(mix(shaded, self.color, self.shade), self.roughness, ior=self.ior).toned(math("EXPONENT", flour * self.flour))
-        skin = Layer(substance=Substance.of(self.fines, 0.95), thickness=bled * self.crust, hiding=number(0.00015))
-        body = held.replaced(paste, hardness=self.hardness, pores=self.porosity)
-        return body.raised(flour * self.relief, self.grain, deviation=self.relief).coated(skin)
 
 
 class Lifts(Process, frozen=True, kw_only=True):
@@ -187,4 +154,4 @@ class Ties(Process, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Formwork", "Lifts", "Paste", "Ties", "WoodGrain"]
+__all__ = ["Formwork", "Lifts", "Ties", "WoodGrain"]

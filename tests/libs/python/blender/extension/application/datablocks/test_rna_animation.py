@@ -5,14 +5,14 @@ from typing import Annotated
 
 import bpy
 from bpy_extras import anim_utils
-from expression import Ok, Some
+from expression import Ok
 import pytest
 
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.blender_host.addons import Registered
-from rasm.datablocks.animation.curves import Animation, clear_animation, copy_animation, Driver, FModifier, Keyframes, sample
+from rasm.datablocks.animation.curves import animate, Animation, clear_animation, copy_animation, Driver, FModifier, Keyframes, sample
 from rasm.datablocks.ids import scopes
 from rasm.datablocks.rna.conditions import Equals, JobRunning, Present
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -62,16 +62,12 @@ def test_hosted_callbacks_enforce_arity_and_intern_dynamic_enum_strings(register
     assert tuple(map(select, selections)) == selections
 
 
-def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(registered: Registered, scene: bpy.types.Scene) -> None:
-    """`Animation` creates slotted actions without redundant `animation_data_create`, supports drivers and modifiers, and `sample` projects float/int/bool/enum channels."""
+def test_keys_write_no_change_twice_and_read_as_the_member_stores_them(registered: Registered, scene: bpy.types.Scene) -> None:
+    """A second write of the same keys leaves the scene untagged, and samples keep the limits and steps of integer and Boolean members."""
     attachment = Attachment(key="anim_probe", form=_CallbackHost, owner=bpy.types.Scene)
-    active = registered((attachment,))
-    prop_name = active.identifier(attachment.key)
-    settings = settled(attachment.read(active, scene))
-    settings.amount = 2.0
-
-    keyed = Animation(path=f"{prop_name}.amount", source=Keyframes(points=((1.0, 10.0), (5.0, 50.0))), modifiers=(FModifier(kind="LIMITS", values={"use_max_y": True, "max_y": 35.0}),))
-    assert settled(keyed.apply(scene)) is True
+    group = registered((attachment,)).identifier(attachment.key)
+    keyed = Animation(path=f"{group}.amount", source=Keyframes(frames=(1.0, 5.0), values=(10.0, 50.0)), modifiers=(FModifier(kind="LIMITS", values={"use_max_y": True, "max_y": 35.0}),))
+    assert settled(animate(((scene, keyed),)))
 
     updated: set[int] = set()
 
@@ -86,41 +82,66 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     assert scene.session_uid in updated
     updated.clear()
 
-    assert settled(keyed.apply(scene)) is False
+    assert not settled(animate(((scene, keyed),)))
     depsgraph.update()
     assert scene.session_uid not in updated
+    assert settled(sample(scene, keyed.path, (1.0, 3.0, 5.0))) == pytest.approx((10.0, 30.0, 35.0), abs=1e-4)
 
-    samples = settled(sample(scene, f"{prop_name}.amount", (1.0, 3.0, 5.0)))
-    assert samples == pytest.approx((10.0, 30.0, 35.0), abs=1e-4)
-    scene.frame_set(5)
-    evaluated = scene.evaluated_get(depsgraph)
-    assert getattr(evaluated, prop_name).amount == pytest.approx(35.0)
+    assert settled(clear_animation(scene, (keyed.path,))) == 1
+    assert settled(sample(scene, keyed.path, (1.0, 2.0), default=9.5)).tolist() == [9.5, 9.5]
 
-    settled(keyed.clear(scene))
-    unkeyed = settled(sample(scene, f"{prop_name}.amount", (1.0, 2.0), proposed=Some(9.5)))
-    assert unkeyed == (9.5, 9.5)
+    cases = (("counter", (1.0, 2.0, 3.0), (3.2, 3.8, 99.0), (3.0, 4.0, 20.0)), ("flag", (1.0, 2.0), (0.4, 1.0), (0.0, 1.0)))
+    settled(animate((scene, Animation(path=f"{group}.{member}", source=Keyframes(frames=frames, values=values))) for member, frames, values, _ in cases))
+    assert [settled(sample(scene, f"{group}.{member}", frames)).tolist() for member, frames, _, _ in cases] == [list(stored) for _, _, _, stored in cases]
 
-    cases = (("counter", ((1.0, 3.2), (2.0, 3.8), (3.0, 99.0)), (1.0, 2.0, 3.0), (3.0, 4.0, 20.0)), ("flag", ((1.0, 0.4), (2.0, 1.0)), (1.0, 2.0), (0.0, 1.0)))
 
-    def animated(member: str, points: tuple[tuple[float, float], ...], frames: tuple[float, ...]) -> tuple[float, ...]:
-        path = (prop_name, member)
-        settled(Animation(path=path, source=Keyframes(points=points)).apply(scene))
-        return settled(sample(scene, path, frames))
+def test_keys_reach_custom_properties_node_inputs_and_whole_arrays(scene: bpy.types.Scene) -> None:
+    """A path keys what Blender's own `path_resolve` reads from it, on the data-block that holds it, and evaluation plays every channel."""
+    item = bpy.data.objects.new("Walker", None)
+    scene.collection.objects.link(item)
+    item["phase"] = 0.0
+    limits = item.id_properties_ui("phase")
+    assert limits is not None
+    limits.update(max=0.5)
+    material = bpy.data.materials.new("Skin")
+    tree = material.node_tree
+    assert tree is not None
+    value = tree.nodes.new(bpy.types.ShaderNodeValue.__name__)
+    value.name = "Dirt"
 
-    assert [animated(member, points, frames) for member, points, frames, _ in cases] == [expected for _, _, _, expected in cases]
+    settled(
+        animate((
+            (item, Animation(path='["phase"]', source=Keyframes(frames=(1.0, 11.0), values=(0.0, 1.0), interpolation="LINEAR"))),
+            (item, Animation(path="location", source=Keyframes(frames=(1.0, 11.0), values=((0.0, 2.0, 4.0), (10.0, 2.0, -6.0)), interpolation="LINEAR"))),
+            (material, Animation(path='node_tree.nodes["Dirt"].outputs[0].default_value', source=Keyframes(frames=(1.0,), values=(0.75,)))),
+        ))
+    )
 
+    scene.frame_set(6)
+    evaluated = item.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    assert evaluated.location.to_tuple() == pytest.approx((5.0, 2.0, -1.0))
+    assert evaluated["phase"] == pytest.approx(0.5)
+    assert settled(sample(item, "location", (1.0, 6.0))).tolist() == [[0.0, 2.0, 4.0], [5.0, 2.0, -1.0]]
+    assert settled(sample(item, "location[2]", (11.0,))).tolist() == [-6.0]
+    assert settled(sample(item, '["phase"]', (3.0, 11.0))) == pytest.approx((0.2, 0.5))
+    assert tree.animation_data is not None
+    assert material.animation_data is None
+    refused(animate(((item, Animation(path='["missing"]', source=Keyframes(frames=(1.0,), values=(1.0,)))),)), Reason.ABSENT)
+
+
+def test_a_driver_replaces_a_channel_until_it_is_cleared(scene: bpy.types.Scene) -> None:
+    """A driven element plays its expression, and the member's own value returns once the driver goes."""
     target = bpy.data.objects.new("Driver target", None)
     target.location = (-1.0, -3.0, 4.0)
     scene.collection.objects.link(target)
-    refused(sample(target, "location", (1.0,)), Reason.ABSENT)
-
     driven = Animation(path="location[0]", source=Driver(values={"type": "SCRIPTED", "expression": "frame * 2.0"}))
-    assert settled(driven.apply(target)) is True
-    assert settled(driven.apply(target)) is False
+    assert settled(animate(((target, driven),)))
+    assert not settled(animate(((target, driven),)))
+    depsgraph = bpy.context.evaluated_depsgraph_get()
     scene.frame_set(7)
     assert target.evaluated_get(depsgraph).location.to_tuple() == (14.0, -3.0, 4.0)
 
-    settled(driven.clear(target))
+    settled(clear_animation(target, ("location[0]",)))
     target.location.x = -4.0
     scene.frame_set(9)
     assert target.evaluated_get(depsgraph).location.to_tuple() == (-4.0, -3.0, 4.0)

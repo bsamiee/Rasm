@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import Final
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 from expression.collections import seq
 import msgspec
 import numpy
@@ -18,8 +18,8 @@ from rasm.datablocks.animation import curves
 from rasm.datablocks.animation.curves import Animation, Keyframes
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.creation import owned_object
-from rasm.datablocks.objects.geometry import shaped, VERTEX
+from rasm.datablocks.objects.creation import acquire_object
+from rasm.datablocks.objects.geometry import write_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.limits import storable_floats
 from rasm.datablocks.rna.values import Value
@@ -121,14 +121,14 @@ def move_sun(scene: bpy.types.Scene, study: SolarStudy, /, *, namespace: str, fo
         return (
             write(sun, {"rotation_mode": "XYZ"})
             .bind(lambda _: Snapshot.of(bpy.types.SunLight, {"angle": diameter, "color": study.color}).apply(light).outcome)
-            .bind(lambda _: curves.animate((owner, Animation(path=path, source=Keyframes(points=tuple(zip(frames, samples.tolist(), strict=True))))) for owner, path, samples in values))
+            .bind(lambda _: curves.animate((owner, Animation(path=path, source=Keyframes(frames=frames, values=samples))) for owner, path, samples in values))
             .bind(lambda _: accumulated(write(owner, {path: float(samples[now])}) for owner, path, samples in values))
             .bind(lambda _: write(scene, {"frame_end": frames[-1]} if study.step else {}))
             .map(lambda _: sun)
         )
 
     with ExitStack() as rollback:
-        lamp = owned_object((SUN, SUN_LIGHT), name, partial(bpy.data.lights.new, name, "SUN"), scene.collection, namespace, of=Some(scene), scope=rollback)
+        lamp = acquire_object((SUN, SUN_LIGHT), name, partial(bpy.data.lights.new, name, "SUN"), scene.collection, namespace, source=scene, scope=rollback)
         return commit(combined(study.positions(study.site, refraction=study.refraction), lamp).bind(lambda position, pair: key(position, *pair)), rollback, scope)
 
 
@@ -139,7 +139,7 @@ def remove_sun(scene: bpy.types.Scene, /, *, namespace: str, followers: Iterable
 
 
 def remove_parts(parts: tuple[bpy.types.Object, ...], namespace: str, /) -> Outcome[int]:
-    return remove_ids(parts).bind(lambda count: accumulated(row.purge(namespace) for row in (SUN_LIGHT, SKY_BAND_MESH, ANALEMMA_CURVE)).map(lambda purged: count + sum(purged)))
+    return remove_ids(parts).bind(lambda count: accumulated(row.remove(namespace, unused=True) for row in (SUN_LIGHT, SKY_BAND_MESH, ANALEMMA_CURVE)).map(lambda purged: count + sum(purged)))
 
 
 # --- [PATHS]
@@ -152,13 +152,13 @@ def place_paths(scene: bpy.types.Scene, study: SolarStudy, namespace: str, /, *,
     band, loops = f"{scene.name} Sun Sky Band", f"{scene.name} Sun Analemmas"
 
     def place[D: bpy.types.ID](rows: tuple[Ownership[bpy.types.Object], Ownership[D]], name: str, data: Callable[[], D], draw: Callable[[D], Outcome[None]]) -> Outcome[None]:
-        return owned_object(rows, name, data, scene.collection, namespace, of=Some(scene), scope=scope).bind(
+        return acquire_object(rows, name, data, scene.collection, namespace, source=scene, scope=scope).bind(
             lambda pair: draw(pair[1]).bind(lambda _: Snapshot.of(bpy.types.Object, CAMERA_ALONE).apply(pair[0]).outcome)
         )
 
     def draw_band(mesh: bpy.types.Mesh) -> Outcome[None]:
         paths = traced()
-        return storable_floats(VERTEX, paths.sky_band.reshape(-1, 3) * study.distance).bind(lambda points: shaped(mesh, points, paths.faces))
+        return write_mesh(mesh, paths.sky_band.reshape(-1, 3) * study.distance, paths.faces).map(lambda _: None)
 
     def draw_loops(curve: bpy.types.Curve) -> Outcome[None]:
         return accumulated(

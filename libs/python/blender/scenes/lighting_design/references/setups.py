@@ -132,7 +132,7 @@ def drawn_words(seed: int, count: int, /) -> NDArray[numpy.uint32]:
     def mixed(word: NDArray[numpy.uint32]) -> NDArray[numpy.uint32]:
         first = (word ^ word >> 16) * numpy.uint32(0x21F0AAAD)
         second = (first ^ first >> 15) * numpy.uint32(0x735A2D97)
-        return second ^ second >> 15
+        return numpy.asarray(second ^ second >> 15, dtype=numpy.uint32)
 
     return mixed(mixed(numpy.asarray([seed], dtype=numpy.uint32)) + numpy.arange(count, dtype=numpy.uint32))
 

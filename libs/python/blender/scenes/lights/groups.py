@@ -24,10 +24,9 @@ from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
-from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.ids.scopes import Scenes
-from rasm.datablocks.objects.collections import relinked
-from rasm.datablocks.objects.creation import spawned
+from rasm.datablocks.objects.collections import change_members
+from rasm.datablocks.objects.creation import create_object
 from rasm.datablocks.objects.selection import active_object
 from rasm.datablocks.objects.state import ObjectState
 from rasm.datablocks.rna.conditions import Equals
@@ -145,7 +144,7 @@ def _split_children(selected: dict[bpy.types.Object, bpy.types.Light], addon: Ad
     """Indexes selected masters' marked children in data-block order."""
     children: defaultdict[bpy.types.Object, list[tuple[bpy.types.Object, OwnershipTag]]] = defaultdict(list)
     held = LightGroupEdits.children.blocks(addon.manifest.id) if selected else ()
-    seq.iter(lambda row: children[row[0]].append(row[1]))((master, (item, mark)) for item, mark in held if isinstance(master := mark.source.to_optional(), bpy.types.Object) and master in selected)
+    seq.iter(lambda row: children[row[0]].append(row[1]))((master, (item, mark)) for item, mark in held if isinstance(master := mark.source, bpy.types.Object) and master in selected)
     return children
 
 
@@ -217,11 +216,11 @@ def light_split(call: Call[Split]) -> Outcome[OperatorResult]:
                 "hide_render": False,
                 "lightgroup": f"{group}_{lobe.label.lower()}",
             }
-            state = ObjectState(parent=Some(IdReference.of(master)), values=Some(Snapshot.of(bpy.types.Object, values)), placement=Some(Matrix.Identity(4)), hidden=Some(True))
+            state = ObjectState(values={"parent": master, **values}, placement=Matrix.Identity(4), hidden=True)
             return (
                 owner
-                .acquire(addon.manifest.id, lambda: spawned(f"{master.name} {lobe.label}", light, home), source=Some(master), slot=Some(lobe.slot), scope=rollback)
-                .bind(lambda item: accumulated(relinked(collection, (item,), linked=True, scope=rollback) for collection in holders).map(lambda _: item))
+                .acquire(addon.manifest.id, lambda: create_object(f"{master.name} {lobe.label}", light, home), source=master, slot=lobe.slot, scope=rollback)
+                .bind(lambda item: accumulated(change_members(collection, link=(item,), scope=rollback) for collection in holders).map(lambda _: item))
                 .bind(lambda item: accumulated((state.apply(item, (view_layer,)).map(lambda _: None), links.apply(item.light_linking).outcome)).map(lambda _: item))
             )
 
@@ -239,9 +238,7 @@ def light_split(call: Call[Split]) -> Outcome[OperatorResult]:
         if not masters:
             return Ok(Cancelled(reason="No light selected"))
         children = _split_children(masters, addon)
-        return accumulated(split(layer, master, light, tuple(item for item, mark in children.get(master, ()) if mark.slot.to_optional() not in kept)) for master, light in masters.items()).map(
-            lambda _: Finished()
-        )
+        return accumulated(split(layer, master, light, tuple(item for item, mark in children.get(master, ()) if mark.slot not in kept)) for master, light in masters.items()).map(lambda _: Finished())
 
     return context_member(call.context, bpy.types.ViewLayer).bind(selected)
 
@@ -251,9 +248,7 @@ def light_split_toggle(call: Call) -> Outcome[OperatorResult]:
     """Swaps visibility of selected split lights and their children."""
     return context_member(call.context, bpy.types.ViewLayer).bind(
         lambda layer: (
-            accumulated(ObjectState(hidden=Some(not item.hide_get(view_layer=layer))).apply(item, (layer,)) for master, children in held.items() for item in (master, *children)).map(
-                lambda _: Finished()
-            )
+            accumulated(ObjectState(hidden=not item.hide_get(view_layer=layer)).apply(item, (layer,)) for master, children in held.items() for item in (master, *children)).map(lambda _: Finished())
             if (held := selected_splits(layer, call.addon))
             else Ok(Cancelled(reason="No split light selected"))
         )

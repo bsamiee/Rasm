@@ -5,7 +5,7 @@ from contextlib import ExitStack
 import itertools
 
 import bpy
-from expression import Error, Ok, Option, option, Some
+from expression import Error, Ok, Option, option
 import msgspec
 
 from rasm.compositing.effects.camera_inputs import CameraFrame
@@ -76,8 +76,8 @@ def preview_stack(
     with ExitStack() as rollback:
         return commit(
             msgspec.structs
-            .replace(OWNERSHIP, saved=Persistence.RUNTIME)
-            .acquire(stacking.addon.manifest.id, lambda: new_group(bpy.types.CompositorNodeTree, TITLE), source=Some(target), scope=rollback)
+            .replace(OWNERSHIP, persistence=Persistence.RUNTIME)
+            .acquire(stacking.addon.manifest.id, lambda: new_group(bpy.types.CompositorNodeTree, TITLE), source=target, scope=rollback)
             .bind(lambda tree: placed(tree, rollback)),
             rollback,
             scope,

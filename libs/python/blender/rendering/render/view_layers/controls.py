@@ -29,13 +29,13 @@ from rasm.addons.settings.forms import PropertyCallbacks, with_callbacks
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scenes, ViewLayers
-from rasm.datablocks.objects.collections import walked
+from rasm.datablocks.objects.collections import layer_collections
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.materials.overrides import add_rest_positions, Clay, DataPass, material, ShadingSetup, Utility
+from rasm.materials.overrides import Clay, LayerMaterial, ShaderAovs
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
@@ -158,7 +158,7 @@ def view_layer_tint(call: Call[Tinting]) -> Outcome[OperatorResult]:
     )
 
 
-def view_layer_override(setups: dict[str, ShadingSetup], call: Call[Overriding]) -> Outcome[OperatorResult]:
+def view_layer_override(setups: dict[str, LayerMaterial], call: Call[Overriding]) -> Outcome[OperatorResult]:
     """Render the active layer whole in one material, or in its own materials again. The data material also marks the layer as data."""
     setup = setups[call.properties.setup]
 
@@ -168,15 +168,11 @@ def view_layer_override(setups: dict[str, ShadingSetup], call: Call[Overriding])
             return write(layer, {"material_override": paint if enabled else None}).bind(lambda _: described(enabled=enabled))
 
         def described(*, enabled: bool) -> Outcome[None]:
-            match setup:
-                case Utility(passes=passes):
-                    role = LAYER_TAG.read(call.addon, layer).bind(lambda tag: write(tag, {"role": (Role.DATA if enabled else Role.BEAUTY).name}))
-                    rest = add_rest_positions(scene, call.context) if enabled and DataPass.REFERENCE in passes else Ok(())
-                    return combined(role, rest).map(lambda *_: None)
-                case _:
-                    return Ok(None)
+            role = (Role.DATA if enabled else Role.BEAUTY).name
+            tagged = LAYER_TAG.read(call.addon, layer).bind(lambda tag: write(tag, {"role": role})).map(lambda _: None) if isinstance(setup, ShaderAovs) else Ok(None)
+            return tagged.bind(lambda _: setup.prepare(scene, call.context).map(lambda _: None) if enabled else Ok(None))
 
-        return material(setup, call.addon).bind(toggled).map(lambda _: Finished())
+        return setup.install(call.addon.manifest.id).bind(toggled).map(lambda _: Finished())
 
     return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(overridden)
 
@@ -250,7 +246,7 @@ def collection_state(call: Call[Restricting]) -> Outcome[OperatorResult]:
         root = layer.layer_collection
         return (
             option
-            .of_optional(next((node for node, _ in walked(root) if node.collection.session_uid == held.collection), None))
+            .of_optional(next((node for node, _ in layer_collections(root) if node.collection.session_uid == held.collection), None))
             .to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=held.collection))
             .bind(lambda target: restrict_collection(layer, target, held.flag, value=held.value, extent=Extent[held.extent]))
         )
@@ -266,7 +262,7 @@ def collection_state(call: Call[Restricting]) -> Outcome[OperatorResult]:
 def _collection_rows(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[tuple[str, ...], tuple[TableRow, ...]]]:
     """Reads a row per collection and a cell per view layer, each cell pressing the restriction command of its layer and collection."""
     layers = tuple(layer for scene in option.of_optional(context.scene).to_list() for layer in scene.view_layers)
-    cells = tuple({node.collection.session_uid: node for node, _ in reversed(tuple(walked(layer.layer_collection)))} for layer in layers)
+    cells = tuple({node.collection.session_uid: node for node, _ in reversed(tuple(layer_collections(layer.layer_collection)))} for layer in layers)
 
     def toggles(layer: str, cell: bpy.types.LayerCollection, line: bpy.types.UILayout) -> None:
         line.active = cell.is_visible
@@ -283,7 +279,7 @@ def _collection_rows(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[
         tuple(
             TableRow(label=node.collection, depth=len(ancestors) - 1, cells=tuple(celled(layer, held, node.collection).to_optional() for layer, held in zip(layers, cells)))
             for first in layers[:1]
-            for node, ancestors in walked(first.layer_collection)
+            for node, ancestors in layer_collections(first.layer_collection)
             if ancestors
         ),
     ))
@@ -316,7 +312,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     `materials` are the surfaces a button gives a whole layer, one button for each.
     """
 
-    materials: tuple[ShadingSetup, ...] = (Clay(), Utility())
+    materials: tuple[LayerMaterial, ...] = (Clay(), ShaderAovs())
     attachment: ClassVar[Attachment[LayerTag]] = LAYER_TAG
     prerequisites: ClassVar[tuple[Declaration, ...]] = (LAYER_TAG, LINE_STYLES)
 

@@ -94,7 +94,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
     def held(self, scene: bpy.types.Scene) -> Option[bpy.types.NodeTree]:
         """Returns routing tree identity holds for scene."""
-        return RoutingRow.ownership.find(self.addon.manifest.id, source=Some(scene))
+        return RoutingRow.ownership.find(self.addon.manifest.id, source=scene)
 
     def sources_for(self, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, source: bpy.types.CompositorNodeRLayers, flags: PassFlags) -> Outcome[tuple[FileSocket, ...]]:
         """Derives the live layer's routed pass sockets, independent of file splitting."""
@@ -176,7 +176,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
         return context_member(context, bpy.types.BlendData).bind(
             lambda data: accumulated(
-                refresh(scene) for scene in data.scenes if scene.is_editable if not self.addon.owns_scene(scene) if any(self.routing.stored(layer) for layer in scene.view_layers)
+                refresh(scene) for scene in data.scenes if scene.is_editable if not scene.is_runtime_data if any(self.routing.stored(layer) for layer in scene.view_layers)
             ).map(lambda _: None)
         )
 

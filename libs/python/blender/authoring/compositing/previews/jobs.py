@@ -6,6 +6,7 @@ import itertools
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
@@ -42,7 +43,8 @@ type RequestedTile = tuple[TileSlot, int, EffectScale, Option[Rectangle], object
 def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[PreviewJob, ...]]:
     """Returns jobs for current picture and icon requests that miss the preview cache."""
     sources, previews = tiles.states[addon], PREVIEWS[addon]
-    live = IdReference.live(sources, bpy.data.scenes)
+    live = IdReference.live(sources)
+    seq.iter(sources.__delitem__)(sources.keys() - live.keys())
 
     def orphaned(slot: Hashable) -> bool:
         match slot:

@@ -13,13 +13,13 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.rasters.camera.panoramas import PanoramaView
-from rasm.rasters.frames import Homography, Quad, StMap
 
+from rasm.rasters.camera.panoramas import PanoramaView
 from rasm.rasters.color.calibration import Colors, validated_colors
 from rasm.rasters.color.colorimetry import bradford_matrix
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, converted, matrix, WorkingSpace
+from rasm.rasters.frames import Homography, Quad, StMap
 from rasm.records.faults import Outcome
 from rasm.records.structs import ArrayRecord, Case
 
@@ -75,7 +75,7 @@ class ChartData(ArrayRecord, frozen=True, kw_only=True, eq=False):
         return cls(
             name=name,
             patches=tuple(chart.data),
-            tristimulus=colour.models.xyY_to_XYZ(numpy.array(tuple(chart.data.values()))),
+            tristimulus=numpy.asarray(colour.models.xyY_to_XYZ(numpy.array(tuple(chart.data.values()))), dtype=numpy.float64),
             illuminant=(float(across), float(up)),
             rows=chart.rows,
             columns=chart.columns,

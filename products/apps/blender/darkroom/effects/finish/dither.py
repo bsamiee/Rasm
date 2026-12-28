@@ -40,7 +40,7 @@ from rasm.records.hashes import content_hash
 from rasm.render.capture.results import Finish
 from rasm.render.compositor_effects import Enabled
 from rasm.render.files.written import Written
-from rasm.render.formats.images import code_step, rounds_straight
+from rasm.render.formats.images import OutputFormat
 from rasm.render_jobs.outputs import Output
 
 from ..formation.display import displayed_frame
@@ -112,8 +112,8 @@ class Dither(CompositorRecord, frozen=True, kw_only=True):
 
 def output_codes(_addon: Addon, scene: bpy.types.Scene, _entry: CompositorOwner) -> Outcome[Mapping[Identifier, Value]]:
     """Reads the output code step and whether the writer rounds straight color from the scene's output format."""
-    settings = scene.render.image_settings
-    return Ok({STEP.key: code_step(settings), STRAIGHT.key: rounds_straight(settings)})
+    written = OutputFormat.stored(scene.render.image_settings)
+    return Ok({STEP.key: written.code_step, STRAIGHT.key: written.rounds_straight})
 
 
 def write_diffused_copy(scene: bpy.types.Scene, file: Written, addon: Addon) -> Outcome[None]:

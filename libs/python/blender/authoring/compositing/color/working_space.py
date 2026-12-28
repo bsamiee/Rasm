@@ -118,7 +118,7 @@ def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config
 
         def member(part: Part) -> Outcome[tuple[str, object]]:
             colored = part.socket.filter(lambda socket: socket.base is bpy.types.NodeSocketColor).is_some()
-            return (color(part.value) if colored and isinstance(part.value, tuple) else walked(part.value, part.annotation)).map(lambda value: (part.name, value))
+            return (converted_value(tuple[float, ...], part.name, part.value).bind(color) if colored else walked(part.value, part.annotation)).map(lambda value: (part.name, value))
 
         def walked[V](value: V, annotation: object = None) -> Outcome[V]:
             match value:

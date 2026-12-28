@@ -14,10 +14,12 @@ from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.items import separator
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import Scheduler, WorkStep
 from rasm.addons.lifecycle.telemetry import Telemetry
+from rasm.addons.menus import Append
 from rasm.addons.registration.declarations import Registration
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.attachments import Attachment
@@ -138,7 +140,7 @@ def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(ex
 
 
 def test_foreign_class_collision_preserves_foreign_operator(extension: Extension, addon: Addon, scene: bpy.types.Scene) -> None:
-    """A foreign class collision refuses registration without unregistering or disabling the foreign operator."""
+    """A foreign class collision refuses registration, names the holder in the log, and leaves the foreign operator as it was."""
     attachment = Attachment(key="probe_settings", form=ProbeSettings, owner=bpy.types.Scene)
     pointer = addon.identifier(attachment.key)
     category, foreign = ForeignOperator.bl_idname.split(".")
@@ -157,11 +159,37 @@ def test_foreign_class_collision_preserves_foreign_operator(extension: Extension
         assert getattr(operators, foreign)() == {"FINISHED"}
         del scene["foreign_ran"]
         with Registration(extension.package, (attachment, ForeignOperator), log=Telemetry).opened() as outcome:
-            refused(outcome, BlenderReason.UNREGISTERED, subject=ForeignOperator.__name__)
+            refused(outcome, BlenderReason.TAKEN, subject=ForeignOperator.bl_idname)
+        assert f"{ForeignOperator.bl_idname} is taken at bpy.ops" in addon.log.path.read_text(encoding="utf-8")
         assert foreign in dir(operators)
         assert getattr(operators, foreign)() == {"FINISHED"}
         assert scene["foreign_ran"] is True
         assert pointer not in bpy.types.Scene.bl_rna.properties
+
+
+def test_second_registration_of_a_package_releases_the_first(extension: Extension, addon: Addon) -> None:  # ruff: ignore[unused-function-parameter]
+    """Reload Scripts builds a new `Registration`, whose `unregister` has to release what the one before it registered."""
+    event = bpy.app.handlers.save_post
+    before = tuple(event)
+    first, second = (Registration(extension.package, (Handler(event, lambda: Ok(None)),)) for _ in range(2))
+    with ExitStack() as cleanup:
+        cleanup.callback(first.unregister)
+        first.register()
+        assert len(event) == len(before) + 1
+        second.unregister()
+        assert tuple(event) == before
+
+
+def test_items_reach_the_menu_reload_scripts_registered(registered: Registered) -> None:
+    """Items added to a menu class imported before Reload Scripts draw in the class registered under its name since."""
+    members = {"bl_label": "Reloaded", "draw": lambda _self, _context: None}
+    imported, reloaded = (type("PROBE_MT_reloaded", (bpy.types.Menu,), members) for _ in range(2))
+    with ExitStack() as cleanup:
+        bpy.utils.register_class(reloaded)
+        cleanup.callback(bpy.utils.unregister_class, reloaded)
+        registered((Append(target=imported, items=(separator(),)),))
+        assert reloaded.is_extended()
+        assert not imported.is_extended()
 
 
 def test_registration_refuses_cycles_without_acquiring_either_class(extension: Extension, addon: Addon) -> None:
@@ -197,21 +225,20 @@ def test_resource_lifecycle_and_load_post_renewal(extension: Extension, blend_fi
     assert closed == [1]
 
 
-def test_handler_skips_marked_runtime_scene_and_passes_normal_scene(registered: Registered, scene: bpy.types.Scene) -> None:
-    """`Handler` skips runtime scenes bearing the extension's mark while firing for ordinary scenes."""
+def test_handler_skips_runtime_scenes_of_every_extension(registered: Registered, scene: bpy.types.Scene) -> None:
+    """`Handler` passes over a scene another extension keeps as runtime data and fires for the scenes of the file."""
     seen: list[tuple[str, int]] = []
 
     def on_frame(target: bpy.types.Scene) -> Outcome[None]:
         seen.append((target.name, target.frame_current))
         return Ok(None)
 
-    active = registered((Handler(bpy.app.handlers.frame_change_post, on_frame),))
+    registered((Handler(bpy.app.handlers.frame_change_post, on_frame),))
     scene.frame_set(3)
     runtime_scene = bpy.data.scenes.new("RuntimeProbe")
     with ExitStack() as cleanup:
         cleanup.callback(bpy.data.scenes.remove, runtime_scene)
         runtime_scene.is_runtime_data = True
-        runtime_scene[active.manifest.id] = {"key": "probe"}
         runtime_scene.frame_set(4)
         scene.frame_set(9)
         assert seen == [(scene.name, 3), (scene.name, 9)]

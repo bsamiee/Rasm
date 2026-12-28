@@ -14,7 +14,7 @@ from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
 from rasm.records.mappings import grouped
 from rasm.records.names import words
-from rasm.textures.materials.channels import map_kind, map_kinds, MapKind
+from rasm.textures.materials.channels import MapKind
 from rasm.textures.materials.texture_sets import TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -75,9 +75,9 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
         """
 
         def lettered(file: Path, /) -> bool:
-            return map_kind(file).is_some() and map_kind(Path("_".join(word for word in words(file.stem) if len(word) > 1))).is_none()
+            return MapKind.of(file) is not None and MapKind.of(Path("_".join(word for word in words(file.stem) if len(word) > 1))) is None
 
-        told = {file: kind for file, kind in map_kinds(files).items() if kind is not None}
+        told = {file: kind for file, kind in MapKind.of_files(files).items() if kind is not None}
         roles = frozenset(told.values())
         held = roles if {MapKind.BASE_COLOR, MapKind.NORMAL} <= roles else frozenset(kind for file, kind in told.items() if not lettered(file))
         return not held.isdisjoint({MapKind.DISPLACEMENT, MapKind.NORMAL, MapKind.NORMAL_DX, MapKind.BUMP}) or (MapKind.BASE_COLOR in held and len(held) > 1)

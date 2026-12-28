@@ -51,4 +51,4 @@ def uv_frame(name: str, /) -> tuple[Expr, Expr]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["bump", "displacement", "shading_vector", "tangent_normal", "uv_frame"]
+__all__ = ()

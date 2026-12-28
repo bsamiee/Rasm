@@ -150,7 +150,7 @@ def build_preview_input(addon: Addon, pixels: NDArray[numpy.float32], image_owne
             .bind(lambda group: msgspec.structs.replace(group, saved=Persistence.RUNTIME).install(addon.manifest.id))
         )
 
-    return image_owner.acquire(addon.manifest.id, new_image, filled=lambda image: settings.apply(image).map(lambda _: image)).bind(graphed)
+    return image_owner.acquire(addon.manifest.id, new_image, fill=lambda image: settings.apply(image).map(lambda _: image)).bind(graphed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

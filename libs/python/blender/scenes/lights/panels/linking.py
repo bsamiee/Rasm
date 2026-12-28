@@ -15,7 +15,7 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.datablocks.objects.collections import relinked
+from rasm.datablocks.objects.collections import change_members
 from rasm.datablocks.objects.selection import active_object
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
@@ -74,7 +74,7 @@ def light_linking_unlink(call: Call[Unlinking]) -> Outcome[OperatorResult]:
         link = next(link for link in LINK_SETS if link.prop.identifier == call.properties.collection)
         return (
             struct_at(emitter.light_linking, link.path, bpy.types.Collection)
-            .map(lambda collection: relinked(collection, selected, linked=False).map(lambda changes: Finished() if changes else Cancelled(reason=f"No selected object is in {collection.name}")))
+            .map(lambda collection: change_members(collection, unlink=selected).map(lambda changes: Finished() if changes else Cancelled(reason=f"No selected object is in {collection.name}")))
             .default_value(Ok(Cancelled(reason=f"{emitter.name} holds no {link.prop.name}")))
             if (selected := tuple(item for item in layer.objects.selected if item != emitter))
             else Ok(Cancelled(reason="No object besides emitter is selected"))

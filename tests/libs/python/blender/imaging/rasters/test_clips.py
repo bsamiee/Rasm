@@ -7,6 +7,7 @@ import pathlib
 from typing import Final
 
 import av
+from av.filter import Graph
 from expression import Ok
 import numpy
 from numpy.typing import NDArray
@@ -29,9 +30,9 @@ def bar(moment: int, /) -> NDArray[numpy.uint8]:
     return codes
 
 
-def encoded(stream: av.VideoStream, pictures: Iterable[NDArray[numpy.uint8]], first_field: str, /) -> list[av.Packet]:
+def encoded(stream: av.VideoStream, pictures: Iterable[NDArray[numpy.uint8]], first_field: str, /) -> list[av.Packet[av.VideoStream]]:
     """Encodes pictures whose field order is `tff`, `bff` or `prog`, in the order the encoder stores them."""
-    graph, codec = av.filter.Graph(), stream.cctx
+    graph, codec = Graph(), stream.cctx
     source = graph.add_buffer(width=codec.width, height=codec.height, format=codec.pix_fmt, time_base=TICK)
     graph.link_nodes(source, graph.add("setfield", first_field), graph.add("buffersink")).configure()
 

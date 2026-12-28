@@ -4,7 +4,6 @@ from collections.abc import Callable
 
 import bpy
 from colour.models import eotf_inverse_ST2084, eotf_ST2084
-import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
@@ -54,10 +53,8 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(addon: Addon) -> None
     pres = preserved(c, sh, hue)
 
     mat_tx = PyOpenColorIO.MatrixTransform([1.1, 0.1, -0.05, 0.0, -0.05, 0.95, 0.1, 0.0, 0.02, -0.08, 1.08, 0.0, 0.0, 0.0, 0.0, 1.0], [0.02, -0.01, 0.03, 0.0])
-    config = PyOpenColorIO.Config.CreateRaw()
-    m_vals = settled(transforms.matrix_values(config, mat_tx))
-    red, green, blue, offset = (combine_xyz(*msgspec.convert(m_vals[channel], tuple[float, float, float])) for channel in ("red", "green", "blue", "offset"))
-    mat_out = matrixed(c, (red, green, blue), offset)
+    red, green, blue = (tuple(mat_tx.getMatrix()[row : row + 3]) for row in (0, 4, 8))
+    mat_out = matrixed(c, (red, green, blue), tuple(mat_tx.getOffset()[:3]))
 
     luma, blue_difference, red_difference, out_ycc, out_nn, out_pres, out_mat = settled(
         evaluate_fields(addon.manifest.id, {"c": rgb, "neg": neg_rgb, "sh": shaped, "hue": numpy.ones(len(rgb), dtype=numpy.float32)}, y, cb, cr, ycc_rt, nn, pres, mat_out)
@@ -79,7 +76,7 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(addon: Addon) -> None
 
     numpy.testing.assert_array_equal(numpy.argsort(out_pres[:3], axis=-1), numpy.argsort(rgb[:3], axis=-1))
     numpy.testing.assert_allclose(hue_share(out_pres[:3]), hue_share(rgb[:3]), atol=1e-4)
-    numpy.testing.assert_allclose(out_mat, _ocio_rgb(config, mat_tx, rgb), atol=1e-5)
+    numpy.testing.assert_allclose(out_mat, _ocio_rgb(PyOpenColorIO.Config.CreateRaw(), mat_tx, rgb), atol=1e-5)
 
 
 def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(addon: Addon) -> None:

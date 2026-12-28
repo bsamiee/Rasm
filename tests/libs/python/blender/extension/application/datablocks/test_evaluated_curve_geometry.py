@@ -5,7 +5,7 @@ from collections.abc import Callable
 import bpy
 import numpy
 
-from rasm.datablocks.evaluation.geometry import geometry
+from rasm.datablocks.evaluation.geometry import Geometry
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -26,14 +26,13 @@ def test_evaluated_curves_keep_topology_and_attributes_after_reevaluation(linked
     source = linked(hair)
     graph = bpy.context.evaluated_depsgraph_get()
 
-    copied = settled(geometry(source, graph, curve_attributes=(weight.name, enabled.name, weight.name))).curves
+    copied = settled(Geometry.of(source, graph, attributes=(weight.name, enabled.name))).curves
     hair.remove_curves()
     graph.update()
 
     assert copied is not None
     numpy.testing.assert_array_equal(copied.positions, positions)
     numpy.testing.assert_array_equal(copied.curve_offsets, (0, 2, 5))
-    weight_column, enabled_column = copied.attributes
-    assert [(column.name, column.domain, column.data_type) for column in copied.attributes] == [("weight", "CURVE", "FLOAT"), ("enabled", "POINT", "BOOLEAN")]
-    numpy.testing.assert_array_equal(weight_column.values, (0.25, 0.75))
-    numpy.testing.assert_array_equal(enabled_column.values, (True, False, True, True, False))
+    assert {name: (column.domain, column.data_type) for name, column in copied.attributes.items()} == {"weight": ("CURVE", "FLOAT"), "enabled": ("POINT", "BOOLEAN")}
+    numpy.testing.assert_array_equal(copied.attributes["weight"].values, (0.25, 0.75))
+    numpy.testing.assert_array_equal(copied.attributes["enabled"].values, (True, False, True, True, False))

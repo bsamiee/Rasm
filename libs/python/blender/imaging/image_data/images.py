@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import overload
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -54,21 +54,21 @@ def load_image[T](
         The answer of `use`, else the image.
     """
     consume: Callable[[bpy.types.Image], Outcome[T | bpy.types.Image]] = Ok if use is None else use
-    place, stated, owner = os.fspath(path), ImageSettings() if settings is None else settings, option.of_optional(scope)
+    place, stated = os.fspath(path), ImageSettings() if settings is None else settings
 
     def exclusive(image: bpy.types.Image) -> Outcome[T | bpy.types.Image]:
         image["exclusive"] = True
         return consume(image)
 
     if not check_existing:
-        return _created(place, stated, exclusive, owner)
+        return _created(place, stated, exclusive, scope)
 
     with ExitStack() as rollback:
 
         def shared(image: bpy.types.Image) -> Outcome[T | bpy.types.Image]:
             match _existing(image):
                 case None:
-                    return commit(consume(image), rollback, owner)
+                    return commit(consume(image), rollback, scope)
                 case held:
                     rollback.close()
                     return consume(held)

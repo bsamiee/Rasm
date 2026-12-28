@@ -1484,6 +1484,7 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host", extra = ["addons", "bench"] },
     { name = "rasm-blender-nodes" },
+    { name = "rasm-records" },
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
@@ -1504,6 +1505,23 @@ dependencies = [
     { name = "rasm-blender-render" },
     { name = "rasm-blender-review" },
     { name = "rasm-testing", extra = ["arrays"] },
+]
+
+[[package]]
+name = "rasm-bindings"
+version = "0.1.0"
+source = { editable = "../graphics/bindings" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "rasm-records" },
+]
+
+[package.optional-dependencies]
+metal = [
+    { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
 ]
 
 [[package]]
@@ -1567,7 +1585,6 @@ dependencies = [
     { name = "rasm-blender-blend-files" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data" },
-    { name = "rasm-blender-lights" },
     { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
     { name = "rasm-rasters" },
@@ -1827,9 +1844,7 @@ version = "0.1.0"
 source = { virtual = "../../../tests/products/apps/blender/darkroom" }
 dependencies = [
     { name = "anyio" },
-    { name = "colour-science" },
     { name = "expression" },
-    { name = "hypothesis" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
@@ -1922,7 +1937,9 @@ dependencies = [
     { name = "httpx2" },
     { name = "msgspec" },
     { name = "numpy" },
+    { name = "opencolorio" },
     { name = "openimageio" },
+    { name = "rasm-bindings", extra = ["metal"] },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-lights" },
     { name = "rasm-blender-materials" },
@@ -1932,7 +1949,9 @@ dependencies = [
     { name = "rasm-rasters", extra = ["photos", "video"] },
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },
+    { name = "rasm-solvers" },
     { name = "rasm-textures" },
+    { name = "rasm-visual-effects" },
     { name = "scipy" },
     { name = "tenacity" },
 ]
@@ -1985,9 +2004,11 @@ dependencies = [
     { name = "opencolorio" },
     { name = "openexr" },
     { name = "openimageio" },
+    { name = "pillow" },
+    { name = "pillow-heif" },
     { name = "psdtags" },
     { name = "pytest" },
-    { name = "rasm-rasters", extra = ["video"] },
+    { name = "rasm-rasters", extra = ["photos", "video"] },
     { name = "rasm-records" },
     { name = "rasm-testing", extra = ["arrays", "bench", "ocio"] },
     { name = "scipy" },
@@ -2047,6 +2068,20 @@ dependencies = [
     { name = "rasm-render-jobs", extra = ["notices", "supervision"] },
     { name = "rasm-testing" },
 ]
+
+[[package]]
+name = "rasm-solvers"
+version = "0.1.0"
+source = { editable = "../graphics/solvers" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "rasm-bindings" },
+    { name = "rasm-records" },
+]
+
+[package.optional-dependencies]
+metal = []
 
 [[package]]
 name = "rasm-telemetry"
@@ -2171,6 +2206,22 @@ dependencies = [
     { name = "rasm-testing" },
     { name = "rasm-textures", extra = ["materialx", "metal"] },
 ]
+
+[[package]]
+name = "rasm-visual-effects"
+version = "0.1.0"
+source = { editable = "../graphics/visual_effects" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "rasm-bindings" },
+    { name = "rasm-records" },
+]
+
+[package.optional-dependencies]
+metal = []
+scenes = []
 
 [[package]]
 name = "rawpy"

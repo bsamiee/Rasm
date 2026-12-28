@@ -7,7 +7,7 @@ from typing import Final
 import numpy
 from numpy.typing import NDArray
 
-from rasm.mahak.filming.events import Air, Burner, Burning, Camera, Distant, Film, Flow, Fuel, Gate, Haze, Lighting, Panel, Point, Rain, Spot, Strip, Take, Vent
+from rasm.mahak.filming.events import Air, Burner, Burning, Camera, Distant, Film, Flow, Fuel, Gate, Haze, Lighting, Panel, Point, Rain, Spot, Strip, Stuck, Take, Vent
 from rasm.rasters.color.colorimetry import blackbody, BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -271,7 +271,7 @@ def columned(matrix: NDArray[numpy.float64], /) -> Mapping[str, object]:
 def exposed(strip: Strip, /) -> Mapping[str, object]:
     """What a person does with one stock."""
     lamp = {} if strip.light is None else {"lamp": {"temperature": strip.light}}
-    return {"stock": strip.stock, "stops": strip.exposure, "process": {"push": strip.push}, **lamp}
+    return {"stock": {"base": strip.stock}, "stops": strip.exposure, "process": {"push": strip.push}, **lamp}
 
 
 def marked(marks: Mapping[str, float], /) -> Mapping[str, object]:
@@ -291,6 +291,12 @@ def passage(gate: Gate, /) -> Mapping[str, object]:
     return {"gate": {"base": gate.machine, **weave}, "wear": marked(gate.marks)}
 
 
+def sticking(stuck: Stuck, before: float, /) -> Mapping[str, object]:
+    """Film held in the gate and what burns there, going on from the picture seen before."""
+    stop = {"start": stuck.start, "length": stuck.length, "crawl": MICROMETERS * stuck.creep, "settling": stuck.settling}
+    return {"stop": stop, **({} if stuck.burn is None else {"burn": {"base": stuck.burn}, "before": before})}
+
+
 def filmed(film: Film, take: Take, index: int, piece: int, /) -> Mapping[str, object]:
     """One picture of a scene on film, on to the light that leaves its last strip."""
     seen = {
@@ -300,8 +306,9 @@ def filmed(film: Film, take: Take, index: int, piece: int, /) -> Mapping[str, ob
     }
     opening = {} if film.picture is None else {"picture": tuple(MICROMETERS * side for side in film.picture)}
     prints = {} if film.printed is None else {"print": exposed(film.printed)}
+    stuck = {} if film.stuck is None else sticking(film.stuck, abs(index - 1) / take.rate)
     return {
-        "chemistry": {"process": {"camera": exposed(film.camera), **prints, "projection": seen, "working": {"to_xyz": columned(BT709_RGB_TO_XYZ), "from_xyz": columned(BT709_XYZ_TO_RGB)}}},
+        "process": {"camera": exposed(film.camera), **prints, "projection": seen, "working": {"to_xyz": columned(BT709_RGB_TO_XYZ), "from_xyz": columned(BT709_XYZ_TO_RGB)}},
         "gauge": {"base": film.gauge, "rate": take.rate, **opening},
         "seconds": index / take.rate,
         "finish": {"color": 1.0},
@@ -309,4 +316,5 @@ def filmed(film: Film, take: Take, index: int, piece: int, /) -> Mapping[str, ob
         **({} if film.printed is None else {"print": worn(film.printed, piece)}),
         "taking": passage(film.taking),
         "showing": passage(film.showing),
+        **stuck,
     }

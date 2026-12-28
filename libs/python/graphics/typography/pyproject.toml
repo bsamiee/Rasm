@@ -3,7 +3,7 @@
 [project]
 name              = "rasm-typography"
 version           = "0.1.0"
-description       = "Font engineering over font bytes and design records: face import, Perso-Arabic rules as data, compilation, and requirement checks"
+description       = "Arabic and Persian fonts drawn, built, shaped and checked from an original and a declared face"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.typography"]
 import-namespaces = ["rasm"]
@@ -11,18 +11,18 @@ requires-python   = ">=3.15"
 
 dependencies = [
     "expression",
-    "fonttools[woff]>=4.68.0", # Font tables, feature AST, pens, WOFF2, and Unicode scripts and blocks
-    "httpx2>=2.16.0",          # Download of the pinned `ArabicShaping.txt`
+    "fonttools[woff]>=4.68.0",   # Font tables, feature AST, pens, WOFF2, and Unicode scripts and blocks
     "msgspec",
-    "numpy>=2.5.5",            # `float64` degree angles scipy's `cosdg` and `sindg` take
-    "rasm-records",            # Fault results and atomic writes every typography module answers in
-    "scipy>=1.18.1",           # Scalar optimization over glyph outlines, Python 3.15 from 1.18.1
-    "shapely>=2.2.0",          # Planar topology and outline geometry, Python 3.15 from 2.2.0
-    "skia-pathops>=0.9.2",     # Path booleans, simplify and stroke over glyph outlines
-    "ttfautohint-py>=0.6.1",   # TrueType hinting where a face's genre asks for it, `epoch` from 0.6.1
-    "ufo2ft>=3.11.0",          # UFO to TrueType compile with its mark, cursive, kern and GDEF writers and filters
-    "ufoLib2>=0.19.1",         # UFO source object model the compile reads
-    "uharfbuzz>=0.57.0",       # HarfBuzz shaping with the `ot` and `coretext` shapers and glyph drawing
+    "numpy>=2.5.5",              # `float64` degree angles scipy's `cosdg` and `sindg` take
+    "opentype-sanitizer>=9.2.0", # Verdict of the OpenType Sanitizer on a built font
+    "rasm-records",              # Fault results and atomic writes every typography module answers in
+    "scipy>=1.18.1",             # Scalar optimization over glyph outlines, Python 3.15 from 1.18.1
+    "shapely>=2.2.0",            # Planar topology and outline geometry, Python 3.15 from 2.2.0
+    "skia-pathops>=0.9.2",       # Path booleans, simplify and stroke over glyph outlines
+    "ttfautohint-py>=0.6.1",     # TrueType hinting where a face's genre asks for it, `epoch` from 0.6.1
+    "ufo2ft>=3.11.0",            # UFO to TrueType compile with its mark, cursive, kern and GDEF writers and filters
+    "ufoLib2>=0.19.1",           # UFO source object model the compile reads
+    "uharfbuzz>=0.57.0",         # HarfBuzz shaping with the `ot` and `coretext` shapers and glyph drawing
 ]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
@@ -33,6 +33,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build]
 dev-mode-dirs              = ["../../../../.config/python/rasm-typography"]
-exclude                    = ["*", "!*.py", "!py.typed"]
+exclude                    = ["*", "!*.py", "!ArabicShaping.txt", "!arabic.toml", "!persian.toml", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/typography" }

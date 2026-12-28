@@ -1,4 +1,4 @@
-"""What blades, hammers and abrasives leave on a face, whatever it is made of."""
+"""What blades, hammers, abrasives and feet leave on a face, whatever it is made of."""
 
 from enum import Enum
 from functools import reduce
@@ -9,9 +9,10 @@ from typing import Annotated, override
 import msgspec
 
 from rasm.materials.forming.fields import patches, resolved, ruggedness, strands
-from rasm.materials.forming.processes import Amount, Angle, chosen, Length, number, Offset, Place, Process, Share, Substance, SurfaceState
+from rasm.materials.forming.processes import Amount, Angle, Length, number, Offset, Place, Process, Share, Substance, SurfaceState
+from rasm.nodes.expressions.conditions import menu_switches
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -84,7 +85,7 @@ class Machined(Process, frozen=True, kw_only=True):
         crossed = math("MAXIMUM", straight(math("ADD", self.angle, half), 1.0), straight(math("SUBTRACT", self.angle, half), 2.0))
         single = mix(math("GREATER_THAN", self.crossing, 0.0), straight(self.angle, 1.0), crossed)
         heading = held.turn + self.angle
-        cut, lay = chosen(
+        cut, lay = menu_switches(
             self.path,
             {
                 ToolPath.STRAIGHT: (single, combine_xyz(math("COSINE", heading), math("SINE", heading))),
@@ -172,6 +173,24 @@ class Scratches(Process, frozen=True, kw_only=True):
         )
 
 
+class Abrasion(Process, frozen=True, kw_only=True):
+    """Rubs a face down from its highest places: a hone, a sander, feet or hands."""
+
+    depth: Annotated[Length, msgspec.Meta(description="Depth below the face the plane reaches", extra={"usual": (0.0, 0.01)})] = 0.0004
+    pressure: Annotated[Share, msgspec.Meta(description="How far hard matter is cut to the same plane as soft, 1 for a machine")] = 0.7
+    polish: Annotated[Share, msgspec.Meta(description="Share of the roughness it takes where it touched")] = 0.4
+    share: Annotated[Share, msgspec.Meta(description="Share of the area it reached. Link a painted path here")] = 1.0
+    patch: Annotated[Length, msgspec.Meta(description="Size of the places it reached", extra={"usual": (0.05, 2.0)})] = 0.3
+
+    @override
+    def formed(self, held: SurfaceState, /) -> SurfaceState:
+        """Cuts only what stands above the plane, so layers survive in hollows and part on crests."""
+        reached = patches(ruggedness(held.site, self.patch, 0.55, seed=held.object + self.seed), self.share, 0.6)
+        yielding = mix(self.pressure, positive(1.0 - held.hardness), 1.0)
+        touched = positive(yielding * self.depth - held.hollow) * reached
+        return held.carved(touched, self.patch).polished(clamp(touched * 20000.0) * self.polish)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Blows", "Machined", "SawMarks", "Scratches", "ToolPath"]
+__all__ = ["Abrasion", "Blows", "Machined", "SawMarks", "Scratches", "ToolPath"]

@@ -4,7 +4,6 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from hashlib import file_digest
 from importlib import import_module
-from itertools import chain
 from os.path import relpath
 from pathlib import Path
 from types import MappingProxyType
@@ -15,7 +14,7 @@ from expression import Error, identity, Ok
 from expression.collections import seq
 
 from rasm.datablocks.errors import bpy_call
-from rasm.records.faults import Fault, Faults, Outcome
+from rasm.records.faults import accumulated, Fault, Faults, Outcome
 from rasm.records.files import atomic_write
 from rasm.records.hashes import content_hash
 
@@ -45,39 +44,30 @@ def register_hook(scope: ExitStack, factory: UsdHookFactory, scene: bpy.types.Sc
     return bpy_call(factory, factory, scene, settings, report).bind(lambda kind: bpy_call(kind, registered, kind))
 
 
-def write_layer[T](
-    path: Path, settings: Mapping[str, object], run: Callable[[Path, Mapping[str, bool]], Outcome[T]], /, *, scene: bpy.types.Scene, hook: UsdHookFactory | None
-) -> Outcome[Mapping[str, tuple[Fault, ...]]]:
-    """Publishes a layer once `run` wrote it beside its path, the hook translated its materials and its files have their places.
+def write_layer(
+    path: Path, settings: Mapping[str, object], run: Callable[[Path, Mapping[str, bool]], Outcome[object]], /, *, scene: bpy.types.Scene, hook: UsdHookFactory | None
+) -> Outcome[tuple[tuple[Path, ...], Mapping[str, tuple[Fault, ...]]]]:
+    """Gives a layer its path once `run` wrote it in a hidden folder beside it, the hook translated its materials and its files have their places.
 
     A hook starts from Blender's MaterialX network, which `run` is told to write even where the settings leave it out.
 
     Returns:
-        What the layer lost of each material the hook translated, by prim path, or the faults of `run`, of each material the hook refused, or of the write.
+        The files written, the layer last, and what it lost of each material the hook translated, by prim path, or the faults of `run`, of each material the hook refused, or of the write.
     """
-    destination = Path(bpy.path.abspath(str(path))).absolute()
-    destination = destination.parent.resolve() / destination.name
     reports: dict[str, Outcome[tuple[Fault, ...]]] = {}
+    placed: list[Path] = []
 
     def staged(layer: Path) -> Outcome[None]:
-        def settled(_: T) -> Outcome[None]:
-            match tuple(chain.from_iterable(untranslated(reports).values())):
-                case (first, *rest):
-                    return Error((first, *rest))
-                case _:
-                    return Ok(None)
-
-        def published(_: None) -> Outcome[None]:
-            relative = bool(settings["relative_paths"])
-            return Ok(None) if layer.suffix.casefold() == ".usdz" else bpy_call(destination, publish_dependencies, layer, destination, relative=relative).bind(identity)
-
         with ExitStack() as scope:
             networks = settings["export_materials"] and (settings["generate_preview_surface"] or settings["generate_materialx_network"])
             hooked = register_hook(scope, hook, scene, settings, reports.__setitem__) if hook is not None and networks else None
             layered = run(layer, {}) if hooked is None else hooked.bind(lambda _: run(layer, {"generate_materialx_network": True}))
-            return layered.bind(settled).bind(published)
+            settled = layered.bind(lambda _: accumulated(Error(faults) for faults in untranslated(reports).values()))
+            if layer.suffix.casefold() == ".usdz":
+                return settled.map(lambda _: None)
+            return settled.bind(lambda _: bpy_call(path, publish_dependencies, layer, path, relative=bool(settings["relative_paths"])).bind(identity)).map(placed.extend)
 
-    return atomic_write(destination, staged).map(lambda _: translated(reports))
+    return atomic_write(path, staged).map(lambda _: ((*placed, path), translated(reports)))
 
 
 def translated(reports: Mapping[str, Outcome[tuple[Fault, ...]]], /) -> Mapping[str, tuple[Fault, ...]]:
@@ -93,8 +83,8 @@ def untranslated(reports: Mapping[str, Outcome[tuple[Fault, ...]]], /) -> Mappin
 # --- [DEPENDENCIES]
 
 
-def publish_dependencies(staged: Path, destination: Path, /, *, relative: bool) -> Outcome[None]:
-    """Relocates USD layer references and publishes their content-addressed sidecar files."""
+def publish_dependencies(staged: Path, destination: Path, /, *, relative: bool) -> Outcome[tuple[Path, ...]]:
+    """Points a staged layer at its files and gives those their place, in a folder named for their content that a reader of the old layer never sees change."""
     bpy.utils.expose_bundled_modules()
     ar, sdf, shade, utilities = map(import_module, ("pxr.Ar", "pxr.Sdf", "pxr.UsdShade", "pxr.UsdUtils"))
     resolver = ar.GetResolver()
@@ -157,7 +147,7 @@ def publish_dependencies(staged: Path, destination: Path, /, *, relative: bool) 
         assets = repository / _asset_digest(directory, files) if files else destination.parent
         relocate(sdf.Layer.FindOrOpen(str(staged)), destination, assets, relative_paths=relative)
 
-    return place(assets).map(lambda _: None) if files else Ok(None)
+    return place(assets).map(lambda bundle: tuple(bundle / path.relative_to(directory) for path in files)) if files else Ok(())
 
 
 def _asset_digest(directory: Path, files: Iterable[Path], /) -> str:

@@ -92,7 +92,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
         """Return the chart owner and the image shown in its viewer."""
 
         def pair(image: bpy.types.Image) -> tuple[bpy.types.Image, bpy.types.Image]:
-            owner = self.views.tag(addon.manifest.id, image).bind(lambda mark: mark.source).bind(lambda block: option.of_optional(try_downcast(bpy.types.Image, block)))
+            owner = self.views.tag(addon.manifest.id, image).bind(lambda mark: option.of_optional(try_downcast(bpy.types.Image, mark.source)))
             return owner.default_value(image), image
 
         return shown_image(context.space_data).map(pair)

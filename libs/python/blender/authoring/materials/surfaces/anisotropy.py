@@ -104,4 +104,4 @@ def geometry_normal() -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Orientation", "geometry_normal"]
+__all__ = ["Orientation"]

@@ -6,6 +6,7 @@ from expression import NOTHING
 from hypothesis import given, strategies
 import numpy
 import pytest
+
 from rasm.rasters.arithmetic import ARRAYS
 from rasm.rasters.camera.apertures import Aperture
 from rasm.rasters.camera.lenses import fringed, Radial, ThinLens

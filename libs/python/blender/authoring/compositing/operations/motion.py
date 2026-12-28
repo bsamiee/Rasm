@@ -7,6 +7,8 @@ from typing import Annotated, Final, Self
 import bpy
 from expression import Ok
 import msgspec
+import numpy
+from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import CompositorOwner, DerivedInputs, entry_values
@@ -106,23 +108,18 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
             lambda values: {**Shutter.of(scene).values, **{self.key(side, key): val for side in range(2) for key, val in values.items()}}
         )
 
-    def keyed(self, addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation[Keyframes], ...]]:
+    def keyed(self, addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation, ...]]:
         """Keys every pose component at its socket channel sampled at both fractional shutter endpoints of every rendered frame."""
         frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
         lengths = curves.sample(scene.render, "motion_blur_shutter", frames)
         opening = Shutter.of(scene).opening
 
-        def baked(sampled_lengths: tuple[float, ...], keys: KeyedTree) -> Outcome[tuple[Animation[Keyframes], ...]]:
-            moments = tuple(tuple(frame + (opening + side) * length for frame, length in zip(frames, sampled_lengths)) for side in range(2))
+        def baked(sampled_lengths: NDArray[numpy.float64], keys: KeyedTree) -> Outcome[tuple[Animation, ...]]:
+            moments = tuple((numpy.asarray(frames) + (opening + side) * sampled_lengths).tolist() for side in range(2))
             sources = {socket.key: keys.bound(entry, socket.key) for socket in self.sockets}
 
-            def sampled(source: BpyStruct, target: str, side: int) -> Outcome[tuple[Animation[Keyframes], ...]]:
-                sizes = Descriptor.dimensions(source.bl_rna.properties["value"])
-                members: tuple[str, ...] = tuple(f"value[{index}]" for index in range(sizes[0])) if sizes else ("value",)
-                return accumulated(
-                    curves.sample(source, member, moments[side]).map(lambda values: Animation(path=f"{target}.{member}", source=Keyframes(points=tuple(zip(frames, values, strict=True)))))
-                    for member in members
-                )
+            def sampled(source: BpyStruct, target: str, side: int) -> Outcome[Animation]:
+                return curves.sample(source, "value", moments[side]).map(lambda values: Animation(path=f"{target}.value", source=Keyframes(frames=frames, values=values)))
 
             return accumulated(
                 combined(
@@ -130,7 +127,7 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
                 ).bind(lambda source, path: sampled(source, path, side))
                 for socket in self.sockets
                 for side in range(2)
-            ).map(lambda channels: tuple(channel for held in channels for channel in held))
+            )
 
         return combined(lengths, KeyedTree.used_by(entry, addon.manifest.id)).bind(baked) if self.sockets else lengths.map(lambda _: ())
 

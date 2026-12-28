@@ -7,13 +7,13 @@ from expression import NOTHING, Some
 import numpy
 import PyOpenColorIO
 import pytest
-from rasm.rasters.frames import Rectangle
 
 from rasm.rasters.analysis.metering import ClippedCounts, Meter, Reach, Samples, TileTones
 from rasm.rasters.analysis.scopes import Bands, Chromaticity, ChromaticProfile, Clipping, Histogram, StopHistogram, Vectorscope
 from rasm.rasters.color import colorimetry
 from rasm.rasters.color.processors import GRAY, REC709_SCENE, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.frames import Rectangle
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
