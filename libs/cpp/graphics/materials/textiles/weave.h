@@ -832,7 +832,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const auto surface = with<&metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness, &metal_surface_properties::fuzz_lean>(cloth.surface,
             float4(metal::saturate(color), metal::saturate(safe_div(drawn_out.x + drawn_out.y, sample.first.cover + sample.second.cover))),
             raised_lie,
-            raised_lie * safe_normalize(inverted(taken) * bearing(raising)));
+            raised_lie * (safe_normalize(inverted(taken) * bearing(raising)) * raster_plane(held.stock)));
         return cloth.with<&Surface_state::surface>(surface);
     };
     return hairs.brushed<material_strand_visits / (Embedded ? 2U : 1U)>(drawn_out.x + drawn_out.y > 0.0F ? teaseled() : cloth, opacity);
