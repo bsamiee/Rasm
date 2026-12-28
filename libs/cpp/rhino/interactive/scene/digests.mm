@@ -11,7 +11,7 @@
 
 #include "geometry.hpp"
 #include "rhino/values/arguments.hpp"
-#include "rhino/values/host.hpp"
+#include "rhino/values/identities.hpp"
 
 namespace rhino::interactive::scene {
 

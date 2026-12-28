@@ -18,9 +18,9 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/geometry.h"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "rhino/values/pixels.hpp"
 
 namespace rhino::interactive::scene {
 

@@ -24,8 +24,8 @@
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/lettering.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/text.hpp"
 
 namespace rhino::interactive::scene {
 

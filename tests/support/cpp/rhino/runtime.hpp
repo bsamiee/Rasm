@@ -24,8 +24,8 @@
 #include "rhino/session/interface_digest.h"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/threads.hpp"
 
 namespace bench {
 

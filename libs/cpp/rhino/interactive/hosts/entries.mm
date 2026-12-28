@@ -33,7 +33,7 @@
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
+#include "rhino/values/text.hpp"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 

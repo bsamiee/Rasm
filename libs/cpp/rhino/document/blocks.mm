@@ -20,9 +20,10 @@
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "rhino/values/pixels.hpp"
+#include "rhino/values/text.hpp"
 
 namespace rhino::document {
 
