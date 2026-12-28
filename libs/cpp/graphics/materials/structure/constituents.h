@@ -26,7 +26,7 @@ constexpr constant float slightest_light = 0x1p-10F;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(color) material_constituent {
-    packed_float3 color COLOR("Color of a piece too deep to see through, or of a metal, linear Rec.709");
+    packed_float3 color REFLECTANCE("Color of a piece too deep to see through, or of a metal, linear Rec.709");
     packed_float3 transmission COLOR("Color light keeps on its way through the transmission depth, its faces left out");
     packed_float3 reflection COLOR("Color a piece as thick as that depth sends back over black, its faces left out, 0 throughout where nobody measured it. It then takes the place of the color");
     float transmission_depth PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of that way, 0 where nobody measured one") USUAL(0.001F, 0.05F);
