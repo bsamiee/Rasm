@@ -1,4 +1,3 @@
-internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
 internal import Imaging
@@ -20,7 +19,13 @@ public enum FieldImageEffect: ComputeEffect {
         switch self {
         case .signedDistance(let threshold) where threshold.isFinite: try distance(threshold: min(max(0, threshold), 1), mask: source, output: textures.destination, into: &graph)
         case .radiance(let interval, let spacing, let count, let falloff) where interval.isFinite && interval > 0 && spacing > 0 && count > 0 && falloff.isFinite && falloff >= 0:
-            try radiance(interval: interval, spacing: spacing, levelLimit: count, falloff: falloff, scene: source, output: textures.destination, session: textures.session, into: &graph)
+            var light = effect_indirect_light()
+            (light.opacity, light.reach, light.falloff, light.tint) = (1, .infinity, falloff, packed_float3(x: 1, y: 1, z: 1))
+            (light.interval, light.spacing, light.levels) = (interval, UInt32(clamping: spacing), UInt32(min(count, Int(effect_indirect_light_level_limit))))
+            try graph.encode(
+                Pass.Plan(
+                    effect_indirect_light_plan, light, reading: [effect_indirect_light_role.scene: .texture(source)], writing: [effect_indirect_light_role.light: .texture(textures.destination)],
+                    library: .bundle(EffectLibrary.bundle)))
         case .signedDistance, .radiance: throw .unmet(.parameters)
         }
     }
@@ -32,47 +37,6 @@ public enum FieldImageEffect: ComputeEffect {
     }
 
     fileprivate static func edge(of mask: any MTLTexture, above threshold: Float) -> imaging_distance_transform { .edge(of: mask.pixelFormat.defaultCoverageChannel.rawValue, above: threshold) }
-
-    private func radiance(
-        interval: Float, spacing: Int, levelLimit: Int, falloff: Float, scene: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        let baseProbes = SIMD2((scene.width - 1) / spacing + 1, (scene.height - 1) / spacing + 1)
-        let atlasLevels = Int.bitWidth - min(baseProbes.x, baseProbes.y).leadingZeroBitCount
-        let diagonal = hypot(Float(scene.width), Float(scene.height))
-        let rayLevels = Float.significandBitCount / 2
-        let reaches = sequence(first: interval) { reach in 4 * reach + interval }.prefix(min(atlasLevels, levelLimit, rayLevels) - 1)
-        let coverageLevels = reaches.prefix { $0 < diagonal }.count + 1
-        let longest = interval * Float(1 << (2 * (coverageLevels - 1)))
-        let reductionBits = Int(shader_radiance_reduction_bits)
-        let mipCount = Int(pyramid_tile_levels) + 1
-        let usesOccupancy = coverageLevels > 1 && longest >= Float(1 << pyramid_tile_levels)
-        let wide = scene.device.supports32BitFloatFiltering && (scene.pixelFormat == .rgba32Float || output.pixelFormat == .rgba32Float)
-        let format: MTLPixelFormat = wide ? .rgba32Float : .rgba16Float
-        let (cascades, tiles) = try session.resources(of: Self.self, for: (scene.width, scene.height, baseProbes, coverageLevels, usesOccupancy, format), in: graph) {
-            allocator throws(RenderingError) in
-            let maps = usesOccupancy ? try allocator.pyramid(width: max(1, scene.width >> reductionBits), height: max(1, scene.height >> reductionBits), pixelFormat: .r8Unorm, levels: mipCount) : nil
-            let probes = try (0..<coverageLevels).reversed().map { level throws(RenderingError) in
-                let side = 2 << level
-                let extent = SIMD2(side * max(1, baseProbes.x >> level), side * max(1, baseProbes.y >> level))
-                return (level: UInt32(level), atlas: try allocator.texture(width: extent.x, height: extent.y, pixelFormat: format, label: "Radiance.\(level)"))
-            }
-            return (probes, maps)
-        }
-        let filling = (name: "field_radiance_occupancy", library: Pass.Library.bundle(EffectLibrary.bundle), settings: Pass.Argument?.none)
-        let occupancy: [Pass]? = try tiles.map { maps throws(RenderingError) -> [Pass] in
-            let skipped: [(any MTLTexture)?] = Array(repeating: nil, count: reductionBits - 1)
-            let levels = maps.levels.striding(by: reductionBits).flatMap { skipped + [$0] }
-            return try ImagePyramid.passes(of: scene, into: [nil] + levels, reduction: .maximum, by: filling)
-        }
-        let passes: [Pass] = cascades.indices.map { index -> Pass in
-            let upper = cascades[..<index].last?.atlas
-            return EffectLibrary.pass(
-                "field_radiance_trace", textures: [cascades[index].atlas, scene, upper, cascades[index].level > 0 ? tiles?.texture : nil],
-                buffers: [.value(cascades[index].level), .value(interval), .value(falloff)], constants: [0: .bool(upper != nil), 1: .bool(!wide)])
-        }
-        let resolve = EffectLibrary.pass("field_radiance_resolve", textures: [output, cascades[coverageLevels - 1].atlas])
-        try EffectLibrary.encode((occupancy ?? []) + passes + [resolve], into: &graph)
-    }
 }
 
 @MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
