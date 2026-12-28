@@ -403,8 +403,9 @@ class _LiveGizmo[S]:
     def invoked(self, addon: Addon, context: bpy.types.Context, state: Option[S]) -> None:
         self.attach(addon, context)
         self.position(addon, state)
-        for held in state.to_list() if self.model.invoke_prepare is not None else ():
-            addon.log.faults(self.model.invoke_prepare(context, self.gizmo, held, self.operators))
+        if (prepare := self.model.invoke_prepare) is not None:
+            for held in state.to_list():
+                addon.log.faults(prepare(context, self.gizmo, held, self.operators))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

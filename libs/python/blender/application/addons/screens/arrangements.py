@@ -118,9 +118,7 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
             case EditorPlacement() as editor:
                 prior_type = at.area.ui_type
                 return at.retyped(editor.ui_type).map(
-                    lambda prior: self._continued(
-                        *((editor.state,) if editor.state.values else ()), undo=tuple(partial(_undone, self.target, lambda live: live.retyped(prior_type)) for _ in prior.to_list())
-                    )
+                    lambda changed: self._continued(*((editor.state,) if editor.state.values else ()), undo=(partial(_undone, self.target, lambda live: live.retyped(prior_type)),) if changed else ())
                 )
             case fill:
                 return self._filled(at, {"use_hide_panels": fill == "FULLSCREEN"})

@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
-from typing import ClassVar
+from typing import ClassVar, Generic, TypeVar
 
 import bpy
 from expression import Ok
@@ -35,8 +35,11 @@ from rasm.records.names import label
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+G = TypeVar("G", bound=bpy.types.PropertyGroup, covariant=True, default=bpy.types.PropertyGroup)
+
+
 @dataclass(frozen=True, slots=True, eq=False, kw_only=True)
-class Preference[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
+class Preference(Generic[G]):
     """Settings of the extension that hold in every file, a panel of its preferences page with further items after them."""
 
     key: Identifier
@@ -74,7 +77,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 
     show: ClassVar[Operator] = show_preferences
 
-    preferences: tuple[Preference[bpy.types.PropertyGroup], ...] = ()
+    preferences: tuple[Declaration, ...] = ()
     panels: tuple[Panel, ...] = ()
     changed: RedrawSignal = msgspec.field(default_factory=RedrawSignal)
 
@@ -86,7 +89,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
     def gathered(self, addon: Addon, declared: tuple[Declaration | Gathering, ...], /) -> Declarations:
         """Builds the page over everything else the extension registers."""
         logs = Preference(key="logs", form=addon.log.preferences, default_closed=True) if addon.log.preferences is not None else None
-        stated = dict.fromkeys((*self.preferences, *(row for row in declared if isinstance(row, Preference))))
+        stated = dict.fromkeys(row for row in (*self.preferences, *declared) if isinstance(row, Preference))
         preferred = (*stated, *((logs,) if logs is not None else ()))
         body: Draw[BpyStruct] | None = None
         previous: object = None
