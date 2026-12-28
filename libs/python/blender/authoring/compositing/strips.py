@@ -118,31 +118,6 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
     def settle(self, *, scope: ExitStack | None = None) -> Outcome[bool]:
         return Ok(False)
 
-    def cover[R: CompositorRecord](self, entry: Entry[R], /, *, scope: ExitStack | None = None) -> Outcome[PlacedEffect[R]]:
-        """Adds a compositor strip that is an effect over this strip, on the first free channel above it and in the meta strip that holds it.
-
-        Returns:
-            The effect in place, or a fault that leaves the sequencer as it was, as for an effect that reads more than a picture.
-        """
-        below, parent, editor = self.holder, self.holder.parent_meta(), self.scene.sequence_editor
-        start, end, limits = below.left_handle, below.right_handle, Descriptor.of(bpy.types.Strip, "channel", bpy.types.IntProperty).prop
-
-        def placed(effect: CompositorEffect[R], strips: bpy.types.StripsTopLevel | bpy.types.StripsMeta) -> Outcome[PlacedEffect[R]]:
-            occupied = {strip.channel for strip in strips if strip.left_handle < end and start < strip.right_handle}
-            channel = next((index for index in range(below.channel + 1, limits.hard_max + 1) if index not in occupied), None)
-
-            def made(index: int, group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[PlacedEffect[R]]:
-                strip = remove_on_exit(rollback, strips.remove, bpy_call(strips, strips.new_effect, effect.title, "COMPOSITOR", index, start, length=end - start, input1=below))
-                return strip.bind(partial(typed, bpy.types.CompositorStrip, strips)).bind(lambda held: write(held, {"node_group": group}).map(lambda _: self._held(effect, held)))
-
-            define = partial(_strip_group, whole=True, display=self.catalog.reads_display(effect.kind))
-            return combined(present(strips, limits.identifier, channel), _picture_alone(effect, entry, self.scene)).bind(
-                lambda index, _: place_group(effect, entry, self.scene, self.namespace, partial(made, index), define=define, scope=scope)
-            )
-
-        strips = parent.strips if isinstance(parent, bpy.types.MetaStrip) else None if editor is None else editor.strips
-        return combined(self.catalog.find(type(entry.record)), present(self.scene, "sequence_editor", strips)).bind(placed)
-
     def _operated(self, operator: OperatorFunction, name: str, /, *, index: int | None = None) -> Outcome[object]:
         """Runs an operator on a modifier, which Blender looks for on the active strip of the sequencer's scene."""
         editor = present(self.scene, "sequence_editor", self.scene.sequence_editor)
@@ -198,18 +173,19 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def add_strip_effect(self, call: Call[StripChoice]) -> Outcome[OperatorResult]:
         """Run the chosen effect on the active strip, as a modifier or as a strip over it."""
+        namespace = call.addon.manifest.id
         match self.active.owner_of(call.context).to_optional():
-            case bpy.types.SequenceEditor(active_strip=bpy.types.Strip() as strip, id_data=bpy.types.Scene() as scene):
-                effects = StripEffects(strip, self.catalog, call.addon.manifest.id)
+            case bpy.types.SequenceEditor(active_strip=bpy.types.Strip() as strip, id_data=bpy.types.Scene() as scene) as editor:
+                pass
             case _:
                 return Error(Fault.of(Reason.ABSENT, call.context.workspace, member=ACTIVE_STRIP_PATH.partition(".")[2]))
 
         def placed(entry: Entry) -> Outcome[PlacedEffect]:
             match Placement[call.properties.placement]:
                 case Placement.MODIFIER:
-                    return effects.place(entry)
+                    return StripEffects(strip, self.catalog, namespace).place(entry)
                 case Placement.STRIP:
-                    return effects.cover(entry)
+                    return add_effect_strip(editor, entry, self.catalog, namespace, below=strip)
 
         made = self.catalog.offer(call.properties.kind).bind(lambda row: row.entry(scene)).bind(placed)
         return made.map(lambda held: Finished(reports=(("INFO", f"Added {held.effect.title} to {strip.name}"),)))
@@ -221,6 +197,60 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def add_effect_strip[R: CompositorRecord](
+    editor: bpy.types.SequenceEditor,
+    entry: Entry[R],
+    catalog: EffectCatalog,
+    namespace: str,
+    /,
+    *,
+    below: bpy.types.Strip | None = None,
+    channel: int | None = None,
+    start: int | None = None,
+    length: int | None = None,
+    name: str | None = None,
+    scope: ExitStack | None = None,
+) -> Outcome[PlacedEffect[R]]:
+    """Adds a compositor strip that is an effect, over a strip and on the frames of that one, or as a picture of its own.
+
+    Args:
+        editor: Sequencer that takes the strip. Over a strip inside a meta strip it goes beside that one.
+        entry: Effect with its values.
+        catalog: Catalog the effect is from.
+        namespace: Owner of its group.
+        below: Strip whose picture it changes, `None` for an effect that makes its own.
+        channel: Channel, the first free one while `None`, above the strip it changes.
+        start: First frame of a picture of its own, that of the scene while `None`.
+        length: Frames such a picture lasts, to the end of the scene while `None`.
+        name: Name of the strip, that of the effect while `None`.
+        scope: Scope that removes it again when it closes.
+
+    Returns:
+        The effect in place, or a fault that leaves the sequencer as it was, as for a start past the end or an effect that reads more than a picture.
+    """
+
+    def added(scene: bpy.types.Scene, effect: CompositorEffect[R]) -> Outcome[PlacedEffect[R]]:
+        parent, limits = None if below is None else below.parent_meta(), Descriptor.of(bpy.types.Strip, "channel", bpy.types.IntProperty).prop
+        strips, display = parent.strips if isinstance(parent, bpy.types.MetaStrip) else editor.strips, catalog.reads_display(effect.kind)
+        own = scene.frame_start if start is None else start
+        lowest, first, end = (0, own, scene.frame_end + 1 if length is None else own + length) if below is None else (below.channel, below.left_handle, below.right_handle)
+        occupied = {strip.channel for strip in strips if strip.left_handle < end and first < strip.right_handle}
+        free = next((index for index in range(lowest + 1, limits.hard_max + 1) if index not in occupied), None) if channel is None else channel
+        if first >= end:
+            return Error(Fault.of(Reason.OUTSIDE, effect.title, (first, end), member="a start ahead of the end"))
+
+        def made(index: int, group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[PlacedEffect[R]]:
+            strip = remove_on_exit(rollback, strips.remove, bpy_call(strips, strips.new_effect, name or effect.title, "COMPOSITOR", index, first, length=end - first, input1=below))
+            placed = strip.bind(partial(typed, bpy.types.CompositorStrip, strips)).bind(lambda held: write(held, {"node_group": group}).map(lambda _: held))
+            return placed.map(lambda held: StripEffect(effect=effect, scene=scene, owner=held, namespace=namespace, display=display))
+
+        return combined(present(strips, limits.identifier, free), _picture_alone(effect, entry, scene)).bind(
+            lambda index, _: place_group(effect, entry, scene, namespace, partial(made, index), define=partial(_strip_group, whole=True, display=display), scope=scope)
+        )
+
+    return combined(present(editor, "scene", owning_id(editor, bpy.types.Scene)), catalog.find(type(entry.record))).bind(added)
 
 
 def _picture_alone[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], scene: bpy.types.Scene, /) -> Outcome[None]:
@@ -245,4 +275,4 @@ def _strip_group[R: CompositorRecord](effect: CompositorEffect[R], structure: En
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["StripCommands", "StripEffects"]
+__all__ = ["StripCommands", "StripEffects", "add_effect_strip"]
