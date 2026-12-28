@@ -140,8 +140,9 @@
                 "base": "fresh",
                 "age": 0.0015,
                 "dirt": [0.075, 0.08, 0.096],
-                "snow": { "body": { "color": [0.93, 0.931, 0.932], "roughness": 0.61 }, "pitch": 0.0046, "relief": 0.00046, "mottle": 0.011, "patch": 0.41, "mottle_hurst": 0.58, "speckle": 0.012 },
-                "swell": { "amplitude": 0.0078, "wavelength": 0.55, "finest": 0.131, "hurst": 0.93, "ductility": 0.75 }
+                "snow": { "body": { "color": [0.93, 0.931, 0.932], "roughness": 0.61 }, "pitch": 0.0038, "relief": 0.00067, "mottle": 0.011, "patch": 0.41, "mottle_hurst": 0.58, "speckle": 0.02 },
+                "swell": { "amplitude": 0.0078, "wavelength": 0.55, "finest": 0.043, "hurst": 0.78, "ductility": 0.75 },
+                "hoar": 0.0028
             }
         ]
     },
@@ -217,17 +218,24 @@
                 "dirt": [0.57, 0.71, 0.93],
                 "snow": {
                     "body": { "color": [0.832, 0.819, 0.806], "roughness": 0.76 },
-                    "pitch": 0.009,
-                    "relief": 0.00067,
+                    "pitch": 0.006,
+                    "relief": 0.00058,
                     "mottle": 0.023,
                     "patch": 0.06,
                     "mottle_hurst": 0.58,
                     "speckle": 0.0092,
-                    "spots": { "color": [0.92, 0.908, 0.885], "dark": [0.587, 0.569, 0.542], "opacity": 0.65, "marks": { "base": "specks", "share": 1.33, "size": 0.044, "halvings": 3, "grading": 0.57, "raggedness": 0.34, "depth": -0.134, "seed": 18 }, "roughness": 0.82 }
+                    "spots": { "color": [0.92, 0.908, 0.885], "dark": [0.587, 0.569, 0.542], "opacity": 0.31, "marks": { "base": "specks", "share": 1.33, "size": 0.036, "halvings": 3, "grading": 0.57, "raggedness": 0.34, "depth": -0.23, "seed": 18 }, "roughness": 0.82 }
                 },
                 "swell": { "amplitude": 0.001, "wavelength": 0.25, "finest": 0.045, "hurst": 0.78, "ductility": 0.75 }
             },
-            { "stage": "material_tracks", "base": "car", "strength": { "base": "snow", "firm": 0.0051, "standing": 0.002, "binding": 0.08, "heave": 0.21, "crumb": 0.018 }, "lanes": { "spacing": 0.83, "gauge": 0.415, "wander": 0.01 }, "indenter": { "width": 0.236, "tread": { "depth": 0.00025 } } }
+            {
+                "stage": "material_tracks",
+                "base": "car",
+                "strength": { "base": "snow", "firm": 0.0032, "standing": 0.002, "binding": 0.08, "heave": 0.32, "crumb": 0.022 },
+                "lanes": { "spacing": 0.83, "gauge": 0.39, "wander": 0.01 },
+                "indenter": { "width": 0.21, "tread": { "depth": 0.00012 } },
+                "unevenness": 0.34
+            }
         ]
     }
 ]
