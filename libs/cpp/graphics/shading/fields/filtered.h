@@ -465,20 +465,6 @@ struct Repeated {
     }
 };
 
-struct Ramp_shape {
-    auto feature() const -> float { return 1.0F; }
-
-    auto integral(const float x) const -> float4 {
-        const float t = metal::saturate(x);
-        const float past = metal::max(x - 1.0F, 0.0F);
-        return float4(0.5F * t * t + past, t * t * t / 3.0F + past, t, float(x > 0.0F && x < 1.0F));
-    }
-
-    auto steepness(const float x) const -> float { return metal::saturate(x); }
-
-    auto bend(const float) const -> float { return 0.0F; }
-};
-
 struct Step_shape {
     float low;
     float high;
@@ -783,6 +769,8 @@ static inline auto valued(const Field<Body> field, const At at) {
 }
 
 static inline auto smooth_step(const float low, const float high) -> Profile<Step_shape> { return {{low, high}}; }
+
+static inline auto ramp_form() -> Profile<Wave_shape> { return {{1.0F, 0x1p60F, 1.0F}}; }
 
 template <typename Section>
 static inline auto repeated(const Section section, const float period = 1.0F, const float start = 0.0F) -> Repeated<Section> {
