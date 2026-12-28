@@ -152,6 +152,7 @@ class _ErrorRecord(msgspec.Struct, frozen=True):
 
 
 _error_record = catch(msgspec.json.Decoder(_ErrorRecord).decode, exception=msgspec.DecodeError)
+_ending = catch(msgspec.json.Decoder(Ending).decode, exception=msgspec.DecodeError)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -251,8 +252,8 @@ def run_pytest(
 
 
 def _ended(status: int, ending: Path, /) -> Session:
-    """Read how pytest ended where Blender itself ended well."""
-    match status, msgspec.json.decode(ending.read_bytes(), type=Ending) if ending.exists() else None:
+    """Read how pytest ended where Blender itself ended well, which a file cut off as Blender ended leaves unsaid."""
+    match status, _ending(ending.read_bytes() if ending.exists() else b"").to_option().to_optional():
         case 0, None:
             return Session(exit_code=1, faults=("Blender ended before pytest did",))
         case 0, Ending(exit_code=code, faults=faults):
@@ -337,10 +338,8 @@ def ended_within(process: subprocess.Popen[bytes], seconds: float, /) -> int | N
 
 
 def _end(process: subprocess.Popen[bytes], /, *, leads: bool) -> None:
-    """End a program, and the processes it started where it leads them."""
-    if sys.platform == "win32":
-        subprocess.run(("taskkill", "/F", "/T", "/PID", str(process.pid)), capture_output=True)
-    elif leads:
+    """End a program, and the processes it started where it leads them, which on Windows end with the job of a Blender."""
+    if sys.platform != "win32" and leads:
         catch(os.killpg, exception=OSError)(process.pid, signal.SIGKILL)
     else:
         process.kill()

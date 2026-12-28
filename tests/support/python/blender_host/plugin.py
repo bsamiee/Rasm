@@ -1,6 +1,8 @@
 """Fixtures of every Blender session, and the cases it runs."""
 
+from collections import Counter
 from collections.abc import Callable, Collection, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 import faulthandler
 from importlib import import_module
@@ -84,6 +86,22 @@ class BlendFile:
 def takes(item: pytest.Item, /) -> Collection[str]:
     """Return the names of the fixtures an item takes, itself or through others."""
     return item.fixturenames if isinstance(item, pytest.Function) else ()
+
+
+@contextmanager
+def no_datablock_leaks(*, ignore: Collection[str] = ()) -> Generator[None]:
+    """Fail a case whose block leaves more datablocks of a type than it found, other than types to `ignore`, with how many of each."""
+    __tracebackhide__ = True
+
+    def held() -> Counter[str]:
+        return Counter(type(block).__name__ for block in bpy.data.all_ids)
+
+    before = held()
+    try:
+        yield
+    finally:
+        left = held() - before
+    assert left.keys() <= set(ignore), ", ".join(f"{count} {kind}" for kind, count in left.items())
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -261,4 +279,4 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BlendFile", "Extension"]
+__all__ = ["BlendFile", "Extension", "no_datablock_leaks"]

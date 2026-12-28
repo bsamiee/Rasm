@@ -8,6 +8,7 @@ import bpy
 from mathutils import Vector
 import numpy
 from numpy.typing import NDArray
+import OpenImageIO
 import pytest
 
 from rasm.addons.addon import Addon
@@ -149,7 +150,7 @@ def test_cycles_compiles_each_recipe_and_its_wall_returns_light(
     printed = "".join(capfd.readouterr())
 
     assert "out of SVM stack space" not in printed, printed
-    assert numpy.median(read_exr(picture)[..., :3]) > 0.0
+    assert numpy.median(numpy.asarray(OpenImageIO.ImageBuf(str(picture)).get_pixels())[..., :3]) > 0.0
 
 
 def test_a_chain_stays_whole_as_nodes_move_leave_and_come_in(lit_wall: bpy.types.Object) -> None:
@@ -213,8 +214,8 @@ def test_objects_that_share_a_material_differ_by_values_of_their_own(
     (stock,) = chain(material)
     settled(vary_by_object(settled(control_socket(stock, "color")), {dark: (0.02, 0.02, 0.02, 1.0)}))
     use_cycles(scene, resolution=(64, 40), film_transparent=False)
-    picture = tmp_path / "walls.png"
-    scene.render.filepath = str(picture)
+    picture = tmp_path / "walls.exr"
+    scene.render.filepath, scene.render.image_settings.file_format = str(picture), "OPEN_EXR"
     assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
     left, right = numpy.split(read_exr(picture)[..., :3], 2, axis=1)
     assert numpy.median(left) > 4.0 * numpy.median(right) > 0.0
