@@ -145,7 +145,7 @@ extension RenderingError {
     @unsafe package static func settling<Report>(_ call: (UnsafeMutablePointer<Report?>) -> scheduling_status, as failure: (scheduling_status, Report) -> Self) throws(Self) {
         var report: Report?
         let status = unsafe call(&report)
-        let reported = unsafe report.map { report in unsafe failure(status, report) }
+        let reported = report.map { report in failure(status, report) }
         switch status {
         case .done: ()
         case .cancelled: throw .cancelled
@@ -160,8 +160,8 @@ extension RenderingError {
     @unsafe package static func made<Handle>(_ resource: Resource, _ call: (UnsafeMutablePointer<Handle?>) throws(Self) -> Void) throws(Self) -> Handle {
         var made: Handle?
         try unsafe call(&made)
-        switch unsafe made {
-        case let made?: return unsafe made
+        switch made {
+        case let made?: return made
         case nil: throw .unavailable(resource)
         }
     }

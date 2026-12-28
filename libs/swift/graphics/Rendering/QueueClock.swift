@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import SchedulingLayout
