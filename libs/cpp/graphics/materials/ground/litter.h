@@ -15,6 +15,7 @@
 #include "graphics/materials/fibers/blades.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -23,6 +24,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,15 +40,22 @@ typedef struct SUBJECT(form) material_fallen_leaf {
     float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the pace at which leaves turn and rot") USUAL(0.2F, 0.8F);
     float light PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Daylight needed for the full number of leaves, over 90 Mlx h a year, 0 where shade costs none");
 #ifdef __METAL_VERSION__
-    auto behind() const -> float;
-
     auto reach(const float beyond) const -> Heap_reach;
-
-    auto rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> struct Fallen_shape;
 
     auto section(const Heaped& piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Heaped_section;
 
     auto over(const Surface_state& beneath, const Heaped piece, const struct Fallen fallen) const -> Surface_state;
+
+private:
+    struct Shape {
+        Heaped_section lying;
+        material_leaf_form form;
+        Dual_vector<2, 2> own MEANING("Place on the blade in view here, along and across from its foot");
+        bool under MEANING("Its lower face is in view");
+    };
+
+    auto behind() const -> float;
+    auto rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Shape;
 #endif
 } material_fallen_leaf;
 
@@ -86,24 +95,15 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(pattern) material_litter {
 
 #ifdef __METAL_VERSION__
 
-struct Fallen_shape {
-    Heaped_section lying;
-    material_leaf_form form;
-    Dual_vector<2, 2> own MEANING("Place on the blade in view here, along and across from its foot");
-    bool under MEANING("Its lower face is in view");
-};
-
 struct Fallen {
     float moisture;
     float age;
     float seen;
     float spread MEANING("Share of the pixel taken by pieces too small to tell apart, 0 for one piece");
 
-    auto dryness() const -> float { return 1.0F - moisture; }
-
     auto years(const material_heap& heap, const Heaped piece) const -> float { return age * (1.0F - safe_div(piece.foot, heap.depth)); }
 
-    [[gnu::always_inline]] auto laid(const Surface_state& beneath, const Surface_state& top, const Heaped piece, const material_heap heap, const Heaped_section lying, const float body) const
+    [[gnu::always_inline]] auto laid(const Surface_state& beneath, const Surface_state& top, const Heaped piece, const material_heap& heap, const Heaped_section lying, const float body) const
         -> Surface_state {
         return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
             const Dual<2> outline = shape_coverage(lying.edge);
@@ -135,8 +135,8 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
     return {behind() + form.length, form.width + 2.0F * (metal::max3(form.length * spread.x, metal::abs(form.bow), metal::abs(form.stalk_end().y)) + form.tooth), area, form.tooth, beyond};
 }
 
-[[gnu::always_inline]] inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Fallen_shape {
-    return by_reference([&]() __attribute__((always_inline)) -> Fallen_shape {
+[[gnu::always_inline]] inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Shape {
+    return by_reference([&]() __attribute__((always_inline)) -> Shape {
         struct Rolled {
             Dual<2> across MEANING("Meters over the blade itself");
             Dual<2> rise;
@@ -192,8 +192,8 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float damp = 0.005F;
         const Surface_location at = beneath.stock;
-        const float dryness = fallen.dryness();
-        const Fallen_shape rest = rested(piece, piece.along(at), piece.across(at), dryness);
+        const float dryness = 1.0F - fallen.moisture;
+        const Shape rest = rested(piece, piece.along(at), piece.across(at), dryness);
         const float low = damp / (damp + metal::max(rest.lying.rise.value, 0.0F));
         const float hurried = guided(pace, at.point.xy, at.footprint(), 1.0F);
         const float exposed = hurried * fallen.years(heap, piece) * lognormal(variety, normal_quantile(piece.drawn(2U).x)) * (1.0F + low);
@@ -220,7 +220,7 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         const Dual<2> along = own.along(at);
         const Dual<2> across = own.across(at);
         const Heaped_section shape = piece.section(own, along, across);
-        const Surface_location figured = Surface_location::of({{{along * (1.0F / grain), across, Dual<2>()}}}).shifted(apart * own.drawn(4U).xyz);
+        const Surface_location figured = Surface_location::of({{{along / metal::max(grain, 1.0F), across, Dual<2>()}}}).shifted(apart * own.drawn(4U).xyz);
         const float3 face = color.knots.count > 0U ? color(fallen.years(heap, own)).rgb : float3(matrix.body.solved().color);
         const float tone = lognormal(variety, normal_quantile(own.drawn(2U).y));
         const Surface_state bare = beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(figured, Dual<2>(), Dual<2>(), 0.0F);
@@ -243,10 +243,10 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
     const float beyond = 2.0F * leaching;
     const float dryness = 1.0F - moisture;
     const uint species = leaves.count;
-    const Steps<field_rows_limit> kinds(species + debris.count);
+    constexpr uint most = 2U * field_rows_limit;
+    const Steps<most> kinds(species + debris.count);
     const auto chosen = [&](const uint kind, const auto read) __attribute__((always_inline)) { return kind < species ? read(leaves.first[kind]) : read(debris.first[kind - species]); };
-    const auto heap_of = [&](const uint kind)
-                             __attribute__((always_inline)) { return chosen(kind, [](const device auto& matter) __attribute__((always_inline)) { return material_heap(matter.heap); }); };
+    const auto heap_of = [&](const uint kind) -> const device material_heap& { return kind < species ? leaves.first[kind].heap : debris.first[kind - species].heap; };
     const auto reach_of = [&](const uint kind) { return chosen(kind, [&](const device auto& matter) { return matter.reach(beyond); }); };
     const float lit = daylight * ground.surroundings.visibility.value * ground.local_visibility;
     const auto grown = [&](const uint kind) { return kind < species ? metal::saturate(safe_div(lit, leaves.first[kind].light, 1.0F)) : 1.0F; };
@@ -280,7 +280,7 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         };
         return Laying{spread && portion <= 0.0F ? held.state : laid(), held.covered + portion};
     };
-    return age < 0.0F ? ground : fold(Steps<field_rows_limit>(spreads + count), Laying{damp, 0.0F}, laying).state;
+    return age < 0.0F ? ground : fold(Steps<most + material_heap_layers>(spreads + count), Laying{damp, 0.0F}, laying).state;
 }
 
 #endif

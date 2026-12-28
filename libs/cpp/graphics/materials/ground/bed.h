@@ -11,7 +11,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -50,8 +49,8 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
 [[gnu::always_inline]] inline auto material_stones::settled(const Particle_bed bed, const Dual<2> depth, const Dual<2> hold) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float translucent = 3.0e-6F;
-        const thread Surface_state& held = bed.state;
-        const auto laid = [&] {
+        const Surface_state& held = bed.state;
+        const auto laid = [&]() __attribute__((always_inline)) {
             const float worn = metal::max(held.surroundings.worn.value, 0.0F);
             const auto finished = [&](const Particle_mineral& mineral, const Aggregate_sample& found) __attribute__((always_inline)) {
                 const shading_surface_properties fresh = mineral.surface;
@@ -59,12 +58,21 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
                 const auto dry = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(fresh, metal::sqrt(metal::saturate(spread)), roughness);
                 const bool distinct = found.share.value > 0.0F;
                 const float2 draw = unit_draws(found.element, aggregate.packing.seed, 8U).xy;
-                const float coat = metal::max(film * (distinct ? lognormal(adhesion, normal_quantile(draw.x)) : 1.0F) - worn, 0.0F) * float(!distinct || draw.y >= stripping);
-                const float shown = 1.0F + expm1(-coat / translucent) * (distinct ? 1.0F : 1.0F - stripping);
+                const auto remaining = [&] {
+                    const float mean = film * metal::exp(0.5F * adhesion * adhesion);
+                    const float limit = worn > 0.0F ? metal::log(worn / film) / adhesion : -INFINITY;
+                    const float kept = normal_survival(limit);
+                    return float2(safe_div(mean * normal_survival(limit - adhesion), kept), kept);
+                };
+                const float2 layer = distinct ? float2(film * metal::exp(adhesion * normal_quantile(draw.x)), float(draw.y >= stripping))
+                                              : (film * adhesion > 0.0F ? remaining() : float2(film, 1.0F)) * float2(1.0F, 1.0F - stripping);
+                const float coat = metal::max(layer.x - worn, 0.0F);
+                const float shown = 1.0F + expm1(-coat / translucent) * layer.y;
                 return with<&Particle_mineral::surface, &Particle_mineral::relief, &Particle_mineral::wear>(
-                    mineral, phase_mixed(dry, held.surface, 1.0F - shown), mineral.relief + found.textured(face) + coat, film > 0.0F ? shown : 0.0F);
+                    mineral, phase_mixed(dry, held.surface, 1.0F - shown), mineral.relief + found.textured(face) + coat * layer.y, film > 0.0F ? shown : 0.0F);
             };
-            const metal::float3x3 leaning = dip > 0.0F ? turned(metal::cross(held.stock.normal(), float3(bearing(current), 0.0F)), dip) : metal::float3x3(1.0F);
+            const float3 axis = safe_normalize(metal::cross(held.stock.normal(), float3(bearing(current), 0.0F)));
+            const metal::float3x3 leaning = dip > 0.0F && metal::any(axis != 0.0F) ? turned(axis, dip) : metal::float3x3(1.0F);
             return aggregate(with<&Particle_bed::state>(bed, held.with<&Surface_state::stock>(leaning * held.stock)), {exposure, depth, hold}, finished);
         };
         return aggregate.packing.volume > 0.0F ? laid() : bed.surface();

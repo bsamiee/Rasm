@@ -18,8 +18,13 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float clinging_water MEANING("Share of the volume of melting snow that is water its grains hold against its weight") = 0.045F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -100,9 +105,9 @@ struct Uneven_depth {
 
     MEANING("Mean depth left once that much is gone wherever so much lay") auto after(const Dual<2> gone) const -> Dual<2> {
         const Dual<2> lower = middle - gone;
-        const float deepest = metal::max(lower.value + 0.5F * span, 0.0F);
-        const float share = safe_div(deepest, span, 1.0F);
-        return deepest < span ? lower.mapped(0.5F * deepest * share, share, deepest > 0.0F ? 1.0F / span : 0.0F) : lower;
+        const float deepest = lower.value + 0.5F * span;
+        const float share = safe_div(deepest, span);
+        return deepest <= 0.0F ? Dual<2>() : deepest < span ? lower.mapped(0.5F * deepest * share, share, 1.0F / span) : lower;
     }
 
     MEANING("What is left where more goes from some depths than from others. The loss is told by the distance from the middle, and runs straight from one turn to the next") template <typename Gone>
@@ -133,13 +138,9 @@ struct Uneven_depth {
     }
 
     MEANING("Share of the texel it still lies on where that mean depth is left") auto lying(const Dual<2> left) const -> Dual<2> {
-        return 2.0F * left.value < span ? sqrt(max(left, 0.0F) * (2.0F / span)) : Dual<2>(float(left.value > 0.0F));
+        return left.value <= 0.0F ? Dual<2>() : 2.0F * left.value < span ? sqrt(left * (2.0F / span)) : Dual<2>(1.0F);
     }
 };
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float clinging_water MEANING("Share of the volume of melting snow that is water its grains hold against its weight") = 0.045F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -168,11 +169,12 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
 
     const float2 slope = evened ? metric_relief(ground.site, level).slope : ground.shape(fall).slope;
     const float3 above = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) : ground.upright()[1];
-    const float upward = metal::max(metal::dot(slope_normal(slope), above), FLT_EPSILON);
+    const float3 normal = slope_normal(slope);
+    const float upward = metal::max(metal::dot(normal, above), FLT_EPSILON);
     const float steepness = metal::sqrt(metal::max(1.0F - upward * upward, 0.0F)) / upward;
-    const float3 climb = surface_axes(ground.site) * float3(slope, 0.0F);
+    const float3 climb = surface_axes(ground.site) * float3(-normal.xy, 0.0F);
     const float lee = metal::exp(-drifting * metal::dot(climb.xy, bearing(wind)));
-    const float resting = repose > 0.0F ? 1.0F - metal::smoothstep(0.8F * metal::tan(repose), metal::tan(repose), steepness) : 1.0F;
+    const float resting = repose > 0.0F && repose < M_PI_2_F ? 1.0F - metal::smoothstep(0.8F, 1.0F, steepness / metal::tan(repose)) : 1.0F;
     const float open = metal::mix(1.0F, around.visibility.value * ground.local_visibility, shelter);
     const float landed = age < 0.0F ? 0.0F : safe_div(fall * density(0.0F).x * metal::saturate(above.z) * lee * resting * open, settled);
     const float soaked = metal::saturate(ground.moisture.value * metal::max(ground.pores.value / clinging_water, 1.0F));
@@ -189,7 +191,7 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
     const Dual<2> left = thickness - max(around.worn, 0.0F);
     const Dual<2> whole = older.depth + thickness;
     const Dual<2> mass = older.ice * older.depth + thickness * settled;
-    const Dual<2> fallen = older.joined(thickness, settled);
+    const Dual<2> fallen = safe_div(mass, whole + older.pressed);
     const Surface_state host =
         ground.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(with<&Surface_surroundings::loose>(around, around.loose + thickness),
             firm,
@@ -260,7 +262,7 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
         };
         return gone.value > 0.0F ? lowered_by() : Surface_loss(0.0F);
     };
-    return held.ice.value > 0.0F && snow.depth.value > finest_relief ? melted() : Surface_loss(0.0F);
+    return snow.ice.value > 0.0F && held.ice.value > 0.0F && snow.ice.value * holding < 1.0F && snow.depth.value > finest_relief ? melted() : Surface_loss(0.0F);
 }
 
 [[gnu::always_inline]] inline auto material_thaw::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {

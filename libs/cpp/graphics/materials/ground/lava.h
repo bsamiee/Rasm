@@ -13,11 +13,14 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/metals/alloys.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -77,13 +80,16 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const float renewed = metal::exp(-renewal * safe_div(piece.foot, toes.depth));
         const float hours = cooling * renewed / hour;
         const Dual<2> streamed = spread ? (lobe * drag > 0.0F ? undulation(at, float3(lobe), branch(seed, 1U)) : Dual<2>()) : max(1.0F - squared(across * (2.0F / (reach.width * piece.size))), 0.0F);
-        const Surface_location flow = Surface_location::of({{{along - streamed * drag, across, Dual<2>()}}}).shifted(spread ? float3(0.0F) : apart * piece.drawn(4U).xyz);
+        const auto sheet_flow = [&] { return at.mapped([&](const float3 step) { return float3(step.xy * rotation(heading), 0.0F); }, 1.0F); };
+        const Surface_location local = spread ? sheet_flow() : Surface_location::of({{{along, across, Dual<2>()}}}).shifted(apart * piece.drawn(4U).xyz);
+        const Surface_location flow = local.moved(float3(-drag, 0.0F, 0.0F), streamed);
         const auto ropes =
             with<&material_crests::wavelength, &material_crests::direction, &material_crests::seed>(folds, folds.wavelength * metal::sqrt(renewed), 0.0F, branch(folds.seed, piece.name));
-        const Dual<2> crest = ropes.active() ? ropes(flow) : Dual<2>(1.0F);
+        const Pattern_period period = substrate.period.on(flow);
+        const Dual<2> crest = ropes(flow, period);
         const auto refolded = [&] {
             const auto broad = with<&material_crests::wavelength, &material_crests::seed>(ropes, ropes.wavelength * refolding, branch(ropes.seed, 1U));
-            return broad(flow) * broad.height();
+            return broad(flow, period) * broad.height();
         };
         const Dual<2> roped = crest * ropes.height() + (ropes.active() && refolding > 0.0F ? refolded() : Dual<2>());
 
@@ -101,7 +107,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const Fractured found = cracked ? cracks.split(network, bare, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
         const Surface_state cooled = cracked ? network.sealed(skinned(network.parted(bare, found)), bare, filled(network, found)) : skinned(bare);
 
-        const float thinned = metal::mix(thinnest, 1.0F, crest.value);
+        const float thinned = ropes.active() ? metal::mix(thinnest, 1.0F, crest.value) : 1.0F;
         const float face = skin_temperature(hours * thinned * thinned);
         const float floor = metal::mix(face, metal::max(core, face), metal::saturate(safe_div(depth, setting * metal::sqrt(hours))));
         const float opened = cracked ? found.presence.value * metal::exp(-safe_div(metal::max(found.edge.value, 0.0F), halo * depth)) : 0.0F;
@@ -114,7 +120,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
             const Dual<2> height = beneath.height + swell(at, branch(seed, 2U)) + hidden_toes * 0.5F * toes.depth + at.unresolved_slopes(hidden_toes * steepness * steepness) + top.height;
             return top.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat>(at, height, height);
         };
-        const auto rested = [&] {
+        const auto rested = [&]() __attribute__((always_inline)) {
             const Heaped_section shape = toe.section(piece, along, across);
             const Heaped_section lying = with<&Heaped_section::edge>(shape, shape.edge + toe.broken(piece, flow));
             return piece.over(beneath, top, toes, lying, shape_coverage(lying.edge) * reach.seen(at));
