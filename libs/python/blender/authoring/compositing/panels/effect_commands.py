@@ -62,6 +62,9 @@ TREE_ICON: Final = Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.typ
 LAYER_READS: Final = (
     (bpy.types.ColorManagedSequencerColorspaceSettings, "name"),
     (bpy.types.RenderSettings, "film_transparent"),
+    (bpy.types.RenderSettings, "use_multiview"),
+    (bpy.types.SceneRenderView, "name"),
+    (bpy.types.SceneRenderView, "use"),
     (bpy.types.ViewLayer, "name"),
     (bpy.types.ViewLayer, "use"),
     (bpy.types.Object, "lightgroup"),
