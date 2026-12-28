@@ -262,7 +262,7 @@ inline auto material_litter::operator()(const Surface_state ground) const -> Sur
                                    .with<&Surface_state::moisture>(max(ground.moisture.field(), Dual<2>(moisture * soaked)));
     const auto laying = [&](const uint index, const Laying held) {
         const bool spread = index < spreads;
-        const Heaped piece = spread ? heap_of(index).typical(reach_of(index), index) : heap.pieces[count + spreads - 1U - index];
+        const Heaped piece = spread ? heap_of(index).typical(ground.stock, reach_of(index), index) : heap.pieces[count + spreads - 1U - index];
         const float portion = spread ? hidden_area * left(index) / load : 0.0F;
         const Fallen fallen{moisture, age, reach_of(piece.kind).seen(ground.stock), portion / metal::max(1.0F - hidden_area + held.covered + portion, FLT_MIN)};
         const auto laid = [&] { return chosen(piece.kind, [&](const device auto& matter) { return matter.over(held.state, piece, fallen); }); };

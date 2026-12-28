@@ -30,6 +30,28 @@
         "beech": { "base": "chestnut", "length": 0.1, "width": 0.0635, "widest": 0.46, "slimness": 0.72, "bow": 0.003, "stalk": 0.012, "tooth": 0.0004, "cup": 0.004, "ripple": 0.0025, "wavelength": 0.026, "quilting": 0.0007 },
         "grass_blade": { "length": 0.06, "width": 0.0035, "widest": 0.25, "slimness": 0.45, "bow": 0.012, "stalk": 0.0, "cup": 0.0006, "ripple": 0.0, "quilting": 0.0, "wavelength": 0.07 },
         "seed_leaf": { "base": "laurel", "length": 0.012, "width": 0.0075, "widest": 0.6, "slimness": 0.55, "bow": 0.0004, "stalk": 0.004, "tooth": 0.0, "cup": 0.0008 },
+        "plantain": { "base": "hosta", "length": 0.07, "width": 0.045, "widest": 0.4, "slimness": 0.7, "bow": 0.002, "stalk": 0.055, "stalk_bend": 0.0, "stalk_foot": 0.6, "tooth": 0.0, "cup": 0.003, "ripple": 0.0015, "wavelength": 0.03, "quilting": 0.0006 },
+        "clover": {
+            "base": "birch",
+            "length": 0.015,
+            "width": 0.012,
+            "widest": 0.62,
+            "slimness": 0.5,
+            "bow": 0.0,
+            "stalk": 0.06,
+            "stalk_bend": 0.3,
+            "stalk_foot": 0.0,
+            "lobes": 3,
+            "spread": 1.5,
+            "dwindling": 1.0,
+            "webbing": 0.0,
+            "tooth": 0.0003,
+            "teeth": 1,
+            "hook": 0.6,
+            "cup": 0.0008,
+            "wavelength": 0.01,
+            "quilting": 0.0001
+        },
         "poplar": { "base": "birch", "length": 0.07, "width": 0.058, "widest": 0.42, "slimness": 0.6, "bow": 0.003, "stalk": 0.07, "lobes": 3, "spread": 0.75, "dwindling": 0.62, "webbing": 0.7, "tooth": 0.003, "stalk_bend": 0.7, "stalk_foot": 0.8, "cup": 0.003 }
     },
     "material_venation": {
@@ -48,6 +70,8 @@
         "beech": { "base": "birch", "midrib": 0.0011, "spacing": 0.013, "side": 0.0004, "angle": 0.8, "looping": 0.0, "seed": 31 },
         "grass_blade": { "base": "hosta", "midrib": 0.0003, "spacing": 0.0005, "side": 8e-5, "rung": 0.004, "cross": 0.0, "meshes": 0, "seed": 32 },
         "seed_leaf": { "base": "laurel", "midrib": 0.0004, "spacing": 0.0022, "side": 0.0001, "rung": 0.001, "cross": 0.0, "meshes": 0, "seed": 33 },
+        "plantain": { "base": "hosta", "midrib": 0.0014, "spacing": 0.007, "side": 0.0009, "seed": 35 },
+        "clover": { "base": "birch", "midrib": 0.0003, "spacing": 0.0014, "side": 0.0001, "rung": 0.001, "cross": 0.0, "meshes": 0, "seed": 36 },
         "poplar": { "base": "birch", "spacing": 0.011, "midrib": 0.0011, "seed": 34 }
     },
     "material_leaf_colony": {
@@ -162,6 +186,28 @@
             "senescence": { "fading": 0.0 }
         },
         "seed_leaf": { "base": "laurel", "form": "seed_leaf", "veins": "seed_leaf", "living": "thin_green", "mass": 0.035, "thickness": 0.0002, "source": "Assumed: the first leaves of a weed or a tree seedling, by eye" },
+        "plantain": {
+            "base": "birch",
+            "form": "plantain",
+            "veins": "plantain",
+            "upper": { "roughness": 0.45, "relief": -0.2 },
+            "lower": { "roughness": 0.5, "relief": 0.8 },
+            "living": "summer_green",
+            "senescence": { "fading": 0.0 },
+            "mass": 0.044,
+            "thickness": 0.0003,
+            "source": "Plantago major: blade of 3 to 15 by 1 to 12 cm on a stalk a little shorter, 5 to 9 veins (dempstercountry.org, illinoiswildflowers.info, Flora of Iraq). 22.81 mm2 of leaf to the mg (floraveg.eu). Thickness assumed"
+        },
+        "clover": {
+            "base": "birch",
+            "form": "clover",
+            "veins": "clover",
+            "lower": { "roughness": 0.4, "relief": 0.2 },
+            "senescence": { "fading": 0.0 },
+            "mass": 0.031,
+            "thickness": 0.0002,
+            "source": "Trifolium repens: leaflets of 8 to 20 by 8 to 16 mm on stalks of 5 to 20 cm (Ohio State weed guide, Baidu Baike). 32.07 mm2 of leaf to the mg (floraveg.eu). Thickness assumed, and its pale chevron is not drawn"
+        },
         "poplar": { "base": "birch", "form": "poplar", "veins": "poplar", "upper": { "roughness": 0.32 }, "lower": { "covering": [0.72, 0.73, 0.68], "covered": 0.55, "upright": 1.0 }, "turned": "yellow", "senescence": { "fading": 0.8, "dying": 0.2 }, "source": "Populus, Kaiserbold cut-outs of 37 leaves" }
     },
     "material_marks": { "caterpillar": { "share": 0.1, "size": 0.009, "least": 0.5, "abundance": 0.6, "halvings": 1, "depth": 0.5, "easing": 1.0, "ridge": 1e-6, "source": "Assumed: bites of 4 to 9 mm" } },
