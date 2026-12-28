@@ -23,7 +23,11 @@ constexpr metal::sampler grid_linear(metal::coord::normalized, metal::address::r
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) simulation_side : uint32_t { simulation_side_closed, simulation_side_open, simulation_side_periodic } simulation_side;
+typedef enum __attribute__((enum_extensibility(closed))) simulation_side : uint32_t {
+    simulation_side_closed MEANING("Nothing passes"),
+    simulation_side_open MEANING("Matter leaves, and what lies beyond comes in"),
+    simulation_side_periodic MEANING("What leaves comes back at the other end")
+} simulation_side;
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_shape_measure : uint32_t {
     simulation_shape_measure_coverage MEANING("The field gives the share of each place that is there, from 0 to 1"),
