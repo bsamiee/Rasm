@@ -3,17 +3,19 @@ set -euo pipefail
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
+[[ ${OSTYPE} != msys* ]] || PATH=/usr/bin:${PATH}
+resolved() { realpath -- "$@" | { cygpath -mf - 2>/dev/null || cat; }; }
 output=$1
-include=$(realpath -- "$2")
+include=$(resolved "$2")
 IFS=: read -ra own <<<"$3"
 shift 3
-folder=$(cd "$(dirname "$0")" && pwd)
+folder=$(resolved "$(dirname "$0")")
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 compiler=(clang -x c -std=c2y -w "-Dstatic_assert(...)=" "-I${include}")
 cd -- "${include}"
-realpath -- "${own[@]}" >"${work}/own"
-realpath -- "${own[@]}" "$@" >"${work}/packages"
+resolved "${own[@]}" >"${work}/own"
+resolved "${own[@]}" "$@" >"${work}/packages"
 cd -- "${OLDPWD}"
 mapfile -t own <"${work}/own"
 mapfile -t packages <"${work}/packages"
@@ -25,15 +27,15 @@ find "${packages[@]}" -type f -name '*.h' ! -name presets.h | LC_ALL=C sort -u |
     sed -E '/^\.+ /d' "${work}/reached" >&2
     exit 1
 }
-sed -nE 's/^\.+ //p' "${work}/reached" | LC_ALL=C sort -u >"${work}/files"
+sed -nE 's/^\.+ //p' "${work}/reached" | tr '\134' / | LC_ALL=C sort -u >"${work}/files"
 mapfile -t headers <"${work}/files"
 { printf '%s:' "${output}" && sed 's/^/ /' "${work}/files" | tr -d '\n' && echo; } >"${LISTING_DEPFILE:-/dev/null}"
 { find "${packages[@]}" -type d && sed -n 's|/[^/]*\.h$||p' "${work}/files"; } | LC_ALL=C sort -u >"${work}/folders"
 mapfile -t folders <"${work}/folders"
 find "${own[@]}" "${folders[@]}" -maxdepth 1 -name listing.jq | sed -n "\\|^${folder}/|d; s|^\\(.*\\)/[^/]*\$|-L\\1|p" >"${work}/extensions"
 mapfile -t extensions <"${work}/extensions"
-filter=(jq -rc "${extensions[@]}" "-L${folder}" -f "${folder}/outputs.jq")
-find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec jq -c '{path: input_filename, content: .}' {} + >"${work}/documents.json"
+filter=(jq -brc "${extensions[@]}" "-L${folder}" -f "${folder}/outputs.jq")
+find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec jq -bc '{path: input_filename, content: .}' {} + >"${work}/documents.json"
 {
     grep -nHoE '^(typedef (struct|enum).*)?\} \w+;$' /dev/null "${headers[@]}"
     find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec grep -nHoE '^ {4}( {4})?"[^"]+"' {} +
@@ -52,7 +54,7 @@ esac
     --arg output "${kind}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" --arg exports "${LISTING_EXPORTS:-}" --arg modules "${LISTING_MODULES:-}" --arg include "${include}/" "${work}/declarations.json" >"${work}/stated"
 case ${kind} in
     facts)
-        jq -r --rawfile source "${folder}/measurements.c.in" '
+        jq -br --rawfile source "${folder}/measurements.c.in" '
             .state as $state | ($source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail] | $head, (.. | objects | .measured | strings | "\(.),"), $tail
         ' "${work}/stated" | "${compiler[@]}" -include "${work}/headers.h" - -o "${work}/measurements"
         "${work}/measurements" | "${filter[@]}" --arg output measured "${work}/stated" - >"${output}"

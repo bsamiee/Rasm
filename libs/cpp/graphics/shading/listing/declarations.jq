@@ -120,7 +120,7 @@ def member($book; $fields; $held): ($held and ($fields | bare)) as $operands | .
 
 def paths: split("\n") - [""];
 
-def places($places): reduce ($places / "\n" | .[] | capture("^(?<path>[^:]*):(?<line>\\d+):(?:.*\\} (?<type>\\w+);|(?<indent> +)\"(?<key>[^\"]+)\".*)$")) as $place ({homes: {}, lines: {}};
+def places($places): reduce ($places / "\n" | .[] | capture("^(?<path>.*?):(?<line>\\d+):(?:.*\\} (?<type>\\w+);|(?<indent> +)\"(?<key>[^\"]+)\".*)$")) as $place ({homes: {}, lines: {}};
     if $place.type != null then .homes[$place.type] = $place.path
     else (if $place.indent | length == 4 then .key = $place.key else . end) | .lines[$place.path][if $place.indent | length == 4 then .key else "\(.key).\($place.key)" end] = $place.line end);
 

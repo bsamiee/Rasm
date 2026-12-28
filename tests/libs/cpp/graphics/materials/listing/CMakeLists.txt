@@ -12,7 +12,7 @@ function(document_test name presets want)
     file(CONFIGURE OUTPUT "${folder}/specimen.json" CONTENT "{\"specimen_ground\": ${presets}}\n" @ONLY)
     add_test(
         NAME "${PROJECT_NAME}::${name}"
-        COMMAND "${listing_script}" /dev/stdout "${CMAKE_SOURCE_DIR}/libs/cpp" "${folder}" graphics/shading
+        COMMAND "${metal_shell}" "${listing_script}" /dev/stdout "${CMAKE_SOURCE_DIR}/libs/cpp" "${folder}" graphics/shading
     )
     set_tests_properties("${PROJECT_NAME}::${name}" PROPERTIES PASS_REGULAR_EXPRESSION "${want}" TIMEOUT 20)
 endfunction()

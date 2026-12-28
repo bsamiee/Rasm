@@ -1,3 +1,4 @@
+include("${CMAKE_CURRENT_LIST_DIR}/../../emulation/lower.cmake")
 set(listing_script "${CMAKE_CURRENT_LIST_DIR}/listing.sh")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -6,20 +7,22 @@ function(package_listing output)
     set(program "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     get_filename_component(include "${program}/../../.." ABSOLUTE)
     cmake_parse_arguments(PARSE_ARGV 1 listing "" "INTERFACE_DIGEST;DIGEST" "EXPORTS;PACKAGES;FROM")
-    list(TRANSFORM listing_PACKAGES REPLACE "^([^/].*)$" "${include}/\\1")
-    list(TRANSFORM listing_FROM REPLACE "^([^/].*)$" "${include}/\\1")
-    set(folders ${listing_PACKAGES} ${listing_FROM})
-    list(TRANSFORM folders APPEND "/*.h" OUTPUT_VARIABLE headers)
-    list(TRANSFORM folders APPEND "/*.json" OUTPUT_VARIABLE documents)
-    list(TRANSFORM folders APPEND "/listing.jq" OUTPUT_VARIABLE extensions)
-    file(GLOB_RECURSE sources CONFIGURE_DEPENDS ${headers} ${documents})
+    set(patterns "")
+    set(extensions "")
+    foreach(package IN LISTS listing_PACKAGES listing_FROM)
+        cmake_path(ABSOLUTE_PATH package BASE_DIRECTORY "${include}")
+        list(APPEND patterns "${package}/*.h" "${package}/*.json")
+        list(APPEND extensions "${package}/listing.jq")
+    endforeach()
+    file(GLOB_RECURSE sources CONFIGURE_DEPENDS ${patterns})
     file(GLOB filters CONFIGURE_DEPENDS "${program}/*" ${extensions})
     list(JOIN listing_PACKAGES ":" packages)
+    string(REPLACE "${include}/" "" packages "${packages}")
     list(JOIN listing_EXPORTS " " exports)
     add_custom_command(
         OUTPUT "${output}"
         COMMAND
-            "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${listing_INTERFACE_DIGEST}" "LISTING_DIGEST=${listing_DIGEST}" "LISTING_EXPORTS=${exports}" "LISTING_DEPFILE=${output}.d"
+            "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${listing_INTERFACE_DIGEST}" "LISTING_DIGEST=${listing_DIGEST}" "LISTING_EXPORTS=${exports}" "LISTING_DEPFILE=${output}.d" "${metal_shell}"
             "${program}/listing.sh" "${output}" "${include}" "${packages}" ${listing_FROM}
         DEPENDS ${sources} ${filters} ${listing_INTERFACE_DIGEST} ${listing_DIGEST}
         DEPFILE "${output}.d"
