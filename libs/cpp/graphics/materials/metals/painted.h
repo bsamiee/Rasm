@@ -29,13 +29,14 @@ typedef struct ROLE(finish, 0.2F) material_painted_metal {
     const auto ground = [&](const Surface_state at) { return corrosion(at); };
     const Surface_state bare = ground(held);
     const Local_air air = corrosion.air(held);
-    const float years = paint.loss.age * metal::powr(paint.undercoat, float(paint.coats.count));
+    const bool layered = paint.coats.count > 0U;
+    const float years = layered ? paint.loss.age * metal::powr(paint.undercoat, float(paint.coats.count)) : paint.loss.age;
     const Layer_loss gone = with<&material_detachment::age>(paint.loss, years).lost(bare);
     const auto painted = [&]() __attribute__((always_inline)) {
         const Dual<2> swollen = corrosion.swelling(with<&Local_air::first_year>(air, air.first_year * supply), gone.standing) * gone.loosened;
         return paint.over(bare, laid_over(held, paint.coats.first[0].film, bare, ground), gone).raised(swollen);
     };
-    const Surface_state sealed = paint.coats.count > 0U && gone.share.value < 1.0F ? painted() : bare;
+    const Surface_state sealed = layered && gone.share.value < 1.0F ? painted() : bare;
     const auto broken = [&] {
         const float open = metal::isfinite(gone.since) ? gone.since : 0.0F;
         const Dual<2> exposure = corrosion.age + open + (gone.standing - open) * supply;
