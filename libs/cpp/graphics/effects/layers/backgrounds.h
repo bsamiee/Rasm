@@ -375,7 +375,7 @@ static inline auto drawn(const thread effect_background_strands& record, const S
 
 #else
 
-// --- [PLANS] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(open))) effect_background_points_role : uint32_t {
     effect_background_points_role_picture MEANING("The colors as they run together, premultiplied"),

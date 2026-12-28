@@ -128,7 +128,7 @@ auto slope_at(std::span<const vector_ramp_stop> ramp, std::size_t index) -> pack
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto vector_ramp_write(const vector_stop* stops, std::size_t count, shading_color_encoding encoding, shading_color_mixing mixing, float smoothness, vector_ramp_stop* ramp) noexcept
     -> void {

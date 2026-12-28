@@ -194,7 +194,7 @@ template <typename Table>
 
 #else
 
-// --- [PLANS] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_flame_picture_role : uint32_t {
     effect_flame_picture_role_picture MEANING("The flame over nothing, premultiplied. Its frame places a part of a larger picture"),

@@ -136,7 +136,7 @@ auto draw(Plan& plan, const effect_sprites& drawing, const scheduling_request& r
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [INTERFACE]
 
 auto drawable(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support, drawing.bokeh.clipping, drawing.flash.share, drawing.flash.moment, drawing.flash.decay),
