@@ -256,6 +256,7 @@ VECTOR_SUMS(double)
     VECTOR_FUNCTION element simd_dot(type left, type right) { return simd_reduce_add(left * right); } \
     VECTOR_FUNCTION element simd_length_squared(type held) { return simd_dot(held, held); } \
     VECTOR_FUNCTION element simd_length(type held) { return __builtin_elementwise_sqrt(simd_length_squared(held)); } \
+    VECTOR_FUNCTION type simd_normalize(type held) { return held / simd_length(held); } \
     VECTOR_FUNCTION element simd_distance(type left, type right) { return simd_length(left - right); }
 
 VECTOR_GEOMETRY(float, simd_float2)
