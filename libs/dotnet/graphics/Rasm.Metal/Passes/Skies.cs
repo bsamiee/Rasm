@@ -159,13 +159,13 @@ internal static class Starfields {
     private static readonly Vector2 s_down = new(1f, -1f);
 
     internal static Fin<Work> Encode(ProceduralField.Starfield field, PixelExtent extent)
-        => from visits in Populations.Visits(field, extent)
+        => from fits in DrawnEffect.Fits(nameof(Planners.effect_star_field_fits), bind => Record(field, extent, bind) with { crowding = Populations.Crowded(field.Stars, field.Settings.Crowding) }, extent)
            from drawn in DrawnEffect.Of(ShaderFunction.EffectStarField, ShaderFunction.EffectStarFieldVaried, bind => Record(field, extent, plane => bind(plane)), Followed(field, extent),
                DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]))
            select (Work)new Work.Kernel(drawn, []);
 
     [Description("Way from the middle of the picture to that of the field, in short sides and down")]
-    internal static Vector2 Center(Starfield sky, PixelExtent extent) => DistanceField.Point(extent, sky.Placement.Center) * s_down;
+    private static Vector2 Center(Starfield sky, PixelExtent extent) => DistanceField.Point(extent, sky.Placement.Center) * s_down;
 
     // --- [RECORD]
 

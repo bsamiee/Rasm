@@ -40,7 +40,12 @@ public closed record Distribution {
     [Description("Largest draw, and none leaves the law its own end")]
     public Option<float> Most { get; init; }
 
-    private double End => Most.IfNone(float.PositiveInfinity);
+    [Description("Where draws end: at the largest one stated, or before it at the last value of a table")]
+    internal double End
+        => this switch {
+            Tabulated { Shares: var rows } => double.Clamp(rows.Last.Map(static row => row.X).IfNone(0f), Least, Most.IfNone(float.PositiveInfinity)),
+            _ => Most.IfNone(float.PositiveInfinity),
+        };
 
     public static Distribution Between(float least, float most) => new Uniform { Least = least, Most = most };
 
@@ -81,7 +86,7 @@ public closed record Distribution {
                 return mean + normal * double.Sqrt(mean) + (normal * normal + 2d) / 6d;
             }, step: 1d),
             MarshallPalmer { Scale: var scale } => new Gamma(1f, (float)scale) { Least = Least, Most = Most }.Largest(tail),
-            Tabulated { Shares: var rows } => double.Clamp(rows.Last.Map(static row => row.X).IfNone(0f), Least, End),
+            Tabulated => End,
         };
 
     private double Truncated(double tail, Func<double, double> below, Func<double, double> drawn, double step = 0d) {
@@ -146,14 +151,9 @@ public sealed record PointScatter(Scatter Places, VaryingNumber Density, Varying
             && Places is { Sizes: not Distribution.Tabulated, Lights: not Distribution.Tabulated };
 
     [Description("Largest radius an element of a level takes")]
-    public double Largest(int level) => Most(level, Places.Sizes, Places.SizeByRank, Size.Magnitude * double.Exp2(float.Abs(Places.SizeVariation)));
-
-    [Description("Most light or weight an element of a level takes")]
-    public double Brightest(int level) => Most(level, Places.Lights, Places.LightByRank, Gain.Magnitude * double.Exp2(float.Abs(Places.BrightnessVariation)));
-
-    private double Most(int level, Distribution law, float rank, double scale) {
+    public double Largest(int level) {
         double rarest = double.ScaleB(1d, -2 * Places.Levels);
-        return scale * law.Largest(rank switch {
+        return Size.Magnitude * double.Exp2(float.Abs(Places.SizeVariation)) * Places.Sizes.Largest(Places.SizeByRank switch {
             >= 1f => Above(level + 1),
             <= -1f => 1d - Above(level),
             _ => 0d,
