@@ -10,6 +10,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -168,7 +169,7 @@ public sealed record Glitch(
            from motion in Clip.Traverse(clip => context.Clip(clip).Map(held => clip.Motion(context, held))).As()
            let transfer = context.Codes
            let codes = transfer is Transfer.Linear ? input : new Picture.Point(context.Decoded(input), transfer.Encode)
-           let damaged = context.Field(new ProceduralField.DamagedSignal(
+           let signal = new ProceduralField.DamagedSignal(
                codes, blocks, (float)Aspect, TearPeriod, Strip, Wrap, Matrix.Luminance) {
                Motion = motion.Flatten().Map(held => (held.Vectors, held.Field, (float)Carried.TotalSeconds * held.Pace)), Speeds = new Vector2(0.1f, 1f) * Waking.Share,
                Divided = Divided, Shift = new Vector2(BlockShift.Share, BlockLift.Share), Freeze = Freeze,
@@ -176,6 +177,10 @@ public sealed record Glitch(
                Split = Vector2.TransformNormal(new Vector2(-(float)Split, 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)),
                Lean = new Vector3(RedSplit, 0f, -BlueSplit), Snap = Snap.Share, Tear = Tear.Share, Drift = Drift.Share, Torn = Torn, Ragged = (float)Ragged, Evenness = Evenness, Joint = Joint.Share,
                Jitter = SplitJitter, Smear = Slide, Luma = LumaCorruption, Chroma = ChromaCorruption, Stops = CorruptionStops, Wraps = Wraps, Fall = Fall, Grain = Grain,
-           })
-           select Some<EffectResult>(transfer is Transfer.Linear ? damaged : context.Encoded(new Picture.Point(damaged, transfer.Decode)));
+           }
+           let damaged = context.Field(signal)
+           select Some<EffectResult>(new EffectResult.Replacement(transfer is Transfer.Linear ? damaged : context.Encoded(new Picture.Point(damaged, transfer.Decode))) {
+               Moves = Some(new Warp(new WarpMap.Offsets(context.Field(signal with { Moves = true }),
+                   new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f, M34 = 1f })) { Sampler = new(Sampling.Nearest, Wrap, Wrap) }).Filter(_ => Moves),
+           });
 }

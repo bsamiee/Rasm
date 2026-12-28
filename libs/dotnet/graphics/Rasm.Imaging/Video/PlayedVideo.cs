@@ -12,86 +12,34 @@ namespace Rasm.Imaging.Video;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [PATHS]
-
-public sealed partial record VideoPath : IDomains<VideoPath> {
-    public static Seq<DomainRule<VideoPath>> Domains { get; } = [
-        DomainRule.Of(static (VideoPath state) => state.Standard, static state => VideoStandard.Presets.Offered(state.Standard)),
-        DomainRule.Of(static (VideoPath state) => state.Camera, static state => VideoCamera.Presets.Offered(state.Camera, Default.Camera)),
-        DomainRule.Of(static (VideoPath state) => state.Receiver, static state => VideoReceiver.Presets.Offered(state.Receiver)),
-    ];
-
-    public override string ToString() => Presets.Titled(this);
-}
-
-public sealed partial record VideoLink : IDomains<VideoLink> {
-    public static Seq<DomainRule<VideoLink>> Domains { get; } = [
-        DomainRule.Of(static (VideoLink state) => state.Patch, static state => VideoPatch.Presets.Offered(state.Patch, Default.Patch)),
-        DomainRule.Of(static (VideoLink state) => state.Channel, static state => VideoChannel.Presets.Offered(state.Channel, Default.Channel)),
-        DomainRule.Of(static (VideoLink state) => state.Tape, static state => VideoTape.Presets.Offered(state.Tape, Default.Tape)),
-    ];
-}
-
-public sealed partial record VideoStandard {
-    public override string ToString() => Presets.Titled(this);
-}
+// --- [PARTS]
 
 public sealed partial record VideoCamera {
-    public override string ToString() => Presets.Titled(this, VideoPath.Default.Camera);
+    static Option<string> INamedValues<VideoCamera>.Described(VideoCamera value) => value == VideoPath.Default.Camera ? nameof(None) : None;
 }
 
 public sealed partial record VideoPatch {
-    public override string ToString() => Presets.Titled(this, VideoLink.Default.Patch);
+    static Option<string> INamedValues<VideoPatch>.Described(VideoPatch value) => value == VideoLink.Default.Patch ? nameof(None) : None;
 }
 
 public sealed partial record VideoChannel {
-    public override string ToString() => Presets.Titled(this, VideoLink.Default.Channel);
+    static Option<string> INamedValues<VideoChannel>.Described(VideoChannel value) => value == VideoLink.Default.Channel ? nameof(None) : None;
 }
 
 public sealed partial record VideoTape {
-    public override string ToString() => Presets.Titled(this, VideoLink.Default.Tape);
-}
-
-public sealed partial record VideoReceiver {
-    public override string ToString() => Presets.Titled(this);
-}
-
-// --- [DISPLAYS]
-
-public sealed partial record Display : IDomains<Display> {
-    public static Seq<DomainRule<Display>> Domains { get; } = [
-        DomainRule.Of(static (Display state) => state.Phosphor, static state => DisplayPhosphor.Presets.Offered(state.Phosphor)),
-        DomainRule.Of(static (Display state) => state.Screen.Layout, static state => DisplayLayout.Presets.Offered(state.Screen.Layout)),
-        DomainRule.Of(static (Display state) => state.Screen.Face.Glass, static state => DisplayGlass.Presets.Offered(state.Screen.Face.Glass)),
-    ];
-
-    [Description("This display with a face of another width over its height, as tall as before")]
-    public Display Shaped(double aspect) => this with { Screen = Screen with { Face = Screen.Face with { SizeWidth = Screen.Face.SizeHeight * aspect } } };
-
-    public override string ToString() => Presets.Titled(this);
-}
-
-public sealed partial record DisplayPhosphor {
-    public override string ToString() => Presets.Titled(this);
-}
-
-public sealed partial record DisplayLayout {
-    public override string ToString() => Presets.Titled(this);
-}
-
-public sealed partial record DisplayGlass {
-    public override string ToString() => Presets.Titled(this);
+    static Option<string> INamedValues<VideoTape>.Described(VideoTape value) => value == VideoLink.Default.Tape ? nameof(None) : None;
 }
 
 public sealed partial record DisplayView {
-    [Description("View straight on a display, in a room bright enough for one that gives no light")]
-    public static DisplayView Of(Display display)
-        => (display.Cells.Emission, Gamut.StandardRgb.Linear(display.Cells.Reflector)) switch {
-            (0f, var returned) when float.Max(float.Max(returned.X, returned.Y), returned.Z) is > 0f and var brightest => Straight with { Ambient = 1f / brightest },
-            _ => Straight,
-        };
+    static Option<string> INamedValues<DisplayView>.Described(DisplayView value)
+        => Presets.Find(preset => preset.Value with { Ambient = value.Ambient } == value).Map(static preset => preset.Title);
 
-    public override string ToString() => Presets.Titled(this);
+    [Description("This view of a display, in a room bright enough to see one that gives no light")]
+    public DisplayView For(Display display)
+        => (display.Cells.Emission, Gamut.StandardRgb.Linear(display.Cells.Reflector)) switch {
+            (0f, var returned) when float.Max(float.Max(returned.X, returned.Y), returned.Z) is > 0f and var brightest => this with { Ambient = float.Max(Ambient, 1f / brightest) },
+            _ => this,
+        };
 }
 
 // --- [PLAYBACK]
@@ -99,19 +47,19 @@ public sealed partial record DisplayView {
 [Description("A picture sent through a camera, wires, tapes and a set, shown on a display and looked at. A tube behind a path draws the lines, fields and rate of the signal")]
 public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     public static Seq<DomainRule<PlayedVideo>> Domains { get; } = [
-        DomainRule.Of(static (PlayedVideo state) => state.Path, static state => VideoPath.Presets.Offered(state.Path.ToSeq())),
-        DomainRule.Of(static (PlayedVideo state) => state.Display, static state => Video.Display.Presets.Offered(state.Display.ToSeq())),
-        DomainRule.Of(static (PlayedVideo state) => state.View, static state => DisplayView.Presets.Offered(state.View.ToSeq() + state.Display.Map(DisplayView.Of).ToSeq())),
+        DomainRule.Of(static (PlayedVideo state) => state.View, static state =>
+            (DisplayView.Presets.Map(preset => state.Display.Fold(preset.Value, static (view, display) => view.For(display))) + state.View.ToSeq()).Distinct()),
         DomainRule.Of(static (PlayedVideo state) => state.Wall, static _ => EffectFiles.Picture),
         DomainRule.Of(static (PlayedVideo state) => state.Tile, static _ => EffectFiles.Picture),
     ];
 
-    public static PlayedVideo Default { get; } = new() { Path = VideoPath.Vhs };
+    public static PlayedVideo Default { get; } = new() { Path = VideoPath.Vhs, Display = Video.Display.Television27Inch };
 
-    [Description("Every path without a display, and every display with the picture as it is")]
+    [Description("Every path, every display and every view by itself. One put over a video in use leaves its other parts as they are")]
     public static Seq<Preset<PlayedVideo>> Presets { get; } =
         VideoPath.Presets.Map(static preset => preset.Map(static path => new PlayedVideo { Path = path }))
-        + Video.Display.Presets.Map(static preset => preset.Map(static display => new PlayedVideo { Display = display }));
+        + Video.Display.Presets.Map(static preset => preset.Map(static display => new PlayedVideo { Display = display }))
+        + DisplayView.Presets.Map(static preset => preset.Map(static view => new PlayedVideo { View = view }));
 
     [Description("Camera, wires, tapes and set the picture passes, with what bends the signal between them. Omit to hand the picture to the display as it is")]
     public Option<VideoPath> Path { get; init; }
@@ -141,6 +89,18 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
 
     public bool Idle => Path.IsNone && Display.IsNone;
 
+    public PlayedVideo Over(PlayedVideo held) {
+        Option<Display> display = Display || held.Display;
+        return this with {
+            Path = Path || held.Path,
+            Display = display,
+            View = (View || held.View).Map(view => display.Fold(view, static (seen, shown) => seen.For(shown))),
+            Drives = Drives.IsEmpty ? held.Drives : Drives,
+            Wall = Wall || held.Wall,
+            Tile = Tile || held.Tile,
+        };
+    }
+
     private Option<VideoRaster> Interlaced => Path.Map(static path => path.Standard.Raster).Filter(static raster => raster.Scan is not VideoScanMode.Progressive);
 
     public EffectNeeds Needs
@@ -154,12 +114,15 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
                from wall in Wall.Traverse(Opened).As()
                from tile in Tile.Traverse(Opened).As()
                let shown = context.Field(new PlayedFrame(
-                   Fitted ? this with { Display = Display.Map(display => display.Shaped((double)context.Extent.Width / context.Extent.Height)) } : this, input.Converted(context.Encoding, light)) {
+                   this with { Display = Display.Map(display => Fitted ? Shaped(display) : display) }, input.Converted(context.Encoding, light)) {
                    Time = Clock.At(context).Held,
                    Interval = Clock.Pace is 0f ? None : context.Time.Bind(_ => context.Shot).Map(shot => NodaTime.Duration.FromSeconds(double.Abs(Clock.Pace) / shot.Rate)),
                    Later = Following(context, light), Drives = drives, Wall = wall, Tile = tile,
                }).Converted(light, context.Encoding)
                select Some<EffectResult>(Display.IsSome ? shown : input.Recolored(shown));
+
+        Display Shaped(Display display)
+            => display with { Screen = display.Screen with { Face = display.Screen.Face with { SizeWidth = display.Screen.Face.SizeHeight * context.Extent.Width / context.Extent.Height } } };
 
         Fin<Picture> Opened(string path) => context.Image(path).Map(file => Picture.Of(file, light));
 
