@@ -583,12 +583,12 @@
         },
         "painted_under_glaze": {
             "base": "clear",
-            "source": "Cobalt, copper and a raised red clay on white slip, https://www.mdpi.com/2075-163X/13/7/977. Copper half gone about 1.1 mm past its cell and cobalt about 0.4 mm, crazes 15 to 40 mm apart, measured on Iznik tile O11489 of the V&A, https://framemark.vam.ac.uk/collections/2006AM8347/full/full/0/default.jpg. Width and stain of the crazes are estimates",
+            "source": "Cobalt, copper and a raised red clay on white slip, https://www.mdpi.com/2075-163X/13/7/977. Past its line copper halves every 1.0 to 1.2 mm from 0.5 to 0.9 of its cell, and cobalt every 0.5 to 0.7 mm from a fifth, measured on two Iznik tiles given to the public domain, Cleveland Museum of Art 1915.651.a and .b, https://clevelandart.org/art/1915.651.a. Crazes 14 mm apart, for a glaze that shrinks 1e-6 per kelvin more than its body over 500 K, by equation 1 of https://patents.google.com/patent/US7722246B1/en. That mismatch and the stain of the crazes are estimates",
             "glazes": [
                 {
                     "glaze": {
                         "base": "clear",
-                        "melt": { "film": { "thickness": 0.0002, "ior": 1.58 }, "cracks": { "base": "crazed_glaze", "pattern": { "network": { "spacing": 2.0, "length": 2.0 }, "filling": { "base": "crackle_stain", "opacity": 0.5, "alteration_strength": 0.15 } }, "depth": 0.0002, "spacing": 1.0, "loss": 0.0004 } },
+                        "melt": { "film": { "thickness": 0.0002, "ior": 1.58 }, "cracks": { "base": "crazed_glaze", "pattern": { "network": { "spacing": 2.0, "length": 2.0 }, "filling": { "base": "crackle_stain", "opacity": 0.5, "alteration_strength": 0.15 } }, "depth": 0.0002, "spacing": 0.715, "loss": 0.0005 } },
                         "temperature": 1173.0,
                         "maturity": 1173.0
                     }
@@ -596,7 +596,8 @@
             ],
             "decorations": [
                 { "base": "slip", "name": "slip" },
-                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.03 }] }, "spreading": 0.0004, "outline": { "width": 0.001 } },
+                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.024 }] }, "outline": { "width": 0.001 } },
+                { "base": "under_glaze", "name": "blue_halo", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.006 }] }, "spreading": 0.0006 },
                 { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "spreading": 0.0011, "outline": { "width": 0.001 } },
                 { "base": "under_glaze", "name": "red", "motif": "star_heart", "color": { "colorants": [{ "name": "red", "pigment": "pigment_iron_oxide_red", "share": 0.45 }] }, "thickness": 0.00012, "relief": 0.0001, "shoulder": 0.0008, "bleeding": 0.0, "outline": { "width": 0.001 } }
             ]
