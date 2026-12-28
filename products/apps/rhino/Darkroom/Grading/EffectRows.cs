@@ -220,10 +220,7 @@ internal static class EffectRows {
     }
 
     internal static IO<Unit> Test(Workspace workspace, Effect effect, Key setting)
-        => Workspace.Write(workspace.Document, view => view with {
-            Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Strengths(effect.Id, setting)))),
-            Preview = None,
-        });
+        => TestStrip.Open(workspace, new StripSource.Strengths(effect.Id, setting));
 
     internal static Rasm.Skia.Interfaces.Operation<Effect> Remove(Workspace workspace)
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Remove"), held => workspace.Apply(new EffectEdit.Remove(held.Id))

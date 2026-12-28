@@ -119,8 +119,7 @@ internal static class EffectGallery {
                     (state, kind) => Face(state, kind, kind.Name, kind.First, present.Find(kind)
                         .Map(count => Wording.Write(culture, "Picture.ExistingEffects", ("count", count)))),
                     [Row.Run<Workspace>(Wording.Write(culture, "Picture.FamilyLay", ("family", group.Family.Caption)), state =>
-                        Workspace.Write(state.Document, view => (state with { View = view })
-                            .Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Family(group.Family))))).View) >> CloseSearch(state, query)) with {
+                        TestStrip.Open(state, new StripSource.Family(group.Family)) >> CloseSearch(state, query)) with {
                         Icon = Overlays.IconFor("Strip"),
                     }])),
                 .. Cards(new Key.Named(nameof(Looks.Look.Single)), Wording.Write(culture, "Picture.EffectPresets"), presets, static look => look.Id,

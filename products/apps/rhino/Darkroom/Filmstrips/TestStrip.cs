@@ -1,6 +1,7 @@
 using System.Globalization;
 using Darkroom.Grading;
 using Darkroom.Looks;
+using Darkroom.Pictures;
 using Darkroom.Styles;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -50,7 +51,13 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
 
     internal int PageOf(Workspace workspace) => ComparisonPage.Clamped(Page, PageCount(workspace));
 
-    internal TestStrip AtLook(Workspace workspace, Option<Guid> look)
+    internal static IO<Unit> Open(Workspace workspace, StripSource source, Option<Guid> look = default)
+        => Workspace.Write(workspace.Document, view => {
+            Workspace live = workspace with { View = view };
+            return (live.Walled ? live.ShutWall() : live).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source).AtLook(live, look)))).View;
+        });
+
+    private TestStrip AtLook(Workspace workspace, Option<Guid> look)
         => this with {
             Page = look.Bind(id => workspace.Looks.Stacks.Map((saved, index) => (saved.Id, Index: index))
             .Find(item => item.Id == id).Map(static item => item.Index / ComparisonPage.Length)).IfNone(0)

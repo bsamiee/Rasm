@@ -233,12 +233,7 @@ internal static class Filmstrip {
 
     private static Command<Workspace> Lay(StripSource source)
         => Row.Run<Workspace>(Wording.Write(LocalText.Culture, source is StripSource.Strengths ? "Strip.Steps" : "Strip.RenderLooks"),
-            workspace => Workspace.Write(workspace.Document, view => {
-                Workspace live = workspace with { View = view };
-                TestStrip strip = new(source);
-                return (live.Walled ? live.ShutWall() : live).Tooled(Some<PictureTool>(new PictureTool.Strip(
-                    source is StripSource.Looks ? strip.AtLook(live, SelectedLook(live)) : strip))).View;
-            })) with {
+            workspace => TestStrip.Open(workspace, source, source is StripSource.Looks ? SelectedLook(workspace) : None)) with {
             Icon = Overlays.IconFor("Strip"),
             Help = Wording.Write(LocalText.Culture, source is StripSource.Strengths ? "Strip.CompareSteps" : "Strip.Compare"),
         };
@@ -288,11 +283,8 @@ internal static class Filmstrip {
 
         Seq<Command<Option<Looks.Look.Stack>>> Actions(Looks.Look.Stack held) => [
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Apply"), _ => ChooseLook(workspace, held)),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.CompareSteps"), _ => Workspace.Write(workspace.Document,
-                        view => (workspace with { View = view }).ShutWall().Tooled(Some<PictureTool>(
-                            new PictureTool.Strip(new TestStrip(new StripSource.LookSettings(held.Id))))).View)),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Compare"), _ => Workspace.Write(workspace.Document, view =>
-                        (workspace with { View = view }).ShutWall().Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks()).AtLook(workspace, Some(held.Id))))).View)),
+                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, new StripSource.LookSettings(held.Id))),
+                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Compare"), _ => TestStrip.Open(workspace, new StripSource.Looks(), Some(held.Id))),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held, culture) >> Workspace.Write(workspace.Document, view =>
                         view with { Preview = None, Wall = new WallState.Every(view.Wall.Seen) })),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Copy"), _ =>
@@ -395,8 +387,7 @@ internal static class Filmstrip {
                 Wording.Write(LocalText.Culture, "Strip.Current", ("effect", effect), ("value", band.Label))).IfNone(band.Label)) {
                 Actions = [
                     Row.Run<TestBand>(Wording.Write(LocalText.Culture, "Strip.Use", ("value", band.Label)), held => held.Pick(workspace)),
-                    Row.Run<TestBand>(Wording.Write(LocalText.Culture, "Strip.CompareSteps"), _ => Workspace.Write(workspace.Document, view =>
-                        view with { Preview = None, Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(source))) })),
+                    Row.Run<TestBand>(Wording.Write(LocalText.Culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, source)),
                 ],
                 Picture = band.Chain.Map<ItemPicture>(stack => Frame(RenderPicture.Thumbnail(workspace, stack, crop, layout.Rendered(workspace),
                     effect.Map(static held => held.Kind.Scale).IfNone(EffectScale.Broad)), band.Current)),
