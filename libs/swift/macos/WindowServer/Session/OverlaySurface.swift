@@ -7,6 +7,7 @@ public import QuartzCore
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum OverlayCapability: CaseIterable, Sendable {
+    case windowMove
     case layerRim
     case layerContext
     case glassVariant
@@ -16,6 +17,7 @@ public enum OverlayCapability: CaseIterable, Sendable {
 
     fileprivate var isPresent: Bool {
         switch self {
+        case .windowMove: SLSTransactionMoveWindowWithGroup != nil
         case .layerRim:
             hasLayerCornerRadii()
                 && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)].allSatisfy(
@@ -96,20 +98,26 @@ public enum OverlayCapability: CaseIterable, Sendable {
         releaseWindow(connectionID, windowID)
     }
 
-    public func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, synchronous: Bool = false) throws(WindowServerError) {
+    public func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, alongside operations: [WindowTransactionOperation] = [], synchronous: Bool = false) throws(WindowServerError) {
         let scale = backingScale ?? layer.contentsScale
-        switch (frame, layer.contentsScale) == (nextFrame, scale) {
-        case false:
-            try commit([.shape(windowID, nextFrame)], synchronous: synchronous)
+        switch (frame.size, layer.contentsScale) {
+        case (nextFrame.size, scale) where frame.origin == nextFrame.origin: try commit(operations, synchronous: synchronous)
+        case (nextFrame.size, scale) where Self.capabilities.contains(.windowMove):
+            try commit(operations + [.move(windowID, to: nextFrame.origin)], synchronous: synchronous)
+            frame = nextFrame
+        default:
+            try commit(operations + [.shape(windowID, nextFrame)], synchronous: synchronous)
             CATransaction.withoutActions { (layer.frame, layer.contentsScale, frame) = (CGRect(origin: .zero, size: nextFrame.size), scale, nextFrame) }
-        case true: ()
         }
     }
 
     public func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) { try WindowServerError.check(ServerTransport.ignoreCapture(ignored, of: windowID, on: connectionID)) }
 
     public func commit(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
-        try WindowTransaction.commit(operations, on: connectionID, synchronous: synchronous)
+        switch operations {
+        case []: ()
+        default: try WindowTransaction.commit(operations, on: connectionID, synchronous: synchronous)
+        }
     }
 }
 

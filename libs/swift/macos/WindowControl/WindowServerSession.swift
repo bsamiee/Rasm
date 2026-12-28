@@ -277,13 +277,13 @@ struct WindowServerSession: Sendable {
                 case _ where conflicts.count != departed.count: throw .unanswered
                 case let progress? where !active.isEmpty:
                     let pictured = pictures?.presented ?? []
-                    try connection.performTransaction(
-                        active.compactMap { move in
-                            switch move.id {
-                            case let id where pictured.contains(id): listed[id: id]?.alpha == 0 ? nil : .alpha(id, 0)
-                            case let id: .transform(id, move.transform(at: Float(progress)))
-                            }
-                        })
+                    let operations = active.compactMap { move -> WindowTransactionOperation? in
+                        switch move.id {
+                        case let id where pictured.contains(id): listed[id: id]?.alpha == 0 ? nil : .alpha(id, 0)
+                        case let id: .transform(id, move.transform(at: Float(progress)))
+                        }
+                    }
+                    try hud.commit(operations, moving: active, at: progress, on: connection)
                 default: return
                 }
             }

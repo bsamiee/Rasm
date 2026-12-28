@@ -237,6 +237,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         switch (previous.border, next.border) {
         case (nil, nil): ()
         case (let old, let new) where old == new && !isRestyled: ()
+        case (let old?, let new?) where !isRestyled && old.frame.size == new.frame.size && old.with({ $0.frame = new.frame }) == new && focusBorder.follows(new): ()
         case (_, let window?):
             do throws(WindowServerError) { try focusBorder.show(window, on: connection, accent: tint(borderDisplay)) } catch {
                 shown.border = nil
@@ -329,6 +330,21 @@ final class ActiveGlassPanel: GlassVariantPanel {
             let pictured = mode == .edgePeek ? moves : moves.filter { captures[$0.id] != nil }
             return pictured.isEmpty
                 ? nil : ProxyAnimatorOverlay(captures.isEmpty ? pictured : backToFront(pictured), mode: mode, rendering: rendering, style: settings.proxy, looks: looks, captures: captures, host: host)
+        }
+    }
+
+    func followBorder(of id: CGWindowID) {
+        switch shown.border {
+        case let window? where window.id.rawValue == id: _ = focusBorder.follows(window)
+        default: ()
+        }
+    }
+
+    func commit(_ operations: [WindowTransactionOperation], moving windows: [WindowMove], at progress: Double, on connection: ServerConnection) throws(WindowServerError) {
+        let moving = shown.border.flatMap { border in windows.first { move in move.id == border.id.rawValue && move.window.pid == border.pid } }
+        switch moving {
+        case let move?: try focusBorder.place(move.travel(in: .zero).frame(at: progress), alongside: operations, on: connection)
+        case nil: try connection.performTransaction(operations)
         }
     }
 

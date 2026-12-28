@@ -307,6 +307,20 @@ extension ServerConnection {
 
     public func window(id: CGWindowID, reading fields: WindowRecord.Fields = .standard) throws(WindowServerError) -> WindowRecord? { try windows(.ids([id]), reading: fields)[id: id] }
 
+    public func placements(of windows: [CGWindowID]) throws(WindowServerError) -> [CGWindowID: CGRect] {
+        let ids = windows.filter { $0 != kCGNullWindowID }
+        return try withQueryConnection { connection throws(WindowServerError) in
+            switch transport.placements(ids, connection) {
+            case let frames?: frames
+            case nil:
+                switch transport.windows(connection, .ids(ids), false, []) {
+                case let records?: Dictionary(records.map { ($0.id, $0.bounds) }, uniquingKeysWith: { first, _ in first })
+                case nil: throw .unanswered
+                }
+            }
+        }
+    }
+
     public func setAlpha(_ alpha: Float, for window: WindowRecord, synchronous: Bool = false) throws(WindowServerError) {
         switch alpha {
         case 0...1: try performTransaction([.alpha(currentWindow(matching: window).id, alpha)], synchronous: synchronous)
@@ -375,11 +389,21 @@ extension ServerTransport {
     }
 
     private static func nativeWindows(_ ids: [CGWindowID]? = nil, reading fields: WindowRecord.Fields, on connectionID: Int32) -> [WindowRecord]? {
+        let available = SLSWindowIteratorGetPID != nil && SLSWindowIteratorGetBounds != nil && SLSWindowIteratorGetLevel != nil && SLSWindowIteratorGetAttributes != nil
+        return available ? query(ids, on: connectionID, options: fields.read(.spaces, 1 << 2) ?? 0) { window, id in WindowRecord(window, id: id, reading: fields, on: connectionID) } : nil
+    }
+
+    static func placements(of ids: [CGWindowID], on connection: Int32) -> [CGWindowID: CGRect]? {
+        SLSWindowIteratorGetBounds.flatMap { bounds in
+            query(ids, on: connection) { window, id in (id, bounds(window)) }.map { Dictionary($0, uniquingKeysWith: { first, _ in first }) }
+        }
+    }
+
+    private static func query<Value>(_ ids: [CGWindowID]?, on connectionID: Int32, options: UInt64 = 0, reading read: (SLSWindowIterator, CGWindowID) -> Value?) -> [Value]? {
         switch (ids, SLSWindowIteratorAdvance, SLSWindowIteratorGetWindowID) {
         case (let selection?, _, _) where selection.isEmpty: return []
-        case (_, let advance?, let identify?) where SLSWindowIteratorGetPID != nil && SLSWindowIteratorGetBounds != nil && SLSWindowIteratorGetLevel != nil && SLSWindowIteratorGetAttributes != nil:
-            let queryOptions: UInt64 = fields.read(.spaces, 1 << 2) ?? 0
-            let result = unsafe SLSWindowQueryWindows?(connectionID, (ids ?? []) as CFArray, queryOptions)?.takeRetainedValue()
+        case (_, let advance?, let identify?):
+            let result = unsafe SLSWindowQueryWindows?(connectionID, (ids ?? []) as CFArray, options)?.takeRetainedValue()
             let iterator = result.flatMap { unsafe SLSWindowQueryResultCopyWindows?($0)?.takeRetainedValue() }
             return iterator.map { window in
                 sequence(state: window) { current -> CGWindowID? in
@@ -390,7 +414,7 @@ extension ServerTransport {
                 }.compactMap { id in
                     switch id {
                     case kCGNullWindowID: nil
-                    default: WindowRecord(window, id: id, reading: fields, on: connectionID)
+                    default: read(window, id)
                     }
                 }
             }

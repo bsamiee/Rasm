@@ -12,6 +12,7 @@ public enum WindowTransactionOperation: Sendable {
     case alpha(CGWindowID, Float)
     case transform(CGWindowID, CGAffineTransform, flags: Int32 = 0)
     case order(CGWindowID, relativeTo: CGWindowID = kCGNullWindowID, placement: NSWindow.OrderingMode)
+    case move(CGWindowID, to: CGPoint)
     case shape(CGWindowID, CGRect)
     case cornerRadius(CGWindowID, Double)
     case level(CGWindowID, Int32)
@@ -60,6 +61,7 @@ final class WindowTransaction: Sendable {
             case .alpha(let window, let alpha): SLSTransactionSetWindowAlpha?(transaction, window, alpha)
             case .transform(let window, let transform, let flags): withUnsafePointer(to: transform) { matrix in unsafe SLSTransactionSetWindowTransform?(transaction, window, 0, flags, matrix) }
             case .order(let window, let other, let placement): SLSTransactionOrderWindow?(transaction, window, Int32(placement.rawValue), other)
+            case .move(let window, let origin): SLSTransactionMoveWindowWithGroup?(transaction, window, origin)
             case .shape(let window, let bounds): try SLSTransactionSetWindowShape?(transaction, window, region(bounds))
             case .cornerRadius(let window, let radius): SLSTransactionSetWindowCornerRadius?(transaction, window, radius)
             case .level(let window, let level): SLSTransactionSetWindowLevel?(transaction, window, level)
@@ -70,7 +72,7 @@ final class WindowTransaction: Sendable {
             let translucent = operations.reversed().compactMap { operation -> (window: CGWindowID, alpha: Float)? in
                 switch operation {
                 case .alpha(let window, let alpha): (window, alpha)
-                case .transform, .order, .shape, .cornerRadius, .level: nil
+                case .transform, .order, .move, .shape, .cornerRadius, .level: nil
                 }
             }.uniqued(on: \.window).filter { entry in
                 switch entry.alpha {

@@ -264,10 +264,11 @@ public actor WindowController: Service {
                     let native = notifications.map { change -> DesktopEvent in
                         switch change {
                         case .activeSpaceChanged: return DesktopEvent(await DisplayTopology.current(on: session.connection))
-                        default:
-                            session.wallpaper.invalidate(for: change, on: session.connection)
-                            return .windowServer(change)
+                        case .window(let id, .moved): await self.hud.followBorder(of: id)
+                        default: ()
                         }
+                        session.wallpaper.invalidate(for: change, on: session.connection)
+                        return .windowServer(change)
                     }
                     let events = merge(native, displays, local).coalesced(by: \.coalescingKey, limit: capacity).cancelOnGracefulShutdown()
                     try await WindowControlError.catching { try await events.forEach { event in await self.receive(event, from: session) } }

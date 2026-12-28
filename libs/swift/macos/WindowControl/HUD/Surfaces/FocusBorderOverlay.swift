@@ -150,6 +150,8 @@ struct FocusBorderDrawing: Equatable {
     private var surface: Surface?
     private var ordered: (window: CGWindowID, stackingOrder: Int?, level: Int32?, panels: [Int], ignoresScreenCapture: Bool)?
     private var target: (window: WindowSnapshot, connection: ServerConnection?, accent: PerceptualColor?)?
+    private var panelCanvas: CGRect?
+    private lazy var movement = FramePacer { [weak self] _ in self?.follow() }
     private var appearanceObservers: [NotificationCenter.ObservationToken] = []
 
     init(
@@ -187,6 +189,12 @@ struct FocusBorderDrawing: Equatable {
     }
 
     func show(_ window: WindowSnapshot, on connection: ServerConnection?, accent: PerceptualColor? = nil) throws(WindowServerError) {
+        let previous = target?.window
+        switch previous {
+        case let shown? where shown.matches(window) && shown.creationRank == window.creationRank && target?.connection === connection: ()
+        default: movement.stop()
+        }
+        panelCanvas = nil
         target = (window, connection, accent)
         let environment = environment(accent: accent)
         let configuration = configuration.colored(accent: accent, in: environment)
@@ -205,14 +213,20 @@ struct FocusBorderDrawing: Equatable {
                 panels?.dismiss(animated: false)
             case nil: try present(drawing, around: window, level: level, on: connection)
             }
+            switch previous?.displayID {
+            case window.displayID?: ()
+            default: (movement.isAttached ? window.displayID.screen : nil).map { screen in movement.attach(to: screen) }
+            }
         case nil:
+            movement.stop()
             (surface, ordered) = (nil, nil)
             panels?.dismiss(animated: false)
         }
     }
 
     func hide(animated: Bool = true) {
-        (target, ordered) = (nil, nil)
+        movement.stop()
+        (target, ordered, panelCanvas) = (nil, nil, nil)
         surface.take().flatMap { shown in animated ? shown.host : nil }?.fade(to: 0, lasting: configuration.fadeDuration)
         panels?.dismiss(animated: animated)
     }
@@ -237,6 +251,63 @@ struct FocusBorderDrawing: Equatable {
         }
     }
 
+    // --- [MOVEMENT]
+
+    func follows(_ window: WindowSnapshot) -> Bool {
+        switch target {
+        case let current? where current.window.matches(window) && current.window.creationRank == window.creationRank && current.connection != nil && (surface != nil || ordered != nil):
+            (movement.isAttached ? nil : current.window.displayID.screen ?? NSScreen.main).map { screen in movement.attach(to: screen) }
+            return movement.isAttached
+        default: return false
+        }
+    }
+
+    private func follow() {
+        do throws(WindowServerError) {
+            switch (target?.window, target?.connection) {
+            case (let window?, let connection?):
+                let id = window.id.rawValue
+                switch try connection.placements(of: [id])[id] {
+                case let frame? where frame.isFiniteNonEmpty && window.process?.hasExited != true:
+                    switch frame {
+                    case window.frame: movement.stop()
+                    default: try place(frame, alongside: [], on: connection)
+                    }
+                default: hide(animated: false)
+                }
+            default: movement.stop()
+            }
+        } catch {
+            movement.stop()
+            logger.debug("Focus border movement unavailable: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    func place(_ frame: CGRect, alongside operations: [WindowTransactionOperation], on connection: ServerConnection) throws(WindowServerError) {
+        switch target {
+        case let current? where current.connection === connection && current.window.frame != frame && (surface != nil || ordered != nil):
+            let window = current.window
+            let previous = window.frame
+            let display = window.displayID.bounds.contains(frame) ? window.displayID : Display.screens().display(holding: frame, preferring: window.displayID)?.id ?? window.displayID
+            let translates = display == window.displayID && previous.size == frame.size
+            let canvas = (surface?.host.frame ?? panelCanvas)?.offsetBy(dx: frame.minX - previous.minX, dy: frame.minY - previous.minY)
+            switch (surface, canvas) {
+            case (let surface?, let canvas?) where translates:
+                try surface.host.updateFrame(canvas, alongside: operations)
+                target?.window.frame = frame
+            case (nil, let canvas?) where translates && display.bounds.contains(canvas) && capabilities.contains(.windowMove):
+                let moves = (ordered?.panels ?? []).map { number in WindowTransactionOperation.move(CGWindowID(number), to: canvas.origin) }
+                try connection.performTransaction(operations + moves)
+                panelCanvas = canvas
+                target?.window.frame = frame
+            default:
+                try connection.performTransaction(operations)
+                try show(window.with { ($0.frame, $0.displayID) = (frame, display) }, on: connection, accent: current.accent)
+            }
+        default: try connection.performTransaction(operations)
+        }
+    }
+
     // --- [PANELS]
 
     private func present(_ drawing: FocusBorderDrawing, around window: WindowSnapshot, level: Int32?, on connection: ServerConnection?) throws(WindowServerError) {
@@ -250,6 +321,7 @@ struct FocusBorderDrawing: Equatable {
             part in FocusBorderSurface(drawing: drawing, part: part)
         }
         let numbers = shown.compactMap { panel in panel.panelWindow.flatMap { window in window.windowNumber > 0 ? window.windowNumber : nil } }
+        panelCanvas = parts.count == 1 && parts.first?.1 == drawing.canvas && numbers.count == 1 ? drawing.canvas : nil
         let next = (window: window.id.rawValue, stackingOrder: Int?.some(window.stackingOrder), level: level, panels: numbers, ignoresScreenCapture: configuration.ignoresScreenCapture)
         switch ordered {
         case let same? where same == next: ()
@@ -322,7 +394,8 @@ struct FocusBorderSurface: View {
                 group.layer = motionPolicy.permitsMotion ? group.layer : group.layer.still
             }
         }
-        RegionSurface(groups, configuration: MetalSurfaceConfiguration(preferredFrameRateRange: CAFrameRateRange(minimum: rate.lowerBound, maximum: rate.upperBound, preferred: rate.upperBound)))
+        let range = CAFrameRateRange(minimum: rate.lowerBound, maximum: rate.upperBound, preferred: rate.upperBound)
+        RegionSurface(groups, configuration: MetalSurfaceConfiguration(preferredFrameRateRange: range, presentsWithTransaction: true))
             .environment(\.layoutDirection, .leftToRight).environment(\.themeAccent, drawing.accent.map(AdaptiveColor.init(uniform:)) ?? inheritedAccent)
     }
 }

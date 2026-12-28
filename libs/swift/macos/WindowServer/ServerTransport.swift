@@ -28,6 +28,7 @@ package struct ServerTransport: Sendable {
     package var hardwareButtonHeld: @Sendable (CGMouseButton) -> Bool = { _ in false }
     package var setWindowCaptureIgnored: @Sendable (Bool, CGWindowID, Int32) -> CGError = { _, _, _ in .success }
     package var windows: @Sendable (Int32, WindowSelection, Bool, WindowRecord.Fields) -> [WindowRecord]? = { _, _, _, _ in nil }
+    package var placements: @Sendable ([CGWindowID], Int32) -> [CGWindowID: CGRect]? = { _, _ in nil }
     package var managedDisplays: @Sendable (Int32) -> [ManagedDisplayRecord] = { _ in [] }
     package var windowAt: @Sendable (CGPoint, Int32) -> WindowHit? = { _, _ in nil }
     package var windowSpaces: @Sendable (Int32, CGWindowID, UInt32) -> [SpaceRecord.ID]? = { _, _, _ in nil }
@@ -66,7 +67,7 @@ extension ServerTransport {
         stageManagerWindows: ServerTransport.queryStageManagerWindows(on:), authenticateEvent: authenticateSkyLightEvent(_:pid:version:), postEvent: { event, pid in event.postToPid(pid) },
         hardwareButtonHeld: { button in CGEventSource.buttonState(.hidSystemState, button: button) }, setWindowCaptureIgnored: ServerTransport.ignoreCapture(_:of:on:),
         windows: { connection, selection, excludesDesktop, fields in ServerTransport.windows(selection, excludingDesktopElements: excludesDesktop, reading: fields, on: connection) },
-        managedDisplays: ServerTransport.queryManagedDisplays(on:), windowAt: ServerTransport.window(at:on:),
+        placements: ServerTransport.placements(of:on:), managedDisplays: ServerTransport.queryManagedDisplays(on:), windowAt: ServerTransport.window(at:on:),
         windowSpaces: { connection, window, options in SpaceRecord.membership(of: window, on: connection, options: options) }, spaceIDs: ServerTransport.querySpaceIDs(on:in:),
         spaceRecord: { connection, id, fields in SpaceRecord(confirmed: id, on: connection, reading: fields) },
         activeSpace: { connection throws(WindowServerError) in

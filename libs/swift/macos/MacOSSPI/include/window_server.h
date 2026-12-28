@@ -76,6 +76,7 @@ SPI_WEAK_SYMBOL(CGError, sls_transaction_commit, SLSTransactionCommit, sls_trans
 SLS_WINDOW_TRANSACTION(set_window_alpha, SetWindowAlpha, float alpha);
 SLS_WINDOW_TRANSACTION(set_window_transform, SetWindowTransform, int32_t unused, int32_t flags, const CGAffineTransform* transform);
 SLS_WINDOW_TRANSACTION(order_window, OrderWindow, int32_t mode, CGWindowID relative);
+SLS_WINDOW_TRANSACTION(move_window_with_group, MoveWindowWithGroup, CGPoint origin);
 SLS_WINDOW_TRANSACTION(set_window_shape, SetWindowShape, cgs_region_ref shape);
 SLS_WINDOW_TRANSACTION(set_window_corner_radius, SetWindowCornerRadius, double radius);
 SLS_WINDOW_TRANSACTION(set_window_level, SetWindowLevel, int32_t level);
