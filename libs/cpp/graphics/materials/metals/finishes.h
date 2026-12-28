@@ -102,7 +102,7 @@ struct Finished_face {
         return relief.left(held)
             .with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::oxide, &Surface_state::taken, &Surface_state::glint_density, &Surface_state::glint_roughness>(
                 shown, conductor, held.oxide - removed, held.taken + taken.value - lowered.value, facets, facet_roughness)
-            .raised(with<&Dual<2>::variance>(moved, hidden));
+            .raised(with<&Dual<2>::variance, &Dual<2>::slope_covariance>(moved, hidden, form.slope_covariance));
     }
 };
 
