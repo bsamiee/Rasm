@@ -348,8 +348,8 @@ def plain(value: object, /) -> object:
 
 def form_slots(domain: SurfaceDomain, surfaces: Mapping[int, Surface], /) -> Outcome[FormedSlots]:
     """Makes the surface of each slot that lies on a tile, once where slots share it."""
-    present = frozenset((numpy.flatnonzero(numpy.bincount(domain.slots.ravel())[1:])).tolist())
-    held = {surface: frozenset(slot for slot in present if surfaces.get(slot) is surface) for slot, surface in surfaces.items() if slot in present}
+    worn = domain.worn
+    held = {surface: frozenset(slot for slot in worn if surfaces.get(slot) is surface) for slot, surface in surfaces.items() if slot in worn}
     return completed(surface(domain).map(lambda formed, slots=slots: (slots, formed)) for surface, slots in held.items())
 
 

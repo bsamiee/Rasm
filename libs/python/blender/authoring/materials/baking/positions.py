@@ -71,6 +71,11 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         rows, columns = self.charts.shape
         return rows, columns
 
+    @property
+    def worn(self) -> frozenset[int]:
+        """Material slots that lie on the tile."""
+        return frozenset(numpy.flatnonzero(numpy.bincount(self.slots.ravel())[1:]).tolist())
+
     def curving(self, radii: tuple[float, ...], /) -> Generator[float, None, Outcome[None]]:
         """Measures the curvature of an object read among others within each radius nobody asked for before, and lets go of those nobody asks for now.
 
@@ -100,7 +105,7 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             numbers = numpy.zeros(int(self.slots.max()) + 1, numpy.uint32)
             for number, group in enumerate(groups, 1):
                 numbers[[slot + 1 for slot in group]] = number
-            apart = len(groups) > 1 or not numbers[numpy.unique(self.slots[self.slots > 0])].all()
+            apart = not any(self.worn <= group for group in groups)
             given = (*self._curved.values(), *(() if self.sky is None else (self.sky,)))
             self._laid.clear()
             self._laid[asked] = Atlas(self.positions, self.charts, self.pitch if pitch is None else pitch, uv_map=self.uv_map, slots=numbers[self.slots] if apart else None, given=given)
