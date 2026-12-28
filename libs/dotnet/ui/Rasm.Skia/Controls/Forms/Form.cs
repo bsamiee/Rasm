@@ -8,12 +8,10 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 
@@ -47,7 +45,6 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
     public Option<bool> Searchable { get; init; }
     [Description("Forms naming one key line their labels up in one column, which a person can resize")]
     public Option<Key> SharedColumns { get; init; }
-    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
     internal HashSet<Type> Within { get; init; } = [typeof(TState)];
 
     public override View Drawn(Context context) {
@@ -73,14 +70,14 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
         Seq<(Key Key, string Name, View Section)> sections = groups.Choose(held => drawing.Section(held.Group, held.Key)
             .Map(section => (held.Key, Name: held.Group.Name.IfNone(held.Key.Identifier), Section: section))).Strict();
         View body = new Flex(PhysicalAxis.Vertical, [
-            .. query.Map<View>(static held => new TextField(held) { Key = Slots.Search.Under(held.Key), Kind = ControlKind.Search, Clears = true, PreserveOnBlur = true }).ToSeq(),
+            .. query.Field.ToSeq(),
             .. pinned.IsEmpty ? [] : Seq<View>(new Flex(PhysicalAxis.Vertical,
                 new Flex(PhysicalAxis.Horizontal, new Layers { Style = new(StyleRole.Pin) { States = [StyleState.Chosen] } }) { Style = StyleRole.Header },
                 FieldRow.Laid(pinned, columns)) {
                 Key = new Key.Named(nameof(SessionLayout.Pinned)),
             }),
             .. (sections.IsEmpty, Arrangement) switch {
-                (true, _) => [],
+                (true, _) => pinned.IsEmpty ? query.Unfound(culture).ToSeq() : [],
                 (false, Arrangement.Line) => Seq<View>(Evenly(sections.Map(static held => held.Section), Gap.Group)),
                 (false, Arrangement.Tabs) => layout.Map<View>(held => Tabbed(held, sections)).ToSeq() + (layout.IsSome ? [] : sections.Map(static held => held.Section)),
                 (false, Arrangement.Form or Arrangement.Icons or Arrangement.List or Arrangement.Outline or Arrangement.Table

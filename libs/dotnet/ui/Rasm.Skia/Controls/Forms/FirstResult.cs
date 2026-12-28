@@ -1,5 +1,6 @@
 using System.Globalization;
 using Rasm.Editing.Fields;
+using Rasm.Skia.Controls.Collections;
 
 namespace Rasm.Skia.Controls.Forms;
 
@@ -33,8 +34,7 @@ internal sealed record FirstResult<TState>(Form<TState> Form, Search Filter, Cul
            from target in Form.State.Targets.Head
            from values in items.Member.In(Form.State).Value
            let held = values.Filter(item => items.Holds(target, item))
-           from found in toSeq(held.Choose(item => items.Matched.Bind(matched => matched(target, item)).Map(match => (Item: item, Score: (float)match.Score)))
-                   .OrderByDescending(static row => row.Score)).Head.Map(static row => row.Item)
+           from found in items.Matched.Bind(matched => held.Filter(item => matched(target, item).IsSome).Ranked(item => matched(target, item)).Head)
                || held.Find(item => Filter.Matches(items.Face(target, item).In(Culture), Culture))
            select activate(target, found);
 }

@@ -7,10 +7,8 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 
@@ -23,7 +21,6 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
     public Option<Bound<string>> Query { get; init; }
     public Seq<View> Footer { get; init; }
     public Seq<Row<TState>> FooterActions { get; init; }
-    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     public override View Drawn(Context context) {
         return context.Layout.Bind(static bound => bound.Value).Exists(static held => held.Panel == PanelState.Closed)
@@ -49,7 +46,6 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             Groups = tool.Groups,
             Filter = filter,
             Results = Declared.SearchArrangement.Filter(_ => !filter.Terms.IsEmpty),
-            Pictures = Pictures,
         };
         Option<TextField> field = Query.Map(query => new TextField(query) {
             Key = new Key.Named(nameof(Search)).Under(tool.Key),

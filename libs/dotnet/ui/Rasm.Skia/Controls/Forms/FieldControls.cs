@@ -10,7 +10,6 @@ using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using Wacton.Unicolour;
@@ -51,7 +50,6 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
             Find = Form.Filter,
             Results = Form.Results,
             SharedColumns = Form.SharedColumns,
-            Pictures = Form.Pictures,
         }.Build(field.Member.In(State) with { Presets = field.Presets }, field.Kind, field.Arrangement, Some(Face(field.Face)), field.Drawing, samples,
             Some(() => !Form.Within.Contains(typeof(T)) && Group.Opened<T>() is { IsEmpty: false } opened
                 ? Some<View>(Nested(field, opened)) : None));
@@ -96,7 +94,6 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
             Filter = Form.Filter,
             Results = Form.Results,
             SharedColumns = Form.SharedColumns,
-            Pictures = Form.Pictures,
             Within = Form.Within.TryAdd(typeof(T)),
         };
     }
@@ -137,7 +134,6 @@ internal sealed record FieldControls {
     }
 
     internal Option<Bound<SessionLayout>> Layout { get; init; }
-    internal Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
     internal Option<Arrangement> Results { get; init; }
     internal Option<Key> SharedColumns { get; init; }
     internal Seq<Command<Unit>> Actions { get; init; }
@@ -165,7 +161,7 @@ internal sealed record FieldControls {
                 ? new TextField(text) { Kind = kind.IfNone(ControlKind.Text) }
                 : Chosen(bound, kind, Results || arrangement, face, numeric, samples, nested));
         View control = (drawn is Slider slider ? slider with {
-            Behind = slider.Behind + samples.Bind(held => held.Shown(bound, Pictures)).ToSeq(),
+            Behind = slider.Behind + samples.Bind(held => held.Shown(bound)).ToSeq(),
             SharedColumns = SharedColumns,
         } : drawn).Showing(bound);
         return (control with {
@@ -256,10 +252,10 @@ internal sealed record FieldControls {
 }
 
 internal sealed record ValueSamples<T>(int Count, Option<T> Current, Func<T, Fin<Option<ItemPicture>>> Picture) where T : notnull {
-    internal Option<View> Shown(Bound<T> bound, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures) {
+    internal Option<View> Shown(Bound<T> bound) {
         Seq<T> samples = bound.Domain.Spread(Current, Count, centered: true).Strict();
         return samples.IsEmpty ? None : Some(new View.Flex(PhysicalAxis.Horizontal, samples.Map(sample => Picture(sample).Match(
-            Succ: picture => picture.Map(art => LivePicture.Pictured(art, pictures)).IfNone(static () => new View.Layers { Style = StyleRole.Well }),
+            Succ: picture => picture.Map(art => LivePicture.Pictured(art)).IfNone(static () => new View.Layers { Style = StyleRole.Well }),
             Fail: error => new View.Layers {
                 Style = new(StyleRole.Well) { States = [StyleState.Refused] },
                 Behavior = Behavior.None with { Help = Some<View>(new View.Text(error.Message)) },

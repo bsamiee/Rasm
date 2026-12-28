@@ -244,7 +244,7 @@ internal static class GradePanel {
     }
 
     private static Form<Workspace> LookFields(Workspace workspace, Form<Workspace> form, Looks.Look.Stack active)
-        => new(form.State, LookRows.Of(workspace, active, form.State.Format)) { Pictures = form.Pictures };
+        => new(form.State, LookRows.Of(workspace, active, form.State.Format));
 
     private static Scale Measured<T>(Domain<T> domain, Scale fallback) where T : notnull
         => domain is Domain<T>.Measured measured ? measured.Scale : fallback;
