@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -62,15 +63,71 @@ internal static class ExrOutput {
     }
 
     private sealed record PartPlan(int Index, Header Header, Seq<LayerPlan> Layers) {
-        internal int Lines(ExrWriter writer) => (int)(Header.Tiles?.TileSizeY ?? writer.GetBlockInfo(Index, 0).Region.Height);
+        internal int Lines { get; init; }
+        internal int Blocks { get; init; }
 
-        internal Seq<Reduction> Reductions() {
-            return Header.Tiles is { LevelMode: TileLevelMode.MipmapLevels } tiles
+        internal Seq<Reduction> Reductions()
+            => Header.Tiles is { LevelMode: TileLevelMode.MipmapLevels }
                 ? toSeq(Enumerable.Range(1, BitOperations.Log2((uint)long.Max(Header.DataWindow.Width, Header.DataWindow.Height))))
-                    .Map(level => new Reduction(Layers, Size(level - 1), Size(level), (int)tiles.TileSizeY)).Strict()
+                    .Map(level => new Reduction(Layers, Size(level - 1), Size(level), Lines)).Strict()
                 : [];
 
-            (int Width, int Height) Size(int level) => ((int)long.Max(1L, Header.DataWindow.Width >> level), (int)long.Max(1L, Header.DataWindow.Height >> level));
+        internal int First(int level)
+            => Enumerable.Range(0, level).Select(Size).Sum(size => (1 + ((size.Width - 1) / (int)(Header.Tiles?.TileSizeX ?? 1u))) * (1 + ((size.Height - 1) / Lines)));
+
+        private (int Width, int Height) Size(int level) => ((int)long.Max(1L, Header.DataWindow.Width >> level), (int)long.Max(1L, Header.DataWindow.Height >> level));
+    }
+
+    [Description("A file under way behind its headers and an empty chunk table. Chunks follow in the order they come")]
+    private sealed class Chunks(Stream stream, long origin, bool multipart, Seq<PartPlan> parts) {
+        private readonly long[] _table = new long[parts.Sum(static part => part.Blocks)];
+        private readonly long _end = stream.Position;
+
+        internal async ValueTask<Fin<Unit>> Stored(int part, int block, ImmutableArray<int> place, ReadOnlyMemory<byte> chunk, CancellationToken token) {
+            int entry = parts.Take(part).Sum(static held => held.Blocks) + block;
+            if (_table[entry] is not 0L) return Fault.Of(ImagingReason.Repeated, (part, block));
+
+            _table[entry] = stream.Position - origin;
+            await stream.WriteAsync(MemoryMarshal.AsBytes<int>([.. multipart ? [part] : System.Array.Empty<int>(), .. place]).ToArray(), token).ConfigureAwait(false);
+            await stream.WriteAsync(chunk, token).ConfigureAwait(false);
+            return unit;
+        }
+
+        internal IO<Unit> Ended
+            => IO.lift(Fault.Unless(!_table.Contains(0L), ImagingReason.Refused, _table.Count(static offset => offset is 0L))).Bind(_ => IO.liftVAsync(async environment => {
+                long after = stream.Position;
+                byte[] table = MemoryMarshal.AsBytes<long>(_table).ToArray();
+                stream.Position = _end - table.Length;
+                await stream.WriteAsync(table, environment.Token).ConfigureAwait(false);
+                stream.Position = after;
+                await stream.FlushAsync(environment.Token).ConfigureAwait(false);
+                return unit;
+            }));
+    }
+
+    [Description("Compresses a block as the one tile of a file in memory, as a writer compresses the blocks of a file one after another")]
+    private sealed class Lane : IDisposable {
+        private readonly ExrContext _context = new();
+        private readonly MemoryStream _file = new();
+
+        internal List<ChannelBuffer> Channels { get; } = [];
+        internal Fin<ReadOnlyMemory<byte>> Chunk { get; private set; } = ReadOnlyMemory<byte>.Empty;
+
+        internal void Compress(Header header, Size block) {
+            _file.SetLength(0L);
+            using StreamDataSink sink = new(_file, leaveOpen: true);
+            using ExrWriter writer = ExrWriter.OpenSink(sink, new WriterOptions(s_limits, context: _context));
+            _ = writer.AddPart(new Header(PartType.Tiled, new Box2i(0, 0, block.Width - 1, block.Height - 1), header.Channels, header.Compression,
+                tiles: new TileDescription((uint)block.Width, (uint)block.Height)));
+            Chunk = from begun in Succeeded(writer.Begin())
+                    let start = (int)_file.Length + (4 * sizeof(int))
+                    from written in Succeeded(writer.WriteTile(0, 0, 0, 0, 0, Channels))
+                    select (ReadOnlyMemory<byte>)_file.GetBuffer().AsMemory(start..(int)_file.Length);
+        }
+
+        public void Dispose() {
+            _context.Dispose();
+            _file.Dispose();
         }
     }
 
@@ -167,72 +224,82 @@ internal static class ExrOutput {
     // --- [WRITING]
 
     internal static IO<Unit> Write(ImageFile.Exr file, FileMetadata metadata, Stream stream)
-        => Opened(file, metadata, stream, static (writer, parts) => Stored(writer, parts.Map(static part => (part, part.Layers.Map(static layer => layer.Source.Pixels).Strict())).Strict()));
+        => Opened(file, metadata, stream, static (chunks, parts) => Stored(chunks, parts.Map(static part => (part, part.Layers.Map(static layer => layer.Source.Pixels).Strict())).Strict()));
 
     internal static IO<Unit> Write(ImageFile.Exr file, FileMetadata metadata, Stream stream, Func<Func<int, PixelStream, IO<Unit>>, IO<Unit>> produce)
-        => Opened(file, metadata, stream, (writer, parts) => produce((index, pixels) =>
+        => Opened(file, metadata, stream, (chunks, parts) => produce((index, pixels) =>
             from declared in IO.lift(file.Layers.At(index).Map(static layer => layer.Pixels).ToFin(Fault.Of(ImagingReason.NoSamples, index)))
             from alone in IO.lift(Fault.Unless(file.Multipart || file.Layers.Count is 1, ImagingReason.Unsupported, file.Multipart))
             from matched in IO.lift(Fault.Unless(
                 (declared.Extent, declared.Window, declared.Content, declared.Integers) == (pixels.Extent, pixels.Window, pixels.Content, pixels.Integers),
                 ImagingReason.Mismatch, (pixels.Extent, pixels.Window), index))
-            from stored in Stored(writer, Seq((parts[index], Seq(pixels))))
+            from stored in Stored(chunks, Seq((parts[index], Seq(pixels))))
             select stored));
 
-    private static IO<Unit> Opened(ImageFile.Exr file, FileMetadata metadata, Stream stream, Func<ExrWriter, Seq<PartPlan>, IO<Unit>> store)
-        => IO.lift(Planned(file, metadata)).Bind(parts => IO.lift(() => new StreamDataSink(stream, stream.Position, leaveOpen: true)).Using(sink =>
-            IO.lift(() => ExrWriter.OpenAsyncSink(sink, new WriterOptions(s_limits, forceMultipart: file.Multipart))).Using(writer =>
-                from added in IO.lift(() => parts.Iter(part => ignore(writer.AddPart(part.Header))))
-                from begun in Written(writer.BeginAsync)
-                from stored in store(writer, parts)
-                from ended in Written(writer.EndAsync)
-                select ended)));
+    private static IO<Unit> Opened(ImageFile.Exr file, FileMetadata metadata, Stream stream, Func<Chunks, Seq<PartPlan>, IO<Unit>> store)
+        => from parts in IO.lift(Planned(file, metadata))
+           from origin in IO.lift(() => stream.Position)
+           from begun in IO.lift(() => new StreamDataSink(stream, origin, leaveOpen: true)).Using(sink =>
+               IO.lift(() => ExrWriter.OpenAsyncSink(sink, new WriterOptions(s_limits, forceMultipart: file.Multipart))).Using(writer =>
+                   from added in IO.lift(() => parts.Iter(part => ignore(writer.AddPart(part.Header))))
+                   from written in IO.liftVAsync(environment => writer.BeginAsync(environment.Token))
+                   from succeeded in IO.lift(Succeeded(written))
+                   from laid in IO.lift(() => parts.Map(part => part with {
+                       Lines = (int)(part.Header.Tiles?.TileSizeY ?? writer.GetBlockInfo(part.Index, 0).Region.Height),
+                       Blocks = writer.GetNumBlocks(part.Index),
+                   }).Strict())
+                   select laid))
+           from chunks in IO.lift(() => new Chunks(stream, origin, file.Multipart, begun))
+           from stored in store(chunks, begun)
+           from ended in chunks.Ended
+           select ended;
 
-    private static IO<Unit> Stored(ExrWriter writer, Seq<(PartPlan Plan, Seq<PixelStream> Pixels)> parts) {
+    private static IO<Unit> Stored(Chunks chunks, Seq<(PartPlan Plan, Seq<PixelStream> Pixels)> parts) {
         int streams = parts.Sum(static part => part.Pixels.Count);
         return parts.MapM(part =>
-                from lines in IO.lift(() => part.Plan.Lines(writer))
                 from reductions in part.Plan.Reductions().MapM(static reduction => use(() => reduction))
                 let window = part.Pixels[0].Window
-                select (part.Plan, part.Pixels, Window: window, Lines: lines, Reductions: reductions, Rows: PixelStream.Rows(window.Width, streams, lines)))
+                select (part.Plan, part.Pixels, Window: window, Reductions: reductions, Rows: PixelStream.Rows(window.Width, streams, part.Plan.Lines)))
             .Bind(sources => Enumerable.Range(0, sources.Map(static source => 1 + ((source.Window.Height - 1) / source.Rows)).Max(0))
                 .SelectMany(_ => sources, static (band, source) => (Source: source, Top: (long)band * source.Rows)).Where(static row => row.Top < row.Source.Window.Height)
                 .IterM(row => {
                     (int top, Rectangle window) = ((int)row.Top, row.Source.Window);
                     Rectangle region = new(window.X, window.Y + top, window.Width, int.Min(row.Source.Rows, window.Height - top));
-                    return row.Source.Pixels.MapM(pixels => pixels.Covering(region)).Bind(frames => Stored(writer, row.Source.Plan, 0, row.Source.Lines, top,
+                    return row.Source.Pixels.MapM(pixels => pixels.Covering(region)).Bind(frames => Stored(chunks, row.Source.Plan, 0, top,
                         row.Source.Plan.Layers.Map((layer, index) => layer.Rows(frames[index], region)).Strict(), row.Source.Reductions));
                 }))
             .Bracket();
     }
 
-    private static IO<Unit> Stored(ExrWriter writer, PartPlan part, int level, int lines, int top, Seq<Rows> rows, Seq<Reduction> below)
-        => from written in Blocks(writer, part, level, lines, top, rows)
+    private static IO<Unit> Stored(Chunks chunks, PartPlan part, int level, int top, Seq<Rows> rows, Seq<Reduction> below)
+        => from written in Blocks(chunks, part, level, top, rows)
            from reduced in below.Head.Match(
                Some: next => IO.lift(() => next.Reduced(top, rows)).Bind(ready => ready.Match(
-                   Some: band => Stored(writer, part, level + 1, lines, band.Top, band.Rows, below.Tail),
+                   Some: band => Stored(chunks, part, level + 1, band.Top, band.Rows, below.Tail),
                    None: static () => unitIO)),
                None: static () => unitIO)
            select reduced;
 
-    private static IO<Unit> Blocks(ExrWriter writer, PartPlan part, int level, int lines, int top, Seq<Rows> rows) {
+    private static IO<Unit> Blocks(Chunks chunks, PartPlan part, int level, int top, Seq<Rows> rows) {
         Rectangle area = rows[0].Area;
         int width = (int)(part.Header.Tiles?.TileSizeX ?? (uint)area.Width);
         int across = 1 + ((area.Width - 1) / width);
-        return Kernels.Ordered(across * (1 + ((area.Height - 1) / lines)), IO.lift(static () => new List<ChannelBuffer>()),
-            (index, buffers) => {
-                buffers.Clear();
-                Rectangle block = Rectangle.Intersect(area, new Rectangle(index % across * width, index / across * lines, width, lines));
+        return Kernels.Ordered(across * (1 + ((area.Height - 1) / part.Lines)), use(static () => new Lane()),
+            (index, lane) => {
+                lane.Channels.Clear();
+                Rectangle block = Rectangle.Intersect(area, new Rectangle(index % across * width, index / across * part.Lines, width, part.Lines));
                 for (int layer = 0; layer < rows.Count; layer++)
-                    part.Layers[layer].Pack(rows[layer], block, buffers);
+                    part.Layers[layer].Pack(rows[layer], block, lane.Channels);
+                lane.Compress(part.Header, block.Size);
             },
-            async (index, buffers, token) => Succeeded(await (part.Header.IsTiled
-                ? writer.WriteTileAsync(part.Index, index % across, (top / lines) + (index / across), level, level, buffers, token)
-                : writer.WriteScanlineBlockAsync(part.Index, part.Header.DataWindow.MinY + top + (index / across * lines), buffers, token)).ConfigureAwait(false)));
+            (index, lane, token) => lane.Chunk.Match(
+                Succ: chunk => {
+                    (int column, int row) = (index % across, (top / part.Lines) + (index / across));
+                    return chunks.Stored(part.Index, part.First(level) + (row * across) + column,
+                        part.Header.IsTiled ? [column, row, level, level] : [part.Header.DataWindow.MinY + (row * part.Lines)], chunk, token);
+                },
+                Fail: static error => new ValueTask<Fin<Unit>>(error)));
     }
-
-    private static IO<Unit> Written(Func<CancellationToken, ValueTask<WriterResult>> write)
-        => IO.liftVAsync(environment => write(environment.Token)).Bind(static result => IO.lift(Succeeded(result)));
 
     private static Fin<Unit> Succeeded(WriterResult result)
         => Fault.Unless(result.IsSuccess, ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
