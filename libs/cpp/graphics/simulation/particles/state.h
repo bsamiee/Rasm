@@ -18,15 +18,21 @@ typedef struct simulation_particle {
     float life PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Age at which it ends");
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, INFINITY, "Its mass over its volume");
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, INFINITY, "Temperature");
-    uint32_t number MEANING("Births before its own. Every draw it makes starts from this");
+    uint32_t number
+        MEANING("Births before its own. A cell of a grid gives its place in the grid, counted down from the last number, however time is cut. Every draw a particle makes starts from this");
     uint16_t source MEANING("Place of its source in the design");
     uint16_t kin MEANING("Draw it shares with the particle that gave birth to it, and so with that one's other children");
 } simulation_particle;
 
+typedef struct simulation_particle_home {
+    packed_float3 place PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Place of its birth in the scene");
+    packed_float4 color MEANING("Color it was born with, linear and premultiplied, as a picture under it or its parent gave it");
+} simulation_particle_home;
+
 typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_overflow : uint32_t {
-    simulation_particle_overflow_wait MEANING("Births wait until others have ended. Children have none to wait for and are dropped"),
+    simulation_particle_overflow_wait MEANING("Births wait until others have ended. Children and the cells of a grid have none to wait for and are dropped"),
     simulation_particle_overflow_drop MEANING("Births without room never happen"),
-    simulation_particle_overflow_oldest MEANING("The oldest end to make room")
+    simulation_particle_overflow_oldest MEANING("The oldest end to make room, no more of them than the births lack")
 } simulation_particle_overflow;
 
 typedef struct simulation_particle_store {
@@ -45,16 +51,18 @@ typedef struct simulation_particle_batch {
 
 typedef struct simulation_particle_births {
     uint32_t count MEANING("Births there is room for");
-    uint32_t entries MEANING("Batches, the children among them");
+    uint32_t entries MEANING("Batches, with the cells of grids and the children as one each");
     uint32_t living MEANING("Particles before this step");
     uint32_t survivors;
     uint32_t number;
-    uint32_t reserved;
-    uint32_t starts MEANING("Births before those of each batch, before the children, and all of them")[simulation_particle_source_limit + simulation_particle_batch_limit + 2];
-    simulation_particle_batch batches
-        MEANING("Births that waited, then those of this step. The children come after them as one more, which has no batch")[simulation_particle_source_limit + simulation_particle_batch_limit];
+    uint32_t evicted MEANING("Oldest survivors that end to make room");
+    uint32_t starts
+        MEANING("Births before those of each batch, before the cells of grids, before the children, and all of them")[simulation_particle_source_limit + simulation_particle_batch_limit + 3];
+    simulation_particle_batch batches MEANING("Births that waited, then those of this step. The cells of grids and the children come after them, without a batch")[simulation_particle_source_limit
+                                                                                                                                                                   + simulation_particle_batch_limit];
 } simulation_particle_births;
 
 static_assert(sizeof(simulation_particle) == 64U && alignof(simulation_particle) == 4U && __builtin_offsetof(simulation_particle, density) == 48U);
 static_assert(sizeof(simulation_particle_store) == 72U && sizeof(simulation_particle_batch) == 20U);
-static_assert(sizeof(simulation_particle_births) == 1952U && alignof(simulation_particle_births) == 4U);
+static_assert(sizeof(simulation_particle_home) == 28U && alignof(simulation_particle_home) == 4U);
+static_assert(sizeof(simulation_particle_births) == 1956U && alignof(simulation_particle_births) == 4U);

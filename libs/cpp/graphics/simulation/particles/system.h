@@ -18,6 +18,7 @@ typedef struct simulation_particles simulation_particles;
 
 typedef struct simulation_particle_buffers {
     METAL_OBJECT(MTLBuffer) particles MEANING("A simulation_particle at each place the order lists");
+    METAL_OBJECT(MTLBuffer) homes MEANING("A simulation_particle_home at each of those places, with its color and where it was born");
     METAL_OBJECT(MTLBuffer) order MEANING("Places of the living, those born first before those born later");
     METAL_OBJECT(MTLBuffer) store MEANING("A simulation_particle_store, whose first number counts the living");
     double time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time they stand at");

@@ -237,7 +237,9 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_qua
     simulation_particle_quantity_temperature MEANING("K"),
     simulation_particle_quantity_draw MEANING("Four even draws from 0 to 1 that a particle keeps for life"),
     simulation_particle_quantity_kin MEANING("Four even draws from 0 to 1 that a particle shares with its parent and that one's other children"),
-    simulation_particle_quantity_source MEANING("Place of its source in the design")
+    simulation_particle_quantity_source MEANING("Place of its source in the design"),
+    simulation_particle_quantity_home MEANING("m along each axis, the place of its birth. An attraction whose center follows it draws each particle back to where it came from"),
+    simulation_particle_quantity_color MEANING("Color it was born with, linear and premultiplied")
 } simulation_particle_quantity;
 
 typedef struct simulation_particle_reading {
@@ -265,8 +267,20 @@ PRESET simulation_particle_gravity simulation_particle_gravity_earth = {.acceler
 
 PRESET simulation_particle_air simulation_particle_air_still = {.strength = 1.0F};
 
+PRESET simulation_particle_air simulation_particle_air_coarse_sand = {.wind = {1.6F, 0.2F, 0.0F}, .rate = 9.80665F / 3.0F};
+
+PRESET simulation_particle_air simulation_particle_air_dust = {.wind = {2.2F, 0.9F, 0.0F}, .rate = 9.80665F / 0.25F};
+
 PRESET simulation_particle_turbulence simulation_particle_turbulence_breeze = {
     .strength = 0.6F, .size = 0.8F, .turnover = 1.5F, .roughness = 0.63F, .octaves = 3U, .form = simulation_turbulence_form_air
+};
+
+PRESET simulation_particle_turbulence simulation_particle_turbulence_coarse_sand = {
+    .strength = 0.12F, .size = 0.35F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air
+};
+
+PRESET simulation_particle_turbulence simulation_particle_turbulence_dust = {
+    .strength = 0.35F, .size = 0.3F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air
 };
 
 PRESET simulation_particle_burning simulation_particle_burning_iron = {.ignition = 500.0F, .heat = 7.4e6F, .supply = 4.0e-5F, .fresh = 7870.0F, .burnt = 5180.0F, .residue = 1.38F, .capacity = 800.0F};
@@ -322,6 +336,10 @@ template <typename Read>
             return unit_draws(pcg(uint4(particle.kin, seed, 1U, 0U)));
         case simulation_particle_quantity_source:
             return float4(float(particle.source));
+        case simulation_particle_quantity_home:
+            return float4(float3(read.host.home.place), 0.0F);
+        case simulation_particle_quantity_color:
+            return float4(read.host.home.color);
         }
     };
     return Field_sample(found());

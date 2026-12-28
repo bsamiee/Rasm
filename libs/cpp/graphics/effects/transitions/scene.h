@@ -502,6 +502,24 @@ PRESET effect_transition effect_transition_closing_grid = {
 PRESET effect_transition effect_transition_rising_dust = {
     .scene = {WIPE(1.2F, 0.1F, .angle = -1.5707963F, .corners = 1.0F, .roughness = 0.85F, .grain = 0.2F), .flow = {.turbulence = 0.04F, .eddy = 0.2F}}
 };
+PRESET effect_transition effect_transition_coarse_sand = {
+    .scene = {
+        .frame = {.side = 1.2F},
+        .timing = {.seconds = 1.2F},
+        .front_count = 1U,
+        .wipe = {CENTERED, .angle = 0.4F, .corners = 1.0F, .roughness = 0.35F, .grain = 0.24F},
+        .fronts = {{.duration = 0.001F, .behind = 0.399F}}
+    }
+};
+PRESET effect_transition effect_transition_dust = {
+    .scene = {
+        .frame = {.side = 1.2F},
+        .timing = {.seconds = 1.5F},
+        .front_count = 1U,
+        .wipe = {CENTERED, .angle = 3.1415927F, .corners = 1.0F, .roughness = 0.4F, .grain = 0.3F},
+        .fronts = {{.duration = 0.001F, .behind = 0.379F}}
+    }
+};
 PRESET effect_transition effect_transition_glass_clusters = {
     .scene = {
         .timing = {.seconds = 0.9F},
