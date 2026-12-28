@@ -286,15 +286,18 @@ public static class Definitions {
                ? IO.pure(attributes)
                : (from shapes in geometry.MapM(shape => Offset(shape, offset).Map(Some))
                   from paired in IO.lift(() => Paired(row, shapes, doc.ModelAbsoluteTolerance))
-                  from marked in attributes.Zip(paired.Origins).MapM(static pair => pair.Second.Match(
-                      Some: origin => use(pair.First.Duplicate).Bind((ObjectAttributes copy) => IO.lift<ObjectAttributes>(() => {
-                          copy.ObjectId = origin.Id;
-                          return copy;
-                      })),
-                      None: () => IO.pure(pair.First)))
+                  from marked in attributes.Zip(paired.Origins).MapM(Identified)
                   select marked)
            from named in Named(row, known)
            select named;
+
+    private static IO<ObjectAttributes> Identified((ObjectAttributes First, Option<RhinoObject> Second) pair)
+        => pair.Second.Match(
+            Some: origin => use(pair.First.Duplicate).Map(copy => {
+                copy.ObjectId = origin.Id;
+                return copy;
+            }),
+            None: () => IO.pure(pair.First));
 
     private static IO<Unit> Replaced(RhinoDoc doc, InstanceDefinition row, Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes)
         => Named(doc, row, Vector3d.Zero, geometry, attributes).Bind(named => Reshaped(doc, row, Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(row.Index, geometry, named))));

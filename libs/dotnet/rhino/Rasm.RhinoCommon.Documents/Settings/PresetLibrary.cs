@@ -368,18 +368,22 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
                >> Signalled([])).As()
            select unit;
 
-    private IO<LiveView<Seq<DocumentEntry<PresetRecord>>>> Watch(PresetLocation place)
-        => Scopes.Started<LiveView<Seq<DocumentEntry<PresetRecord>>>>(publish => IO.lift(() => Address(place)).Bind(address => address.Use(now, store =>
-            _files.Live(store).Using(snapshot =>
-                from changes in snapshot.Subscribe()
-                from started in Serialized(snapshot.Read.Bind((LiveReading<Seq<DocumentEntry<PresetRecord>>> initial) => Retained(place, Entries(place, initial.Value))))
-                from ready in publish(snapshot)
-                from watched in changes.ReduceIO(unit, (_, next) => (next.State switch {
-                    LiveState.Live => Serialized(snapshot.Read.Bind((LiveReading<Seq<DocumentEntry<PresetRecord>>> latest) => Retained(place, Entries(place, latest.Value))))
-                        .Bind(((Option<Seq<PresetEntry<T>>> Before, Seq<PresetEntry<T>> After) kept) => Differences(kept.Before, kept.After, None) is { IsEmpty: false } others ? Signalled(others) : unitIO) | @catch(Lasting, Failed),
-                    LiveState.Reconnecting or LiveState.Failed or LiveState.Disposed => next.Cause.Match(Some: Failed, None: static () => unitIO),
-                }).Map(static _ => Reduced.Continue(unit)))
-                select unit))));
+    private IO<LiveView<Seq<DocumentEntry<PresetRecord>>>> Watch(PresetLocation place) {
+        return Scopes.Started<LiveView<Seq<DocumentEntry<PresetRecord>>>>(publish => IO.lift(() => Address(place)).Bind(address => address.Use(now, store =>
+            _files.Live(store).Using(snapshot => Follow(snapshot, publish)))));
+
+        IO<Unit> Follow(LiveView<Seq<DocumentEntry<PresetRecord>>> snapshot, Func<LiveView<Seq<DocumentEntry<PresetRecord>>>, IO<Unit>> publish) {
+            IO<(Option<Seq<PresetEntry<T>>> Before, Seq<PresetEntry<T>> After)> refresh = Serialized(snapshot.Read.Bind(read => Retained(place, Entries(place, read.Value))));
+            return from changes in snapshot.Subscribe()
+                   from started in refresh
+                   from ready in publish(snapshot)
+                   from watched in changes.ReduceIO(unit, (_, next) => (next.State switch {
+                       LiveState.Live => refresh.Bind(kept => Differences(kept.Before, kept.After, None) is { IsEmpty: false } others ? Signalled(others) : unitIO) | @catch(Lasting, Failed),
+                       LiveState.Reconnecting or LiveState.Failed or LiveState.Disposed => next.Cause.Match(Some: Failed, None: static () => unitIO),
+                   }).Map(static _ => Reduced.Continue(unit)))
+                   select unit;
+        }
+    }
 
     private IO<Unit> Refreshed(Seq<PresetLocation> folders, Guid settled)
         => Serialized(folders.MapM(place => Read(place).Bind(rows => Retained(place, rows, Some(settled)))

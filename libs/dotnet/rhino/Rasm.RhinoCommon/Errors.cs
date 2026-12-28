@@ -62,6 +62,8 @@ public static class RhinoResults {
     }
 
     extension(Error error) {
+        public bool WasCancelled => error.CausalChain().Any(static cause => cause.IsCancellation || cause.HasException<OperationCanceledException>());
+
         public bool Only(params Seq<RhinoReason> reasons) => error.Count > 0 && AllMatch(error, reasons);
 
         public bool EndsCommand => Raises(error, static reason => s_endings.Exists(ending => ending.Reason == Some(reason)));

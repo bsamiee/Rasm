@@ -257,7 +257,7 @@ file sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address, Opt
     protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
         => Fault.Unless(when.IsNone, StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, Precondition: when))
             .Map(_ => Execution.Direct(Node(keyspace).Keys.Map(rows => rows.Exists(row => string.Equals(row.Key, key, StringComparison.Ordinal)))
-                .Bind(held => held ? Store(keyspace, key, None).Map(_ => true) : IO.pure(false))));
+                .Bind(held => held ? Store(keyspace, key, None).Map(_ => true) : IO.pure(value: false))));
 
     protected override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page)
         => Execution.Direct(Node(keyspace).Existing.Map(found => found.Map(node => page.Over(node.Keys, identity)).IfNone(Seq<string>())));

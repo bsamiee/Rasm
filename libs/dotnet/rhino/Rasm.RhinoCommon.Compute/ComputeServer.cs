@@ -121,7 +121,7 @@ public sealed class ComputeServer(Uri endpoint) {
                from scope in IO.env
                let known = new ConcurrentDictionary<ComputeRequirements, IO<Unit>>()
                let met = fun((ComputeRequirements wanted) => IO.lift(() => known.GetOrAdd(wanted,
-                   static (need, batch) => Scopes.Shared(batch.Server.Meets(need), batch.Scope), (Server: this, Scope: scope)))
+                   static (need, batch) => Scopes.Shared(IO.pure(need).Bind(batch.Server.Meets), batch.Scope), (Server: this, Scope: scope)))
                    .Bind(held => held | @catch(static error => !error.IsCancellation, error =>
                        IO.lift(() => ignore(known.TryRemove(new KeyValuePair<ComputeRequirements, IO<Unit>>(wanted, held)))) >> IO.fail<Unit>(error))))
                from rows in units.MapM(int.Max(room, 1), unit => Settled(unit, met).Bind(answers => answers.MapM(row => Delivered(row.Index, row.Held)).Uninterrupted))

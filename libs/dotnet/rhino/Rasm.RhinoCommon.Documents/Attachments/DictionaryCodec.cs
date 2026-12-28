@@ -46,7 +46,7 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
         => source.Find<ArchivableDictionary>(Name).Bind(found => found.Match(
             Some: stored => FromDictionary(stored).Bind(record => record switch {
                 Envelope<T, ArchivableDictionary>.Decoded { Value: var value } =>
-                    stored.Find<Transform>(Placement).Bind(saved => Followed(value, saved.IfNone(Transform.Identity), placement)).Map(Some),
+                    stored.Find<Transform>(Placement).Bind((Option<Transform> saved) => Followed(value, saved.IfNone(Transform.Identity), placement)).Map(Some),
                 Envelope<T, ArchivableDictionary>.Absent => Option<T>.None,
                 Envelope<T, ArchivableDictionary>.Newer { Raw: var raw } => Refusal(raw),
             }),

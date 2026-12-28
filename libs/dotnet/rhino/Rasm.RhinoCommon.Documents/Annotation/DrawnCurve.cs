@@ -76,32 +76,34 @@ public sealed record DrawnCurve(Curve Curve, Option<LineRole> Role) {
            select held;
 
     private static IO<Seq<GeometryPair>> Filled(
-        SectionStyle style, Option<int> solidPattern, Seq<Curve> cuts, double tolerance, Transform placement, ObjectAttributes attributes)
-        => from held in use(attributes.Duplicate)
-           let background = style.BackgroundFillMode is SectionBackgroundFillMode.SolidColor
-           let pattern = Conversions.Present(style.HatchIndex).Match(
-               Some: index => {
-                   Dress(held, style.HatchPatternColor, style.HatchPatternPrintColor, style.HatchPatternPlotWeightMillimeters);
-                   if (background)
-                       (held.HatchBackgroundFillColor, held.HatchBackgroundFillPrintColor) = (style.BackgroundFillColor, style.BackgroundFillPrintColor);
-                   return Some(index);
-               },
-               None: () => !background ? None : solidPattern.Map(solid => {
-                   Dress(held, style.BackgroundFillColor, style.BackgroundFillPrintColor, RhinoMath.UnsetValue);
-                   if (Conversions.Present(style.BackgroundFillPrintColor).IsNone)
-                       held.PlotColorSource = ObjectPlotColorSource.PlotColorFromDisplay;
-                   return solid;
-               }))
-           from areas in pattern.Traverse(index =>
-               from loops in Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(cuts, tolerance)))
-               let closed = loops.Filter(static loop => loop.IsClosed).Strict()
-               from hatches in closed.IsEmpty ? IO.pure(Seq<Hatch>()) : Scopes.Acquired(Calls.Many(() => Hatch.Create(
-                   closed, index, style.HatchRotationRadians, style.HatchScale, tolerance), minimum: 0))
-               from transformed in hatches.MapM((Hatch hatch) => Calls.Accepted(() => hatch.Transform(placement))
-                   >> IO.lift(() => { hatch.ScalePattern(placement); })
-                   >> IO.pure(new GeometryPair(hatch, Some(held))))
-               select transformed).As()
-           select areas.IfNone(Seq<GeometryPair>());
+        SectionStyle style, Option<int> solidPattern, Seq<Curve> cuts, double tolerance, Transform placement, ObjectAttributes attributes) {
+        return from held in use(attributes.Duplicate)
+               let background = style.BackgroundFillMode is SectionBackgroundFillMode.SolidColor
+               let pattern = Conversions.Present(style.HatchIndex).Match(
+                   Some: index => {
+                       Dress(held, style.HatchPatternColor, style.HatchPatternPrintColor, style.HatchPatternPlotWeightMillimeters);
+                       if (background)
+                           (held.HatchBackgroundFillColor, held.HatchBackgroundFillPrintColor) = (style.BackgroundFillColor, style.BackgroundFillPrintColor);
+                       return Some(index);
+                   },
+                   None: () => !background ? None : solidPattern.Map(solid => {
+                       Dress(held, style.BackgroundFillColor, style.BackgroundFillPrintColor, RhinoMath.UnsetValue);
+                       if (Conversions.Present(style.BackgroundFillPrintColor).IsNone)
+                           held.PlotColorSource = ObjectPlotColorSource.PlotColorFromDisplay;
+                       return solid;
+                   }))
+               from areas in pattern.Traverse(index =>
+                   from loops in Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(cuts, tolerance)))
+                   let closed = loops.Filter(static loop => loop.IsClosed).Strict()
+                   from hatches in closed.IsEmpty ? IO.pure(Seq<Hatch>()) : Scopes.Acquired(Calls.Many(() => Hatch.Create(
+                       closed, index, style.HatchRotationRadians, style.HatchScale, tolerance), minimum: 0))
+                   from transformed in hatches.MapM(hatch => Transformed(hatch, held))
+                   select transformed).As()
+               select areas.IfNone(Seq<GeometryPair>());
+
+        IO<GeometryPair> Transformed(Hatch hatch, ObjectAttributes original)
+            => Calls.Accepted(() => hatch.Transform(placement)) >> IO.lift(() => { hatch.ScalePattern(placement); }) >> IO.pure(new GeometryPair(hatch, Some(original)));
+    }
 
     private static void Dress(ObjectAttributes held, System.Drawing.Color drawn, System.Drawing.Color printed, double millimeters) {
         _ = Conversions.Present(drawn).Iter(color => (held.ColorSource, held.ObjectColor) = (ObjectColorSource.ColorFromObject, color));

@@ -121,7 +121,7 @@ public closed record DocumentSource {
                        + DocumentEvents.Closing.Signal()).Within(_ => IO.lift(turns.Set)))
                from opened in Claim(window, session
                    ? IO.lift(() => Conversions.Required(Worksession.Open(window.Path), subject: window.Path)).Map(static doc => (doc, false))
-                   : Open(window, caller)).Uninterrupted
+                   : OpenWindow(window, caller)).Uninterrupted
                from shown in IO.lift(() => RhinoDoc.Live(opened.Serial).ToFin(Fault.Of(RhinoReason.Unfinished, opened.Serial))
                        .Map(doc => session || opened.Reused || doc.IsHeadless || doc.Views.Any() || viewsReady.Value.Contains(opened.Serial))).OnMainThread
                    .Bind(ready => unless(ready, Session.Waited(token => turns.WaitAsync(token).ToUnit())).As().Map(_ => ready))
@@ -145,7 +145,7 @@ public closed record DocumentSource {
            }
            select (result.Document, serial, reused);
 
-    private static IO<(RhinoDoc Document, bool Reused)> Open(Window window, EnvIO caller)
+    private static IO<(RhinoDoc Document, bool Reused)> OpenWindow(Window window, EnvIO caller)
         => IO.lift(() => {
             RhinoDoc? doc = window.Interactive
                 ? RhinoDoc.OpenInteractive(window.Path, out bool reused)

@@ -198,8 +198,6 @@ public static class Operations {
     // --- [ERRORS]
 
     extension(Error error) {
-        internal bool WasCancelled => error.CausalChain().Any(static cause => cause.IsCancellation || cause.HasException<OperationCanceledException>());
-
         public Seq<Finding> Findings => error.Faults<RhinoReason>().Bind(static fault => fault.Subject is Seq<Finding> findings ? findings : []).Strict();
     }
 }

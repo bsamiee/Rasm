@@ -143,19 +143,17 @@ public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<Compon
         };
 
     private static IO<Seq<Part>> Tessellated(RhinoObject item, bool divided)
-        => from source in (from geometry in Scopes.Acquired(Calls.Copied(item.Geometry))
-                           from meshing in use(() => item.GetRenderMeshParameters())
-                           select (Geometry: geometry, Meshing: meshing)).OnMainThread
-           from parts in source.Geometry switch {
-               SubD subd when divided => use(static () => SubDToBrepOptions.DefaultUnpacked)
-                   .Bind(options => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))))
-                   .Bind(brep => Patches(brep, source.Meshing, face => subd.FaceOf(face))),
-               Extrusion extrusion when divided => Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: false)))
-                   .Bind(brep => Patches(brep, source.Meshing, face => extrusion.Sides.Find(side => extrusion.GetBrepFormComponentIndex(side) == face.ComponentIndex()))),
-               Brep brep => Patches(brep, source.Meshing, static face => Some(face.ComponentIndex())),
-               _ => MeshRequest.Tessellate(source.Geometry, MeshType.Render, Some(source.Meshing)).Map(static meshes => meshes.Map(static mesh => Whole(mesh, None)).Strict()),
-           }
-           select parts;
+        => (from geometry in Scopes.Acquired(Calls.Copied(item.Geometry))
+            from meshing in use(() => item.GetRenderMeshParameters())
+            select (Geometry: geometry, Meshing: meshing)).OnMainThread.Bind(source => source.Geometry switch {
+                SubD subd when divided => use(static () => SubDToBrepOptions.DefaultUnpacked)
+                    .Bind(options => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))))
+                    .Bind(brep => Patches(brep, source.Meshing, face => subd.FaceOf(face))),
+                Extrusion extrusion when divided => Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: false)))
+                    .Bind(brep => Patches(brep, source.Meshing, face => extrusion.Sides.Find(side => extrusion.GetBrepFormComponentIndex(side) == face.ComponentIndex()))),
+                Brep brep => Patches(brep, source.Meshing, static face => Some(face.ComponentIndex())),
+                _ => MeshRequest.Tessellate(source.Geometry, MeshType.Render, Some(source.Meshing)).Map(static meshes => meshes.Map(static mesh => Whole(mesh, None)).Strict()),
+            });
 
     private static IO<Seq<Part>> Patches(Brep brep, MeshingParameters meshing, Func<BrepFace, Option<ComponentIndex>> name)
         => MeshRequest.Tessellate(brep, MeshType.Render, Some(meshing)).Bind(meshes => meshes.Count == brep.Faces.Count
