@@ -119,7 +119,7 @@ internal static class FileRows {
         string count = progress.Finished ? Wording.Write(LocalText.Culture, "Files.Written")
             : busy || !progress.Written.IsEmpty ? progress.CountReading : LocalText.Culture.Figure(selected);
         View rows = PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Prints"), [
-            .. plan.Filter(_ => !prints.IsEmpty).Map(current => PrintRows.Listed(workspace, current, prints, form)).ToSeq(),
+            .. plan.Filter(_ => !prints.IsEmpty).Map(current => ProofRows.Listed(workspace, current, form)).ToSeq(),
             .. delivery.Failure.Filter(_ => delivery.Refused.IsEmpty).Map(error => PanelLayout.Line(error.Message,
                 IsFolderFailure(error) ? PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.ChangeFolder"), Browse(workspace)) : new View.Layers())).ToSeq(),
         ], Some<View>(new View.Text(count) { Role = TypeRole.Note }));

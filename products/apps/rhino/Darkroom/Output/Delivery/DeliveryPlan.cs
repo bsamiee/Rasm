@@ -136,6 +136,8 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
 
     internal OutputCapture Capture => Request.Capture;
     internal DeliverySize Size => DeliverySize.Of(Files);
+    internal Seq<Seq<PlannedFile.Print>> Series => toSeq(Files.OfType<PlannedFile.Print>()
+        .GroupBy(static file => (file.View, file.Output.Recipe), static (_, files) => toSeq(files).Strict())).Strict();
 
     internal Fin<EffectChain> Grade(PlannedFile file)
         => file is PlannedFile.Print { Output.UsesGrade: false } ? EffectChain.Empty
