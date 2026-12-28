@@ -38,6 +38,16 @@ internal sealed record CaptureKey(ViewportCapture Capture, DocumentStamp Scene, 
 
 [SupportedOSPlatform("macos")]
 internal sealed class PictureCache : IDisposable {
+    private sealed class Demand(CancellationToken ended) : IDisposable {
+        private readonly CancellationTokenSource _source = CancellationTokenSource.CreateLinkedTokenSource(ended);
+        internal CancellationToken Token => _source.Token;
+        internal int Callers { get; set; }
+
+        public void Dispose() {
+            using (_source) _source.Cancel();
+        }
+    }
+
     private sealed class Rendered(TextureLease texture, Option<PictureDifference> reach) : IDisposable {
         private int _read;
 
@@ -63,7 +73,7 @@ internal sealed class PictureCache : IDisposable {
     private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
     private readonly Channel<Unit> _reading = Channel.CreateBounded<Unit>(1);
     private readonly Lock _gate = new();
-    private readonly Dictionary<(object Cache, object Key), (int Callers, CancellationTokenSource Wanted)> _wanted = [];
+    private readonly Dictionary<(object Cache, object Key), Demand> _wanted = [];
     private int _disposed;
     internal EnvIO Lifetime { get; } = EnvIO.New(token: CancellationToken.None);
 
@@ -202,14 +212,13 @@ internal sealed class PictureCache : IDisposable {
             async Task<Lifetime<T>> HeldAsync() {
                 caller.Token.ThrowIfCancellationRequested();
                 Ready();
-                Task<Lifetime<T>> making = cache.ScopedGetOrAddAsync(key, MadeAsync).AsTask();
+                TaskCompletionSource<Lifetime<T>> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                using CancellationTokenRegistration cancelled = caller.Token.Register(() => result.TrySetCanceled(caller.Token));
+                _ = LoadAsync();
                 Lifetime<T> held;
                 try {
-                    held = await making.WaitAsync(caller.Token).ConfigureAwait(false);
-                } catch (Exception) when (caller.Token.IsCancellationRequested) {
-                    _ = ReleaseAsync(making);
-                    throw;
-                } catch (Exception left) when (!made && !wanted.IsCancellationRequested && Error.New(left).IsCancellation) {
+                    held = await result.Task.ConfigureAwait(false);
+                } catch (Exception left) when (!made && !caller.Token.IsCancellationRequested && !wanted.IsCancellationRequested && Error.New(left).IsCancellation) {
                     return await HeldAsync().ConfigureAwait(false);
                 }
 
@@ -221,13 +230,14 @@ internal sealed class PictureCache : IDisposable {
                     _ = (Volatile.Read(ref _disposed) is not 0 || page.Exists(requested => !_active.Value.Exists(next => next.Value.Page == requested))) && cache.TryRemove(key);
                     throw;
                 }
-            }
 
-            static async Task ReleaseAsync(Task<Lifetime<T>> pending) {
-                try {
-                    (await pending.ConfigureAwait(false)).Dispose();
-                } catch (Exception error) {
-                    _ = Error.New(error).IsCancellation ? unit : Session.Failed(error);
+                async Task LoadAsync() {
+                    try {
+                        Lifetime<T> lease = await cache.ScopedGetOrAddAsync(key, MadeAsync).ConfigureAwait(false);
+                        if (!result.TrySetResult(lease)) lease.Dispose();
+                    } catch (Exception error) when (result.TrySetException(error) || result.Task.IsCanceled) {
+                        _ = result.Task.IsCanceled && !Error.New(error).IsCancellation ? Session.Failed(error) : unit;
+                    }
                 }
             }
 
@@ -254,24 +264,21 @@ internal sealed class PictureCache : IDisposable {
 
     private CancellationToken Joined((object Cache, object Key) entry, CancellationToken ended) {
         lock (_gate) {
-            _wanted[entry] = _wanted.TryGetValue(entry, out (int Callers, CancellationTokenSource Wanted) held)
-                ? (held.Callers + 1, held.Wanted) : (1, CancellationTokenSource.CreateLinkedTokenSource(ended));
-            return _wanted[entry].Wanted.Token;
+            if (!_wanted.TryGetValue(entry, out Demand? wanted)) _wanted.Add(entry, wanted = new(ended));
+            ++wanted.Callers;
+            return wanted.Token;
         }
     }
 
     private void Left((object Cache, object Key) entry) {
-        CancellationTokenSource wanted;
+        Demand wanted;
         lock (_gate) {
-            (int callers, wanted) = _wanted[entry];
-            if (callers > 1) {
-                _wanted[entry] = (callers - 1, wanted);
-                return;
-            }
+            wanted = _wanted[entry];
+            if (--wanted.Callers > 0) return;
 
             _ = _wanted.Remove(entry);
         }
 
-        using (wanted) wanted.Cancel();
+        wanted.Dispose();
     }
 }
