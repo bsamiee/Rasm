@@ -143,10 +143,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
         const float radius = element.size * metal::max(0.0F, 1.0F + marks.weight * near);
         const auto clear = [&] {
             const float2 extent = float2(texture_extent(lines));
-            const float2 x = frame[0] * extent;
-            const float2 y = frame[1] * extent;
-            const float scale =
-                metal::sqrt(0.5F * (metal::length_squared(x) + metal::length_squared(y) + metal::length(float2(metal::length_squared(x) - metal::length_squared(y), 2.0F * metal::dot(x, y)))));
+            const float scale = footprint_width(metal::float2x2(frame[0] * extent, frame[1] * extent));
             return lines.sample(lookup, uv).x >= marks.margin + radius * scale;
         };
         const bool keep = inside >= 0.0F && radius > 0.0F && element.share > 0.0F && unit_draws(element.key).x < chance && (metal::is_null_texture(lines) || clear());
