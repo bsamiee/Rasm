@@ -27,7 +27,7 @@ typedef struct material_fixings {
         10.0F,
         "Distance from the ends and the sides of a unit to the nearest of them, one row down the middle of units too narrow for two. Where no unit is laid, the place of the first, right and down")
         USUAL(0.01F, 0.1F);
-    float stray PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Farthest one stands beside its place") USUAL(0.0F, 0.01F);
+    float stray PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Farthest one stands beside its place") USUAL(0.0F, 0.01F);
     float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row along itself over the one before, in spacings, unless it follows such lines") USUAL(0.0F, 0.5F);
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the rows where no unit is laid");
     uint32_t supported PARAMETER(
