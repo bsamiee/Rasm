@@ -197,7 +197,7 @@ public sealed class EtoPaneHost : OverlayHost {
             _format = RasterSurface.Format(data);
         _renderer = new PaneRenderer(_raster, _format, _properties);
         _rendered = (_, _) => Ticked();
-        _docked = Seated(None, None);
+        _docked = Seated(None).Run();
         _direct = Accelerated();
         Docked.LoadComplete += (_, _) => Attached(Optional(Docked.ParentWindow));
         Docked.UnLoad += (_, _) => Attached(None);
@@ -325,7 +325,7 @@ public sealed class EtoPaneHost : OverlayHost {
 
     protected override IO<IPaneView> Opened(PresentedPane pane)
         => (pane.Plane == PanePlane.Docked ? IO.pure(_docked) : IO.lift(() => Fault.Unless(!Regions.IsEmpty || Docked.ParentWindow is not null, SkiaReason.Refused, pane.Key))
-            .Bind(_ => IO.lift(() => Seated(Some(pane.Key), Some(new FloatingForm { WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false }))))
+            .Bind(_ => Seated(Some(pane.Key)))
             .Transferring(seat => IO.lift(() => {
                 seat.Form.Iter(form => {
                     form.Content = seat.Surface;
@@ -338,17 +338,19 @@ public sealed class EtoPaneHost : OverlayHost {
                 return seat;
             }), static seat => seat.Released)).Map<IPaneView>(seat => new PaneView(this, seat, pane));
 
-    private Seat Seated(Option<Key> pane, Option<FloatingForm> form) {
-        PixelLayout layout = new();
-        Drawable surface = new() { Content = layout, CanFocus = true, AllowDrop = true, Cursor = Shown.Cursor.Cursor };
-        Seat seat = new(pane, surface, layout, new RasterSurface(), form) {
-            Text = new EtoTextInput(surface, () => Shown.Entering.Filter(session => Viewed(session.Pane).Exists(held => ReferenceEquals(held.Seat.Surface, surface))),
+    private IO<Seat> Seated(Option<Key> pane)
+        => (from layout in use(static () => new PixelLayout())
+            from surface in use(() => new Drawable { Content = layout, CanFocus = true, AllowDrop = true, Cursor = Shown.Cursor.Cursor })
+            from backing in use(static () => new RasterSurface())
+            from text in use(() => new EtoTextInput(surface, () => Shown.Entering.Filter(session => Viewed(session.Pane).Exists(held => ReferenceEquals(held.Seat.Surface, surface))),
                 input => (input.Pane.IsSome || Shown.Entering.IsNone) && Sent(input.Pane || pane || Shown.KeyboardOwner, input),
-                (key, area) => Viewed(key).Map(static held => held.Local).Map(local => new RectangleF(area.Left + local.X, area.Top + local.Y, area.Width, area.Height))),
-        };
-        Observe(seat);
-        return seat;
-    }
+                (key, area) => Viewed(key).Map(static held => held.Local).Map(local => new RectangleF(area.Left + local.X, area.Top + local.Y, area.Width, area.Height))))
+            from form in pane.IsSome
+                ? use(static () => new FloatingForm { WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false }).Map(Some)
+                : IO.pure(Option<FloatingForm>.None)
+            let seat = new Seat(pane, surface, layout, backing, form) { Text = text }
+            from observed in IO.lift(() => Observe(seat))
+            select seat).BracketFail();
 
     private void Frame(PaneView held) => held.Seat.Form.Iter(form => Frame(form, held.Pane));
 
