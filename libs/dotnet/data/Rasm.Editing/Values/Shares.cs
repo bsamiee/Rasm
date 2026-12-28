@@ -1,64 +1,95 @@
+using MathNet.Numerics;
+
 namespace Rasm.Editing.Values;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct Share(double Part, bool Held = false);
+public sealed record Share(double Weight, double Part) {
+    public bool Held { get; init; }
+    internal double Proportion { get; init; } = Weight;
+}
 
-public sealed record Shares {
-    private Shares(Seq<Share> rows) => Rows = rows;
+public sealed record Shares : IInterpolated<Shares> {
+    private readonly double _total;
 
     public Seq<Share> Rows { get; }
 
+    public Seq<double> Weights => Rows.Map(static row => row.Weight);
+
+    private Shares(Seq<Share> rows, double total) => (Rows, _total) = (rows.Strict(), total);
+
+    [MethodShape]
     public static Fin<Shares> Of(Seq<double> weights)
         => from present in Fault.Unless(!weights.IsEmpty, EditingReason.Missing, nameof(weights))
            from valid in weights.Traverse(static weight => Fault.Unless(weight is >= 0d and < double.PositiveInfinity, EditingReason.Range, weight)).As()
-           from total in Fault.Unless(double.IsFinite(weights.Sum(identity)), EditingReason.Range, weights)
-           select new Shares(Filled(weights.Map(static weight => new Share(weight)).Strict(), static _ => false));
-
-    private static Seq<Share> Filled(Seq<Share> rows, Func<int, bool> stated) {
-        double left = double.Max(0d, 1d - rows.Map((row, at) => stated(at) ? row.Part : 0d).Sum(identity));
-        Seq<double> giving = rows.Map((row, at) => stated(at) ? 0d : row.Part).Strict();
-        int count = rows.Map((_, at) => stated(at) ? 0 : 1).Sum(identity);
-        return rows.Map((row, at) => (stated(at), giving.Sum(identity)) switch {
-            (true, _) => row,
-            (_, 0d) => row with { Part = left / count },
-            (_, var sum) => row with { Part = row.Part / sum * left },
-        }).Strict();
-    }
+           let total = weights.Sum(identity)
+           from finite in Fault.Unless(double.IsFinite(total), EditingReason.Range, weights)
+           select total > 0d
+               ? new Shares(weights.Map(weight => new Share(weight, weight / total)), total)
+               : new Shares(weights.Map(_ => new Share(1d, 1d / weights.Count)), weights.Count);
 
     // --- [EDITS]
 
-    public Fin<Shares> With(int index, Fraction share) => Row(index).Map(_ => Stated(Rows, index, share));
+    public Fin<Shares> With(int index, double share)
+        => from row in Row(index)
+           from valid in Fault.Unless(share is >= 0d and <= 1d, EditingReason.Range, share)
+           select Stated(Rows, index, share, static other => other.Held);
 
-    public Shares Added(Fraction share) => Stated(Rows.Add(new Share(0d)), Rows.Count, share);
+    public Fin<Shares> Added(double share)
+        => Fault.Unless(share is >= 0d and <= 1d, EditingReason.Range, share)
+            .Map(_ => Stated(Rows.Add(new Share(0d, 0d)), Rows.Count, share, Kept(Rows)));
 
     public Fin<Shares> Without(int index)
         => from row in Row(index)
            from left in Fault.Unless(Rows.Count > 1, EditingReason.Missing, index)
            let rest = (Rows.Take(index) + Rows.Skip(index + 1)).Strict()
-           let yields = rest.Exists(static other => !other.Held)
-           select new Shares(Filled(rest, at => yields && rest[at].Held));
+           let kept = Kept(rest)
+           select Filled(rest, at => kept(rest[at]));
+
+    public Fin<Shares> Moved(int index, int to)
+        => from row in Row(index)
+           from place in Row(to)
+           let rest = (Rows.Take(index) + Rows.Skip(index + 1)).Strict()
+           select new Shares(rest.Take(to).Add(row) + rest.Skip(to), _total);
 
     public Fin<Shares> Traded(int boundary, double amount)
         => from before in Free(boundary)
            from after in Free(boundary + 1)
            from finite in Fault.Unless(double.IsFinite(amount), EditingReason.Range, amount)
-           let moved = double.Clamp(amount, -before.Part, after.Part)
+           let moved = double.Clamp(amount * _total, -before.Weight, after.Weight)
            select new Shares(Rows.Map((row, at) => (at - boundary) switch {
-               0 => row with { Part = row.Part + moved },
-               1 => row with { Part = row.Part - moved },
+               0 => Weighed(row, row.Weight + moved),
+               1 => Weighed(row, row.Weight - moved),
                _ => row,
-           }).Strict());
+           }), _total);
 
     public Fin<Shares> Holding(int index, bool held)
-        => Row(index).Map(_ => new Shares(Rows.Map((row, at) => at == index ? row with { Held = held } : row).Strict()));
+        => Row(index).Map(_ => new Shares(Rows.Map((row, at) => at == index ? row with { Held = held } : row), _total));
 
-    private static Shares Stated(Seq<Share> rows, int index, double share) {
-        double kept = rows.Map((row, at) => at != index && row.Held ? row.Part : 0d).Sum(identity);
-        bool yields = rows.Map((row, at) => at != index && !row.Held).Exists(identity);
-        double part = double.Clamp(yields ? share : 1d, 0d, double.Max(0d, 1d - kept));
-        return new Shares(Filled(rows.Map((row, at) => at == index ? row with { Part = part } : row).Strict(), at => at == index || rows[at].Held));
+    private static Func<Share, bool> Kept(Seq<Share> others) => row => row.Held && others.Exists(static other => !other.Held);
+
+    private Shares Stated(Seq<Share> rows, int index, double share, Func<Share, bool> keeps) {
+        double free = Left(rows.Map((row, at) => at != index && keeps(row) ? row.Weight : 0d));
+        bool yields = rows.Map((row, at) => at != index && !keeps(row)).Exists(identity);
+        double weight = yields ? double.Min(share * _total, free) : free;
+        return Filled(rows.Map((row, at) => at == index ? Weighed(row, weight) : row).Strict(), at => at == index || keeps(rows[at]));
     }
+
+    private Shares Filled(Seq<Share> rows, Func<int, bool> stated) {
+        Seq<Share> giving = rows.Map((row, at) => (Row: row, Gives: !stated(at))).Filter(static entry => entry.Gives).Map(static entry => entry.Row).Strict();
+        double left = Left(rows.Map((row, at) => stated(at) ? row.Weight : 0d));
+        (double weights, double proportions) = (giving.Sum(static row => row.Weight), giving.Sum(static row => row.Proportion));
+        return new(rows.Map((row, at) => stated(at) ? row : Given(row)), _total);
+
+        Share Given(Share row) {
+            double weight = left * (weights > 0d ? row.Weight / weights : proportions > 0d ? row.Proportion / proportions : 1d / giving.Count);
+            return Weighed(row, weight) with { Proportion = weight > 0d ? weight : row.Weight > 0d ? row.Weight : row.Proportion };
+        }
+    }
+
+    private Share Weighed(Share row, double weight) => row with { Weight = weight, Part = weight / _total, Proportion = weight };
+
+    private double Left(Seq<double> taken) => _total - taken.Sum(identity) is var left && left > _total * Precision.SinglePrecision ? left : 0d;
 
     private Fin<Share> Row(int index)
         => Fault.Unless(index >= 0 && index < Rows.Count, EditingReason.Missing, index).Map(_ => Rows[index]);
@@ -68,16 +99,26 @@ public sealed record Shares {
            from free in Fault.Unless(!row.Held, EditingReason.ReadOnly, index)
            select row;
 
+    // --- [INTERPOLATION]
+
+    public Option<Shares> Toward(Shares to, float progress)
+        => float.IsFinite(progress) && Rows.Count == to.Rows.Count
+            ? Some(Filled(Rows.Zip(to.Rows, (row, other) => Weighed(row, _total * double.Max(0d, double.Lerp(row.Part, other.Part, progress)))).Strict(), static _ => false))
+            : None;
+
+    public float Distance(Shares to)
+        => Rows.Count == to.Rows.Count ? (float)(Rows.Zip(to.Rows, static (row, other) => double.Abs(row.Part - other.Part)).Sum(identity) / 2d) : 1f;
+
     // --- [APPORTIONMENT]
 
     public Fin<Seq<int>> Apportioned(int total) {
         Seq<int> start = Rows.Map(row => row.Part > 0d ? int.Max(1, (int)double.Floor(row.Part * total)) : 0).Strict();
         int missing = total - start.Sum(identity);
-        return Fault.Unless(total >= Rows.Count(static row => row.Part > 0d), EditingReason.Unfit, total)
+        return Fault.Unless(total >= Rows.Filter(static row => row.Part > 0d).Count, EditingReason.Unfit, total)
             .Map(_ => toSeq(Range(0, int.Abs(missing))).Fold(start, (given, _) => Stepped(given, int.Sign(missing))));
 
         Seq<int> Stepped(Seq<int> given, int step) {
-            int chosen = given.Map((count, at) => (Count: count, At: at)).Filter(row => row.Count + step > 0 && Rows[row.At].Part > 0d)
+            int chosen = given.Map(static (count, at) => (Count: count, At: at)).Filter(row => Rows[row.At].Part > 0d && row.Count + step > 0)
                 .MaxBy(row => step * (Rows[row.At].Part * total - row.Count)).At;
             return given.Map((count, at) => at == chosen ? count + step : count).Strict();
         }

@@ -128,7 +128,7 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     public Bound<T> Within(double low, double high) => Scaled(scale => scale.Within(low, high));
 
     private Bound<T> Scaled(Func<Scale, Scale> change)
-        => this with { Domain = new Domain<T>.Measured(change(Domain.Measure.IfNone(Scale.Free))) };
+        => this with { Domain = new Domain<T>.Measured(change(Domain.Measure.IfNone(Scale.Free))) { Drivers = Domain.Drivers } };
 
     public override Bound<T> Rescaled(double factor)
         => (CoordinateScale * factor) is > 0d and < double.PositiveInfinity and var scale && double.IsFinite(1d / scale)
