@@ -149,9 +149,10 @@ extension EffectDraw {
 
     internal func driven(by control: FieldControl, of record: String) -> Self {
         var copy = self
-        switch holds(record) {
-        case true: copy.authored = authored.driven(by: control)
-        case false: copy.inlineFailure = .refused(.refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named")))
+        switch (holds(record), function.name == Self.unchanged.function.name) {
+        case (true, _): copy.authored = authored.driven(by: control)
+        case (false, true): ()
+        case (false, false): copy.inlineFailure = .refused(.refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named")))
         }
         return copy
     }
