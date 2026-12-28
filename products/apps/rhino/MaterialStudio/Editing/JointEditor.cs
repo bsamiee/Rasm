@@ -64,9 +64,9 @@ internal static class JointEditor {
             .Bind(static finish => Pointed(finish.Design).Bind(step => Edited(finish.Design, step)).Map(static Row<StudioState> (row) => row.Under(StudioState.Designed))),
     };
 
-    private static Seq<Step> Pointed(MaterialDesign design) => design.Steps.Filter(static step => step.Record<material_pointing>().IsSome).Strict();
+    private static Seq<MaterialStep> Pointed(MaterialDesign design) => design.Steps.Filter(static step => step.Record<material_pointing>().IsSome).Strict();
 
-    private static Seq<Row<MaterialDesign>> Edited(MaterialDesign design, Step step) {
+    private static Seq<Row<MaterialDesign>> Edited(MaterialDesign design, MaterialStep step) {
         MaterialPart<material_joint> joint = design.Part(step.Key, static (ref material_pointing pointing) => ref pointing.joint);
         return [
             Row.Of<MaterialDesign, MaterialPreset>("Shape", held => from now in held.Step(step.Key)
