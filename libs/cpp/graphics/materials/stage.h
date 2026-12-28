@@ -394,12 +394,13 @@ struct Surface_state {
             };
             const Band_spectrum beneath = Band_spectrum::reflecting(metal::saturate(wetted(ground, surface.ior, pores.value) * soaked.tint));
             const float shown = passed(wet);
+            const Band_spectrum crossed = wet.absorption.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); });
             return {
                 safe_div(wet.over(beneath).color(), wetted(film.over(ground), index, open), float3(1.0F)),
                 soaked.view * shown + metal::max(surface.conductor.a, surface.transmission.a) * metal::max(shown - passed(film), 0.0F),
                 soaked.view > 0.0F ? soaked.roughness : surface.roughness,
-                soaked.view > 0.0F           ? soaked.mirror
-                : surface.conductor.a > 0.0F ? metal_bands().color()
+                soaked.view > 0.0F           ? soaked.mirror * metal::max(crossed.color(), 0x1p-20F)
+                : surface.conductor.a > 0.0F ? metal::max((metal_bands() * crossed).color(), 0x1p-20F)
                                              : float3(0.0F)
             };
         };

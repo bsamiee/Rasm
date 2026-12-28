@@ -29,7 +29,7 @@ struct Soaked_face {
     float3 tint MEANING("Color once liquid fills the pores, over that of one body wetted alike, as a wash, a crust or scum turns clear over what it hides dry") = 1.0F;
     float view MEANING("Further share of the metal or the clear body beneath, or of the light that crosses a thin wall, that comes into view then") = 0.0F;
     float roughness MEANING("Roughness of that metal or clear body") = 0.0F;
-    float3 mirror MEANING("Color of that metal, 0 where it is a clear body") = 0.0F;
+    float3 mirror MEANING("Color of that metal by the light its films absorb on both ways, 0 where it is a clear body") = 0.0F;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -216,9 +216,11 @@ MEANING("A face whose pores hold that share of a liquid, with what its films hid
     const auto bared = [&] {
         const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness>(
             soaked, own.roughness, float4(float3(1.0F), open * closed), liquid, 0.0F);
-        const auto beneath = metal::any(own.mirror > 0.0F) ? with<&metal_surface_properties::conductor, &metal_surface_properties::conductor_weight>(face, float4(own.mirror, 1.0F), 1.0F)
-                                                           : with<&metal_surface_properties::transmission>(face, float4(face.transmission.rgb, 1.0F));
-        return phase_mixed(soaked, beneath, metal::saturate(own.view * filled));
+        const bool metallic = metal::any(own.mirror > 0.0F);
+        const float hidden = 1.0F - (metallic ? soaked.conductor.a : soaked.transmission.a);
+        const auto beneath = metallic ? with<&metal_surface_properties::conductor, &metal_surface_properties::conductor_weight>(face, float4(own.mirror, 1.0F), 1.0F)
+                                      : with<&metal_surface_properties::transmission>(face, float4(face.transmission.rgb, 1.0F));
+        return phase_mixed(soaked, beneath, metal::saturate(safe_div(own.view * filled, hidden)));
     };
     const auto lit = [&] {
         const Sheet light = sheet_light(soaked);
