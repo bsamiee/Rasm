@@ -1,0 +1,51 @@
+public import CoreGraphics
+public import Foundation
+@unsafe @preconcurrency public import Metal
+public import ShadingLayout
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public protocol PictureSource: Hashable, Sendable {}
+
+public struct FieldPicture: Hashable, Sendable {
+    public enum Source: Hashable, Sendable {
+        case content
+        case texture(any MTLTexture)
+        case file(URL)
+        case image(CGImage)
+        case made(any PictureSource)
+
+        private var identity: AnyHashable? {
+            switch self {
+            case .content: nil
+            case .texture(let texture): ObjectIdentifier(texture)
+            case .file(let url): url
+            case .image(let image): ObjectIdentifier(image)
+            case .made(let source): AnyHashable(source)
+            }
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
+
+        public func hash(into hasher: inout Hasher) { hasher.combine(identity) }
+    }
+
+    public var source: Source
+    public var holds: field_picture_content
+
+    public init(_ source: Source, holds: field_picture_content) { (self.source, self.holds) = (source, holds) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FieldPicture {
+    public static let content = Self(.content, holds: .color)
+
+    public static func texture(_ texture: any MTLTexture, holds: field_picture_content = .data) -> Self { Self(.texture(texture), holds: holds) }
+
+    public static func file(_ url: URL, holds: field_picture_content = .color) -> Self { Self(.file(url), holds: holds) }
+
+    public static func image(_ image: CGImage, holds: field_picture_content = .color) -> Self { Self(.image(image), holds: holds) }
+
+    public static func made(_ source: some PictureSource, holds: field_picture_content = .color) -> Self { Self(.made(source), holds: holds) }
+}
