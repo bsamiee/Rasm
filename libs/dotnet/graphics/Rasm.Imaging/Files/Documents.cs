@@ -515,7 +515,7 @@ internal static class Documents {
                 }).Map(zlib => (plane.Component, Zlib: zlib)))
                 from written in PixelReader.Bands([whole], 1, (_, band, frame) => IO.lift(() => {
                     PixelFrame straight = frame.Straight;
-                    _ = Parallel.ForEach(lanes, lane => Encoded(depth, straight, band, lane.Component, lane.Zlib));
+                    Parallel.ForEach(lanes.AsEnumerable(), lane => Encoded(depth, straight, band, lane.Component, lane.Zlib));
                 }))
                 select written).Bracket()
             from lengths in planes.MapM(plane => Appended(plane.Spool, block))
