@@ -9,6 +9,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
+        <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="UnitsNet" />
     </ItemGroup>
