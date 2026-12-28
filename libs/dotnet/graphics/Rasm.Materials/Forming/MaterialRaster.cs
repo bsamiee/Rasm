@@ -194,11 +194,19 @@ public sealed unsafe class MaterialRaster : IDisposable {
 
     // --- [EDITING]
 
-    [Description("Goes on with an edited design, or with strokes or walls of the surface's own, and forms again what lies after the first stage that changed. Pictures both designs show are kept")]
-    public IO<Unit> Edit(MaterialDesign design, Option<MaterialInstance> instance = default) => _session.InTurn(Edited(design, instance));
+    [Description("""
+        Goes on with an edited design, with surroundings measured in the meantime, or with strokes or walls of the surface's own, and forms again what lies after the first change.
+        New surroundings leave the relief a maker formed, up to the first wear. Pictures both designs show are kept
+        """)]
+    public IO<Unit> Edit(MaterialDesign design, Option<MaterialSurroundings> surroundings = default, Option<MaterialInstance> instance = default)
+        => _session.InTurn(Edited(design, surroundings, instance));
 
-    private IO<Unit> Edited(MaterialDesign design, Option<MaterialInstance> instance)
-        => from changed in _session.Edited(design, instance, (address, program, owner, error) => Library.Table->bake_edit((material_bake*)address, program, owner, error))
+    private IO<Unit> Edited(MaterialDesign design, Option<MaterialSurroundings> surroundings, Option<MaterialInstance> instance)
+        => from changed in _session.Edited(design, instance, (address, program, owner, error) => {
+               using PinnedMemory pins = new();
+               material_environment* around = (material_environment*)surroundings.Map(stated => (nint)pins.Of<material_environment>(new[] { stated.Parameters(Library, pins) })).IfNone(0);
+               return Library.Table->bake_edit((material_bake*)address, program, owner, around, error);
+           }, surroundings)
            from left in IO.lift(() => changed ? Abandoned(_unfinished) : unit)
            select left;
 
@@ -207,7 +215,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
         The one being formed always finishes, so a control that keeps moving keeps showing
         """)]
     public IO<Option<MaterialPlanes>> Follow(MaterialDesign design, Seq<material_property> properties = default, Option<MaterialInstance> instance = default)
-        => _session.Newest(Edited(design, instance).Bind(_ => Pictured(Asked(properties), 1u, None)));
+        => _session.Newest(Edited(design, None, instance).Bind(_ => Pictured(Asked(properties), 1u, None)));
 
     [Description("Where another design changes the surface, in steps of the least visible difference. The one that is formed stays")]
     internal IO<(SurfaceTexture Steps, material_difference Found)> Compared(MaterialDesign other, material_threshold least)
