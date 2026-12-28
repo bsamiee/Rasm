@@ -29,7 +29,9 @@ typedef struct material_slabs {
 
 inline auto material_slabs::operator()(const Surface_state held) const -> Surface_state {
     constexpr float quarry = 32.0F;
-    const Lattice_repeat lattice = Lattice_repeat::fitted(held.period, float2(extent));
+    const bool boxed = match == material_match_box;
+    const float2 whole(boxed || match == material_match_book ? 2.0F : 1.0F, boxed ? 2.0F : 1.0F);
+    const Lattice_repeat lattice = Lattice_repeat::fitted(held.period, float2(extent), whole);
     const float2 point = held.stock.point.xy;
     const bool2 cut = lattice.pitch > 0.0F;
     const float2 place = safe_div(point, lattice.pitch);
@@ -41,7 +43,7 @@ inline auto material_slabs::operator()(const Surface_state held) const -> Surfac
     const Matched_piece piece = Matched_piece::of(match, page.yx, leaves);
     const float2 facing = parted ? piece.facing.yx : float2(1.0F);
     const float2 local = metal::select(point, facing * inside * lattice.pitch, cut && parted);
-    const int row = match == material_match_box ? 0 : int(page.y);
+    const int row = boxed ? 0 : int(page.y);
     const float3 start = parted ? quarry * unit_draws(int4(int2(piece.block), row, 0), held.element).xyz : float3(0.0F);
     const float side = facing.x * facing.y;
     const float depth = parted ? piece.depth(feed, kerf, side) : 0.0F;
