@@ -248,7 +248,7 @@ class Renders:
             return reduce(lambda done, finish: done.bind(lambda _: finish.run(scene, file, self.addon)), (finish for finish in self.finishers if finish.accepts(file)), Ok(None))
 
         def displayed(framing: Framing | None) -> Outcome[None]:
-            display = option.of_optional(framing).map(lambda held: held.bounds[1])
+            display = None if framing is None else framing.bounds[1]
             return accumulated(finished(msgspec.structs.replace(file, display=display)) for file in files).map(lambda _: None)
 
         return base_framing(scene, self.addon.manifest.id).bind(displayed) if files and self.finishers else Ok(None)

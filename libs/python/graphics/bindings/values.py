@@ -335,7 +335,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             return self._field(fields, held, _Place(f"{place or kind}.fields.{name}", fields)).map(partial(fields.names.__setitem__, name))
 
         def joined(_: tuple[None, ...], record: ctypes.Structure, /) -> Outcome[T]:
-            return attach(record, {name: tuple(rows) for name, rows in (("fields", fields.nodes), ("controls", fields.controls)) if rows})
+            return attach(record, {name: tuple(rows) for name, rows in (("fields", fields.nodes), ("controls", fields.controls)) if rows is not None and rows})
 
         return combined(accumulated(starmap(numbered, _members(shared).items())), self._record(kind, stated, _Place(place, fields))).bind(joined)
 

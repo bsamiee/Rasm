@@ -247,7 +247,7 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
     @property
     @override
     def codec(self) -> RecordProperty[Entry[R]]:
-        return RecordProperty.of(self.namespace, "entry", msgspec.msgpack.Decoder(GenericAlias(Entry, (self.effect.record,))))
+        return entry_codec(self.namespace, self.effect)
 
     @override
     def definition(self, structure: Entry[R], context: GroupContext, _tree: bpy.types.NodeTree, /, *, scope: ExitStack | None = None) -> Outcome[NodeGroup]:
@@ -378,6 +378,11 @@ def group_context(scene: bpy.types.Scene, namespace: str, /) -> Outcome[GroupCon
     )
 
 
+def entry_codec[R: CompositorRecord](namespace: str, effect: CompositorEffect[R], /) -> RecordProperty[Entry[R]]:
+    """Structure kept on a group before a scene or strip can read its inputs."""
+    return RecordProperty.of(namespace, "entry", msgspec.msgpack.Decoder(GenericAlias(Entry, (effect.record,))))
+
+
 def place_group[R: CompositorRecord](
     effect: CompositorEffect[R],
     entry: Entry[R],
@@ -393,15 +398,14 @@ def place_group[R: CompositorRecord](
     structure = effect.structure(entry)
 
     def entered(held: PlacedEffect[R]) -> Outcome[PlacedEffect[R]]:
-        kept = held.group.bind(lambda tree: held.codec.write(tree, structure))
-        return kept.bind(lambda _: held.enter(effect.values(entry))).bind(lambda _: held.refresh()).map(lambda _: held)
+        return held.enter(effect.values(entry)).bind(lambda _: held.refresh()).map(lambda _: held)
 
     with ExitStack() as rollback:
         placed = (
             group_context(scene, namespace)
             .bind(lambda context: define(effect, structure, context, scope=rollback))
             .bind(lambda group: group.install(namespace, source=scene, scope=rollback))
-            .bind(lambda tree: attach(tree, rollback))
+            .bind(lambda tree: entry_codec(namespace, effect).write(tree, structure).bind(lambda _: attach(tree, rollback)))
             .bind(entered)
         )
         return commit(placed, rollback, scope)

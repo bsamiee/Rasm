@@ -18,7 +18,7 @@ import PyOpenColorIO
 
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import needs_preparation, Prepared, Stage, StagedEffect, Stateful
-from rasm.compositing.effects.entries import PlacedEffect
+from rasm.compositing.effects.entries import entry_codec, PlacedEffect
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.compositing.preparation.graph import Authored, evaluated_scene, Owner, Preparation, stack_stages, StagedScene
 from rasm.compositing.stacks.store import SceneStacks
@@ -367,7 +367,7 @@ class PreparedStages:
                     .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
                     .bind(lambda group: group.install(namespace, source=self.staging.scene))
                     .map(owned_tree)
-                    .bind(lambda tree: PlacedEffect(effect=effect, scene=self.staging.scene, owner=owner, namespace=namespace).codec.write(tree, structure).map(lambda _: tree))
+                    .bind(lambda tree: entry_codec(namespace, effect).write(tree, structure).map(lambda _: tree))
                 )
 
             with bpy.context.temp_override(scene=self.staging.scene):

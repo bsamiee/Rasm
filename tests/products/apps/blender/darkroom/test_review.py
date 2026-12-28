@@ -37,6 +37,7 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
     _, emitter = emission_plane(camera_scene, size=6.0, name="Wall")
     emitter.default_value = (*light, 1.0)
     use_cycles(camera_scene, resolution=(8, 8))
+    camera_scene.render_keep_previous = 1
     camera_scene.render.filepath, camera_scene.render.dither_intensity = str(render_output_directory), 0.0
     assign(camera_scene.view_settings, view_transform="Standard")
     manager = bpy.context.window_manager
@@ -97,7 +98,7 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
 def test_the_meter_brings_the_picture_to_middle_gray_and_follows_readings_that_agree(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Without an exposure it refuses. A picture 1.75 stops under takes those and the half stop asked for. After that a reading counts once a second agrees and it is off by more than the band, and goes half the way."""
     meter, color = extension.module("review").meter, extension.module("rasm.compositing.effects.color.exposure")
-    fault, *_ = refused(call_operator(addon.name(bpy.types.Operator, meter.metering.key), {}), extension.vendored(Reason).FAILED, cause=RuntimeError)
+    fault, *_ = refused(call_operator(addon.name(bpy.types.Operator, meter.metering.key), {}), Reason.FAILED, cause=RuntimeError)
     assert "Exposure" in str(fault.cause)
 
     exposed = place_effect(camera_scene, color.exposure, values={"stops": 0.0})

@@ -402,19 +402,18 @@ def _link(source: Path, target: Path, /) -> None:
 
 
 def copy_files(pairs: Iterable[tuple[Path, Path]], /) -> Outcome[tuple[Path, ...]]:
-    """Copies each distinct source file or folder to its target, each file whole and folders merging into a held one, and returns the targets ordered by source and then target."""
-
-    def file(source: str | Path, target: str | Path) -> None:
-        match atomic_write(Path(target), lambda stage: Ok(shutil.copy2(source, stage))):
-            case Error((Fault(cause=OSError() as cause), *_)):
-                raise cause
-            case _:
-                return
+    """Copies whole files in source and target order, merging directories with the destination's permissions."""
 
     def copy(source: Path, target: Path) -> None:
         if target.exists() and target.samefile(source):
             return
-        (partial(shutil.copytree, dirs_exist_ok=True, copy_function=file) if source.is_dir() else file)(source, target)
+        if source.is_dir():
+            _create_folder(target)
+            seq.iter(lambda child: copy(child, target / child.name))(source.iterdir())
+            return
+        match atomic_write(target, lambda stage: Ok(shutil.copy2(source, stage))):
+            case Error((Fault(cause=OSError() as cause), *_)):
+                raise cause
 
     return accumulated(starmap(lambda source, target: _changed(partial(copy, source), target), sorted(frozenset(pairs))))
 
