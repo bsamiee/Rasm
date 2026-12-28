@@ -387,7 +387,9 @@ auto Surveys::map_relief(id<MTLTexture> relief, const Window& over, const Window
     recorder.dispatch(kernels[mesh != nil ? 1U : 0U],
         inside.grid,
         {map, relief, mesh},
-        {{.slot = 0U, .value = std::move(settings)}, {.slot = 1U, .value = bytes(domain.over(over))}, {.slot = 2U, .value = bytes(domain.origin_of(over))}},
+        {{.slot = 0U, .value = std::move(settings)},
+            {.slot = 1U, .value = bytes(domain.over(over))},
+            {.slot = 2U, .value = bytes(std::array{domain.origin_of(over), metal_grid_origin{.x = domain.bounds.width, .y = domain.bounds.height}})}},
         weight,
         inside.origin);
     return map;

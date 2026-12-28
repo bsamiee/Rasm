@@ -12,7 +12,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/textures.h"
 #include "pages.h"
 
 namespace {
@@ -231,19 +230,4 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const auto [convexity, axis] = principal_curvature(relief, float2(1.0F));
     const float2 body = metal::is_null_texture(mesh) ? float2(0.0F) : spanning_value(mesh, table, own.at).xy;
     output.write(float4(combine_curvatures(convexity, body), axis), own.stored);
-}
-
-// --- [GIVEN_MAPS]
-
-[[kernel]] void material_map_spanned(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::sample> map [[texture(1)]],
-    constant Material_pages& table [[buffer(material_pages_buffer)]]) {
-    const uint2 pixel = grid_position();
-    output.write(spanning_value(map, table, shading::sample_position(pixel) / float2(texture_extent(output)) * float2(table.size)), pixel);
-}
-
-[[kernel]] void material_map_spanned_counts(const metal::texture2d<uint, metal::access::write> output [[texture(0)]], const metal::texture2d<uint, metal::access::read> map [[texture(1)]]) {
-    const uint2 pixel = grid_position();
-    const float2 share = shading::sample_position(pixel) / float2(texture_extent(output));
-    output.write(map.read(metal::min(uint2(share * float2(texture_extent(map))), texture_extent(map) - 1U)), pixel);
 }

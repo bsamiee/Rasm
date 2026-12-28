@@ -87,8 +87,11 @@ auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_
 }
 
 auto heights_from(Recorder& recorder, id<MTLTexture> normals, const Relief_relaxation& relaxation) -> id<MTLTexture> {
-    const imaging_relief asked{.domain = recorder.domain.relief, .relaxation = relaxation};
-    return recorder.run(imaging_relief_plan, asked, recorder.domain.raster, {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}}).texture(imaging_relief_role_heights);
+    const auto& [texel, across, down] = recorder.domain.relief;
+    const simd_float2 extent{static_cast<float>(normals.width), static_cast<float>(normals.height)};
+    const imaging_relief asked{.domain = {.texel_size = recorder.domain.size() / extent, .across = across, .down = down}, .relaxation = relaxation};
+    return recorder.run(imaging_relief_plan, asked, MTLSizeMake(normals.width, normals.height, 1U), {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}})
+        .texture(imaging_relief_role_heights);
 }
 
 }
@@ -177,7 +180,7 @@ auto Domain::region(const Tile& tile, std::uint32_t stride, metal_grid_origin co
 
 // --- [START]
 
-auto Environment::samples() const -> std::array<id<MTLTexture> _Nullable, 10U> {
+auto Environment::samples() const -> std::array<id<MTLTexture> _Nullable, 9U> {
     return {
         borrowed(given.relief),
         borrowed(given.normals),
@@ -187,8 +190,7 @@ auto Environment::samples() const -> std::array<id<MTLTexture> _Nullable, 10U> {
         borrowed(given.runoff),
         borrowed(given.hardness),
         borrowed(given.supply),
-        borrowed(given.mesh),
-        borrowed(outline ? outline->mask : nullptr)
+        borrowed(given.mesh)
     };
 }
 

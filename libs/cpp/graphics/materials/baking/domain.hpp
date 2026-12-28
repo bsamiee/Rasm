@@ -145,7 +145,7 @@ struct Environment {
     id<MTLBuffer> _Nullable outlines{};
     id<MTLBuffer> _Nullable units{};
 
-    auto samples() const -> std::array<id<MTLTexture> _Nullable, 10U>;
+    auto samples() const -> std::array<id<MTLTexture> _Nullable, 9U>;
 
     auto hold(scheduling::Storing& storing) -> void;
 };
