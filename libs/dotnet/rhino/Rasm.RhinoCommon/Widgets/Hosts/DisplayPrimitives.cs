@@ -282,6 +282,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 => rows.Failing(Fault.Of(RhinoReason.Invalid, model), frame),
             Primitive.Inset.Model { Camera.Fit: var fitted } model => frame with {
                 source = rhino_inset_source.model,
+                format = styles.Format(model.Format),
                 data = new() {
                     model = new() {
                         viewport = model.Viewport.IfNone(Guid.Empty),

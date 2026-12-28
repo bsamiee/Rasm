@@ -730,14 +730,11 @@ auto scale_bar(const Lens& lens, const Calibration& ruler, double dpi) -> std::a
     return {mark(ON_2dVector{dpi - ruler.half, 0.0}, ON_2dVector{ruler.half - dpi, 0.0}), tick(-ruler.half), tick(ruler.half)};
 }
 
-auto caption_of(const Lens& lens, const Reader& reader, const Calibration& ruler, const Resolved_style& resolved, const View& view) -> std::optional<Scale_caption> {
+auto caption_of(const Lens& lens, const Reader& reader, const rhino_format& stated, const Calibration& ruler, const Resolved_style& resolved, const View& view) -> std::optional<Scale_caption> {
     const auto lettered = [&] {
         const rhino_style& style = resolved.row;
         const Rows& rows = reader.rows();
-        const rhino_format distance{
-            .factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = {}, .reserved = {}, .zero = {}
-        };
-        const ON_wString text = format(rows, distance, ruler.length, document_of(view), format_space(view.serial));
+        const ON_wString text = format(rows, stated, ruler.length / scale_of(stated), document_of(view), format_space(view.serial));
         Run run = measure(std::array{Word{.text = text, .font = font_of(style, reader.placement().state), .tabular = true}}, rows, style, resolved.font_size, resolved.dpi);
         const ON_BoundingBox plate = plate_of(run, style, resolved.dpi);
         const double gap = std::max(style.gap * resolved.dpi, 3.0 * resolved.dpi);
@@ -775,7 +772,9 @@ auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset
         .transform([&](const Inset_image& image) {
             const bool modeled = image.scale.has_value();
             const double zoom = modeled ? 1.0 : candidate.zoom;
-            const auto ruler = image.annotations == rhino_widget_inset_annotations_none ? image.scale.and_then([&](double scale) { return calibration_of(lens, style, scale); }) : std::nullopt;
+            const auto stated = borrowed(modeled ? &reader.rows().formats[inset.format] : nullptr);
+            const auto measured = [&](const rhino_format& format) { return calibration_of(lens, style, *image.scale / scale_of(format)); };
+            const auto ruler = image.annotations == rhino_widget_inset_annotations_none ? stated.and_then(measured) : std::nullopt;
             const ON_Color ink = visible(style.ink) ? style.ink : style.stroke;
             const ON_Color rim = visible(style.stroke) ? style.stroke : ink;
             const rhino_widget_inset_uniforms uniforms{
@@ -814,7 +813,7 @@ auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset
                 std::ranges::for_each(leader_of(lens, candidate, style), [&](const ON_Line& leader) { draw_lines(std::span{&leader, 1UZ}, style, rim, style.width * style.dpi, pipeline); });
                 std::ranges::for_each(ruler, [&](const Calibration& placed) {
                     draw_lines(scale_bar(lens, placed, style.dpi), style, ink, 2.0 * style.dpi, pipeline);
-                    std::ranges::for_each(caption_of(lens, reader, placed, style, view), [&](Scale_caption& caption) { draw_caption(caption, style, ink, pipeline); });
+                    std::ranges::for_each(caption_of(lens, reader, *stated, placed, style, view), [&](Scale_caption& caption) { draw_caption(caption, style, ink, pipeline); });
                 });
             });
         })
