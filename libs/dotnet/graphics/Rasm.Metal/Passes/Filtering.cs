@@ -213,7 +213,7 @@ internal static class Filtering {
         => new() {
             measure = spans.Measure, stops = spans.Stops.Flag, encoding = spans.Encoding.Stored, light = new Light_weights { rgb = spans.Encoding.Gamut.Luminance },
             low = spans.Low, high = spans.High, margin = spans.Margin, descending = spans.Descending.Flag, jitter = spans.Jitter, length = (uint)spans.Length,
-            raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians, share = spans.Share, seed = new metal_seed_parameters { seed = spans.Seed },
+            raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians, share = spans.Share, seed = spans.Seed.Parameters(),
         };
 
     private static unsafe IO<Unit> Answered(Target target, imaging_measurement_role role, Option<imaging_running_sum> sum = default)
