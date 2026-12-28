@@ -35,7 +35,7 @@ typedef struct material_node {
     const material_entry* _Nullable entries MEANING("Names, presets and sources of the stage and of the records inside it");
     size_t entry_count;
     const char* _Nonnull const* _Nullable stated
-        MEANING("Places inside the record its author set, as kiln.heat, the rest coming from its presets. Null in a composed graph states what differs from them");
+        MEANING("Places inside the record its author set, as kiln.heat, the rest coming from its presets. Null in a node an edit writes states what differs from them");
     size_t stated_count;
     uint32_t before MEANING("Node that made the surface a stage takes, counted from 1, 0 for none. A field leaves it at 0 and names other fields in its record");
     uint32_t second MEANING("Node a join adds, 0 for none");
@@ -60,9 +60,9 @@ typedef struct material_graph {
     size_t formed MEANING("Node whose surface the relief passes read and erosion lowers, so nodes after it weather it, 0 for the last");
     const material_node* _Nullable fields MEANING("Fields, each reading the ones before it");
     size_t field_count;
-    const material_image* _Nullable images MEANING("Every picture slot. Filled by the library");
+    const material_image* _Nullable images MEANING("Every picture slot");
     size_t image_count;
-    const material_variant* _Nullable variants MEANING("Named states of the design, each a list of edits. Filled by the library");
+    const material_variant* _Nullable variants MEANING("Named states of the design, each a list of edits");
     size_t variant_count;
 } material_graph;
 
@@ -119,10 +119,6 @@ typedef struct material_edit {
         material_status, \
         (const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error), \
         MEANING("Reads an immutable design from JSON, or from a Weaving Information File, which makes one of cotton cloth. It retains its library")) \
-    OPERATION(design_create, \
-        material_status, \
-        (const material_library* library, const material_graph* graph, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error), \
-        MEANING("Reads a graph a caller composed or another design gave, with its names, presets, sources and fields")) \
     OPERATION(design_edit, \
         material_status, \
         (const material_design* design, const material_edit* edits, size_t count, material_design* _Nullable* _Nonnull changed, const material_error* _Nullable* _Nullable error), \
