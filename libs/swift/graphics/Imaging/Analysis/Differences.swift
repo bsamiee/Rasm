@@ -1,0 +1,17 @@
+public import ImagingLayout
+@unsafe @preconcurrency public import Metal
+public import Rendering
+public import ShadingLayout
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_difference {
+    public init(within reach: UInt32 = 0, encoding: shading_color_encoding = .init(), alignment: metal_packed_float3x2 = .init(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero))) {
+        self.init(alignment: alignment, encoding: encoding, reach: reach)
+    }
+
+    public func plan(from first: any MTLTexture, to second: any MTLTexture, into picture: any MTLTexture) -> Pass.Plan {
+        Pass.Plan(
+            imaging_difference_plan, self, reading: [imaging_difference_role.first: .texture(first), .second: .texture(second)], writing: [.picture: .texture(picture)], library: .imaging)
+    }
+}

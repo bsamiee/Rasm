@@ -142,10 +142,11 @@ extension ImagePrint.Sheet {
 
 extension Imaging_scan {
     public func plan(
-        of sheet: any MTLTexture, relief: (any MTLTexture)? = nil, moved keys: [Scan_key] = [], printing copier: Photocopier? = nil, copies: Int = 1, into picture: any MTLTexture
+        of sheet: any MTLTexture, relief: (any MTLTexture)? = nil, moved keys: [Scan_key] = [], printing copier: Photocopier? = nil, copies: Int = 1,
+        giving role: Imaging_scan_role = .imaging_scan_role_picture, into picture: any MTLTexture
     ) -> Pass.Plan {
         let reading: [Imaging_scan_role: Pass.Plan.Resource?] = [.imaging_scan_role_reflectance: .texture(sheet), .imaging_scan_role_relief: relief.map { .texture($0) }]
-        return Pass.Plan(reading: reading, writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging) { request, storage, size, refusal in
+        return Pass.Plan(reading: reading, writing: [role: .texture(picture)], library: .imaging) { request, storage, size, refusal in
             let arena = RecordArena()
             let scanned = unsafe Scanned_picture(
                 scan: self, keys: .init(first: arena.list(keys), count: UInt32(clamping: keys.count), offset: 0), copier: arena.list([copier].compactMap(\.self)),
