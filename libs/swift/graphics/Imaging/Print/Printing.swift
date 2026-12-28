@@ -9,8 +9,6 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-extension imaging_mark_outline: FieldNumber {}
-
 @DefaultedCodable @MemberwiseInit(.public) public struct ImagePrint: Ranged, RecordGroup, Sendable {
     @DefaultedCodable @MemberwiseInit(.public) public struct Plate: FieldFollower, Sendable {
         public var name: String
@@ -207,6 +205,8 @@ extension ImagePrint.Sheet {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_mark_outline: FieldNumber {}
 
 @unsafe private func listed<Row>(_ first: UnsafePointer<Row>?, _ count: UInt32) -> [Row] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : Int(count))) }
 
