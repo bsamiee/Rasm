@@ -21,7 +21,7 @@ public interface IMeasurement<T> where T : notnull {
     public Picture.Measured Of(Picture picture);
 }
 
-[Description("Holds a reading steady over a clip, as an eye settles once a camera leaves a tunnel. The history of the frame keeps what came before")]
+[Description("Holds a reading steady over a clip, as an eye settles once a camera leaves a tunnel. The history a frame or a measurement is given keeps what came before")]
 public sealed record SteadyReading(
     [property: Description("Time since the last frame, zero to take the new reading at once, as after a cut")] NodaTime.Duration Interval,
     [property: Description("Time in which it covers 63% of a rise")] NodaTime.Duration Rise, [property: Description("Time in which it covers 63% of a fall")] NodaTime.Duration Fall) {

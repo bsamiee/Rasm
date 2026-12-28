@@ -406,9 +406,12 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     public IO<T> Measured<T>(Reading<T> reading) => Measured(reading, Pace);
 
-    private IO<T> Measured<T>(Reading<T> reading, WorkPace pace)
+    [Description("Takes every measurement of the reading as the next frame of a clip, so one held steady goes on from the frames before. A cut begins it again")]
+    public IO<T> Measured<T>(Reading<T> reading, TemporalHistory history, bool cut = false) => Measured(reading, Pace, Some(new FrameOrder { Pace = Pace, History = Some(history), Reset = cut }));
+
+    private IO<T> Measured<T>(Reading<T> reading, WorkPace pace, Option<FrameOrder> order = default)
         => reading.Reads.Head.Match(
-            Some: root => Read(pace, stream => Encoded(stream, root, readings: reading.Reads, name: nameof(Measured)), (stream, _) => stream.Measured(reading)),
+            Some: root => Read(pace, stream => Encoded(stream, root, order, reading.Reads, name: nameof(Measured)), (stream, _) => stream.Measured(reading)),
             None: () => IO.lift(reading.From(static asked => Fault.Of(MetalReason.Missing, asked.GetType()))));
 
     private IO<T> Read<T, TState>(WorkPace pace, Func<CommandStream, IO<TState>> encode, Func<CommandStream, TState, Fin<T>> collect)
