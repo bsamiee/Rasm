@@ -236,10 +236,22 @@
             "strap": { "base": "interlace", "contact": 0.9773844, "width": 0.06, "gap": 0.015 },
             "size": 1
         },
-        "plait_two": { "title": "Plait of two strands", "source": "Meyer, Handbook of Ornament, plate 87, figures 1 to 3, for plaits that turn at an angle, https://archive.org/details/handbookoforname00meyeuoft", "design": { "form": "contact", "corners": [0.0, -0.5, 1.0, -0.5, 1.0, 0.5, 0.0, 0.5], "tiles": [{ "corners": 4 }], "along": [1.0, 0.0] }, "strap": "cord", "size": 1 },
+        "plait_two": {
+            "title": "Plait of two strands",
+            "source": "Meyer, Handbook of Ornament, plate 87, figures 1 to 3, for plaits that turn at an angle, https://archive.org/details/handbookoforname00meyeuoft",
+            "design": { "form": "contact", "corners": [0.0, -0.5, 1.0, -0.5, 1.0, 0.5, 0.0, 0.5], "tiles": [{ "corners": 4 }], "along": [1.0, 0.0] },
+            "strap": "cord",
+            "size": 1
+        },
         "plait_four": { "base": "plait_two", "title": "Plait of four strands", "design": { "corners": [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0], "symmetry": { "turns": 1, "mirrored": 1 } } },
         "plait_six": { "base": "plait_two", "title": "Plait of six strands", "design": { "corners": [0.0, -0.5, 1.0, -0.5, 1.0, 0.5, 0.0, 0.5, 0.0, 0.5, 1.0, 0.5, 1.0, 1.5, 0.0, 1.5], "tiles": [{ "corners": 4 }, { "corners": 4 }], "symmetry": { "turns": 1, "mirrored": 1 } } },
-        "knot_frame": { "title": "Knotted frame", "source": "studies/evidence/references/ornament.md, Celtic designs 41 and 49: a strap 1.8 times as wide on its free turns, a gap of a fifth to a quarter of it, turns pointed outside and round inside", "design": { "form": "contact", "choices": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], "columns": 6, "single": 1, "courses": { "length": 1 } }, "strap": "knotwork", "size": 1 },
+        "knot_frame": {
+            "title": "Knotted frame",
+            "source": "studies/evidence/references/ornament.md, Celtic designs 41 and 49: a strap 1.8 times as wide on its free turns, a gap of a fifth to a quarter of it, turns pointed outside and round inside",
+            "design": { "form": "contact", "choices": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], "columns": 6, "single": 1, "courses": { "length": 1 } },
+            "strap": "knotwork",
+            "size": 1
+        },
         "knot_letter": { "base": "knot_frame", "title": "Letter L tied as a knot", "design": { "choices": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0], "columns": 4 } },
         "grid": { "title": "Square grid", "synonyms": ["stack bond", "graph paper"], "design": { "form": "sides", "courses": { "length": 1 } }, "strap": "joint", "size": 1 },
         "checker": { "base": "grid", "title": "Checker", "synonyms": ["chessboard"], "design": { "courses": { "alternating": 1 } }, "strap": { "width": 0 } },
@@ -327,7 +339,8 @@
         },
         "guilloche": {
             "title": "Guilloche",
-            "synonyms": ["twist"], "source": "Meyer, Handbook of Ornament, plate 86, figure 1, the single antique pattern of arcs, https://archive.org/details/handbookoforname00meyeuoft",
+            "synonyms": ["twist"],
+            "source": "Meyer, Handbook of Ornament, plate 86, figure 1, the single antique pattern of arcs, https://archive.org/details/handbookoforname00meyeuoft",
             "design": {
                 "form": "drawn",
                 "arcs": [
