@@ -367,14 +367,13 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     internal Snapshot<T> SnapshotOf(Seq<(T Item, Seq<Key> Path)> targets) {
         Seq<Seq<Key>> paths = targets.Map(static row => row.Path).Strict();
         bool settable = Items.Settable && paths.ForAll(path => path.Count is 1 || WithChildren.IsSome);
-        return new(targets.Map(static row => row.Item), (property, edit) => settable ? Applied(paths, edit) : IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, property.Key))) {
+        return new(targets.Map(static row => row.Item), (property, edit) => settable
+            ? Items.Edited(edit.Lifted<Seq<T>>((items, change) => Rewritten(items, paths, item => change(item).Map(Some))))
+            : IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, property.Key))) {
             Format = Format,
             Locked = settable ? [] : [new Key.Path([])],
         };
     }
-
-    private IO<Unit> Applied(Seq<Seq<Key>> paths, Edit<T> edit)
-        => Items.Edited(edit.Lifted<Seq<T>>((items, change) => Rewritten(items, paths, item => change(item).Map(Some))));
 
     // --- [FOLDING]
 
