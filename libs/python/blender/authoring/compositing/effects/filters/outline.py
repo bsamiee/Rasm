@@ -10,8 +10,7 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.compositing.effects.camera_inputs import FRAME_SCALE
-from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.graph_inputs import FRAME_SCALE, GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.contours import creases, depth_contours, identity_changes, tone_contours, world_scale

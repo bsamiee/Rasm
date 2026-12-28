@@ -32,8 +32,7 @@ from rasm.records.faults import combined, Outcome
 from rasm.render.capture.frames import CompletedRender, Consume
 from rasm.render.capture.results import RENDERS, ResultRead
 from rasm.render.capture.slots import active_slot
-from rasm.render.previews.pending import PreviewJob, PreviewPriority
-from rasm.render.previews.queue import PreviewFeed, PreviewQueue
+from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
 from rasm.review.history import HISTORY, RenderHistory
 
 # --- [VALUES] ---------------------------------------------------------------------------

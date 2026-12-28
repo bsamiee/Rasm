@@ -14,7 +14,7 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.camera_inputs import FRAME, FRAME_ASPECT, FRAME_SCALE
+from rasm.compositing.effects.graph_inputs import FRAME, FRAME_ASPECT, FRAME_SCALE
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects

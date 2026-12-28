@@ -37,8 +37,7 @@ from rasm.rasters.files.buffers import Depth, premultiplied, rgba, unassociated
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Outcome
 from rasm.render.previews.cache import PreviewCache
-from rasm.render.previews.pending import PreviewJob, PreviewPriority
-from rasm.render.previews.queue import PreviewFeed, PreviewQueue
+from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
 from rasm.review.frames import Frame, FRAMES, picture_key, READ, shown_editors
 from rasm.review.readings import PICTURE
 

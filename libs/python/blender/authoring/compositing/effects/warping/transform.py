@@ -11,8 +11,7 @@ from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.camera_inputs import FRAME_SCALE
-from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.graph_inputs import FRAME_SCALE, GraphInputs
 from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, valued
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix

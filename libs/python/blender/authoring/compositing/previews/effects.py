@@ -37,10 +37,8 @@ from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.frames import CompletedRender, Consume
 from rasm.render.capture.results import RENDERS, ResultRead
 from rasm.render.previews.compositor import RoutedEntry
-from rasm.render.previews.fingerprints import content_fingerprint
-from rasm.render.previews.pending import PreviewJob, PreviewPriority
-from rasm.render.previews.queue import PreviewFeed, PreviewQueue
-from rasm.render.previews.revisions import REVISIONS
+from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
+from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
 from rasm.render.previews.studio import PreviewLighting
 from rasm.render.resolution.overscan import render_rasters
 

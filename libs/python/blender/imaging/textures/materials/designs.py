@@ -27,8 +27,7 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write
 from rasm.records.hashes import content_hash, ContentHash, file_hash
-from rasm.textures.materials.devices import Device
-from rasm.textures.materials.library import MaterialLibrary
+from rasm.textures.materials.library import Device, MaterialLibrary
 from rasm.textures.materials.listing import Control, joined, Part, Plane, Role, SlotKind, Stage, Value
 from rasm.textures.materials.programs import Program
 

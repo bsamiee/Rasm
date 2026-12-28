@@ -19,8 +19,7 @@ from rasm.bindings.listing import named
 from rasm.bindings.metal import Texture
 from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
 from rasm.records.progress import portion, run_steps
-from rasm.textures.materials.devices import Device
-from rasm.textures.materials.library import MaterialLibrary
+from rasm.textures.materials.library import Device, MaterialLibrary
 from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
 

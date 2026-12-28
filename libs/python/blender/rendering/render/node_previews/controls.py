@@ -50,8 +50,7 @@ from rasm.render.capture.results import RENDERS
 from rasm.render.node_previews.jobs import Cell, schedule_thumbnails, THUMBNAIL_SUFFIX, THUMBNAILS
 from rasm.render.node_previews.rendering import CLAY, lighting_for, rendered, SWATCH
 from rasm.render.node_previews.targets import Editor, NODE_EDITOR, NODE_EDITORS, NODE_PREVIEWS, NodePreviews, PreviewTarget, SETTING, targets
-from rasm.render.previews.pending import PreviewJob
-from rasm.render.previews.queue import PreviewFeed, PreviewQueue
+from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewQueue
 from rasm.render.previews.scene import PreviewScene
 
 # --- [VALUES] ---------------------------------------------------------------------------

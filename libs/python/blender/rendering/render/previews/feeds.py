@@ -16,8 +16,7 @@ from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.records.faults import Outcome
-from rasm.render.previews.pending import PreviewJob, PreviewPriority
-from rasm.render.previews.queue import PreviewFeed, PreviewQueue
+from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

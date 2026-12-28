@@ -20,7 +20,7 @@ from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import accumulated, Outcome
 from rasm.render.capture.results import RENDERS
-from rasm.render.previews.pending import PreviewJob, PreviewPriority
+from rasm.render.previews.queue import PreviewJob, PreviewPriority
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

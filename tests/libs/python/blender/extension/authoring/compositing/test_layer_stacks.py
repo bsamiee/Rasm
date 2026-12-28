@@ -8,9 +8,9 @@ from expression import NOTHING, Ok, Some
 import pytest
 
 from rasm.blender_host.addons import Registered
-from rasm.compositing.effects.camera_inputs import FRAME_METERS
 from rasm.compositing.effects.catalog import Phase
 from rasm.compositing.effects.entries import Toward
+from rasm.compositing.effects.graph_inputs import FRAME_METERS
 from rasm.compositing.effects.inputs import captured, entered, valued
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.presets import applied, recorded, Valued

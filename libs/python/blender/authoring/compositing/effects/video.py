@@ -13,8 +13,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 
 from rasm.compositing.color.transforms import from_ycc, ycc
-from rasm.compositing.effects.camera_inputs import FRAME_SCALE
-from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.graph_inputs import FRAME_SCALE, GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.coordinates import Border, extended, FrameSpace

@@ -17,9 +17,8 @@ from rasm.addons.layout.items import Content, Layout
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.compositing.color import transforms
 from rasm.compositing.color.transforms import associated_color, converted_color, pointwise_color
-from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE, FRAMING
 from rasm.compositing.effects.entries import marked
-from rasm.compositing.effects.graph_inputs import declared_inputs, GraphInputs, PreviewFrame
+from rasm.compositing.effects.graph_inputs import declared_inputs, FRAME_ASPECT, FRAME_SCALE, FRAMING, GraphInputs, PreviewFrame
 from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, entered, entry_values, grouped, restored
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Entry, Mix, ResultOverBase
 from rasm.compositing.effects.scene_settings import Holds

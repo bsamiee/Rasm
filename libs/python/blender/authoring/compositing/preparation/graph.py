@@ -16,8 +16,8 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.camera_inputs import CameraFrame
 from rasm.compositing.effects.entries import EXECUTING
+from rasm.compositing.effects.graph_inputs import CameraFrame
 from rasm.compositing.effects.inputs import captured, grouped, inputs_of, interface_input, value, valued
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.preparation.stacks import StageTarget

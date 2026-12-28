@@ -13,9 +13,9 @@ from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.color.working_space import WORKING_SPACE
 from rasm.compositing.effects import scene_settings
-from rasm.compositing.effects.camera_inputs import FRAMING
 from rasm.compositing.effects.catalog import EffectCatalog, Owned
 from rasm.compositing.effects.entries import EXECUTING
+from rasm.compositing.effects.graph_inputs import FRAMING
 from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference

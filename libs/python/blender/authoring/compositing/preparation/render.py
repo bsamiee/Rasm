@@ -19,8 +19,8 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.compositing.effects.camera_inputs import CameraFrame
 from rasm.compositing.effects.entries import EXECUTING
+from rasm.compositing.effects.graph_inputs import CameraFrame
 from rasm.compositing.effects.inputs import captured, restored
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Prepared, requires_preparation, Stage

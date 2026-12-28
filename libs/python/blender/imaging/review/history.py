@@ -41,8 +41,7 @@ from rasm.render.capture.frames import CompletedRender, Consume, picture_hash
 from rasm.render.capture.results import Queued, RENDERS, ResultRead
 from rasm.render.capture.slots import holds_picture, shown_slot
 from rasm.render.execution.slots import RENDER_HISTORY
-from rasm.render.previews.pending import PreviewJob, PreviewPriority
-from rasm.render.previews.queue import PreviewFeed, PreviewQueue
+from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
 from rasm.review.stored_renders import RenderFiles, RenderOrigin, StoredRender, StoredRenders
 
 # --- [TYPES] ----------------------------------------------------------------------------

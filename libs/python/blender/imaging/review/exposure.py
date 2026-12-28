@@ -50,7 +50,7 @@ from rasm.records.fields import Identifier
 from rasm.render.capture.results import RENDERS
 from rasm.render.compositor_effects import Enabled
 from rasm.render.previews.feeds import PictureFeed
-from rasm.render.previews.revisions import REVISIONS
+from rasm.render.previews.fingerprints import REVISIONS
 from rasm.review.luminance import LUMINANCE_REDUCERS, LuminanceHistogram, LuminanceReducer
 from rasm.review.readings import RETICLE
 from rasm.review.viewport import CameraProjection, capture_projection, viewport_texture

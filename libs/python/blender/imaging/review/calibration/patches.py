@@ -33,8 +33,8 @@ from rasm.rasters.color.charts import ChartPlacement, PublishedChart
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.frames import Homography, Quad
 from rasm.records.faults import combined, Fault, Outcome
+from rasm.render.previews.fingerprints import REVISIONS
 from rasm.render.previews.queue import PreviewQueue
-from rasm.render.previews.revisions import REVISIONS
 from rasm.review.history import HISTORY
 
 # --- [VALUES] ---------------------------------------------------------------------------

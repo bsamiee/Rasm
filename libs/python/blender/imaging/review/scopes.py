@@ -35,9 +35,8 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import accumulated, Outcome
 from rasm.render.capture.slots import shown_slot, slots_of
 from rasm.render.previews.cache import PreviewCache, scheduled, visible_editors
-from rasm.render.previews.pending import PreviewJob
-from rasm.render.previews.queue import PreviewFeed, PreviewQueue
-from rasm.render.previews.revisions import PreviewState, REVISIONS
+from rasm.render.previews.fingerprints import PreviewState, REVISIONS
+from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewQueue
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

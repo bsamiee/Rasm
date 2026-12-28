@@ -40,10 +40,9 @@ from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped
 from rasm.render.node_previews.rendering import lighting_for, rendered
 from rasm.render.node_previews.targets import Editor, NODE_EDITORS, NODE_PREVIEWS, NodePreviews, PreviewTarget, RenderKind, targets
-from rasm.render.previews.fingerprints import content_fingerprint
-from rasm.render.previews.pending import PreviewJob, PreviewPriority
+from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
+from rasm.render.previews.queue import PreviewJob, PreviewPriority
 from rasm.render.previews.readback import Readback
-from rasm.render.previews.revisions import REVISIONS
 from rasm.render.previews.scene import PreviewScene
 from rasm.render.previews.studio import PreviewLighting
 

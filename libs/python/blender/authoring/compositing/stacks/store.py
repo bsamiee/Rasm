@@ -18,8 +18,8 @@ from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.compositing.effects.camera_inputs import CameraFrame, FRAME, FRAMING
 from rasm.compositing.effects.entries import EXECUTING
+from rasm.compositing.effects.graph_inputs import CameraFrame, FRAME, FRAMING
 from rasm.compositing.effects.inputs import captured, defaulted, entered, restored, snapshot, valued
 from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
