@@ -197,16 +197,6 @@ internal static class ExrOutput {
 
     // --- [PLANNING]
 
-    private static Fin<Seq<PartPlan>> Planned(PictureFile.Exr file, FileMetadata metadata)
-        => from floating in Fault.Unless(file.Layers.Choose(static layer => layer.Depth).Add(file.Depth).ForAll(static depth => depth.Levels.IsNone), ImagingReason.Unsupported, file.Depth)
-           from tiled in Fault.Unless(file.Tiles.ForAll(static tiles => tiles.Edge > 0), ImagingReason.Range, file.Tiles)
-           from canvas in PixelReader.Canvas(file.Layers.Map(static layer => layer.Pixels))
-           from linear in Fault.Unless(canvas.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, canvas.Encoding)
-           let first = metadata with { Fields = metadata.Fields.AddOrUpdateRange(file.Fields.ToSeq()) }
-           from parts in (file.Multipart ? file.Layers.Map(static layer => Seq(layer)) : Seq(file.Layers)).Map(static (layers, index) => (Layers: layers, Index: index))
-               .Traverse(part => Planned(file, part.Index, part.Layers, canvas.Encoding, part.Index is 0 ? first : metadata, part.Index is 0 ? file.Attributes : [])).As()
-           select parts;
-
     private static Fin<PartPlan> Planned(PictureFile.Exr file, int index, Seq<ExrLayer<PixelReader>> sources, Option<ColorEncoding> encoding, FileMetadata metadata, Seq<HeaderAttribute> attributes)
         => from sized in sources.Traverse(static source => Fault.Unless(source.Channels.Names.Count is >= 1 and <= 4, ImagingReason.Range, source.Channels.Names)).As()
            let shape = sources[0].Pixels
@@ -237,7 +227,13 @@ internal static class ExrOutput {
             select stored));
 
     private static IO<Unit> Opened(PictureFile.Exr file, FileMetadata metadata, Stream stream, Func<Chunks, Seq<PartPlan>, IO<Unit>> store)
-        => from parts in IO.lift(Planned(file, metadata))
+        => from floating in IO.lift(Fault.Unless(file.Layers.Choose(static layer => layer.Depth).Add(file.Depth).ForAll(static depth => depth.Levels.IsNone), ImagingReason.Unsupported, file.Depth))
+           from tiled in IO.lift(Fault.Unless(file.Tiles.ForAll(static tiles => tiles.Edge > 0), ImagingReason.Range, file.Tiles))
+           from canvas in IO.lift(PixelReader.Canvas(file.Layers.Map(static layer => layer.Pixels)))
+           from linear in IO.lift(Fault.Unless(canvas.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, canvas.Encoding))
+           let first = metadata with { Fields = metadata.Fields.AddOrUpdateRange(file.Fields.ToSeq()) }
+           from parts in IO.lift((file.Multipart ? file.Layers.Map(static layer => Seq(layer)) : Seq(file.Layers)).Map(static (layers, index) => (Layers: layers, Index: index))
+               .Traverse(part => Planned(file, part.Index, part.Layers, canvas.Encoding, part.Index is 0 ? first : metadata, part.Index is 0 ? file.Attributes : [])).As())
            from origin in IO.lift(() => stream.Position)
            from begun in IO.lift(() => new StreamDataSink(stream, origin, leaveOpen: true)).Using(sink =>
                IO.lift(() => ExrWriter.OpenAsyncSink(sink, new WriterOptions(s_limits, forceMultipart: file.Multipart))).Using(writer =>
