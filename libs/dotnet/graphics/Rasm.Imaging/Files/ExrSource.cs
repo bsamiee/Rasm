@@ -137,7 +137,11 @@ public sealed class ExrSource {
             ExrPlane plane = new(part, Optional(header.Name).Filter(static name => name.Length > 0), group.Key,
                 channels.Map(static channel => channel.Name).Strict(), header.IsDeep, ExrHeader.Content(header, layout.Bind(static held => held.Alpha))) {
                 DisplayExtent = Sized(header.DisplayWindow.Width, header.DisplayWindow.Height).ToOption(),
-                Levels = Levels(header),
+                Levels = header.Tiles is { LevelMode: not TileLevelMode.OneLevel } tiles
+                    ? 1 + BitOperations.Log2((ulong)Scaled(tiles.LevelMode is TileLevelMode.MipmapLevels
+                        ? long.Max(header.DataWindow.Width, header.DataWindow.Height) : long.Min(header.DataWindow.Width, header.DataWindow.Height),
+                        tiles.RoundingMode is TileRoundingMode.RoundUp))
+                    : 1,
                 Generation = Some((header.DataWindow, header.DisplayWindow, header.Compression,
                     channels.Map(static channel => (channel.PixelType, channel.XSampling, channel.YSampling, channel.PerceptuallyLinear)).Strict())),
             };
@@ -150,13 +154,6 @@ public sealed class ExrSource {
 
     private static Fin<PixelExtent> Sized(long width, long height)
         => Fault.Unless(width <= int.MaxValue && height <= int.MaxValue, ImagingReason.Oversize, (width, height)).Bind(_ => PixelExtent.Validated((int)width, (int)height));
-
-    private static int Levels(Header header)
-        => header.Tiles is { LevelMode: not TileLevelMode.OneLevel } tiles
-            ? 1 + BitOperations.Log2((ulong)Scaled(tiles.LevelMode is TileLevelMode.MipmapLevels
-                    ? long.Max(header.DataWindow.Width, header.DataWindow.Height) : long.Min(header.DataWindow.Width, header.DataWindow.Height),
-                tiles.RoundingMode is TileRoundingMode.RoundUp))
-            : 1;
 
     private static long Scaled(long size, bool up) => up ? (long)BitOperations.RoundUpToPowerOf2((ulong)size) : size;
 
