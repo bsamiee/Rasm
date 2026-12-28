@@ -1,4 +1,4 @@
-project(rasm-shading VERSION 0.1.0 DESCRIPTION "Dual C23/MSL shading primitives, fields, noise, and optical helpers" LANGUAGES C)
+project(rasm-shading VERSION 0.1.0 DESCRIPTION "Compute light, color, fields, noise, sampling and geometry with one set of functions in C and in Metal shaders" LANGUAGES C)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

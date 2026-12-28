@@ -1,4 +1,4 @@
-project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "Budget, GPU share and patience of paced work, and compute passes on Metal 4 queues cut to measured commands" LANGUAGES C CXX)
+project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "Run compute passes on Metal 4 queues in measured commands that leave the display its share of the GPU" LANGUAGES C CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

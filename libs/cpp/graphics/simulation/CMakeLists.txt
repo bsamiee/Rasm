@@ -1,4 +1,4 @@
-project(rasm-simulation VERSION 0.1.0 DESCRIPTION "Fluid, fire, wave, and particle solvers behind a C interface that divides its work into short command buffers" LANGUAGES C OBJCXX)
+project(rasm-simulation VERSION 0.1.0 DESCRIPTION "Solve and draw fluids, fire, waves and particles on the GPU in short command buffers, through a C23 interface" LANGUAGES C OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
