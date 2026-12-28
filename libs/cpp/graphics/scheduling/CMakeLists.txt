@@ -7,7 +7,7 @@ set(package_dependencies rasm-shading)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(${PROJECT_NAME}-abi STATIC ordering.cpp)
-set_property(TARGET ${PROJECT_NAME}-abi PROPERTY CXX_VISIBILITY_PRESET default)
+target_compile_features(${PROJECT_NAME}-abi PUBLIC cxx_std_26)
 target_interface(${PROJECT_NAME}-abi)
 target_sources(${PROJECT_NAME}-abi PUBLIC FILE_SET HEADERS FILES ordering.hpp plan.hpp)
 target_link_libraries(${PROJECT_NAME}-abi PUBLIC ${package_dependencies})
