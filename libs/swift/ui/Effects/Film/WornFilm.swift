@@ -12,14 +12,6 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum FilmFunction: String, EffectFunction {
-    case worn = "effect_worn_film"
-
-    var name: String { "\(rawValue)_view" }
-    var textureName: String? { rawValue }
-    var usage: Shader.UsageType { .layerEffect }
-}
-
 @MemberwiseInit(.public) public struct WornFilm: DrawnEffect {
     public enum Advance: Equatable, Sendable {
         case every(Int32)
@@ -146,7 +138,7 @@ extension WornFilm {
         let moves = controls.contains { control in Self.gateMembers.contains(control.offset) }
         let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x), frame.bounds.width), height: min(CGFloat(reach.y), frame.bounds.height))
         return EffectDraw(
-            FilmFunction.worn, record, members: controls.map(FieldMember.control), payload: lists.reduce(Data(), +), colors: exposed.map { leak in frame.context.resolveRGBA(leak.tint) },
+            record, members: controls.map(FieldMember.control), payload: lists.reduce(Data(), +), colors: exposed.map { leak in frame.context.resolveRGBA(leak.tint) },
             reach: gate == nil ? .zero : farthest, spread: .zero, time: sceneTime(at: time))
     }
 }

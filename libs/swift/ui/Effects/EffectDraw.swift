@@ -9,20 +9,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal protocol EffectFunction: CaseIterable, Sendable {
-    var name: String { get }
-    var textureName: String? { get }
-    var usage: Shader.UsageType { get }
-    var dithersColor: Bool { get }
-}
-
-extension EffectFunction {
-    internal var textureName: String? { "image_\(name)" }
-    internal var dithersColor: Bool { false }
-}
-
-extension EffectFunction where Self: RawRepresentable<String> { internal var name: String { rawValue } }
-
 public protocol DrawnEffect: InlineSurfaceEffect, ComputeEffect {
     func draw(in frame: EffectFrame) -> EffectDraw
 
@@ -64,7 +50,7 @@ extension RenderedEffect { public var appliesLimit: Bool { false } }
 public struct EffectDraw: Sendable {
     internal struct Function: Hashable, Sendable {
         let view: String
-        let kernel: String?
+        let kernel: String
         let bundle: ShaderBundle
         let usage: Shader.UsageType
         let dithers: Bool
@@ -108,26 +94,6 @@ extension EffectDraw {
         self.init(
             function: Function(view: "\(authored.name)_view", kernel: authored.name, bundle: bundle, usage: reach == nil ? .colorEffect : .layerEffect, dithers: dithers), authored: authored,
             colors: colors, picture: picture, reach: reach ?? .zero, spread: spread ?? reach ?? .zero, reads: reads, time: time, limit: nil, refusal: refusal)
-    }
-
-    internal init(
-        _ function: some EffectFunction, authored: AuthoredRecord, colors: [SIMD4<Float>] = [], images: [Image?] = [], reach: CGSize = .zero, spread: CGSize? = nil, reads: [any MTLTexture] = [],
-        time: Double? = nil, inlineFailure: InlinePass.Requirement? = nil
-    ) {
-        let shown = images.compactMap(\.self)
-        self.init(
-            function: Function(view: function.name, kernel: function.textureName, bundle: EffectLibrary.bundle, usage: function.usage, dithers: function.dithersColor), authored: authored, colors: colors,
-            picture: shown.first.map(FieldPicture.image), reach: reach, spread: spread ?? reach, reads: reads, time: time, limit: nil,
-            refusal: inlineFailure ?? (shown.allSatisfy { image in image == shown.first } ? nil : .distinctImages))
-    }
-
-    internal init<Record: BitwiseCopyable>(
-        _ function: some EffectFunction, _ record: Record, members: [FieldMember<Record>] = [], payload: Data = Data(), colors: [SIMD4<Float>] = [], images: [Image?] = [], reach: CGSize = .zero,
-        spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, inlineFailure: InlinePass.Requirement? = nil
-    ) {
-        self.init(
-            function, authored: AuthoredRecord(record, members).followed(by: payload), colors: colors, images: images, reach: reach, spread: spread, reads: reads, time: time,
-            inlineFailure: inlineFailure ?? RecordLayout(of: Record.self).unnumbered(in: record).map(InlinePass.Requirement.refused))
     }
 
     internal func limited(by outer: EffectLimit) -> Self {
@@ -279,11 +245,8 @@ extension EffectDraw {
                 .bytes(Array(placed.placement.laid(parts, chain: placed.chain))), .bytes(Array(placed.record), accesses: read([source].compactMap(\.self) + reads)), .array(palette),
                 .array(held.isEmpty ? [MTLResourceID()] : held.map(\.gpuResourceID), accesses: read(held))
             ])
-        switch function.kernel {
-        case let kernel?:
-            try EffectLibrary.encode([Pass(placed.function(kernel), bindings: bindings, library: .bundle(function.bundle), constants: constants)], into: &graph, label: "Effects.\(kernel)")
-        case nil: throw .unmet(.effectCase)
-        }
+        try EffectLibrary.encode(
+            [Pass(placed.function(function.kernel), bindings: bindings, library: .bundle(function.bundle), constants: constants)], into: &graph, label: "Effects.\(function.kernel)")
     }
 }
 

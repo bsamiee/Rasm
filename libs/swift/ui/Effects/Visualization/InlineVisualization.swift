@@ -8,12 +8,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum InlineFunction: String, EffectFunction {
-    case scaled = "effect_scaled"
-
-    var usage: Shader.UsageType { .layerEffect }
-}
-
 public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     @MemberwiseInit(.public) public struct Glyph: Equatable, Sendable {
         public let span: Range<Float>
