@@ -40,9 +40,8 @@ public sealed record MaterialAtlas(
 
     [Description("Lays a texture over a mesh by its texture coordinates. Where charts meet at a seam each holds the surface the other goes on with, so a pattern crosses it unbroken")]
     public static IO<MaterialAtlas> Of(MaterialLibrary library, MeshBody mesh, PixelExtent extent, uint padding = Reach)
-        => (from pinned in use(IO.lift(mesh.Pin))
-            from atlas in MaterialLibrary.Apart(_ => Laid(library, pinned.Body, new mesh_raster { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height, reach = padding }))
-            select atlas).Bracket();
+        => use(IO.lift(mesh.Pin)).Bind(pinned => MaterialLibrary.Apart(_ => Laid(library, pinned.Body,
+            new mesh_raster { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height, reach = padding }))).Bracket();
 
     private static unsafe Fin<MaterialAtlas> Laid(MaterialLibrary library, mesh_body body, mesh_raster raster)
         => library.Called((native, error) => {
@@ -178,9 +177,10 @@ public closed record GivenOutline {
             What lies inside follows the even-odd rule. Each is cut from a place of its own in the stock, as far from the others as the whole is wide, and another seed cuts them elsewhere
             """)]
         public static Drawing Of(MaterialDesign design, Seq<(VectorPath Outline, Seq<string> Words)> pieces, uint seed = 0u) {
-            Seq<string> names = design.Names;
+            static SortKey KeyOf(string name) => CultureInfo.InvariantCulture.CompareInfo.GetSortKey(name, CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols);
+            FrozenDictionary<SortKey, string> names = design.Names.DistinctBy(KeyOf).ToFrozenDictionary(KeyOf);
             FrozenDictionary<string, Option<string>> known = pieces.Bind(static piece => piece.Words).Distinct().ToFrozenDictionary(identity,
-                word => names.Find(name => string.Compare(name, word, CultureInfo.InvariantCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols) is 0));
+                word => names.TryGetValue(KeyOf(word), out string? name) ? Some(name) : Option<string>.None);
             Vector3 spread = Around(pieces.Map(static piece => piece.Outline)).Map(static box => new Vector3((float)box.Size.X, (float)box.Size.Y, 0f)).IfNone(Vector3.Zero);
             return new Drawing(pieces.Map(piece => new DrawnUnit(piece.Outline) { Lot = piece.Words.Head.Map(Entry), Kind = piece.Words.Last.Map(Entry) }).Strict()) {
                 Rule = VectorFillRule.EvenOdd, Stock = new RegionStock { SpreadMeters = spread, Seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
