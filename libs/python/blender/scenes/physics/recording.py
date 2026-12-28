@@ -10,7 +10,7 @@ from typing import Final, Self
 import bmesh
 import bpy
 from expression import Error, Ok
-from mathutils import Matrix, Vector
+from mathutils import Color, Matrix, Vector
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -110,8 +110,8 @@ class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     dyed: bool
     burning: bool
     placements: Mapping[int, Matrix]
-    location: Vector
-    travel: Vector | None
+    location: tuple[float, float, float]
+    travel: tuple[float, float, float] | None
 
 
 class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -162,17 +162,17 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """States the scene of the solver at the frame Blender stands at, moved from the step before."""
         domain = box.evaluated_get(graph)
         location, rotation, _ = domain.matrix_world.decompose()
-        inverse = Matrix.Scale(self.scale, 4) @ Matrix.LocRotScale(location, rotation, None).inverted()
-        travel = Vector((0.0, 0.0, 0.0)) if before is None else (location - before.location) * self.scale / self.step
-        pull = Vector((0.0, 0.0, 0.0)) if before is None or before.travel is None else (travel - before.travel) / self.step
+        inverse = Matrix.Scale(self.scale, 4) @ Matrix.LocRotScale(_three(location), rotation, None).inverted()
+        travel = Vector((0.0, 0.0, 0.0)) if before is None else (location - Vector(before.location)) * self.scale / self.step
+        pull = Vector((0.0, 0.0, 0.0)) if before is None or before.travel is None else (travel - Vector(before.travel)) / self.step
         settings, back = self.settings.struct(domain), rotation.inverted()
-        gravity = Vector(scene.gravity) if scene.use_gravity else Vector((0.0, 0.0, 0.0))
+        gravity = scene.gravity if scene.use_gravity else Vector((0.0, 0.0, 0.0))
         medium = self.medium.name.lower()
         fluid = {
             "base": medium,
             "gravity": _three(back @ (gravity - pull)),
             "buoyancy": settings.buoyancy,
-            "wind": _three(back @ (Vector(settings.wind) * self.scale - travel)),
+            "wind": _three(back @ (settings.wind * self.scale - travel)),
             "drag": settings.drag,
             "fading": {"temperature": settings.cooling, "smoke": settings.fading},
             "confinement": settings.swirl,
@@ -211,8 +211,8 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     dyed=any(row.dyed for row in sources),
                     burning=burning,
                     placements={uid: placement for uid, _, placement, row in found if row is not None},
-                    location=location,
-                    travel=None if before is None else travel,
+                    location=_three(location),
+                    travel=None if before is None else _three(travel),
                 )
             )
 
@@ -246,9 +246,9 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         kind, amount = SourceKind(source.kind), source.amount
         look, (middle, extent) = self.look("simulation_fluid_source", _LOOKS[kind]), _bounds(item, placement)
         travel, _ = _motion(before, placement, middle, self.step)
-        velocity = placement.to_quaternion() @ (Vector(source.velocity) * self.scale) + source.follow * travel
+        velocity = placement.to_quaternion() @ (source.velocity * self.scale) + source.follow * travel
         moving = {"velocity": _three(velocity), "push": self.look("simulation_fluid_source", "kettle")["push"][0], "mouth": {"unsteadiness": source.unsteadiness, "seed": source.seed}}
-        dyed = kind in {SourceKind.SMOKE, SourceKind.COLD_FOG, SourceKind.INK} and tuple(source.color) != (1.0, 1.0, 1.0)
+        dyed = kind in {SourceKind.SMOKE, SourceKind.COLD_FOG, SourceKind.INK} and _three(source.color) != (1.0, 1.0, 1.0)
         matter = {"smoke": amount * look.get("matter.smoke", (0.0,))[0], **({"color": _three(source.color)} if dyed else {})}
         name = f"patches_{index}"
 
@@ -288,14 +288,14 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         middle, extent = _bounds(item, placement)
         reach, turn = growth * self.scale, placement.to_quaternion()
         grown = extent + Vector((reach, reach, reach))
-        corners = numpy.asarray([tuple(placement @ Vector(corner)) for corner in _corners(item)], dtype=numpy.float64)
+        corners = numpy.asarray([_three(placement @ Vector(corner)) for corner in _corners(item)], dtype=numpy.float64)
         ends = numpy.stack((corners.min(axis=0) - reach, corners.max(axis=0) + reach))
         if not self.box.holds(ends) or (isinstance(item.data, bpy.types.Mesh) and not item.data.vertices):
             return Ok(None)
-        solid = isinstance(item.data, bpy.types.Mesh | bpy.types.Curve | bpy.types.MetaBall) and (reach > 0.0 or min(extent) > 0.0)
+        solid = isinstance(item.data, bpy.types.Mesh | bpy.types.Curve | bpy.types.MetaBall) and (reach > 0.0 or min(_three(extent)) > 0.0)
         if kind is FluidShape.MESH and solid:
             return self._surface(item, graph, placement, ends).map(lambda found: self._measuring(*found, ends, reach).shape if len(found[0].triangles) else None)
-        radius = min(grown) if kind is FluidShape.BALL else 0.0
+        radius = min(_three(grown)) if kind is FluidShape.BALL else 0.0
         return Ok({"center": _three(middle), "extent": _three(grown), "radius": radius, "turn": (turn.x, turn.y, turn.z, turn.w)})
 
     def _measuring(self, surface: Surface, placement: tuple[float, ...], ends: NDArray[numpy.float64], reach: float, /) -> MeshField:
@@ -405,7 +405,7 @@ def _bounds(item: bpy.types.Object, placement: Matrix, /) -> tuple[Vector, Vecto
     """Middle of the bounds of an object in the box, and half their size along the object's own axes."""
     corners, (_, _, scale) = numpy.asarray(_corners(item), dtype=numpy.float64), placement.decompose()
     first, last = corners.min(axis=0), corners.max(axis=0)
-    return placement @ Vector(((first + last) / 2.0).tolist()), Vector([abs(share) * half for share, half in zip(scale, ((last - first) / 2.0).tolist(), strict=True)])
+    return placement @ Vector(((first + last) / 2.0).tolist()), Vector([abs(share) * half for share, half in zip(_three(scale), ((last - first) / 2.0).tolist(), strict=True)])
 
 
 def _cut(mesh: bpy.types.Mesh, placement: Matrix, box: Box, /) -> tuple[NDArray[numpy.float32], NDArray[numpy.uint32]]:
@@ -417,18 +417,17 @@ def _cut(mesh: bpy.types.Mesh, placement: Matrix, box: Box, /) -> tuple[NDArray[
         held.transform(placement)
         for axis, side in ((axis, side) for axis in range(3) for side in (-1.0, 1.0)):
             normal, middle = Vector([side if index == axis else 0.0 for index in range(3)]), Vector([start + span / 2.0 for start, span in zip(box.origin, box.size, strict=True)])
-            cut = bmesh.ops.bisect_plane(held, geom=(*held.verts, *held.edges, *held.faces), plane_co=middle + normal * (0.625 * box.size[axis]), plane_no=normal, clear_outer=True)
+            cut = bmesh.ops.bisect_plane(held, geom=[*held.verts, *held.edges, *held.faces], plane_co=_three(middle + normal * (0.625 * box.size[axis])), plane_no=_three(normal), clear_outer=True)
             rims = [edge for edge in cut["geom_cut"] if isinstance(edge, bmesh.types.BMEdge)]
-            bmesh.ops.triangle_fill(held, use_beauty=False, use_dissolve=False, edges=rims, normal=normal)
+            bmesh.ops.triangle_fill(held, use_beauty=False, use_dissolve=False, edges=rims, normal=_three(normal))
         bmesh.ops.triangulate(held, faces=held.faces[:])
         held.verts.index_update()
-        points = numpy.asarray([tuple(vertex.co) for vertex in held.verts], dtype=numpy.float32).reshape(-1, 3)
+        points = numpy.asarray([_three(vertex.co) for vertex in held.verts], dtype=numpy.float32).reshape(-1, 3)
         return points, numpy.asarray([[vertex.index for vertex in face.verts] for face in held.faces], dtype=numpy.uint32).reshape(-1, 3)
 
 
-def _three(values: Vector | NDArray[numpy.float64] | bpy.types.bpy_prop_array[float], /) -> tuple[float, float, float]:
-    x, y, z = map(float, values)
-    return x, y, z
+def _three(values: Color | Vector | NDArray[numpy.float64] | bpy.types.bpy_prop_array[float], /) -> tuple[float, float, float]:
+    return float(values[0]), float(values[1]), float(values[2])
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

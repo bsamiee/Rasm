@@ -1,7 +1,7 @@
 """Smoke and fire in panels: what an object takes part as, the box they are solved in, and the commands that add, solve and remove them."""
 
 from collections.abc import Callable, Generator, Iterable
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from functools import partial
 from itertools import product
 from pathlib import Path, PurePosixPath
@@ -48,6 +48,7 @@ from rasm.physics.solving import FluidSolver
 from rasm.physics.volumes import clear_frames, DOMAIN, FOLDERS, forget_frames, frames_folder, MATERIALS, note_frames, OBJECTS, show_frames, shown_folder, VOLUMES
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.progress import continued, portion, threaded
+from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -224,7 +225,7 @@ def smoke_add(call: Call[SmokeAround]) -> Outcome[OperatorResult]:
         return corners.bind(partial(boxed, scene, layer, chosen))
 
     def boxed(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, chosen: tuple[bpy.types.Object, ...], corners: NDArray[numpy.float64]) -> Outcome[OperatorResult]:
-        held = corners if len(corners) else numpy.asarray([tuple(item.matrix_world.translation) for item in chosen])
+        held = corners if len(corners) else numpy.asarray([(*item.matrix_world.translation,) for item in chosen])
         low, high = held.min(axis=0), held.max(axis=0)
         width = max(float((high - low).max()), 0.1 / length_scale(scene))
         first, last = low - _AROUND * width, high + _AROUND * width
@@ -233,22 +234,25 @@ def smoke_add(call: Call[SmokeAround]) -> Outcome[OperatorResult]:
 
         def giving(item: bpy.types.Object) -> Outcome[None]:
             values = {"kind": kind, **({"flame_height": 2.5 * width, "patches": 0.2 * width} if kind is SourceKind.FIRE else {})}
-            return combined(PART.read(addon, item), SOURCE.read(addon, item)).bind(lambda part, source: combined(write(part, {"role": FluidRole.SOURCE}), write(source, values)).map(lambda *_: None))
+            return combined(PART.read(addon, item), SOURCE.read(addon, item)).bind(
+                lambda part, source: combined(write(part, {"role": FluidRole.SOURCE}, scope=rollback), write(source, values, scope=rollback)).map(lambda *_: None)
+            )
 
         def meshed(mesh: bpy.types.Mesh) -> Outcome[bpy.types.Object]:
             faces = ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))
             shaped = write_mesh(mesh, numpy.asarray(tuple(product((-1.0, 1.0), repeat=3))) * half, faces)
-            return combined(shaped, active_collection(layer)).bind(lambda _, collection: create_object(name, mesh, collection, configure=configured))
+            return combined(shaped, active_collection(layer)).bind(lambda _, collection: create_object(name, mesh, collection, configure=configured, scope=rollback))
 
         def configured(item: bpy.types.Object) -> Outcome[object]:
-            water = {"medium": Medium.WATER, "closed": {side.value for side in BoxSide}} if kind is SourceKind.INK else {}
+            water: dict[str, str | tuple[str, ...]] = {"medium": Medium.WATER, "closed": tuple(side.value for side in BoxSide)} if kind is SourceKind.INK else {}
             settings = {"look": _LOOKS.get(kind, SmokeLook.SMOKE), "folder": f"//smoke/{bpy.path.clean_name(item.name)}", **water}
             placed = write(item, {"location": tuple(middle.tolist()), "display_type": "BOUNDS", "hide_render": True})
             parts = combined(PART.read(addon, item), DOMAIN.read(addon, item))
             return placed.bind(lambda _: parts.bind(lambda part, domain: combined(write(part, {"role": FluidRole.DOMAIN}), write(domain, settings)).outcome))
 
-        made = accumulated(map(giving, chosen)).bind(lambda _: build_id(bpy_call(name, bpy.data.meshes.new, name), meshed))
-        return made.bind(lambda box: write(layer, {"objects.active": box})).map(lambda _: Finished())
+        with ExitStack() as rollback:
+            made = accumulated(map(giving, chosen)).bind(lambda _: build_id(bpy_call(name, bpy.data.meshes.new, name), Ok, rollback).bind(meshed))
+            return commit(made.bind(lambda box: write(layer, {"objects.active": box}, scope=rollback)), rollback).map(lambda _: Finished())
 
     return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(added)
 

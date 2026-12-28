@@ -9,7 +9,6 @@ import shutil
 from typing import Final
 
 from expression import Error, Ok
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -18,8 +17,8 @@ from rasm.bindings.metal import Queue
 from rasm.physics.grids import Grid, grid_mark, GRIDS, write_grids
 from rasm.physics.recording import Recording
 from rasm.physics.shapes import MeshField
-from rasm.records.faults import accumulated, Fault, keyed, Outcome, Reason
-from rasm.records.files import make_folder
+from rasm.records.faults import accumulated, keyed, Outcome
+from rasm.records.files import atomic_write, make_folder
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.progress import continued
 from rasm.solvers.simulations import Frame, Solver, SolverLibrary
@@ -137,9 +136,15 @@ def _finished(folder: Path, /) -> Generator[float, None, Outcome[Path]]:
 
 def _linked(source: Path, target: Path, /) -> Outcome[Path]:
     """Gives a frame a second name, or copies it on a drive without them."""
-    target.unlink(missing_ok=True)
-    link, copy = (catch(call, exception=OSError) for call in (target.hardlink_to, partial(shutil.copyfile, dst=target)))
-    return link(source).or_else_with(lambda _: copy(source)).map(lambda _: target).map_error(partial(Fault.of, Reason.UNWRITABLE, target))
+
+    def staged(stage: Path) -> Outcome[Path]:
+        try:
+            stage.hardlink_to(source)
+        except OSError:
+            shutil.copyfile(source, stage)
+        return Ok(stage)
+
+    return atomic_write(target, staged)
 
 
 def _stored(solvers: Mapping[str, Solver], recording: Recording, path: Path, mark: str, frame: Frame, /) -> Outcome[Path]:
