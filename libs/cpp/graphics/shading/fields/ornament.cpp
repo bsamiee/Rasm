@@ -1181,7 +1181,9 @@ auto written(const Made& made, const shading_ornament_design& design, const shad
     const auto angles = angles_of(made);
     const double half_width = 0.5 * double{strap.width} * widest * (1.0 + double{strap.swell}) + double{design.give.y};
     const double finest = 0.5 * std::abs(net.lattice.area()) / std::max(total, seam);
-    const Buckets held = bucketed(net, angles, half_width * pointed(net, angles) + double{strap.gap} + double{strap.inner} + 4.0 * double{strap.wander} + std::min(finest, 1.0),
+    const Buckets held = bucketed(net,
+        angles,
+        half_width * pointed(net, angles) + double{strap.gap} + double{strap.inner} + 4.0 * double{strap.wander} + std::min(finest, 1.0),
         std::numbers::sqrt2 * double{shading_ornament_farthest_stray} * double{strap.stray});
     const double area = std::abs(net.lattice.area()) * held.span.x * held.span.y;
     const auto bands = net.bands | std::views::transform(&Band::row) | std::ranges::to<std::vector>();

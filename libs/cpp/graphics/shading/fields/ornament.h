@@ -18,7 +18,13 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { shading_ornament_most_bands = 65535U, shading_ornament_most_entries = 1024U, shading_ornament_most_cords = 8U, shading_ornament_no_piece = 65535U, shading_ornament_farthest_stray MEANING("Standard deviations past which no piece strays") = 2U };
+enum : uint32_t {
+    shading_ornament_most_bands = 65535U,
+    shading_ornament_most_entries = 1024U,
+    shading_ornament_most_cords = 8U,
+    shading_ornament_no_piece = 65535U,
+    shading_ornament_farthest_stray MEANING("Standard deviations past which no piece strays") = 2U
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -131,7 +137,11 @@ typedef struct SUBJECT(pattern) shading_ornament_strap {
     float wander PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Standard deviation of an edge from its line, over the side of a tile") USUAL(0.0F, 0.02F) SUBJECT(variation);
     float wander_reach PARAMETER(parameter_unit_one, 0.001F, 10.0F, "Longest distance between those departures, over the side of a tile") USUAL(0.1F, 1.0F) SUBJECT(variation);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure each halving of that distance keeps") SUBJECT(variation);
-    float stray PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Standard deviation of a piece from its place along each axis, over the side of a tile, as in cut tile. The strap beside it widens on one side and narrows on the other") USUAL(0.0F, 0.02F) SUBJECT(variation);
+    float stray PARAMETER(parameter_unit_one,
+        0.0F,
+        0.2F,
+        "Standard deviation of a piece from its place along each axis, over the side of a tile, as in cut tile. The strap beside it widens on one side and narrows on the other") USUAL(0.0F, 0.02F)
+        SUBJECT(variation);
     float second PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tiles that take a choice of the second group, as crossings among bends") SUBJECT(variation);
     uint32_t seed SEED("Draw of the hand and of the choices of tiles");
 } shading_ornament_strap;
