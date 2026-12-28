@@ -1,5 +1,4 @@
 internal import Concurrency
-@unsafe @preconcurrency internal import CoreImage
 internal import Foundation
 public import ImagingLayout
 public import MaterialsLayout
@@ -82,7 +81,9 @@ public import ShadingLayout
         public var outline: Outline? = nil
         public var finest: Float = 0
 
-        public static func measured(over domain: Domain, given: Given = Given()) -> Self { Self(given: given, exposure: Relief_sky_view(), finest: domain.placement.texel) }
+        public static func measured(over domain: Domain, given: Given = Given()) -> Self {
+            Self(given: given, exposure: Relief_sky_view(), finest: domain.placement.texel * Float(min(domain.width, domain.height)) / 1024)
+        }
 
         @unsafe fileprivate func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_environment {
             let passes = try unsafe material_passes(
@@ -106,7 +107,7 @@ public import ShadingLayout
     let library: MaterialLibrary
     let handle: material_program
     package let stages: [(stage: MaterialLibrary.Stage, preset: String?)]
-    public var width: Float { stages.last { $0.stage.role == .substance }?.stage.width ?? stages.last?.stage.width ?? material_sheet.quick.size }
+    public var width: Float { stages.last { $0.stage.role == .substance }?.stage.width ?? stages.last?.stage.width ?? 1 }
     private let isWeathered: Bool
 
     // --- [PROGRAMS]
@@ -121,21 +122,11 @@ public import ShadingLayout
 
     @concurrent public convenience init(_ design: MaterialDesign) async throws(RenderingError) {
         try RenderingError.checkCancellation()
-        let sources = Set(design.images.lazy.map(Source.init))
-        switch sources.first {
-        case nil: try self.init(design) { _ in nil }
-        case .some:
-            let queue =
-                switch design.library.device.makeCommandQueue() {
-                case let queue?: queue
-                case nil: throw RenderingError.unavailable(.commandQueue)
-                }
-            let context = CIContext(mtlCommandQueue: queue, options: [.cacheIntermediates: false, .workingFormat: CIFormat.RGBAf.rawValue])
-            let resolved = try await sources.concurrentMap { source async throws(RenderingError) in (source, try await source.binding(using: context, on: queue)) }
-            try RenderingError.checkCancellation()
-            let bindings = Dictionary(uniqueKeysWithValues: resolved)
-            try self.init(design) { bindings[Source($0)] }
-        }
+        let pictures = design.library.pictures
+        let sources = Set(design.images.lazy.map { image in PictureCache.Source(url: image.url, isColor: image.isColor) })
+        let resolved = try await sources.concurrentMap { source async throws(RenderingError) in (source, try await pictures.picture(source)) }
+        let bindings = Dictionary(uniqueKeysWithValues: resolved)
+        try self.init(design) { image in bindings[PictureCache.Source(url: image.url, isColor: image.isColor)] }
     }
 
     public convenience init(_ design: MaterialDesign, resolving resolve: (MaterialDesign.Image) throws(RenderingError) -> ImageBinding?) throws(RenderingError) {
@@ -170,7 +161,7 @@ public import ShadingLayout
     // --- [BAKING]
 
     @concurrent public func bake(
-        _ planes: [Plane], over domain: Domain, rows: (any MTLTexture)? = nil, rowMask: UInt32? = nil, environment: Environment? = nil, pace: scheduling_pace = scheduling_pace_shared
+        _ planes: [Plane], over domain: Domain, rows: (any MTLTexture)? = nil, rowMask: UInt64? = nil, environment: Environment? = nil, pace: scheduling_pace = scheduling_pace_shared
     ) async throws(RenderingError) {
         try RenderingError.checkCancellation()
         let arena = Arena()
@@ -180,7 +171,7 @@ public import ShadingLayout
     }
 
     public func encode(
-        _ planes: [Plane], over domain: Domain, rows: (any MTLTexture)? = nil, rowMask: UInt32? = nil, environment: Environment? = nil, pace: scheduling_pace = scheduling_pace_shared,
+        _ planes: [Plane], over domain: Domain, rows: (any MTLTexture)? = nil, rowMask: UInt64? = nil, environment: Environment? = nil, pace: scheduling_pace = scheduling_pace_shared,
         into commands: any MTLCommandBuffer
     ) throws(RenderingError) {
         try RenderingError.require(commands.device === library.device, .sameDevice)
@@ -191,9 +182,9 @@ public import ShadingLayout
     }
 
     @concurrent public func baked(
-        over domain: Domain, rowMask: UInt32 = BakedMaterial.allRows, environment: Environment? = nil, pace: scheduling_pace = scheduling_pace_shared
-    ) async throws(RenderingError) -> BakedMaterial {
-        try RenderingError.require(rowMask != 0 && rowMask & ~BakedMaterial.allRows == 0, .parameters)
+        over domain: Domain, rowMask: UInt64 = MaterialMaps.allRows, environment: Environment? = nil, pace: scheduling_pace = scheduling_pace_shared
+    ) async throws(RenderingError) -> MaterialMaps {
+        try RenderingError.require(rowMask != 0 && rowMask & ~MaterialMaps.allRows == 0, .parameters)
         let descriptor = MTLTextureDescriptor()
         descriptor.textureType = .type2DArray
         descriptor.pixelFormat = .rgba32Float
@@ -206,7 +197,7 @@ public import ShadingLayout
         descriptor.storageMode = .private
         let rows = try library.device.texture(descriptor)
         try await bake([], over: domain, rows: rows, rowMask: rowMask, environment: environment, pace: pace)
-        return BakedMaterial(rows: rows, texel: domain.placement.texel * Float(factor), rowMask: rowMask)
+        return MaterialMaps(rows: rows, texel: domain.placement.texel * Float(factor), rowMask: rowMask)
     }
 
     @concurrent public func sample(_ property: material_property, at points: [SIMD3<Float>], footprint: Float) async throws(RenderingError) -> [SIMD4<Float>] {
@@ -226,7 +217,7 @@ public import ShadingLayout
     }
 
     @unsafe private func record(
-        of planes: [Plane], over domain: Domain, rows: (any MTLTexture)?, rowMask: UInt32?, environment: Environment?, pace: scheduling_pace, in arena: Arena
+        of planes: [Plane], over domain: Domain, rows: (any MTLTexture)?, rowMask: UInt64?, environment: Environment?, pace: scheduling_pace, in arena: Arena
     ) throws(RenderingError) -> UnsafePointer<material_bake> {
         let stored = try unsafe planes.map { plane throws(RenderingError) in
             try unsafe material_plane(texture: library.opaque(plane.texture), property: plane.property, least: plane.range.lowerBound, most: plane.range.upperBound, reserved: 0)
@@ -236,54 +227,31 @@ public import ShadingLayout
             CollectionOfOne(
                 material_bake(
                     domain: domain.record(in: library), environment: surroundings.record(in: library, arena: arena), planes: arena.buffer(stored), plane_count: stored.count,
-                    rows: rows.map(library.opaque), row_mask: rows.map { rowMask ?? BakedMaterial.prefixMask($0.arrayLength) } ?? 0, pace: pace, first: domain.first, reduction: domain.reduction)))
+                    rows: rows.map(library.opaque), row_mask: .init(truncatingIfNeeded: rows.map { rowMask ?? MaterialMaps.prefixMask($0.arrayLength) } ?? 0), pace: pace, first: domain.first, reduction: domain.reduction)))
     }
 }
 
-extension MaterialProgram {
-    private struct Source: Hashable, Sendable {
-        let url: URL
-        let isColor: Bool
-
-        init(_ image: MaterialDesign.Image) { (url, isColor) = (image.url, image.isColor) }
-
-        func binding(using context: CIContext, on queue: any MTLCommandQueue) async throws(RenderingError) -> ImageBinding {
-            try RenderingError.checkCancellation()
-            let options: [CIImageOption: Any] = isColor ? [.applyOrientationProperty: true] : [.applyOrientationProperty: true, .colorSpace: NSNull()]
-            let image =
-                switch CIImage(contentsOf: url, options: options) {
-                case let image?: image
-                case nil: throw RenderingError.unreadableImage(url)
-                }
-            let bounds = try image.extent.finitePixelExtent()
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: bounds.width, height: bounds.height, mipmapped: false)
-            descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]
-            descriptor.storageMode = .private
-            let texture = try queue.device.texture(descriptor)
-            try await context.render(image, to: texture, bounds: bounds.integral, on: queue) { destination in
-                destination.colorSpace = isColor ? PixelColorSpace.extendedLinearSRGB.cgColorSpace : nil
-                destination.alphaMode = .unpremultiplied
-                destination.isFlipped = true
-            }
-            return ImageBinding(texture)
-        }
-    }
-}
-
-public struct BakedMaterial: Sendable {
-    public let rows: any MTLTexture
-    public let texel: Float
-    public let rowMask: UInt32
-
+public struct MaterialMaps: Sendable {
     public static let allRows = prefixMask(Int(material_texel_rows))
 
-    public init(rows: any MTLTexture, texel: Float, rowMask: UInt32? = nil) {
-        self.rows = rows
-        self.texel = texel
-        self.rowMask = rowMask ?? Self.prefixMask(rows.arrayLength)
+    public let uniform: material_texel
+    public let rows: (any MTLTexture)?
+    public let rowMask: UInt64
+    public let extent: SIMD2<Float>
+
+    public init(uniform: material_texel, extent: SIMD2<Float> = .zero) {
+        self.uniform = uniform
+        rows = nil
+        rowMask = 0
+        self.extent = extent
     }
 
-    var extent: SIMD2<Float> { SIMD2(Float(rows.width), Float(rows.height)) * texel }
+    public init(rows: any MTLTexture, texel: Float, rowMask: UInt64? = nil, uniform: material_texel = material_texel_unformed()) {
+        self.uniform = uniform
+        self.rows = rows
+        self.rowMask = rowMask ?? Self.prefixMask(rows.arrayLength)
+        extent = SIMD2(Float(rows.width), Float(rows.height)) * texel
+    }
 
-    fileprivate static func prefixMask(_ count: Int) -> UInt32 { UInt32.max >> max(0, UInt32.bitWidth - count) }
+    fileprivate static func prefixMask(_ count: Int) -> UInt64 { UInt64.max >> max(0, UInt64.bitWidth - count) }
 }

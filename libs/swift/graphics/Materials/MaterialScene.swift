@@ -10,7 +10,7 @@ public import ShadingLayout
 
 public enum MaterialSurface: Sendable {
     case uniform(material_texel, extent: SIMD2<Float>)
-    case baked(BakedMaterial)
+    case baked(MaterialMaps)
     case program(MaterialProgram, extent: SIMD2<Float>, corner: SIMD2<Float> = .zero, texels: Int = Int(material_sheet.quick.texels))
 
     fileprivate var library: MaterialLibrary? {
@@ -25,7 +25,7 @@ public enum MaterialSurface: Sendable {
         case .uniform(let texel, let extent): return unsafe material_maps(uniform_texel: texel, rows: nil, row_mask: 0, extent: extent, program: nil, corner: .zero, texels: 0)
         case .baked(let maps):
             return try unsafe material_maps(
-                uniform_texel: material_texel_unformed(), rows: library.opaque(maps.rows), row_mask: maps.rowMask, extent: maps.extent, program: nil, corner: .zero, texels: 0)
+                uniform_texel: maps.uniform, rows: maps.rows.map(library.opaque), row_mask: .init(truncatingIfNeeded: maps.rowMask), extent: maps.extent, program: nil, corner: .zero, texels: 0)
         case .program(let program, let extent, let corner, let texels):
             try library.require(program.library)
             return unsafe material_maps(uniform_texel: material_texel_unformed(), rows: nil, row_mask: 0, extent: extent, program: program.handle, corner: corner, texels: UInt32(clamping: texels))
