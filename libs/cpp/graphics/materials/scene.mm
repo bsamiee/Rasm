@@ -15,6 +15,7 @@
 #include <format>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <numbers>
@@ -151,9 +152,9 @@ struct Panorama {
 struct Surrounding_maps {
     std::uint64_t key;
     id<MTLTexture> _Nullable panorama;
-    std::optional<Panorama_sun> sun;
     id<MTLTexture> radiance;
     id<MTLTexture> filtered;
+    std::optional<Panorama_sun> sun{};
 };
 
 struct Leveled_texture {
@@ -168,10 +169,10 @@ struct Lighting {
     std::vector<light_mask> masks;
     std::vector<lamp_emitter> emitters;
     std::vector<lamp_source> sources;
-    std::vector<Leveled_texture> textures;
     std::vector<id<MTLAllocation>> reached;
     Surrounding_maps maps;
     metal_environment environment;
+    std::vector<Leveled_texture> textures{};
 };
 
 struct Surface_key {
@@ -259,26 +260,25 @@ struct Placed_shape {
 };
 
 struct Tables {
-    id<MTLBuffer> record;
-    std::vector<id<MTLAllocation>> reached;
+    id<MTLBuffer> record{};
+    std::vector<id<MTLAllocation>> reached{};
 };
 
 struct Rays {
-    std::vector<std::shared_ptr<const Form>> forms;
-    std::vector<bool> panes;
-    id<MTLAccelerationStructure> instances;
-    Tables tables;
-    std::vector<id<MTLAllocation>> reached;
+    std::vector<std::shared_ptr<const Form>> forms{};
+    id<MTLAccelerationStructure> instances{};
+    Tables tables{};
+    std::vector<id<MTLAllocation>> reached{};
 };
 
 struct Shapes {
     std::shared_ptr<const Library> library;
     std::vector<Placed_shape> placed;
     std::uint32_t edit;
-    std::optional<Tables> plane;
-    material_bounds bounds;
-    std::shared_ptr<const Rays> rays;
     std::vector<std::shared_ptr<const Form>> earlier;
+    std::optional<Tables> plane{};
+    material_bounds bounds{nowhere};
+    std::shared_ptr<const Rays> rays{};
 
     auto scatters() const -> bool {
         return std::ranges::any_of(placed | std::views::transform(&Placed_shape::surfaces) | std::views::join, [](const auto& surface) static { return surface->scatters(); });
@@ -668,6 +668,7 @@ auto is_sheet(const material_relief& relief) -> bool { return relief.form == mat
 
 auto part_of(const Placed_shape& shape, const Section& section) -> material_part {
     const auto& surface = *shape.surfaces[section.surface];
+    const bool sheet = is_sheet(shape.relief);
     return {
         .uniform_texel = surface.texel,
         .rows = handle(surface.rows),
@@ -678,7 +679,7 @@ auto part_of(const Placed_shape& shape, const Section& section) -> material_part
         .objects = section.objects,
         .extent = surface.extent,
         .material = shape.materials[section.surface],
-        .sheet = is_sheet(shape.relief) ? 1U : 0U,
+        .flags = static_cast<material_part_flags>((sheet ? material_part_flags_sheet : 0U) | (surface.is_pane(sheet) ? material_part_flags_pane : 0U)),
         .fiber = shape.fiber
     };
 }
@@ -991,77 +992,6 @@ auto make_tables(const Library& library, std::span<const Placed_shape> placed, s
         });
 }
 
-auto make_rays(const Library& library, std::span<const material_shape> stated, std::span<const Placed_shape> placed, std::span<const std::shared_ptr<const Form>> earlier)
-    -> std::expected<std::shared_ptr<const Rays>, Failure> {
-    const auto device = library.device();
-    std::vector<std::shared_ptr<const Form>> known = earlier | std::ranges::to<std::vector>();
-    std::vector<Pending_form> pending{};
-    std::vector<std::size_t> chosen{};
-    const auto found_at = [&](const Form_key& key) {
-        const auto held = std::ranges::find(known, key.shape, [](const auto& form) static { return form->key.shape; });
-        const auto coming = std::ranges::find(pending, key.shape, [](const Pending_form& form) static { return form.form.key.shape; });
-        return static_cast<std::size_t>(held != known.end() ? held - known.begin() : static_cast<std::ptrdiff_t>(known.size()) + (coming - pending.begin()));
-    };
-    const auto planned = [&](const auto& entry) -> std::expected<void, Failure> {
-        const auto& [index, shape] = entry;
-        const auto at = found_at(shape.key);
-        chosen.push_back(at);
-        const auto formed = [&] {
-            return pend(library, stated[static_cast<std::size_t>(index)], shape).transform_error(placed_at(std::format("shapes[{}]", index))).transform([&](Pending_form made) {
-                const auto same = std::ranges::find_if(known, [&](const auto& form) { return shape.key.topology != 0U && form->key.topology == shape.key.topology && form->refits < most_refits; });
-                made.source = same != known.end() ? *same : nullptr;
-                pending.push_back(std::move(made));
-            });
-        };
-        return at < known.size() + pending.size() ? std::expected<void, Failure>{} : formed();
-    };
-    const auto instanced = [&] -> std::expected<std::shared_ptr<const Rays>, Failure> {
-        known.append_range(pending | std::views::transform([](Pending_form& made) static { return std::make_shared<const Form>(std::move(made.form)); }));
-        Rays rays{.forms = chosen | std::views::transform([&](std::size_t at) { return known[at]; }) | std::ranges::to<std::vector>(), .panes = {}, .instances = {}, .tables = {}, .reached = {}};
-        std::vector<MTLIndirectAccelerationStructureInstanceDescriptor> descriptors{};
-        std::ranges::for_each(std::views::zip(placed, rays.forms), [&](const auto& pair) {
-            const auto& [shape, form] = pair;
-            descriptors.push_back(
-                {.transformationMatrix = std::bit_cast<MTLPackedFloat4x3>(shape.instance.frame),
-                    .options = MTLAccelerationStructureInstanceOptionNone,
-                    .mask = std::numeric_limits<std::uint8_t>::max(),
-                    .intersectionFunctionTableOffset = static_cast<std::uint32_t>(material_ray_kinds * rays.panes.size()),
-                    .userID = 0U,
-                    .accelerationStructureID = form->structure.gpuResourceID});
-            rays.panes.append_range(form->sections | std::views::transform([&](const Section& section) { return shape.surfaces[section.surface]->is_pane(is_sheet(shape.relief)); }));
-            rays.reached.append_range(form->reached);
-            rays.reached.push_back(form->structure);
-        });
-        const auto standing = [&](id<MTLBuffer> table) {
-            MTL4InstanceAccelerationStructureDescriptor* const descriptor = [MTL4InstanceAccelerationStructureDescriptor new];
-            descriptor.instanceDescriptorBuffer = MTL4BufferRange{table.gpuAddress, table.length};
-            descriptor.instanceCount = descriptors.size();
-            descriptor.instanceDescriptorStride = sizeof(MTLIndirectAccelerationStructureInstanceDescriptor);
-            descriptor.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeIndirect;
-            const auto length = [device accelerationStructureSizesWithDescriptor:descriptor].buildScratchBufferSize;
-            return structure_of(library, descriptor).and_then([&](id<MTLAccelerationStructure> structure) {
-                return buffer(library.queue->memory(), length).and_then([&](id<MTLBuffer> scratch) {
-                    auto read = rays.reached;
-                    read.push_back(table);
-                    return library.queue->submit([&](Schedule& schedule) { return schedule.run(structure_built(structure, descriptor, scratch, std::move(read))); }).transform([&] {
-                        rays.instances = structure;
-                        rays.reached.push_back(structure);
-                    });
-                });
-            });
-        };
-        return buffer(library.queue->memory(), std::as_bytes(std::span{descriptors}))
-            .and_then(standing)
-            .and_then([&] { return make_tables(library, placed, rays.forms); })
-            .transform([&](Tables tables) {
-                rays.reached.append_range(tables.reached);
-                rays.tables = std::move(tables);
-                return std::make_shared<const Rays>(std::move(rays));
-            });
-    };
-    return each(std::views::enumerate(placed), planned).and_then([&] { return pending.empty() ? std::expected<void, Failure>{} : build_forms(library, pending); }).and_then(instanced);
-}
-
 // --- [REQUIREMENTS]
 
 auto accepted(const Library& library, const material_shape& shape, const std::string& place) -> std::expected<void, Failure> {
@@ -1107,11 +1037,6 @@ auto flat_bounds(const Placed_shape& placed) -> material_bounds {
     return placed_bounds({.least = stored(-half - simd_float3{0.0F, 0.0F, relief.thickness}), .most = stored(half)}, placed.instance.frame);
 }
 
-auto spread_bounds(std::span<const Placed_shape> placed, const Rays& rays) -> material_bounds {
-    return std::ranges::fold_left(
-        std::views::zip_transform([](const Placed_shape& shape, const auto& form) static { return placed_bounds(form->bounds, shape.instance.frame); }, placed, rays.forms), nowhere, joined);
-}
-
 auto numbered(std::span<const material_shape> stated) -> std::vector<std::size_t> {
     return std::views::indices(stated.size())
            | std::views::transform([=](std::size_t at) { return static_cast<std::size_t>(std::ranges::count(stated.first(at), stated[at].object, &material_shape::object)); })
@@ -1139,14 +1064,75 @@ auto traces_rays(id<MTLDevice> device) -> bool { return device.supportsRaytracin
 
 auto with_rays(Shapes shapes, std::span<const material_shape> stated) -> std::expected<std::shared_ptr<const Shapes>, Failure> {
     const auto library = shapes.library;
-    const auto traced = [&](std::shared_ptr<const Rays> rays) {
-        shapes.bounds = spread_bounds(shapes.placed, *rays);
-        shapes.rays = std::move(rays);
-        shapes.earlier.clear();
-        return std::make_shared<const Shapes>(std::move(shapes));
+    const auto device = library->device();
+    const auto memory = library->queue->memory();
+    std::map<std::uint64_t, std::shared_ptr<const Form>> known{};
+    std::ranges::for_each(shapes.earlier, [&](const auto& form) { known.try_emplace(form->key.shape, form); });
+    std::vector<Pending_form> pending{};
+    const auto planned = [&](const auto& entry) -> std::expected<void, Failure> {
+        const auto& [index, shape] = entry;
+        const auto formed = [&] {
+            return pend(*library, stated[static_cast<std::size_t>(index)], shape).transform_error(placed_at(std::format("shapes[{}]", index))).transform([&](Pending_form made) {
+                const auto same =
+                    std::ranges::find_if(shapes.earlier, [&](const auto& form) { return shape.key.topology != 0U && form->key.topology == shape.key.topology && form->refits < most_refits; });
+                made.source = same != shapes.earlier.end() ? *same : nullptr;
+                pending.push_back(std::move(made));
+            });
+        };
+        return known.try_emplace(shape.key.shape).second ? formed() : std::expected<void, Failure>{};
     };
-    return !traces_rays(library->device()) ? failure(Cause::unsupported, "this device draws one plane alone, as it has no intersection function buffers")
-                                           : make_rays(*library, stated, shapes.placed, shapes.earlier).transform(traced);
+    const auto instanced = [&] {
+        std::ranges::for_each(pending, [&](Pending_form& made) {
+            const auto key = made.form.key.shape;
+            known[key] = std::make_shared<const Form>(std::move(made.form));
+        });
+        Rays rays{};
+        std::vector<MTLIndirectAccelerationStructureInstanceDescriptor> descriptors{};
+        std::ranges::for_each(shapes.placed, [&](const Placed_shape& shape) {
+            const auto& form = rays.forms.emplace_back(known[shape.key.shape]);
+            descriptors.push_back(
+                {.transformationMatrix = std::bit_cast<MTLPackedFloat4x3>(shape.instance.frame),
+                    .options = MTLAccelerationStructureInstanceOptionNone,
+                    .mask = std::numeric_limits<std::uint8_t>::max(),
+                    .intersectionFunctionTableOffset = 0U,
+                    .userID = 0U,
+                    .accelerationStructureID = form->structure.gpuResourceID});
+            rays.reached.append_range(form->reached);
+            rays.reached.push_back(form->structure);
+        });
+        const auto standing = [&](id<MTLBuffer> table) {
+            MTL4InstanceAccelerationStructureDescriptor* const descriptor = [MTL4InstanceAccelerationStructureDescriptor new];
+            descriptor.instanceDescriptorBuffer = MTL4BufferRange{table.gpuAddress, table.length};
+            descriptor.instanceCount = descriptors.size();
+            descriptor.instanceDescriptorStride = sizeof(MTLIndirectAccelerationStructureInstanceDescriptor);
+            descriptor.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeIndirect;
+            const auto length = [device accelerationStructureSizesWithDescriptor:descriptor].buildScratchBufferSize;
+            return structure_of(*library, descriptor).and_then([&](id<MTLAccelerationStructure> structure) {
+                return buffer(memory, length).and_then([&](id<MTLBuffer> scratch) {
+                    auto read = rays.reached;
+                    read.push_back(table);
+                    return library->queue->submit([&](Schedule& schedule) { return schedule.run(structure_built(structure, descriptor, scratch, std::move(read))); }).transform([&] {
+                        rays.instances = structure;
+                        rays.reached.push_back(structure);
+                    });
+                });
+            });
+        };
+        return buffer(memory, std::as_bytes(std::span{descriptors})).and_then(standing).and_then([&] { return make_tables(*library, shapes.placed, rays.forms); }).transform([&](Tables tables) {
+            const auto bounded =
+                std::views::zip_transform([](const Placed_shape& shape, const auto& form) static { return placed_bounds(form->bounds, shape.instance.frame); }, shapes.placed, rays.forms);
+            shapes.bounds = std::ranges::fold_left(bounded, nowhere, joined);
+            rays.reached.append_range(tables.reached);
+            rays.tables = std::move(tables);
+            shapes.rays = std::make_shared<const Rays>(std::move(rays));
+            shapes.earlier.clear();
+            return std::make_shared<const Shapes>(std::move(shapes));
+        });
+    };
+    return valid({{.holds = traces_rays(device), .cause = Cause::unsupported, .reason = "this device draws one plane alone, as it has no intersection function buffers"}})
+        .and_then([&] { return each(std::views::enumerate(shapes.placed), planned); })
+        .and_then([&] { return pending.empty() ? std::expected<void, Failure>{} : build_forms(*library, pending); })
+        .and_then(instanced);
 }
 
 auto formed_shapes(const Library& library, std::span<const material_shape> stated, const std::shared_ptr<const Shapes>& held, std::vector<Held_bake>& bakes, const Progress& progress)
@@ -1219,9 +1205,6 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
             .library = library.shared_from_this(),
             .placed = std::move(shapes),
             .edit = edit,
-            .plane = {},
-            .bounds = {},
-            .rays = {},
             .earlier = former.transform([](const Shapes& before) static { return before.rays ? before.rays->forms : before.earlier; }).value_or(std::vector<std::shared_ptr<const Form>>{})
         };
         const auto level = [&](Tables tables) {
@@ -1241,7 +1224,7 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
         return std::move(shapes).and_then(
             [&](std::vector<Placed_shape> made) { return std::ranges::equal(standing, made, stands) ? std::expected<std::shared_ptr<const Shapes>, Failure>{held} : assembled(std::move(made)); });
     };
-    return stated.empty() || stated.size() > UINT32_MAX / material_ray_kinds ? failure(Cause::invalid, "a scene needs one or more shapes") : formed();
+    return stated.empty() || !std::in_range<std::uint32_t>(stated.size()) ? failure(Cause::invalid, "a scene needs one or more shapes") : formed();
 }
 
 // --- [LIGHTING]
@@ -1446,11 +1429,7 @@ auto make_lighting(const Library& library, const material_light_rig& wanted, con
         Storing storing{.memory = library.queue->memory()};
         const auto map = [&](std::uint32_t side, std::size_t levels) { return storing.image({.format = MTLPixelFormatRGBA32Float, .extent = square(side), .levels = levels}); };
         const Surrounding_maps maps{
-            .key = surroundings,
-            .panorama = borrowed(rig.panorama),
-            .sun = std::nullopt,
-            .radiance = map(rig.side, static_cast<std::size_t>(std::bit_width(rig.side))),
-            .filtered = map(rig.filtered_side, filtered_levels)
+            .key = surroundings, .panorama = borrowed(rig.panorama), .radiance = map(rig.side, static_cast<std::size_t>(std::bit_width(rig.side))), .filtered = map(rig.filtered_side, filtered_levels)
         };
         return std::move(storing.outcome).and_then([&] { return surround(library, rig, maps); });
     };
@@ -1464,7 +1443,6 @@ auto make_lighting(const Library& library, const material_light_rig& wanted, con
             .sources = rows_of(rig.emitters) | std::views::transform([](const lamp_emitter& emitter) static {
                 return lamp_source{.emitter = emitter, .rendering = shading_lamp_rendering(emitter)};
             }) | std::ranges::to<std::vector>(),
-            .textures = {},
             .reached = {maps.radiance, maps.filtered},
             .maps = maps,
             .environment = {.radiance = {handle(maps.radiance)}, .filtered = {handle(maps.filtered)}, .turn = rig.turn, .gain = rig.gain}
@@ -1583,23 +1561,14 @@ auto planes_of(const material_picture& picture) -> std::array<id<MTLTexture> _Nu
     return planes;
 }
 
-auto traced_kernel() -> Kernel { return {.name = "material_traced", .reachable = {"material_path_opening", "material_shadow_cutout", "material_shadow_pane"}}; }
+auto tracing(std::string kernel) -> Kernel { return {.name = std::move(kernel), .reachable = {"material_opening"}}; }
 
-auto shaded_kernel() -> Kernel { return {.name = "material_shaded", .reachable = {"material_path_opening"}}; }
-
-auto openings_of(const Library& library, const Rays& rays, const Kernel& kernel, const Progress& progress) -> std::expected<id<MTLBuffer>, Failure> {
-    const auto tabled = [&](id<MTLComputePipelineState> pipeline) -> std::expected<id<MTLBuffer>, Failure> {
-        const auto entries =
-            kernel.reachable | std::views::transform([&](const std::string& name) { return [pipeline functionHandleWithName:@(name.c_str())].gpuResourceID; }) | std::ranges::to<std::vector>();
-        const auto table =
-            rays.panes
-            | std::views::transform([&](bool clear) { return std::array<MTLResourceID, material_ray_kinds>{entries.front(), entries[std::min(clear ? 2UZ : 1UZ, entries.size() - 1U)]}; })
-            | std::views::join
-            | std::ranges::to<std::vector>();
-        const bool linked = std::ranges::all_of(entries, [](MTLResourceID entry) static { return std::bit_cast<std::uint64_t>(entry) != 0U; });
-        return linked ? buffer(library.queue->memory(), std::as_bytes(std::span{table})) : failure(Cause::unsupported, "a kernel of the scene links no openings");
-    };
-    return library.queue->prepare(std::span{&kernel, 1UZ}, data::outcomes::borrowed(progress.cancelled)).and_then([&] { return library.queue->pipeline(kernel); }).and_then(tabled);
+auto openings_of(const Library& library, const Kernel& kernel, const Progress& progress) -> std::expected<id<MTLBuffer>, Failure> {
+    const auto& queue = *library.queue;
+    return queue.prepare(std::span{&kernel, 1UZ}, data::outcomes::borrowed(progress.cancelled)).and_then([&] { return queue.pipeline(kernel); }).and_then([&](id<MTLComputePipelineState> pipeline) {
+        const auto opening = [pipeline functionHandleWithName:@"material_opening"].gpuResourceID;
+        return std::bit_cast<std::uint64_t>(opening) != 0U ? buffer(queue.memory(), bytes(opening)) : failure(Cause::unsupported, "a kernel of the scene links no opening");
+    });
 }
 
 auto arguments_of(const Drawing& drawing, const material_path_view& view, id<MTLBuffer> _Nullable openings, id<MTLBuffer> _Nullable held) -> std::vector<Argument> {
@@ -1638,7 +1607,7 @@ auto shade(const Drawing& drawing,
         view.rounds = rounds;
         const auto& lens = view.view.camera.lens;
         return schedule.run(Pass{
-            .kernel = openings != nil ? shaded_kernel() : Kernel{.name = "material_shaded_plane"},
+            .kernel = openings != nil ? tracing("material_shaded") : Kernel{.name = "material_shaded_plane"},
             .grid = MTLSizeMake(lens.width, lens.height, 1U),
             .textures = planes,
             .arguments = arguments_of(drawing, view, openings, corners),
@@ -1669,7 +1638,7 @@ auto trace(Drawing& drawing, Schedule& schedule, const material_path_view& first
         view.round = static_cast<std::uint32_t>(index % rounds);
         view.rounds = static_cast<std::uint32_t>(rounds);
         return schedule.run(Pass{
-            .kernel = traced_kernel(),
+            .kernel = tracing("material_traced"),
             .grid = MTLSizeMake(lens.width, std::min(rows, height - row), 1U),
             .origin = MTLSizeMake(0U, row, 0U),
             .textures = planes,
@@ -2111,7 +2080,7 @@ auto render(material_scene& scene,
     const bool traced = takes(shots, material_method_traced);
     const bool guided = std::ranges::any_of(planes | std::views::drop(first_guide), [](id<MTLTexture> plane) static { return plane != nil; });
     const auto shades = [&](const material_shot& shot) { return (takes_rays(shot) || !shapes->plane) && (guided || shot.sampling.method != material_method_traced); };
-    const auto lined = [&](const Kernel& kernel, bool needed) { return needed ? openings_of(library, *shapes->rays, kernel, progress) : std::expected<id<MTLBuffer>, Failure>{nil}; };
+    const auto lined = [&](const Kernel& kernel, bool needed) { return needed ? openings_of(library, kernel, progress) : std::expected<id<MTLBuffer>, Failure>{nil}; };
     const auto drawn = [&](Lamps lamps, id<MTLBuffer> _Nullable traced_openings, id<MTLBuffer> _Nullable shaded_openings) -> std::expected<void, Failure> {
         const auto stream = scene.picture(radiance, follows);
         const std::unique_lock turn{stream->turn};
@@ -2162,8 +2131,8 @@ auto render(material_scene& scene,
             .and_then(kept);
     };
     return lamps_of(*lighting, shapes->bounds, library.queue->memory()).and_then([&](Lamps lamps) {
-        return lined(traced_kernel(), traced || takes(shots, material_method_denoised)).and_then([&](id<MTLBuffer> _Nullable traced_openings) {
-            return lined(shaded_kernel(), std::ranges::any_of(shots, shades)).and_then([&](id<MTLBuffer> _Nullable shaded_openings) {
+        return lined(tracing("material_traced"), traced || takes(shots, material_method_denoised)).and_then([&](id<MTLBuffer> _Nullable traced_openings) {
+            return lined(tracing("material_shaded"), std::ranges::any_of(shots, shades)).and_then([&](id<MTLBuffer> _Nullable shaded_openings) {
                 return drawn(std::move(lamps), traced_openings, shaded_openings);
             });
         });
