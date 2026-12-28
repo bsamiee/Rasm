@@ -68,11 +68,11 @@ internal sealed class CommandScope {
         });
 
     internal IO<MPSImage> Wrap(IMTLTexture texture)
-        => IO.lift(() => Owned(new MPSImage(texture, texture.PixelFormat switch {
+        => IO.lift(() => PixelExtent.Validated((int)texture.Width, (int)texture.Height).Bind(TexturePool.Bounded).Map(_ => Owned(new MPSImage(texture, texture.PixelFormat switch {
             MTLPixelFormat.R32Float or MTLPixelFormat.R16Float => 1u,
             MTLPixelFormat.RG32Float or MTLPixelFormat.RG16Float => 2u,
             _ => 4 * texture.ArrayLength,
-        })));
+        }))));
 
     private T Owned<T>(T image) where T : MPSImage {
         _images.Add(image);

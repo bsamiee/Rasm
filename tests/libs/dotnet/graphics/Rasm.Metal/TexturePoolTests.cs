@@ -20,25 +20,27 @@ public sealed class TexturePoolTests(TestHost host) {
     // --- [LEASES]
 
     [Theory]
-    [InlineData(TexturePool.MaximumExtent + 1, 2)]
-    [InlineData(2, TexturePool.MaximumExtent + 1)]
-    public void LeasingRefusesEitherAxisBeyondTheTextureLimit(int width, int height) {
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LeasingRefusesEitherAxisBeyondTheTextureLimitOfTheGpu(bool tall) {
         using TexturePool pool = new(host.Device);
-        TextureShape shape = new(PixelExtent.Validated(width, height).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        PixelExtent wide = PixelExtent.Validated(pool.LargestSide + 1, 2).ThrowIfFail();
+        TextureShape shape = new(tall ? wide.Transposed : wide, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
 
         Expect.FailedReason(pool.Leased(shape), MetalReason.Oversize);
     }
 
     [Theory]
-    [InlineData(TexturePool.MaximumExtent, 2)]
-    [InlineData(2, TexturePool.MaximumExtent)]
-    public void LeasingAcceptsEitherAxisAtTheTextureLimit(int width, int height) {
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LeasingAcceptsEitherAxisAtTheTextureLimitOfTheGpu(bool tall) {
         using TexturePool pool = new(host.Device);
-        TextureShape shape = new(PixelExtent.Validated(width, height).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        PixelExtent wide = PixelExtent.Validated(pool.LargestSide, 2).ThrowIfFail();
+        TextureShape shape = new(tall ? wide.Transposed : wide, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
 
         using TextureLease lease = pool.Leased(shape).ThrowIfFail();
 
-        Assert.Equal(((nuint)width, (nuint)height), (lease.Texture.Width, lease.Texture.Height));
+        Assert.Equal(((nuint)shape.Extent.Width, (nuint)shape.Extent.Height), (lease.Texture.Width, lease.Texture.Height));
     }
 
     [Fact]
