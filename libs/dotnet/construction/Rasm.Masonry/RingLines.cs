@@ -38,8 +38,8 @@ internal sealed class RingLines {
     public RingLines(ArchShape shape, ArchRing ring) {
         (_profile, _aim, _corner) = (shape.Profile, shape.Type.Aim(ring.Slope), ring.Corner);
         ProfileLine line = _profile.Bedding;
-        _sides = (new(line, true, ring.Level), new(line, false, ring.Level));
-        Complex sum = line.Normal(1d, true) + line.Normal(1d, false);
+        _sides = (new(line, left: true, ring.Level), new(line, left: false, ring.Level));
+        Complex sum = line.Normal(1d, left: true) + line.Normal(1d, left: false);
         _axis = Complex.Abs(sum) > ArchProfile.Tolerance ? sum / Complex.Abs(sum) : Complex.ImaginaryOne;
         _soffit = _profile is { Foiled: true, Line.Level: ProfileLine.Struck { Half: var arcs } } ? Foiled(arcs, ring.Count) : identity;
         _edges = new ConcurrentLruBuilder<RingDistance, Edge>().WithCapacity(3 * ring.Orders.Sum(static order => order.Headers) + 3).WithAtomicGetOrAdd().Build();
@@ -157,8 +157,8 @@ internal sealed class RingLines {
     public (double Girth, Func<double, RingBed> At) Beds(RingDistance distance) {
         Edge edge = EdgeAt(distance);
         (Complex crown, double apex) = (_profile.Bedding.At(1d), edge.End / 2d);
-        (double left, Func<double, RingBed> before) = Counted(true);
-        (double right, Func<double, RingBed> after) = Counted(false);
+        (double left, Func<double, RingBed> before) = Counted(left: true);
+        (double right, Func<double, RingBed> after) = Counted(left: false);
         double girth = left + right;
         return (girth, laid => laid <= left ? before(laid) : after(girth - laid));
 
@@ -257,8 +257,8 @@ internal sealed class RingLines {
         Complex crown = line.At(1d);
         bool point = _profile.Pointed && _aim.IsNone;
         double middle = point && distance.Crown > 0d ? 2d : 1d;
-        Func<double, Complex> before = EdgeOf(true);
-        Func<double, Complex> after = EdgeOf(false);
+        Func<double, Complex> before = EdgeOf(left: true);
+        Func<double, Complex> after = EdgeOf(left: false);
         Seq<double> cuts = middle is 2d ? joins.Add(1d) : joins;
         return point && distance.Crown < 0d ? Inset() : new(None, along => along <= middle ? before(along) : after(2d * middle - along),
             2d * middle, (cuts.Add(middle) + cuts.Rev().Map(join => 2d * middle - join)).Strict());

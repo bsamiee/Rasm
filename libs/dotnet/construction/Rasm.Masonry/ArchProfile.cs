@@ -29,7 +29,7 @@ public sealed record ArchProfile(
 
     public bool Foiled => Enclosing.IsSome;
 
-    public bool Pointed => Complex.Abs(Bedding.Normal(1d, true) - Bedding.Normal(1d, false)) > 2d * Tolerance;
+    public bool Pointed => Complex.Abs(Bedding.Normal(1d, left: true) - Bedding.Normal(1d, left: false)) > 2d * Tolerance;
 
     public double Thickest => ThickestBetween(0d, 2d);
 
@@ -289,7 +289,7 @@ public closed class ProfileLine {
             Complex.ImaginaryOne * (Slope is 0d ? direction : direction / Complex.Abs(direction)), Slope is 0d ? arc : None);
     }
 
-    public (Complex Point, Complex Outward, Option<int> Arc) Bed(double along) => along <= 1d ? Side(along, true) : Side(2d - along, false);
+    public (Complex Point, Complex Outward, Option<int> Arc) Bed(double along) => along <= 1d ? Side(along, left: true) : Side(2d - along, left: false);
 
     public Complex At(double along) => Bed(along).Point;
 

@@ -321,7 +321,7 @@ public sealed class RingSection {
 
     public Seq<Complex> Outline(double floor) {
         double sill = Profile.Line.Floor(floor);
-        Seq<Complex> whole = (Profile.Line.Sampled() + Jamb(false).Rev() + Roof.Rev() + Jamb(true) + Profile.Line.At(0d)).Strict();
+        Seq<Complex> whole = (Profile.Line.Sampled() + Jamb(left: false).Rev() + Roof.Rev() + Jamb(left: true) + Profile.Line.At(0d)).Strict();
         return Ends.Left.IsNone && Ends.Right.IsNone ? whole : BetweenPiers(new ArcPolygon(whole.Init.Map(static at => new ArcVertex(at)).Strict()), Drawn).Flattened(Drawn)[0];
 
         Seq<Complex> Jamb(bool left) {
@@ -371,7 +371,7 @@ public sealed class RingSection {
             return new(floor < foot.Imaginary - ArchProfile.Tolerance ? JambAt(floor, left) : foot);
         }
 
-        return new ArcPolygon((Seq(Sill(true), Sill(false))
+        return new ArcPolygon((Seq(Sill(left: true), Sill(left: false))
             + (_stepped ? Rim(tolerance) : RoofParts.Rev().Bind(part => Back(part.From, part.To, part.Raised, tolerance)))).Strict()).Inflated(joint);
     }
 
@@ -419,7 +419,7 @@ public sealed class RingSection {
             : key.Match(
                 Some: middle => {
                     int stone = middle - _steps;
-                    return Flank(Beds[stone], true) + Flank(Beds[Ring.Count - stone], false);
+                    return Flank(Beds[stone], left: true) + Flank(Beds[Ring.Count - stone], left: false);
 
                     Seq<MasonryUnit> Flank(double station, bool left) {
                         double side = _lines.Laid(course.Headers[0].Low, station);
