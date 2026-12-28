@@ -77,6 +77,23 @@ typedef struct SUBJECT(age) material_fronts {
 #endif
 } material_fronts;
 
+typedef struct SUBJECT(form) material_round_body {
+    packed_float3 axis PARAMETER(parameter_unit_meter, -1000000.0F, 1000000.0F, "Any point on the upright axis of a round body, as a column, a trunk or a pot, in the coordinates of the object");
+    float girth PARAMETER(parameter_unit_meter,
+        0.0F,
+        1000.0F,
+        "Distance around it where what grows is laid out, which closes there and spreads or crowds where the body widens or narrows. 0 for a wall and any body with flat sides") USUAL(0.3F, 6.0F);
+#ifdef __METAL_VERSION__
+    struct Around {
+        Dual<2> place MEANING("Meters around the girth, to the right for someone who faces the body");
+        float scale MEANING("Meters around the body here for each of those");
+    };
+
+    auto around(const Surface_state held) const -> Around;
+#endif
+} material_round_body;
+
+static_assert(sizeof(material_round_body) == 16U);
 static_assert(sizeof(nucleation_sites) == 24U && alignof(nucleation_sites) == 4U);
 static_assert(sizeof(material_preference) == 56U && sizeof(material_line_source) == 144U && sizeof(material_fronts) == 320U && alignof(material_fronts) == 8U);
 
@@ -255,6 +272,17 @@ struct Front_ground {
     const auto& around = held.surroundings;
     const float3 gravity = surface_axes(held.site) * (around.facing * float3(1.0F, 1.0F, -1.0F));
     return {around.contact_height < FLT_MAX ? around.contact_height : foot - metal::dot(held.site.point, gravity), -held.site.differential(gravity)};
+}
+
+[[gnu::always_inline]] inline auto material_round_body::around(const Surface_state held) const -> Around {
+    const float3 up = surface_axes(held.site) * (held.surroundings.facing * float3(-1.0F, -1.0F, 1.0F));
+    const float3 out = held.site.point - float3(axis);
+    const float3 level = out - up * metal::dot(out, up);
+    const float3 first = shading::orthogonal_tangent(up);
+    const float3 onward = metal::cross(up, level);
+    const float turned = metal::precise::atan2(metal::dot(level, metal::cross(up, first)), metal::dot(level, first));
+    const float rate = safe_div(girth, math_tau * metal::length_squared(level));
+    return {Dual<2>(girth / math_tau * turned, held.site.differential(onward * rate)), safe_div(math_tau * metal::length(level), girth)};
 }
 
 // --- [PREFERENCE]

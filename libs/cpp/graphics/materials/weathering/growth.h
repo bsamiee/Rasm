@@ -165,6 +165,7 @@ static_assert(sizeof(material_cover) == 592U && sizeof(material_growth) == 640U 
 typedef struct SUBJECT(pattern) material_vine_paths {
     float foot PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the line the stems start from, from the origin of the material along gravity, where no object states what it stands on");
     float start PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance to the right of the origin at which the wall of the first plant begins");
+    material_round_body column MEANING("A column or a trunk they climb, whose way around counts in place of the way across a wall, from the side its first level axis points to");
     uint32_t plants PARAMETER(parameter_unit_one, 0U, 65536U, "Plants side by side from there, as one at the corner of a house, 0 where they follow one another all along") USUAL(0U, 12U);
     float spacing PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Distance between two plants, each branching out over that width of wall") USUAL(0.1F, 3.0F) PER_SURFACE;
     float forking PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance a stem climbs before it forks, 0 for stems that never do") USUAL(0.2F, 1.5F) PER_SURFACE;
@@ -208,7 +209,7 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     STAGE
 } material_vines;
 
-static_assert(sizeof(material_vine_paths) == 132U && sizeof(material_vine_reading) == 132U);
+static_assert(sizeof(material_vine_paths) == 148U && sizeof(material_vine_reading) == 148U);
 
 #ifdef __METAL_VERSION__
 
@@ -491,9 +492,14 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
     const auto grown = [&] {
         const Ground_frame frame = Ground_frame::of(held);
         const Repeating_lattice strips = repeating(metal::float2x2(float2(spacing, 0.0F), float2(0.0F)), held.period, metal::precise::atan2(frame.pull[0].y, frame.pull[0].x));
-        const int count = strips.columns();
+        const bool round = column.girth > 0.0F;
+        const int count = round ? metal::max(int(metal::rint(column.girth / spacing)), 1) : strips.columns();
+        const float pitch = round ? column.girth / float(count) : spacing;
+        const auto flat = [&] { return material_round_body::Around{held.site.along(frame.axes * float3(strips.stated[0].x, strips.stated[1].x, 0.0F)), 1.0F}; };
+        const material_round_body::Around there = round ? column.around(held) : flat();
+        const float scale = there.scale;
         const float turned = metal::dot(held.shape(reach).slope, held.surroundings.along_gravity(float2(1.0F, 0.0F)));
-        const Dual<2> place = held.site.along(frame.axes * float3(strips.stated[0].x, strips.stated[1].x, 0.0F)) + (pull * turned - start);
+        const Dual<2> place = there.place + (pull * turned - start) / scale;
         const float times = safe_div(climbed.value, forking);
         const int fork = int(metal::min(uint(times), metal::min(forks, uint(material_vine_forks))));
         const float along = metal::saturate(times - float(fork));
@@ -502,14 +508,14 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
             const int first = strip >> after;
             return pcg(uint4(as_type<uint>(strip - (first - wrapped_index(first, count)) * (1 << after)), uint(after), seed, 0U));
         };
-        const auto middle = [&](const int strip, const int after) { return (float(strip) + 0.5F + wander * (unit_draws(words(strip, after)).x - 0.5F)) * metal::ldexp(spacing, -after); };
-        const int parent = int(metal::floor(metal::ldexp(place.value / spacing, metal::max(fork - 1, 0)))) - 1;
+        const auto middle = [&](const int strip, const int after) { return (float(strip) + 0.5F + wander * (unit_draws(words(strip, after)).x - 0.5F)) * metal::ldexp(pitch, -after); };
+        const int parent = int(metal::floor(metal::ldexp(place.value / pitch, metal::max(fork - 1, 0)))) - 1;
         return fold(Steps<6U>(fork > 0 ? 6U : 3U), metal::array<Stem, 2>{}, [&](const uint index, const metal::array<Stem, 2> best) {
             const int strip = fork > 0 ? 2 * (parent + int(index >> 1U)) + int(index & 1U) : parent + int(index);
             const float own = middle(strip, fork);
             const float from = fork > 0 ? middle(strip >> 1, fork - 1) : own;
-            const float lean = (own - from) * 30.0F * bump * bump * safe_div(1.0F, forking);
-            const bool stands = plants == 0U || uint(strip >> fork) < plants;
+            const float lean = (own - from) * 30.0F * bump * bump * safe_div(1.0F, forking) * scale;
+            const bool stands = plants == 0U || uint(wrapped_index(strip >> fork, count)) < plants;
             const Climb climb = fold(Steps<material_vine_forks + 1U>(uint(fork) + 1U), Climb{planted, 0.0F, stands}, [&](const uint step, const Climb before) {
                 const int after = int(step);
                 const int passed = strip >> (fork - after);
@@ -523,7 +529,7 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
                 return Climb{cut > 0.0F && fresh > 0.0F && fresh <= length ? metal::min(left, cut - fresh * slowness) : left, slowness, before.alive && (!second || draws.w < branching)};
             });
             const float width = tip + thickening * climb.years;
-            const Dual<2> across = (place - climbed.mapped(metal::mix(from, own, smootherstep(along)), lean)) * metal::rsqrt(1.0F + lean * lean);
+            const Dual<2> across = (place * scale - climbed.mapped(metal::mix(from, own, smootherstep(along)) * scale, lean)) * metal::rsqrt(1.0F + lean * lean);
             const float outside = metal::abs(across.value) - 0.5F * width;
             const auto ranked = [&]() -> metal::array<Stem, 2> {
                 const Stem stem{climbed, across, climbed.mapped(climb.years, -climb.slowness), width, lean, outside, words(strip >> fork, 0).x};
