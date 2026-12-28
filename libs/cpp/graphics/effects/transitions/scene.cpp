@@ -127,6 +127,7 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
     const auto side = scene.frame.side > 0.0F ? scene.frame.side : 1.0F;
     const auto unit = 0.5F * side / std::min(extent.x, extent.y);
     const auto reach = std::hypot((unit * extent.x) + std::abs(cracks.center.x), (unit * extent.y) + std::abs(cracks.center.y));
+    const auto duration = scene.timing.seconds * (settings.time_scale > 0.0F ? settings.time_scale : 1.0F);
     const auto opening = field_star_crack_opening(&cracks);
     const auto parts = [&](std::uint32_t radials) {
         const auto octave = [&](float distance) { return std::log(std::max(distance / cracks.first, 1.0F)) / std::log(cracks.growth); };
@@ -171,7 +172,9 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
                         .pieces = shards.asked,
                         .count = shards.held,
                         .across = (request.width + effect_transition_limit_tile - 1U) / effect_transition_limit_tile,
-                        .stand = 0.0F},
+                        .stand = 0.0F,
+                        .duration = duration,
+                        .pace = settings.crack_speed > 0.0F ? 1.0F / settings.crack_speed : settings.rupture * duration / reach},
                 .struck = settings.bounce > 0.0F ? static_cast<std::uint32_t>(scene.timing.progress * static_cast<float>(settings.steps)) : 0U
             };
             breakage.still.frame.index = 0U;
@@ -185,7 +188,7 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
 
 auto stand_at(const Breakage& breakage, std::uint32_t strikes) -> effect_transition_shard_grid {
     auto grid = breakage.grid;
-    grid.stand = static_cast<float>(strikes) * breakage.still.timing.seconds / static_cast<float>(breakage.settings.steps);
+    grid.stand = static_cast<float>(strikes) * grid.duration / static_cast<float>(breakage.settings.steps);
     return grid;
 }
 

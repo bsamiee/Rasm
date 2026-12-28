@@ -324,12 +324,14 @@ typedef struct SUBJECT(motion) effect_transition_shatter {
     float concentration PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far they draw in to the place struck, which leaves small shards there and large ones far away");
     float energy PARAMETER(parameter_unit_joule, 0.0F, 1000.0F, "Energy of the blow that goes into cracks. More of it makes more and smaller pieces") USUAL(0.2F, 5.0F);
     float toughness PARAMETER(parameter_unit_joule_per_square_meter, 0.1F, 10000.0F, "Energy a square meter of crack takes. 8 for glass, 100 for acrylic") USUAL(4.0F, 200.0F);
+    float time_scale PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Seconds of fracture and flight in one second of playback. Zero keeps real time");
+    float crack_speed PARAMETER(parameter_unit_meter_per_second, 0.0F, 10000.0F, "Speed of the crack from the blow. Zero uses the rupture share");
     float rupture PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the transition the cracks take to reach the farthest corner");
     float hold PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Longest share of the transition a cracked piece still clings");
     float settle PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Angle by which clinging pieces lean once cracked");
     float reach PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance from the point struck over which the speed of the pieces halves");
     float tumble PARAMETER(parameter_unit_radian_per_second, 0.0F, 100.0F, "Fastest turning of a piece");
-    float gravity PARAMETER(parameter_unit_meter_per_second_squared, 0.0F, 100.0F, "Pull downward, raised for pieces that would not leave the frame in time");
+    float gravity PARAMETER(parameter_unit_meter_per_second_squared, 0.0F, 100.0F, "Pull downward during flight");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance of the second picture behind the pane");
     float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, 100.0F, "Speed of the pieces at the point struck");
     float push PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the speed toward the viewer, the rest leaving along the pane");
@@ -374,7 +376,7 @@ static_assert(sizeof(effect_transition_curtain) == 24U && alignof(effect_transit
 static_assert(sizeof(effect_transition_melt) == 16U && alignof(effect_transition_melt) == 4U);
 static_assert(sizeof(effect_transition_genie) == 40U && alignof(effect_transition_genie) == 4U);
 static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_transition_container) == 16U);
-static_assert(sizeof(effect_transition_shatter) == 132U && alignof(effect_transition_shatter) == 4U);
+static_assert(sizeof(effect_transition_shatter) == 140U && alignof(effect_transition_shatter) == 4U);
 static_assert(sizeof(effect_transition) == 1104U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 960U);
 
 #undef COSTS

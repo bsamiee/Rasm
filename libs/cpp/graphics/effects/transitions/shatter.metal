@@ -209,7 +209,6 @@ struct Contact {
     constexpr float latest = 0.9F;
     const uint index = grid_index().x;
     const bool formed = index < sums[grid.pieces];
-    const effect_transition_timing& timing = scene.timing;
     const Broken_pane pane = Broken_pane::of(scene, settings, density, grid.extent);
     const Shard_part part = pane.part(formed ? places[index] : 0U);
     const float2 home = part.home + pane.origin;
@@ -219,17 +218,14 @@ struct Contact {
     const bool bears = part.outline.along(true, [&](const bool held, const float2 from, const float2 to) { return held && wedge(to - from, part.home - from) >= 0.0F; });
 
     const float4 chance = unit_draws(part.body, 2U);
-    const float duration = timing.seconds;
     const float distance = metal::length(part.home);
     const float share = metal::min(distance / pane.reach(), 1.0F);
-    const float cracked = settings.rupture * share;
-    const float release = duration * (cracked + metal::min(settings.hold, metal::max(latest - cracked, 0.0F)) * chance.x * metal::min(share + chance.y, 1.0F));
+    const float arrival = grid.pace * distance;
+    const float hold = metal::min(settings.hold * grid.duration, metal::max(latest * grid.duration - arrival, 0.0F));
+    const float release = arrival + hold * chance.x * metal::min(share + chance.y, 1.0F);
     const float2 outward = safe_normalize(part.home);
     const float speed = settings.speed * metal::exp2(-distance / settings.reach) * metal::mix(speed_spread.x, speed_spread.y, chance.z);
     const float3 velocity = speed * float3(outward * metal::sqrt(1.0F - settings.push * settings.push), settings.push);
-    const float flight = duration - release;
-    const float farther = 1.0F + scene.camera.perspective / short_side(scene) * metal::max(-velocity.z * flight, 0.0F);
-    const float drop = metal::max((pane.half_size.y + part.size) * farther - home.y - velocity.y * flight, 0.0F);
     const float3 levered = float3(-outward.y, outward.x, 0.0F) * (velocity.z * M_LN2_F / settings.reach);
     const float3 thrown = settings.tumble * (2.0F * unit_draws(part.body, 3U).xyz - 1.0F);
     const auto corner = [&](const uint at) { return packed_float2(part.outline.corners[at] - part.home); };
@@ -240,7 +236,7 @@ struct Contact {
         radius,
         part.size,
         release,
-        metal::max(settings.gravity, safe_div(2.0F * drop, flight * flight)),
+        settings.gravity,
         part.outline.count,
         part.outline.cracked,
         part.body,
@@ -260,7 +256,7 @@ struct Contact {
     constexpr float coplanar = 0.1F;
     constexpr float friction = 0.4F;
     const uint index = grid_index().x;
-    const float end = grid.stand + scene.timing.seconds / float(settings.steps);
+    const float end = grid.stand + grid.duration / float(settings.steps);
     const auto loose = [&](const device effect_transition_shard& shard) { return metal::max(end - metal::max(grid.stand, shard.release), 0.0F); };
     const device effect_transition_shard& shard = shards[index];
     const bool flies = shard.radius > 0.0F && loose(shard) > 0.0F;
@@ -325,7 +321,7 @@ struct Contact {
     const uint first = lanes * index.z;
     const uint held = fold(Steps<lanes>(metal::subsat(grid.count, first)), 0U, [&](const uint bit, const uint mask) {
         const uint number = first + bit;
-        const auto near = [&] { return reaches(Shard_instance::at(shards, poses, number, scene, grid.stand, (exposed - timing.progress) * timing.seconds).bounds()); };
+        const auto near = [&] { return reaches(Shard_instance::at(shards, poses, number, scene, grid, (exposed - timing.progress) * grid.duration).bounds()); };
         return shards[number].radius > 0.0F && near() ? mask | (1U << bit) : mask;
     });
     tiles[(index.y * grid.across + index.x) * ((grid.count + lanes - 1U) / lanes) + index.z] = held;

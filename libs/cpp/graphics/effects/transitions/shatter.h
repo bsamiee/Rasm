@@ -8,6 +8,7 @@
 #include "exposure.h"
 #include "fronts.h"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/random/hash.h"
 #include "solids.h"
@@ -22,7 +23,7 @@ typedef struct effect_transition_shard {
     float radius MEANING("Farthest corner from the middle, 0 for no part");
     float size MEANING("Farthest the whole shard reaches from the point it turns about");
     float release MEANING("Seconds until it comes loose");
-    float fall MEANING("Pull downward that brings it out of the frame in time, in meters a second squared");
+    float fall MEANING("Pull downward, in meters a second squared");
     uint32_t corners;
     uint32_t cracked MEANING("Edges that lie on a crack, a bit each");
     uint32_t body MEANING("Number the parts of one shard share");
@@ -48,13 +49,15 @@ typedef struct effect_transition_shard_grid {
     uint32_t pieces MEANING("Pieces the cracks or the sites are asked for");
     uint32_t count MEANING("Places for those that exist");
     uint32_t across MEANING("Tiles in a row of the output");
-    float stand MEANING("Seconds into the transition at which the poses stand");
+    float stand MEANING("Physical seconds at which the poses stand");
+    float duration MEANING("Physical seconds of fracture and flight");
+    float pace MEANING("Seconds a crack takes to travel a meter");
 } effect_transition_shard_grid;
 
 static_assert(sizeof(effect_transition_shard) == 112U && alignof(effect_transition_shard) == 4U);
 static_assert(sizeof(effect_transition_shard_pose) == 52U && alignof(effect_transition_shard_pose) == 4U);
 static_assert(sizeof(effect_transition_shard_layer) == 24U && alignof(effect_transition_shard_layer) == 4U);
-static_assert(sizeof(effect_transition_shard_grid) == 32U && alignof(effect_transition_shard_grid) == 8U);
+static_assert(sizeof(effect_transition_shard_grid) == 40U && alignof(effect_transition_shard_grid) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -95,11 +98,11 @@ struct Shard_instance {
         const device effect_transition_shard_pose* const poses,
         const uint index,
         const effect_transition_scene& scene,
-        const float stand,
+        const effect_transition_shard_grid grid,
         const float2 moments) -> Shard_instance {
         const device effect_transition_shard* const shard = shards + index;
-        const float loose = scene.timing.progress * scene.timing.seconds - shard->release;
-        const float2 flights = metal::max(loose + moments, 0.0F) - metal::max(stand - shard->release, 0.0F);
+        const float loose = scene.timing.progress * grid.duration - shard->release;
+        const float2 flights = metal::max(loose + moments, 0.0F) - metal::max(grid.stand - shard->release, 0.0F);
         const float duration = flights.y - flights.x;
         return {
             .shard = shard,
@@ -238,15 +241,19 @@ struct Shard_pane {
         const device effect_transition_shard& shard = *piece.shard;
         const bool faced = hit.face < 2U;
         const float2 origin(settings.cracks.center);
-        const float running = settings.rupture * scene.timing.seconds / metal::length(at.half_size() + metal::abs(origin));
         const float2 pane = piece.source(found.point, hit.face);
-        const float opening = piece.loose > 0.0F ? 1.0F : ramp(at.progress * scene.timing.seconds - running * metal::distance(pane, origin), running * at.step().y);
+        const float opening = piece.loose > 0.0F ? 1.0F : ramp(at.progress * grid.duration - grid.pace * metal::distance(pane, origin), grid.pace * at.step().y);
         const float3 rim = fold(Steps<effect_transition_limit_corners>(shard.corners), float3(0.0F, 0.0F, INFINITY), [&](const uint side, const float3 held) {
             const float4 edge = piece.edge(side);
             const float inside = edge.z - metal::dot(edge.xy, pane - float2(shard.home));
             return inside < held.z && edge.w > 0.0F ? float3(edge.xy, inside) : held;
         });
-        const float width = stock.bevel;
+        const auto chipped_width = [&] {
+            const float scale = metal::max(stock.fiber, at.step().y);
+            const float noise = fbm(pane / scale, {.detail = 0.0F, .roughness = 0.5F, .lacunarity = 2.0F}, scene.frame.seed, at.step().y / scale);
+            return metal::max(stock.bevel + stock.raggedness * metal::clamp(noise, -1.0F, 1.0F), 0.0F);
+        };
+        const float width = stock.raggedness > 0.0F && rim.z < stock.bevel + stock.raggedness ? chipped_width() : stock.bevel;
         const float chipped = opening * ramp(width - rim.z, width) * float(width > 0.0F && faced);
         const float2 lean = 2.0F * settings.settle * opening * (unit_draws(shard.body, 1U).xy - 0.5F);
         const float3 surface = faced ? metal::normalize(hit.normal + piece.turned(float3(rim.xy * chipped + lean, 0.0F))) : hit.normal;
@@ -276,8 +283,8 @@ struct Shard_pane {
         const float wall = pane_wall(scene, settings);
         const Eye_ray sight = Eye_ray::through(scene, at);
         const Ray falling{float3(sight.point, 0.0F), -sight.rising()};
-        const float2 moments = (at.exposed() - scene.timing.progress) * scene.timing.seconds;
-        const Shard_instance piece = Shard_instance::at(shards, poses, layers[slot].index, scene, grid.stand, moments);
+        const float2 moments = (at.exposed() - scene.timing.progress) * grid.duration;
+        const Shard_instance piece = Shard_instance::at(shards, poses, layers[slot].index, scene, grid, moments);
         const auto crossed = [&]() -> Shown {
             const Shutter_sample span = piece.crossing_span(falling, at.lens.x);
             const auto sampled = [&]() -> Shown {
