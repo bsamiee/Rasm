@@ -196,12 +196,12 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
     // --- [CHOICE]
 
     internal Option<View> Addition(CultureInfo culture)
-        => Added.Map<View>(add => Form.Pressable([new Layers { Style = StyleRole.Add }], Some<Part>(new Part.Press(_ => add)),
+        => Added.Map<View>(add => Buttons.Pressable([new Layers { Style = StyleRole.Add }], Some<Part>(new Part.Press(_ => add)),
             Accessible.Derived with { Label = Readout.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
 
     private Option<View> Removal(OutlineRow<CollectionItem<T>> row, CultureInfo culture)
         => Removable && Items.Settable && !row.Item.Pinned && (row.Depth is 0 || WithChildren.IsSome)
-            ? Some(Form.Dismiss(new Key.Named(nameof(Removal)).Under(row.Key), Readout.Words.Write(culture, "Item.Remove", ("item", row.Item.Face.Name)),
+            ? Some(Buttons.Dismiss(new Key.Named(nameof(Removal)).Under(row.Key), Readout.Words.Write(culture, "Item.Remove", ("item", row.Item.Face.Name)),
                 Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => Rewritten(items, [row.Path], static _ => Option<T>.None)))))
             : None;
 

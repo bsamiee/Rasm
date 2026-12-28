@@ -56,15 +56,12 @@ internal static class GradePanel {
                     Gap = Gap.Inset,
                 }.Stretched(PhysicalAxis.Horizontal)) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
         View Tool<TTool>(string icon, string label, string empty, TTool tool) where TTool : PictureTool {
-            View button = Form.Button(Row.Change<Workspace>(label, state => (state.Picture.Frame.IsSome, state.Walking) switch {
+            View button = Row.Change<Workspace>(label, state => (state.Picture.Frame.IsSome, state.Walking) switch {
                 _ when state.View.Held<TTool>().IsSome => state.Tooled(None),
                 (false, _) => Error.New(Wording.Write(culture, empty)),
                 (true, true) => Error.New(Wording.Write(culture, "Picture.ReturnToCamera")),
                 (true, false) => state with { View = Overlays.OpenTool(state, tool) },
-            }).Styled(icon: Overlays.IconFor(icon)) with {
-                Name = None,
-                Help = label,
-            }, form.State);
+            }).Styled(icon: Overlays.IconFor(icon)).Button(form.State, LabelPresentation.IconOnly);
             return workspace.View.Held<TTool>().IsSome ? button.WithState(StyleState.Chosen) : button;
         }
 
@@ -122,11 +119,11 @@ internal static class GradePanel {
             .. workspace.Picture.Levels.IsSome && unmeasured.IsNone ? ToneScope.ClippingRows(workspace.Picture, culture, compact: true) : [],
             toneFields,
             .. workspace.BaseLook.Map(active => LookFields(workspace, form, active)).ToSeq(),
-            .. workspace.View.Held<PictureTool.Light>().Map(_ => Form.Button(new Group<Workspace>(LightPoint.Actions(culture).Map(static Row<Workspace> (action) => action)) {
+            .. workspace.View.Held<PictureTool.Light>().Map(_ => new Group<Workspace>(LightPoint.Actions(culture).Map(static Row<Workspace> (action) => action)) {
                 Key = new Key.Named(nameof(LightPoint.Actions)),
                 Name = Wording.Write(culture, "Light.Actions"),
                 Folded = true,
-            }, form.State)).ToSeq(),
+            }.Button(form.State)).ToSeq(),
         ]) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal);
         string add = Wording.Write(culture, listed.IsEmpty ? "Picture.First" : "Picture.AddEffect");
         View effects = new View.Flex(PhysicalAxis.Vertical, [
@@ -135,10 +132,9 @@ internal static class GradePanel {
                 space,
                 .. Some(workspace).Filter(_ => !listed.IsEmpty)
                     .Map(_ => Tool("Layers", Wording.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())).ToSeq(),
-                Form.Button(PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = None, Help = add }, form.State),
+                (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
             ]),
-            .. listed.IsEmpty ? [] : Seq(Form.Button(EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)),
-                form.State).Stretched(PhysicalAxis.Horizontal)),
+            .. listed.IsEmpty ? [] : Seq(EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)).Button(form.State).Stretched(PhysicalAxis.Horizontal)),
         ]) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal);
         View Detail(Effect effect) {
             Option<DifferenceReach> reach = workspace.Picture.Reaches.Find(effect.Id);
@@ -184,9 +180,9 @@ internal static class GradePanel {
             }).ToSeq();
             Seq<View> tools = (comparable, missing.IsEmpty, workspace.CanRender, workspace.Walking) switch {
                 (true, _, _, _) => [EffectLayers.Comparison(workspace, effect, culture)],
-                (false, false, true, _) => [Form.Button(RenderRows.RenderAction(workspace, culture) with { Name = Wording.Write(culture, "Picture.RenderChannels") }, form.State)],
-                (false, true, _, true) => [Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Pill.Back"),
-                    static held => held.Picture.Approach(held.Document)) with { Help = Wording.Write(culture, "Picture.ReturnToCamera") }, form.State)],
+                (false, false, true, _) => [(RenderRows.RenderAction(workspace, culture) with { Name = Wording.Write(culture, "Picture.RenderChannels") }).Button(form.State)],
+                (false, true, _, true) => [(Row.Run<Workspace>(Wording.Write(culture, "Pill.Back"),
+                    static held => held.Picture.Approach(held.Document)) with { Help = Wording.Write(culture, "Picture.ReturnToCamera") }).Button(form.State)],
                 (false, true, _, false) => [new View.Text(Wording.Write(culture, "Layers.NoPicture")) { Role = TypeRole.Note }],
                 _ => [],
             };
@@ -201,13 +197,12 @@ internal static class GradePanel {
             History(Wording.Write(LocalText.Culture, "Picture.Undo"), Overlays.IconFor("Undo"), static doc => UndoRecords.Undo(doc)),
             History(Wording.Write(LocalText.Culture, "Picture.Redo"), Overlays.IconFor("Redo"), static doc => UndoRecords.Redo(doc)),
             line with { BoxSizing = new BoxSizing(PanelInterface.Fixed(1f), PanelInterface.Fixed(16f)) },
-            .. workspace.BaseLook.Filter(look => workspace.LookChanged && look.Place.Writable).Map(look => Form.Button(
-                Row.Run<Workspace>(Wording.Write(culture, "Look.Update"), state =>
-                    EffectGallery.Updated(state, new LookEdit.Updated(look.Id, state.Stack), culture)), form.State)).ToSeq(),
-            Form.Button(Row.Change<Workspace>(Wording.Write(culture, "Picture.Save"), static state =>
+            .. workspace.BaseLook.Filter(look => workspace.LookChanged && look.Place.Writable).Map(look => Row.Run<Workspace>(Wording.Write(culture, "Look.Update"), state =>
+                EffectGallery.Updated(state, new LookEdit.Updated(look.Id, state.Stack), culture)).Button(form.State)).ToSeq(),
+            (Row.Change<Workspace>(Wording.Write(culture, "Picture.Save"), static state =>
                 state with { View = state.View with { Naming = state.View.Naming || Some(LookDraft.Suggested(state)) } }).Styled(icon: Overlays.IconFor("Save")) with {
                 Help = Wording.Write(culture, "Picture.SaveLook"),
-            }, form.State)]) {
+            }).Button(form.State)]) {
             Align = UnitPoint.Leading, Gap = Gap.Float, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
         };
         View narrow = Column([identity, tone, effects], Sizing.Fill);
@@ -236,7 +231,7 @@ internal static class GradePanel {
             };
 
         View History(string label, Option<Icon> icon, Func<RhinoDoc, IO<Unit>> run)
-            => Form.Button(Row.Run<Workspace>(label, state => run(state.Document)).Styled(icon: icon) with { Name = None, Help = label }, form.State);
+            => Row.Run<Workspace>(label, state => run(state.Document)).Styled(icon: icon).Button(form.State, LabelPresentation.IconOnly);
 
         Field<Workspace, T> Tone<T>(Property<Workspace, T> property, Func<Domain<T>, Scale>? scale = null, bool pictured = false) where T : notnull
             => GradeTrack.WithSamples(scale is null ? property : property with { Domain = state => new Domain<T>.Measured(scale(property.Domain(state))) },
@@ -262,15 +257,15 @@ internal static class GradePanel {
                             : name.Edited(edit),
                     }) { Submitted = Some<Func<string, IO<Unit>>>(text => Saved(workspace, draft with { Name = text })) },
                     new View.Flex(PhysicalAxis.Horizontal,
-                        Form.Button(Row.Choose<Workspace, LookPlace>(Wording.Place(draft.Place, culture), static state => state.Looks.SavePlaces,
+                        (Row.Choose<Workspace, LookPlace>(Wording.Place(draft.Place, culture), static state => state.Looks.SavePlaces,
                             static (state, place) => state with { View = state.View with { Naming = state.View.Naming.Map(held => held with { Place = place }) } }) with {
                             Face = static (_, place) => new Item<LookPlace>(Wording.Place(place, LocalText.Culture)),
-                        }, snapshot),
-                        Form.Button(Row.Change<Workspace>(Wording.Write(culture, "Picture.Cancel"), static state =>
-                            state with { View = state.View with { Naming = None } }), snapshot),
-                        Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Picture.Keep"), static state =>
+                        }).Button(snapshot),
+                        Row.Change<Workspace>(Wording.Write(culture, "Picture.Cancel"), static state =>
+                            state with { View = state.View with { Naming = None } }).Button(snapshot),
+                        (Row.Run<Workspace>(Wording.Write(culture, "Picture.Keep"), static state =>
                             state.View.Naming.ToFin(Fault.Of(FinishingReason.Missing, nameof(LookDraft)))
-                                .Map(held => Saved(state, held))) with { Emphasis = Emphasis.Primary }, snapshot)));
+                                .Map(held => Saved(state, held))) with { Emphasis = Emphasis.Primary }).Button(snapshot)));
             },
             None: () => new View.Opening(new View.Flex(PhysicalAxis.Horizontal, [
                 new View.Text(workspace.LookHeading(culture)) {

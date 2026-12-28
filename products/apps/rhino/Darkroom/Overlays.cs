@@ -20,6 +20,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
@@ -179,8 +180,8 @@ internal static class Overlays {
     public static Pane<Workspace> Words { get; } = Overlay(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
         static (workspace, state, session, theme) => Some<View>(new View.Flex(PhysicalAxis.Horizontal,
             Pill(workspace, state, session, theme).Filter(row => row.Shown(workspace)).Map(row => row is Display<Workspace>
-                ? new View.Layers(Form.Button(row, state)) { Align = UnitPoint.Center, Style = s_caption }
-                : Form.Button(row, state))) {
+                ? new View.Layers(row.Button(state)) { Align = UnitPoint.Center, Style = s_caption }
+                : row.Button(state))) {
             Align = UnitPoint.Center, Wraps = true, Style = new(s_words) { Rules = s_buttons },
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
         })) with {

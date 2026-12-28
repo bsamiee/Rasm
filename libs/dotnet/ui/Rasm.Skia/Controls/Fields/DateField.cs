@@ -8,6 +8,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -340,7 +341,7 @@ file static class Clock {
         Option<TDate> destination = move(shown);
         CultureInfo culture = bound.Formatted(context.Format).Culture;
         View chevron = FieldGrips.Chevron((sign < 0) != context.RightToLeft);
-        return Forms.Form.Pressable([year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron],
+        return Buttons.Pressable([year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron],
             destination.Map<Part>(_ => new Part.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
             Accessible.Derived with { Label = Readout.Words.Write(culture, key, ("period", destination.Map(describe).IfNone("none"))) }) with {
             Key = new Key.Named(key).Under(bound.Key),

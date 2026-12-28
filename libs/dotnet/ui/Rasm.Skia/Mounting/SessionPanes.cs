@@ -96,7 +96,7 @@ internal sealed class SessionPanes<TState>(
                 new View.Text(localized.Title) { Role = TypeRole.Title },
                 .. localized.Groups.IsEmpty ? [] : Seq(new View.Scroll(PhysicalAxis.Vertical,
                     new Form<TAnswer>(snapshot, localized.Groups) { Layout = layout, Relaid = relaid }).Grown()),
-                new View.Flex(PhysicalAxis.Horizontal, Form.Button(cancel, snapshot), Form.Button(accept, snapshot)) {
+                new View.Flex(PhysicalAxis.Horizontal, cancel.Button(snapshot), accept.Button(snapshot)) {
                     Align = UnitPoint.TopTrailing, Wraps = true,
                 }.Stretched(PhysicalAxis.Horizontal),
             ]) {

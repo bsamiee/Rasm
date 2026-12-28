@@ -14,7 +14,8 @@ namespace Rasm.Skia.Controls.Commands;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record CommandButton<TState>(Snapshot<TState> State) where TState : notnull {
-    internal Option<bool> IconOnly { get; init; }
+    internal LabelPresentation Labels { get; init; } = LabelPresentation.Adaptive;
+    internal Option<View> Face { get; init; }
     internal Func<TState, Key, Option<string>> Badges { get; init; } = static (_, _) => None;
     internal bool LivePreview { get; init; } = true;
 
@@ -27,7 +28,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
             Group<TState> group => Grouped(group, Toolbar<TState>.Shown(group.Children, State).Strict()),
         };
         return control with {
-            Key = row.Key || control.Key || row.Name.Map(static Key (name) => new Key.Named(name)),
+            Key = row.Key || control.Key,
             Spoken = control.Spoken.Combine(Accessible.Derived with { Label = row.Name, Help = row.Help, Shortcut = row.Keys }),
             Behavior = control.Behavior with { Help = control.Behavior.Help || Hinted(row, row.Help) },
         };
@@ -84,25 +85,52 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
     // --- [FACES]
 
     private View Faced(Row<TState> row, Option<string> badge, Option<View> disclosure = default) {
-        View face = CommandAppearance.Faced(CommandAppearance.Caption(row, static name => new View.Text(name) {
+        View face = Face.IfNone(() => CommandAppearance.Faced(CommandAppearance.Caption(row, static name => new View.Text(name) {
             Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half,
-        }), IconOnly, disclosure);
+        }), Labels, disclosure));
         return badge.Map<View>(mark => new View.Layers(face, CommandAppearance.Overlay(mark))).IfNone(face);
     }
 
-    private Option<View> Hinted(Row<TState> row, Option<string> help) => CommandAppearance.HelpTip(help || row.Name.Filter(_ => IconOnly.IfNone(row.Icon.IsSome)));
+    private Option<View> Hinted(Row<TState> row, Option<string> help)
+        => CommandAppearance.HelpTip(help || row.Name.Filter(_ => Face.IsSome || Labels == LabelPresentation.IconOnly || (Labels != LabelPresentation.Labeled && row.Icon.IsSome)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Buttons {
+    private static readonly Snapshot<Unit> s_stateless = new([unit], static (_, _) => unitIO);
+
+    extension<TState>(Row<TState> row) where TState : notnull {
+        public View Button(Snapshot<TState> state, Option<LabelPresentation> labels = default, Option<View> face = default)
+            => new CommandButton<TState>(state) { Labels = labels.IfNone(LabelPresentation.Adaptive), Face = face }.Drawn(row);
+    }
+
+    extension(Row<Unit> row) {
+        public View Button(Option<LabelPresentation> labels = default, Option<View> face = default) => row.Button(s_stateless, labels, face);
+    }
+
+    public static View.Layers Pressable(Seq<View> face, Option<Part> part, Accessible spoken, HashSet<StyleState> states = default, Option<StyleRole> role = default)
+        => new(face) {
+            Style = new(role || Some(StyleRole.Button)) { States = part.IsSome ? states : states.TryAdd(StyleState.Disabled) },
+            Behavior = Behavior.None with { Part = part, Help = CommandAppearance.HelpTip(spoken.Help || spoken.Label.Filter(_ => !face.Exists(static view => view is View.Text))) },
+            Spoken = spoken.Combine(Accessible.Derived with { Role = AccessRole.Button }),
+        };
+
+    public static View.Layers Dismiss(Key key, string label, IO<Unit> remove)
+        => Pressable([], Some<Part>(new Part.Press(_ => remove) { Delete = remove }), Accessible.Derived with { Label = label }, role: StyleRole.Dismiss) with { Key = key };
+}
 
 internal static class CommandAppearance {
     internal static Seq<View> Caption<TState>(Row<TState> row, Func<string, View> label) where TState : notnull
         => row.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq() + row.Name.Map(label).ToSeq();
 
-    internal static View Faced(Seq<View> parts, Option<bool> iconOnly, Option<View> disclosure = default) {
-        return parts.Strict() is [var icon, _, ..] and var caption
-            ? iconOnly.Match(Some: only => Line(only ? Seq(icon) : caption), None: () => new View.Fitted(Line(caption), Line([icon])) { Along = PhysicalAxis.Horizontal })
-            : Line(parts);
+    internal static View Faced(Seq<View> parts, LabelPresentation labels, Option<View> disclosure = default) {
+        return parts.Strict() is [var icon, _, ..] and var caption ? Shown(Line(caption), Line([icon])) : Line(parts);
+
+        View Shown(View labeled, View compact) {
+            View fitted = new View.Fitted(labeled, compact) { Along = PhysicalAxis.Horizontal };
+            return labels.Map(adaptive: fitted, labeled: labeled, iconOnly: compact, synchronized: fitted);
+        }
 
         View Line(Seq<View> views) => new View.Flex(PhysicalAxis.Horizontal, views + disclosure.ToSeq()) { Align = UnitPoint.Center };
     }

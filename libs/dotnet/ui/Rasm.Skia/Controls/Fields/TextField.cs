@@ -85,7 +85,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 },
             }).Describing(Value),
         };
-        View Suggested(string suggestion, int index) => Forms.Form.Pressable([new Text(suggestion) { Role = TypeRole.Body, MaxLines = 1 }],
+        View Suggested(string suggestion, int index) => Buttons.Pressable([new Text(suggestion) { Role = TypeRole.Body, MaxLines = 1 }],
             Some<Part>(new Part.Press(_ => Commit(suggestion))), Accessible.Derived with { Role = AccessRole.MenuItem, Label = suggestion }, role: StyleRole.ListRow) with {
             Key = new Key.Ordinal((uint)index).Under(suggestKey),
         };

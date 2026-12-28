@@ -6,6 +6,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
@@ -164,7 +165,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         return new(PhysicalAxis.Horizontal,
             new Layers { Style = new(StyleRole.Status) { States = [StyleState.Warning] } },
             new Text(ColorText.Written(color, ColourSpace.Oklch)) { Role = TypeRole.Note, MaxLines = 1, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
-            Forms.Form.Pressable([new Text(label) { Role = TypeRole.Code, VerticalAlignment = Fraction.Half }], Value.Settable
+            Buttons.Pressable([new Text(label) { Role = TypeRole.Code, VerticalAlignment = Fraction.Half }], Value.Settable
                 ? Some<Part>(new Part.Press(_ => Value.Edited(new Edit<Unicolour>(EditPhase.Commit, held => In(held, color.Configuration).MapToRgbGamut(GamutMapping)))))
                 : None, Accessible.Derived with { Label = Readout.Words.Write(culture, "Color.MapGamut", ("color", label)) }) with {
                 Key = new Key.Named(nameof(GamutMapping)).Under(Value.Key),

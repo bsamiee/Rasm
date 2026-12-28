@@ -37,19 +37,11 @@ public sealed partial class GroupPresentation {
 }
 
 public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State) : View.Component where TState : notnull {
-    private sealed record Slot(CommandEntry<TState> Entry, bool Separated, Option<IO<Unit>> Preview, Func<Option<bool>, View> Draw);
+    private sealed record Slot(CommandEntry<TState> Entry, bool Separated, Option<IO<Unit>> Preview, Func<LabelPresentation, View> Draw);
 
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Vertical;
     public Func<TState, Key, Option<string>> Badges { get; init; } = static (_, _) => None;
     public LabelPresentation Labels { get; init; } = LabelPresentation.Adaptive;
-
-    public bool SynchronizedCollapse {
-        get => Labels == LabelPresentation.Synchronized;
-        init => Labels = value ? LabelPresentation.Synchronized
-            : Labels.Map(adaptive: LabelPresentation.Adaptive, labeled: LabelPresentation.Labeled,
-                iconOnly: LabelPresentation.IconOnly, synchronized: LabelPresentation.Adaptive);
-    }
-
     public bool UniformWidth { get; init; }
     public OverflowBehavior Overflow { get; init; } = OverflowBehavior.Menu;
     public CollapseEnd CollapseFrom { get; init; } = CollapseEnd.End;
@@ -68,16 +60,15 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
         Seq<Slot> slots = Expanded(CommandEntry<TState>.Shown(Rows, State)).Map(entry => Prepared(entry.Entry, entry.Separated)).Strict();
         Part.Choose hover = CommandAppearance.Hover(State, slots.Map(static slot => (slot.Entry.Key, slot.Preview)), LivePreview);
         ElementStyle style = ElementStyle.Styled(StyleRole.Strip, new ViewStyle { Lengths = [(LengthProperty.Gap, Gap)] });
-        Option<bool> compact = Labels == LabelPresentation.Adaptive ? None : Some(Labels != LabelPresentation.Labeled);
-        return (SynchronizedCollapse, Axis == PhysicalAxis.Horizontal) switch {
-            (true, true) => Arranged(compact, Seq(Inline(icons: false, wraps: false))),
-            (true, false) => new Fitted(Arranged(icons: false), Arranged(compact)) { Along = PhysicalAxis.Horizontal },
-            (false, _) => Arranged(compact),
+        return (Labels == LabelPresentation.Synchronized, Axis == PhysicalAxis.Horizontal) switch {
+            (true, true) => Arranged(LabelPresentation.IconOnly, Seq(Inline(LabelPresentation.Labeled, wraps: false))),
+            (true, false) => new Fitted(Arranged(LabelPresentation.Labeled), Arranged(LabelPresentation.IconOnly)) { Along = PhysicalAxis.Horizontal },
+            (false, _) => Arranged(Labels),
         };
 
-        View Arranged(Option<bool> icons, Seq<View> wide = default) => Overflow == OverflowBehavior.Menu
-            ? Fit(wide + (UniformWidth && !slots.IsEmpty ? Seq(Inline(icons, wraps: false)) : []), Overflowed(icons))
-            : Fit(wide, Inline(icons, wraps: Overflow == OverflowBehavior.Wrap));
+        View Arranged(LabelPresentation labels, Seq<View> wide = default) => Overflow == OverflowBehavior.Menu
+            ? Fit(wide + (UniformWidth && !slots.IsEmpty ? Seq(Inline(labels, wraps: false)) : []), Overflowed(labels))
+            : Fit(wide, Inline(labels, wraps: Overflow == OverflowBehavior.Wrap));
 
         View Fit(Seq<View> first, View last)
             => first.Head.Map<View>(view => new Fitted(view, first.Tail.Add(last)) { Along = Axis }).IfNone(last);
@@ -88,7 +79,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = Axis },
         };
 
-        View Overflowed(Option<bool> icons) => Toolbar(new Overflowing(Axis, slots.Map(slot => Draw(slot, icons, withDivider: true)), hidden => Tabs.Overflow(() => {
+        View Overflowed(LabelPresentation labels) => Toolbar(new Overflowing(Axis, slots.Map(slot => Draw(slot, labels, withDivider: true)), hidden => Tabs.Overflow(() => {
             HashSet<Key> keys = toHashSet(hidden);
             return Buttons.Menu(CommandState.GroupedBySection(slots.Filter(slot => keys.Contains(slot.Entry.Key))
                 .Map(static slot => (slot.Entry.Scope, slot.Entry.Section, slot.Entry.Row))));
@@ -98,11 +89,11 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
             Kept = toHashSet(slots.Choose(slot => Pinned.Contains(slot.Entry.Identity) || Pinned.Contains(slot.Entry.Key) ? Some(slot.Entry.Key) : None)),
         });
 
-        View Inline(Option<bool> icons, bool wraps) {
+        View Inline(LabelPresentation labels, bool wraps) {
             bool uniform = UniformWidth && !wraps && !slots.IsEmpty;
             Sizing share = uniform ? new Sizing.Share(Fraction.Clamped(1f / slots.Count)) : Sizing.Content;
             Seq<(View View, Sizing Track)> items = slots.Bind(slot => {
-                View face = Draw(slot, icons, withDivider: false);
+                View face = Draw(slot, labels, withDivider: false);
                 (View View, Sizing Track) control = (uniform ? face.Stretched(PhysicalAxis.Horizontal) : face, share);
                 return slot.Separated ? Seq((View: Separator(slot.Entry.Key), Track: Sizing.Content), control) : Seq(control);
             }).Strict();
@@ -115,9 +106,9 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
         View Separator(Key key) => Divider(Axis) with { Key = new Key.Named(nameof(StyleRole.Divider)).Under(key) };
 
-        View Draw(Slot slot, Option<bool> icons, bool withDivider) {
+        View Draw(Slot slot, LabelPresentation labels, bool withDivider) {
             Key key = slot.Entry.Key;
-            View face = slot.Draw(icons);
+            View face = slot.Draw(labels);
             return withDivider && slot.Separated
                 ? new Flex(Axis, Separator(key), face with { Key = None }) { Key = key, Gap = Gap, Align = Align }
                 : face with { Key = key };
@@ -139,13 +130,13 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
         Option<string> badge = State.Targets.Head.Bind(target => Badges(target, entry.Identity));
         return entry.Row switch {
             Command<TState> command => Action(command, CommandState.Resolve(command, State)),
-            Field<TState> or Display<TState> => new(entry, separated, None, icons => Badged(Labeled(icons).Drawn(entry.Row))),
+            Field<TState> or Display<TState> => new(entry, separated, None, labels => Badged(Labeled(labels).Drawn(entry.Row))),
             Group<TState> group => Grouped(group),
         };
 
-        CommandButton<TState> Labeled(Option<bool> icons) => Buttons with { IconOnly = icons };
+        CommandButton<TState> Labeled(LabelPresentation labels) => Buttons with { Labels = labels };
 
-        Slot Action(Command<TState> command, CommandState<TState> resolved) => new(entry, separated, resolved.PreviewAction, icons => Labeled(icons).Action(command, resolved, badge));
+        Slot Action(Command<TState> command, CommandState<TState> resolved) => new(entry, separated, resolved.PreviewAction, labels => Labeled(labels).Action(command, resolved, badge));
 
         View Badged(View control) => badge.Map<View>(mark => new Layers(control with {
             Key = None,
@@ -155,8 +146,8 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
         Slot Grouped(Group<TState> group) {
             Seq<Row<TState>> members = entry.Members(group, State).Map(static child => child.Row).Strict();
             return (Grouping.Map(inline: group.Name.IsNone, separated: false, dropdown: false, split: true) ? Buttons.Lead(members) : None).Match(
-                Some: lead => new Slot(entry, separated, lead.State.Preview, icons => {
-                    View leading = Labeled(icons).Action(lead.Command, lead.State, badge);
+                Some: lead => new Slot(entry, separated, lead.State.Preview, labels => {
+                    View leading = Labeled(labels).Action(lead.Command, lead.State, badge);
                     return Buttons.Held(group, lead.Command, members, Grouping == GroupPresentation.Split
                         ? new Flex(PhysicalAxis.Horizontal, leading, new Opening(CommandAppearance.Chevron(90f), () => Buttons.Menu(members)) {
                             Key = Slots.Overflow,
@@ -165,7 +156,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
                         }) { Align = UnitPoint.Center }
                         : leading);
                 }),
-                None: () => new Slot(entry, separated, None, icons => Labeled(icons).Opened(group, members, badge)));
+                None: () => new Slot(entry, separated, None, labels => Labeled(labels).Opened(group, members, badge)));
         }
     }
 

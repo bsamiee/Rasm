@@ -5,6 +5,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
@@ -38,10 +39,10 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
         return new(PhysicalAxis.Horizontal,
             toast.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Kind = ControlKind.Gauge }).ToSeq()
             + Seq(new Text(toast.Text).Stretched(PhysicalAxis.Horizontal))
-            + toast.Action.Map<View>(action => Form.Button(action.Name, Some(action.Run)) with {
+            + toast.Action.Map<View>(action => Row.Run<Unit>(action.Name, _ => action.Run).Button() with {
                 Key = new Key.Named(nameof(Toast.Action)).Under(key),
             }).ToSeq()
-            + Seq(Form.Dismiss(new Key.Named(nameof(Form.Dismiss)).Under(key), Readout.Words.Write(culture, "Dismiss"), dismiss))) {
+            + Seq(Buttons.Dismiss(new Key.Named(nameof(Buttons.Dismiss)).Under(key), Readout.Words.Write(culture, "Dismiss"), dismiss))) {
             Key = key,
             Align = UnitPoint.Center,
             Style = new(StyleRole.Popover) {

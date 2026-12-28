@@ -208,7 +208,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                 return open || more.Rows.Filter(Shown).Exists(Holds) ? chevron.WithState(StyleState.Changed) : chevron;
             }).ToSeq()
                 + field.Action.Filter(action => Shown(action.Command)).Map(action => {
-                    View button = Form.Button(action.Command, State);
+                    View button = action.Command.Button(State);
                     return State.Targets.Exists(action.Active) ? button.WithState(StyleState.Chosen) : new Layers(button) { Style = StyleRole.Actions };
                 }).ToSeq();
             return new FieldRow(name, control) {
@@ -388,25 +388,4 @@ public static class Form {
             Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((held, _, steps, gear, _) => axis.Constrained(held + steps * (float)gear.Factor * 8f)),
         }) { Gearing = Some<float>(MathF.Sign(axis.Domain.Span)), Arranges = true };
     }
-
-    // --- [BUTTONS]
-
-    public static View.Layers Button(string label, Option<IO<Unit>> run, Option<string> help = default, Option<Icon> icon = default, Option<Emphasis> emphasis = default)
-        => Pressable([CommandAppearance.Faced(icon.Map<View>(static glyph => new View.Glyph(glyph)).ToSeq().Add(new View.Text(label) { Role = TypeRole.Label, MaxLines = 1 }),
-            iconOnly: false)], run.Map<Part>(static effect => new Part.Press(_ => effect)), Accessible.Derived with { Label = label, Help = help },
-            CommandAppearance.Emphasized(emphasis.IfNone(Emphasis.Standard))) with {
-            Align = UnitPoint.Center,
-        };
-
-    public static View Button<TState>(Row<TState> row, Snapshot<TState> state) where TState : notnull => new CommandButton<TState>(state).Drawn(row);
-
-    internal static View.Layers Pressable(Seq<View> face, Option<Part> part, Accessible spoken, HashSet<StyleState> states = default, Option<StyleRole> role = default)
-        => new(face) {
-            Style = new(role || Some(StyleRole.Button)) { States = part.IsSome ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Part = part, Help = CommandAppearance.HelpTip(spoken.Help) },
-            Spoken = spoken.Combine(Accessible.Derived with { Role = AccessRole.Button }),
-        };
-
-    internal static View Dismiss(Key key, string label, IO<Unit> remove)
-        => Pressable([], Some<Part>(new Part.Press(_ => remove) { Delete = remove }), Accessible.Derived with { Label = label }, role: StyleRole.Dismiss) with { Key = key };
 }

@@ -6,6 +6,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
@@ -61,7 +62,7 @@ public sealed record TokenField<T>(Bound<Seq<T>> Value) : View.Component where T
             face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
             + Seq<View>(new Text(face.Name) { Role = TypeRole.Body, MaxLines = 1 })
             + (Value.Settable
-                ? Seq(Form.Dismiss(new Key.Named("Remove").Under(key), Readout.Words.Write(culture, "Item.Remove", ("item", face.Name)), remove))
+                ? Seq(Buttons.Dismiss(new Key.Named("Remove").Under(key), Readout.Words.Write(culture, "Item.Remove", ("item", face.Name)), remove))
                 : [])) {
             Align = UnitPoint.Center,
             Style = StyleRole.Chip,

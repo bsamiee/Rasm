@@ -18,6 +18,7 @@ using Rasm.Metal.Passes;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Styling;
@@ -172,13 +173,13 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
 
     private static View EffectLooks(Workspace workspace, Effect target) {
         CultureInfo culture = LocalText.Culture;
-        return Form.Button(new Group<Unit>(workspace.Looks.Fitting(target.Kind).Map<Row<Unit>>(look => Row.Run<Unit>(
+        return new Group<Unit>(workspace.Looks.Fitting(target.Kind).Map<Row<Unit>>(look => Row.Run<Unit>(
             Wording.Write(culture, "Command.LookChoice", ("name", look.DisplayName(culture)), ("place", Wording.Place(look.Place, culture))),
             _ => LookLibrary.Apply(workspace.Document, look, target.Id, Wording.AppliedLook(look.DisplayName(culture), culture))))) {
             Key = new Key.Named(nameof(EffectLooks)).Under(PanelInterface.KeyOf(target.Id)),
             Name = Wording.Write(culture, "Picture.ApplyEffectLook"),
             Folded = true,
-        }, new Snapshot<Unit>(Seq(unit), static (_, _) => unitIO));
+        }.Button();
     }
 
     private static Field<Effect, bool> AllLight()

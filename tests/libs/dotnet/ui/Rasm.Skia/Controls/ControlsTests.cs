@@ -177,7 +177,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             _ = prepared.Swap(prior => prior.Add(target));
             return Observe(ran)(target);
         });
-        View button = Form.Button(operation, new Snapshot<int>([3, 5], static (_, _) => unitIO));
+        View button = operation.Button(new Snapshot<int>([3, 5], static (_, _) => unitIO));
 
         Assert.Equal<int>([3, 5], prepared.Value);
         Assert.Empty(ran.Value);

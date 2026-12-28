@@ -312,7 +312,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                 Key = new Key.Named(nameof(ColumnLayout.Hidden)).Under(column.Key),
                 Content = [column.Header],
             }).IfNone(column.Header).Cons(
-                Sort.Filter(_ => column.Order.IsSome || column.Text.IsSome || column.Field.IsSome).Map<View>(sort => Form.Pressable([], sort.Settable
+                Sort.Filter(_ => column.Order.IsSome || column.Text.IsSome || column.Field.IsSome).Map<View>(sort => Buttons.Pressable([], sort.Settable
                     ? Some<Part>(new Part.Press(_ => sort.Edited(new Edit<Seq<(Key Column, ListSortDirection Direction)>>(
                         EditPhase.Commit, current => Cycled(current, column.Key)) { Value = Sorts })))
                     : None, Accessible.Derived with {

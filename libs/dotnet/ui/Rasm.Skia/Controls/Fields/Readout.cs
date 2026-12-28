@@ -5,6 +5,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -253,7 +254,7 @@ public static class Readout {
             : Words.Write(format.Culture, "Value.Component", ("field", bound.Name), ("index", index + 1));
 
     internal static View Dismissed(Bound bound, QuantityFormat format, IO<Unit> clear)
-        => Forms.Form.Dismiss(new Key.Named("Clear").Under(bound.Key), Words.Write(format.Culture, "Value.Clear", ("field", bound.Name)), clear);
+        => Buttons.Dismiss(new Key.Named("Clear").Under(bound.Key), Words.Write(format.Culture, "Value.Clear", ("field", bound.Name)), clear);
 
     // --- [MARKS]
 

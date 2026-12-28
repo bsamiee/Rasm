@@ -16,6 +16,7 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
@@ -160,7 +161,7 @@ internal static class Filmstrip {
 
     private static View.Layers Film(Workspace workspace, StripContent content, StripLayout layout, Snapshot<Workspace> snapshot, SessionView session, SolvedTheme theme)
         => new(content switch {
-            StripContent.Levels => new View.Flex(PhysicalAxis.Horizontal, ToneScope.Rows(workspace, layout.Levels(theme, workspace.View.Scope)).Map(row => Form.Button(row, snapshot))) {
+            StripContent.Levels => new View.Flex(PhysicalAxis.Horizontal, ToneScope.Rows(workspace, layout.Levels(theme, workspace.View.Scope)).Map(row => row.Button(snapshot))) {
                 Style = new(s_surface) { Rules = s_film }, Align = UnitPoint.Center, Gap = Gap.Row,
             },
             StripContent.Night => Surfaced(layout, snapshot, Views(workspace, QueueSession.NightEntries, snapshot, layout.Available / layout.Height), [], []),
@@ -200,10 +201,8 @@ internal static class Filmstrip {
         View.Flex End(Seq<Command<Workspace>> actions, bool labels)
             => new(PhysicalAxis.Vertical, actions.Map(action => {
                 bool label = labels || action.Icon.IsNone;
-                View button = Form.Button(action.Styled(icon: action.Icon) with { Help = action.Help || action.Name, Name = label ? action.Name : None }, snapshot);
+                View button = action.Button(snapshot, label ? LabelPresentation.Labeled : LabelPresentation.IconOnly);
                 return button with {
-                    Key = action.Key,
-                    Spoken = button.Spoken with { Label = action.Name },
                     BoxSizing = new BoxSizing(label ? Sizing.Fill : PanelInterface.Fixed(Edge), PanelInterface.Fixed((layout.Height - StripLayout.EndGap) / 2f)),
                 };
             })) { Style = s_end, BoxSizing = new BoxSizing(Sizing.Content, PanelInterface.Fixed(layout.Height)) };

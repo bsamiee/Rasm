@@ -605,15 +605,15 @@ internal static class ViewportStyleEditor {
         View wide = new View.Flex(PhysicalAxis.Vertical, header, sideBySide) { Gap = Gap.Group }.Grown();
         View content = axis == PhysicalAxis.Vertical ? narrow : new View.Fitted(wide, narrow).Grown();
         View footer = new View.Flex(PhysicalAxis.Horizontal, [
-            Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Strip.Cancel"),
-                state => comparison.Cancel(state.Document)), form.State),
+            Row.Run<Workspace>(Wording.Write(culture, "Strip.Cancel"),
+                state => comparison.Cancel(state.Document)).Button(form.State),
             new View.Layers().Stretched(PhysicalAxis.Horizontal),
             .. active.HasEdits
-                ? Seq(Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Style.Reset"),
-                    state => ViewportComparison.Reset(state, active)), form.State))
+                ? Seq(Row.Run<Workspace>(Wording.Write(culture, "Style.Reset"),
+                    state => ViewportComparison.Reset(state, active)).Button(form.State))
                 : [],
-            Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Style.Keep"),
-                state => comparison.Save(state, active)) with { Emphasis = Emphasis.Primary }, form.State),
+            (Row.Run<Workspace>(Wording.Write(culture, "Style.Keep"),
+                state => comparison.Save(state, active)) with { Emphasis = Emphasis.Primary }).Button(form.State),
         ]) {
             Align = UnitPoint.Center,
             Gap = Gap.Float,

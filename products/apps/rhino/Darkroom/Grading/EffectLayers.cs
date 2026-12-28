@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
@@ -75,7 +76,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
             new Text(Wording.Write(culture, "Layers.Order", ("count", effects.Count))) { Role = TypeRole.Note }) {
             Gap = Gap.Inner,
         }.Stretched(PhysicalAxis.Horizontal);
-        View done = Form.Button(Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None)), snapshot);
+        View done = Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None)).Button(snapshot);
         return new Flex(PhysicalAxis.Vertical,
             new Flex(PhysicalAxis.Horizontal, title, done) { Align = UnitPoint.Center, Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
             proofs) { Gap = Gap.Group }.Grown();
@@ -165,7 +166,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
             };
 
         View Button(string label, string icon, IO<Unit> run)
-            => Form.Button(Row.Run<Workspace>(label, _ => run).Styled(icon: Overlays.IconFor(icon)) with { Name = None, Help = label }, snapshot);
+            => Row.Run<Workspace>(label, _ => run).Styled(icon: Overlays.IconFor(icon)).Button(snapshot, LabelPresentation.IconOnly);
     }
 
     private static View Caption(string label, Option<string> note, bool enabled, Bound<bool> visibility, Seq<View> tools) {

@@ -2,6 +2,7 @@ using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
@@ -228,7 +229,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             Behavior = transfers,
         };
         return Collection.Cancelled.Map<View>(cancel => {
-            View dismiss = Form.Dismiss(s_cancel, Readout.Words.Write(context.Format.Culture, nameof(InputAction.Cancel)), cancel);
+            View dismiss = Buttons.Dismiss(s_cancel, Readout.Words.Write(context.Format.Culture, nameof(InputAction.Cancel)), cancel);
             return new View.Flex(PhysicalAxis.Horizontal, scrolled, dismiss with {
                 Spoken = dismiss.Spoken with { Shortcut = new Shortcut.Pressed(ConsoleKey.Escape) { Modifiers = KeyModifiers.None } },
             }) {
