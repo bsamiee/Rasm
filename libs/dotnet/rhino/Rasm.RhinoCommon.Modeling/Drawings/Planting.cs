@@ -1,8 +1,11 @@
 using System.ComponentModel;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Prepared;
+using NetTopologySuite.Geometries.Utilities;
+using NetTopologySuite.Operation.Linemerge;
 using NetTopologySuite.Triangulate;
 using Rasm.Drafting.Annotation;
+using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Units;
@@ -16,15 +19,13 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
     public Seq<(Plant Plant, int Count)> Schedule
         => toSeq(Specimens.GroupBy(static row => row.Plant).Select(static group => (group.Key, group.Count()))).Strict();
 
-    [Description("Crowns with the same pen join across their shared area. Each stem, fill and symbol remains")]
+    [Description("Touching crowns share an outline. Each visible part keeps its pen. Each stem, fill and symbol remains")]
     public Fin<DrawingMarks> Plan(StyleMetrics style, bool merge = true)
         => Marks(style, Ground, static (plant, pen) => plant.Plan(pen)).Map(rows => {
             DrawingMarks all = rows.Fold(new DrawingMarks(), static (held, next) => held + next);
             return merge ? all with {
                 Key = toSeq(all.Key.DistinctBy(static entry => entry.Name)).Strict(),
-                Strokes = toSeq(rows.Choose(static row => row.Strokes.Head).GroupBy(static rim => rim.Style))
-                    .Bind(group => Joined(toSeq(group.Select(static rim => rim.Points))).Map(points => (group.Key, points)))
-                    + rows.Bind(static row => row.Strokes.Tail),
+                Strokes = Joined(rows.Choose(static row => row.Strokes.Head)) + rows.Bind(static row => row.Strokes.Tail),
             } : all;
         });
 
@@ -36,15 +37,31 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
             ? draw(row.Plant, style).Map(marks => marks.Moved(style.Scale.ToPaper(Quantities.From(x, Units)), style.Scale.ToPaper(Quantities.From(y, Units))))
             : Fault.Of(RhinoReason.Invalid, frame, index));
 
-    private static Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Joined(Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> rims) {
-        Seq<Polygon> regions = rims.Map(static line => {
+    private static Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Joined(
+        Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> rims) {
+        Seq<(StrokeStyle Pen, NetTopologySuite.Geometries.Geometry Region)> layers = toSeq(rims.Filter(static rim => rim.Points.Count > 2).GroupBy(static rim => rim.Style))
+            .Map(static group => (group.Key, GeometryFactory.Default.BuildGeometry(group.Select(static rim => Crown(rim.Points))).Union())).Strict();
+        Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> open = rims.Filter(static rim => rim.Points.Count <= 2);
+        return layers.IsEmpty ? open : Outlines();
+
+        Seq<(StrokeStyle, Seq<(UnitsNet.Length, UnitsNet.Length)>)> Outlines() {
+            NetTopologySuite.Geometries.Geometry outline = GeometryFactory.Default.BuildGeometry(layers.Map(static layer => layer.Region)).Union().Boundary;
+            return layers.Fold((Remaining: outline, Strokes: open), (held, layer) => {
+                LineMerger parts = new();
+                bool last = layer.Pen == layers[^1].Pen;
+                parts.Add(last ? held.Remaining : held.Remaining.Intersection(layer.Region));
+                Seq<(StrokeStyle, Seq<(UnitsNet.Length, UnitsNet.Length)>)> strokes = toSeq(parts.GetMergedLineStrings())
+                    .Map(line => (layer.Pen, toSeq(line.Coordinates).Map(static point =>
+                        (UnitsNet.Length.FromMillimeters(point.X), UnitsNet.Length.FromMillimeters(point.Y))).Strict())).Strict();
+                return (Remaining: last ? held.Remaining : held.Remaining.Difference(layer.Region), Strokes: held.Strokes + strokes);
+            }).Strokes;
+        }
+
+        static NetTopologySuite.Geometries.Geometry Crown(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> line) {
             Seq<Coordinate> points = line.Map(static at => new Coordinate(at.X.Millimeters.ToDouble(), at.Y.Millimeters.ToDouble())).Strict();
             Coordinate[] ring = points[0].Equals2D(points[^1]) ? [.. points] : [.. points, points[0]];
-            return GeometryFactory.Default.CreatePolygon(ring);
-        }).Strict();
-        NetTopologySuite.Geometries.Geometry boundary = GeometryFactory.Default.CreateMultiPolygon([.. regions]).Union().Boundary;
-        return toSeq(Enumerable.Range(0, boundary.NumGeometries)).Map(boundary.GetGeometryN)
-                .Map(static line => toSeq(line.Coordinates).Map(static point => (UnitsNet.Length.FromMillimeters(point.X), UnitsNet.Length.FromMillimeters(point.Y))).Strict()).Strict();
+            return GeometryFixer.Fix(GeometryFactory.Default.CreatePolygon(ring));
+        }
     }
 
     [Description("Elevation silhouettes facing the eye, their feet at the planting sites. Sources name the specimen for each face")]
