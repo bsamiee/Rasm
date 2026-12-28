@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using CavalierContours.Polyline;
+using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Units;
@@ -53,6 +56,37 @@ public sealed record OffsetCurves(params Seq<Curve> Values) : Shapes<Curve>(Valu
 }
 
 public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
+    [Description("A parallel curve with crossings cut away and round joins. Positive distance is to the left. Lines and circular arcs stay exact, other spans are fitted to the model tolerances")]
+    public sealed record Trimmed(Plane Plane, double Distance) : CurveOffset {
+        public bool BothSides { get; init; }
+
+        internal IO<OffsetCurves> Cut(Conditions conditions, Curve curve, Seq<double> signs) {
+            Tolerances tolerances = conditions.Tolerances;
+            double tolerance = tolerances.Absolute;
+            return from chain in IO.lift(() => Fault.Unless(Plane.IsValid && curve.IsInPlane(Plane, tolerance) && RhinoMath.IsValidDouble(Distance), RhinoReason.Invalid, this)
+                       .Bind(_ => (CurveShape.Chained(tolerances, curve, Plane) || Fitted()).ToFin(Fault.Of(RhinoReason.Declined, curve))))
+                   let source = new Polyline<double>(chain.Vertices.Map(static vertex => new PlineVertex<double>(vertex.Position.Real, vertex.Position.Imaginary, vertex.Bulge)), chain.IsClosed)
+                   let options = new PlineOffsetOptions<double> { HandleSelfIntersects = true, PosEqualEps = tolerance, SliceJoinEps = tolerance, OffsetDistEps = tolerance }
+                   from sides in Scopes.Transfer(signs.Map(sign => IO.lift(() => toSeq(PlineOffset.ParallelOffset<Polyline<double>, double>(source, sign * Distance, options)))
+                       .Bind(results => Scopes.Transfer(results.Map(Drawn)))))
+                   select new OffsetCurves(sides[0]) { Opposite = sides.Tail.Flatten().Strict() };
+
+            Option<ArcChain> Fitted() {
+                using PolyCurve? arcs = curve.ToArcsAndLines(tolerance, tolerances.Angle, 0d, 0d);
+                return Optional(arcs).Bind(held => CurveShape.Chained(tolerances, held, Plane));
+            }
+
+            IO<Curve> Drawn(Polyline<double> path) {
+                Seq<CircularArc> pieces = toSeq(Enumerable.Range(0, path.IsClosed ? path.VertexCount : path.VertexCount - 1)).Map(index => {
+                    PlineVertex<double> from = path[index];
+                    PlineVertex<double> to = path[(index + 1) % path.VertexCount];
+                    return CircularArc.Between(new(from.X, from.Y), new(to.X, to.Y), from.Bulge);
+                }).Strict();
+                return IO.lift(ArcChain.Validated(pieces, tolerance)).Bind(chain => new CurveForm.Placed(chain).Run(conditions, Plane));
+            }
+        }
+    }
+
     public sealed record InPlane(Plane Plane, OffsetReach Reach) : CurveOffset {
         public CurveOffsetCornerStyle Corners { get; init; } = CurveOffsetCornerStyle.Sharp;
 
@@ -90,12 +124,12 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
     public unsafe IO<OffsetCurves> Run(Conditions conditions, Curve curve) {
         Tolerances tolerances = conditions.Tolerances;
         double tolerance = tolerances.Absolute;
-        Seq<double> signs = this is InPlane { BothSides: true } or OnSurface { BothSides: true } ? [1d, -1d] : [1d];
+        Seq<double> signs = this is Trimmed { BothSides: true } or InPlane { BothSides: true } or OnSurface { BothSides: true } ? [1d, -1d] : [1d];
         Seq<GeometryBase> sources = this switch {
             OnSurface on => [curve, on.Surface],
             OffSurface off => [curve, off.Surface],
             Ribbon ribbon => [curve, .. ribbon.SweepSections.IfNone([])],
-            InPlane => [curve],
+            InPlane or Trimmed => [curve],
         };
 
         IO<OffsetCurves> Sides(Func<double, Curve[]?> offset, [CallerArgumentExpression(nameof(offset))] string expression = "")
@@ -156,6 +190,7 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
 
         return Calls.OnGeometry(sources, this switch {
             OnSurface { Reach: null } or OffSurface { Reach: null } => IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Missing, nameof(OffsetReach))),
+            Trimmed trimmed => trimmed.Cut(conditions, curve, signs),
             InPlane plane when !plane.Plane.IsValid => IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Invalid, plane.Plane)),
             InPlane { Reach: ValueTuple<Law, Spacing> } plane when plane.Loose || plane.Corners is not CurveOffsetCornerStyle.Sharp || plane.Ends is not CurveOffsetEndStyle.None =>
                 IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Unsupported, plane)),

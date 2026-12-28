@@ -57,7 +57,7 @@ public readonly union CurveShape(
             _ => curve.GetConicSectionType(out Point3d first, out Point3d second, out _) switch {
                 ConicSectionType.Parabola => Some<CurveShape>(new Parabola(first, curve.PointAtStart, curve.PointAtEnd)),
                 ConicSectionType.Hyperbola => Some<CurveShape>(new Hyperbola(first, second, curve.PointAtStart, curve.PointAtEnd)),
-                ConicSectionType.Unknown or ConicSectionType.Circle or ConicSectionType.Ellipse => Chained(tolerances, curve),
+                ConicSectionType.Unknown or ConicSectionType.Circle or ConicSectionType.Ellipse => Chained(tolerances, curve, Plane.WorldXY).Map(static CurveShape (chain) => chain),
             },
         };
     }
@@ -75,23 +75,21 @@ public readonly union CurveShape(
         double Turned(Point3d at) => Euclid.Modulus(Angle(at) - start, double.Tau);
     }
 
-    private static Option<CurveShape> Chained(Tolerances tolerances, Curve curve) {
+    internal static Option<ArcChain> Chained(Tolerances tolerances, Curve curve, Plane plane) {
         using Curve? parted = curve.Simplify(CurveSimplifyOptions.SplitAtFullyMultipleKnots | CurveSimplifyOptions.RebuildArcs, tolerances.Absolute, tolerances.Angle);
-        return from arcs in Struck(parted ?? curve)
-               from chain in ArcChain.Validated(arcs, tolerances.Absolute).ToOption()
-               select (CurveShape)chain;
+        return Struck(parted ?? curve).Bind(arcs => ArcChain.Validated(arcs, tolerances.Absolute).ToOption());
 
         Option<Seq<CircularArc>> Struck(Curve piece)
             => piece is PolyCurve whole
                 ? toSeq(Enumerable.Range(0, whole.SegmentCount)).Traverse(at => Optional(whole.SegmentCurve(at)).Bind(Struck)).As().Map(static parts => parts.Flatten().Strict())
                 : piece.IsLinear(tolerances.Absolute) ? Some(Seq(Between(piece.PointAtStart, piece.PointAtEnd)))
-                : piece.TryGetPolyline(out Polyline sides) ? Some(toSeq(sides.GetSegments()).Map(static side => Between(side.From, side.To)).Strict())
-                : piece.TryGetArc(Plane.WorldXY, out Arc arc, tolerances.Absolute) && piece.PointAt(piece.Domain.Mid) is var middle
-                    ? Some(Seq(new CircularArc(arc.Center.ToComplex(Plane.WorldXY), piece.PointAtStart.ToComplex(Plane.WorldXY),
-                        double.CopySign(arc.Angle, Vector3d.CrossProduct(middle - piece.PointAtStart, piece.PointAtEnd - middle).Z))))
+                : piece.TryGetPolyline(out Polyline sides) ? Some(toSeq(sides.GetSegments()).Map(side => Between(side.From, side.To)).Strict())
+                : piece.TryGetArc(plane, out Arc arc, tolerances.Absolute)
+                    ? Some(Seq(new CircularArc(arc.Center.ToComplex(plane), piece.PointAtStart.ToComplex(plane),
+                        double.CopySign(arc.Angle, Vector3d.CrossProduct(piece.PointAtStart - arc.Center, piece.TangentAtStart) * plane.ZAxis))))
                     : None;
 
-        static CircularArc Between(Point3d first, Point3d last) => CircularArc.Between(first.ToComplex(Plane.WorldXY), last.ToComplex(Plane.WorldXY));
+        CircularArc Between(Point3d first, Point3d last) => CircularArc.Between(first.ToComplex(plane), last.ToComplex(plane));
     }
 
     // --- [DRAWING]

@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
+using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
@@ -86,6 +88,23 @@ public closed record CurveForm : ISingleOperation<Plane, Curve> {
                 .IterM(next => Scopes.Acquired(next).Bind(piece => Calls.Accepted(() => first.Append(piece))).Bracket())
                 .Bind(_ => IO.lift(Calls.Validated<NurbsCurve>(first, first.ObjectType)))),
         };
+}
+
+[Description("A drawing in a frame with X to the right and Y down. Each curve names its subpath in Sources. A return to the starting point ends a curve")]
+public sealed record PathOutlines(VectorPath Path) : IOperation<Plane, Shapes<Curve>> {
+    public double Scale { get; init; } = 1d;
+
+    public IO<Shapes<Curve>> Run(Conditions conditions, Plane frame) {
+        Seq<(VectorSubpath Part, int Index)> routes = Path.Subpaths.Map(static (path, index) => (Path: path, Index: index))
+            .Bind(static row => row.Path.Spans.Fold(Seq<VectorSubpath>(), static (parts, span) => parts.Last
+                .Filter(part => part.Segments[^1].End != part.Start && span.Start != span.Segment.End)
+                .Map(part => parts.Init.Add(part with { Segments = part.Segments.Add(span.Segment) }))
+                .IfNone(() => parts.Add(new VectorSubpath(span.Start, [span.Segment]))))
+                .Map(part => (part, row.Index))).Strict();
+        return Scopes.Transfer(routes.Map(row => IO.lift(row.Part.Curve().Map(static ParametricCurve (joined) => joined))
+                .Bind(curve => new CurveForm.Placed(curve) { Scale = Scale }.Run(conditions, frame))))
+            .Map(made => new Shapes<Curve>(made) { Sources = routes.Map(static row => Seq(row.Index)).Strict() });
+    }
 }
 
 public sealed record TextOutlines(string Content, string Font, double Height) : IOperation<Plane, Shapes<Curve>> {

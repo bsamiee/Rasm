@@ -81,8 +81,9 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
 
     private static IO<Shape> Drawn(Tolerances tolerances, Plane corner, double scale, VectorPath path, VectorDrawing.Shape shape) {
         bool filled = shape.Inks.Exists(static ink => ink is VectorPaint);
-        return from rings in path.Subpaths.MapM(ring => IO.lift((ring with { Closed = filled || ring.Closed }).Curve().Map(static ParametricCurve (joined) => joined))
-                   .Bind(curve => Scopes.Acquired(new CurveForm.Placed(curve) { Scale = scale }.Run(tolerances, corner))))
+        VectorPath outline = filled ? new VectorPath(path.Subpaths.Map(static ring => ring with { Closed = true }).Strict()) : path;
+        return from curves in Scopes.Acquired(new PathOutlines(outline) { Scale = scale }.Run(tolerances, corner))
+               let rings = curves.Values
                from areas in Areas(tolerances, rings)
                select new Shape(rings, areas, Some(corner), shape.Name.Map(Worded).IfNone([])) { Rule = shape.Rule, Hides = filled };
     }
