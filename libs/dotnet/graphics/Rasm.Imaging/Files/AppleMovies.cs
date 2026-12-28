@@ -84,7 +84,7 @@ internal static class AppleMovies {
             return made.Task.WaitAsync(environment.Token);
         }))
             from image in use(() => new CIImage(drawn))
-            from space in use(IO.lift(static () => AppleColorSpaces.Of(s_light)))
+            from space in AppleColorSpaces.Of(s_light)
             from frame in image.ToFrame(new PixelContent.Colors(AlphaConvention.Associated, s_light), space)
             select frame).Bracket();
 }

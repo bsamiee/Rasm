@@ -8,9 +8,10 @@ namespace Rasm.Imaging.Color;
 
 [SupportedOSPlatform("macos26.0")]
 internal static class AppleColorSpaces {
-    private static Fin<CGColorSpace> Named(NSString name) => Optional(CGColorSpace.CreateWithName(name)).ToFin(Fault.Of(ImagingReason.Unsupported, name));
+    private static IO<CGColorSpace> Named(NSString name)
+        => use(IO.lift(() => CGColorSpace.CreateWithName(name)).Bind(space => IO.lift(Optional(space).ToFin(Fault.Of(ImagingReason.Unsupported, name)))));
 
-    internal static Fin<CGColorSpace> Of(ColorEncoding encoding)
+    internal static IO<CGColorSpace> Of(ColorEncoding encoding)
         => (encoding.Gamut, encoding.Transfer) switch {
             (var gamut, Transfer.Linear) when gamut == Gamut.StandardRgb => Named(CGColorSpaceNames.ExtendedLinearSrgb),
             (var gamut, Transfer.Linear) when gamut == Gamut.DisplayP3 => Named(CGColorSpaceNames.ExtendedLinearDisplayP3),
@@ -22,10 +23,10 @@ internal static class AppleColorSpaces {
             (var gamut, var transfer) when transfer == Transfer.Gamma.Srgb && gamut == Gamut.StandardRgb => Named(CGColorSpaceNames.ExtendedSrgb),
             (var gamut, var transfer) when transfer == Transfer.Gamma.Srgb && gamut == Gamut.DisplayP3 => Named(CGColorSpaceNames.ExtendedDisplayP3),
             (var gamut, Transfer.Gamma transfer) when transfer.Equals(Transfer.Gamma.Rec709) && gamut == Gamut.Rec2020 => Named(CGColorSpaceNames.ExtendedItur_2020),
-            (_, Transfer.Linear or Transfer.Gamma) => encoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, encoding)).Bind(profile => {
+            (_, Transfer.Linear or Transfer.Gamma) => use(IO.lift(() => encoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, encoding)).Bind(profile => {
                 using NSData data = NSData.FromArray(profile.ToByteArray());
                 return Optional(CGColorSpace.CreateIccData(data)).ToFin(Fault.Of(ImagingReason.Unsupported, encoding));
-            }),
-            (_, Transfer.Pq or Transfer.Hlg or Transfer.Log) => Fault.Of(ImagingReason.Unsupported, encoding),
+            }))),
+            (_, Transfer.Pq or Transfer.Hlg or Transfer.Log) => IO.fail<CGColorSpace>(Fault.Of(ImagingReason.Unsupported, encoding)),
         };
 }

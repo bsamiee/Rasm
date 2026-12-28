@@ -32,7 +32,7 @@ internal static class AppleFiles {
            from image in use(IO.lift(() => Optional(original.Image(new CIImageInitializationOptions { ApplyOrientationProperty = true }.Dictionary)).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
            let gamut = stored.ColorSpace is { IsWideGamutRgb: true } ? Gamut.DisplayP3 : Gamut.StandardRgb
            let encoding = image.ContentHeadroom > 1f ? ColorEncoding.Linear(gamut) : new ColorEncoding(gamut, Transfer.Gamma.Srgb)
-           from space in use(IO.lift(() => AppleColorSpaces.Of(encoding)))
+           from space in AppleColorSpaces.Of(encoding)
            from extent in IO.lift(PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))
            let content = new PixelContent.Colors(AlphaConvention.Associated, encoding) { Headroom = float.Max(1f, image.ContentHeadroom) }
            select PixelReader.Declared(extent, content) with { Read = region => image.ToFrame(content, space, region) };
