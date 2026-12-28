@@ -48,11 +48,16 @@ public sealed record Sea : IEffect<Sea> {
 
     public EffectNeeds Needs => EffectNeeds.None with { OptionalGuides = [PlaneRole.Depth] };
 
+    [Description("Water mirrors the scene of the whole picture, so a window reads its own pixels alone")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => context.Reads.Bind(reads => Drawn(new Picture.Frame(), context, Some((Input: (Picture)new Picture.Frame(), Context: context))).Bind(water => reads(water)).ToOption());
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from camera in context.View
-           from whole in context.Surveyed()
-           select Some<EffectResult>(context.Field(new ProceduralField.Sea(this, input.Converted(context.Encoding, s_light), camera) {
-               Depth = context.Guide(PlaneRole.Depth), Relief = Waves.Bind(number => context.Seas.At(number - 1)), Surroundings = context.Surroundings, Window = context.Window,
-               Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), WholeDepth = whole.Bind(static held => held.Context.Guide(PlaneRole.Depth)),
-           }).Converted(s_light, context.Encoding));
+        => context.Surveyed().Bind(whole => Drawn(input, context, whole)).Map(water => Some<EffectResult>(context.Field(water).Converted(s_light, context.Encoding)));
+
+    private Fin<ProceduralField.Sea> Drawn(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
+        => context.View.Map(camera => new ProceduralField.Sea(this, input.Converted(context.Encoding, s_light), camera) {
+            Depth = context.Guide(PlaneRole.Depth), Relief = Waves.Bind(number => context.Seas.At(number - 1)), Surroundings = context.Surroundings, Window = context.Window,
+            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), WholeDepth = whole.Bind(static held => held.Context.Guide(PlaneRole.Depth)),
+        });
 }

@@ -3,10 +3,12 @@ using System.Numerics;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
@@ -67,10 +69,10 @@ internal static class Filtering {
                 static source => source.Transposed),
             ImageFilter.CumulativeSum sum => Pass(target => IO.lift(Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis)).Bind(_ =>
                 Answered(target, imaging_measurement_role.sums, new imaging_running_sum { upright = (uint)sum.Axis, exclusive = sum.Exclusive.Flag }))),
-            ImageFilter.Photographed film => Pass(target => Films.Photographed(target, film), source => film.Wanted is FilmRole.Heat ? Films.Cells : source),
+            ImageFilter.Photographed film => Pass(target => Films.Photographed(target, film), source => film.Wanted is FilmRole.Heat or FilmRole.Returned or FilmRole.PrintReturned ? Films.Planned(film).Made : source),
             ImageFilter.Worn film => Pass(target => Films.Worn(target, film)),
-            ImageFilter.Burned film => Pass(target => Films.Burned(target, film), source => film.Heats ? Films.Cells : source),
-            ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured)),
+            ImageFilter.Burned film => Pass(target => Films.Burned(target, film), source => film.Heats ? Films.Planned(film).Made : source),
+            ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured), source => captured.Smears ? Sensors.Planned(captured, source).Made : source),
             ImageFilter.NormalScores => Pass(static target => Answered(target, imaging_measurement_role.scores)),
             ImageFilter.Residual residual => Pass(target =>
                 from reference in target.Scope.Image(residual.Reference)
@@ -84,7 +86,7 @@ internal static class Filtering {
                     target.Destination, [target.Source, reference, estimate])
                 select restored),
             ImageFilter.BrightPass bright => Pass(target => Lenses.Selected(target, bright)),
-            ImageFilter.Defocused lens => Pass(target => Lenses.Defocused(target, lens)),
+            ImageFilter.Defocused lens => Pass(target => Lenses.Defocused(target, lens), source => lens.Gives.IsSome ? Lenses.Planned(lens, source).Made : source),
             ImageFilter.Smeared smeared => Pass(target => Smear(target, smeared)),
             ImageFilter.Brushwork brushwork => Pass(target => WarpMaps.Brushed(target, brushwork.Strokes)),
             ImageFilter.Glazed glazed => Pass(target => Panes.Glazed(target, glazed)),
@@ -136,23 +138,38 @@ internal static class Filtering {
 
     // --- [REACH]
 
-    [Description("How far a filter reads around a pixel, refused where the whole picture decides")]
-    internal static Fin<EffectReach> Reach(ImageFilter filter) {
-        return filter switch {
-            ImageFilter.Photographed film => Bounded(Films.Planned(film)),
-            ImageFilter.Burned film => Bounded(Films.Planned(film)),
-            ImageFilter.NoiseReduction noise => Restoration.Planned(noise).Bind(Bounded),
-            ImageFilter.Defects defects => Restoration.Planned(defects).Bind(Bounded),
-            ImageFilter.Repair repair => Restoration.Planned(repair).Bind(Bounded),
-            ImageFilter.Deblurred blurred => Restoration.Planned(blurred).Bind(Bounded),
+    [Description("How far a step over a picture of a size reads around a pixel, refused where the whole picture decides")]
+    internal static Fin<EffectReach> Reach(PictureStep step, PixelExtent whole)
+        => step switch {
             ImageFilter.Worn worn => Films.Reach(worn),
-            ImageFilter.Glazed glazed => Bounded(Panes.Planned(glazed)),
-            ImageFilter.Glare glare => Lenses.Planned(glare).Bind(Bounded),
+            ImageFilter filter => Planned(filter, whole).Bind(plan => plan.Reach(filter.GetType())),
+            ProceduralField field => Planned(field, whole).Bind(plan => plan.Reach(field.GetType())),
+            QuantizationScheme scheme => QuantizationKernels.Reach(scheme),
+        };
+
+    private static Fin<PlannedOperation> Planned(ImageFilter filter, PixelExtent whole)
+        => filter switch {
+            ImageFilter.Photographed film => Films.Planned(film),
+            ImageFilter.Burned film => Films.Planned(film),
+            ImageFilter.NoiseReduction noise => Restoration.Planned(noise),
+            ImageFilter.Defects defects => Restoration.Planned(defects),
+            ImageFilter.Repair repair => Restoration.Planned(repair),
+            ImageFilter.Deblurred blurred => Restoration.Planned(blurred),
+            ImageFilter.Glazed glazed => Panes.Planned(glazed),
+            ImageFilter.Glare glare => Lenses.Planned(glare, whole),
+            ImageFilter.Defocused lens => Lenses.Planned(lens, whole),
+            ImageFilter.Captured captured => Sensors.Planned(captured, whole),
             _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 
-        Fin<EffectReach> Bounded(PlannedOperation plan) => plan.Reach(filter.GetType());
-    }
+    private static Fin<PlannedOperation> Planned(ProceduralField field, PixelExtent whole)
+        => field switch {
+            Reprojection.Blur blur => Reprojections.Planned(blur, whole),
+            ProceduralField.Weather weather => Storms.Planned(weather, whole),
+            ProceduralField.WetPane pane => Storms.Planned(pane, whole),
+            ProceduralField.Sea sea => Waters.Planned(sea, whole),
+            _ => Fault.Of(ImagingReason.Unsupported, field.GetType()),
+        };
 
     // --- [CONVOLUTION]
 

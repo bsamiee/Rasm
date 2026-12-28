@@ -199,7 +199,7 @@ public closed class Picture : KernelResource {
                 or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Reprojection.Joined or Depth.SurfacePicture { Counts: true } ? s_values : s_colors,
             Pattern pattern => pattern.Stated,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
-            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Burned { Heats: true } or ImageFilter.Defects or ImageFilter.Repair { Measures: true } or ImageFilter.Painted { Surface: true } or ImageFilter.Brushwork } => s_values,
+            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Defocused { Gives.IsSome: true } or ImageFilter.Captured { Smears: true } or ImageFilter.Burned { Heats: true } or ImageFilter.Defects or ImageFilter.Repair { Measures: true } or ImageFilter.Painted { Surface: true } or ImageFilter.Brushwork } => s_values,
             Masked => s_values,
             Filtered { Filter: ImageFilter.Photographed { Wanted: FilmRole.Transmitted or FilmRole.Projected or FilmRole.Picture, Working: var working } } =>
                 new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(working))),

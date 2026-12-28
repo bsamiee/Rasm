@@ -41,6 +41,12 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("That picture as the effect drawn finds it")]
     internal Func<Fin<Option<(Picture Input, EffectContext Context)>>> Surveyed { get; init; } = static () => Fin.Succ(Option<(Picture Input, EffectContext Context)>.None);
 
+    [Description("Draws what a step makes of all of the picture a window is cut from, as far as the graph has led, under a name of its own")]
+    internal Option<Func<EffectGraph, UInt128, EffectSweep, Seq<Picture>>> Sweeps { get; init; }
+
+    [Description("The same for the picture as the effect drawn finds it")]
+    internal Func<UInt128, EffectSweep, Option<Seq<Picture>>> Swept { get; init; } = static (_, _) => None;
+
     [Description("First pixel of what is drawn in the whole picture")]
     internal Point Origin => Window.Map(static held => held.Origin).IfNone(Point.Empty);
 
@@ -131,6 +137,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Fin<Camera> View => Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(Camera)));
 
+    [Description("Camera of the whole picture, of which that of a window shows a part")]
+    internal Fin<Camera> WholeView => View.Bind(camera => Window.Map(held => camera.Around(held.Extent, held.Origin)).IfNone(camera));
+
     internal Fin<ViewSurface> Surface
         => (View, Required(PlaneRole.Depth)).Apply((camera, depth) => new ViewSurface(camera, depth) {
             Normals = Guide(PlaneRole.Normal), Albedo = Guide(PlaneRole.Albedo), Working = Working, Window = Window, PrintWidth = PrintWidth, Stream = Stream,
@@ -217,6 +226,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             : from surveyed in Surveyed()
               from whole in surveyed.ToFin(Fault.Of(ImagingReason.Missing, nameof(Overview)))
               select (whole.Input, whole.Context, Halvings(Canvas, whole.Context.Extent));
+
+    [Description("Pictures of numbers a step makes of all of the picture at its full size. They are drawn part by part once, at the first window that reads them, and stand whole beside each. None where the picture is not drawn in windows")]
+    internal Option<Seq<Picture>> Gathered(EffectSweep sweep) => Swept(Key(Number), sweep);
 
     // --- [VARIATION]
 

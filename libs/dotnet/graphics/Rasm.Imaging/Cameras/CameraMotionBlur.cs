@@ -45,22 +45,30 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
 
     public EffectNeeds Needs => Moving ? Clock.Reseeding with { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+    public Option<EffectReach> Reach(EffectContext context)
+        => from blurred in Exposed(new Picture.Frame(), context).ToOption()
+           from reach in blurred.Match(Some: blur => context.Reads.Bind(reads => reads(blur).ToOption()), None: static () => Some(new EffectReach(0)))
+           select reach;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Exposed(input, context).Map(blurred => blurred.Map(context.Replacement));
+
+    private Fin<Option<Reprojection.Blur>> Exposed(Picture input, EffectContext context)
         => !Moving
-            ? Option<EffectResult>.None
+            ? Option<Reprojection.Blur>.None
             : from camera in context.View
+              from whole in context.WholeView
               let previous = context.PreviousCamera.IfNone(() => camera with {
                   ViewToWorld = Matrix4x4.CreateFromYawPitchRoll((float)Pan.Radians, (float)Tilt.Radians, 0f)
                       * Matrix4x4.CreateTranslation(Travel) * camera.ViewToWorld,
               })
               from valid in Fault.Unless(float.IsFinite(previous.ViewToWorld.GetDeterminant()), ImagingReason.Range, this)
-              let turned = camera.Rectilinear.Filter(static lens => lens.Distortion.IsNone).Map(lens => (Lens: lens, Turn: camera.Turned(previous)))
+              let turned = whole.Rectilinear.Filter(static lens => lens.Distortion.IsNone).Map(lens => (Lens: lens, Turn: camera.Turned(previous)))
               let unturned = turned.IsSome ? previous with { ViewToWorld = camera.ViewToWorld with { Translation = previous.ViewToWorld.Translation } } : previous
               from depth in camera == unturned ? Option<Picture>.None : context.Required(PlaneRole.Depth).Map(static plane => Some(plane))
               select camera == previous
-                  ? Option<EffectResult>.None
-                  : Some(context.Replacement(new Reprojection.Blur(input, Shutter, -Interval, MaximumRadius, Taps) {
-                      Motion = depth.Map(plane => context.Field(new Reprojection.Velocity(plane, camera, unturned))), Turned = turned, Depth = depth,
+                  ? Option<Reprojection.Blur>.None
+                  : new Reprojection.Blur(input, Shutter, -Interval, MaximumRadius, Taps) {
+                      Window = context.Window, Motion = depth.Map(plane => context.Field(new Reprojection.Velocity(plane, camera, unturned))), Turned = turned, Depth = depth,
                       Discontinuity = (float)Discontinuity.Meters, Seed = context.Seeded(Seed, Clock.At(context).Period),
-                  }));
+                  };
 }

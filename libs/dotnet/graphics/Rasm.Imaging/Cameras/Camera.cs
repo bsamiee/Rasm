@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
@@ -143,6 +144,22 @@ public sealed record Camera(Matrix4x4 ViewToWorld, Projection Lens, Option<LensF
            let scale = pulled.Breathing(squeeze) / held.Breathing(squeeze) * (float)((double)held.FocalLength.Meters / (double)pulled.FocalLength.Meters)
            select this with { Lens = Rectilinear.Map(Projection (flat) => flat with { Window = flat.Window.Scaled(scale) }).IfNone(Lens), Focus = pulled };
 
+    [Description("Camera of a larger picture, of which this one shows the part from a pixel on")]
+    internal Fin<Camera> Around(PixelExtent whole, Point origin) {
+        return Lens switch {
+            Projection.Rectilinear flat => Placed(flat.Window).Map(window => this with { Lens = new Projection.Rectilinear(whole, window, flat.Distortion) }),
+            Projection.Orthographic flat => Placed(flat.Window).Map(window => this with { Lens = new Projection.Orthographic(whole, window) }),
+            _ => Fault.Of(ImagingReason.Unsupported, Lens),
+        };
+
+        Fin<ViewWindow> Placed(ViewWindow part) {
+            Vector2 pixel = part.Size / new Vector2(Lens.Extent.Width, Lens.Extent.Height);
+            Vector2 size = pixel * new Vector2(whole.Width, whole.Height);
+            Vector2 before = pixel * new Vector2(origin.X, origin.Y);
+            return ViewWindow.Validated(part.Center + new Vector2(size.X - part.Size.X, part.Size.Y - size.Y) / 2f + new Vector2(-before.X, before.Y), size);
+        }
+    }
+
     public Fin<Matrix4x4> WorldToView
         => Matrix4x4.Invert(ViewToWorld, out Matrix4x4 inverse)
             && TensorPrimitives.IsFiniteAll(MemoryMarshal.Cast<Matrix4x4, float>(new ReadOnlySpan<Matrix4x4>(in inverse)))
@@ -165,19 +182,18 @@ public sealed partial record SensorCapture : IEffect<SensorCapture> {
 
     public EffectNeeds Needs => (Flickers ? Clock.Needs : Clock.Reseeding) with { Guides = InfraredPlane.ToSeq() + LampPlane.ToSeq() };
 
+    public Option<EffectReach> Reach(EffectContext context)
+        => context.Reads.Bind(reads => reads(Exposed(context) with { Columns = Sensor.Smear > 0f ? Some<Picture>(new Picture.Frame()) : None }).ToOption());
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from infrared in InfraredPlane.Traverse(context.Required).As()
            from lamp in LampPlane.Traverse(context.Required).As()
-           let sample = Clock.At(context)
-           select Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.Captured(
-               Flickers ? this with { Flicker = Flicker with { Start = Flicker.Start + sample.Time } } : this, context.Seeded(Seed, sample.Period), context.Working) {
-               Window = context.Window, Infrared = infrared, Lamp = lamp,
-           }));
+           from columns in context.Window.Filter(_ => Sensor.Smear > 0f).Traverse(_ => context.Entire(input)
+               .Map(Picture (whole) => new Picture.Filtered(whole.Input, Exposed(whole.Context) with { Smears = true }))).As()
+           select Some<EffectResult>(new Picture.Filtered(input, Exposed(context) with { Infrared = infrared, Lamp = lamp, Columns = columns }));
 
-    [Description("Two sensels on every side give a color, and a window starts on a whole sensel. None where a smear reads whole columns, or no whole number of pixels makes a sensel")]
-    public Option<EffectReach> Reach(EffectContext context) {
-        int rows = Rows is 0 ? int.Clamp((int)double.Round((Height / Sensor.Pitch).ToDouble()), 1, context.Canvas.Height) : Rows;
-        return Sensor.Smear is 0f && context.Canvas.Height % rows is 0 && context.Canvas.Width % (context.Canvas.Height / rows) is 0
-            ? new EffectReach(2 * (context.Canvas.Height / rows), context.Canvas.Height / rows) : None;
+    private ImageFilter.Captured Exposed(EffectContext context) {
+        (NodaTime.Duration time, _, uint period) = Clock.At(context);
+        return new(Flickers ? this with { Flicker = Flicker with { Start = Flicker.Start + time } } : this, context.Seeded(Seed, period), context.Working) { Window = context.Window };
     }
 }

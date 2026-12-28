@@ -153,8 +153,10 @@ public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm> {
     public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Gauge.Needs(Clock, Stop) + new EffectNeeds { Images = Wear.Drawings };
 
     public Option<EffectReach> Reach(EffectContext context)
-        => context.Reads.Filter(_ => Marked.Layers.IsEmpty).Bind(reads =>
-            FilmRun.Of(context, Clock.At(context).Held, context.Seeded(Seed), [], None).Bind(run => reads(new ImageFilter.Worn(this, run, context.Working))).ToOption());
+        => from reads in context.Reads
+           from places in Marked.Reach(context)
+           from passes in FilmRun.Of(context, Clock.At(context).Held, context.Seeded(Seed), [], None).Bind(run => reads(new ImageFilter.Worn(this, run, context.Working))).ToOption()
+           select passes + places;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from scene in Gauge.Scene(input, context, Clock, Stop)

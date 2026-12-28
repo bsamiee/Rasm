@@ -83,10 +83,19 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     internal static Fin<EffectGraph> Stepped(EffectGraph initial, Seq<Effect> effects)
         => effects.Filter(static effect => effect.Runs)
-            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None, Key = graph.Named(effect), Surveyed = graph.Surveyed }, graph.At)
+            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Found with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None, Key = graph.Named(effect) }, graph.At)
                 .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph) with { Applied = graph.Applied.Add(effect) }))
             .As()
             .Map(static graph => graph with { Through = StageOf(graph.Context) });
+
+    [Description("What is known of the picture as the next effect finds it")]
+    private EffectContext Found => Context with { Surveyed = Surveyed, Swept = (key, sweep) => Start.Sweeps.Map(draw => draw(this, key, sweep)) };
+
+    [Description("The effects that have led here")]
+    internal EffectChain Before => new(Applied, []);
+
+    [Description("The picture of a frame as the next effect finds it, the drawn one among them")]
+    internal Fin<(Picture Input, EffectContext Context)> Standing(int frame) => frame == Context.Number ? (Root, Found) : At(frame, None);
 
     private Func<int, UInt128> Named(Effect reader) {
         Lazy<UInt128> settled = new(() => (Applied + Seq(reader with { Mix = 1f, Exposure = 0f, Blend = BlendingMode.Normal, Where = Coverage.Whole }))
@@ -100,6 +109,9 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
            from whole in Start.Overview.Filter(_ => size.IsNone).Traverse(held => shot.Frame(frame, Some(held.Context.Extent))).As()
            let start = opened.Context with {
                Overview = whole,
+               Reads = Start.Reads,
+               Denoiser = Start.Denoiser,
+               Sweeps = size.IsSome ? None : Start.Sweeps,
                Shot = Start.Shot,
                Images = Start.Images,
                Luts = Start.Luts,
@@ -109,7 +121,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
                SourceColor = Some(opened.Context.SourceColor.IfNone((opened.Input, opened.Context.Encoding))),
            }
            from graph in Stepped(new EffectGraph(start, [], opened.Input, start), Applied)
-           select (graph.Root, graph.Context);
+           select (graph.Root, graph.Found);
 
     [Description("The overview of the picture a window is drawn from, as the next effect finds it")]
     private Fin<Option<(Picture Input, EffectContext Context)>> Surveyed()
@@ -122,7 +134,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
                 Time = Start.Time,
                 SourceColor = Some(whole.Context.SourceColor.IfNone((whole.Input, whole.Context.Encoding))),
             };
-            return Stepped(new EffectGraph(start, [], whole.Input, start), Applied).Map(static graph => (graph.Root, graph.Context));
+            return Stepped(new EffectGraph(start, [], whole.Input, start), Applied).Map(static graph => (graph.Root, graph.Found));
         }).As();
 
     private Seq<Effect> All => Chain.IsEmpty ? Steps.Map(static step => step.Effect) : Chain;

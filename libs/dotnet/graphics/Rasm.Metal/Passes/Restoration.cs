@@ -52,18 +52,18 @@ internal static class Restoration {
     internal static Fin<PlannedOperation> Planned(ImageFilter.NoiseReduction filter)
         => from levels in Fault.Unless(filter.Levels is >= 1 and <= 12, ImagingReason.Range, filter.Levels).Map(_ => filter.Levels)
            from extent in PixelExtent.Validated(1 << levels, 1 << levels)
-           select PlannedOperation.Asked(nameof(Planners.imaging_noise_plan), Settings(filter), extent, imaging_noise_role.quiet, [
+           select PlannedOperation.Asked(nameof(Planners.imaging_noise_plan), _ => Settings(filter), extent, imaging_noise_role.quiet, [
                imaging_noise_role.picture, .. Known(filter).ToSeq().Map(static _ => imaging_noise_role.profile),
            ]);
 
     internal static Fin<PlannedOperation> Planned(ImageFilter.Defects filter)
-        => Widest.Map(extent => PlannedOperation.Asked(nameof(Planners.imaging_defects_plan), Settings(filter), extent, imaging_defects_role.marks, [
+        => Widest.Map(extent => PlannedOperation.Asked(nameof(Planners.imaging_defects_plan), _ => Settings(filter), extent, imaging_defects_role.marks, [
             imaging_defects_role.picture, .. filter.Frames.ToSeq().Bind(static held => Seq(imaging_defects_role.before, imaging_defects_role.after)
                 + held.Before.Motion.Map(static _ => imaging_defects_role.before_motion).ToSeq() + held.After.Motion.Map(static _ => imaging_defects_role.after_motion).ToSeq()),
         ]));
 
     internal static Fin<PlannedOperation> Planned(ImageFilter.Repair repair)
-        => Widest.Map(extent => PlannedOperation.Asked(nameof(Planners.imaging_repair_plan), Settings(repair), extent, Answered(repair), [
+        => Widest.Map(extent => PlannedOperation.Asked(nameof(Planners.imaging_repair_plan), _ => Settings(repair), extent, Answered(repair), [
             imaging_repair_role.picture, imaging_repair_role.holes, .. repair.Patches.Bind(static search => search.Within).ToSeq().Map(static _ => imaging_repair_role.allowed),
             .. repair.Patches.Bind(static search => search.Places).ToSeq().Map(static _ => imaging_repair_role.places),
             .. repair.Donors.Zip(Seq((imaging_repair_role.first, imaging_repair_role.first_motion), (imaging_repair_role.second, imaging_repair_role.second_motion)))
@@ -77,7 +77,7 @@ internal static class Restoration {
             Vector2 => Fin.Succ(Settings(filter, None)),
         }
                from extent in Widest
-               select PlannedOperation.Asked(nameof(Planners.imaging_deconvolution_plan), settings, extent, imaging_deconvolution_role.restored, [
+               select PlannedOperation.Asked(nameof(Planners.imaging_deconvolution_plan), _ => settings, extent, imaging_deconvolution_role.restored, [
                    imaging_deconvolution_role.picture, imaging_deconvolution_role.filter, imaging_deconvolution_role.spectrum,
                    .. filter.Blur is Picture ? Seq(imaging_deconvolution_role.spread) : [],
                ]);

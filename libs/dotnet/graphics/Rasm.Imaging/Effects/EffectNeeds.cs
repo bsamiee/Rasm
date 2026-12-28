@@ -14,8 +14,8 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A step that can read around each pixel: a filter, or a rounding to fewer levels or colors")]
-public readonly union PictureStep(ImageFilter, QuantizationScheme);
+[Description("A step that can read around each pixel: a filter, a rounding to fewer levels or colors, or what is drawn over a picture")]
+public readonly union PictureStep(ImageFilter, QuantizationScheme, ProceduralField);
 
 public sealed record EffectReach(
     [property: Description("Pixels read on every side of one")] int Pixels,
@@ -31,6 +31,9 @@ public sealed record EffectReach(
 
     private static int Shared(EffectReach first, EffectReach second) => (int)Euclid.LeastCommonMultiple(first.Grid, second.Grid);
 }
+
+[Description("Pictures of numbers a step makes of all of a picture, so many times smaller each way, with how far they read around a pixel of it")]
+internal sealed record EffectSweep(int Reduction, int Count, EffectReach Reach, Func<Picture, EffectContext, Fin<Seq<Picture>>> Made);
 
 public sealed record EffectNeeds {
     private sealed record OptionalReader(object State, ImmutableHashSet<object> Ancestors) : IShapeReader<EffectNeeds> {
