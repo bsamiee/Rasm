@@ -70,7 +70,7 @@ public sealed record Shares : IInterpolated<Shares> {
     public Fin<Shares> Holding(int index, bool held)
         => Row(index).Map(_ => new Shares(Rows.Map((row, at) => at == index ? row with { Held = held } : row), _total));
 
-    private static Func<Share, bool> Kept(Seq<Share> others) => row => row.Held && others.Exists(static other => !other.Held);
+    private static Func<Share, bool> Kept(Seq<Share> others) => others.Exists(static row => !row.Held) ? static row => row.Held : static _ => false;
 
     private Shares Stated(Seq<Share> rows, int index, double share, Func<Share, bool> keeps) {
         double free = Left(rows.Map((row, at) => at != index && keeps(row) ? row.Weight : 0d));
@@ -80,7 +80,7 @@ public sealed record Shares : IInterpolated<Shares> {
     }
 
     private Shares Filled(Seq<Share> rows, Func<int, bool> stated) {
-        Seq<Share> giving = rows.Map((row, at) => (Row: row, Gives: !stated(at))).Filter(static entry => entry.Gives).Map(static entry => entry.Row).Strict();
+        Seq<Share> giving = rows.Choose((at, row) => stated(at) ? None : Some(row)).Strict();
         double left = Left(rows.Map((row, at) => stated(at) ? row.Weight : 0d));
         (double weights, double proportions) = (giving.Sum(static row => row.Weight), giving.Sum(static row => row.Proportion));
         return new(rows.Map((row, at) => stated(at) ? row : Given(row)), _total);

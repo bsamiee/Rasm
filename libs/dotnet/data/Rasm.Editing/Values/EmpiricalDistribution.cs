@@ -1,14 +1,12 @@
 using System.Collections.Generic;
+using System.Numerics.Tensors;
+using Rasm.Traversals;
 
 namespace Rasm.Editing.Values;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class EmpiricalDistribution {
-    private readonly struct Bound(double sought) : IComparable<double> {
-        public int CompareTo(double other) => other <= sought ? 1 : -1;
-    }
-
     private readonly double[] _values;
     private readonly double[] _shares;
 
@@ -23,7 +21,8 @@ public sealed class EmpiricalDistribution {
         for (int index = 1; index < weights.Length; index++)
             weights[index] += weights[index - 1];
         Weight = weights[^1];
-        (_values, _shares) = (values, [.. weights.Select(sum => sum / weights[^1])]);
+        TensorPrimitives.Divide(weights, Weight, weights);
+        (_values, _shares) = (values, weights);
     }
 
     public static Fin<EmpiricalDistribution> Of(Seq<double> values) => Of(values.Map(static value => (value, 1d)));
@@ -40,8 +39,8 @@ public sealed class EmpiricalDistribution {
 
     public double ValueAt(double share) => Between(double.Clamp(share, 0d, 1d), _shares, _values, before: Least);
 
-    private static double Between(double at, double[] known, double[] sought, double before)
-        => ~known.AsSpan().BinarySearch(new Bound(at)) switch {
+    private static double Between(double at, ReadOnlySpan<double> known, ReadOnlySpan<double> sought, double before)
+        => known.UpperBound(at) switch {
             0 => before,
             var reached when reached == known.Length => sought[^1],
             var reached => double.Lerp(sought[reached - 1], sought[reached], (at - known[reached - 1]) / (known[reached] - known[reached - 1])),
