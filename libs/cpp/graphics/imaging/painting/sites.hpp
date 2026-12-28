@@ -10,6 +10,7 @@
 #include "graphics/shading/textures.h"
 #else
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -24,7 +25,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { sites_constant_moments, sites_lanes = 4, sites_strip = 32 };
+CONSTANT uint32_t sites_constant_moments = 0U;
+CONSTANT uint32_t sites_lanes = 4U;
+CONSTANT uint32_t sites_strip = 32U;
 
 #ifdef __METAL_VERSION__
 constexpr constant float numbered_step = 0x1p-18F;
@@ -57,10 +60,12 @@ struct Site_ground {
 };
 
 struct Numbered_sum {
+#ifdef __METAL_VERSION__
     uint32_t lanes[sites_lanes][2];
 
-#ifdef __METAL_VERSION__
     auto total() const device -> float4 { return numbered_step * float4(float(wide_sum(lanes[0])), float(wide_sum(lanes[1])), float(wide_sum(lanes[2])), float(wide_sum(lanes[3]))); }
+#else
+    std::array<std::array<uint32_t, 2>, sites_lanes> lanes;
 #endif
 };
 

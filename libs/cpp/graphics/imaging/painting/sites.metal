@@ -110,16 +110,16 @@ constant bool summing_moments [[function_constant(sites_constant_moments)]];
     constexpr float brightest = HALF_MAX;
     const Site_ground ground = stated;
     const uint2 at = grid_position();
-    const uint first = at.x * uint(sites_strip);
+    const uint first = at.x * sites_strip;
     const auto value = [&](const uint2 pixel) {
         const float4 held = metal::is_null_texture(values) ? float4(1.0F) : values.read(pixel);
         const float4 found = summing_moments ? ground.room(pixel) * float4(held.r * ground.middle(pixel), held.rg) : held;
         return present(found) ? long4(metal::rint(metal::clamp(found, -brightest, brightest) / numbered_step)) : long4(0);
     };
     const auto closed = [&](const Run run) {
-        return run.number - 1U < ground.count ? each(Steps<uint(sites_lanes)>(), [&](const uint lane) { return add_wide(sums[run.number - 1U].lanes[lane], run.total[lane]); }) : 0U;
+        return run.number - 1U < ground.count ? each(Steps<sites_lanes>(), [&](const uint lane) { return add_wide(sums[run.number - 1U].lanes[lane], run.total[lane]); }) : 0U;
     };
-    const Run last = fold(Steps<uint(sites_strip)>(metal::subsat(numbers.get_width(), first)), Run{0U, long4(0)}, [&](const uint step, const Run run) {
+    const Run last = fold(Steps<sites_strip>(metal::subsat(numbers.get_width(), first)), Run{0U, long4(0)}, [&](const uint step, const Run run) {
         const uint2 pixel(first + step, at.y);
         const uint number = numbers.read(pixel).x;
         return number == run.number ? Run{number, run.total + value(pixel)} : (closed(run), Run{number, value(pixel)});
