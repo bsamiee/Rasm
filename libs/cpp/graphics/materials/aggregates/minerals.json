@@ -91,11 +91,11 @@
         "sand": {
             "packing": { "grading": "sand", "shape": "weathered", "volume": 0.42, "film": 5e-5, "seed": 17 },
             "parts": [
-                { "name": "sandstone", "kind": "sandstone", "share": 0.42, "fining": 0.1 },
-                { "name": "basalt", "kind": "basalt", "share": 0.2 },
-                { "name": "quartz", "kind": "quartz", "share": 0.18, "fining": 0.1 },
-                { "name": "ironstone", "kind": "ironstone", "share": 0.12, "fining": -0.3 },
-                { "name": "granite", "kind": "granite", "share": 0.08, "fining": -0.1 }
+                { "name": "sandstone", "kind": "sandstone", "share": 0.16, "fining": 0.1 },
+                { "name": "basalt", "kind": "basalt", "share": 0.035 },
+                { "name": "quartz", "kind": { "base": "quartz", "body": { "color": [0.54, 0.4, 0.22] }, "figure": { "color": [0.39, 0.259, 0.112] } }, "share": 0.72, "fining": 0.1 },
+                { "name": "ironstone", "kind": "ironstone", "share": 0.055, "fining": -0.3 },
+                { "name": "granite", "kind": "granite", "share": 0.03, "fining": -0.1 }
             ]
         },
         "concrete": {
