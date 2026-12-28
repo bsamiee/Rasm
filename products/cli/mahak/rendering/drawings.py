@@ -24,7 +24,7 @@ type Files = Mapping[str, bytes | Path]
 
 
 class Job(msgspec.Struct, frozen=True, kw_only=True):
-    """One window a worker draws, of the surface its request forms, or of `maps` by the meters they span across, down and from their lowest height to their highest."""
+    """One window a worker draws, each picture into the file its frame names as its `source`, of the surface its request forms, or of `maps` by the meters they span across, down and from their lowest height to their highest."""
 
     window: Window
     maps: tuple[float, float, float] | None = None
@@ -42,7 +42,7 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
 class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """What a renderer found while it drew a window.
 
-    - `pictures`, `samples`: Columns and rows of each picture by its file, and the mean of samples a pixel of it took
+    - `pictures`, `samples`: Columns and rows of each picture by its name, and the mean of samples a pixel of it took
     - `refused`, `faults`: Why nothing was drawn, and why what was drawn is void
     - `motion`: What moves as the camera does, in shares of the mean color and in Oklab lightness
     - `seconds`: Time that forming the surface, building the scene and drawing took
