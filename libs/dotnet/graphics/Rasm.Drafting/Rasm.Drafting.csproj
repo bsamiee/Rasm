@@ -4,12 +4,12 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Drafting standards as typed values that reject nonconforming data</Description>
+        <Description>Size sheets, pick scales and pens, letter, hatch, name files and layers, and fill title blocks by ISO, BS EN, DIN, JIS, ASME and US National CAD Standard practice</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup>
+    <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="NodaTime" />
@@ -17,5 +17,9 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
         <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
     </ItemGroup>
 </Project>
