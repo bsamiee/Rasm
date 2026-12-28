@@ -67,6 +67,7 @@ struct Kernel {
     std::vector<std::string> reachable{};
     std::optional<Chain> chain{};
     id<MTLLibrary> _Nullable library{};
+    std::optional<std::uint32_t> omitted{};
 
     auto operator<(const Kernel& other) const -> bool;
 };
@@ -170,6 +171,7 @@ public:
     auto known(const Kernel& kernel) const -> std::optional<const Pipeline&>;
     auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<const Pipeline>, Failure>;
     auto begin(std::span<const Kernel> kernels) -> void;
+    auto ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) -> std::expected<void, Failure>;
     auto prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) -> std::expected<void, Failure>;
     auto save() -> void;
 
@@ -185,6 +187,7 @@ private:
 
     auto function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized = nil) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
+    auto built(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled, std::predicate<const Compilation&, const Kernel&> auto enough) -> std::expected<void, Failure>;
     auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure>;
     auto archived(MTL4ComputePipelineDescriptor* descriptor) -> id<MTLComputePipelineState> _Nullable;
     auto renew_archives() -> void;

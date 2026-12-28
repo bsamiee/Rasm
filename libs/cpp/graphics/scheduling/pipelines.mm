@@ -4,6 +4,7 @@
 #include <uuid/uuid.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -62,6 +63,35 @@ auto archive_files(const std::filesystem::path& folder) -> std::vector<Archive_f
     return files;
 }
 
+// --- [STAND_INS]
+
+auto steps_of(const Kernel& kernel) -> std::span<const Function> {
+    return kernel.chain.transform([](const Chain& chain) static { return std::span{chain.steps}; }).value_or(std::span<const Function>{});
+}
+
+auto omissions(std::span<const Constant> constants, std::uint32_t index) -> std::uint32_t {
+    const auto masks = constants | std::views::filter([index](const Constant& constant) { return constant.index == index; }) | std::views::transform(&Constant::value);
+    return std::ranges::fold_left(masks, 0U, std::bit_or{});
+}
+
+auto omissions(const Kernel& kernel, std::uint32_t index) -> int {
+    const auto steps = steps_of(kernel) | std::views::transform([index](const Function& step) { return std::popcount(omissions(step.constants, index)); });
+    return std::ranges::fold_left(steps, std::popcount(omissions(kernel.constants, index)), std::plus{});
+}
+
+auto draws_as(const Kernel& held, const Kernel& wanted, std::uint32_t index) -> bool {
+    const auto covers = [index](std::span<const Constant> more, std::span<const Constant> fewer) {
+        const auto others = std::views::filter([index](const Constant& constant) { return constant.index != index; });
+        return std::ranges::equal(more | others, fewer | others) && (omissions(more, index) & ~omissions(fewer, index)) == 0U;
+    };
+    const auto alike = [&](const Function& more, const Function& fewer) { return more.name == fewer.name && covers(more.constants, fewer.constants); };
+    const auto graph = [](const Kernel& kernel) static {
+        return kernel.chain.transform([](const Chain& chain) static { return Chain{.name = chain.name, .steps = {}, .advance = chain.advance, .inputs = chain.inputs}; });
+    };
+    return held.name == wanted.name && held.reachable == wanted.reachable && held.library == wanted.library && covers(held.constants, wanted.constants) && graph(held) == graph(wanted)
+           && std::ranges::equal(steps_of(held), steps_of(wanted), alike);
+}
+
 }
 
 struct Pipelines::Compilation {
@@ -83,6 +113,16 @@ struct Pipelines::Compilation {
             checked ? void(ready.try_emplace(kernel, *checked, built)) : void(refused.insert_or_assign(kernel, checked.error()));
         }
         finished.notify_all();
+    }
+
+    auto usable(const Kernel& kernel) const -> std::optional<const Pipeline&> {
+        const auto stand_in = [&](std::uint32_t index) -> std::optional<const Pipeline&> {
+            auto candidates = ready | std::views::filter([&](const auto& entry) { return draws_as(entry.first, kernel, index); });
+            const auto closest = std::ranges::max_element(candidates, {}, [index](const auto& entry) { return omissions(entry.first, index); });
+            return closest != candidates.end() ? std::optional<const Pipeline&>{closest->second} : std::nullopt;
+        };
+        const auto exact = ready.find(kernel);
+        return exact != ready.end() ? std::optional<const Pipeline&>{exact->second} : kernel.omitted.and_then(stand_in);
     }
 };
 
@@ -373,13 +413,11 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
 
 auto Pipelines::known(const Kernel& kernel) const -> std::optional<const Pipeline&> {
     const std::unique_lock held{compilation_->lock};
-    const auto found = compilation_->ready.find(kernel);
-    return found != compilation_->ready.end() ? std::optional<const Pipeline&>{found->second} : std::nullopt;
+    return compilation_->usable(kernel);
 }
 
 auto Pipelines::find(const Kernel& kernel) -> std::expected<std::reference_wrapper<const Pipeline>, Failure> {
-    const auto found = known(kernel);
-    return found ? std::expected<std::reference_wrapper<const Pipeline>, Failure>{std::cref(*found)} : prepare(std::span{&kernel, 1UZ}).transform([&] { return std::cref(*known(kernel)); });
+    return ready(std::span{&kernel, 1UZ}).transform([&] { return std::cref(*known(kernel)); });
 }
 
 auto Pipelines::archived(MTL4ComputePipelineDescriptor* descriptor) -> id<MTLComputePipelineState> _Nullable {
@@ -407,7 +445,8 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
     const auto compilation = compilation_;
     const auto claimed = [&](const Kernel& kernel) {
         const std::unique_lock held{compilation->lock};
-        const bool first = !compilation->ready.contains(kernel) && compilation->pending.insert(kernel).second;
+        const bool settled = compilation->ready.contains(kernel) || (compilation->refused.contains(kernel) && compilation->usable(kernel));
+        const bool first = !settled && compilation->pending.insert(kernel).second;
         std::erase_if(compilation->refused, [&](const auto& refusal) { return first && !(refusal.first < kernel) && !(kernel < refusal.first); });
         return first;
     };
@@ -432,11 +471,11 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
     std::ranges::for_each(kernels | std::views::filter(claimed), start);
 }
 
-auto Pipelines::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
+auto Pipelines::built(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled, std::predicate<const Compilation&, const Kernel&> auto enough) -> std::expected<void, Failure> {
     begin(kernels);
     const auto compilation = compilation_;
     std::unique_lock held{compilation->lock};
-    const auto finished = [&] { return std::ranges::none_of(kernels, [&](const Kernel& kernel) { return compilation->pending.contains(kernel); }); };
+    const auto finished = [&] { return std::ranges::all_of(kernels, [&](const Kernel& kernel) { return !compilation->pending.contains(kernel) || std::invoke(enough, *compilation, kernel); }); };
     const auto wait = [&](std::chrono::duration<double> waited) -> std::expected<std::optional<std::chrono::duration<double>>, Failure> {
         const std::chrono::duration<double> slice{scheduling_pace_shared.command};
         const bool done = compilation->finished.wait_for(held, slice, finished);
@@ -447,9 +486,17 @@ auto Pipelines::prepare(std::span<const Kernel> kernels, std::optional<const std
     };
     const auto outcome = [&](const Kernel& kernel) -> std::expected<void, Failure> {
         const auto refusal = compilation->refused.find(kernel);
-        return refusal != compilation->refused.end() ? std::unexpected{refusal->second} : std::expected<void, Failure>{};
+        return refusal != compilation->refused.end() && !std::invoke(enough, *compilation, kernel) ? std::unexpected{refusal->second} : std::expected<void, Failure>{};
     };
     return data::outcomes::iterate(std::chrono::duration<double>{}, wait).and_then([&](std::chrono::duration<double>) { return data::outcomes::each(kernels, outcome); });
+}
+
+auto Pipelines::ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
+    return built(kernels, cancelled, [](const Compilation& compilation, const Kernel& kernel) static { return compilation.usable(kernel).has_value(); });
+}
+
+auto Pipelines::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
+    return built(kernels, cancelled, [](const Compilation&, const Kernel&) static { return false; });
 }
 
 auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure> {
