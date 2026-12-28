@@ -68,6 +68,8 @@ public abstract record Port {
 
     internal abstract bool HasDefault { get; }
 
+    internal abstract string Explained { get; }
+
     internal bool IsSettled => HasDefault || Placement is Placement.Pinned;
 
     internal abstract Port RepeatedItem(int index);
@@ -104,7 +106,7 @@ public abstract record Port {
                 (Low: decimal.CreateSaturating(low), High: decimal.CreateSaturating(high)))
             .Filter(static limits => limits.Low > decimal.MinValue && limits.High < decimal.MaxValue && limits.High > limits.Low)
             .Map(limits => {
-                bool integral = Type.GetTypeCode(ShapeArchive.Keyed(typeof(T)).Map(static keyed => keyed.KeyType).IfNone(typeof(T)))
+                bool integral = Type.GetTypeCode(ShapeArchive.Keyed(typeof(T)).Map(static keyed => keyed.Shape.Type).IfNone(typeof(T)))
                     is >= TypeCode.SByte and <= TypeCode.UInt64;
                 int precision = int.Clamp(decimals.IfNone(integral ? 0 : 2), UiNumber.MinDecimals, UiNumber.MaxDecimals);
                 decimal start = current.Bind(Domain.Number).Filter(double.IsFinite).Map(decimal.CreateSaturating).IfNone(limits.Low);
@@ -119,7 +121,12 @@ public sealed record Port<T> : Port where T : notnull {
     public Seq<Rule<T>> Rules { get; init; }
     public override Type ValueType => typeof(T);
 
+    internal Option<T> WhenEmpty { get; init; }
+
     internal override bool HasDefault => Default.IsSome;
+
+    internal override string Explained
+        => Wire.Explained(string.Join(Environment.NewLine, Conversions.Present(Nomen.Info).ToSeq() + (Default || WhenEmpty).Map(static value => $"{DerivedDefaults<T>.Named(value)} when empty.").ToSeq()));
 
     internal override Port RepeatedItem(int index)
         => this with {
@@ -134,7 +141,10 @@ public sealed record Port<T> : Port where T : notnull {
 
     // --- [DATA]
 
-    internal StoredValueKey<T> Saved => new(Key.ToString()) { Formerly = Formerly.Map(static name => name.ToString()).Strict() };
+    internal StoredValueKey<T> Saved => new(Key.ToString()) {
+        Form = TypeDefinition.Declared<T>().Map(static type => type.Storage).IfNone(StoredForm.Of<T>),
+        Formerly = Formerly.Map(static name => name.ToString()).Strict(),
+    };
 
     internal override Fin<object?> Setting(Component owner, Solving? at = null)
         => (Placement switch {
@@ -196,7 +206,7 @@ public sealed record Port<T> : Port where T : notnull {
         T Changed(T value, Guid gesture) => Write(value, static _ => true, gesture).IfFail(error => Session.Failed(error).Return(Read().IfFail(current)));
         Seq<Preset<T>> presets = Wire is Wire<T> { Presets.IsEmpty: false } typed
             ? typed.Presets
-            : TypeDefinition.Declared<T>().Map(static defined => defined.Presets).IfNone([]);
+            : TypeDefinition.Declared<T>().Map(static defined => defined.Presets).IfNone(DerivedDefaults<T>.Presets);
         return (current switch {
             bool state => Some<BarItem>(Toggled(value => (bool)(object)Changed((T)(object)value, Guid.NewGuid()), state)),
             _ when !presets.IsEmpty => Some<BarItem>(Chosen(value => Changed(value, Guid.NewGuid()), current, presets)),

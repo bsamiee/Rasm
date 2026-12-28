@@ -1,5 +1,7 @@
+using Grasshopper2.Data;
 using Grasshopper2.Parameters;
 using Grasshopper2.Types.Assistant;
+using Grasshopper2.UI;
 using GrasshopperIO.DataBase;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Tests.Components;
@@ -16,6 +18,12 @@ internal sealed class VersionType : IDefined<TypeDefinition> {
     public static TypeDefinition Definition { get; } = new TypeDefinition<OutputVersion>(new(0x042e9735, 0xba86, 0x4335, 0xb1, 0xb8, 0x67, 0x3e, 0xae, 0x3b, 0x4d, 0x8e));
 }
 
+internal readonly record struct Joint(double Width);
+
+internal sealed class JointType : IDefined<TypeDefinition> {
+    public static TypeDefinition Definition { get; } = new TypeDefinition<Joint>(new(0x7b1f3e64, 0x2d85, 0x4c0a, 0x96, 0xe1, 0x58, 0xa3, 0x0d, 0xf7, 0x42, 0xb9));
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class StoredFormTests {
@@ -24,6 +32,8 @@ public sealed class StoredFormTests {
     private sealed record Crack(double Width);
 
     private sealed record Fissure(double Width, double Depth);
+
+    private readonly record struct DeepJoint(double Width, double Depth);
 
     private static GrasshopperIO.IReader Reopened(Node archive)
         => GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
@@ -102,6 +112,32 @@ public sealed class StoredFormTests {
             from restored in IO.lift(() => next.Read(Reopened(older), "Moved"))
             from observed in IO.lift(() => Assert.Equal((new Crack(4), new Fissure(4, 5)), (opened, restored)))
             select unit);
+
+    [Fact]
+    public Task AParameterWritesBackStructsAndUnreadableValuesOfANewerPlugInBesideTheOneItsUserEdited()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            static Node Leaves(Node archive) => Assert.Single(Assert.IsType<Node>(archive.FindNode(nameof(IParameter<>.PersistentData))).Nodes, static node => node.Name.IsIndexed);
+
+            StoredForm<DeepJoint> newer = StoredForm.Of<Joint>().Then(static joint => Fin.Succ(new DeepJoint(joint.Width, 0)));
+            AbstractParameter parameter = TypeDefinition.Assistant<Joint>().Map(static type => type.Parameter(new Nomen(nameof(Joint), ""), Access.Item)).ValueUnsafe().ThrowIfFail();
+            parameter.PersistentDataWeak = Garden.TreeFromList([new Joint(4), new Joint(4), new Joint(4)]);
+            Node archive = Node.Create();
+            parameter.Store(archive);
+            Assert.All(Enumerable.Range(0, 3), index => {
+                Node leaves = Leaves(archive);
+                GrasshopperIO.Name leaf = new("ι", index);
+                leaves.RemoveNode(leaf);
+                _ = index < 2 ? newer.Write(leaves, leaf, new DeepJoint(4, 5 + index)).ThrowIfFail() : fun(() => leaves.String(leaf, "Dovetail"))();
+            });
+
+            IParameter<Joint> older = Assert.IsType<IParameter<Joint>>(Activator.CreateInstance(parameter.GetType(), archive), exactMatch: false);
+            Assert.Equal([new Joint(4), new Joint(4)], older.PersistentData.NonNullItems);
+            older.PersistentData = older.PersistentData.WithSite(new Site(Grasshopper2.Data.Path.Zero, 0), Garden.Pear(new Joint(9)));
+            Node saved = Node.Create();
+            older.Store(saved);
+            Assert.Equal([new DeepJoint(9, 0), new DeepJoint(4, 6)], Seq(0, 1).Map(index => newer.Read(Leaves(saved), new("ι", index)).ThrowIfFail()));
+            Assert.Equal("Dovetail", Leaves(saved).String(new("ι", 2)));
+        }).OnMainThread);
 
     // --- [DAMAGE]
 

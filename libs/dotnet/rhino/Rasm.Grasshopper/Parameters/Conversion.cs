@@ -180,7 +180,7 @@ internal static class DerivedConversions {
         public Option<Conversion> Read<TValue>() where TValue : notnull
             => Wire.For<TValue>(Side.Input).Filter(static wire => wire.Pins.IsEmpty)
                     .Map(wire => StateShape.Of(wire.Host).Read(new Routed<T>(Explanation, value => wire.Decoded(value).Bind(Made))))
-                || ShapeArchive.Keyed(typeof(TValue)).Map(form => StateShape.Of(form.KeyType).Read(new Routed<T>(Explanation, key => form.FromKey(key).Bind(Made))))
+                || ShapeArchive.Keyed(typeof(TValue)).Map(form => form.Shape.Read(new Routed<T>(Explanation, key => form.FromKey(key).Bind(Made))))
                 || (Slot.Argument(typeof(TValue), typeof(Twig<>)).Map(static item => StateShape.Of(item))
                         || (StateShape.Of<TValue>() is StateShape.Sequence sequence ? Some(sequence.Element) : None))
                     .Bind(item => item.Read(new Collected<TValue, T>(Explanation, Made)));
@@ -203,7 +203,7 @@ internal static class DerivedConversions {
     // --- [KEYS]
 
     private static Seq<Conversion> Derived<T>(TypeDefinition<T> definition) where T : notnull
-        => DerivedDefaults<T>.Keyed.Map(key => StateShape.Of(key.KeyType).Read(new Keys<T>(Choices(definition.Presets)))).IfNone(() => Choices(definition.Presets))
+        => DerivedDefaults<T>.Keyed.Map(key => key.Shape.Read(new Keys<T>(Choices(definition.Presets)))).IfNone(() => Choices(definition.Presets))
             + Projected("Its curve.", definition.Curve)
             + Projected("Its surface.", definition.Surface)
             + (definition.HasParts && !typeof(T).IsAssignableTo(typeof(GeometryBase))

@@ -104,6 +104,8 @@ internal interface IDeclaredParameter : IDragAware {
     public bool HasActiveModifiers { get; }
 
     public bool Shades { get; }
+
+    public FrozenSet<string> ValueNames { get; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
