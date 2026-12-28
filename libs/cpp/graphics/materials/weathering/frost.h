@@ -59,18 +59,22 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CRYSTALS]
 
 inline auto material_frost::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float densest = 1.0F - 0x1p-10F;
+
     struct Branch {
         Dual<2> along;
         Dual<2> across;
@@ -130,17 +134,18 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const float dusted = metal::saturate(rime * uneven(held.site, 0.25F * pitch, 0.5F, branch(growth.seed, 9U)).value);
         const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), frequency_clamp(pixel / pitch));
         const Dual<2> thin = 1.0F - taper * thinning;
-        const float stopped = turned * thin.value;
-        const material_constituent host = material_constituent::of(held.surface);
-        const float body = held.surface.thickness * held.surface.transmission.a;
+        const float stopped = metal::min(turned * thin.value, densest);
+        const float returning = stopped / (1.0F - stopped);
+        const auto iced = with<&metal_surface_properties::ior, &metal_surface_properties::roughness>(held.surface, ior, roughness);
         const auto seen_through = [&] {
-            constexpr float densest = 1.0F - 0x1p-10F;
-            const float returned = metal::min(stopped, densest);
-            const float returning = returned / ((1.0F - returned) * held.surface.thickness);
-            const auto rimed = host.attenuating(float3(host.absorption) + 0.5F * returning * kubelka_munk_ratio(float3(color)), float3(returning / shading::two_stream_scattering), 0.0F);
-            return with<&material_constituent::ior>(rimed, ior).filling(with<&metal_surface_properties::roughness>(held.surface, roughness), held.surface.thickness);
+            const material_constituent host = material_constituent::of(held.surface);
+            const float back = returning / held.surface.thickness;
+            const auto rimed = host.attenuating(float3(host.absorption) + 0.5F * back * kubelka_munk_ratio(float3(color)), float3(back / shading::two_stream_scattering), 0.0F);
+            return with<&material_constituent::ior>(rimed, ior).filling(iced, held.surface.thickness);
         };
-        const auto crystal = body > 0.0F ? seen_through() : phase_mixed(held.surface, with<&metal_surface_properties::ior>(dielectric_surface(float3(color), roughness), ior), stopped);
+        const auto sheeted = [&] { return shading::lit_through(iced, laid_over(shading::layer_light(Pigment::from(float3(color), returning)), shading::sheet_light(held.surface))); };
+        const auto solid = [&] { return phase_mixed(held.surface, with<&metal_surface_properties::ior>(dielectric_surface(float3(color), roughness), ior), stopped); };
+        const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
         return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent).raised((grown.ridge + grown.hidden) * thin * (height * front.covered));
     };
     return metal::min3(hours, growth.sites.spacing, growth.sites.speed) > 0.0F ? crystallized() : held;
