@@ -78,9 +78,8 @@ public sealed class InteractionTests(RasterFixture ui) {
     private (Mount Shown, Atom<Seq<Edit<float>>> Edits) Slid(PhysicalAxis along, float value) {
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
         View face = new Interaction.Drag<float>(new Bound<float>(s_slider, "Value", Some(value), Observe(edits)) { Settable = true }, Grips.Along(along, Lens.identity<float>())) {
-            Fine = Factor.Unit,
             Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
-        }.Drawn(new PlotPlane.Track(along, AxisRange.Validated(0f, 100f).ThrowIfFail()), new View.Layers()) with {
+        }.Drawn(new PlotPlane.Track(along, AxisRange.Validated(0f, 100f).ThrowIfFail()), new View.Layers()).Styled(new DragStyle { Fine = Factor.Unit }) with {
             Key = s_slider,
             Width = Fixed(200f),
             Height = Fixed(200f),

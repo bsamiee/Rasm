@@ -123,8 +123,6 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
     public Option<Seq<Unicolour>> Swatches { get; init; }
     public Option<Configuration> Gamut { get; init; }
     public ColourSpace Space { get; init; } = ColourSpace.Hsb;
-    public Option<Factor> Fine { get; init; }
-    public bool Snaps { get; init; }
     public GamutMap GamutMapping { get; init; } = GamutMap.OklchChromaReduction;
 
     public static View Patch(Unicolour color)
@@ -217,8 +215,6 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         }) with { Key = new Key.Named(nameof(Plane)).Under(Value.Key) }) {
             Kind = kind,
             Behind = [Patched(ground)],
-            Fine = Fine,
-            Snaps = Snaps,
             Detents = Some<Seq<Vector2>>(kind == ControlKind.Sphere ? [Vector2.Zero] : []),
             SpokenValue = Value.Value.Map(held => ColorText.Written(held, model.Space)),
         };
@@ -264,8 +260,6 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             Key = new Key.Named(key).Under(Value.Key),
             Name = name,
         }) {
-            Fine = Fine,
-            Snaps = Snaps,
             Behind = [Patched(ground)],
             Style = ElementStyle.None with { Rules = s_channel },
         };

@@ -62,7 +62,6 @@ public sealed record NodeGraph(Snapshot<Graph> State, Interaction.Navigate Navig
     [Description("The shape a drag between the nodes draws around them. Without one it moves the view")]
     public Option<Marquee> Marquee { get; init; }
 
-    public bool Snaps { get; init; }
     public bool Minimap { get; init; }
 
     public override View Build(BuildContext context) {
@@ -158,7 +157,6 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                 Chosen = Selecting,
                 Walks = true,
                 Marquee = Editor.Marquee,
-                Snaps = Editor.Snaps,
                 Face = (key, _) => (Placed.FindNode(key).Map(node => Faced(node, visible.Contains(key), kept.Contains(key))) || Placed.FindFrame(key).Map(Framed)).IfNone(View.Empty),
                 Span = key => BoxOf(key).Map(static box => new Vector2(box.Width, box.Height)),
             };

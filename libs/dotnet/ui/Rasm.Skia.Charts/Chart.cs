@@ -130,7 +130,6 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     // --- [TOOLS]
 
     public Seq<ChartTool> Tools { get; init; }
-    public Option<Factor> Fine { get; init; }
     public Option<PlotChannel> Channel { get; init; }
     public Option<Bound<Option<LinkedCursor>>> Cursor { get; init; }
     public Option<Bound<Option<(AxisRange Range, PlotChannel Channel)>>> Range { get; init; }

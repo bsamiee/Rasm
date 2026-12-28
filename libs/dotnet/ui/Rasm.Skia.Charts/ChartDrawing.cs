@@ -119,7 +119,6 @@ internal sealed class ChartDrawing {
             Domain = _chart.Sequence,
             Bounds = _navigation.Bind(static held => held.Bounds).Bind(bounds => bounds.Dimension(_primary.Along)).Map(static bound => bound.Domain)
                 || _chart.Sequence.Bind(static held => held.DisplayRange) || Some(Primary(_rest).Axis.Domain),
-            Fine = _chart.Fine,
         }.Stretched(_primary.Along)).ToSeq()
             + Ruled.Filter(_ => _chart.Ruler).Map(track => new View.Plotted(track, new View.Mark(new Figure.Region()) { Inspect = false, Style = StyleRole.Track }) {
                 Style = StyleRole.Hud, Guides = [new Guide(track.Along)],
@@ -327,7 +326,7 @@ internal sealed class ChartDrawing {
     }
 
     private View Measured(Measurement measurement)
-        => new Interaction.Drag<Seq<Vector2>>(measurement.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>())) { Fine = _chart.Fine }
+        => new Interaction.Drag<Seq<Vector2>>(measurement.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>()))
             .Drawn(_plane, measurement.Points.Value.Map(points => {
                 bool closed = measurement.Closed && points.Count > 2;
                 Seq<Vector2> vertices = closed && points.Head != points.Last ? points + points.Head.ToSeq() : points;
