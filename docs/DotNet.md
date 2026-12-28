@@ -46,13 +46,6 @@ Files of the .NET workspace and the change each owns:
 |  [36]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
 |  [37]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
 
-Storage and document lifetimes:
-- `StoreAddress.Use` disposes its store when the body ends. Stores from `Open` belong to the caller
-- Execution policies retry failures that wrote nothing. `Pure` and `Idempotent` operations retry transient failures, `Atomic` ones contention
-- Operations inside a batch or transaction run once. Retries rerun the whole scope of `In`, or of `Operation.Transaction` with `replayOnRollback`
-- `DocumentSource.Use` closes headless documents it creates or reads, and on macOS a window opened with `Close`. Other documents stay open
-- `Commits.Commit` joins an open undo record or opens its own, which a failed edit undoes. Documents with undo recording off record nothing
-
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets
 - Folder settings go in that folder's `Directory.Build.props` or `.targets`, which imports its parent through `GetPathOfFileAbove` first
@@ -66,6 +59,7 @@ Placement rules:
 - `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, crash dumps)
 - NuGet uses its per-user package folder. `FetchedResource` stores downloads under `dotnet/fetched/<sha256>` in local application data
 - Use `docs/API.md` for public API design, and `docs/architecture/CSharp.md` for categories, assemblies, folders, and visibility
+- Use `docs/dotnet/Rhino.md` for plug-in code, and `docs/dotnet/MSBuild.md` for the order MSBuild evaluates and runs in
 
 ## [02]-[TOOLCHAIN]
 
