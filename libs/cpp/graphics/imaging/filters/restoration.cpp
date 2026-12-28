@@ -67,8 +67,8 @@ auto quieted(Plan& plan, const imaging_noise& settings, Resource noisy, const sc
 auto planned(const imaging_noise& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [reduction, measurement, levels] = settings;
     const bool unknown = reduction.measured != 0U;
-    return every(within_limits(settings, reduction.luminance, reduction.chroma, measurement, levels),
-        unknown ? std::expected<void, scheduling_refusal>{} : within_limits(settings, reduction.noise.shot))
+    return every(
+        within_limits(settings, reduction.luminance, reduction.chroma, measurement, levels), unknown ? std::expected<void, scheduling_refusal>{} : within_limits(settings, reduction.noise.shot))
         .transform([&] {
             Plan plan{request, imaging_noise_role_quiet};
             const auto any = plan.picture(scheduling_format_any);
@@ -92,35 +92,35 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
 auto planned(const imaging_defects& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& search = settings.search;
     return within_limits(settings).transform([&] {
-            Plan plan{request, imaging_defects_role_marks};
-            const auto any = plan.picture(scheduling_format_any);
-            const auto light = plan.picture(scheduling_format_rgba32_float);
-            const auto marks = plan.picture(scheduling_format_rgba16_float);
-            const auto picture = plan.required(imaging_defects_role_picture, any);
-            const auto unspotted = [&] {
-                return std::ranges::fold_left(std::vector{settings.spots, -2.0F * settings.spots, settings.spots}, picture, [&](Resource held, float radius) {
-                    return extremum_within(plan, held, light, {.across = radius, .down = radius});
-                });
-            };
-            const bool framed = plan.holds(imaging_defects_role_before) && plan.holds(imaging_defects_role_after);
-            const bool moving = plan.holds(imaging_defects_role_before_motion) || plan.holds(imaging_defects_role_after_motion);
-            const auto still = !framed || moving ? unspotted() : Resource::none;
-            const auto beside = [&](imaging_defects_role frame, imaging_defects_role motion) {
-                constexpr auto farthest = std::numeric_limits<std::uint16_t>::max();
-                const auto shown = plan.required(frame, any);
-                const auto way = plan.supplied(motion, plane(scheduling_format_any, 0U, 0U));
-                const std::vector reach{Reach{.across = farthest, .down = farthest}, Reach{.across = 1U, .down = 1U}, Reach{}};
-                return way == Resource::none ? shown : plan.run({.function = "imaging_defects_moved"}, light, {.resources = {shown, way, still}, .reach = reach});
-            };
-            const auto before = framed ? beside(imaging_defects_role_before, imaging_defects_role_before_motion) : still;
-            const auto after = framed ? beside(imaging_defects_role_after, imaging_defects_role_after_motion) : still;
-            const Reach around{.across = texels(search.reach), .down = texels(search.reach)};
-            const auto found = plan.run({.function = "imaging_defects_found", .weight = 96.0F},
-                settings.growth > 0.0F ? marks : as_role(imaging_defects_role_marks, marks),
-                {.resources = {picture, before, after}, .records = {Record{search}}, .reach = {around, around, around}});
-            extremum_within(plan, found, marks, {.across = settings.growth, .down = settings.growth}, as_role(imaging_defects_role_marks, marks));
-            return plan;
-        });
+        Plan plan{request, imaging_defects_role_marks};
+        const auto any = plan.picture(scheduling_format_any);
+        const auto light = plan.picture(scheduling_format_rgba32_float);
+        const auto marks = plan.picture(scheduling_format_rgba16_float);
+        const auto picture = plan.required(imaging_defects_role_picture, any);
+        const auto unspotted = [&] {
+            return std::ranges::fold_left(std::vector{settings.spots, -2.0F * settings.spots, settings.spots}, picture, [&](Resource held, float radius) {
+                return extremum_within(plan, held, light, {.across = radius, .down = radius});
+            });
+        };
+        const bool framed = plan.holds(imaging_defects_role_before) && plan.holds(imaging_defects_role_after);
+        const bool moving = plan.holds(imaging_defects_role_before_motion) || plan.holds(imaging_defects_role_after_motion);
+        const auto still = !framed || moving ? unspotted() : Resource::none;
+        const auto beside = [&](imaging_defects_role frame, imaging_defects_role motion) {
+            constexpr auto farthest = std::numeric_limits<std::uint16_t>::max();
+            const auto shown = plan.required(frame, any);
+            const auto way = plan.supplied(motion, plane(scheduling_format_any, 0U, 0U));
+            const std::vector reach{Reach{.across = farthest, .down = farthest}, Reach{.across = 1U, .down = 1U}, Reach{}};
+            return way == Resource::none ? shown : plan.run({.function = "imaging_defects_moved"}, light, {.resources = {shown, way, still}, .reach = reach});
+        };
+        const auto before = framed ? beside(imaging_defects_role_before, imaging_defects_role_before_motion) : still;
+        const auto after = framed ? beside(imaging_defects_role_after, imaging_defects_role_after_motion) : still;
+        const Reach around{.across = texels(search.reach), .down = texels(search.reach)};
+        const auto found = plan.run({.function = "imaging_defects_found", .weight = 96.0F},
+            settings.growth > 0.0F ? marks : as_role(imaging_defects_role_marks, marks),
+            {.resources = {picture, before, after}, .records = {Record{search}}, .reach = {around, around, around}});
+        extremum_within(plan, found, marks, {.across = settings.growth, .down = settings.growth}, as_role(imaging_defects_role_marks, marks));
+        return plan;
+    });
 }
 
 // --- [ALIASING]

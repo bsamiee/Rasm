@@ -83,10 +83,9 @@ auto carried(const Tone_by_area& settings, const scheduling_request& request) ->
             double{tone.darkest} + double{tone.edge} * static_cast<double>(local_tone_references - 1U)),
         clears(tone) ? within_limits(settings, tone.haze.minimum_transmission, tone.haze.veil_power) : unread,
         each_row(gains, wider),
-        equalizes(tone) || includes(request.wanted, local_tone_role_curves) ? every(within_limits(settings, areas),
-                                                                                  within("tone.equalization.columns", areas.columns, 1.0, request.width),
-                                                                                  within("tone.equalization.rows", areas.rows, 1.0, request.height))
-                                                                            : unread);
+        equalizes(tone) || includes(request.wanted, local_tone_role_curves)
+            ? every(within_limits(settings, areas), within("tone.equalization.columns", areas.columns, 1.0, request.width), within("tone.equalization.rows", areas.rows, 1.0, request.height))
+            : unread);
 }
 
 // --- [SIZES]

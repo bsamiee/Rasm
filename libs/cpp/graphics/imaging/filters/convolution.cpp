@@ -156,10 +156,7 @@ auto carried(const imaging_correlation& correlation) -> std::expected<void, sche
     const auto weights = borrowed(correlation.weights, correlation.weight_count);
     const auto stated = std::transform_reduce(filters.begin(), filters.end(), 0UZ, std::plus{}, taps_of);
     return within_limits(correlation)
-        .and_then([&] {
-            return each_row(
-                filters, [](const imaging_correlation_filter& filter, std::uint32_t row) static { return entry_within_limits<&imaging_correlation::filters>(filter, row); });
-        })
+        .and_then([&] { return each_row(filters, [](const imaging_correlation_filter& filter, std::uint32_t row) static { return entry_within_limits<&imaging_correlation::filters>(filter, row); }); })
         .and_then([&] {
             const auto window = window_of(filters);
             return every(within("weight_count", correlation.weight_count, stated, stated),

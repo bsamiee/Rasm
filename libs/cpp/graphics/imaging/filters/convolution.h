@@ -75,8 +75,8 @@ typedef struct SUBJECT(quality) imaging_deconvolution {
     imaging_restoring_filter filter;
     float overshoot PARAMETER(
         parameter_unit_one, 0.0F, __FLT_MAX__, "Times the range of light within the spread by which a restored pixel may pass it. 0 leaves no ringing and keeps points of light dim") USUAL(0.1F, 1.0F);
-    float clipping PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Light at which a channel stopped recording, infinite where none did. From there up a pixel states only the least it may have been")
-        USUAL(0.9F, 1.0F);
+    float clipping PARAMETER(
+        parameter_unit_one, 0x1p-126F, INFINITY, "Light at which a channel stopped recording, infinite where none did. From there up a pixel states only the least it may have been") USUAL(0.9F, 1.0F);
     uint32_t rounds PARAMETER(parameter_unit_one, 1, imaging_deconvolution_most_rounds, "Rounds in which clipped light is estimated from what it spread over its surroundings. 1 takes it as recorded")
         USUAL(3, 5);
     metal_wrap_mode_code across MEANING("What lies beyond the sides of the picture");

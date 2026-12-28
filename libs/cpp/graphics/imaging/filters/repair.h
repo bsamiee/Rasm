@@ -90,7 +90,10 @@ typedef struct SUBJECT(quality) Picture_repair {
     Imaging_repair repair;
     Patch_search search;
     uint32_t searches MEANING("1 finds patches in the picture and takes them as the first donor");
-    float widest PARAMETER(parameter_unit_pixel, 0.0F, 16384.0F, "Pixels across the widest hole, which decides how coarse a search starts and how far the light around a hole counts. 0 where nobody tells, for all of the picture") USUAL(0.0F, 512.0F);
+    float widest PARAMETER(parameter_unit_pixel,
+        0.0F,
+        16384.0F,
+        "Pixels across the widest hole, which decides how coarse a search starts and how far the light around a hole counts. 0 where nobody tells, for all of the picture") USUAL(0.0F, 512.0F);
     uint32_t rounds PARAMETER(parameter_unit_one, 1, 8, "Rounds of search at each size") USUAL(2, 4);
     metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of this one, so that a part of it draws the places it tries as the whole does");
 } Picture_repair;
