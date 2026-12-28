@@ -77,9 +77,11 @@ public:
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) noexcept -> bool override {
         const bool outer = &pipeline == &pipeline_ && pipeline.NestLevel() == 0;
-        const auto run = [&](const auto& work) { return work ? values::unpooled_catch(values::outcome_of, [&] { return work(pipeline); }) : all<values::Rhino_error>(); };
-        begun_ = outer && channel == CSupportChannels::SC_DRAWBACKGROUND ? run(shot_.before_frame) : begun_;
-        captured_ = outer && channel == CSupportChannels::SC_POSTPROCESSFRAMEBUFFER ? run(shot_.in_frame) : captured_;
+        const bool begins = channel == CSupportChannels::SC_DRAWBACKGROUND;
+        const auto& work = begins ? shot_.before_frame : shot_.in_frame;
+        auto* const reached = !outer ? nullptr : begins ? &begun_ : &captured_;
+        std::ranges::for_each(borrowed(reached),
+            [&](std::expected<void, values::Rhino_error>& result) { result = work ? values::unpooled_catch(values::outcome_of, [&] { return work(pipeline); }) : all<values::Rhino_error>(); });
         return true;
     }
 
@@ -322,7 +324,7 @@ auto with_viewport(std::uint32_t serial, const rhino_uuid& viewport, auto use) {
     return values::document_of(serial).and_then([&](CRhinoDoc& document) { return viewport_in(document, viewport).and_then([&](const CRhinoViewport& source) { return use(document, source); }); });
 }
 
-auto light_in(ON_2iSize size, void* data) -> rhino_pixels {
+constexpr auto light_in = [](ON_2iSize size, void* _Nullable data) static -> rhino_pixels {
     constexpr auto pixel = sizeof(std::array<float, 4>);
     const auto row = static_cast<std::size_t>(size.cx) * pixel;
     return {
@@ -335,7 +337,7 @@ auto light_in(ON_2iSize size, void* data) -> rhino_pixels {
         .bottom_up = false,
         .reserved = {}
     };
-}
+};
 
 }
 
