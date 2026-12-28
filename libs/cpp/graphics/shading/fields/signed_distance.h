@@ -71,11 +71,6 @@ static_assert(sizeof(metal_field_instruction_parameters) == 60U && alignof(metal
 static_assert(sizeof(metal_focus_parameters) == 20U && alignof(metal_focus_parameters) == 4U);
 
 #ifdef __METAL_VERSION__
-struct Field_sample {
-    float distance;
-    float width;
-};
-
 struct Field_contour {
     float distance;
     float2 slope;
@@ -329,45 +324,45 @@ static inline auto sdf_shape_contour(const float2 local, const float2 half_size,
 
 // --- [SAMPLES]
 
-static inline auto field_empty() -> Field_sample { return Field_sample{INFINITY, 0.0F}; }
+static inline auto shape_empty() -> Shape_sample<float> { return Shape_sample<float>{INFINITY, 0.0F}; }
 
 template <typename Shape>
-static inline auto field_sample(const Shape shape, const float2 point) -> Field_sample {
+static inline auto shape_sample(const Shape shape, const float2 point) -> Shape_sample<float> {
     const auto drawn = shape(point.x, point.y);
-    return Field_sample{drawn.distance, drawn.width};
+    return Shape_sample<float>{drawn.distance, drawn.width};
 }
 
-static inline auto field_inverted(const Field_sample field) -> Field_sample { return Field_sample{-field.distance, INFINITY}; }
+static inline auto shape_inverted(const Shape_sample<float> field) -> Shape_sample<float> { return Shape_sample<float>{-field.distance, INFINITY}; }
 
-static inline auto field_union(const Field_sample first, const Field_sample second, const float smoothing) -> Field_sample {
-    return Field_sample{smooth_minimum(first.distance, second.distance, smoothing), metal::max(first.width, second.width)};
+static inline auto shape_union(const Shape_sample<float> first, const Shape_sample<float> second, const float smoothing) -> Shape_sample<float> {
+    return Shape_sample<float>{smooth_minimum(first.distance, second.distance, smoothing), metal::max(first.width, second.width)};
 }
 
-static inline auto field_difference(const Field_sample first, const Field_sample second, const float smoothing) -> Field_sample {
-    return Field_sample{smooth_maximum(first.distance, -second.distance, smoothing), first.width};
+static inline auto shape_difference(const Shape_sample<float> first, const Shape_sample<float> second, const float smoothing) -> Shape_sample<float> {
+    return Shape_sample<float>{smooth_maximum(first.distance, -second.distance, smoothing), first.width};
 }
 
-static inline auto field_intersection(const Field_sample first, const Field_sample second, const float smoothing) -> Field_sample {
-    return Field_sample{smooth_maximum(first.distance, second.distance, smoothing), metal::min(first.width, second.width)};
+static inline auto shape_intersection(const Shape_sample<float> first, const Shape_sample<float> second, const float smoothing) -> Shape_sample<float> {
+    return Shape_sample<float>{smooth_maximum(first.distance, second.distance, smoothing), metal::min(first.width, second.width)};
 }
 
-static inline auto field_morph(const Field_sample first, const Field_sample second, const float progress) -> Field_sample {
+static inline auto shape_morph(const Shape_sample<float> first, const Shape_sample<float> second, const float progress) -> Shape_sample<float> {
 #pragma METAL fp math_mode(safe)
     const auto blended = [=](const float from, const float to) { return metal::isinf(from) ? from : metal::isinf(to) ? to : metal::fma(progress, to, (1.0F - progress) * from); };
     const bool open = first.width == 0.0F || second.width == 0.0F;
-    return progress == 0.0F ? first : progress == 1.0F ? second : Field_sample{open ? INFINITY : blended(first.distance, second.distance), blended(first.width, second.width)};
+    return progress == 0.0F ? first : progress == 1.0F ? second : Shape_sample<float>{open ? INFINITY : blended(first.distance, second.distance), blended(first.width, second.width)};
 }
 
 // --- [PROGRAM]
 
-static inline auto field_composed(const metal_field_instruction_parameters instruction, const float2 pixel, const Field_sample top, const Field_sample below) -> Field_sample {
+static inline auto shape_composed(const metal_field_instruction_parameters instruction, const float2 pixel, const Shape_sample<float> top, const Shape_sample<float> below) -> Shape_sample<float> {
     const float4 first = instruction.first;
     const float4 second = instruction.second;
     const float narrow = metal::min(first.x, first.y);
-    const auto drawn = [&](const auto shape) { return field_sample(shape, transform(instruction.frame) * float3(pixel, 1.0F)); };
+    const auto drawn = [&](const auto shape) { return shape_sample(shape, transform(instruction.frame) * float3(pixel, 1.0F)); };
     switch (instruction.operation) {
     case metal_distance_field_code_empty:
-        return field_empty();
+        return shape_empty();
     case metal_distance_field_code_ellipse:
         return drawn(superellipse(first.xy, first.z));
     case metal_distance_field_code_box:
@@ -387,42 +382,42 @@ static inline auto field_composed(const metal_field_instruction_parameters instr
     case metal_distance_field_code_placed:
         return top;
     case metal_distance_field_code_inverted:
-        return field_inverted(top);
+        return shape_inverted(top);
     case metal_distance_field_code_union:
-        return field_union(below, top, first.x);
+        return shape_union(below, top, first.x);
     case metal_distance_field_code_difference:
-        return field_difference(below, top, first.x);
+        return shape_difference(below, top, first.x);
     case metal_distance_field_code_intersection:
-        return field_intersection(below, top, first.x);
+        return shape_intersection(below, top, first.x);
     case metal_distance_field_code_morph:
-        return field_morph(below, top, first.x);
+        return shape_morph(below, top, first.x);
     }
 }
 
 template <typename Slots = metal::make_integer_sequence<ushort, metal_field_limit_stack>>
-struct Field_stack;
+struct Shape_stack;
 
 template <ushort... Slot>
-struct Field_stack<metal::integer_sequence<ushort, Slot...>> {
+struct Shape_stack<metal::integer_sequence<ushort, Slot...>> {
     const device uchar* record;
-    metal::array<Field_sample, sizeof...(Slot)> samples = {{(void(Slot), field_empty())...}};
+    metal::array<Shape_sample<float>, sizeof...(Slot)> samples = {{(void(Slot), shape_empty())...}};
 
-    [[gnu::always_inline]] auto stepped(const float2 pixel) const -> Field_stack {
+    [[gnu::always_inline]] auto stepped(const float2 pixel) const -> Shape_stack {
         const auto instruction = parameters_of<metal_field_instruction_parameters>(record);
         const ushort drop = ushort(int(instruction.operation >= metal_distance_field_code_placed) + int(instruction.operation >= metal_distance_field_code_union));
-        const Field_sample top = field_composed(instruction, pixel, samples[0], samples[1]);
-        return {next_record(record), {{(Slot == 0U ? top : Slot + drop <= sizeof...(Slot) ? samples[Slot + drop - 1U] : field_empty())...}}};
+        const Shape_sample<float> top = shape_composed(instruction, pixel, samples[0], samples[1]);
+        return {next_record(record), {{(Slot == 0U ? top : Slot + drop <= sizeof...(Slot) ? samples[Slot + drop - 1U] : shape_empty())...}}};
     }
 };
 
 template <typename Slots>
-[[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const uint count, const float2 pixel, const Slots) -> Field_sample {
-    return fold(Steps<metal_field_limit_instructions>(count), Field_stack<Slots>{instructions}, [&](const uint, const Field_stack<Slots> stack) { return stack.stepped(pixel); }).samples[0];
+[[gnu::always_inline]] static inline auto shape_sample(const device uchar* const instructions, const uint count, const float2 pixel, const Slots) -> Shape_sample<float> {
+    return fold(Steps<metal_field_limit_instructions>(count), Shape_stack<Slots>{instructions}, [&](const uint, const Shape_stack<Slots> stack) { return stack.stepped(pixel); }).samples[0];
 }
 
-[[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const metal_field_program_parameters program, const float2 pixel) -> Field_sample {
-    return program.depth <= 2U ? field_sample(instructions, program.count, pixel, metal::make_integer_sequence<ushort, 2>{})
-                               : field_sample(instructions, program.count, pixel, metal::make_integer_sequence<ushort, metal_field_limit_stack>{});
+[[gnu::always_inline]] static inline auto shape_sample(const device uchar* const instructions, const metal_field_program_parameters program, const float2 pixel) -> Shape_sample<float> {
+    return program.depth <= 2U ? shape_sample(instructions, program.count, pixel, metal::make_integer_sequence<ushort, 2>{})
+                               : shape_sample(instructions, program.count, pixel, metal::make_integer_sequence<ushort, metal_field_limit_stack>{});
 }
 
 // --- [COVERAGE]
@@ -432,14 +427,14 @@ static inline auto defocus_fraction(const float distance, const float feather, c
     return reach > 0.0F ? metal::fast::powr(reach, power) : 0.0F;
 }
 
-static inline auto field_coverage(const float distance, const float band) -> float { return band > 0.0F ? metal::saturate(0.5F - distance / band) : float(distance <= 0.0F); }
+static inline auto shape_coverage(const float distance, const float band) -> float { return band > 0.0F ? metal::saturate(0.5F - distance / band) : float(distance <= 0.0F); }
 
-static inline auto field_coverage(const Field_sample field, const float growth, const float band) -> float {
+static inline auto shape_coverage(const Shape_sample<float> field, const float growth, const float band) -> float {
     const float width = field.width + 2.0F * growth;
-    return metal::min(field_coverage(field.distance - growth, band), band > 0.0F ? metal::saturate(width / band) : float(width > 0.0F));
+    return metal::min(shape_coverage(field.distance - growth, band), band > 0.0F ? metal::saturate(width / band) : float(width > 0.0F));
 }
 
-static inline auto field_stroke(const float distance, const float width, const float band) -> float {
+static inline auto outline_coverage(const float distance, const float width, const float band) -> float {
     const float overlap = 0.5F * (width + band) - metal::abs(distance);
     return band > 0.0F ? metal::saturate(metal::min(width, overlap) / band) : float(width > 0.0F && overlap >= 0.0F);
 }

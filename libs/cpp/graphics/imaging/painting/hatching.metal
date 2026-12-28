@@ -89,7 +89,7 @@ struct Hatch_arc {
                 const float2 coordinates = arc.coordinates(at);
                 const float tip_distance_fraction = metal::saturate(1.0F - metal::abs(coordinates.x) / length);
                 const float taper_gain = metal::smoothstep(0.0F, metal::max(layer.taper, 1.0F / length), tip_distance_fraction);
-                return field_stroke(coordinates.y, width * taper_gain * metal::fma(-layer.thinning, draws.w, 1.0F), 1.0F);
+                return outline_coverage(coordinates.y, width * taper_gain * metal::fma(-layer.thinning, draws.w, 1.0F), 1.0F);
             };
             return metal::length_squared(offset) <= limit * limit ? held * (1.0F - stroke()) : held;
         });

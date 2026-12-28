@@ -1,11 +1,11 @@
 #pragma once
 
-#include "graphics/shading/random/hash.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/camera.h"
-#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/random/hash.h"
 #include "lens.h"
 
 #ifdef __METAL_VERSION__
@@ -360,7 +360,7 @@ struct Flare {
         const float2 radial = center + offset - record.ring_magnification * center;
         const float3 delta = metal::length(radial) - record.ring_radius * channels;
         const float band = metal::max(record.ring_band, footprint(safe_normalize(radial)) * side);
-        const auto light = [&](const float across) { return field_stroke(across * side, record.ring_width * side, band); };
+        const auto light = [&](const float across) { return outline_coverage(across * side, record.ring_width * side, band); };
         return colored(record.spectra.ring, record.ring_gain * float3(light(delta.r), light(delta.g), light(delta.b)), delta.g / record.ring_width + 0.5F);
     }
 

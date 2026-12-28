@@ -1,16 +1,16 @@
 #pragma once
 
+#include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/camera.h"
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
 #include "graphics/shading/color/blending.h"
-#include "signed_distance.h"
 #include "graphics/shading/geometry.h"
-#include "noise.h"
 #include "graphics/shading/textures.h"
+#include "noise.h"
+#include "signed_distance.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -61,7 +61,7 @@ static inline auto periodic_distance(const T level) -> T {
 
 static inline auto line_coverage(const float distance, const float footprint, const float width) -> float {
     const float scale = metal::max(footprint, FLT_MIN);
-    return field_stroke(distance / scale, width, 1.0F);
+    return outline_coverage(distance / scale, width, 1.0F);
 }
 
 template <typename T>
@@ -173,7 +173,7 @@ static inline auto dotted(const float4 paper, const metal_surface_marks marks, c
         const float distance = metal::fast::length(point - metal::round(point));
         const float radius = marks.radius * metal::fast::sqrt(level);
         const float edge = metal::min(0.5F, metal::max(footprint.x, footprint.y));
-        const float disk = field_coverage(distance - radius, edge);
+        const float disk = shape_coverage(distance - radius, edge);
         const float mean = disc_coverage(2.0F * radius, 1.0F);
         return metal::mix(disk, mean, metal::smoothstep(0.2F, 0.5F, edge));
     };

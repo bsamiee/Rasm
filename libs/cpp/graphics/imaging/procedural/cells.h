@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
@@ -60,7 +60,7 @@ static inline auto cell_seam(const float2 local, const float2 period) -> float3 
 template <typename Grout>
 static inline auto tiled_color(const float4 source, const float4 mean, const Grout grout, const float3 edge, const Mosaic_finish finish) -> float4 {
     const float beyond = edge.x - 0.5F * finish.grout;
-    const float mortar = finish.grout > 0.0F ? field_coverage(beyond, 1.0F) : 0.0F;
+    const float mortar = finish.grout > 0.0F ? shape_coverage(beyond, 1.0F) : 0.0F;
     const float rim = finish.bevel > 0.0F ? 1.0F - metal::smoothstep(0.0F, finish.bevel, beyond) : 0.0F;
     const float exposure = (1.0F - mortar) * rim * metal::dot(edge.yz, float2(finish.light));
     const float3 tile = unpremultiply(mean).rgb * metal::exp2(exposure);

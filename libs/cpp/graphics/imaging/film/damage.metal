@@ -44,6 +44,6 @@
     const float4 seen = fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
         return sum + picture.sample(linear, place + radius * metal::sqrt((float(tap) + 0.5F) / float(taps)) * bearing(math_golden_angle * float(tap)));
     }) / float(taps);
-    const float edge = field_sample(rounded_box(middle * gate.opening, gate.corner), center).distance;
-    output.write(float4(seen.rgb * field_coverage(edge, metal::max(gate.edge, pixel)), seen.a), at);
+    const float edge = shape_sample(rounded_box(middle * gate.opening, gate.corner), center).distance;
+    output.write(float4(seen.rgb * shape_coverage(edge, metal::max(gate.edge, pixel)), seen.a), at);
 }
