@@ -37,11 +37,11 @@ internal sealed record PictureSheet(FilePath File) {
     public double Margin { get; init; }
 
     internal static IO<Option<PictureSheet>> Read(FilePath file)
-        => +((from read in PictureFile.Open(file.To(), static image => image.Pixels(new()).Map(pixels => (Across: pixels.Extent.Width, image.Metadata.Density))).OffMainThread
-              let sheet = new PictureSheet(file)
-              let stated = read.Density.Filter(static density => density > 0d).Map(density => UnitsNet.Length.FromInches(Quantities.Exact(read.Across / density)))
-              select Some(sheet with { Width = stated.IfNone(sheet.Press.Value.Sheet.Paper.SizeWidth).Meters.ToDouble() }))
-            | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<PictureSheet>.None)));
+        => (from read in PictureFile.Open(file.To(), static image => image.Pixels(new()).Map(pixels => (Across: pixels.Extent.Width, image.Metadata.Density))).OffMainThread
+            let sheet = new PictureSheet(file)
+            let stated = read.Density.Filter(static density => density > 0d).Map(density => UnitsNet.Length.FromInches(Quantities.Exact(read.Across / density)))
+            select Some(sheet with { Width = stated.IfNone(sheet.Press.Value.Sheet.Paper.SizeWidth).Meters.ToDouble() }))
+            | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<PictureSheet>.None));
 
     internal static Group<PictureSheet> Rows { get; } = new(
         Row.Of<PictureSheet, Preset<PrintProof>>("Press", static sheet => Some(sheet.Press), static (sheet, press) => sheet with { Press = press },

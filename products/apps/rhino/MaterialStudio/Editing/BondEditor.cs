@@ -133,11 +133,11 @@ internal sealed record PickedUnit(FaceHit Hit) {
     public Option<(MaterialFinish Finish, LaidWall Wall, MaterialPiece Unit)> Seen { get; init; }
 
     internal IO<Option<(MaterialFinish Finish, LaidWall Wall, MaterialPiece Unit)>> Read(StudioState state, MaterialFinish finish)
-        => +(state.Laid.Find(held => held.Placed.Path == Hit.Piece.Path).Traverse(held => LaidWall.Read(state, finish, held.Placed, held.Overrides)).As()
+        => state.Laid.Find(held => held.Placed.Path == Hit.Piece.Path).Traverse(held => LaidWall.Read(state, finish, held.Placed, held.Overrides)).As()
                 .Map(read => from wall in read
                              from landed in wall.Lands(Hit)
                              select (finish, wall, landed.Piece))
-            | @catch(static error => error.Only(RhinoReason.Unsupported), static _ => IO.pure(Option<(MaterialFinish, LaidWall, MaterialPiece)>.None)));
+            | @catch(static error => error.Only(RhinoReason.Unsupported), static _ => IO.pure(Option<(MaterialFinish, LaidWall, MaterialPiece)>.None));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

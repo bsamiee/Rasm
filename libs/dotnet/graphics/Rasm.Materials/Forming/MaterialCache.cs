@@ -41,7 +41,7 @@ public sealed record MaterialCache(string Folder) {
         => from file in IO.lift(() => FilePath.From(Path.GetFullPath(Path.Join(Folder, $"{key.ToString("x32", CultureInfo.InvariantCulture)}{ImageFormat.Exr.Extension}"))))
            let read = Format.Read(file.To()).Bind(static found => IO.lift(found.Head.Map(static import => import.Maps).ToFin(Fault.Of(ImagingReason.NoSamples, nameof(MaterialMaps)))))
            from held in File.Exists(file.To())
-               ? +(read.Map(static maps => Some(maps)) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<MaterialMaps>.None)))
+               ? read.Map(static maps => Some(maps)) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<MaterialMaps>.None))
                : IO.pure(Option<MaterialMaps>.None)
            from maps in held.Match(Some: IO.pure, None: () => from written in FilePublication.Write(file, form, durability: Durability.Atomic)
                                                               from formed in read

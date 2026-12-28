@@ -53,7 +53,7 @@ public sealed record TextureMatch(string Path, [property: Description("Pictures 
         })))
            from layered in held.Flatten().Filter(static match => PictureFile.Extensions.Contains(System.IO.Path.GetExtension(match.Path))).MapM(static match => match.Layers)
            from read in Named(layered.Flatten().Strict()).MapM(static match => match.File.IsSome && match.Assumed.IsEmpty ? IO.pure(match)
-               : +(match.Picture(color: false).Map(match.Measured) | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(match))))
+               : match.Picture(color: false).Map(match.Measured) | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(match)))
            select Joined(read);
 
     private static IO<Seq<TextureMatch>> Entries(string path)

@@ -47,7 +47,7 @@ internal static class ControlEditor {
                 select Widget.Deferred((nameof(Probe), finish.Formed), Probe(studio.Document, finish), probe =>
                     Widget.Deferred((walls, finish.MappingChannel, finish.Projected(finish.Formed)), new MaterialTarget.Surfaces(walls).Reached(studio.Document).Bind(reached => finish.Repeated(studio.Document, reached)), meshes =>
                         hovered.Bind(key => Place(finish.Design, key)).Map(place => Widget.Deferred((finish.Design, place),
-                            Shown(studio.Document, meshes, +(probe.Rest(finish.Design, place) | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<MaterialInfluence>.None)))),
+                            Shown(studio.Document, meshes, probe.Rest(finish.Design, place) | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<MaterialInfluence>.None))),
                             requiredForPresentation: false)).IfNone(Widget.Empty),
                     requiredForPresentation: false),
                 requiredForPresentation: false)).IfNone(Widget.Empty);

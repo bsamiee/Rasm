@@ -184,7 +184,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
             None: () => Forgotten(HashMap<Guid, ulong>()) >> Scopes.Clear(_former));
 
     private IO<Unit> Reported(IO<Unit> work)
-        => +(work | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, nameof(MaterialPainter))) >> Clear));
+        => work | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, nameof(MaterialPainter))) >> Clear);
 
     private IO<Unit> Forgotten(HashMap<Guid, ulong> kept)
         => toSeq(_looks.Value.Keys).Filter(view => !kept.ContainsKey(view)).Strict().IterM(view => Scopes.Clear(_looks, view))
@@ -203,7 +203,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
         => Seq(2, 1, 1).IterM(spacing => views.Filter(view => _shown.Value.Find(view).Exists(held => held.Subject == subject && held.Spacing > spacing)).Strict()
             .IterM(view => Present(Looked(former, view, Some(spacing)).Bind(look => Passed(former, subject, look)).Bracket())));
 
-    private static IO<Unit> Present(IO<Unit> work) => +(work | @catch(static error => error.Only(RhinoReason.Missing), static _ => unitIO));
+    private static IO<Unit> Present(IO<Unit> work) => work | @catch(static error => error.Only(RhinoReason.Missing), static _ => unitIO);
 
     private IO<Former> Formed(Subject subject)
         => _former.Value.Map(static held => held.Value).Filter(held => held.Domain == subject.Domain).Match(

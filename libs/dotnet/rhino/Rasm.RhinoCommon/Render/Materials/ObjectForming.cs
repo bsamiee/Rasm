@@ -183,8 +183,8 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                              from dropped in SurfaceMeasurement.Dropped(prior, made)
                              select made).BracketFail()
            from gamma in MaterialBake.Decoding(Some(doc))
-           from formed in measured.IterM(wall => +(Settled(doc, wall, gamma, offered)
-               | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, nameof(ObjectForming))))))
+           from formed in measured.IterM(wall => Settled(doc, wall, gamma, offered)
+               | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, nameof(ObjectForming)))))
            select formed;
 
     private static IO<Seq<ReachedSurface>> Wearers(RhinoDoc doc)

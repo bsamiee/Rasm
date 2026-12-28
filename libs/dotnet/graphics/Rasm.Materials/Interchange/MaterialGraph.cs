@@ -263,8 +263,8 @@ internal sealed class MaterialGraph {
         => from roots in IO.lift(() => Roots(Expanded(document, IsKnown)))
            from located in IO.lift(() => roots.Bind(static root => root.Reached).Distinct().Filter(static node => s_images.Contains(node.Name.LocalName))
                .Choose(node => Located(node).Map(file => (Node: node, File: file, Space: Transformed(node)))).Strict())
-           from pictures in located.Map(static row => row.File).Distinct().MapM(file => +(open(file).Map(frame => (File: file, Frame: Some(frame)))
-               | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure((File: file, Frame: Option<PixelFrame>.None)))))
+           from pictures in located.Map(static row => row.File).Distinct().MapM(file => open(file).Map(frame => (File: file, Frame: Some(frame)))
+               | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure((File: file, Frame: Option<PixelFrame>.None))))
            let opened = pictures.ToFrozenDictionary(static row => row.File, static row => row.Frame, StringComparer.Ordinal)
            let decoded = located.Map(static row => (row.File, row.Space)).Distinct().ToFrozenDictionary(static row => row, row => opened[row.File].Map(frame => row.Space.Match(
                Some: space => frame.Map(new PixelContent.Values(), space.Transform(ColorEncoding.LinearSrgb)), None: () => frame)))

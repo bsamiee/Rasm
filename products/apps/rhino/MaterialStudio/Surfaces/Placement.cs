@@ -100,7 +100,7 @@ internal static class Placement {
            select (held, bond, finish, layout.Above.Member);
 
     private static IO<Fin<LaidBond>> Bonded(StudioState state, MaterialFinish finish)
-        => +(LaidBond.Read(finish, state.Units.Length).OffMainThread.Map(static bond => Fin.Succ(bond)) | @catch(static error => IO.pure(Fin.Fail<LaidBond>(error))));
+        => LaidBond.Read(finish, state.Units.Length).OffMainThread.Map(static bond => Fin.Succ(bond)) | @catch(static error => IO.pure(Fin.Fail<LaidBond>(error)));
 
     private static Option<MaterialFinish> Worn(StudioState state)
         => state.Selected.Head.Bind(static row => row.Material).Bind(id => state.Materials.Find(entry => entry.Id == id)).Bind(static entry => entry.Finish)
@@ -119,8 +119,8 @@ internal static class Placement {
         return from started in set.Filter(_ => !covered.IsEmpty).Traverse(held => Started(held).Map(surface => surface with {
             Faces = surface.Faces.Filter(face => covered.Exists(row => row.Placed.Object.Id == face.Wall && (row.Faces.IsEmpty || !face.Face.Target.Face.IsSet || row.Faces.Contains(face.Face.Target.Face)))).Strict(),
         })).As()
-               from worn in others.MapM(surface => (+(LaidSurface.Worn(state.Document, state.Units, finish, surface, detail).Map(static read => Some(read))
-                   | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<LaidSurface>.None)))).Map(read => (Surface: surface, Read: read)))
+               from worn in others.MapM(surface => (LaidSurface.Worn(state.Document, state.Units, finish, surface, detail).Map(static read => Some(read))
+                   | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<LaidSurface>.None))).Map(read => (Surface: surface, Read: read)))
                let unworn = worn.Filter(static row => row.Read.IsNone).Map(static row => row.Surface).Strict()
                let bare = unworn.Filter(static surface => surface.Placed.Within.IsEmpty).Bind(static surface => WallFace.Targets(surface)).Strict()
                from usual in bare.IsEmpty ? IO.pure(LaidSurface.Empty)

@@ -122,8 +122,8 @@ internal static class MaterialFiles {
         => IO.lift(() => state.Held.Entry.Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id) as DesignMaterial)).Filter(static held => held.HasMaps)).OnMainThread;
 
     internal static IO<(MaterialMaps Maps, bool Former)> Maps(StudioState state, MaterialFinish finish, int texels, params Seq<MaterialProperty> properties)
-        => +(finish.Maps(texels, properties, Some(state.Document)).Map(static maps => (Maps: maps, Former: false))
-            | @catch(static error => !error.IsCancellation, error => LastFormed(state).Bind(last => IO.lift(last.ToFin(error))).Bind(held => held.Maps(properties)).Map(static maps => (Maps: maps, Former: true))));
+        => finish.Maps(texels, properties, Some(state.Document)).Map(static maps => (Maps: maps, Former: false))
+            | @catch(static error => !error.IsCancellation, error => LastFormed(state).Bind(last => IO.lift(last.ToFin(error))).Bind(held => held.Maps(properties)).Map(static maps => (Maps: maps, Former: true)));
 
     // --- [DESIGNS]
 
