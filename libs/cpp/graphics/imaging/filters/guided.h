@@ -38,18 +38,11 @@ typedef struct Guide_measure {
 typedef struct Imaging_guided {
     Guide_measure guide;
     float tolerance MEANING("Variance of the guide below which it counts as flat");
-    uint32_t radius MEANING("Half width of the window in texels of the reduced picture");
+    float radius MEANING("Half width of the window, in whole texels of the reduced picture, or for a view in the units of its place");
 } Imaging_guided;
-
-typedef struct Nearby_guided {
-    Guide_measure guide;
-    float tolerance MEANING("Variance of the guide below which it counts as flat");
-    float radius MEANING("Reach of the window in the units of the place");
-} Nearby_guided;
 
 static_assert(sizeof(Guide_measure) == 20U && alignof(Guide_measure) == 4U);
 static_assert(sizeof(Imaging_guided) == 28U && alignof(Imaging_guided) == 4U);
-static_assert(sizeof(Nearby_guided) == 28U && alignof(Nearby_guided) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -96,7 +89,7 @@ static inline auto color_at(const metal::float4x4 line, const float3 guide) -> f
 }
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto viewed(const float4 center, const Nearby_guided record, const Tap tap) -> float4 {
+[[gnu::always_inline]] static inline auto viewed(const float4 center, const Imaging_guided record, const Tap tap) -> float4 {
     constexpr uint taps = 8U;
     const float3 guide = record.guide(center);
     const Moments sum = fold(Steps<taps>(), Moments::of(center, guide, 1.0F), [&](const uint index, const Moments held) {

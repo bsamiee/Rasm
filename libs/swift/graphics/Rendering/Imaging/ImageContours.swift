@@ -63,10 +63,13 @@ public enum ImageEdges: Sendable {
         try RenderingError.require(width.isFinite && width >= 0 && least.isFinite && threshold.isFinite && (0...1).contains(minimumOpacity) && (0...1).contains(widthByStrength), .parameters)
         let sites = try ImageGPU.surface(target, format: .rgba16Unorm)
         let colors = try [ink, underlay].map { color throws(RenderingError) in try ImageContours.ink(color, on: target.device) }
-        let parameters = ImageGPU.attach(
-            Lines_parameters(width: .init(coverage: .init(), value: width, least: least), floor: minimumOpacity, width_by_strength: widthByStrength), [(\.width.coverage, coverage)])
+        let record = imaging_outlines(
+            pixels: .init(coverage: .init(), value: width, least: least), alignment: 0, near: 0, meters: 0, camera: .init(), wobble: 0, breaks: 0, spacing: 0, seed: 0, narrowing: widthByStrength,
+            faded: 1 - minimumOpacity, reserved: 0)
         return try imaging_distance_transform(threshold: threshold, first: 0b0111).passes(from: edges, sites: sites) + [
-            ImageGPU.kernel("imaging_lines", into: target, reading: [sites, strength ?? edges] + colors, buffers: [.value(parameters)], indirectReads: reads)
+            ImageGPU.kernel(
+                "imaging_outlines", into: target, reading: [sites, nil, colors[0], nil, nil, strength ?? edges, colors[1]],
+                buffers: [.value(ImageGPU.attach(record, [(\.pixels.coverage, coverage)]))], indirectReads: reads)
         ]
     }
 }

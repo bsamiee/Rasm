@@ -203,12 +203,8 @@ auto planned(const imaging_convolution& convolution, const scheduling_request& r
                 {.resources = {scene, spread}, .records = {Record{convolution}}});
         };
         const auto in_tiles = [&] {
-            const auto content = spread_spectrum(convolution, request);
-            const auto spectrum = plan.prepared(imaging_convolution_role_spectrum, content, [&](Plan& made) {
-                const auto spread = made.supplied(imaging_convolution_role_spread, plane(scheduling_format_any, convolution.width, convolution.height));
-                const auto written = made.result(imaging_convolution_role_spectrum, content);
-                transform_spread(made, convolution, request, spread, written);
-                return written;
+            const auto spectrum = kept_spectrum(plan, imaging_convolution_role_spectrum, convolution, request, [&](Plan& made) {
+                return made.supplied(imaging_convolution_role_spread, plane(scheduling_format_any, convolution.width, convolution.height));
             });
             spread_in_tiles(plan, convolution, request, scene, spectrum, plan.result(imaging_convolution_role_picture, any));
         };

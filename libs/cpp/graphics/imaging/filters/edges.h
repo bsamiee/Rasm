@@ -4,6 +4,7 @@
 #include "graphics/imaging/color/luminance.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/keying.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -31,11 +32,26 @@ typedef struct imaging_edge_filters {
     float gain;
 } imaging_edge_filters;
 
-typedef struct Lines_parameters {
-    metal_varying_parameters width;
-    float floor;
-    float width_by_strength;
-} Lines_parameters;
+typedef struct imaging_outline_marks {
+    float crease MEANING("Cosine of the angle between two normals below which their surfaces meet in a crease");
+    float step MEANING("Bend in depth, as a share of the depth itself, from which a surface ends in front of another");
+    uint32_t orthographic MEANING("1 where depth is seen without perspective");
+} imaging_outline_marks;
+
+typedef struct imaging_outlines {
+    metal_varying_parameters pixels MEANING("Width of the line in pixels, and the most a width in meters may take");
+    float alignment MEANING("Side of the edge the line lies on, -1 for the nearer surface, 0 for half on each, 1 for the farther one");
+    float near MEANING("Meters within which a line takes the end of its taper. A deeper one reads the taper at near / depth");
+    float meters MEANING("Width in the scene, 0 for a width in pixels alone");
+    metal_camera_parameters camera MEANING("View the scene is seen from, for a width in meters");
+    float wobble MEANING("Pixels a line strays from its edge");
+    float breaks MEANING("Share of a line left as gaps");
+    float spacing MEANING("Pixels from one stray or gap to the next");
+    int32_t seed;
+    float narrowing MEANING("Share by which a line narrows where its mark is faint");
+    float faded MEANING("Share of the picture under the lines taken away");
+    uint32_t reserved;
+} imaging_outlines;
 
 typedef struct Coherent_lines {
     packed_float4 ink;
@@ -55,7 +71,9 @@ typedef struct Edge_matte {
 
 static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
 static_assert(sizeof(imaging_edge_filters) == 36U && alignof(imaging_edge_filters) == 4U);
-static_assert(sizeof(Lines_parameters) == 24U && alignof(Lines_parameters) == 8U);
+static_assert(sizeof(imaging_outline_marks) == 12U && alignof(imaging_outline_marks) == 4U);
+static_assert(sizeof(imaging_outlines) == 208U && alignof(imaging_outlines) == 8U);
+static_assert(__builtin_offsetof(imaging_outlines, alignment) == 16U && __builtin_offsetof(imaging_outlines, camera) == 28U);
 static_assert(sizeof(Coherent_lines) == 64U && alignof(Coherent_lines) == 4U);
 static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
 
@@ -73,12 +91,4 @@ template <typename Read>
     };
     return matted(edge.matte, edge.reach > 0.0F ? slope() : 0.0F, read(at).a);
 }
-
-static inline auto stroke_coverage(const float2 across, const float distance, const float width) -> float {
-    const float length = metal::length(across);
-    const float2 pixel = length > 0.0F ? metal::abs(across / length) : float2(1.0F, 0.0F);
-    const auto passed = [&](const float bound) { return trapezoid_cdf(bound - distance + 0.5F * (pixel.x + pixel.y), pixel); };
-    return metal::saturate(passed(0.5F * width) - passed(-0.5F * width));
-}
-
 #endif

@@ -55,8 +55,7 @@ auto stated_spread(Plan& plan, const imaging_restoring_filter& filter) -> Resour
 }
 
 auto restoring_filter(Plan& plan, const imaging_deconvolution& settings, const imaging_convolution& restoring, const scheduling_request& request) -> Resource {
-    const auto content = spread_spectrum(restoring, request);
-    return plan.prepared(imaging_deconvolution_role_filter, content, [&](Plan& made) {
+    return kept_spectrum(plan, imaging_deconvolution_role_filter, restoring, request, [&](Plan& made) {
         constexpr std::uint32_t samples{convolution_line_samples};
         const scheduling_constant side{.index = convolution_constant_side, .value = samples, .type = scheduling_constant_type_uint};
         const auto widest = laid(settings, samples / 2U + 1U, samples / 2U + 1U);
@@ -66,27 +65,15 @@ auto restoring_filter(Plan& plan, const imaging_deconvolution& settings, const i
         made.update(
             {.function = "imaging_deconvolution_gain", .constants = &side, .constant_count = 1U, .grid = {samples, 2U * samples, 1U}, .cut = scheduling_axis_flags_all}, waves, {.records = {record}});
         transform_lines(made, widest, request, waves, -1.0F);
-        const auto taps = made.run({.function = "imaging_deconvolution_taps",
-                                       .constants = &side,
-                                       .constant_count = 1U,
-                                       .grid = {1U, restoring.height, 1U},
-                                       .unit = scheduling_unit_groups,
-                                       .group = {samples / std::uint32_t{convolution_lane_samples}, 1U, 1U},
-                                       .cut = scheduling_axis_flags_all},
+        return made.run({.function = "imaging_deconvolution_taps",
+                            .constants = &side,
+                            .constant_count = 1U,
+                            .grid = {1U, restoring.height, 1U},
+                            .unit = scheduling_unit_groups,
+                            .group = {samples / std::uint32_t{convolution_lane_samples}, 1U, 1U},
+                            .cut = scheduling_axis_flags_all},
             plane(scheduling_format_rgba32_float, restoring.width, restoring.height),
             {.resources = {waves}, .records = {record}});
-        const auto spectrum = made.result(imaging_deconvolution_role_filter, content);
-        transform_spread(made, restoring, request, taps, spectrum);
-        return spectrum;
-    });
-}
-
-auto spreading_filter(Plan& plan, const imaging_deconvolution& settings, const imaging_convolution& spreading, const scheduling_request& request) -> Resource {
-    const auto content = spread_spectrum(spreading, request);
-    return plan.prepared(imaging_deconvolution_role_spectrum, content, [&](Plan& made) {
-        const auto spectrum = made.result(imaging_deconvolution_role_spectrum, content);
-        transform_spread(made, spreading, request, stated_spread(made, settings.filter), spectrum);
-        return spectrum;
     });
 }
 
@@ -114,7 +101,7 @@ auto planned(const imaging_deconvolution& settings, const scheduling_request& re
             return plan.run({.function = "imaging_deconvolution_bounded"}, output, {.resources = {picture, free, least, greatest}, .records = {record}});
         };
         const auto unclipped = [&] {
-            const auto blur = spreading_filter(plan, settings, spreading, request);
+            const auto blur = kept_spectrum(plan, imaging_deconvolution_role_spectrum, spreading, request, [&](Plan& made) { return stated_spread(made, filter); });
             return std::ranges::fold_left(std::views::iota(1U, settings.rounds), picture, [&](Resource given, std::uint32_t) {
                 const auto spread = plan.scratch(light);
                 spread_in_tiles(plan, spreading, request, restored(given, light), blur, spread);

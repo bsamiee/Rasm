@@ -81,7 +81,7 @@ public enum OpticsEffect: Sendable {
 
         public func draw(in _: EffectFrame) -> EffectDraw {
             let deviation = Float(max(0.02, sigma))
-            let record = Nearby_guided(guide: .init(light: .init(Gamut.sRGB.luminanceWeights), color: 1, black: 0), tolerance: deviation * deviation, radius: Float(max(radius, 0)))
+            let record = Imaging_guided(guide: .init(light: .init(Gamut.sRGB.luminanceWeights), color: 1, black: 0), tolerance: deviation * deviation, radius: Float(max(radius, 0)))
             return EffectDraw(OpticsFunction.guided, record, reach: .square(record.radius))
         }
 

@@ -36,7 +36,6 @@ extern "C" {
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/filters/local_tone.h"
-#include "graphics/imaging/filters/outlines.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/painting/region_mask.h"
 #include "graphics/imaging/warping/coordinate_maps.h"
@@ -376,7 +375,18 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
         .threshold = 0.0F, .first = 1U, .second = 2U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
     };
     const imaging_outlines outline_settings{
-        .pixels = uniform_varying(2.0F), .alignment = 0.0F, .near = 1.0F, .meters = 0.0F, .camera = default_camera(extent), .wobble = 0.0F, .breaks = 0.0F, .spacing = 0.0F, .seed = 0, .reserved = 0U
+        .pixels = uniform_varying(2.0F),
+        .alignment = 0.0F,
+        .near = 1.0F,
+        .meters = 0.0F,
+        .camera = default_camera(extent),
+        .wobble = 0.0F,
+        .breaks = 0.0F,
+        .spacing = 0.0F,
+        .seed = 0,
+        .narrowing = 0.0F,
+        .faded = 0.0F,
+        .reserved = 0U
     };
     return lift(
         [&](id<MTLBuffer> mark_settings,
