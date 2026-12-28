@@ -7,6 +7,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Volumes;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Simulation;
