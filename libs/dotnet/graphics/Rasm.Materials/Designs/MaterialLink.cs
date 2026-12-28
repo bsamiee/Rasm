@@ -204,7 +204,7 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
         }
     }
 
-    private static Error Refused(MaterialReason reason, StageRow row, string input) => Fault.Of(reason, new MaterialRefusal($"{row.Key}.{input}"));
+    private static Fault<MaterialReason> Refused(MaterialReason reason, StageRow row, string input) => Fault.Of(reason, new MaterialRefusal($"{row.Key}.{input}"));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
