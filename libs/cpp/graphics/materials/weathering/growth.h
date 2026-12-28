@@ -482,7 +482,13 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
         const Dual<2> covered = body.covered * shown;
         const Dual<2> since = arrival.since;
         const Dual<2> progress = building > 0.0F ? saturating_growth(since * arrival.vigor, building) * (1.0F / building) : Dual<2>(1.0F);
-        const Dual<2> edge = width > 0.0F ? saturate(1.0F - max(arrival.depth, 0.0F) * (1.0F / width)) : Dual<2>();
+        const bool tufted = shoots.active();
+        const float span = tufted ? metal::max(thickness, shoots.length) : width;
+        const float resolved = span > 0.0F ? frequency_clamp(held.site.footprint() / span) : 0.0F;
+        const Dual<2> inward = max(arrival.depth, 0.0F);
+        const Dual<2> edge = width > 0.0F ? saturate(1.0F - inward * (1.0F / width)) : Dual<2>();
+        const Dual<2> shoulder = resolved > 0.0F ? mix(1.0F, domed(inward / span), resolved) : Dual<2>(1.0F);
+        const Dual<2> stand = tufted ? shoulder * saturate(arrival.vigor) : Dual<2>(1.0F);
         const Dual<2> left = living(held, since);
         const auto ringed = [&]() __attribute__((always_inline)) {
             const Dual<2> rings = since.without_unresolved_variance() * (1.0F / season);
@@ -490,20 +496,31 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
         };
         const Dual<2> zoned = season * banding > 0.0F ? ringed() : Dual<2>(1.0F);
         const float years = regrowth > 0.0F ? metal::min(since.value, fallen_by()) : since.value;
-        const Dual<2> built = progress * zoned;
-        const Deposit even{built * body.section * (1.0F + edge * edge * rim) * thickness, years, {}, 0.0F};
+        const Dual<2> built = progress * zoned * stand;
+        const Dual<2> lip = (1.0F - squared(1.0F - shoulder)) * edge * rim;
+        const Deposit even{built * body.section * (1.0F + lip) * thickness, years, {}, 0.0F};
         const Grown_crust skin = thickness > 0.0F ? crust(fronts, held, since, even, 1.0F) : Grown_crust{even, 0.0F};
-        const material_deposit toned = (hem > 0.0F ? matter.hemmed(margin, shape_coverage(min(body.inside, territory.seam) - hem).value) : matter).parted(skin.seen);
-        const Dual<2> growth = shoots.active() && area.value * left.value > 0.0F && skin.layer.depth.value > 0.0F ? tips(held.site, held.period) * built * body.section : Dual<2>();
-        const Deposit whole = with<&Deposit::depth>(skin.layer, skin.layer.depth + growth);
+        const Dual<2> growth = tufted && area.value * left.value > 0.0F && skin.layer.depth.value > 0.0F ? tips(held.site, held.period) * built * body.section : Dual<2>();
+        const auto cushion = [&] {
+            const Dual<2> shoots_up = saturate(safe_div(growth, shoots.depth));
+            const Dual<2> shelter = saturate(safe_div(skin.layer.depth, thickness));
+            return mix(shelter, 1.0F, shoots_up);
+        };
+        const Dual<2> density = tufted ? cushion() : Dual<2>(1.0F);
+        const Deposit whole = with<&Deposit::depth>(skin.layer, (skin.layer.depth + growth) * density);
         const Deposit seen = whole.worn(held.surroundings.worn);
+        const float exposed = metal::saturate(safe_div(seen.depth.value, thickness));
+        const float young = tufted ? exposed * metal::saturate(safe_div(seen.depth.value - even.depth.value, crust.crystal + shoots.depth)) : 0.0F;
+        const material_deposit living_tone = young > 0.0F ? matter.hemmed(matter.fresh, young) : matter;
+        const float margin_share = hem > 0.0F ? shape_coverage(min(body.inside, territory.seam) - hem, hem).value : 0.0F;
+        const material_deposit toned = (hem > 0.0F ? living_tone.hemmed(margin, margin_share) : living_tone).parted(skin.seen);
         const Dual<2> lifted = body.rise * area * left * built * safe_div(seen.depth.value, whole.depth.value);
         const Surface_state etched = etching > 0.0F && arrival.fed ? held.raised(min(since, fallen_by()) * area * -etching) : held;
         const Surface_state beside = stained(etched, matter, arrival.beyond * (1.0F - area) * territory.share * stain);
         const float opened = covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by() : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
         const Surface_state grown = seen.laid(beside, toned, covered * left, area * left, name)
                                         .raised(lifted)
-                                        .with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * covered * left), metal::min(held.age, opened));
+                                        .with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * exposed * covered * left), metal::min(held.age, opened));
         const auto shed = [&]() __attribute__((always_inline)) {
             const auto fallen = [&](const Dual<2> extent) { return max((1.0F - left) * extent * remains - held.surroundings.worn, 0.0F); };
             return grown.strewn(fallen(area), matter.face(matter.dried), -expm1(fallen(covered) * -matter.scattering), matter.porosity);
