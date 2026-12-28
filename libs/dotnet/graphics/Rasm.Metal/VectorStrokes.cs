@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
@@ -60,13 +61,21 @@ public readonly record struct VectorMark(Vector2 Place, Vector2 Tangent, float D
 
 public static class VectorStrokes {
     extension(VectorPath path) {
+        [Description("Intermediates along matching contours, with a power above one crowding the first path. Starts are fractions of the contour lengths")]
+        public unsafe Fin<Seq<VectorPath>> Blended(VectorPath other, uint steps, float spacing, Vector2 starts = default, float exponent = 1f) {
+            using PinnedMemory pins = new();
+            vector_paths first = Outlines([path], pins);
+            vector_paths last = Outlines([other], pins);
+            vector_path_blend blend = new() { starts = starts, steps = steps, spacing = spacing, exponent = exponent };
+            return Made((storage, size, refusal) => {
+                (vector_paths from, vector_paths to) = (first, last);
+                return NativeMethods.vector_paths_blend(&from, &to, blend, storage, size, refusal);
+            });
+        }
+
         public unsafe Seq<VectorMark> Placements(float spacing) {
             using PinnedMemory pins = new();
-            (vector_path[] paths, VectorVerb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines([path]);
-            vector_paths source = new() {
-                paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<VectorVerb>(verbs), verb_count = (nuint)verbs.Length,
-                points = pins.Of<Vector2>(points), point_count = (nuint)points.Length, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length,
-            };
+            vector_paths source = Outlines([path], pins);
             vector_pattern pattern = new() { spacing = spacing };
             vector_mark[] marks = new vector_mark[(int)NativeMethods.vector_marks(source, pattern, null)];
             fixed (vector_mark* first = marks) {
@@ -103,6 +112,53 @@ public static class VectorStrokes {
             offset = length(tip.Offset), nib = new vector_nib { flattening = tip.Flattening, angle = (float)tip.Angle.Radians },
             taper = new Vector2(length(tip.StartTaper), length(tip.EndTaper)), bristles = new Vector2(length(tip.Bristles.Width), length(tip.Bristles.Reach)),
         };
+    }
+
+    private unsafe delegate nuint Write(void* storage, nuint size, scheduling_refusal* refusal);
+
+    private static unsafe Fin<Seq<VectorPath>> Made(Write write) {
+        scheduling_refusal refusal = default;
+        nuint size = write(null, 0, &refusal);
+        void* storage = NativeMemory.AlignedAlloc(size, alignment: 16);
+        try {
+            return size is not 0 && write(storage, size, &refusal) is not 0 ? Read(*(vector_paths*)storage) : PlannedOperation.Refused(refusal);
+        } finally {
+            NativeMemory.AlignedFree(storage);
+        }
+
+        static Seq<VectorPath> Read(vector_paths result)
+            => Joined(new ReadOnlySpan<vector_path>(result.paths, (int)result.path_count).ToArray(), new ReadOnlySpan<VectorVerb>(result.verbs, (int)result.verb_count).ToArray(),
+                new ReadOnlySpan<Vector2>(result.points, (int)result.point_count).ToArray());
+    }
+
+    private static unsafe vector_paths Outlines(Seq<VectorPath> figures, PinnedMemory pins) {
+        (vector_path[] paths, VectorVerb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines(figures);
+        return new vector_paths {
+            paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<VectorVerb>(verbs), verb_count = (nuint)verbs.Length,
+            points = pins.Of<Vector2>(points), point_count = (nuint)points.Length, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length,
+        };
+    }
+
+    internal static Seq<VectorPath> Joined(ReadOnlyMemory<vector_path> paths, ReadOnlyMemory<VectorVerb> verbs, ReadOnlyMemory<Vector2> points) {
+        int[] firsts = [.. toSeq(paths.ToArray()).Scan(0, static (sum, path) => sum + (int)path.verb_count)];
+        int[] places = [.. toSeq(verbs.ToArray()).Scan(0, static (sum, verb) => sum + verb switch { VectorVerb.Close => 0, VectorVerb.Cubic => 3, VectorVerb.Quadratic or VectorVerb.Conic => 2, VectorVerb.Move or VectorVerb.Line => 1 })];
+        int[] moves = [.. Enumerable.Range(0, verbs.Length).Where(step => verbs.Span[step] is VectorVerb.Move), verbs.Length];
+        return toSeq(firsts.Zip(firsts.Skip(1))).Map(row => {
+            int start = Array.BinarySearch(moves, row.First);
+            int end = Array.BinarySearch(moves, row.Second);
+            return new VectorPath(toSeq(Enumerable.Range(start, end - start)).Map(index => new VectorSubpath(At(places[moves[index]]),
+                toSeq(Enumerable.Range(moves[index] + 1, moves[index + 1] - moves[index] - 1)).Choose(Segment).Strict(), Closed: verbs.Span[moves[index + 1] - 1] is VectorVerb.Close)).Strict());
+        }).Strict();
+
+        Complex At(int place) => new(points.Span[place].X, points.Span[place].Y);
+
+        Option<VectorSegment> Segment(int step)
+            => verbs.Span[step] switch {
+                VectorVerb.Line => new VectorSegment.Line(At(places[step])),
+                VectorVerb.Quadratic => new VectorSegment.Quadratic(At(places[step]), At(places[step] + 1)),
+                VectorVerb.Cubic => new VectorSegment.Cubic(At(places[step]), At(places[step] + 1), At(places[step] + 2)),
+                VectorVerb.Move or VectorVerb.Conic or VectorVerb.Close => None,
+            };
     }
 
     private static VectorTip Tip(vector_tip tip) => new() {

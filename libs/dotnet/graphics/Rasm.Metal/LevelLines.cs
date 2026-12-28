@@ -33,7 +33,7 @@ public sealed record LevelLines(Picture Field, PixelExtent Extent, Seq<float> Le
                    .Apply(static (paths, verbs, points, places, counts) => (Paths: paths, Verbs: verbs, Points: points, Places: places, Counts: counts)).As())
                let counts = read.Counts.Span[0]
                from lines in counts.curve_count <= curves && counts.path_count <= paths
-                   ? IO.pure(Joined(read.Paths[..(int)counts.path_count], read.Verbs[..(int)counts.verb_count], read.Points).Zip(toSeq(read.Places.ToArray()), (path, place) => (Level: levels[place], Path: path)).Strict())
+                   ? IO.pure(VectorStrokes.Joined(read.Paths[..(int)counts.path_count], read.Verbs[..(int)counts.verb_count], read.Points).Zip(toSeq(read.Places.ToArray()), (path, place) => (Level: levels[place], Path: path)).Strict())
                    : Traced(renderer, levels, int.CreateSaturating(uint.Max((uint)curves, counts.curve_count)), int.CreateSaturating(uint.Max((uint)paths, counts.path_count)))
                select lines;
     }
@@ -44,19 +44,5 @@ public sealed record LevelLines(Picture Field, PixelExtent Extent, Seq<float> Le
             curve_capacity = (uint)curves, path_capacity = (uint)paths, least_loop = LeastLoop,
         };
 
-    private static Seq<VectorPath> Joined(ReadOnlyMemory<vector_path> paths, ReadOnlyMemory<VectorVerb> verbs, ReadOnlyMemory<Vector2> points) {
-        int[] firsts = [.. toSeq(paths.ToArray()).Scan(0, static (sum, path) => sum + (int)path.verb_count)];
-        int[] places = [.. toSeq(verbs.ToArray()).Scan(0, static (sum, verb) => sum + verb switch { VectorVerb.Close => 0, VectorVerb.Cubic => 3, VectorVerb.Quadratic or VectorVerb.Conic => 2, VectorVerb.Move or VectorVerb.Line => 1 })];
-        return toSeq(firsts.Zip(firsts.Skip(1))).Map(row => new VectorPath(new VectorSubpath(At(places[row.First]),
-            toSeq(Enumerable.Range(row.First + 1, row.Second - row.First - 1)).Choose(Segment).Strict(), Closed: verbs.Span[row.Second - 1] is VectorVerb.Close))).Strict();
 
-        Complex At(int place) => new(points.Span[place].X, points.Span[place].Y);
-
-        Option<VectorSegment> Segment(int step)
-            => verbs.Span[step] switch {
-                VectorVerb.Line => new VectorSegment.Line(At(places[step])),
-                VectorVerb.Cubic => new VectorSegment.Cubic(At(places[step]), At(places[step] + 1), At(places[step] + 2)),
-                VectorVerb.Move or VectorVerb.Quadratic or VectorVerb.Conic or VectorVerb.Close => None,
-            };
-    }
 }

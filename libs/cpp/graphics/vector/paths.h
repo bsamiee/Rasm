@@ -250,6 +250,18 @@ vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, vo
                          "strokes do not show stays as it says. Straight strokes show the time, the pace, the bow and the wobble, bent ones without a corner the speed in a bend") vector_hand
 vector_hand_measured(vector_hand usual, vector_paths strokes, vector_smoothing smoothing);
 
+// --- [BLENDS]
+
+typedef struct vector_path_blend {
+    packed_float2 starts MEANING("Start on each contour as a share of its length. Closed contours wrap and open ones run from there to the end");
+    float exponent MEANING("Power of the step fraction, above one to crowd the first path and below one to crowd the last");
+    float spacing MEANING("Longest interval sampled along either contour in drawing units");
+    uint32_t steps MEANING("Number of intermediate paths, excluding both originals");
+} vector_path_blend;
+
+[[gnu::nothrow]] MEANING("Pairs contours in order by distance along them, keeping the corners of both. Returns the storage for vector_paths, one path per step") size_t vector_paths_blend(
+    const vector_paths* from, const vector_paths* to, vector_path_blend blend, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
 // --- [MARKS]
 
 typedef struct vector_mark {

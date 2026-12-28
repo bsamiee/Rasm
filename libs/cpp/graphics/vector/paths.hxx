@@ -223,6 +223,18 @@ struct Path_record {
     std::vector<float> weights{};
     std::vector<vector_pen_sample> samples{};
 
+    auto polyline(std::span<const packed_float2> line, bool closed) -> void {
+        points.append_range(line);
+        verbs.push_back(vector_verb_move);
+        verbs.insert(verbs.end(), line.size() - 1UZ, vector_verb_line);
+        verbs.append_range(std::views::repeat(vector_verb_close, closed ? 1 : 0));
+    }
+
+    auto finish(std::size_t from, std::uint32_t seed) -> void {
+        const auto count = static_cast<std::uint32_t>(verbs.size() - from);
+        paths.append_range(std::views::repeat(vector_path{.verb_count = count, .sample_count = 0U, .seed = seed}, count > 0U ? 1 : 0));
+    }
+
     auto write(std::span<std::byte> room) const -> std::size_t {
         Rows_writer writer{room, sizeof(vector_paths)};
         const auto store = [&]<typename Item>(const std::vector<Item>& items, const Item* _Nullable& held, std::size_t& count) {

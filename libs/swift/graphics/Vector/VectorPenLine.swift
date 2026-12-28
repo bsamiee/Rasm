@@ -76,6 +76,17 @@ extension VectorPenLine {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension VectorPath {
+    public func blended(to other: Self, steps: UInt32, spacing: Float, starts: SIMD2<Float> = .zero, exponent: Float = 1) throws(RenderingError) -> [Self] {
+        let arena = RecordArena()
+        defer { withExtendedLifetime(arena) {} }
+        let blend = vector_path_blend(starts: starts, exponent: exponent, spacing: spacing, steps: steps)
+        return try VectorPenLine.made { storage, size, refusal in
+            unsafe withUnsafePointer(to: Self.lent([self], by: arena)) { from in
+                unsafe withUnsafePointer(to: Self.lent([other], by: arena)) { to in unsafe vector_paths_blend(from, to, blend, storage, size, refusal) }
+            }
+        }.map(\.path)
+    }
+
     public static func hatched(_ area: [Self], by hatches: [vector_hatch], rule: vector_fill_rule = .nonzero) throws(RenderingError) -> [Self] {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
