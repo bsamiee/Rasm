@@ -1,0 +1,1 @@
+{ "field_patches": { "lens_soil": { "reach": 0.05, "finest": 0.0005, "exponent": 2, "share": 0.2, "rise": 1 }, "thin_cover": { "reach": 0.2, "finest": 0.0005, "exponent": 3, "share": 0.35, "rise": 0.4 }, "worn_through": { "reach": 0.12, "finest": 0.0005, "exponent": 2.6, "share": 0.15, "rise": 0 } } }
