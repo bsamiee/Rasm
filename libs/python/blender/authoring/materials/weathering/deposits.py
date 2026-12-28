@@ -1,6 +1,6 @@
 """What settles, grows and runs on a surface as years pass."""
 
-from typing import Annotated
+from typing import Annotated, override
 
 import bpy
 import msgspec
@@ -57,6 +57,7 @@ class Growth(Process, frozen=True, kw_only=True):
     crumble: Annotated[Share, msgspec.Meta(description="Unevenness of that skin over its thickness")] = 0.5
     preference: Preference = Preference()
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Finds how long ago the front passed each place, which decides thickness, color and rim together."""
         seed = held.object + self.seed
@@ -90,6 +91,7 @@ class Leaks(Process, frozen=True, kw_only=True):
     age: Annotated[Years, msgspec.Meta(description="Time the places have been open")] = 20.0
     filling: Annotated[Years, msgspec.Meta(description="Time in which a run builds up")] = 10.0
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Follows gravity across the face, whichever way the face was turned."""
         seed = held.object + self.seed
@@ -130,6 +132,7 @@ class Dust(Process, frozen=True, kw_only=True):
     cloud: Annotated[Length, msgspec.Meta(description="Size of a dusty place")] = 0.25
     hiding: Annotated[Length, msgspec.Meta(description="Thickness that hides what lies beneath")] = 0.00002
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Weighs how level, how deep and how sheltered each place is."""
         level = mixed(self.settling, 1.0, positive(held.facing["Z"]))

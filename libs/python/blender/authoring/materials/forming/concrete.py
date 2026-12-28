@@ -1,6 +1,6 @@
 """Concrete poured in lifts against a form, with the boards, seams and ties the form leaves in it."""
 
-from typing import Annotated
+from typing import Annotated, override
 
 import msgspec
 
@@ -35,6 +35,7 @@ class Paste(Process, frozen=True, kw_only=True):
     porosity: Annotated[Share, msgspec.Meta(description="Open share, which water darkens", extra={"usual": (0.05, 0.3)})] = 0.16
     hardness: Annotated[Share, msgspec.Meta(description="Resistance to wear, Mohs over 10")] = 0.45
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Clouds the paste, and lays the fines on it as a skin of their own."""
         seed, stretched = held.object + self.seed, held.stock / xyz(1.0, self.stretch, 1.0)
@@ -60,6 +61,7 @@ class Lifts(Process, frozen=True, kw_only=True):
     line: Annotated[Offset, msgspec.Meta(description="Depth of the line between two lifts, a lip below 0", extra={"usual": (-0.002, 0.003)})] = 0.0004
     width: Annotated[Length, msgspec.Meta(description="Width of that line", extra={"usual": (0.001, 0.02)})] = 0.004
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Finds the lift each place was poured in, and how far below its top."""
         seed = held.object + self.seed
@@ -89,6 +91,7 @@ class WoodGrain(Process, frozen=True, kw_only=True):
     spacing: Annotated[Length, msgspec.Meta(description="Distance between those places", extra={"usual": (0.2, 1.5)})] = 0.5
     tone: Annotated[Toning, msgspec.Meta(description="Change of tone on late wood, or on the paste it touched", extra={"usual": (-0.8, 0.3)})] = -0.08
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Cuts each piece from a log of its own, whose years part around its knots."""
         seed, own = held.object + self.seed, held.draw(self.seed, 1.0)
@@ -131,10 +134,11 @@ class Formwork(Process, frozen=True, kw_only=True):
     stain: Annotated[Toning, msgspec.Meta(description="Change of tone under that oil", extra={"usual": (-0.5, 0.3)})] = -0.1
     spread: Annotated[Length, msgspec.Meta(description="Size of an oiled place", extra={"usual": (0.02, 0.4)})] = 0.1
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Tones each panel as one and each seam along its length, then raises what the seams let through."""
         seed = held.object + self.seed
-        soft = math("MAXIMUM", held.step, held.gap * 0.35)
+        soft = math("MAXIMUM", held.step, held.joint_width * 0.35)
         seam = profile(held.edge_distance, (soft * -0.5, soft * 0.5))
         rough = ruggedness(held.site, math("MULTIPLY", self.breaks, 0.2), 0.6, seed=seed + 1.0)
         whole = patches(ruggedness(held.site, self.breaks, 0.55, seed=seed), self.fin_share, 0.4)
@@ -161,6 +165,7 @@ class Ties(Process, frozen=True, kw_only=True):
     plug: Annotated[Color, msgspec.Meta(description="Color of that mortar")] = (0.38, 0.37, 0.35, 1.0)
     recess: Annotated[Length, msgspec.Meta(description="Depth of a plug behind the face", extra={"usual": (0.0, 0.01)})] = 0.004
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Sinks a cone at each place of the grid, and stands mortar in the share of them that was filled."""
         seed, pitch = held.object + self.seed, xyz(self.along, self.up, 1.0)

@@ -15,12 +15,16 @@ from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi, WhiteNoise
 
 
 class Body(msgspec.Struct, frozen=True, kw_only=True):
-    """Grain, stone, bubble or spot nearest to a point: its three draws, mean radius and depth inside its outline in meters, negative outside it."""
+    """Grain, stone, bubble or spot nearest to a point: a number from 0 to 1 of its own, the way from its middle, mean radius and depth inside its outline in meters, negative outside it."""
 
-    marks: Expr
+    shade: Expr
     offset: Expr
     radius: Expr
     inside: Expr
+
+    def draw(self, stream: float, /) -> Expr:
+        """Three more uniform numbers of the body, apart for every stream."""
+        return _redrawn(xyz(self.shade), stream)
 
     def cover(self, width: Scalar, /) -> Expr:
         """Share of a sample of a width in meters the body takes."""
@@ -31,6 +35,15 @@ class Body(msgspec.Struct, frozen=True, kw_only=True):
         """Rise of a rounded body from its outline, 0, to its middle, 1."""
         rim = 1.0 - math("DIVIDE", self.inside, self.radius, clamp=True)
         return math("SQRT", positive(1.0 - rim * rim))
+
+
+class _Site(msgspec.Struct, frozen=True, kw_only=True):
+    """Strewn place nearest to a point: its three draws, the way from it, half the way to the next one, and where it lies in stock."""
+
+    marks: Expr
+    offset: Expr
+    reach: Expr
+    place: Expr
 
 
 class Strand(msgspec.Struct, frozen=True, kw_only=True):
@@ -119,17 +132,13 @@ def allotted(rank: Expr, weights: Iterable[Scalar], /) -> Callable[[Iterable[Ter
 # --- [BODIES]
 
 
-def _strewn(position: Expr, pitch: Scalar, seed: Scalar, /) -> tuple[Body, Expr, Expr]:
-    """Nearest of the places strewn a pitch apart, its radius reaching half way to the next one, with its place in stock and its address."""
+def _strewn(position: Expr, pitch: Scalar, seed: Scalar, /) -> _Site:
+    """Finds the nearest of the places strewn a pitch apart."""
     shift = vector("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), seed)
-    sample = position / pitch + shift
-    cells = Voronoi(scale=1.0, randomness=1.0)
+    sample, cells = position / pitch + shift, Voronoi(scale=1.0, randomness=1.0)
     center = cells.node(sample, socket="Position", socket_type=bpy.types.NodeSocketVector)
-    offset = (sample - center) * pitch
-    reach = msgspec.structs.replace(cells, feature="N_SPHERE_RADIUS").node(sample, socket="Radius") * pitch
-    address = vector("FLOOR", center)
-    site = Body(marks=_redrawn(address, math("ADD", seed, 1.0)), offset=offset, radius=reach, inside=reach - vector("LENGTH", offset))
-    return site, (center - shift) * pitch, address
+    reach = msgspec.structs.replace(cells, feature="N_SPHERE_RADIUS").node(sample, socket="Radius")
+    return _Site(marks=center.at("Color", bpy.types.NodeSocketColor), offset=(sample - center) * pitch, reach=reach * pitch, place=(center - shift) * pitch)
 
 
 def bodies(position: Expr, size: Scalar, share: Scalar, /, *, raggedness: Scalar = 0.2, halvings: int = 2, gathering: Scalar = 0.0, cluster: Scalar = 0.1, seed: Scalar = 0.0) -> Iterator[Body]:
@@ -142,12 +151,12 @@ def bodies(position: Expr, size: Scalar, share: Scalar, /, *, raggedness: Scalar
     """
     for index in range(halvings + 1):
         diameter, stream = math("MULTIPLY", size, 0.5**index), math("ADD", seed, 13.0 * index)
-        site, place, address = _strewn(position, diameter * 1.25, stream)
-        radius = math("MINIMUM", diameter * 0.5 * mixed(site.marks["Green"], 0.5, 1.0), site.radius)
+        site = _strewn(position, diameter * 1.25, stream)
+        radius = math("MINIMUM", diameter * 0.5 * mixed(site.marks["Green"], 0.5, 1.0), site.reach)
         outline = ruggedness(position, diameter, seed=stream, octaves=2.0) * raggedness * radius
-        crowded = math("EXPONENT", (ruggedness(place, cluster, seed=seed, octaves=2.0) - math("MULTIPLY", gathering, 0.5)) * gathering)
+        crowded = math("EXPONENT", (ruggedness(site.place, cluster, seed=seed, octaves=2.0) - math("MULTIPLY", gathering, 0.5)) * gathering)
         present = site.marks["Red"] < crowded * share * (10.0 / (halvings + 1))
-        yield Body(marks=_redrawn(address, stream), offset=site.offset, radius=radius, inside=mixed(present, radius * -1.0, radius + outline - vector("LENGTH", site.offset)))
+        yield Body(shade=site.marks["Blue"], offset=site.offset, radius=radius, inside=mixed(present, radius * -1.0, radius + outline - vector("LENGTH", site.offset)))
 
 
 def packed(position: Expr, size: Scalar, volume: Scalar, /, *, film: Scalar, roundness: Scalar = 0.5, halvings: int = 2, seed: Scalar = 0.0) -> Iterator[Body]:
@@ -158,27 +167,26 @@ def packed(position: Expr, size: Scalar, volume: Scalar, /, *, film: Scalar, rou
         sample = position / pitch + vector("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), stream)
         cells = Voronoi(scale=1.0, randomness=0.9)
         center = cells.node(sample, socket="Position", socket_type=bpy.types.NodeSocketVector)
-        marks, offset = _redrawn(vector("FLOOR", center), stream), sample - center
+        marks, offset = center.at("Color", bpy.types.NodeSocketColor), sample - center
         wall = msgspec.structs.replace(cells, feature="DISTANCE_TO_EDGE").node(sample, socket="Distance") - math("DIVIDE", film, pitch) * 0.5
         rounded = mixed(roundness, 1.1, 0.56) - vector("LENGTH", offset)
-        present = _redrawn(vector("FLOOR", center), stream + 1.0)["Red"] < held
-        yield Body(marks=marks, offset=offset * pitch, radius=pitch * 0.45, inside=mixed(present, -1.0, math("SMOOTH_MIN", wall, rounded, 0.08)) * pitch)
+        yield Body(shade=marks["Red"], offset=offset * pitch, radius=pitch * 0.45, inside=mixed(marks["Green"] < held, -1.0, math("SMOOTH_MIN", wall, rounded, 0.08)) * pitch)
 
 
-def gathered(strewn: Iterable[Body], width: Scalar, /) -> tuple[Expr, Expr, Expr]:
+def gathered(held: Iterable[Body], width: Scalar, /) -> tuple[Expr, Expr, Expr]:
     """Joins bodies of several sizes, the first size a point meets hiding the finer ones.
 
     Returns:
-        Share of a sample the bodies take, their rise in meters above their outlines, and a draw each keeps.
+        Share of a sample the bodies take, their rise in meters above their outlines, and the shade each keeps.
     """
 
-    def under(held: tuple[Expr, Expr, Expr], body: Body, /) -> tuple[Expr, Expr, Expr]:
-        cover, rise, mark = held
+    def under(state: tuple[Expr, Expr, Expr], body: Body, /) -> tuple[Expr, Expr, Expr]:
+        cover, rise, mark = state
         taken = body.cover(width) * (1.0 - cover)
-        return cover + taken, rise + taken * body.dome * body.radius, mixed(taken, mark, body.marks["Red"])
+        return cover + taken, rise + taken * body.dome * body.radius, mixed(taken, mark, body.shade)
 
     none = math("ADD", 0.0, 0.0)
-    return reduce(under, strewn, (none, none, none + 0.5))
+    return reduce(under, held, (none, none, none + 0.5))
 
 
 def _redrawn(address: Expr, stream: Scalar, /) -> Expr:
@@ -200,7 +208,7 @@ def spread_since(position: Expr, age: Expr, /, *, spacing: Scalar, speed: Expr, 
 
     def reached(index: int, /) -> Expr:
         pitch, stream = math("MULTIPLY", spacing, 0.5**index), math("ADD", seed, 13.0 * index)
-        site, _, _ = _strewn(position, pitch, stream)
+        site = _strewn(position, pitch, stream)
         distance = vector("LENGTH", site.offset)
         own = 1.0 - profile(distance / pitch, (0.25, 0.6))
         wait = mixed(own, 1.0, site.marks["Red"] * 2.0) * math("MULTIPLY", delay, 1.0 + index)
@@ -289,4 +297,4 @@ def resolved(footprint_m: Scalar, pitch_m: Scalar, /) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ()
+__all__ = ["Body", "Courses", "allotted", "bodies", "cracked", "deviate", "gathered", "packed", "patches", "profile", "resolved", "ruggedness", "spread_since", "strands", "tone"]

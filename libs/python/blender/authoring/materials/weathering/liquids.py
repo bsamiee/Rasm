@@ -1,6 +1,6 @@
 """Water on and in a surface, and the salt it leaves, from values or from the storm that ran over the mesh."""
 
-from typing import Annotated
+from typing import Annotated, override
 
 import msgspec
 
@@ -41,19 +41,20 @@ class Water(Process, frozen=True, kw_only=True):
     salt: Salt = Salt()
     attribute: Annotated[str, Fixed] = ""
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
-        """Adds what the storm left on the mesh, and lets relief finer than the mesh part it."""
+        """Adds what the storm left on the mesh, whose depth the mesh takes and relief finer than the mesh parts."""
         storm = Exposed.shaded(self.attribute) if self.attribute else None
         ran, soaked, dried = (
             (number(0.0), number(0.0), number(0.0))
             if storm is None
             else (storm.film * self.strength, clamped(storm.absorbed) * self.strength, (storm.residue + storm.pore_solute + storm.dissolved) * self.strength)
         )
-        film = ran + self.film
+        film, loading = ran + self.film, dried + self.salt.loading
         lower = profile(held.hollow / math("MAXIMUM", film, 0.0002), (-1.0, 1.0)) * 2.0
-        loading = dried + self.salt.loading
+        salted = self._salted(held, loading)
         return msgspec.structs.replace(
-            self._salted(held, loading), water=held.water + film * mixed(self.pooling, 1.0, lower), moisture=clamped(held.moisture + soaked + self.moisture), deposit=held.deposit + loading
+            salted, water=held.water + film * mixed(self.pooling, 1.0, lower), carried=salted.carried + film, moisture=clamped(held.moisture + soaked + self.moisture), deposit=held.deposit + loading
         )
 
     def _salted(self, held: SurfaceState, loading: Expr, /) -> SurfaceState:
@@ -68,4 +69,4 @@ class Water(Process, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Salt", "Water"]
+__all__ = ["Water"]

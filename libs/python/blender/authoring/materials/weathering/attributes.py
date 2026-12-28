@@ -21,4 +21,4 @@ def geometry_attribute(name: str, kind: type[bpy.types.NodeSocket] = bpy.types.N
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["geometry_attribute"]
+__all__ = ()

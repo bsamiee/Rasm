@@ -1,6 +1,6 @@
 """What rain, frost, feet and tools take off a surface."""
 
-from typing import Annotated
+from typing import Annotated, override
 
 import msgspec
 
@@ -22,6 +22,7 @@ class Erosion(Process, frozen=True, kw_only=True):
     unevenness: Annotated[Share, msgspec.Meta(description="Change of the loss from place to place")] = 0.35
     patch: Annotated[Length, msgspec.Meta(description="Size of those places", extra={"usual": (0.005, 0.3)})] = 0.03
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Takes depth by hardness, so mortar recedes behind brick and a skin holds until it is breached."""
         years = math("DIVIDE", math("MINIMUM", self.age, held.age), 100.0)
@@ -41,6 +42,7 @@ class Abrasion(Process, frozen=True, kw_only=True):
     share: Annotated[Share, msgspec.Meta(description="Share of the area it reached. Link a painted path here")] = 1.0
     patch: Annotated[Length, msgspec.Meta(description="Size of the places it reached", extra={"usual": (0.05, 2.0)})] = 0.3
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Cuts only what stands above the plane, so layers survive in hollows and part on crests."""
         reached = patches(ruggedness(held.site, self.patch, 0.55, seed=held.object + self.seed), self.share, 0.6)

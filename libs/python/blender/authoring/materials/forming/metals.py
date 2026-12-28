@@ -1,7 +1,7 @@
 """Metal: its reflection from measured optical constants, and the way its sheet or casting lies."""
 
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, override
 
 import bpy
 import msgspec
@@ -56,6 +56,7 @@ class Metal(Process, frozen=True, kw_only=True):
     grain: Annotated[Length, msgspec.Meta(description="Distance between the rises of that skin", extra={"usual": (0.0002, 0.005)})] = 0.0008
     hardness: Annotated[Share, msgspec.Meta(description="Resistance to wear, Mohs over 10")] = 0.35
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Replaces the substance by the metal, and lays its swells and its skin over the relief it finds."""
         seed, indices = held.object + self.seed, picked(Alloy, self.alloy, self.indices)
@@ -95,4 +96,4 @@ def conductor_colors(index: Term, extinction: Term, /) -> tuple[Expr, Expr]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Alloy", "Indices", "Metal"]
+__all__ = ["Alloy", "Metal"]

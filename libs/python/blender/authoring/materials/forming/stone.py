@@ -2,7 +2,7 @@
 
 from functools import reduce
 from math import pi, tau
-from typing import Annotated
+from typing import Annotated, override
 
 import bpy
 import msgspec
@@ -93,6 +93,7 @@ class Banded(Process, frozen=True, kw_only=True):
     beds: Beds = Beds()
     partings: Partings = Partings()
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Finds the bed and the layer each place lies in, and the contact nearest to it."""
         seed, beds, partings = held.object + self.seed, self.beds, self.partings
@@ -141,19 +142,20 @@ class Shells(Process, frozen=True, kw_only=True):
     cluster: Annotated[Length, msgspec.Meta(description="Distance between crowded places", extra={"usual": (0.02, 1.0)})] = 0.12
     halvings: Annotated[int, Fixed] = 2
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Turns each body its own way, and reads its wall, its break and its growth from its middle out."""
         strewn = bodies(held.stock, self.size, self.share, raggedness=0.0, halvings=self.halvings, gathering=self.gathering, cluster=self.cluster, seed=held.object + self.seed)
 
         def buried(state: SurfaceState, body: Body, /) -> SurfaceState:
-            other = WhiteNoise(noise_dimensions="4D").node(body.marks, 1.0, socket="Color", socket_type=bpy.types.NodeSocketColor)
-            local = rotated(body.offset, xyz((other["Red"] - 0.5) * 2.0 * self.tilt, body.marks["Blue"] * tau, (body.marks["Green"] - 0.5) * 2.0 * self.tilt), None)
+            own, other = body.draw(1.0), body.draw(2.0)
+            local = rotated(body.offset, xyz((other["Red"] - 0.5) * 2.0 * self.tilt, own["Blue"] * tau, (own["Green"] - 0.5) * 2.0 * self.tilt), None)
             place = local / (xyz(1.0, self.flatness, 0.8) * body.radius)
             out = vector("LENGTH", place)
             half = 1.0 - profile((place["X"] + (other["Green"] - 0.5) * 0.6) * (other["Blue"] < self.broken), (0.0, 0.08))
             inside = (1.0 - profile(out, (0.92, 1.0))) * half * (body.inside > body.radius * -0.5)
             walled = inside * profile(out - math("SUBTRACT", 1.0, self.wall), (-0.06, 0.02))
-            grown = math("EXPONENT", math("SINE", out * 34.0 + other["Red"] * tau) * self.rings * 0.5 + deviate(body.marks["Red"]) * self.shade)
+            grown = math("EXPONENT", math("SINE", out * 34.0 + other["Red"] * tau) * self.rings * 0.5 + deviate(body.shade) * self.shade)
             left = other["Red"] < self.emptied
             shell = Substance.of(self.color, state.body.roughness * 0.75, ior=state.body.ior).toned(grown)
             whole = msgspec.structs.replace(state, body=shell.over(state.body, walled * (1.0 - left)))
@@ -260,6 +262,7 @@ class Veined(Process, frozen=True, kw_only=True):
     scattering: Annotated[Share, msgspec.Meta(description="Share of light that scatters inside the clear rock")] = 0.3
     free_path: Annotated[Length, msgspec.Meta(description="Distance it travels there", extra={"usual": (0.0001, 0.005)})] = 0.0005
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Undoes the veins from the youngest back, each moving the rock before it, then fills them in the order they opened."""
         seed = held.object + self.seed
@@ -294,6 +297,7 @@ class Crystals(Process, frozen=True, kw_only=True):
     border: Annotated[Share, msgspec.Meta(description="How far the border between two darkens", extra={"usual": (0.0, 0.6)})] = 0.12
     step: Annotated[Length, msgspec.Meta(description="Standard deviation of height between them", extra={"usual": (0.0, 0.0002)})] = 0.000002
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Finds the crystal each place lies in, and its distance from the next."""
         marks, border = _grown(held.stock, self.size, self.spread, self.raggedness, held.object + self.seed)
@@ -334,6 +338,7 @@ class Granite(Process, frozen=True, kw_only=True):
         Mineral(weight=0.35, color=(0.24, 0.23, 0.225, 1.0), shade=0.22, roughness=0.06, hardness=0.7, scattering=0.3),
     )
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Gives each crystal a mineral, drawn toward those of the crystals around it."""
         seed = held.object + self.seed
@@ -363,4 +368,4 @@ def _grown(stock: Expr, size: Scalar, spread: Scalar, raggedness: Scalar, seed: 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Attitude", "Banded", "Beds", "Crystals", "Folds", "Granite", "Ground", "Mineral", "Partings", "Shells", "Vein", "Veined"]
+__all__ = ["Banded", "Crystals", "Granite", "Shells", "Veined"]

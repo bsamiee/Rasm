@@ -1,7 +1,7 @@
 """Corrosion of metal in the open, at the rate its air sets, and the thin film a bright face grows indoors."""
 
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, override
 
 import msgspec
 
@@ -135,6 +135,7 @@ class Corrosion(Process, frozen=True, kw_only=True):
     stain: Annotated[Length, msgspec.Meta(description="Thickness of what it leaves at the front", extra={"usual": (0.0, 0.00002)})] = 0.000005
     preference: Preference = Preference(edge=1.0, pit=1.0, moisture=2.0, reach=0.002, clustering=0.9, cluster=0.12)
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Finds how long each place has corroded, takes that much metal, and builds both layers from it."""
         seed, answer = held.object + self.seed, picked(Corroding, self.metal, self.answer)
@@ -173,17 +174,18 @@ class Tarnish(Process, frozen=True, kw_only=True):
     dulling: Annotated[Share, msgspec.Meta(description="Share of the light a full film takes")] = 0.15
     preference: Preference = Preference(edge=0.4, pit=0.4, moisture=1.0, reach=0.01, clustering=0.0)
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Follows growth against wear from the film the metal already had."""
         years = math("MINIMUM", self.age, held.age) * held.bare
         uneven = math("EXPONENT", ruggedness(held.stock, self.patch, 0.6, seed=held.object + self.seed) * self.unevenness)
         gained = self.preference.rate(held, held.object + self.seed + 1.0) * uneven * self.growth
         settled = gained / (gained + self.wear)
-        share = settled + (held.film_thickness / self.limit - settled) * math("EXPONENT", (gained + self.wear) * years * -1.0)
+        share = settled + (held.thin_film_thickness / self.limit - settled) * math("EXPONENT", (gained + self.wear) * years * -1.0)
         dulled = msgspec.structs.replace(held.body, color=held.body.color * (1.0 - clamped(share) * self.dulling))
-        return msgspec.structs.replace(held, body=dulled, film_thickness=positive(share) * self.limit, film_ior=number(self.ior))
+        return msgspec.structs.replace(held, body=dulled, thin_film_thickness=positive(share) * self.limit, thin_film_ior=number(self.ior))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Climate", "Corrodible", "Corroding", "Corrosion", "Pollutant", "Product", "Tarnish"]
+__all__ = ["Corroding", "Corrosion", "Tarnish"]

@@ -2,7 +2,7 @@
 
 from functools import reduce
 from math import e
-from typing import Annotated, Final
+from typing import Annotated, Final, override
 
 import bpy
 import msgspec
@@ -35,6 +35,7 @@ class Matrix(Process, frozen=True, kw_only=True):
     patch: Annotated[Length, msgspec.Meta(description="Distance between patches of tone", extra={"usual": (0.01, 0.1)})] = 0.04
     marbling: Annotated[Share, msgspec.Meta(description="Tone each halving of that distance keeps", extra={"usual": (0.5, 0.85)})] = 0.65
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Replaces the substance and keeps the place, the pieces and the relief."""
         seed = held.object + self.seed
@@ -59,6 +60,7 @@ class Spots(Process, frozen=True, kw_only=True):
     roughness: Annotated[Share, msgspec.Meta(description="Roughness of a spot")] = 0.8
     halvings: Annotated[int, Fixed] = 3
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Lays spots as one skin, or sinks them as pits that show what lies below."""
         strewn = bodies(held.stock, self.size, self.share, raggedness=self.raggedness, halvings=self.halvings, gathering=self.gathering, cluster=self.cluster, seed=held.object + self.seed)
@@ -86,6 +88,7 @@ class Aggregate(Process, frozen=True, kw_only=True):
     lost: Annotated[Share, msgspec.Meta(description="Share of exposed stones that fell out", extra={"usual": (0.0, 0.1)})] = 0.03
     halvings: Annotated[int, Fixed] = 2
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Takes the paste down, and stands each stone in it by as much as the wash bared, rounded toward its outline."""
         seed = held.object + self.seed
@@ -100,7 +103,7 @@ class Aggregate(Process, frozen=True, kw_only=True):
             return cover + taken, rise + taken * dome, mixed(taken, shade, mark), mixed(taken, gone, draw)
 
         edge = math("MAXIMUM", held.step, math("MULTIPLY", self.size, 0.03))
-        members = ((stone.cover(edge), stone.dome, stone.marks["Red"], stone.marks["Blue"]) for stone in stones)
+        members = ((stone.cover(edge), stone.dome, stone.shade, stone.draw(1.0)["Red"]) for stone in stones)
         cover, dome, shade, draw = reduce(stood, members, (number(0.0), number(0.0), number(0.5), number(1.0)))
         bared = cover * profile(depth - self.cover, (0.0, math("MULTIPLY", self.size, 0.08)))
         fallen = draw < self.lost
@@ -136,6 +139,7 @@ class Fractures(Process, frozen=True, kw_only=True):
     )
     divisions: Annotated[int, Fixed] = 3
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Opens each generation as a V, narrower and shallower than the one before it."""
         seed = held.object + self.seed
@@ -170,6 +174,7 @@ class Patches(Process, frozen=True, kw_only=True):
     thickness: Annotated[Length, msgspec.Meta(description="Thickness of the layer", extra={"usual": (0.0, 0.01)})] = 0.0006
     hiding: Annotated[Length, msgspec.Meta(description="Thickness that hides what lies beneath")] = 0.0001
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Lays it thinning toward its border, and fresh."""
         cover = patches(ruggedness(held.site, self.size, self.raggedness, seed=held.object + self.seed), self.cover, 0.25)

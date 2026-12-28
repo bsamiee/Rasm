@@ -2,7 +2,7 @@
 
 from functools import reduce
 from math import tau
-from typing import Annotated
+from typing import Annotated, override
 
 import msgspec
 
@@ -53,6 +53,7 @@ class Forming(Process, frozen=True, kw_only=True):
     cracked: Annotated[Share, msgspec.Meta(description="Share of pieces that cracked as they dried", extra={"usual": (0.0, 0.05)})] = 0.03
     gape: Annotated[Length, msgspec.Meta(description="Width of a drying crack", extra={"usual": (0.0002, 0.001)})] = 0.0006
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Folds, scores, sands and cracks each piece in its own place of the stock."""
         seed, stock = held.object + self.seed, held.stock
@@ -120,6 +121,7 @@ class Firing(Process, frozen=True, kw_only=True):
     flame: Flame = Flame()
     lots: tuple[Lot, ...] = (Lot(weight=0.76), Lot(weight=0.17, heat=-45.0, tint=(1.18, 1.1, 0.96, 1.0)), Lot(weight=0.07, heat=95.0, tint=(0.92, 0.9, 0.95, 1.0)))
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Finds the heat each place reached, and answers it in the heart first and then in the skin."""
         seed = held.object + self.seed
@@ -179,6 +181,7 @@ class Glaze(Process, frozen=True, kw_only=True):
     pinholes: Annotated[Share, msgspec.Meta(description="Share of the face where bubbles broke as the melt set", extra={"usual": (0.0, 0.03)})] = 0.004
     pinhole: Annotated[Length, msgspec.Meta(description="Diameter of the largest", extra={"usual": (0.0002, 0.002)})] = 0.0009
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Levels a film over the relief it meets, so it is deep in what lies low and thin on what stands proud."""
         seed = held.object + self.seed
@@ -199,6 +202,7 @@ class GlazeSpeckle(Process, frozen=True, kw_only=True):
     size: Annotated[Length, msgspec.Meta(description="Diameter of the largest speck", extra={"usual": (0.0003, 0.003)})] = 0.0012
     running: Annotated[Amount, msgspec.Meta(description="Length of a speck over its breadth where the melt ran")] = 1.6
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Lays each speck in the glass, faded toward its outline."""
         drawn = held.stock / xyz(1.0, self.running, 1.0)
@@ -210,4 +214,4 @@ class GlazeSpeckle(Process, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Creases", "Firing", "Flame", "Forming", "Glaze", "GlazeSpeckle", "Lot", "Marks"]
+__all__ = ["Firing", "Forming", "Glaze", "GlazeSpeckle"]

@@ -7,8 +7,7 @@ from functools import cache, reduce
 from inspect import cleandoc, Parameter, Signature
 from itertools import starmap
 from math import pi, tau
-from operator import add
-from typing import Annotated, get_type_hints, Self
+from typing import Annotated, get_type_hints, override, Self
 
 import bpy
 import msgspec
@@ -17,7 +16,7 @@ from rasm.materials.forming.fields import profile, resolved
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.surfaces.normals import shading_vector, uv_frame
 from rasm.nodes.expressions.bundles import combine_bundle, separate_bundle
-from rasm.nodes.expressions.choices import menu, menus
+from rasm.nodes.expressions.choices import menus
 from rasm.nodes.expressions.terms import Expr, math, mixed, positive, rgba, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.graphs.groups import Group, grouped
@@ -121,14 +120,19 @@ _NOTHING = Layer(substance=Substance(color=rgba(1.0, 1.0, 1.0), roughness=number
 class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     """Everything a later process may read of a surface, in meters, kelvin and years.
 
+    A link carries each property under its name here, and saved materials hold those links. A process
+    of a later release reads what an earlier one left by these names, so a new property is safe to
+    add, and a name keeps its meaning.
+
     Places are X along the face, Y up it and Z out of it. `site` is the place on the wall and
     `stock` the place in the block a piece was cut from. `along` and `upward` are the directions of
     X and Y in the world. `within` is the place in the piece's own frame, from its middle,
     `half_extent` how far it reaches and `turn` the angle its length makes with X. `lay` is the
     direction of the finest marks in X and Y. `height` is the body and `coat_height` the outermost
     face, which stand apart where a clear layer lies between them. `carried` is the part of the
-    outermost face the mesh takes. Colors are dry, `moisture` and `water` darken them once the
-    material is shaded.
+    outermost face the mesh takes, the water on it included, wherever `step` states a distance
+    between its vertices. `heat` is 0 where nothing fired the body. Colors are dry, `moisture` and
+    `water` darken them once the material is shaded.
     """
 
     site: _Vector = xyz()
@@ -145,7 +149,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     lot: Expr = number(0.0)
     object: Expr = number(0.0)
     edge_distance: Expr = number(-1000.0)
-    gap: Expr = number(0.0)
+    joint_width: Expr = number(0.0)
     bed: Expr = number(0.0)
     plane: Expr = number(0.0)
 
@@ -162,11 +166,11 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     extinction: _Vector = xyz()
     lay: _Vector = xyz(1.0, 0.0, 0.0)
     anisotropy: Expr = number(0.0)
-    film_thickness: Expr = number(0.0)
-    film_ior: Expr = number(1.4)
+    thin_film_thickness: Expr = number(0.0)
+    thin_film_ior: Expr = number(1.4)
 
     hardness: Expr = number(0.5)
-    heat: Expr = number(293.0)
+    heat: Expr = number(0.0)
     age: Expr = number(100.0)
     pores: Expr = number(0.0)
     pore_depth: Expr = number(0.01)
@@ -223,7 +227,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
             refractive_index=xyz(),
             extinction=xyz(),
             anisotropy=number(0.0),
-            film_thickness=number(0.0),
+            thin_film_thickness=number(0.0),
         )
 
     def toned(self, factor: Expr, /) -> Self:
@@ -282,7 +286,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
             layers=(lower, middle, upper),
             age=self.age * kept_share,
             deposit=self.deposit * kept_share,
-            film_thickness=self.film_thickness * kept_share,
+            thin_film_thickness=self.thin_film_thickness * kept_share,
         )
 
     def pressed(self, lift: Expr, pitch: Scalar, /, *, deviation: Scalar = 0.0) -> Self:
@@ -315,12 +319,23 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
             return first if first is second else mixed(factor, first, second)
 
         def merged(first: Layer, second: Layer, /) -> Layer:
-            return Layer(
-                substance=second.substance.over(first.substance, share),
-                thickness=shared(share, first.thickness, second.thickness),
-                hiding=shared(share, first.hiding, second.hiding),
-                clear=shared(share, first.clear, second.clear),
-            )
+            """Both layers side by side, each giving its substance by the matter it brings, so a face without one adds nothing to the color of the other."""
+            match first, second:
+                case _ if first is second:
+                    return first
+                case _, _ if second is _NOTHING:
+                    return msgspec.structs.replace(first, thickness=first.thickness * (1.0 - share))
+                case _, _ if first is _NOTHING:
+                    return msgspec.structs.replace(second, thickness=second.thickness * share)
+                case _:
+                    thickness = shared(share, first.thickness, second.thickness)
+                    brought = math("DIVIDE", second.thickness * share, thickness, clamp=True)
+                    return Layer(
+                        substance=second.substance.over(first.substance, brought),
+                        thickness=thickness,
+                        hiding=shared(brought, first.hiding, second.hiding),
+                        clear=shared(brought, first.clear, second.clear),
+                    )
 
         nearer = share > 0.5
         identities = frozenset({"site", "stock", "element", "center", "within", "half_extent", "part", "lot", "object", "lay", "along", "upward", "turn"})
@@ -366,11 +381,15 @@ class _Body:
         return msgspec.structs.replace(self.plain, **controls).formed(SurfaceState.entered(surface)).bundle
 
 
+def chosen[C: Enum](choice: C | Expr, cases: Mapping[C, tuple[Term, ...]], /) -> tuple[Expr, ...]:
+    """Values of a named case, one menu selecting every one of them, so a shader runs the chosen case alone."""
+    return menus(choice if isinstance(choice, Expr) else MenuItem.of(choice), {MenuItem.of(case): row for case, row in cases.items()})
+
+
 def picked[R: msgspec.Struct](kind: type[Enum], choice: Enum | Expr, custom: R, /) -> R:
     """Record a named case holds, one menu selecting every control of it, a case that holds none taking the custom one."""
-    rows = {MenuItem.of(case): tuple(part.value for _, part in controls(custom if case.value is None else case.value)) for case in kind}
-    columns = menus(choice if isinstance(choice, Expr) else MenuItem.of(choice), rows)
-    return bound(custom, dict(zip((key for key, _ in controls(custom)), columns, strict=True)))
+    rows = {case: tuple(part.value for _, part in controls(custom if case.value is None else case.value)) for case in kind}
+    return bound(custom, dict(zip((key for key, _ in controls(custom)), chosen(choice, rows), strict=True)))
 
 
 def summary(documented: object, /) -> str:
@@ -401,7 +420,7 @@ class Stock(Process, frozen=True, kw_only=True):
 
     coordinates: Annotated[Coordinates | Expr, msgspec.Meta(description="Where places on the surface come from")] = Coordinates.OBJECT
     position: Annotated[Place, msgspec.Meta(description="Place on the surface, read where Coordinates is Position")] = (0.0, 0.0, 0.0)
-    extent: Annotated[Length, msgspec.Meta(description="Width and height the UV square covers")] = 1.0
+    extent: Annotated[Length, msgspec.Meta(description="Width and height the UV square covers, read where Coordinates is UV")] = 1.0
     origin: Annotated[Place, msgspec.Meta(description="Place of the cut in the quarry, the log or the batch")] = (0.0, 0.0, 0.0)
     up: Annotated[Direction, msgspec.Meta(description="Direction against gravity in the world")] = (0.0, 0.0, 1.0)
     color: Color = (0.5, 0.48, 0.45, 1.0)
@@ -413,10 +432,11 @@ class Stock(Process, frozen=True, kw_only=True):
     pore_depth: Annotated[Length, msgspec.Meta(description="Depth of the open pores")] = 0.01
     age: Annotated[Years, msgspec.Meta(description="Time since the face was made. Weather acts for the lesser of its own years and this")] = 100.0
     vary: Annotated[Share, msgspec.Meta(description="1 gives every object of the scene its own draw, 0 forms equal objects alike")] = 1.0
-    step: Annotated[Length, msgspec.Meta(description="Distance between vertices that carry relief, 0 where the mesh takes all of it")] = 0.0
+    step: Annotated[Length, msgspec.Meta(description="Distance between the vertices of a mesh that takes relief, 0 to keep all of it in the shading")] = 0.0
     pixel: Annotated[Angle, msgspec.Meta(description="Angle a pixel spans from the camera, which fades detail too fine to see. 0 keeps all of it")] = 0.0
     meters_per_unit: Annotated[Amount, msgspec.Meta(description="Meters in one unit of the scene")] = 1.0
 
+    @override
     def formed(self, _held: SurfaceState, /) -> SurfaceState:
         """Starts a surface, whatever came before it."""
         vectors, coordinate = bpy.types.NodeSocketVector, Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
@@ -438,16 +458,21 @@ class Stock(Process, frozen=True, kw_only=True):
         chart, tangent = uv_frame("")
         spread = vector("NORMALIZE", tangent)
         rise = vector("CROSS_PRODUCT", normal, spread)
-        choice = menu(MenuItem.of(self.coordinates) if isinstance(self.coordinates, Enum) else self.coordinates, {MenuItem.of(case): float(index) for index, case in enumerate(Coordinates)})
-
-        def chosen(*cases: Expr) -> Expr:
-            return reduce(add, (vector("SCALE", case, math("COMPARE", choice, float(index), 0.25)) for index, case in enumerate(cases)))
-
-        place = chosen(mixed(level, wall, solid), solid, chart * self.extent, vector("ADD", self.position, (0.0, 0.0, 0.0)))
         flat = xyz(pull["X"], pull["Y"])
-        falling = chosen(mixed(level, xyz(mixed(across, pull["X"], pull["Y"]), pull["Z"]), flat), flat, xyz(*(-vector("DOT_PRODUCT", upward, axis) for axis in (spread, rise))), flat)
-        rightward = chosen(mixed(level, mixed(across, lengthwise, crosswise), lengthwise), lengthwise, spread, lengthwise)
-        climbing = chosen(mixed(level, risen, crosswise), crosswise, rise, crosswise)
+        place, falling, rightward, climbing = chosen(
+            self.coordinates,
+            {
+                Coordinates.OBJECT: (
+                    mixed(level, wall, solid),
+                    mixed(level, xyz(mixed(across, pull["X"], pull["Y"]), pull["Z"]), flat),
+                    mixed(level, mixed(across, lengthwise, crosswise), lengthwise),
+                    mixed(level, risen, crosswise),
+                ),
+                Coordinates.PLAN: (solid, flat, lengthwise, crosswise),
+                Coordinates.UV: (chart * self.extent, xyz(*(-vector("DOT_PRODUCT", upward, axis) for axis in (spread, rise))), spread, rise),
+                Coordinates.POSITION: (vector("ADD", self.position, (0.0, 0.0, 0.0)), flat, lengthwise, crosswise),
+            },
+        )
         distance = Expr.of(bpy.types.ShaderNodeCameraData, socket="View Distance")
         random = Expr.of(bpy.types.ShaderNodeObjectInfo, socket="Random")
         stock = SurfaceState(
@@ -481,4 +506,24 @@ def _bare() -> dict[str, Term]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Coordinates", "Layer", "Process", "Stock", "Substance", "SurfaceState"]
+__all__ = [
+    "Amount",
+    "Angle",
+    "Coordinates",
+    "Direction",
+    "Formed",
+    "Layer",
+    "Length",
+    "Offset",
+    "Place",
+    "Process",
+    "Share",
+    "Stock",
+    "Substance",
+    "SurfaceState",
+    "Temperature",
+    "Years",
+    "chosen",
+    "number",
+    "picked",
+]

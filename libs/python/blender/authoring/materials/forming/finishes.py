@@ -4,16 +4,14 @@ from enum import Enum
 from functools import reduce
 from math import pi
 from statistics import NormalDist
-from typing import Annotated
+from typing import Annotated, override
 
 import msgspec
 
 from rasm.materials.forming.fields import patches, resolved, ruggedness, strands
-from rasm.materials.forming.processes import Amount, Angle, Length, number, Offset, Place, Process, Share, Substance, SurfaceState
-from rasm.nodes.expressions.choices import menu
+from rasm.materials.forming.processes import Amount, Angle, chosen, Length, number, Offset, Place, Process, Share, Substance, SurfaceState
 from rasm.nodes.expressions.terms import Expr, math, mixed, positive, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
-from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Fixed
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -30,6 +28,7 @@ class SawMarks(Process, frozen=True, kw_only=True):
     shake: Annotated[Share, msgspec.Meta(description="Departure of a score from its line, over the pitch", extra={"usual": (0.0, 0.4)})] = 0.12
     faded: Annotated[Share, msgspec.Meta(description="Share of the face where a later tool or the set of the blade left none")] = 0.3
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Counts passes across the way the blade ran, bowed by its radius, and draws the depth of each."""
         seed, own = held.object + self.seed, held.draw(self.seed, 1.0)
@@ -63,10 +62,10 @@ class Machined(Process, frozen=True, kw_only=True):
     runout: Annotated[Length, msgspec.Meta(description="Farthest one pass cuts below the next", extra={"usual": (0.0, 0.00001)})] = 0.000002
     depth: Annotated[Length, msgspec.Meta(description="Stock taken off above the ridges", extra={"usual": (0.0, 0.002)})] = 0.0
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Finds the pass each place was cut by, and how far it lies from the middle of that pass."""
         seed = held.object + self.seed
-        around = menu(MenuItem.of(self.path) if isinstance(self.path, Enum) else self.path, {MenuItem.of(case): float(case is ToolPath.ROUND) for case in ToolPath})
         out = vector("SUBTRACT", held.within, self.middle)
         spoke = vector("NORMALIZE", xyz(out["X"], out["Y"]))
         ridge = math("DIVIDE", math("MULTIPLY", self.feed, self.feed), math("MULTIPLY", self.nose, 8.0))
@@ -84,11 +83,15 @@ class Machined(Process, frozen=True, kw_only=True):
         half = math("MULTIPLY", self.crossing, 0.5)
         crossed = math("MAXIMUM", straight(math("ADD", self.angle, half), 1.0), straight(math("SUBTRACT", self.angle, half), 2.0))
         single = mixed(math("GREATER_THAN", self.crossing, 0.0), straight(self.angle, 1.0), crossed)
-        cut = mixed(around, single, passed(vector("LENGTH", xyz(out["X"], out["Y"])), 3.0))
-        worked = held.carved(cut + self.depth, self.feed, deviation=ridge * 0.3)
-
         heading = held.turn + self.angle
-        lay = mixed(around, xyz(math("COSINE", heading), math("SINE", heading)), rotated(xyz(spoke["Y"] * -1.0, spoke["X"]), held.turn))
+        cut, lay = chosen(
+            self.path,
+            {
+                ToolPath.STRAIGHT: (single, xyz(math("COSINE", heading), math("SINE", heading))),
+                ToolPath.ROUND: (passed(vector("LENGTH", xyz(out["X"], out["Y"])), 3.0), rotated(xyz(spoke["Y"] * -1.0, spoke["X"]), held.turn)),
+            },
+        )
+        worked = held.carved(cut + self.depth, self.feed, deviation=ridge * 0.3)
         aligned = abs(math("COSINE", self.crossing)) * (1.0 - resolved(held.footprint, self.feed)) * 0.85
         return msgspec.structs.replace(worked, lay=lay, anisotropy=aligned)
 
@@ -105,6 +108,7 @@ class Blows(Process, frozen=True, kw_only=True):
     bruising: Annotated[Share, msgspec.Meta(description="How far a struck face whitens, as crushed stone does")] = 0.0
     passes: Annotated[int, Fixed] = 2
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Lets each pass, finer than the last, cut into what the ones before it left."""
         seed = held.object + self.seed
@@ -139,6 +143,7 @@ class Scratches(Process, frozen=True, kw_only=True):
     passes: Annotated[int, Fixed] = 3
     halvings: Annotated[int, Fixed] = 1
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Draws each pass at its own angle, the deepest scratch at a place deciding what is left there."""
         seed = held.object + self.seed

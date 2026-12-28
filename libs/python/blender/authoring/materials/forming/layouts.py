@@ -3,7 +3,7 @@
 from enum import Enum
 from functools import reduce
 from math import pi, sqrt
-from typing import Annotated
+from typing import Annotated, override
 
 import msgspec
 
@@ -82,6 +82,7 @@ class Units(Process, frozen=True, kw_only=True):
     tolerance: Tolerance = Tolerance()
     edge: EdgeSection = EdgeSection()
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Finds the unit at each place, and gives it an identity, a frame, an edge and a seat."""
         seed, turn = held.object + self.seed, math("MULTIPLY", self.angle, -1.0)
@@ -120,7 +121,7 @@ class Units(Process, frozen=True, kw_only=True):
             turn=crosswise * (pi / 2.0) + self.angle,
             part=header,
             edge_distance=inset * -1.0,
-            gap=mixed(inward["Y"] < inward["X"], self.head_joint, self.bed_joint),
+            joint_width=mixed(inward["Y"] < inward["X"], self.head_joint, self.bed_joint),
             bed=held.coat_height,
             plane=held.coat_height + rise,
         )
@@ -171,6 +172,7 @@ class Breaks(Process, frozen=True, kw_only=True):
     raggedness: Annotated[Share, msgspec.Meta(description="Height each halving keeps on a broken face", extra={"usual": (0.5, 0.6)})] = 0.55
     halvings: Annotated[int, Fixed] = 2
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Strikes each size of chip in turn, each biting into what the last one left."""
         torn = ruggedness(held.stock, math("MULTIPLY", self.size, 0.3), self.raggedness, seed=math("ADD", self.seed, 40.0))
@@ -183,7 +185,7 @@ class Breaks(Process, frozen=True, kw_only=True):
 
         strewn = bodies(held.stock, self.size, 0.1 * (self.halvings + 1), raggedness=0.35, halvings=self.halvings, seed=held.object + self.seed)
         chips = (
-            (mixed(near * (body.marks["Green"] < self.share), body.radius * -1.0, body.inside), body.radius, math("MULTIPLY", self.size, 0.5**index))
+            (mixed(near * (body.shade < self.share), body.radius * -1.0, body.inside), body.radius, math("MULTIPLY", self.size, 0.5**index))
             for index, body in enumerate(strewn)
             for margin in (held.half_extent - abs(held.within - body.offset),)
             for near in (math("MINIMUM", margin["X"], margin["Y"]) < body.radius * 0.6,)
@@ -232,6 +234,7 @@ class Pointing(Process, frozen=True, kw_only=True):
     tooling: Annotated[Share, msgspec.Meta(description="How firmly a jointer compacts the paste and drags its sand")] = 0.4
     age: Annotated[Years, msgspec.Meta(description="Time since it was pointed, less than the wall's own after a repair")] = 100.0
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Beds the mortar behind the faces, then keeps it wherever it stands above them, as it does over a chipped arris."""
         smeared = held.laid(self._smear(held), math("MULTIPLY", self.reach, 0.5))
@@ -249,7 +252,7 @@ class Pointing(Process, frozen=True, kw_only=True):
     def _packed(self, held: SurfaceState, /) -> SurfaceState:
         """Mortar at every place, as it lies in the joint and as it would feather over the faces beside it."""
         joint, mortar, seed = self.joint, self.mortar, math("ADD", self.seed, 20.0)
-        across = math("DIVIDE", held.edge_distance * 2.0, held.gap, clamp=True)
+        across = math("DIVIDE", held.edge_distance * 2.0, held.joint_width, clamp=True)
         bowed = 1.0 - math("POWER", 1.0 - across, joint.fullness)
         above = mixed(held.inward["Y"] < held.inward["X"], 0.0, math("SIGN", held.within["Y"]))
         level = held.bed - joint.recess - bowed * joint.hollow - above * (1.0 - across) * math("MULTIPLY", joint.splay, 0.5)
@@ -281,11 +284,11 @@ class Pointing(Process, frozen=True, kw_only=True):
             return shown.raised(cover * dome * breadth * 0.35 * loosened, breadth, deviation=breadth * 0.08)
 
         grains = tuple(
-            (index, body.cover(math("MULTIPLY", mortar.sand, 0.15)), body.dome, body.marks["Red"]) for index, body in enumerate(bodies(flat.stock, mortar.sand, mortar.share, halvings=2, seed=seed))
+            (index, body.cover(math("MULTIPLY", mortar.sand, 0.15)), body.dome, body.shade) for index, body in enumerate(bodies(flat.stock, mortar.sand, mortar.share, halvings=2, seed=seed))
         )
         return reduce(bedded, grains, packed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bond", "Breaks", "EdgeSection", "Joint", "Mortar", "Order", "Pointing", "Tolerance", "Units"]
+__all__ = ["Bond", "Breaks", "Pointing", "Units"]
