@@ -90,7 +90,7 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
         Assert.True(results.ShowsResults);
         Assert.Equal(shot, Assert.Single(results.Deliverable));
         Workspace closed = results.CloseSheet();
-        Workspace browsing = closed with { Run = room.Run, View = closed.View with { Sheet = new SheetState.Compare(closed.View.Sheet.Seen, Some(shot.Id)) } };
+        Workspace browsing = closed with { Run = room.Run, View = closed.View with { Tool = Some<PictureTool>(new PictureTool.Sheet(Some(shot.Id))) } };
         Assert.True(browsing.ShowsSheet);
         Assert.False(browsing.ShowsResults);
         Workspace returned = browsing.CloseSheet() with { Run = results.Run };
@@ -128,7 +128,7 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
     // --- [PANEL]
 
     [Fact]
-    public async Task EscapeClosesEditorsToolSheetAndFilmsRevealsTheHiddenPanelAndLeavesTheRunGoing() {
+    public async Task EscapeClosesEditorsToolAndFilmsRevealsTheHiddenPanelAndLeavesTheRunGoing() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender shot = Studio.Shot("Pool");
         Workspace room = Studio.Room(doc);
@@ -140,7 +140,6 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
             OutputProof = Some<OutputProof>(new OutputProof.Planned(file, new FileIdentity.Companion(new OutputExport.StMap(), None, None))),
             Naming = Some(new Look.Stack(Guid.NewGuid(), "Mist", RenderSettingsSource.Stored, room.Stack)),
             Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks()))),
-            Sheet = new SheetState.Compare(None),
         };
         Workspace running = room with {
             Queue = room.Queue.Added(shot),
@@ -157,11 +156,10 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
         Assert.Equal(view, current.Value);
         WorkspaceView unnamed = view with { Naming = None };
         WorkspaceView uninspected = unnamed with { OutputProof = None };
-        WorkspaceView sheet = uninspected with { Tool = None };
-        WorkspaceView picture = sheet with { Sheet = new SheetState.Closed(running.Run.Work.Map(static work => work.Id)) };
+        WorkspaceView picture = uninspected with { Tool = None };
         Seq<(Key Page, WorkspaceView View)> expected = [
-            (PanelInterface.Picture, unnamed), (PanelInterface.Files, uninspected), (PanelInterface.Picture, sheet),
-            (PanelInterface.Picture, picture), (PanelInterface.Picture, picture with { Open = [first] }), (PanelInterface.Picture, picture with { Open = [] }),
+            (PanelInterface.Picture, unnamed), (PanelInterface.Files, uninspected), (PanelInterface.Picture, picture),
+            (PanelInterface.Picture, picture with { Open = [first] }), (PanelInterface.Picture, picture with { Open = [] }),
         ];
         Seq<WorkspaceView> steps = await RhinoHost.RunAsync(expected.MapM(step =>
             IO.lift(() => Assert.Single(Escape(step.Page).ToSeq())).Flatten().Bind(_ => current.ValueIO)));

@@ -33,7 +33,7 @@ internal static class VariationTool {
         => Varied(effect, setting)
             .Bind(varied => varied.Axis.IsNone ? varied.Along(Some<VariationAxis>(new VariationAxis.Place(CoverageControls.DefaultRamp))) : effect)
             .Map(next => when(next != effect, workspace.Apply(new EffectEdit.Replace(next))).As()
-                >> Workspace.Write(workspace.Document, view => view with { Tool = Some<PictureTool>(new PictureTool.Vary(effect.Id, setting)), Preview = None }));
+                >> workspace.Write(live => live.Tooled(Some<PictureTool>(new PictureTool.Vary(effect.Id, setting)))));
 
     private static Fin<EffectVariation> Varied(Effect effect, Key setting) => EffectVariation.Of(effect, setting).ToFin(Fault.Of(FinishingReason.Missing, setting));
 

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Darkroom.Pictures;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Display.Modes;
@@ -175,9 +176,7 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
     internal static IO<Unit> Open(Workspace workspace)
         => (from opened in IO.lift(Guid.CreateVersion7)
             from comparison in Read(workspace.Document, Some(opened))
-            from shown in Workspace.Write(workspace.Document, view => (workspace with { View = view }).CloseSheet().Tooled(None).View with {
-                ViewportComparison = Some(comparison),
-            })
+            from shown in workspace.Write(live => live.Tooled(Some<PictureTool>(new PictureTool.Styles(comparison))))
             select shown).OnMainThread;
 
     internal static IO<ViewportComparison> Read(RhinoDoc doc, Option<Guid> session = default)
@@ -266,10 +265,10 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
                 from still in ready
                 from displayed in DisplayModes.Of(doc, Target).Write(mode)
                 from closed in Workspace.Write(doc, view => Stays(view.ViewportComparison) ? view with {
-                    ViewportComparison = None,
-                    ShowViewport = true,
                     Tool = None,
                     Preview = None,
+                    ShowViewport = true,
+                    ModelReference = Some(workspace.Picture.SourceId),
                 } : view)
                 select closed).OnMainThread | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO);
     }

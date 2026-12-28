@@ -23,9 +23,9 @@ namespace Darkroom.Grading.Masks;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class MaskTool {
-    internal static WorkspaceView Open(Workspace workspace, Effect effect) {
+    internal static Workspace Open(Workspace workspace, Effect effect) {
         Seq<(string Caption, CoverageSource Source)> sources = Sources(workspace);
-        return Overlays.OpenTool(workspace, new PictureTool.Part(effect.Id,
+        return workspace.Toggled(new PictureTool.Part(effect.Id,
             (sources.Find(offered => !effect.Where.Alike(offered.Source).IsEmpty) || sources.Head).Map(static offered => offered.Source).IfNone(CoverageSource.Light.Default)));
     }
 

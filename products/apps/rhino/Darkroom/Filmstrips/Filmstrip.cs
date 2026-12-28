@@ -220,11 +220,9 @@ internal static class Filmstrip {
 
     private static Seq<Command<Workspace>> Modes(StripSource picture, bool views = false)
         => Seq<(StripContent Mode, string Icon)>((new StripContent.Bands(picture), picture is StripSource.Strengths ? "Steps" : "Looks"), (new StripContent.Views(), "Views"))
-            .Map<Command<Workspace>>(row => Row.Change<Workspace>(Label(row.Mode), held => held with {
-                View = (held.ShowsSheet ? held.CloseSheet().View : held.View) with {
-                    ViewsStrip = row.Mode is StripContent.Views && !views,
-                    Preview = None,
-                },
+            .Map<Command<Workspace>>(row => Row.Change<Workspace>(Label(row.Mode), held => {
+                Workspace closed = held.CloseSheet();
+                return closed with { View = closed.View with { ViewsStrip = row.Mode is StripContent.Views && !views, Preview = None } };
             }).Styled(icon: Overlays.IconFor(row.Icon)) with {
                 Emphasis = (row.Mode is StripContent.Views) == views ? Emphasis.Primary : Emphasis.Standard,
             });
@@ -250,8 +248,7 @@ internal static class Filmstrip {
             Help = Wording.Write(LocalText.Culture, "Views.CompareStyles"),
         };
 
-    private static Command<Workspace> Every { get; } = Row.Change(Wording.Write(LocalText.Culture, "Strip.Every"), static (Workspace workspace) =>
-        workspace.ShowsSheet ? workspace.CloseSheet() : workspace with { View = workspace.View with { Preview = None, Sheet = new SheetState.Compare(workspace.View.Sheet.Seen) } })
+    private static Command<Workspace> Every { get; } = Row.Change(Wording.Write(LocalText.Culture, "Strip.Every"), static (Workspace workspace) => workspace.Everywhere())
         .Styled(icon: Overlays.IconFor("Wall"));
 
     private static Command<Workspace> Add { get; } = ViewRows.AddView.Styled(icon: Overlays.IconFor("Add"));
@@ -289,8 +286,8 @@ internal static class Filmstrip {
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Apply"), _ => ChooseLook(workspace, held)),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, new StripSource.LookSettings(held.Id))),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Compare"), _ => TestStrip.Open(workspace, new StripSource.Looks(), Some(held.Id))),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held) >> Workspace.Write(workspace.Document, view =>
-                        view with { Preview = None, Sheet = new SheetState.Compare(view.Sheet.Seen) })),
+                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held)
+                        >> workspace.Write(static live => live.Tooled(Some<PictureTool>(new PictureTool.Sheet())))),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Copy"), _ =>
                         from page in FinishingPanel.Page(workspace, PanelInterface.Picture)
                         from applied in EffectGallery.ApplyLook(workspace, held)
@@ -328,7 +325,7 @@ internal static class Filmstrip {
         => Compared(workspace).Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id)).Bind(static entry => entry.Look)
             || workspace.BaseLook.Filter(_ => !workspace.LookChanged).Map(static look => look.Id);
 
-    private static Option<Guid> Compared(Workspace workspace) => workspace.View.Sheet is SheetState.Compare { Target: var target } ? target : None;
+    private static Option<Guid> Compared(Workspace workspace) => workspace.View.Held<PictureTool.Sheet>().Bind(static sheet => sheet.Target);
 
     private static CollectionView<QueuedRender> Views(Workspace workspace, Items<Workspace, QueuedRender> views,
         Snapshot<Workspace> snapshot, float aspect = 0f) {
