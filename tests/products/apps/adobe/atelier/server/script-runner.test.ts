@@ -91,13 +91,7 @@ const direct = { name: 'direct', code: '----', types: ['text'], list: false, opt
 const javascript = { name: 'do javascript', code: 'miscDjxM', parameters: [{ ...direct, name: 'with arguments', code: 'jarg', list: true, optional: true }, direct] };
 const doJavaScript = Effect.succeed(dictionaryOf('misc', [javascript]));
 const inDesign = (code: string, languages: readonly string[], keyword = 'lang', optional = true) => ({
-    dictionaries: [
-        Effect.succeed(
-            dictionaryOf(code.slice(0, 4), [
-                { name: 'do script', code, parameters: [{ name: 'language', code: keyword, types: ['script language'], list: false, optional, enumerators: languages.map((language) => ({ name: `engine ${language}`, code: language })) }, direct] },
-            ]),
-        ),
-    ],
+    dictionaries: [Effect.succeed(dictionaryOf(code.slice(0, 4), [{ name: 'do script', code, parameters: [{ name: 'language', code: keyword, types: ['script language'], list: false, optional, enumerators: languages.map((language) => ({ name: `engine ${language}`, code: language })) }, direct] }]))],
     evaluate: (text: string, language: Option.Option<string>) =>
         Option.getOrThrowWith(
             Option.flatMap(language, (engine) => Record.get(LANGUAGES, engine)),
@@ -114,14 +108,7 @@ const INSTALLED = {
     inDesign2026Other: install('IDSN', 'Adobe InDesign 2026', '21.5.0', { ...inDesign('IDxxdosc', ['JSLg'], 'lng2', false), generation: '5101@2' }),
     inDesignAppleScript: install('IDSN', 'Adobe InDesign 2026', '21.5.0', { ...inDesign('miscdosc', ['ASLg']), generation: '5102@3' }),
     illustratorBeta: install('ILST', 'Adobe Illustrator (Beta)', '31.0.0', { dictionaries: [doJavaScript], evaluate: extendScript(ILLUSTRATOR) }),
-    illustrator2026: install('ILST', 'Adobe Illustrator 2026', '30.0.0', {
-        dictionaries: [
-            Effect.fail(AutomationError.of({ _tag: 'unanswered' }, 'dictionary request')),
-            doJavaScript,
-            Effect.succeed(dictionaryOf('test', [{ ...javascript, code: 'testDjxM' }])),
-        ],
-        evaluate: extendScript(ILLUSTRATOR),
-    }),
+    illustrator2026: install('ILST', 'Adobe Illustrator 2026', '30.0.0', { dictionaries: [Effect.fail(AutomationError.of({ _tag: 'unanswered' }, 'dictionary request')), doJavaScript, Effect.succeed(dictionaryOf('test', [{ ...javascript, code: 'testDjxM' }]))], evaluate: extendScript(ILLUSTRATOR) }),
     acrobat: install('com.adobe.Acrobat.Pro', 'Adobe Acrobat', '26.1.0', { dictionaries: [Effect.succeed(dictionaryOf('CARO', [javascript, { name: 'do script', code: 'CAROdosc', parameters: [direct] }]))], evaluate: (text) => runEcmaScript(text, 5, ACROBAT) }),
     afterEffectsBeta: install('AEFT', 'Adobe After Effects (Beta)', '27.0.0'),
     afterEffects2027: install('AEFT', 'Adobe After Effects 2027', '27.0.0'),
@@ -130,28 +117,9 @@ const INSTALLED = {
     mediaEncoder2026: install('AME', 'Adobe Media Encoder 2026', '26.0.0', { dictionaries: [Effect.succeed(dictionaryOf('core', [{ name: 'open', code: 'aevtodoc', parameters: [{ ...direct, types: ['file'] }] }], []))] }),
 };
 
-const discovery = ({ application, watched }: Pick<typeof INSTALLED.acrobat, 'application' | 'watched'>, prompting: boolean) => ({
-    dictionary: application.url.href,
-    instance: watched.instance,
-    prompting,
-});
+const discovery = ({ application, watched }: Pick<typeof INSTALLED.acrobat, 'application' | 'watched'>, prompting: boolean) => ({ dictionary: application.url.href, instance: watched.instance, prompting });
 
-const execution = ({ watched }: Pick<typeof INSTALLED.acrobat, 'watched'>, command: string, eventArguments?: Record.ReadonlyRecord<string, Schema.Json>) => ({
-    execute: watched.instance,
-    command,
-    eventArguments: eventArguments ?? {},
-});
-
-const PLUGINS = {
-    PS: [
-        { pluginId: 'app.suite.photoshop', status: 'enabled', hostMinVersion: '27.11.0' },
-        { pluginId: 'app.suite.photoshop.retired', status: 'disabled', hostMinVersion: '25.0.0' },
-        { pluginId: 'app.suites.photoshop', status: 'enabled', hostMinVersion: '25.0.0' },
-        { pluginId: 'app.suite.photoshop.unversioned', status: 'enabled' },
-    ],
-    ID: [{ pluginId: 'app.suite.indesign', status: 'enabled', hostMinVersion: '22.0.0' }],
-    aftereffects: [{ pluginId: 'app.suite.aftereffects', status: 'enabled', hostMinVersion: '27.0.0' }],
-};
+const execution = ({ watched }: Pick<typeof INSTALLED.acrobat, 'watched'>, command: string, eventArguments?: Record.ReadonlyRecord<string, Schema.Json>) => ({ execute: watched.instance, command, eventArguments: eventArguments ?? {} });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -185,7 +153,7 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
                 const answer = yield* work.pipe(
                     Effect.updateService(ToolCall, (call) => ({
                         ...call,
-                        addContent: (block) => block.type === 'text' ? Ref.update(handed, Array.append({ text: block.text })) : call.addContent(block),
+                        addContent: (block) => (block.type === 'text' ? Ref.update(handed, Array.append({ text: block.text })) : call.addContent(block)),
                         returnEarly: (ends) =>
                             ends.pipe(
                                 Stream.runForEach((early) => Ref.update(handed, Array.append({ early }))),
@@ -202,12 +170,11 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
 }) {
     static readonly layer = Effect.gen(function* () {
         const hosts = Record.values(INSTALLED);
-        const [pushes, handed, unread] = yield* Effect.all([
-            Queue.unbounded<typeof AutomationRpcs.Event.Type>(),
-            Ref.make<readonly object[]>([]),
-            Ref.make(Record.fromIterableWith(hosts, ({ watched, dictionaries }) => [watched.instance, dictionaries])),
-        ]);
-        const installations = Array.dedupeWith(hosts.map(({ application }) => application), (left, right) => left.url.href === right.url.href);
+        const [pushes, handed, unread] = yield* Effect.all([Queue.unbounded<typeof AutomationRpcs.Event.Type>(), Ref.make<readonly object[]>([]), Ref.make(Record.fromIterableWith(hosts, ({ watched, dictionaries }) => [watched.instance, dictionaries]))]);
+        const installations = Array.dedupeWith(
+            hosts.map(({ application }) => application),
+            (left, right) => left.url.href === right.url.href,
+        );
         yield* Queue.offerAll(pushes, [AutomationRpcs.Event.cases.installations.make({ installations, unreadable: [] }), AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(hosts.map(({ watched }) => watched)) })]);
         const handlers = AutomationRpcs.toLayer({
             ...Struct.Record(['installations', 'installation', 'installationsOpening', 'pasteboard', 'watch', 'release', 'activate', 'quit', 'interface', 'query', 'actions', 'intern', 'act', 'capture', 'screen', 'scale', 'diagnostics'], unexpected),
@@ -216,10 +183,7 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
             dictionary: Effect.fnUntraced(function* ({ url, instance, prompting }) {
                 yield* Ref.update(handed, Array.append({ dictionary: url.href, instance, prompting }));
                 const { watched } = yield* Array.findFirst(hosts, (host) => host.watched.instance === instance && host.application.url.href === url.href).pipe(Effect.fromOption, Effect.orDie);
-                return yield* Ref.modify(unread, (dictionaries) => [
-                    Array.head(dictionaries[watched.instance] ?? []),
-                    Record.map(dictionaries, (left, generation) => (generation === watched.instance ? Array.drop(left, 1) : left)),
-                ]).pipe(Effect.flatMap(Option.getOrElse(unexpected)));
+                return yield* Ref.modify(unread, (dictionaries) => [Array.head(dictionaries[watched.instance] ?? []), Record.map(dictionaries, (left, generation) => (generation === watched.instance ? Array.drop(left, 1) : left))]).pipe(Effect.flatMap(Option.getOrElse(unexpected)));
             }),
             execute: Effect.fnUntraced(function* ({ instance, command, arguments: { '----': source, ...eventArguments } }) {
                 const { evaluate } = yield* Array.findFirst(hosts, ({ watched }) => watched.instance === instance).pipe(Effect.fromOption, Effect.orDie);
@@ -229,7 +193,10 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
                     try: () =>
                         evaluate(
                             text,
-                            Option.map(Array.findFirst(Record.values(eventArguments), (value) => decodeLanguage(value)), Struct.get('name')),
+                            Option.map(
+                                Array.findFirst(Record.values(eventArguments), (value) => decodeLanguage(value)),
+                                Struct.get('name'),
+                            ),
                         ),
                     catch: (cause) => AutomationError.classify(cause),
                 });
@@ -246,8 +213,25 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
 
 const typings = TypeScriptDeclarations.layerBundled(dirname(findPackageJSON('@rasm/atelier', import.meta.url) ?? ''));
 const declarations = Server.layer({ name: 'atelier', version: '0.1.0', registrations: Declarations.layer }).pipe(Layer.provide([McpServer.McpServer.layer, AdobeInstallation.layer(), typings, layerAead, layerSecureRandom]));
-const registry = temporaryFolder(Record.mapEntries(PLUGINS, (plugins, app) => [`Library/Application Support/Adobe/UXP/PluginsInfo/v1/${app}.json`, Formatter.formatJson({ plugins })]));
-const machine = Layer.effect(UxpPackage.Machine, Effect.map(registry, (home) => ({ platform: 'darwin' as const, home })));
+const registry = temporaryFolder(
+    Record.mapEntries(
+        {
+            PS: [
+                { pluginId: 'app.suite.photoshop', status: 'enabled', hostMinVersion: '27.11.0' },
+                { pluginId: 'app.suite.photoshop.retired', status: 'disabled', hostMinVersion: '25.0.0' },
+                { pluginId: 'app.suites.photoshop', status: 'enabled', hostMinVersion: '25.0.0' },
+                { pluginId: 'app.suite.photoshop.unversioned', status: 'enabled' },
+            ],
+            ID: [{ pluginId: 'app.suite.indesign', status: 'enabled', hostMinVersion: '22.0.0' }],
+            aftereffects: [{ pluginId: 'app.suite.aftereffects', status: 'enabled', hostMinVersion: '27.0.0' }],
+        },
+        (plugins, app) => [`Library/Application Support/Adobe/UXP/PluginsInfo/v1/${app}.json`, Formatter.formatJson({ plugins })],
+    ),
+);
+const machine = Layer.effect(
+    UxpPackage.Machine,
+    Effect.map(registry, (home) => ({ platform: 'darwin' as const, home })),
+);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -283,7 +267,13 @@ it.layer(Layer.merge(declarations, machine).pipe(Layer.provideMerge(layer)), { e
                 answer: { result: Option.some('menu.indd'), written: WRITTEN },
                 handed: [discovery(INSTALLED.inDesignBeta, false), execution(INSTALLED.inDesignBeta, 'miscdosc', { lang: { _tag: 'enumerator', name: 'USLg' } })],
             },
-            { state: 'another instance of the installation requiring its own language keyword', target: INSTALLED.inDesign2026Other, body: 'return app.activeDocument.name;', answer: { result: Option.some('menu.indd'), written: WRITTEN }, handed: [discovery(INSTALLED.inDesign2026Other, true), execution(INSTALLED.inDesign2026Other, 'IDxxdosc', { lng2: { _tag: 'enumerator', name: 'JSLg' } })] },
+            {
+                state: 'another instance of the installation requiring its own language keyword',
+                target: INSTALLED.inDesign2026Other,
+                body: 'return app.activeDocument.name;',
+                answer: { result: Option.some('menu.indd'), written: WRITTEN },
+                handed: [discovery(INSTALLED.inDesign2026Other, true), execution(INSTALLED.inDesign2026Other, 'IDxxdosc', { lng2: { _tag: 'enumerator', name: 'JSLg' } })],
+            },
             { state: 'an engine of its own', target: INSTALLED.illustratorBeta, body: 'return app.userInteractionLevel;', answer: { result: Option.some('DONTDISPLAYALERTS'), written: WRITTEN }, handed: [discovery(INSTALLED.illustratorBeta, true), execution(INSTALLED.illustratorBeta, 'miscDjxM')] },
             { state: 'the Acrobat compiler for a CARO event', target: INSTALLED.acrobat, body: "return [this.documentFileName, app.alert('Save?', 0, 2)];", answer: { result: Option.some(['form.pdf', 3]), written: WRITTEN }, handed: [discovery(INSTALLED.acrobat, true), execution(INSTALLED.acrobat, 'CAROdosc')] },
         ])(
@@ -299,7 +289,13 @@ it.layer(Layer.merge(declarations, machine).pipe(Layer.provideMerge(layer)), { e
             { reason: 'no script command', target: INSTALLED.mediaEncoder2026, body: 'return 7;', message: 'No linked plugin or script command in the dictionary of Adobe Media Encoder 2026, candidates: open', handed: [discovery(INSTALLED.mediaEncoder2026, true)] },
             { reason: 'an optional language that accepts only AppleScript', target: INSTALLED.inDesignAppleScript, body: 'return 7;', message: 'No linked plugin or script command in the dictionary of Adobe InDesign 2026, candidates: do script', handed: [discovery(INSTALLED.inDesignAppleScript, true)] },
             { reason: 'an exit before its plug-in links', target: INSTALLED.afterEffectsBeta, body: 'return 7;', message: 'linked plugin of Adobe After Effects (Beta): unavailable', handed: [{ early: { application: 'Adobe After Effects (Beta)', route: 'Unlinked' } }] },
-            { reason: 'a malformed reply after observed writes', target: INSTALLED.afterEffects2026, body: 'return 7;', message: 'reply to Run return 7;: refused', handed: [discovery(INSTALLED.afterEffects2026, true), execution(INSTALLED.afterEffects2026, 'miscDjxM'), { text: Formatter.formatJson({ written: ['file:///Users/artist/menu.pdf'] }) }] },
+            {
+                reason: 'a malformed reply after observed writes',
+                target: INSTALLED.afterEffects2026,
+                body: 'return 7;',
+                message: 'reply to Run return 7;: refused',
+                handed: [discovery(INSTALLED.afterEffects2026, true), execution(INSTALLED.afterEffects2026, 'miscDjxM'), { text: Formatter.formatJson({ written: ['file:///Users/artist/menu.pdf'] }) }],
+            },
             { reason: 'a throw at line 2 of the body', target: INSTALLED.photoshop2027, body: "const stock: string = 'matte';\nthrow new Error(stock);", message: 'matte: thrown (2)', handed: [{ plugin: 'Adobe Photoshop 2027', label: "Run const stock: string = 'matte';" }] },
             {
                 reason: 'a member its declarations lack',
@@ -371,12 +367,7 @@ it.layer(Layer.merge(declarations, machine).pipe(Layer.provideMerge(layer)), { e
             Effect.fnUntraced(function* () {
                 const { call, run } = yield* Mac;
                 const target = INSTALLED.illustrator2026;
-                const answers = yield* Effect.forEach(['return 7;', 'return 8;', 'return 9;'], (body) =>
-                    Effect.map(call(run(target, body), Effect.void), ({ answer, handed }) => ({
-                        answer: Result.mapBoth(answer, { onSuccess: Struct.get('result'), onFailure: Struct.get('message') }),
-                        handed,
-                    })),
-                );
+                const answers = yield* Effect.forEach(['return 7;', 'return 8;', 'return 9;'], (body) => Effect.map(call(run(target, body), Effect.void), ({ answer, handed }) => ({ answer: Result.mapBoth(answer, { onSuccess: Struct.get('result'), onFailure: Struct.get('message') }), handed })));
                 assert.deepStrictEqual(answers, [
                     { answer: Result.fail('dictionary request unanswered'), handed: [discovery(target, true)] },
                     { answer: Result.succeed(Option.some(8)), handed: [discovery(target, true), execution(target, 'miscDjxM')] },
