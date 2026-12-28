@@ -75,6 +75,7 @@ struct Request {
     Points points{};
     Output output{};
     bool averages{};
+    bool identifying{};
 
     auto operator==(const Request&) const -> bool = default;
 };
@@ -391,9 +392,7 @@ auto Sampler::begin(const Request& wanted) -> std::expected<void, Failure> {
     std::ranges::for_each(std::views::indices(ask(wanted.output.measures()) ? 1 : 0), [this](int) { relief_.plan(surveys, itself(surveys.held.size())); });
     largest_ = std::max(largest_, extent.width * extent.height);
     const auto side = stages.fitting_side(tile_share * budget_, closing_parts);
-    const bool identifying =
-        std::ranges::any_of(wanted.output.planes, [](const Plane& plane) static { return std::ranges::contains(plane.channels(), material_property_stage, &material_delivery_lane::property); });
-    std::ranges::for_each(std::views::indices(std::exchange(stages.identifying, identifying) != identifying ? 1 : 0), [this](int) { stages.drop(0U); });
+    std::ranges::for_each(std::views::indices(std::exchange(stages.identifying, wanted.identifying) != wanted.identifying ? 1 : 0), [this](int) { stages.drop(0U); });
     const auto rows = wanted.output.read();
     const bool alike = std::exchange(read_, rows) == rows && side == stages.side;
     std::ranges::for_each(std::views::indices(side != stages.side ? 1 : 0), [this, side](int) { stages.resize(side); });
@@ -793,6 +792,9 @@ extern "C" auto material_sampler_write(material_sampler* sampler,
             .averages = mean != nullptr,
         };
         wanted.output.ranged = measure != nullptr;
+        wanted.identifying =
+            wanted.averages || wanted.output.ranged || (row_mask & material_property_rows(material_property_stage)) != 0U
+            || std::ranges::any_of(wanted.output.planes, [](const auto& plane) static { return std::ranges::contains(plane.channels(), material_property_stage, &material_delivery_lane::property); });
         return sampler->write(*points, stated, wanted, {.parts = parts, .cancelled = cancelled, .share = share}).transform([&](const std::optional<Found_values>& found) {
             std::ranges::for_each(found, [&](const Found_values& values) {
                 std::ranges::for_each(data::outcomes::borrowed(measure), [&](material_measure& into) { into = values.measure; });
@@ -819,7 +821,7 @@ extern "C" auto material_program_sample(
             const auto result = data::outcomes::borrowed(static_cast<std::byte*>(destination), count * sizeof(packed_float4));
             const material_plane plane{.texture = (__bridge void*)output, .lanes = {{.property = property}}};
             const material_points seen{.places = (__bridge void*)places, .steps = (__bridge void*)steps};
-            const Request wanted{.points = points_of(seen, {}), .output = Output::over(library, {.planes = &plane, .plane_count = 1U})};
+            const Request wanted{.points = points_of(seen, {}), .output = Output::over(library, {.planes = &plane, .plane_count = 1U}), .identifying = property == material_property_stage};
             std::vector<simd_float4> held(size.width * size.height, simd_float4{footprint, 0.0F, 0.0F, footprint});
             fill(steps, std::as_bytes(std::span{held}));
             return data::outcomes::each(std::views::indices(pieces(count, held.size())), [&](std::size_t index) {
