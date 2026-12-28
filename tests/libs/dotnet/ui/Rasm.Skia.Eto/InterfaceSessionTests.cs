@@ -11,7 +11,7 @@ using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Xunit;
 
-namespace Rasm.Skia.Eto.Tests.Sessions;
+namespace Rasm.Skia.Eto.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
