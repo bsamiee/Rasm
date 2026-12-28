@@ -51,13 +51,16 @@ public static class Calls {
     public static IO<Unit> Accepted(Func<bool> call, [CallerArgumentExpression(nameof(call))] string expression = "")
         => IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, new HostCall(expression)));
 
-    public static IO<T> Copied<T>(T source, Action<T>? prepare = null) where T : GeometryBase
-        => OnGeometry([source], Scopes.Transfer(IO.lift(() => {
-            lock (source is SubD ? source : new object()) return Conversions.Required(source.Duplicate(), subject: source.ObjectType);
-        }), copy =>
+    public static IO<T> Copied<T>(T source, Action<T>? prepare = null) where T : GeometryBase {
+        return OnGeometry([source], Scopes.Transfer(IO.lift(() => Conversions.Required(source is SubD subd ? Locked(subd) : source.Duplicate(), subject: source.ObjectType)), copy =>
             from typed in IO.lift(Conversions.Cast<T>(copy, source.ObjectType))
             from prepared in IO.lift(() => prepare?.Invoke(typed))
             select typed));
+
+        static GeometryBase? Locked(SubD subd) {
+            lock (subd) return subd.Duplicate();
+        }
+    }
 
     public static IO<T> OnGeometry<T>(Seq<GeometryBase> sources, IO<T> work)
         => IO.lift(() => sources.Exists(static geometry => (geometry switch {

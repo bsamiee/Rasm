@@ -39,29 +39,26 @@ public sealed class HostSession {
 
     internal Fin<NativeResource> Native { get; }
 
-    public Option<Either<Skin, PlugIn>> Host { get; }
+    public Option<Either<Skin, PlugIn>> Host => Registration.Host;
 
-    public Assembly Assembly { get; }
+    public Assembly Assembly => Registration.Assembly;
 
     public ActivitySource Activities { get; }
 
     public ILogger Logger { get; }
 
-    public Fin<Guid> Product { get; }
+    public Fin<Guid> Product => Registration.Product;
 
     internal HostSession(
-        SessionRegistration slot, Option<Either<Skin, PlugIn>> host, Assembly assembly, ActivitySource activities, ILogger logger,
-        EnvIO scope, JoinableTaskCollection pending, IDisposable hangNotifications, Fin<Guid> product, Fin<NativeResource> native) {
+        SessionRegistration slot, ActivitySource activities, ILogger logger, EnvIO scope,
+        JoinableTaskCollection pending, IDisposable hangNotifications, Fin<NativeResource> native) {
         Registration = slot;
-        Host = host;
-        Assembly = assembly;
         Activities = activities;
         Logger = logger;
         Scope = scope;
         Pending = pending;
         Starting = pending.Context.CreateFactory(pending);
         HangNotifications = hangNotifications;
-        Product = product;
         Native = native;
     }
 
@@ -129,13 +126,15 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
     private int _enqueuing;
     private readonly AsyncManualResetEvent _drained = new(initialState: true);
 
+    internal Option<Either<Skin, PlugIn>> Host { get; } = host;
+
     internal Assembly Assembly { get; } = assembly;
 
     internal Fin<Guid> Product { get; } = product;
 
-    internal bool IsSkin => host.Exists(static registered => registered.IsLeft);
+    internal bool IsSkin => Host.Exists(static registered => registered.IsLeft);
 
-    internal (bool Unbound, bool Skin) Priority => (host.IsNone, IsSkin);
+    internal (bool Unbound, bool Skin) Priority => (Host.IsNone, IsSkin);
 
     internal bool IsLive => _state is Lifecycle.Live;
 
@@ -156,10 +155,10 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
         return opening;
     }
 
-    internal Option<Lazy<JoinableTask<Fin<Unit>>>> BeginClosing(Func<SessionRegistration, HostSession, JoinableTask<Fin<Unit>>> start) {
+    internal Option<Lazy<JoinableTask<Fin<Unit>>>> BeginClosing(Func<HostSession, JoinableTask<Fin<Unit>>> start) {
         _state = _state switch {
             Lifecycle.Opening { Cancelled: false } => new Lifecycle.Opening(Cancelled: true),
-            Lifecycle.Live { Owner: var owner } => new Lifecycle.Closing(new(() => start(this, owner))),
+            Lifecycle.Live { Owner: var owner } => new Lifecycle.Closing(new(() => start(owner))),
             Lifecycle.Opening or Lifecycle.Closing or Lifecycle.Closed => _state,
         };
         return Optional((_state as Lifecycle.Closing)?.Completion);
@@ -167,12 +166,10 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
 
     internal void MarkClosed() => _state = s_closed;
 
-    internal Option<HostSession> BeginStart()
-        => Optional(LiveSession).Map(owner => {
-            _enqueuing++;
-            _drained.Reset();
-            return owner;
-        });
+    internal void BeginStart() {
+        _enqueuing++;
+        _drained.Reset();
+    }
 
     internal void EndStart() {
         _enqueuing--;
@@ -270,8 +267,8 @@ public static class Session {
                 from hangNotifications in use(() => new MainThreadWaits(threading).Register())
                 from native in Scopes.Acquired(IO.lift<Fin<NativeResource>>(() => product.Bind(NativeSession.Open)),
                     static opened => IO.lift(() => opened.Iter(static held => held.Dispose())).OnMainThread)
-                let created = new HostSession(slot, host, assembly, activities, log, scope, threading.CreateCollection(), hangNotifications, product, native)
-                from published in IO.lift(() => Published(slot, created))
+                let created = new HostSession(slot, activities, log, scope, threading.CreateCollection(), hangNotifications, native)
+                from published in IO.lift(() => Published(created))
                 select published).BracketFail().OnMainThread;
 
         Fin<SessionRegistration> Reserved() {
@@ -284,8 +281,8 @@ public static class Session {
             }
         }
 
-        Fin<HostSession> Published(SessionRegistration slot, HostSession created) {
-            lock (s_gate) return slot.TryPublish(created) ? created : ignore(s_registrations.Remove(slot)).Return(Fault.Of(RhinoReason.Unavailable, assembly));
+        Fin<HostSession> Published(HostSession created) {
+            lock (s_gate) return created.Registration.TryPublish(created) ? created : ignore(s_registrations.Remove(created.Registration)).Return(Fault.Of(RhinoReason.Unavailable, assembly));
         }
     }
 
@@ -307,19 +304,19 @@ public static class Session {
                 : IO.liftAsync(() => task.JoinAsync(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)));
     }
 
-    private static JoinableTask<Fin<Unit>> StartReleaseAsync(SessionRegistration slot, HostSession session)
+    private static JoinableTask<Fin<Unit>> StartReleaseAsync(HostSession session)
         => session.Pending.Context.Factory.RunAsync(() => RanAsync(
-            ReleaseCore(slot, session).Ensuring(IO.lift(() => {
+            ReleaseCore(session).Ensuring(IO.lift(() => {
                 lock (s_gate) {
-                    s_registrations.Remove(slot);
-                    slot.MarkClosed();
+                    s_registrations.Remove(session.Registration);
+                    session.Registration.MarkClosed();
                 }
             })), CancellationToken.None));
 
-    private static IO<Unit> ReleaseCore(SessionRegistration slot, HostSession bound)
+    private static IO<Unit> ReleaseCore(HostSession bound)
         => (Calls.Each(Seq(
                 IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
-                IO.liftAsync(() => slot.WaitForEnqueuingAsync().ToUnit()),
+                IO.liftAsync(() => bound.Registration.WaitForEnqueuingAsync().ToUnit()),
                 IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
                 IO.lift(bound.Scope.DisposeResources),
                 bound.Native.Traverse(static native => IO.lift(native.Dispose).OnMainThread).As().Map(unit),
@@ -342,10 +339,10 @@ public static class Session {
     private static Fin<Option<HostSession>> Reserve(string operation, Option<HostSession> requested) {
         lock (s_gate) {
             Option<HostSession> ambient = requested || Optional(s_ambient.Value);
-            return LiveLocked(ambient).Match(
-                Some: bound => bound.Registration.BeginStart().ToFin(Fault.Of(RhinoReason.Unavailable, operation)).Map(Some),
-                None: () => ambient.IsSome || s_registrations.Exists(static slot => slot.IsClosingOrOpening)
-                    ? Fault.Of(RhinoReason.Unavailable, operation) : Option<HostSession>.None);
+            Option<HostSession> live = LiveLocked(ambient);
+            live.Iter(static bound => bound.Registration.BeginStart());
+            return live.IsNone && (ambient.IsSome || s_registrations.Exists(static slot => slot.IsClosingOrOpening))
+                ? Fault.Of(RhinoReason.Unavailable, operation) : live;
         }
     }
 
