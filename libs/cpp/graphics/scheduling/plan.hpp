@@ -185,6 +185,10 @@ public:
 
     auto run(const scheduling_pass& pass, const scheduling_resource& output, const Reads& reads = {}) -> Resource { return run(pass, std::span{&output, 1UZ}, reads).front(); }
 
+    auto output(const scheduling_pass& pass, std::span<const scheduling_resource> outputs, const Reads& reads = {}) -> void { static_cast<void>(run(pass, outputs, reads)); }
+
+    auto output(const scheduling_pass& pass, const scheduling_resource& result, const Reads& reads = {}) -> void { output(pass, std::span{&result, 1UZ}, reads); }
+
     auto update(const scheduling_pass& pass, std::span<const Resource> targets, const Reads& reads = {}, scheduling_access access = scheduling_access_updated) -> void {
         std::vector<scheduling_argument> arguments{};
         std::ranges::for_each(targets, [&](Resource target) { arguments.push_back(bound(arguments, target, access)); });

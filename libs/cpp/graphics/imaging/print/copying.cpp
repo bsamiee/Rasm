@@ -52,7 +52,7 @@ auto pictured(std::uint32_t columns, std::uint32_t rows, const packed_float2& si
 auto captured(Plan& plan, const scheduling_request& request, const char* function, const Record& record, const scheduling_resource& sheet, float deviation) -> void {
     const auto reflectance = plan.supplied(imaging_scan_role_reflectance, plane(scheduling_format_any, sheet.extent[0], sheet.extent[1]));
     const auto relief = plan.supplied(imaging_scan_role_relief, plane(scheduling_format_any, sheet.extent[0], sheet.extent[1]));
-    plan.run({.function = function},
+    plan.output({.function = function},
         as_role(imaging_scan_role_picture, plane(scheduling_format_any, request.width, request.height)),
         {.resources = {softenable(plan, reflectance, sheet, deviation), relief}, .records = {record}});
 }

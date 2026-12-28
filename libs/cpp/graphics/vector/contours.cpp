@@ -158,10 +158,10 @@ auto traced(Plan plan, const vector_contours& contours, const scheduling_request
         scheduling::as_role(vector_contours_role_points, buffer((std::uint64_t{stride} * curves + paths) * sizeof(packed_float2))),
         scheduling::as_role(vector_contours_role_levels, buffer(std::uint64_t{paths} * sizeof(std::uint32_t)))
     };
-    plan.run(scheduling::grouped(plan, curves, scheduling_group_threads, room).over({.function = "vector_contour_paths"}),
+    plan.output(scheduling::grouped(plan, curves, scheduling_group_threads, room).over({.function = "vector_contour_paths"}),
         results,
         scheduling::counting({.resources = {chains.places, chains.contours, closes, drawn, marks}, .records = {Record{curved}}}, curves, room));
-    plan.run({.function = "vector_contour_totals", .grid = {1U, 1U, 1U}},
+    plan.output({.function = "vector_contour_totals", .grid = {1U, 1U, 1U}},
         scheduling::as_role(vector_contours_role_counts, buffer(sizeof(vector_contour_counts))),
         {.resources = {room, chains.starts, chains.firsts, closes, chains.count}, .records = {Record{curved}}});
     return plan;

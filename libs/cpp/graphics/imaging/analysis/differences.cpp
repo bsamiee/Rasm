@@ -32,7 +32,7 @@ auto planned(const imaging_difference& difference, const scheduling_request& req
         const auto first = seen(imaging_difference_role_first, whole);
         const auto second = seen(imaging_difference_role_second, difference);
         const auto reach = 2U * difference.reach + 1U;
-        plan.run({.function = "imaging_difference", .weight = static_cast<float>(2U * reach * reach)},
+        plan.output({.function = "imaging_difference", .weight = static_cast<float>(2U * reach * reach)},
             as_role(imaging_difference_role_picture, plane(scheduling_format_rgba16_float, request.width, request.height)),
             {.resources = {first, second}, .records = {Record{difference}}});
         return plan;

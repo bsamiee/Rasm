@@ -257,7 +257,7 @@ auto defocused(const imaging_defocus_shot& shot, const scheduling_request& reque
 auto shaped(const imaging_defocus_shapes& shapes, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within("columns", shapes.columns, 1.0, request.width).and_then([&] { return within("rows", shapes.rows, 1.0, request.height); }).transform([&] {
         Plan plan{request, imaging_defocus_role_picture};
-        plan.run({.function = "imaging_defocus_shapes"},
+        plan.output({.function = "imaging_defocus_shapes"},
             as_role(imaging_defocus_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {prepared_opening(plan, shapes.pupil, shapes.glass)}, .records = {Record{shapes}}});
         return plan;

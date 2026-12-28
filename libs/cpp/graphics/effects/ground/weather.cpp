@@ -79,7 +79,7 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
             drawn ? as_role(effect_ground_weather_role_picture, plane(scheduling_format_any, request.width, request.height)) : scheduling_resource{},
             plan.wants(effect_ground_weather_role_settled) ? as_role(effect_ground_weather_role_settled, light) : scheduling_resource{}
         };
-        plan.run({.function = "effect_ground_weather_drawn", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(reflects ? scene.steps : 1U)},
+        plan.output({.function = "effect_ground_weather_drawn", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(reflects ? scene.steps : 1U)},
             outputs,
             {.resources =
                     {picture,

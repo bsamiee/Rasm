@@ -66,7 +66,7 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
         const auto key = plan.run({.function = "sky_key"}, small, {.resources = {source, profile, matte}});
         const auto coarse = plan.run({.function = "sky_coarse"}, cells, {.resources = {key}});
         const auto edge = plan.run({.function = "sky_matte"}, small, {.resources = {source, key, swept(plan, coarse, cells, sky.retention)}});
-        plan.run({.function = "sky_refine"}, as_role(imaging_sky_role_sky, plane(scheduling_format_r16_float, request.width, request.height)), {.resources = {picture, edge}});
+        plan.output({.function = "sky_refine"}, as_role(imaging_sky_role_sky, plane(scheduling_format_r16_float, request.width, request.height)), {.resources = {picture, edge}});
         return plan;
     });
 }

@@ -46,7 +46,7 @@ auto occluded(const viewport_occlusion& occlusion, const scheduling_request& req
                 {.resource = identities}}),
         {.records = {settings}});
     const auto shares = plan.holds(viewport_occlusion_role_shares) ? supplied(viewport_occlusion_role_shares) : searched;
-    plan.run({.function = "viewport_occlusion_filtered"},
+    plan.output({.function = "viewport_occlusion_filtered"},
         as_role(viewport_occlusion_role_picture, picture(scheduling_format_any)),
         {.resources = {shares, positions, supplied(viewport_occlusion_role_scene), depths}, .records = {settings}});
     return plan;
@@ -56,7 +56,7 @@ auto shadowed(const viewport_shadow& shadow, const scheduling_request& request) 
     Plan plan{request, viewport_shadow_role_picture};
     const auto picture = plane(scheduling_format_any, request.width, request.height);
     const auto [positions, normals, identities, depths] = surfaces(plan, request);
-    plan.run({.function = "viewport_shadowed", .weight = static_cast<float>(shadow.samples) * static_cast<float>(shadow.contact.steps)},
+    plan.output({.function = "viewport_shadowed", .weight = static_cast<float>(shadow.samples) * static_cast<float>(shadow.contact.steps)},
         as_role(viewport_shadow_role_picture, picture),
         {.resources = {positions, plan.supplied(viewport_shadow_role_scene, picture), normals, depths, identities}, .records = {Record{shadow}}});
     return plan;
@@ -71,7 +71,7 @@ auto reflected(const viewport_reflection& reflection, const scheduling_request& 
     const auto scene = plan.required(viewport_reflection_role_scene, picture(scheduling_format_any));
     const auto blurred =
         imaging::leveled(plan, scene, picture(scheduling_format_rgba16_float), reflection.roughness > 0.0F ? std::uint32_t{pyramid_level_slots} : 1U, {.reduction = pyramid_reduction_mean});
-    plan.run({.function = "viewport_reflected", .weight = reflection.steps},
+    plan.output({.function = "viewport_reflected", .weight = reflection.steps},
         as_role(viewport_reflection_role_picture, picture(scheduling_format_any)),
         {.resources = {positions, normals, nearest, blurred, depths, identities}, .records = {Record{reflection}}});
     return plan;

@@ -82,7 +82,7 @@ auto planned(const imaging_glyph_page& page, const scheduling_request& request) 
             as_role(imaging_glyph_role_choices, plane(scheduling_format_rgba32_float, columns, rows)), as_role(imaging_glyph_role_inks, plane(scheduling_format_rgba16_float, columns, rows))
         };
         const auto chosen = plan.run({.function = "imaging_glyph_choices", .weight = compared}, outputs, {.resources = {parts, shapes, tones}, .records = {record}});
-        plan.run({.function = "imaging_glyph_tiles"}, as_role(imaging_glyph_role_shown, image), {.resources = {picture, sheet, chosen[0], chosen[1]}, .records = {record}});
+        plan.output({.function = "imaging_glyph_tiles"}, as_role(imaging_glyph_role_shown, image), {.resources = {picture, sheet, chosen[0], chosen[1]}, .records = {record}});
         return std::move(plan);
     });
 }

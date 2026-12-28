@@ -406,7 +406,7 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
                                             as_role(effect_volume_role_deflection, image(scheduling_format_rg16_float)),
                                             {.resources = joined({std::array{surfaces}, held.grids, std::array{held.matter}}), .records = {Record{frame}}})
                                       : Resource::none;
-        plan.run({.function = "effect_volume_picture"},
+        plan.output({.function = "effect_volume_picture"},
             as_role(effect_volume_role_picture, image(scheduling_format_any)),
             {.resources = {plan.supplied(effect_volume_role_scene, image(scheduling_format_any)), drawn[0], drawn[1], deflection}, .records = {Record{frame}}});
 

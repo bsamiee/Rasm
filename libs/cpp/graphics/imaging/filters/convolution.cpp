@@ -198,7 +198,7 @@ auto planned(const imaging_convolution& convolution, const scheduling_request& r
         const auto taps = std::uint64_t{convolution.width} * convolution.height;
         const auto directly = [&] {
             const auto spread = plan.supplied(imaging_convolution_role_spread, plane(scheduling_format_any, convolution.width, convolution.height));
-            plan.run({.function = "imaging_convolution_taps", .weight = static_cast<float>(taps)},
+            plan.output({.function = "imaging_convolution_taps", .weight = static_cast<float>(taps)},
                 as_role(imaging_convolution_role_picture, any),
                 {.resources = {scene, spread}, .records = {Record{convolution}}});
         };

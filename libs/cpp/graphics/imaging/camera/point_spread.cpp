@@ -101,7 +101,7 @@ auto planned(const imaging_diffraction& diffraction, const scheduling_request& r
                     transformed(plan, diffraction, pupil, sampling.pupil, axis(sampling, request.width, diffraction.iris.squeeze), plane(scheduling_format_rgba32_float, sampling.pupil, columns));
                 return transformed(plan, diffraction, across, sampling.pupil, axis(sampling, request.height, 1.0F), plane(scheduling_format_rgba16_float, columns, rows));
             };
-            plan.run({.function = "imaging_diffraction_star"},
+            plan.output({.function = "imaging_diffraction_star"},
                 as_role(imaging_diffraction_role_picture, plane(scheduling_format_any, request.width, request.height)),
                 {.resources = {drawn ? waves() : Resource::none}, .records = {Record{diffraction}}});
             return plan;

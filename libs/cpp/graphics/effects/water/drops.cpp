@@ -187,7 +187,7 @@ auto planned(const effect_drops_scene& scene, const scheduling_request& request)
         const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(request.width, request.height)));
         const bool seen = picture != Resource::none;
         const auto softened = seen ? imaging::leveled(plan, picture, light, levels, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F}) : Resource::none;
-        plan.run({.function = "effect_drops_drawn"},
+        plan.output({.function = "effect_drops_drawn"},
             as_role(effect_drops_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {softened, form}, .records = {Record{frame}}});
         return plan;

@@ -51,7 +51,7 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
         Plan plan{request, viewport_mark_role_picture};
         const auto picture = plane(scheduling_format_any, request.width, request.height);
         const auto [positions, normals, identities, depths] = surfaces(plan, request);
-        plan.run({.function = "viewport_marked", .weight = 1.0F + static_cast<float>(marking.marks.count)},
+        plan.output({.function = "viewport_marked", .weight = 1.0F + static_cast<float>(marking.marks.count)},
             as_role(viewport_mark_role_picture, picture),
             {.resources = {positions, plan.supplied(viewport_mark_role_tone, picture), normals, identities, depths}, .records = records_of(marking)});
         return plan;
@@ -62,7 +62,7 @@ auto gridded(const viewport_marking& marking, const scheduling_request& request)
     return accepted(marking).transform([&] {
         Plan plan{request, viewport_mark_role_picture};
         const auto surface = surfaces(plan, request);
-        plan.run({.function = "viewport_plane_marked", .weight = 1.0F + static_cast<float>(marking.marks.count)},
+        plan.output({.function = "viewport_plane_marked", .weight = 1.0F + static_cast<float>(marking.marks.count)},
             as_role(viewport_mark_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {surface.positions, surface.depths}, .records = {Record{marking.marks}, Record{listed(marking.rows, marking.marks.count)}}});
         return plan;

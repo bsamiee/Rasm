@@ -192,7 +192,7 @@ auto spread_of(double wide, double narrow, double angle) -> packed_float3 {
 auto softened(Plan& plan, Resource levels, float octave, Resource share, const Ending& ending, const packed_float3& spread, double texel) -> void {
     const auto along_axis = [&](float variance) { return texels(normal_reach * std::sqrt(double{variance}) / texel + 2.0 * std::exp2(std::ceil(octave))); };
     const Reach reach{.across = along_axis(spread.x), .down = along_axis(spread.y)};
-    plan.run({.function = "imaging_blur_softened"},
+    plan.output({.function = "imaging_blur_softened"},
         ending.output,
         {.resources = {levels, share, ending.layer},
             .records = {Record{ending.pass}, Record{spread}},

@@ -48,7 +48,7 @@ auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& r
         const auto tiles = imaging_motion_blur_tiles(scene.blur, request.width, request.height);
         const auto motion = plan.supplied(imaging_motion_blur_role_motion, any_size(any));
         const auto choices = motion != Resource::none ? motion_choices(plan, scene.blur.motion, tiles, motion) : Resource::none;
-        plan.run({.function = "imaging_motion_blur_expose", .weight = static_cast<float>(scene.blur.taps)},
+        plan.output({.function = "imaging_motion_blur_expose", .weight = static_cast<float>(scene.blur.taps)},
             as_role(imaging_motion_blur_role_picture, any),
             {.resources =
                     {plan.required(imaging_motion_blur_role_scene, any),

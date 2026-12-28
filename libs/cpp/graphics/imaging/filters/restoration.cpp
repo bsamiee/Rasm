@@ -69,7 +69,7 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
                                                 {.resources = {picture}, .records = {Record{measurement}}})
                                           : Resource::none;
             const auto noisy = plan.run({.function = "imaging_noise_stabilized"}, light, {.resources = {picture, profile}, .records = {record}});
-            plan.run({.function = "imaging_noise_restored"}, as_role(imaging_noise_role_quiet, any), {.resources = {quieted(plan, settings, noisy, light), profile, picture}, .records = {record}});
+            plan.output({.function = "imaging_noise_restored"}, as_role(imaging_noise_role_quiet, any), {.resources = {quieted(plan, settings, noisy, light), profile, picture}, .records = {record}});
             return plan;
         });
 }

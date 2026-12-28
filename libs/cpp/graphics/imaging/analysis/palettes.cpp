@@ -67,8 +67,8 @@ auto planned(const imaging_palette& palette, const scheduling_request& request) 
         const auto content = plane(scheduling_format_any, request.width, request.height);
         const auto quantities = plan.supplied(imaging_palette_role_quantities, content);
         const auto table = fitted(plan, sampled(plan, quantities, content, palette.samples), palette, as_role(imaging_palette_role_palette, rows(palette, 2U)));
-        plan.run({.function = "imaging_palette_entries"}, as_role(imaging_palette_role_entries, rows(palette, 1U)), {.resources = {table}, .records = {Record{palette}}});
-        plan.run({.function = "imaging_palette_labels", .weight = static_cast<float>(palette.count)},
+        plan.output({.function = "imaging_palette_entries"}, as_role(imaging_palette_role_entries, rows(palette, 1U)), {.resources = {table}, .records = {Record{palette}}});
+        plan.output({.function = "imaging_palette_labels", .weight = static_cast<float>(palette.count)},
             as_role(imaging_palette_role_labels, plane(scheduling_format_rgba32_float, request.width, request.height)),
             {.resources = {quantities, table}, .records = {Record{palette}}});
         return plan;

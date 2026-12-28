@@ -69,7 +69,7 @@ auto planned(const imaging_normal_scoring& scoring, const scheduling_request& re
             const auto firsts = scheduling::kept(plan, runs, count);
             plan.update({.function = "imaging_score_ranks", .grid = {count, 1U, 1U}}, scores, {.resources = {pairs, runs, firsts}, .records = {record}});
         });
-        plan.run({.function = "imaging_score_picture"}, as_role(imaging_normal_scores_role_scores, plane(scheduling_format_any, request.width, request.height)), {.resources = {scores}});
+        plan.output({.function = "imaging_score_picture"}, as_role(imaging_normal_scores_role_scores, plane(scheduling_format_any, request.width, request.height)), {.resources = {scores}});
         return plan;
     });
 }

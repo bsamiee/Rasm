@@ -141,7 +141,7 @@ auto planned(const effect_aurora& aurora, const scheduling_request& request) -> 
         const auto light = plan.run({.function = "effect_aurora_light", .weight = static_cast<float>(aurora.samples)},
             as_role(effect_aurora_role_light, plane(scheduling_format_rgba16_float, request.width, request.height)),
             {.resources = {footprint, heights_of(plan), supplied(effect_aurora_role_depth, request.width, request.height)}, .records = {Record{drawing}}});
-        plan.run({.function = "effect_aurora"},
+        plan.output({.function = "effect_aurora"},
             as_role(effect_aurora_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {supplied(effect_aurora_role_scene, request.width, request.height), light}, .records = {Record{drawing}}});
         return plan;

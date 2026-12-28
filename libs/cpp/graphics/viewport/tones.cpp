@@ -36,7 +36,7 @@ auto planned(const viewport_toning& toning, const scheduling_request& request) -
             const auto picture = plane(scheduling_format_any, request.width, request.height);
             const auto supplied = [&](viewport_tone_role role) { return plan.supplied(role, picture); };
             const auto [positions, normals, identities, depths] = surfaces(plan, request);
-            plan.run({.function = "viewport_toned"},
+            plan.output({.function = "viewport_toned"},
                 as_role(viewport_tone_role_picture, picture),
                 {.resources = {positions, normals, supplied(viewport_tone_role_table), supplied(viewport_tone_role_color), supplied(viewport_tone_role_measure), identities, depths},
                     .records = {Record{table}, table.colors > 0U ? Record{listed(toning.colors, table.colors)} : Record{packed_float4{1.0F, 1.0F, 1.0F, 1.0F}}}});
@@ -59,7 +59,7 @@ auto planned(const viewport_relief& relief, const scheduling_request& request) -
             Plan plan{request, viewport_relief_role_picture};
             const auto picture = plane(scheduling_format_any, request.width, request.height);
             const auto surface = surfaces(plan, request);
-            plan.run({.function = "viewport_relieved", .weight = 1.0F + (around * rings)},
+            plan.output({.function = "viewport_relieved", .weight = 1.0F + (around * rings)},
                 as_role(viewport_relief_role_picture, picture),
                 {.resources = {plan.required(viewport_relief_role_color, picture), surface.positions, surface.normals, surface.depths}, .records = {Record{relief}}});
             return plan;

@@ -328,7 +328,7 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
             storage(3U, held(imaging_region_role_pieces, pieced, pieces)),
             storage(5U, measured_regions)});
     const auto framed = [&](imaging_region_role role) { return plan.wants(role) ? as_role(role, image(scheduling_format_rgba32_float)) : scheduling_resource{}; };
-    plan.run(pass("region_frames", width, height),
+    plan.output(pass("region_frames", width, height),
         std::array{framed(imaging_region_role_places), framed(imaging_region_role_cuts), framed(imaging_region_role_lifts)},
         {.resources = {held(imaging_region_role_numbers, image(scheduling_format_any), numbered), measured_regions}, .records = {Record{asked.stock}, Record{asked.domain}}});
     return plan;

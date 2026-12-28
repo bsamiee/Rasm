@@ -88,7 +88,7 @@ auto planned(const simulation_wave_step& frame, const scheduling_request& reques
                 {.resources = {after(step), openness, speeds, forcing}, .records = {record}},
                 scheduling_access_written);
         });
-        plan.run(
+        plan.output(
             {.function = "simulation_wave_slopes"}, as_role(simulation_wave_role_surface, volume(scheduling_format_rgba16_float)), {.resources = {state.next, openness, speeds}, .records = {record}});
         return plan;
     });

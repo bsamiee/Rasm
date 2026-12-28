@@ -121,7 +121,7 @@ auto planned(const effect_indirect_light& light, const scheduling_request& reque
         const auto arriving = plan.run({.function = "effect_indirect_light_gather"},
             as_role(effect_indirect_light_role_light, picture(scheduling_format_rgba16_float)),
             {.resources = {matter, gathered(plan, levels, matter, tiles, 0U), supplied(effect_indirect_light_role_normals)}, .records = {settings}});
-        plan.run(
+        plan.output(
             {.function = "effect_indirect_light_join"}, as_role(effect_indirect_light_role_picture, picture(scheduling_format_any)), {.resources = {scene, arriving, walls}, .records = {settings}});
         return plan;
     });

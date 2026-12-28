@@ -184,7 +184,7 @@ auto planned(const Imaging_frame_between& between, const scheduling_request& req
             auto record = between;
             record.forward = first.field;
             record.backward = second.field;
-            plan.run({.function = "imaging_frame_between"},
+            plan.output({.function = "imaging_frame_between"},
                 as_role(imaging_flow_role_picture, any),
                 {.resources =
                         {pictures[0], pictures[1], first.motion, second.motion, motion_choices(plan, first.field, tiles[0], first.motion), motion_choices(plan, second.field, tiles[1], second.motion)},

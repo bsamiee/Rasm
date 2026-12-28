@@ -255,7 +255,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
                                       {.resources = {seen}, .records = {Record{frame}, Record{coarse}}, .handles = handles})
                                 : std::vector{Resource::none, Resource::none};
         const auto gusts = gusts_over(plan, scene, frame, request);
-        plan.run({.function = "effect_precipitation_drawn", .weight = static_cast<float>(populations.size() * scene.weather.sheets + 1UZ)},
+        plan.output({.function = "effect_precipitation_drawn", .weight = static_cast<float>(populations.size() * scene.weather.sheets + 1UZ)},
             as_role(effect_precipitation_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {picture, supplied(effect_precipitation_role_depth), supplied(effect_precipitation_role_cover), supplied(effect_precipitation_role_shelter), seen, sent[0], sent[1], gusts},
                 .records = {Record{frame}, Record{populations}, Record{listed(scene.lamps, scene.lamp_count)}},

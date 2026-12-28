@@ -95,7 +95,7 @@ auto dithered(Plan& plan, const imaging_dither& dither, const std::vector<Resour
     const auto handles = std::views::single(Handle{.record = 0U, .offset = offsetof(Quantized, dither) + offsetof(Dither_parameters, thresholds), .texture = thresholds})
                          | std::views::filter([](const Handle& handle) static { return handle.texture != Resource::none; })
                          | std::ranges::to<std::vector>();
-    plan.run({.function = "imaging_dithered", .weight = 1.0F + static_cast<float>(rounding.mixture)},
+    plan.output({.function = "imaging_dithered", .weight = 1.0F + static_cast<float>(rounding.mixture)},
         picture,
         {.resources = reads, .records = {Record{rounding}}, .handles = handles, .reach = {Reach{}, Reach{}}});
 }
