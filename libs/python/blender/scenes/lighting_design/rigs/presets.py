@@ -1,6 +1,6 @@
 """Rigs by name: measured setups, portrait patterns, days by the height of their sun, and rigs that follow the light in a picture, stated once for every host."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from importlib.resources import files
 from itertools import islice
@@ -13,13 +13,14 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Card, Light, LightRole, Point, Spot, Sun
+from rasm.lighting_design.references.presets import LOOKS
+from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Light, LightRole, Point, Spot, Sun
 from rasm.lighting_design.rigs.placement import Rig
 from rasm.rasters.analysis.lighting import LightingReading
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, Rgb
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Count, Finite
+from rasm.records.fields import Count
 from rasm.records.names import label
 from rasm.records.structs import Case
 
@@ -39,14 +40,14 @@ class Matched(Case, frozen=True, kw_only=True):
     A picture tells where its lights stood, their color and their stops against the key. `rig` states what it does not: what
     stands in each role, how wide it is and how tight its grid, and stops over those of the picture. Cards keep their angle
     to the key. A role or a sky the rig leaves out stays out, and a lamp in a role no picture tells, such as a top light, stands as stated.
-    `fill` is stops against the key in place of the picture's own contrast.
+    Under `keeps_fill` the fill stands at its own stops over the key, whatever the contrast of the picture.
     """
 
     rig: Rig = Rig(
         lights=(Light(size=KEY_SIZE), Light(role=LightRole.FILL, size=FILL_SIZE), Light(role=LightRole.RIM, size=KEY_SIZE), Light(role=LightRole.ACCENT, size=KEY_SIZE)), ambient=AmbientLight()
     )
     count: Count = 3
-    fill: Finite | None = None
+    keeps_fill: bool = False
     tint: Rgb = (1.0, 1.0, 1.0)
 
     def arrange(self, reading: LightingReading) -> Outcome[Rig]:
@@ -68,7 +69,7 @@ class Matched(Case, frozen=True, kw_only=True):
             key = Angle(azimuth=reading.direction[0] * math.pi / 2.0, elevation=reading.direction[1] * math.pi / 2.0)
             found: dict[LightRole, tuple[tuple[Angle, float, NDArray[numpy.float64]], ...]] = {
                 LightRole.KEY: ((key, 0.0, reading.key),),
-                LightRole.FILL: ((Angle(azimuth=-key.azimuth), -reading.contrast if self.fill is None else self.fill, reading.fill),),
+                LightRole.FILL: ((Angle(azimuth=-key.azimuth), 0.0 if self.keeps_fill else -reading.contrast, reading.fill),),
                 LightRole.RIM: tuple((key.turned(math.pi), stops, color) for color in reading.rim.to_list() for stops in reading.backlight.to_list()),
                 LightRole.ACCENT: tuple(
                     (Angle(azimuth=(swatch.position[0] - 0.5) * math.pi, elevation=(swatch.position[1] - 0.5) * math.pi), math.log2(peak(swatch.color)) - level, swatch.color)
@@ -122,39 +123,63 @@ def _even(color: Rgb, /) -> Rgb:
 # --- [DOCUMENT]
 
 
-def _radians(row: Mapping[str, Any], /) -> dict[str, Any]:
-    """Restates the angles of a row, which the document counts in degrees."""
-    return {name: math.radians(value) if name in {"azimuth", "beam", "elevation", "size"} else value for name, value in row.items()}
+def _laid(record: str, stated: object, under: Mapping[str, Any] = MappingProxyType({}), /) -> dict[str, Any]:
+    """Lays what a look states over the look it stands on, each part in full. A name alone stands for the look of that name, and entries of a list change by theirs."""
+    own: Mapping[str, Any] = stated if isinstance(stated, Mapping) else {"base": stated}
+    held = _laid(record, _DOCUMENT[record][own["base"]]) if "base" in own else under
+
+    def laid(key: str, value: object) -> object:
+        match _PARTS.get(key), value, held.get(key):
+            case None, _, _:
+                return value
+            case part, list(), _:
+                return [_laid(part, entry) for entry in value]
+            case part, Mapping(), list() as entries:
+                return [_laid(part, value.get(entry["name"], {}), entry) for entry in entries if value.get(entry["name"], entry) is not None]
+            case part, _, before:
+                return _laid(part, value, before or {})
+
+    return {**held, **{key: laid(key, value) for key, value in own.items() if key not in {"base", "title"}}}
+
+
+def _glow(row: Mapping[str, Any], /) -> dict[str, Any]:
+    return {"color": tuple(row["gel"]["color"]), "temperature": row["temperature"] or None, **{name: row[name] for name in ("azimuth", "elevation", "size", "stops", "role") if name in row}}
 
 
 def _light(row: Mapping[str, Any], /) -> Light:
-    stated = _radians(row)
-    source = {"panel": Area, "spot": Spot, "bulb": Point, "sun": Sun}[row.get("kind", "panel")]
-    emitter = stated | {"kind": source.__name__, "shape": row.get("shape", "ellipse").upper()}
-    return msgspec.convert(stated | {"emitter": emitter, "temperature": row.get("kelvin")}, Light)
+    beam: dict[str, object] = {} if math.isclose(row["beam"], math.tau, abs_tol=1e-6) else {"beam": row["beam"], "blend": row["blend"]}
+    match row["emitter"]:
+        case "sun":
+            emitter = {"kind": Sun.__name__}
+        case "bulb":
+            emitter = {"kind": Spot.__name__, **beam} if beam else {"kind": Point.__name__}
+        case outline:
+            shape = {"disc": "ELLIPSE", "rectangle": "RECTANGLE"}[outline]
+            emitter = {"kind": Area.__name__, "shape": shape, "aspect": row["aspect"], "edge": row["edge"], "fade": row["fade"], "spread": min(row["beam"], math.pi)}
+    return msgspec.convert({**_glow(row), "emitter": emitter}, Light)
 
 
 def _rig(row: Mapping[str, Any], /) -> Rig:
-    return msgspec.convert({**row, "lights": tuple(map(_light, row["lamps"])), "cards": tuple(msgspec.convert(_radians(card), Card) for card in row.get("cards", ()))}, Rig)
+    sky = row["sky"]
+    ambient = {**_glow(sky), "stops": math.log2(sky["level"]), "horizon": sky["horizon"]} if sky["level"] else None
+    return msgspec.convert({**row, "color_strength": 1.0, "lights": tuple(map(_light, row["lamps"])), "ambient": ambient, "cards": row.get("cards", ())}, Rig)
 
 
 def _matched(row: Mapping[str, Any], /) -> Matched:
-    accent = Light(role=LightRole.ACCENT, size=math.radians(row.get("rim_size", 17.0)))
-    rims = tuple(msgspec.structs.replace(accent, role=LightRole.RIM, stops=stops) for stops in (row.get("rim"),) if stops is not None)
-    lights = (_light(row), Light(role=LightRole.FILL, size=FILL_SIZE), *rims, accent)
-    rig = msgspec.convert({"distance": row["distance"], "color_strength": row["color_strength"], "lights": lights, "ambient": AmbientLight()}, Rig)
-    return msgspec.convert({"rig": rig, "fill": row.get("fill"), "tint": row["tint"]}, Matched)
+    rig = msgspec.structs.replace(_rig(row["rig"]), color_strength=row["color_strength"])
+    return msgspec.convert({**row, "rig": rig, "keeps_fill": bool(row["keeps_fill"])}, Matched)
+
+
+def _named[T](record: str, made: Callable[[Mapping[str, Any]], T], /) -> dict[str, T]:
+    return {look.get("title", label(name)): made(_laid(record, look)) for name, look in _DOCUMENT[record].items()}
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_DOCUMENT: Final = msgspec.json.decode(files().joinpath("light_rigs.json").read_bytes(), type=dict[str, dict[str, dict[str, Any]]])
+_DOCUMENT: Final[Mapping[str, Mapping[str, Any]]] = {**LOOKS, **msgspec.json.decode(files().joinpath("light_rigs.json").read_bytes(), type=dict[str, dict[str, Any]])}
+_PARTS: Final = {"cards": "imaging_studio_card", "gel": "imaging_gel", "lamps": "imaging_studio_lamp", "rig": "imaging_studio_rig", "sky": "imaging_studio_sky"}
 
-RIGS: Final[Mapping[str, Rig | Matched]] = MappingProxyType(
-    {row.get("title", label(name)): _rig(row) for name, row in _DOCUMENT["rigs"].items()}
-    | {label(name): daylight(**_radians(row)) for name, row in _DOCUMENT["days"].items()}
-    | {label(name): _matched(row) for name, row in _DOCUMENT["matches"].items()}
-)
+RIGS: Final[Mapping[str, Rig | Matched]] = MappingProxyType(_named("imaging_studio_rig", _rig) | _named("imaging_studio_day", lambda day: daylight(**day)) | _named("imaging_rig_match", _matched))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

@@ -10,7 +10,7 @@ import PyOpenColorIO
 import pytest
 
 from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Card, Emitter, Light, LightRole, Point
-from rasm.lighting_design.rigs.placement import Fixture, LUMENS_PER_WATT, PlacedLight, Rig
+from rasm.lighting_design.rigs.placement import Fixture, LUMENS_PER_WATT, PlacedLight, PlacedRig, Rig
 from rasm.lighting_design.rigs.presets import daylight, Matched, RIGS
 from rasm.rasters.analysis.lighting import Lighting, LightingReading, PaletteEntry
 from rasm.rasters.color.processors import luma
@@ -137,8 +137,12 @@ def test_picture_lit_from_one_side_places_a_rig_two_stops_apart(ocio_config: PyO
     plane[:, 12:] = 0.5
     (reading,) = settled(Lighting().read(ocio_config, plane)).to_list()
     assert reading.contrast == pytest.approx(2.0)
-    rig = Rig(illuminance=8.0 * LUMENS_PER_WATT, distance=3.0, lights=(Light(), Light(role=LightRole.FILL)), ambient=AmbientLight(stops=2.0))
-    followed, stated = (settled(settled(Matched(rig=rig, fill=fill).arrange(reading)).place(2.0, ocio_config)) for fill in (None, -1.0))
+
+    def lit(*, keeps_fill: bool, stops: float) -> PlacedRig:
+        rig = Rig(illuminance=8.0 * LUMENS_PER_WATT, distance=3.0, lights=(Light(), Light(role=LightRole.FILL, stops=stops)), ambient=AmbientLight(stops=2.0))
+        return settled(settled(Matched(rig=rig, keeps_fill=keeps_fill).arrange(reading)).place(2.0, ocio_config))
+
+    followed, stated = lit(keeps_fill=False, stops=0.0), lit(keeps_fill=True, stops=-1.0)
     assert [light.distance for light in followed.lights] == pytest.approx([6.0, 6.0])
     assert [light.irradiance for light in (*followed.lights, *stated.lights)] == pytest.approx([8.0, 2.0, 8.0, 4.0])
     assert followed.background is not None
