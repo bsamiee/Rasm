@@ -411,6 +411,12 @@ public sealed record MaterialPiece {
     [Description("Meters each side extends outward at the back from its place at the face, negative where it draws in. Left to right follows Along, foot to head a quarter turn counterclockwise")]
     public (double Left, double Right, double Foot, double Head) Splay { get; init; }
 
+    [Description("Meters from the wall origin into the face to the start of this piece")]
+    public double Inset { get; init; }
+
+    [Description("Further length and height in meters hidden under the courses above")]
+    public (double Length, double Height) Covered { get; init; }
+
     [Description("Distance it reaches in from its face, less than the unit where it was split behind it")]
     public double Depth { get; init; }
 
@@ -698,6 +704,7 @@ internal static unsafe class LayoutReading {
             Place = new(unit.address[0], unit.address[1], unit.address[2], unit.zone), Zone = Optional(zones.GetValueOrDefault(unit.zone)),
             Kind = Entry(kinds, unit.kind), Lot = Entry(lots, unit.lot), Standing = unit.standing,
             Middle = middle, Along = along, Size = (unit.size.X, unit.size.Y, unit.depth), Depth = unit.piece_depth, Projection = unit.projection,
+            Inset = unit.inset, Covered = (unit.covered.X, unit.covered.Y),
             Splay = (unit.splay.X, unit.splay.Y, unit.splay.Z, unit.splay.W),
             Stock = unit.stock.X > 0f ? Some(((double)unit.stock.X, (double)unit.stock.Y, (double)unit.stock.Z)) : None,
             Outline = traced ? Traced() : ArcPolygon.Rectangle(-unit.size.X / 2d, -unit.size.Y / 2d, unit.size.X / 2d, unit.size.Y / 2d).Placed(middle, along),

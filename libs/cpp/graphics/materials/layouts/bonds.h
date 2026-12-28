@@ -90,6 +90,9 @@ typedef struct SUBJECT(pattern) material_division_unit {
         64.0F,
         "Lengths, heights and depths it takes at the back of the wall where a side of it is cut on the splay, as on a king closer. Its joint slants from the one to the other. 0 for those at its "
         "face");
+    float taper PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Width lost from tail to head on the face, below 0 where the tail narrows");
+    float head_lap PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance the head reaches under the second course above, 0 for one exposed face");
+    float peg PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the head to the hanging hole, beyond the head lap");
     uint32_t count PARAMETER(parameter_unit_one, 0, material_bond_count, "Times it is laid in a row, 0 for once");
     uint32_t kind ENTRY("kinds", "Kind of unit it is, as stretcher, header or closer, that of the unit it stands in where none is stated");
     uint32_t inside ENTRY("divisions", "Division its inside follows, none for one whole unit");
@@ -126,6 +129,7 @@ typedef struct SUBJECT(pattern) material_division {
         material_bond_halvings,
         "Times a block of one length and one height is halved at random across its longer side, as random ashlar, the lines between blocks and halves astray by the scatter. 0 for a row");
     uint32_t shuffled PARAMETER(parameter_unit_one, 0, 1, "1 to lay the units of each repeat in an order of its own, as in wild bond or boards of mixed length");
+    float side_lap PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Least stagger of the joints of adjacent courses, on half steps of this length");
     float corbel PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Distance each unit stands out past the one before it, as courses that oversail, or back below 0 as a batter") USUAL(-0.03F, 0.06F);
 } material_division;
 
@@ -232,8 +236,8 @@ typedef struct material_bond {
 #endif
 } material_bond;
 
-static_assert(sizeof(material_unit_kind) == 56U && sizeof(material_joint_width) == 20U && sizeof(material_division_unit) == 56U && sizeof(material_row_ending) == 24U);
-static_assert(sizeof(material_division) == 152U && sizeof(material_tile_outline) == 64U && sizeof(material_tiling) == 88U && sizeof(material_bond_letter) == 24U && sizeof(material_bond_drawing) == 80U
+static_assert(sizeof(material_unit_kind) == 56U && sizeof(material_joint_width) == 20U && sizeof(material_division_unit) == 68U && sizeof(material_row_ending) == 24U);
+static_assert(sizeof(material_division) == 160U && sizeof(material_tile_outline) == 64U && sizeof(material_tiling) == 88U && sizeof(material_bond_letter) == 24U && sizeof(material_bond_drawing) == 80U
               && sizeof(material_bond) == 176U);
 
 #ifdef __METAL_VERSION__
@@ -310,6 +314,8 @@ struct Unit_place {
     uint turned MEANING("End of its course where it belongs to the wall that meets this one, 1 the first and 2 the last, 0 where it is its own") = 0U;
     uint zone MEANING("Zone it was laid in and which copy of it, 0 for the wall around") = 0U;
     float projection MEANING("Distance its face stands proud of the wall line, with all it stands in") = 0.0F;
+    float taper = 0.0F;
+    float covered = 0.0F;
     float4 splay MEANING("Outward shift of left, right, foot and head through the wall, in the axes of the courses") = 0.0F;
     metal::packed_uint3 low_joints MEANING("Joint on each lower side, none where the wall ends"){0U, 0U, 0U};
     metal::packed_uint3 high_joints{0U, 0U, 0U};
@@ -317,6 +323,13 @@ struct Unit_place {
     uint parted MEANING("Axes divided so far, a bit for each") = 0U;
     uint inside MEANING("Division its inside follows, none once it is whole") = 1U;
     uint opposite MEANING("Division its last end is laid by where that is another, as in reversed bond") = 0U;
+
+    auto corner(const float4 face, const float4 part, const bool2 upper) const -> float2 {
+        const float2 point = metal::select(part.xy, part.zw, upper);
+        const float height = metal::saturate(safe_div(point.y - face.y, face.w - face.y));
+        const float loss = metal::min(metal::abs(taper), face.z - face.x) * (taper > 0.0F ? height : 1.0F - height);
+        return float2(metal::clamp(point.x, face.x + 0.5F * loss, face.z - 0.5F * loss), point.y);
+    }
 
     MEANING("Address and zone, which no other unit of its wall has") auto name() const -> int4 { return int4(int3(address), int(zone)); }
 
@@ -778,7 +791,16 @@ public:
             const auto astray = [&](const int place, const float at) {
                 const bool fixed = (ends.x && at <= slack) || (set.length >= 0.0F && at >= set.cut.start - slack);
                 const uint own = shading_mixed_word(held.key + as_type<uint>(wrapped_index(place, set.turns * int(again.count))));
-                return farthest > 0.0F && !fixed ? farthest * (2.0F * unit_draws(cell_words(own)).y - 1.0F) : 0.0F;
+                const float stray = farthest > 0.0F ? farthest * (2.0F * unit_draws(cell_words(own)).y - 1.0F) : 0.0F;
+                const auto lapped = [&] {
+                    const float step = 2.0F * row.side_lap;
+                    const float phase = float(uint(held.course) & 1U) * row.side_lap;
+                    const float middle = base + (mirrored ? -1.0F : 1.0F) * (at * set.scale - half_gap);
+                    const float moved = middle + (mirrored ? -stray : stray);
+                    const float aligned = phase + step * metal::floor((moved - phase) / step + 0.5F);
+                    return (mirrored ? middle - aligned : aligned - middle) / set.scale;
+                };
+                return fixed ? 0.0F : row.side_lap > 0.0F ? lapped() : stray;
             };
             const auto scattered = [&] {
                 const Row_unit found = searched(offset, set.spread, set.turns);
@@ -787,7 +809,7 @@ public:
                 const bool later = offset >= ended_at + astray(found.place + 1, ended_at);
                 return earlier || later ? searched(earlier ? found.start - slack : ended_at + slack, set.spread, set.turns) : found;
             };
-            const Row_unit unit = cuts ? cut() : !repeated ? once() : endless ? Row_unit{} : farthest > 0.0F ? scattered() : searched(offset, set.spread, set.turns);
+            const Row_unit unit = cuts ? cut() : !repeated ? once() : endless ? Row_unit{} : farthest > 0.0F || row.side_lap > 0.0F ? scattered() : searched(offset, set.spread, set.turns);
             const bool strays = repeated && !cuts && !endless;
             const float2 strayed(strays ? astray(unit.place, unit.start) : 0.0F, strays ? astray(unit.place + 1, unit.start + unit.span) : 0.0F);
             const int before = repeated ? int(mirrored ? closing.count : begun.count) + set.led : 0;
@@ -812,6 +834,8 @@ public:
             const int position = place < 0 ? (stretch.after > 0 ? stretch.before + 1 : 0) : stretch.before;
             next.address[lane] += position * int(material_bond_count);
             next.key = position != 0 ? shading_mixed_word(held.key + as_type<uint>(next.address[lane])) : next.key;
+            next.taper = metal::abs(laid.taper) > 0.0F ? laid.taper : held.taper;
+            next.covered = laid.head_lap > 0.0F ? next.whole.high[1] - next.whole.low[1] + laid.head_lap + laid.peg : held.covered;
             next.projection += row.corbel * float(place + 1);
             next.course += int(returns && corners.low.returns);
             next.opposite = corners.low.returns != corners.high.returns ? (corners.high.returns ? next_course : own).inside : 0U;

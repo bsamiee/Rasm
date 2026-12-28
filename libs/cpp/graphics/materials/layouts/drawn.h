@@ -47,7 +47,7 @@ struct Drawn_outlines {
     float2 corner;
     metal::float2x2 repeat;
 
-    auto at(const Surface_location& place) const -> Drawn_edge {
+    auto at(const Surface_location& place, const uint skip = field_none, const float2 other = 0.0F) const -> Drawn_edge {
         struct Image {
             float2 copy;
             Path_place edge;
@@ -65,14 +65,23 @@ struct Drawn_outlines {
             const int2 step = int2(uint2(middle % 3U, middle / 3U)) - 1;
             const float2 copy = repeat * (float2(step) - turns);
             const auto image = [&] {
-                const Path_place edge = outlines.nearest(moved(copy), Path_search{}, Path_place::beyond(held.edge.distance + seam));
+                const float3 point = moved(copy);
+                const Path_place start = Path_place::beyond(held.edge.distance + seam);
+                const auto beside = [&] {
+                    return outlines.walked(
+                        start,
+                        [&](const device field_tree_node& node) { return outlines.apart(node, point); },
+                        [&](const Path_place best) { return best.distance + seam; },
+                        [&](const field_tree_leaf leaf, const uint entry, const Path_place best) { return leaf.source == skip ? best : outlines.nearer(point, Path_search{}, leaf, entry, best); });
+                };
+                const Path_place edge = skip != field_none && metal::length_squared(copy - other) <= seam * seam ? beside() : outlines.nearest(point, Path_search{}, start);
                 const bool tied = metal::abs(edge.distance - held.edge.distance) <= seam;
                 return edge.found() && (tied ? edge.side < held.edge.side : edge.distance < held.edge.distance) ? Image{copy, edge} : held;
             };
             return metal::any(step != 0 && !repeated) ? held : image();
         });
         const field_nearest found = outlines.answer(moved(nearest.copy), nearest.edge);
-        return {Dual<2>(metal::min(found.distance, FLT_MAX), upright.differential(float3(found.direction))), found.distance <= seam ? found.source : uint(field_none), nearest.copy};
+        return {Dual<2>(metal::min(found.distance, FLT_MAX), upright.differential(float3(found.direction))), found.source, nearest.copy};
     }
 };
 

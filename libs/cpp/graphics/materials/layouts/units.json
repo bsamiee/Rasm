@@ -119,7 +119,20 @@
             "source": "Covers 200 mm, shows 290 and is 45 mm deep in profile: Wienerberger, data sheet Old English Pantile"
         },
         "plain_tiles": {
-            "bond": "running",
+            "bond": {
+                "base": "running",
+                "divisions": [
+                    {
+                        "base": "courses",
+                        "units": [
+                            { "base": "stretching_course", "head_lap": 0.065 },
+                            { "base": "lapped_course", "head_lap": 0.065 }
+                        ]
+                    },
+                    "stretchers",
+                    "lapped"
+                ]
+            },
             "tolerance": { "shift": [0.001, 0.002], "tilt": [0.012, 0.006], "turn": 0.004, "thickness": 0.0012, "wander": 0.0005, "reach": 0.05, "raggedness": 0.5, "drift": 0.002, "span": 1.5 },
             "edge": "eased",
             "size": [0.165, 0.1],
@@ -132,7 +145,20 @@
             "source": "265 by 165 mm at a gauge of 88 to 100, each course breaking joint by 55 mm or more: Clay Roof Tile Council, dreadnought-tiles.co.uk/res/plain%20clay%20tiling%20guide1.pdf. The thickness of 12 mm is an estimate"
         },
         "slates": {
-            "bond": "running",
+            "bond": {
+                "base": "running",
+                "divisions": [
+                    {
+                        "base": "courses",
+                        "units": [
+                            { "base": "stretching_course", "head_lap": 0.076 },
+                            { "base": "lapped_course", "head_lap": 0.076 }
+                        ]
+                    },
+                    "stretchers",
+                    "lapped"
+                ]
+            },
             "tolerance": { "shift": [0.002, 0.004], "tilt": [0.012, 0.01], "turn": 0.02, "thickness": 0.0015, "wander": 0.0015, "reach": 0.04, "raggedness": 0.6, "drift": 0.003, "span": 1.0 },
             "edge": { "chips": "dressed_slate", "width": 0.001, "depth": 0.001, "fullness": 1.3, "corner": 0.002 },
             "size": [0.254, 0.216],
@@ -142,7 +168,7 @@
             "cut": [4.0, 4.0, 4.0],
             "seed": 25,
             "breadth": 0.005,
-            "source": "Slates of 508 by 254 mm, 5 mm thick, with a head lap of 75 mm, which show 216 mm: National Park Service, Preservation Brief 29"
+            "source": "Slates of 508 by 254 mm, 5 mm thick, with a head lap of 75 mm, rounded to 76 at a gauge of 216 mm: National Park Service, Preservation Brief 29"
         },
         "hexagon_pavers": {
             "bond": "hexagon",

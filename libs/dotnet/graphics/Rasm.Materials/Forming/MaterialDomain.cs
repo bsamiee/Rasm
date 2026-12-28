@@ -105,6 +105,9 @@ public sealed record DrawnUnit(
 
     public Option<LayoutPlace> Place { get; init; }
 
+    [Description("Apply placement tolerance and firing shrinkage to the drawing and find the unit across each joint")]
+    public bool Unfired { get; init; }
+
     [Description("What a finish or a kiln looks for, as LayoutEntry.Of(\"shaded\") for a piece dipped in hot sand")]
     public Option<LayoutEntry> Kind { get; init; }
 
@@ -135,7 +138,7 @@ public sealed record DrawnUnit(
         material_set_unit unit = new() {
             middle = new((float)middle.Real, (float)middle.Imaginary), along = new((float)along.Real, (float)along.Imaginary),
             size = new((float)size.Length, (float)size.Height), depth = (float)size.Depth, standing = (float)Standing,
-            projection = (float)Projection.Meters, element = Element.IfNone((uint)index + 1u), zone = place.Zone,
+            unfired = Unfired ? 1u : 0u, projection = (float)Projection.Meters, element = Element.IfNone((uint)index + 1u), zone = place.Zone,
             splay = new((float)Splay.Left, (float)Splay.Right, (float)Splay.Foot, (float)Splay.Head),
             kind = Kind.Map(static kind => kind.Number).IfNone(0u), lot = Lot.Map(static lot => lot.Number).IfNone(0u),
         };

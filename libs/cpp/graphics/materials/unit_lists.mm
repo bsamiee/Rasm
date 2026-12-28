@@ -402,7 +402,7 @@ auto counted(const Unit_lists& lists, std::span<const std::uint32_t> molded, flo
         return summed(std::ranges::fold_left(rows | of_unit, none_yet, counted_in));
     };
     const auto gained = [](const material_set_unit& unit) static {
-        return std::array{std::max(0.0F, unit.splay.x) + std::max(0.0F, unit.splay.y), std::max(0.0F, unit.splay.z) + std::max(0.0F, unit.splay.w)};
+        return std::array{unit.covered.x + std::max(0.0F, unit.splay.x) + std::max(0.0F, unit.splay.y), unit.covered.y + std::max(0.0F, unit.splay.z) + std::max(0.0F, unit.splay.w)};
     };
     const auto widest = [&](const material_set_unit& unit) {
         const auto extra = gained(unit);

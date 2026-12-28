@@ -704,7 +704,17 @@ public:
                 const float2 past = metal::abs(inside.point.xy) - left;
                 const int nearest = past.x >= past.y ? 0 : 1;
                 const bool later = inside.point[nearest] >= 0.0F;
-                return Unit_outline{unit_box(inside, left, inset, view.pose.words.xy), (later ? sawn.zw : sawn.xy)[nearest], later ? after[nearest] : before[nearest]};
+                const auto tapered = [&] {
+                    const float4 face(-half_box, half_box);
+                    const auto corner = [&](const uint index) {
+                        const uint vertex = index % 4U;
+                        return float3(unit.corner(face, piece, bool2(vertex == 1U || vertex == 2U, vertex >= 2U)), 0.0F);
+                    };
+                    const Closed_outline outline = Closed_outline::traced(Steps<4U>(), corner, view.local.point.xy);
+                    return unit_corner(outline.corner(view.local, 4U, inset), view.pose.words.xy, half_box);
+                };
+                const Surface_corner edge = lanes.x == 0 && lanes.y == 1 && metal::abs(unit.taper) > 0.0F ? tapered() : unit_box(inside, left, inset, view.pose.words.xy);
+                return Unit_outline{edge, (later ? sawn.zw : sawn.xy)[nearest], later ? after[nearest] : before[nearest]};
             };
             const int through = 3 - lanes.x - lanes.y;
             const float middle = 0.5F * (low[through] + high[through]);
@@ -1252,10 +1262,45 @@ template <typename Distort>
             const field_section molded = molding(taken.kind);
             const float2 up = held.unit.address[2] == material_leaf_voussoir ? float2(1.0F, 0.0F) : float3(held.unit.along).yx;
             const Dual<2> fallen = molded.stated() ? molded(plane_axis(held.unit.within, up), 2.0F * metal::dot(metal::abs(up), drawn_extent)) : Dual<2>();
+            const auto fired = [&](const Surface_unit& raw, const Dual<2> distance, const Unit_distortion change) __attribute__((always_inline)) -> Unit {
+                const float2 extent = float3(raw.half_extent).xy;
+                const Unit_frame frame{0.0F, extent, float2(1.0F, 0.0F), joint, raw.own.kind};
+                const material_tolerance by = worked<&material_unit_work::tolerance, &material_units::tolerance>(frame.kind);
+                const auto pose = Unit_layout<Distort>::Unit_pose::of(by, cell_words(raw.own.element), 0.5F * joint);
+                const Surface_location local = turned_by(metal::transpose(pose.turned), raw.within.shifted(float3(-pose.shift, 0.0F)));
+                const auto normal = border_normal(raw.within, distance);
+                const Dual<2> edge = distance + plane_axis(local, normal.value()) - plane_axis(raw.within, normal.value()) + pose.setback(frame, change, normal);
+                const metal::float2x2 axes = rotation(float3(raw.along).xy);
+                const float2 center = float3(raw.center).xy + axes * pose.shift;
+                const auto placed = with<&Surface_unit::within, &Surface_unit::half_extent, &Surface_unit::center, &Surface_unit::along>(raw,
+                    local,
+                    metal::packed_float3(float3(pose.extent(frame, change), raw.half_extent.z)),
+                    metal::packed_float3(float3(center, raw.center.z)),
+                    metal::packed_float3(float3(axes * pose.turned[0], 0.0F)));
+                return {placed, edge, plane_axis(local, pose.lean) + pose.proud, held.stock, 1.0F};
+            };
+            const bool unfired = metal::isfinite(held.unit.set_out.value);
+            const bool joined = unfired && held.unit.neighbor.element != 0U;
+            const auto beside = [&]() __attribute__((always_inline)) {
+                const float2 center = float3(held.unit.neighbor_center).xy;
+                const auto axes = rotation(float3(held.unit.neighbor_along).xy);
+                const Surface_location there = turned_by(rotation(float3(held.unit.along).xy), held.unit.within).shifted(float3(float3(held.unit.center).xy - center, 0.0F));
+                const Surface_unit raw{
+                    .own = held.unit.neighbor,
+                    .within = turned_by(metal::transpose(axes), there),
+                    .half_extent = held.unit.neighbor_half_extent,
+                    .center = held.unit.neighbor_center,
+                    .along = held.unit.neighbor_along
+                };
+                return fired(raw, held.edge - 2.0F * held.unit.set_out.field(), distorted(raw.own, float3(raw.center), held.period.length));
+            };
+            const Surface_unit raw = with<&Surface_unit::own>(held.unit, taken);
+            const Unit placed = unfired ? fired(raw, held.edge, distortion) : Unit{raw, held.edge, Dual<2>(), held.stock, 1.0F};
             const material_crown risen = worked<&material_unit_work::crown, &material_units::crown>(taken.kind);
-            const Dual<2> face = present(drawn_extent) ? risen.raised(held.unit.within, drawn_extent, 0.5F * distortion.curvature * drawn_extent * drawn_extent) + fallen : Dual<2>();
-            const Unit unit{with<&Surface_unit::own>(held.unit, taken), held.edge, face, held.stock, 1.0F};
-            return finished(unit, unit, false, held.edge, held.unit.opening, {.across = held.edge, .visibility = 1.0F}, 0U, distortion.soundness);
+            const float2 extent = float3(placed.laid.half_extent).xy;
+            const Dual<2> face = present(extent) ? risen.raised(placed.laid.within, extent, 0.5F * distortion.curvature * extent * extent) + fallen : Dual<2>();
+            const Unit unit = with<&Unit::face>(placed, placed.face + face);
+            return finished(unit, joined ? beside() : unit, joined, unit.edge, held.unit.opening, {.across = unit.edge, .visibility = 1.0F}, 0U, distortion.soundness);
         };
         const auto undivided = [&]() __attribute__((always_inline)) {
             const Surface_unit whole{.own = {held.element, held.element, held.part, 0U}, .within = held.stock * wall_axes};

@@ -23,6 +23,8 @@ struct Listed_unit {
     float standing MEANING("Place within its batch from 0 to 1");
     uint zone MEANING("Zone it was laid in, counted from 1, 0 for the wall");
     float4 splay MEANING("Outward shift of left, right, foot and head in the axes of the unit") = 0.0F;
+    float inset = 0.0F;
+    float2 covered = 0.0F;
 };
 
 static inline auto following_corner(const uint index, const uint count, const uint own = 0U, const bool limits = false) -> uint {
@@ -125,7 +127,9 @@ struct Unit_rows {
                 .standing = unit.standing - 0.5F,
                 .splay = unit.splay,
                 .stock = stock,
-                .zone = unit.zone
+                .zone = unit.zone,
+                .inset = unit.inset,
+                .covered = unit.covered
             };
             each(Steps<field_rows_limit>(count), [&](const uint index) { corners[first + index] = corner(index); });
             const auto seated = [&] {
@@ -257,8 +261,9 @@ static inline auto bond_listed(const material_units& laid,
             const Unit_draw drawn = laid.drawn(home, wall, object, rows.instance, grid.period);
             const float2 along = level ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
             const float4 splay = level ? unit.splay : unit.splay.zwyx;
-            rows.write(search,
-                laid.sides(unit.size),
+            rows.write(
+                search,
+                unit.covered > 0.0F ? float3(face.x, face.y + unit.covered, laid.sides(unit.size).z) : laid.sides(unit.size),
                 {placed(0.5F * (whole.xy + whole.zw)),
                     turned ? safe_normalize(grid.tile.laid * along) : along,
                     level ? face : face.yx,
@@ -271,7 +276,9 @@ static inline auto bond_listed(const material_units& laid,
                     unit.piece.high[inward] - unit.piece.low[inward],
                     drawn.standing,
                     unit.zone,
-                    inward == 2U ? (mirrored ? splay.xywz : splay) : float4(0.0F)},
+                    inward == 2U ? (mirrored ? splay.xywz : splay) : float4(0.0F),
+                    metal::isfinite(unit.piece.low[inward]) ? unit.piece.low[inward] + from[inward] : 0.0F,
+                    inward == 2U ? (level ? float2(0.0F, unit.covered) : float2(unit.covered, 0.0F)) : float2(0.0F)},
                 {seen(float3(unit.nominal.high) - float3(unit.nominal.low) - float3(unit.piece.high) + float3(unit.piece.low)),
                     seen(start),
                     grid.tile.laid[0],
@@ -285,7 +292,10 @@ static inline auto bond_listed(const material_units& laid,
                 piece,
                 whole,
                 uint4(unit.low_joints[frame.lanes.x], unit.low_joints[frame.lanes.y], unit.high_joints[frame.lanes.x], unit.high_joints[frame.lanes.y]),
-                placed,
+                [&](const float2 point) {
+                    const float2 corner = inward == 2U && metal::abs(unit.taper) > 0.0F ? unit.corner(whole, piece, point > piece.xy) : point;
+                    return placed(corner);
+                },
                 count,
                 rim);
         };

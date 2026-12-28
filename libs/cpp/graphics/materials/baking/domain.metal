@@ -103,12 +103,13 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
                 raster_up(float3(float2(as_type<int2>(entry.yz)) * size_of(region), 0.0F)).xy
             };
         };
-        const auto outline = [&] {
+        const auto drawing = [&] {
             const auto side = [&](const float3 way) { return raster_up(rotated(region.turn, way)).xy; };
             const metal::float2x2 repeat(side(float3(period.length.x, 0.0F, 0.0F)), side(float3(0.0F, period.length.y, 0.0F)));
-            return Drawn_outlines{outlines, raster_up(float3(region.origin)).xy, repeat}.at(own);
+            return Drawn_outlines{outlines, raster_up(float3(region.origin)).xy, repeat};
         };
-        const Drawn_edge edge = pictured ? texels() : outline();
+        const Drawn_edge edge = pictured ? texels() : drawing().at(own);
+        const bool unfired = !pictured && edge.unit != field_none && rows[edge.unit].unfired != 0U;
         const auto laid = [&]() __attribute__((always_inline)) {
             const material_set_unit row = rows[edge.unit];
             const Drawn_unit unit = Drawn_unit::of(row, *stock, own, edge.copy);
@@ -116,12 +117,27 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
                 const Surface_location middle = placed(Surface_location{float3(found.centroid), float3(found.axis), float3(found.across)}, region);
                 return with<&Surface_unit::center, &Surface_unit::along>(unit.laid, metal::packed_float3(middle.point), metal::packed_float3(middle.dx));
             };
+            const auto across = [&]() __attribute__((always_inline)) {
+                const Drawn_edge next = drawing().at(own, edge.unit, edge.copy);
+                const auto joined = [&]() __attribute__((always_inline)) {
+                    const Drawn_unit other = Drawn_unit::of(rows[next.unit], *stock, own, next.copy);
+                    const float3 center = float3(other.laid.center) + float3(edge.copy - next.copy, 0.0F);
+                    return with<&Surface_unit::neighbor, &Surface_unit::neighbor_center, &Surface_unit::neighbor_half_extent, &Surface_unit::neighbor_along, &Surface_unit::set_out>(
+                        unit.laid, other.laid.own, metal::packed_float3(center), other.laid.half_extent, other.laid.along, Differential(0.5F * (edge.distance - next.distance)));
+                };
+                return next.unit != field_none ? joined() : with<&Surface_unit::set_out>(unit.laid, Differential(edge.distance));
+            };
             return risen
-                .with<&Surface_state::stock, &Surface_state::element, &Surface_state::lot, &Surface_state::unit>(
-                    pictured ? placed(unit.stock, region) : unit.stock, uint(row.element), uint(row.lot), meshed ? on_mesh() : unit.laid)
+                .with<&Surface_state::stock, &Surface_state::element, &Surface_state::lot, &Surface_state::unit>(pictured ? placed(unit.stock, region) : unit.stock,
+                    uint(row.element),
+                    uint(row.lot),
+                    meshed    ? on_mesh()
+                    : unfired ? across()
+                              : unit.laid)
                 .raised(unit.lift);
         };
-        return (edge.unit != field_none ? laid() : risen).with<&Surface_state::edge>(edge.distance);
+        const bool inside = edge.unit != field_none && (pictured || unfired || edge.distance.value <= outlines->seam);
+        return (inside ? laid() : risen).with<&Surface_state::edge>(edge.distance);
     };
     after[texel.index] = stock == nullptr ? risen : drawn();
 }

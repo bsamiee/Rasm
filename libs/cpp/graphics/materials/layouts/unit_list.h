@@ -49,6 +49,9 @@ typedef struct SUBJECT(pattern) material_set_unit {
     packed_float3 stock PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Sides of the unit it is sawn from, as the yard sells it, 0 for one bought in its own size");
     uint32_t zone MEANING("Number of the zone it was laid in, from its name and the copy it is. A zone without a name takes its place, counted from 1 through those of the design and then those of "
                           "the wall, and 65,536 more for each copy before it. 0 for the wall around them");
+    float inset PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Place the piece starts on the axis into the wall");
+    packed_float2 covered PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height under the courses above, in addition to the face in view");
+    uint32_t unfired PARAMETER(parameter_unit_one, 0, 1, "1 for a drawn piece before tolerance and firing, 0 for the finished shape");
 } material_set_unit;
 
 ROWS(material_set_unit);
@@ -184,7 +187,7 @@ typedef struct material_unit_measure {
 static_assert(
     sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 12U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 24U && sizeof(material_unit_seat) == 68U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 40U);
-static_assert(sizeof(material_set_unit) == 112U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
+static_assert(sizeof(material_set_unit) == 128U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_wall_line) == 28U && sizeof(material_wall_end) == 16U && sizeof(material_unit_object) == 136U && alignof(material_unit_object) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

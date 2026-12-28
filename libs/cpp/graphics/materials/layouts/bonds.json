@@ -1288,38 +1288,39 @@
         },
         "graduated": {
             "synonyms": ["diminishing courses", "random slating"],
-            "source": "SPAB, Vernacular Slating in the East Midlands, sections 6.1, 6.2, 7.4 and 7.5, https://www.spab.org.uk/sites/default/files/Vernacular%20Slating%20in%20EM_reduced.pdf: Swithland slates 762 to 254 mm long and 356 to 76 wide, sorted by lengths an inch apart, one or several courses of each, many narrower than half their length. A course shows half of what its slates reach past the head lap, measured from the peg an inch below the head. Estimates: a head lap that falls from 3 inches to 2, two courses each of the lengths up to 16 inches, and the widths of each length, 42 inches in every row so that a repeating tile stretches all rows alike",
+            "source": "SPAB, Vernacular Slating in the East Midlands, sections 6.1, 6.2, 7.4 and 7.5, https://www.spab.org.uk/sites/default/files/Vernacular%20Slating%20in%20EM_reduced.pdf: Swithland slates 762 to 254 mm long and 356 to 76 wide, sorted by lengths an inch apart, one or several courses of each, many narrower than half their length. A course shows half of what its slates reach past the head lap, measured from the peg an inch below the head. Estimates: a head lap that falls from 3 inches to 2, two courses each of the lengths up to 16 inches, and the widths of each length, 42 inches in every row, joints staggered at least 38.1 mm, and 6 mm lost to taper at the head",
             "joints": ["perpend", "bed"],
             "kinds": ["stretcher"],
             "divisions": [
                 {
                     "base": "courses",
                     "units": [
-                        { "span": [0, 1.6414, 0], "inside": "long" },
-                        { "span": [0, 1.5819, 0], "inside": "long" },
-                        { "span": [0, 1.5225, 0], "inside": "long" },
-                        { "span": [0, 1.4631, 0], "inside": "long" },
-                        { "span": [0, 1.4036, 0], "inside": "long" },
-                        { "span": [0, 1.3442, 0], "inside": "long" },
-                        { "span": [0, 1.2848, 0], "inside": "long" },
-                        { "span": [0, 1.2253, 0], "inside": "long" },
-                        { "span": [0, 1.1659, 0], "inside": "long" },
-                        { "span": [0, 1.1065, 0], "inside": "middling" },
-                        { "span": [0, 1.047, 0], "inside": "middling" },
-                        { "span": [0, 0.9876, 0], "inside": "middling" },
-                        { "span": [0, 0.9282, 0], "inside": "middling" },
-                        { "span": [0, 0.8687, 0], "inside": "middling" },
-                        { "span": [0, 0.8093, 0], "count": 2, "inside": "middling" },
-                        { "span": [0, 0.7499, 0], "count": 2, "inside": "short" },
-                        { "span": [0, 0.6904, 0], "count": 2, "inside": "short" },
-                        { "span": [0, 0.631, 0], "count": 2, "inside": "short" },
-                        { "span": [0, 0.5716, 0], "count": 2, "inside": "short" },
-                        { "span": [0, 0.5121, 0], "count": 2, "inside": "short" },
-                        { "span": [0, 0.4527, 0], "count": 2, "inside": "short" }
+                        { "span": [0, 1.6414, 0], "inside": "long", "head_lap": 0.0762, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 1.5819, 0], "inside": "long", "head_lap": 0.07493, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 1.5225, 0], "inside": "long", "head_lap": 0.07366, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 1.4631, 0], "inside": "long", "head_lap": 0.07239, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 1.4036, 0], "inside": "long", "head_lap": 0.07112, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 1.3442, 0], "inside": "long", "head_lap": 0.06985, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 1.2848, 0], "inside": "long", "head_lap": 0.06858, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 1.2253, 0], "inside": "long", "head_lap": 0.06731, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 1.1659, 0], "inside": "long", "head_lap": 0.06604, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 1.1065, 0], "inside": "middling", "head_lap": 0.06477, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 1.047, 0], "inside": "middling", "head_lap": 0.0635, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 0.9876, 0], "inside": "middling", "head_lap": 0.06223, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 0.9282, 0], "inside": "middling", "head_lap": 0.06096, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 0.8687, 0], "inside": "middling", "head_lap": 0.05969, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 0.8093, 0], "count": 2, "inside": "middling", "head_lap": 0.05842, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 0.7499, 0], "count": 2, "inside": "short", "head_lap": 0.05715, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 0.6904, 0], "count": 2, "inside": "short", "head_lap": 0.05588, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 0.631, 0], "count": 2, "inside": "short", "head_lap": 0.05461, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 0.5716, 0], "count": 2, "inside": "short", "head_lap": 0.05334, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 0.5121, 0], "count": 2, "inside": "short", "head_lap": 0.05207, "peg": 0.0254, "taper": 0.006 },
+                        { "span": [0, 0.4527, 0], "count": 2, "inside": "short", "head_lap": 0.0508, "peg": 0.0254, "taper": 0.006 }
                     ]
                 },
                 {
                     "base": "strewn",
+                    "side_lap": 0.0381,
                     "name": "long",
                     "units": [
                         { "span": [0.5153, 0, 0], "kind": "stretcher" },
@@ -1331,6 +1332,7 @@
                 },
                 {
                     "base": "strewn",
+                    "side_lap": 0.0381,
                     "name": "middling",
                     "units": [
                         { "span": [0.3901, 0, 0], "kind": "stretcher" },
@@ -1343,6 +1345,7 @@
                 },
                 {
                     "base": "strewn",
+                    "side_lap": 0.0381,
                     "name": "short",
                     "units": [
                         { "span": [0.3901, 0, 0], "kind": "stretcher" },
