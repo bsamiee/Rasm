@@ -8,19 +8,10 @@ public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ModelMaterial: Identifiable, Equatable, Sendable {
-    private static let made = Atomic<UInt64>(0)
-
+@MemberwiseInit(.public) public struct ModelMaterial: Identifiable, Equatable, Sendable {
     public let id: Int
-    public var color: SIMD4<Float>
-    public var surface: MaterialSurface? { didSet { revision = Self.revision(of: surface) } }
-    private var revision: UInt64
-
-    public init(id: Int, color: SIMD4<Float> = .one, surface: MaterialSurface? = nil) { (self.id, self.color, self.surface, revision) = (id, color, surface, Self.revision(of: surface)) }
-
-    private static func revision(of surface: MaterialSurface?) -> UInt64 { surface == nil ? 0 : made.wrappingAdd(1, ordering: .relaxed).newValue }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.id, lhs.color, lhs.revision) == (rhs.id, rhs.color, rhs.revision) }
+    public var color: SIMD4<Float> = .one
+    public var surface: MaterialSurface? = nil
 }
 
 public enum SectionFill: Equatable, Sendable {

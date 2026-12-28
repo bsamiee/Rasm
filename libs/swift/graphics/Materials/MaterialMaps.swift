@@ -1,9 +1,10 @@
 public import MaterialsLayout
 @unsafe @preconcurrency public import Metal
+internal import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct MaterialMaps: Sendable {
+public struct MaterialMaps: Equatable, Sendable {
     public static let allRows = prefixMask(Int(material_texel_rows))
 
     public let uniform: material_texel
@@ -24,6 +25,8 @@ public struct MaterialMaps: Sendable {
         self.rowMask = rowMask ?? Self.prefixMask(rows.arrayLength)
         extent = SIMD2(Float(rows.width), Float(rows.height)) * texel
     }
+
+    public static func == (one: Self, other: Self) -> Bool { identical(one.uniform, other.uniform) && one.rows === other.rows && one.rowMask == other.rowMask && one.extent == other.extent }
 
     fileprivate static func prefixMask(_ count: Int) -> UInt64 { UInt64.max >> max(0, UInt64.bitWidth - count) }
 }
