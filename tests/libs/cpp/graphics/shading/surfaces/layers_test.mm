@@ -43,7 +43,7 @@ struct Finish {
     float metal = 0;
     float brushed = 0;
     float returned = 0;
-    packed_float4 haze = {1, 1, 1, 0};
+    simd_float4 haze = {1, 1, 1, 0};
     float haze_spread = 0;
     float haze_within = 0;
     float haze_brushed = 0;
@@ -51,7 +51,7 @@ struct Finish {
     float transmission = 0;
     float subsurface = 0;
     float thickness = 0;
-    bool thin_wall = false;
+    float thin_wall = 0;
     float coat = 0;
     float coat_roughness = 0;
     float coat_ior = 1.6F;
@@ -75,7 +75,7 @@ struct Finish {
         made.transmission.w = transmission;
         made.subsurface.w = subsurface;
         made.thickness = thickness;
-        made.thin_wall = thin_wall ? 1 : 0;
+        made.thin_wall = thin_wall;
         made.coat.w = coat;
         made.coat_roughness = coat_roughness;
         made.coat_ior = coat_ior;
@@ -115,8 +115,8 @@ constexpr std::array finishes{
     Finish{.name = "brushed metal", .tolerance = 0.08, .metal = 1, .brushed = 0.98F},
     Finish{.name = "filmed metal", .metal = 1, .film = 1},
     Finish{.name = "glass", .tolerance = 0.04, .transmission = 1},
-    Finish{.name = "pane", .tolerance = 0.04, .transmission = 1, .thin_wall = true},
-    Finish{.name = "leaf", .subsurface = 1, .thin_wall = true},
+    Finish{.name = "pane", .tolerance = 0.04, .transmission = 1, .thin_wall = 1},
+    Finish{.name = "leaf", .subsurface = 1, .thin_wall = 1},
     Finish{.name = "marble slab", .subsurface = 1, .thickness = 0.002F},
     Finish{.name = "figured body", .tolerance = 0.08, .haze = {1, 1, 1, 1}, .haze_within = 1},
     Finish{.name = "coated body", .tolerance = 0.04, .coat = 1},
@@ -145,7 +145,8 @@ auto sampled_mean(std::span<const std::array<float, 2>> drawn) -> double {
 }
 
 auto items(auto roughnesses, auto cosines) -> std::vector<Item> {
-    return shading::crossed([](float roughness, const Finish& finish, double cosine) static { return Item{.finish = finish, .roughness = roughness, .view = direction(cosine, 0.4)}; }, roughnesses, finishes, cosines);
+    return shading::crossed(
+        [](float roughness, const Finish& finish, double cosine) static { return Item{.finish = finish, .roughness = roughness, .view = direction(cosine, 0.4)}; }, roughnesses, finishes, cosines);
 }
 
 auto averaged(const std::vector<std::array<float, 4>>& values, std::size_t repeats) -> std::vector<std::array<double, 4>> {
@@ -218,7 +219,7 @@ TEST_CASE_METHOD(shading::Probes, "Sampling and brute force integrate the same l
     constexpr auto narrow = [](const Item& item) static { return item.finish.transmission > 0 && item.finish.coat > 0; };
     auto all = items(std::array{0.5F, 1.0F}, std::array{0.4, 0.9});
     std::erase_if(all, narrow);
-    std::ranges::for_each(all, [](Item& item) static { item.finish.surface.coat_roughness = item.roughness; });
+    std::ranges::for_each(all, [](Item& item) static { item.finish.coat_roughness = item.roughness; });
     const auto views = all | std::views::transform(&Item::view) | std::ranges::to<std::vector>();
     constexpr std::uint32_t methods = 2;
     const auto result = averaged(probe<std::array<float, 4>>("albedo_probe", methods * all.size() * repeats, surfaces_of(all), views, std::array{repeats, methods}), repeats);
@@ -261,7 +262,7 @@ TEST_CASE_METHOD(shading::Probes, "A response keeps the light it mirrors apart f
         Finish{.name = "polished body", .mirrored = face},
         Finish{.name = "figured body", .mirrored = face, .haze = {1, 1, 1, 1}, .haze_spread = 0.4F, .haze_within = 1},
         Finish{.name = "matte under lacquer", .mirrored = face, .specular = 0, .coat = 1, .coat_roughness = 0.1F, .coat_ior = 1.5F},
-        Finish{.name = "pane", .mirrored = 2 * face / (1 + face), .transmission = 1, .thin_wall = true},
+        Finish{.name = "pane", .mirrored = 2 * face / (1 + face), .transmission = 1, .thin_wall = 1},
         Finish{.name = "metal", .mirrored = 1, .metal = 1},
         Finish{.name = "returning metal", .metal = 1, .returned = 1}
     };
@@ -364,11 +365,7 @@ TEST_CASE_METHOD(shading::Probes, "An opaque painted sheet keeps its lacquer and
 TEST_CASE_METHOD(shading::Probes, "A crack in glass mirrors what lies behind over the band Snell's law gives it, from both faces of a pane and inside a body", "[gpu][shading][reflectance]") {
     constexpr float thickness = 0.006F;
     constexpr float through = std::numeric_limits<float>::max();
-    const auto glass = white([](metal_surface_properties& at) static {
-        at.transmission.w = 1;
-        at.roughness = 0.1F;
-        at.thickness = thickness;
-    });
+    const auto glass = Finish{.transmission = 1, .thickness = thickness}.surface(0.1F);
     const auto view = direction(std::numbers::sqrt2 / 2, 0);
     const float bent = view.x / glass.ior;
     const float band = thickness * bent / std::sqrt(1 - (bent * bent));
