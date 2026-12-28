@@ -24,8 +24,7 @@ from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace, read_image
 from rasm.image_data.pixels import read_pixels
-from rasm.materials.baking.cycles import bake_maps
-from rasm.materials.baking.passes import Bake
+from rasm.materials.baking.cycles import Bake, bake_maps
 from rasm.materials.baking.positions import uv_densities
 from rasm.materials.interchange.closures import read_closure, shader_writer
 from rasm.materials.interchange.trees import live_tree, LiveTree

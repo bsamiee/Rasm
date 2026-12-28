@@ -21,8 +21,8 @@ from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
+from rasm.materials.baking.cycles import field_tree
 from rasm.materials.baking.positions import evaluate_as_rendered, SurfaceDomain
-from rasm.materials.baking.routing import closure_inputs, field_tree
 from rasm.materials.surfaces.closures import closure_openpbr
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import geometry_normal, tangent_normal
@@ -403,10 +403,30 @@ def closure_terms(outlet: bpy.types.NodeSocket, /) -> tuple[dict[str, Input], st
         Terms over the sockets of a group, what they leave out, and the socket behind each of them with what is wired to it.
     """
     if isinstance(outlet, bpy.types.NodeSocketShader) and outlet.node is not None:
-        inputs, linked = closure_inputs(outlet.node)
+        inputs, linked = _closure_inputs(outlet.node)
         return *closure_openpbr(type(outlet.node), inputs, members={"fresnel_type": getattr(outlet.node, "fresnel_type", "")}), linked
     color = Socket(key="Color", kind=base_socket(type(outlet)))
     return {"emission_color": group_input(color), "emission_luminance": 1.0}, "", {"Color": (color, outlet)}
+
+
+def _closure_inputs(node: bpy.types.Node, /) -> tuple[dict[str, Input], dict[str, tuple[Socket, bpy.types.NodeSocket]]]:
+    """Reads the inputs of a closure by name, a direction nothing states as `None`.
+
+    Returns:
+        Each input's number, or an expression over the group socket that stands for what is linked to it, then that socket beside the linked source.
+    """
+    live = tuple(inlet for inlet in node.inputs if inlet.enabled and not inlet.is_unavailable)
+    sources = {inlet.name: link.from_socket for inlet in live for link in links_of(inlet) if link.is_valid and not link.is_muted and link.from_socket is not None}
+    linked = {inlet.name: (Socket(key=inlet.name, name=inlet.name, kind=base_socket(type(inlet))), sources[inlet.name]) for inlet in live if inlet.name in sources}
+
+    def held(inlet: bpy.types.NodeSocket, /) -> Input:
+        value: object = getattr(inlet, "default_value", None)
+        if value is None or isinstance(value, bool | int | float):
+            return value
+        lanes = tuple(numpy.asarray(value, numpy.float64).tolist())
+        return lanes if any(lanes) or isinstance(inlet, bpy.types.NodeSocketColor) else None
+
+    return {inlet.name: group_input(linked[inlet.name][0]) if inlet.name in linked else held(inlet) for inlet in live}, linked
 
 
 def _stated(uv_map: str, outlet: bpy.types.NodeSocket, /) -> tuple[dict[str, tuple[Input[float], ...]], Mapping[str, tuple[Socket, bpy.types.NodeSocket]]]:

@@ -17,9 +17,8 @@ from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.evaluation.geometry import attribute_values, evaluated_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.image_data.pixels import read_pixels
-from rasm.materials.baking.cycles import bake_maps
+from rasm.materials.baking.cycles import Bake, bake_maps
 from rasm.materials.baking.nodes import node_losses, node_surface
-from rasm.materials.baking.passes import Bake
 from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject
 from rasm.materials.baking.surfaces import install_maps
 from rasm.materials.surfaces.fields import SurfaceFields
