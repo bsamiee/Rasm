@@ -35,18 +35,18 @@ internal static class Painting {
 
     internal static IO<Unit> Flatten(Target target, ImageFilter.Flattened flattened)
         => from regions in flattened.Regions.Traverse(target.Scope.Texture).As()
-           from drawn in target.Scope.Record(nameof(Planners.imaging_kuwahara_plan), _ => flattened.Brush.Parameters(labeled: Labeled(regions)), (imaging_kuwahara_role.finished, target.Destination), [
-               (imaging_kuwahara_role.picture, target.Source), (imaging_kuwahara_role.radii, flattened.Radii), (imaging_kuwahara_role.form, flattened.Form), (imaging_kuwahara_role.regions, regions),
+           from drawn in target.Scope.Record(nameof(Planners.imaging_kuwahara_plan), _ => flattened.Brush.Parameters(), (imaging_kuwahara_role.finished, target.Destination), [
+               (imaging_kuwahara_role.picture, target.Source), (imaging_kuwahara_role.radii, flattened.Radii), (imaging_kuwahara_role.form, flattened.Form), (Labeled(regions) ? imaging_kuwahara_role.labels : imaging_kuwahara_role.numbers, regions),
            ])
            select drawn;
 
     internal static IO<Unit> Stipple(Target target, ImageFilter.Stippled stippled)
-        => target.Scope.Record(nameof(Planners.imaging_stipple_plan), _ => stippled.Dots.Parameters(working: stippled.Working, luminance: stippled.Working.Luminance),
+        => target.Scope.Record(nameof(Planners.imaging_stipple_plan), _ => stippled.Dots.Parameters(working: stippled.Working, luminance: stippled.Working.Luminance, interval: 0f, motion: default),
             (imaging_stipple_role.finished, target.Destination), [
                 (imaging_stipple_role.picture, target.Source), (imaging_stipple_role.form, stippled.Form), (imaging_stipple_role.stamp, stippled.Stamp),
             ], keeps: stippled.Dots.Following);
 
-    private static uint Labeled(Option<IMTLTexture> regions) => regions.Exists(static texture => texture.PixelFormat is MTLPixelFormat.R32Uint).Flag;
+    private static bool Labeled(Option<IMTLTexture> regions) => regions.Exists(static texture => texture.PixelFormat is MTLPixelFormat.R32Uint);
 
     internal static unsafe IO<Unit> Paint(Target target, ImageFilter.Painted painted) {
         PaintedSheet work = painted.Work;
@@ -54,9 +54,9 @@ internal static class Painting {
                from drawn in target.Scope.Record(nameof(Planners.imaging_paint_plan), pins => new imaging_paint_work {
                    palette = work.Palette.Parameters(working: Gamut.StandardRgb), sheet = work.Sheet.Parameters(working: Gamut.StandardRgb, pixel: (float)(work.Width.Meters / target.Extent.Width)),
                    water = work.Water.Parameters(), light = work.Light.Parameters(),
-                   steps = pins.Of<imaging_paint_step>(work.Steps.Map(static step => step.Parameters()).ToArray()), step_count = (uint)work.Steps.Count, labeled = Labeled(regions),
+                   steps = pins.Of<imaging_paint_step>(work.Steps.Map(static step => step.Parameters()).ToArray()), step_count = (uint)work.Steps.Count,
                }, (imaging_paint_role.shown, target.Destination), [
-                   (imaging_paint_role.picture, target.Source), (imaging_paint_role.relief, painted.Relief), (imaging_paint_role.regions, regions), (imaging_paint_role.form, painted.Form),
+                   (imaging_paint_role.picture, target.Source), (imaging_paint_role.relief, painted.Relief), (Labeled(regions) ? imaging_paint_role.labels : imaging_paint_role.numbers, regions), (imaging_paint_role.form, painted.Form),
                    (imaging_paint_role.air, painted.Air),
                    .. painted.Strokes.Bind(static stroke => Seq(Some(stroke.Deposit), stroke.Contact)).Map(static (plane, index) => (imaging_paint_role.drawings + (uint)index, new PlannedSource(plane))),
                ])
