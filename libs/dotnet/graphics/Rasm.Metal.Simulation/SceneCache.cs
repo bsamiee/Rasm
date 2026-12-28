@@ -91,7 +91,7 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
                        from bound in ParticleView.Bound(renderer, looks, Gamut.StandardRgb)
                        select new Func<NodaTime.Duration, Camera, Option<SurroundingVolumes>, SpriteScene>((time, camera, around) => new ParticleView(camera) { Looks = looks, Volumes = around }.Seen(bound, particles, new LivingParticles(
                            Rows(world.Name, 0u, living.Particles, static held => held.Particles, time), Rows(world.Name, 1u, living.Homes, static held => held.Homes, time), Rows(world.Name, 2u, living.Order, static held => held.Order, time),
-                           Rows(world.Name, 3u, living.Store, static held => held.Store, time), Rows(world.Name, 4u, living.Count, static held => held.Count, time), flow.Moment(time).TotalSeconds), flow.Interval)))).Bracket());
+                           Rows(world.Name, 3u, living.Store, static held => held.Store, time), Rows(world.Name, 4u, living.Count, static held => held.Count, time), flow.Moment(time).TotalSeconds), flow.Interval))).Bracket());
 
         KernelRows Rows(UInt128 name, uint number, KernelRows stated, Func<LivingParticles, KernelRows> read, NodaTime.Duration time) {
             (UInt128 key, IO<IGpuResource> opened) = Reached(flow, name, (1u << 16) + number, standing, time, (reached, solver) => IO.lift(Carried(solver)).Bind(reached.Living).Map(KernelResource (living) => read(living)));
