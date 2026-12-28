@@ -58,16 +58,23 @@ auto laid(const Scene& scene, float unit) -> viewport_marks {
     };
 }
 
-auto lines(hatch_family family) -> viewport_mark { return {.family = family, .ink = {1, 1, 1, 1}, .material = viewport_every_surface, .cut = viewport_every_surface, .lines = {}, .repeats = {}}; }
+auto lines(hatch_family family) -> viewport_mark { return {.family = family, .ink = {1, 1, 1, 1}, .material = viewport_every_surface, .cut = viewport_every_surface}; }
 
 auto mean(const std::vector<std::array<float, 4>>& pixels) -> double {
     return std::transform_reduce(pixels.begin(), pixels.end(), 0.0, std::plus{}, [](const auto& texel) static { return static_cast<double>(texel[3]); }) / static_cast<double>(pixels.size());
 }
 
+auto stood(const viewport_plane& plane) -> viewport_sheet {
+    const auto place = [](packed_float3 held) static { return std::array{double{held.x}, double{held.y}, double{held.z}}; };
+    const auto [origin, across, up] = std::array{place(plane.origin), place(plane.across), place(plane.up)};
+    return {.origin = {origin[0], origin[1], origin[2]}, .across = {across[0], across[1], across[2]}, .up = {up[0], up[1], up[2]}};
+}
+
 auto marked(const Scene& scene, viewport_marks marks, const std::vector<viewport_mark>& rows, std::initializer_list<test::metal::Supplied> supplied, const std::vector<viewport_plane>& cuts = {})
     -> std::vector<std::array<float, 4>> {
     marks.count = static_cast<std::uint32_t>(rows.size());
-    const viewport_marking marking{.marks = marks, .rows = rows.data(), .cuts = cuts.data(), .cut_count = static_cast<std::uint32_t>(cuts.size()), .reserved = 0};
+    const auto sheets = std::views::concat(std::views::single(marks.frame), cuts) | std::views::transform(stood) | std::ranges::to<std::vector>();
+    const viewport_marking marking{.marks = marks, .rows = rows.data(), .sheets = sheets.data(), .scene = {}, .visible = 0, .sheet_count = static_cast<std::uint32_t>(sheets.size()), .reserved = 0};
     return scene.stage.picture(viewport_mark_plan, marking, viewport_mark_role_picture, supplied);
 }
 
@@ -109,7 +116,9 @@ TEST_CASE("Each next row of dashes begins its shift later", "[gpu]") {
     });
 }
 
-TEST_CASE("A pattern started again some lines and repeats away draws every stray, stroke and width where it was", "[gpu]") {
+TEST_CASE("A site kilometers out keeps every stray, stroke and width wherever its scene is measured from, on each plane of a model", "[gpu]") {
+    const auto axis = GENERATE(0UZ, 1UZ, 2UZ);
+    const auto least = GENERATE(0.0F, 5.0F);
     const auto family = GENERATE(
         hatch_family{
             .angle = 0.3F,
@@ -121,71 +130,51 @@ TEST_CASE("A pattern started again some lines and repeats away draws every stray
         },
         hatch_family{.angle = 0.3F, .spacing = 1, .shift = 0.4F, .wander = 0.3F, .wave = 3, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {2, -0.7F}},
         hatch_family{.angle = 0.3F, .spacing = 1, .shift = 0.4F, .wander = 0.3F, .wave = 3, .marks = {.width = 0.6F, .thinning = 0.7F}});
-    with_image(side, side, [family](const Image& image) {
+    CAPTURE(axis, least);
+    with_image(side, side, [=](const Image& image) {
         const Scene scene{.image = image};
-        constexpr std::int32_t lines_away = 37;
-        constexpr std::int32_t repeats_away = -11;
-        const float repeat = family.dashes > 0U ? 2.7F : std::max(0.85F * family.marks.length, 1.0F);
-        const float along = (static_cast<float>(repeats_away) * repeat) + (static_cast<float>(lines_away) * family.shift);
-        const float across = static_cast<float>(lines_away);
-        auto again = family;
-        again.origin = {(along * std::cos(family.angle)) - (across * std::sin(family.angle)), (along * std::sin(family.angle)) + (across * std::cos(family.angle))};
-        again.line = lines_away;
-        again.repeat = repeats_away;
-        const auto drawn = [&](const hatch_family& held) { return marked(scene, laid(scene, 0.4F), {lines(held)}, {scene.flat()}); };
-        const auto before = drawn(family);
-        image.each_pixel(drawn(again), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+        const std::array sheets{
+            viewport_sheet{.origin = {0.37, 1.9, -3.2}, .across = {0, 0, 1}, .up = {0, 1, 0}},
+            viewport_sheet{.origin = {0.37, 1.9, -3.2}, .across = {1, 0, 0}, .up = {0, 0, 1}},
+            viewport_sheet{.origin = {0.37, 1.9, -3.2}, .across = {1, 0, 0}, .up = {0, 1, 0}}
+        };
+        auto marks = laid(scene, least > 0 ? 0.1F : 0.4F);
+        marks.paper = viewport_paper_model;
+        marks.least = least;
+        const std::vector rows{lines(family)};
+        const auto drawn = [&](simd_double3 from) {
+            const auto places = scene.plane(viewport_surface_role_positions,
+                [&](float x, float y) { return std::array{static_cast<float>(10234 + double{x} - from.x), static_cast<float>(-7011 + double{y} - from.y), static_cast<float>(40 - from.z), 1.0F}; });
+            const viewport_marking marking{.marks = marks, .rows = rows.data(), .sheets = &sheets[axis], .scene = {from.x, from.y, from.z}, .visible = 3.2, .sheet_count = 1, .reserved = 0};
+            return scene.stage.picture(viewport_mark_plan, marking, viewport_mark_role_picture, {places});
+        };
+        const auto before = drawn({10235.3, -7011.7, 50.4});
+        image.each_pixel(drawn({10231.9, -7006.6, 49.1}), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
             CAPTURE(x, y);
-            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(before[(y * side) + x][3], 2e-3));
+            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(before[(y * side) + x][3], 4e-3));
         });
     });
 }
 
-TEST_CASE("A pattern that grew keeps its strays at a new start, on each of the three planes of a model", "[gpu]") {
-    struct Facing {
-        std::array<float, 3> across;
-        std::array<float, 3> up;
-        std::array<float, 3> right;
-        std::array<float, 3> top;
-    };
-
-    const auto axis = GENERATE(0UZ, 1UZ, 2UZ);
-    CAPTURE(axis);
-    with_image(side, side, [axis](const Image& image) {
+TEST_CASE("Lines of a site stand where the model puts them, kilometers from the origin of its world", "[gpu]") {
+    const auto site = GENERATE(10'000.0, 4'000'000.0);
+    CAPTURE(site);
+    with_image(side, side, [site](const Image& image) {
         const Scene scene{.image = image};
-        constexpr std::array<Facing, 3> facings{{{{0, 0, 1}, {0, 1, 0}, {0, 1, 0}, {-1, 0, 0}}, {{1, 0, 0}, {0, 0, 1}, {1, 0, 0}, {0, -1, 0}}, {{1, 0, 0}, {0, 1, 0}, {1, 0, 0}, {0, 1, 0}}}};
-        constexpr std::int32_t largest = 8;
-        constexpr std::int32_t lines_away = 5 * largest;
-        constexpr std::int32_t repeats_away = -3 * largest;
-        const auto& [across, up, right, top] = facings[axis];
-        const hatch_family family{
-            .angle = 0.3F,
-            .spacing = 1,
-            .shift = 0.4F,
-            .wander = 0.3F,
-            .wave = 3,
-            .marks = {.length = 3, .width = 0.5F, .jitter = 0.5F, .shortening = 0.4F, .thinning = 0.4F, .unevenness = 0.4F, .pressure = {1, 1}}
-        };
-        auto marks = laid(scene, 0.1F);
-        marks.paper = viewport_paper_model;
-        marks.least = 5;
-        marks.steps = 3;
-        marks.frame.across = {.x = across[0], .y = across[1], .z = across[2]};
-        marks.frame.up = {.x = up[0], .y = up[1], .z = up[2]};
-        const auto drawn = [&](const viewport_mark& row) { return marked(scene, marks, {row}, {scene.flat()}); };
-        const auto before = drawn(lines(family));
-
-        const float along = (static_cast<float>(repeats_away) * 0.85F * family.marks.length) + (static_cast<float>(lines_away) * family.shift);
-        const float beside = static_cast<float>(lines_away);
-        const float first = marks.unit * ((along * std::cos(family.angle)) - (beside * std::sin(family.angle)));
-        const float second = marks.unit * ((along * std::sin(family.angle)) + (beside * std::cos(family.angle)));
-        marks.frame.origin = {.x = (first * right[0]) + (second * top[0]), .y = (first * right[1]) + (second * top[1]), .z = (first * right[2]) + (second * top[2])};
-        auto again = lines(family);
-        *std::array{&again.lines[0], &again.lines[1], &again.family.line}[axis] = lines_away;
-        *std::array{&again.repeats[0], &again.repeats[1], &again.family.repeat}[axis] = repeats_away;
-        image.each_pixel(drawn(again), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
-            CAPTURE(x, y);
-            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(before[(y * side) + x][3], 2e-3));
+        const hatch_family family{.angle = 0.7F, .spacing = 1, .marks = {.width = 0.5F}};
+        const auto marks = laid(scene, 2);
+        const std::vector rows{lines(family)};
+        const viewport_sheet sheet{.origin = {1.25, -0.5, 0}, .across = {1, 0, 0}, .up = {0, 1, 0}};
+        const viewport_marking marking{.marks = marks, .rows = rows.data(), .sheets = &sheet, .scene = {site, -site, 0}, .visible = 3.2, .sheet_count = 1, .reserved = 0};
+        const auto actual = scene.stage.picture(viewport_mark_plan, marking, viewport_mark_role_picture, {scene.flat()});
+        const auto angle = double{family.angle};
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            const auto right = site + double{scene.surface().x(x)} - 1.25;
+            const auto top = -site - double{scene.surface().x(y)} + 0.5;
+            const auto place = ((top * std::cos(angle)) - (right * std::sin(angle))) / 2;
+            const auto away = std::abs(place - std::round(place));
+            CAPTURE(x, y, away);
+            CHECK((std::abs(away - 0.25) < 0.045 || std::abs(texel[3] - (away < 0.25 ? 1.0F : 0.0F)) < 1e-3F));
         });
     });
 }

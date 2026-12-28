@@ -21,6 +21,8 @@ public struct ModelPlane: Equatable, Sendable {
 
     public var up: SIMD3<Double> { simd_cross(normal, across) }
 
+    var sheet: viewport_sheet { viewport_sheet(origin: (origin.x, origin.y, origin.z), across: (across.x, across.y, across.z), up: (up.x, up.y, up.z)) }
+
     func record(in camera: Camera) -> viewport_plane { viewport_plane(origin: packed_float3(camera.scene(origin)), across: packed_float3(SIMD3<Float>(across)), up: packed_float3(SIMD3<Float>(up))) }
 }
 

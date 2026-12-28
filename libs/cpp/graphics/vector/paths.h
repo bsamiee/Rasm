@@ -284,9 +284,10 @@ typedef struct vector_hatch {
     float joined PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid lines from which the pen goes on into the next, turning back at the edge. 0 lifts it after each, 1 draws one zigzag");
     float rounding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roundness of those turns, 0 for a sharp one and 1 for a half circle, which passes the edge by half a gap");
     uint32_t seed SEED("Which lines stray, and how");
+    double start MEANING("Where the pattern truly starts, seen from the place the area is measured from, so a hatch on a large site matches its view")[2];
 } vector_hatch;
 
-static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 40U && alignof(vector_hatch) == 4U);
+static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 60U && alignof(vector_hatch) == 8U);
 
 [[gnu::nothrow]] MEANING("Covers an area with ruled families and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. Every line is a path that "
                          "ends on the outline, one contour for each of its dashes, and a dot is a contour without length. Dashes count from the origin of the family, so they line up from row to "

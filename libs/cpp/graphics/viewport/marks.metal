@@ -14,7 +14,8 @@
     const metal::texture2d<float, metal::access::read> tone [[texture(5)]],
     const constant viewport_marks& settings [[buffer(0)]],
     constant viewport_mark* const rows [[buffer(1)]],
-    constant viewport_plane* const cuts [[buffer(2)]]) {
+    constant viewport_plane* const cuts [[buffer(2)]],
+    constant hatch_start* const starts [[buffer(3)]]) {
     const uint2 pixel = grid_position();
     const viewport_marks marks = settings;
     const viewport::View view = viewport::View::from(marks.camera);
@@ -38,7 +39,7 @@
     };
     const float dark = metal::is_null_texture(tone) ? 1.0F : darkness();
     const auto drawn = [&] {
-        const float4 inside = viewport::marked(marks, rows, cuts, surface, pixel, dark);
+        const float4 inside = viewport::marked(marks, rows, cuts, starts, surface, pixel, dark);
         const int2 last = int2(surfaces.extent()) - 1;
         const int rim = view.pixels(marks.outline_width, marks.pixel);
         const auto open = [&](const int2 way) { return 1.0F - metal::saturate(place(metal::clamp(int2(pixel) + rim * way, int2(0), last)).w); };

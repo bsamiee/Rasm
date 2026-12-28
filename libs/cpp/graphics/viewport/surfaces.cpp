@@ -1,17 +1,23 @@
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <initializer_list>
 #include <limits>
+#include <ranges>
+#include <span>
 #include <vector>
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/vectors.h"
 #include "marks.h"
 #include "measures.h"
 #include "model.h"
@@ -25,6 +31,7 @@ namespace graphics::viewport {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
@@ -131,26 +138,119 @@ auto planned(const viewport_relief& relief, const scheduling_request& request) -
 
 // --- [MARKS]
 
+struct Seat {
+    viewport_plane plane{};
+    std::vector<simd_double2> starts{std::vector<simd_double2>(3U)};
+};
+
+auto place_of(std::span<const double, 3> place) -> simd_double3 { return {place[0], place[1], place[2]}; }
+
+auto nearest(simd_double3 place) -> packed_float3 { return {static_cast<float>(place.x), static_cast<float>(place.y), static_cast<float>(place.z)}; }
+
+auto seated(const viewport_sheet& sheet, simd_double3 scene, bool solid) -> Seat {
+    const auto across = place_of(sheet.across);
+    const auto up = place_of(sheet.up);
+    const auto normal = simd_cross(across, up);
+    const auto start = place_of(sheet.origin) - scene;
+    const auto away = simd_dot(start, normal);
+    const auto right = simd_dot(start, across);
+    const auto top = simd_dot(start, up);
+    const viewport_plane plane{.origin = nearest((solid ? 0.0 : away) * normal), .across = nearest(across), .up = nearest(up)};
+    return {.plane = plane, .starts = solid ? std::vector{simd_double2{top, away}, simd_double2{right, away}, simd_double2{right, top}} : std::vector{simd_double2{right, top}}};
+}
+
+auto repeat_of(const hatch_family& family) -> double {
+    const auto lengths = std::span{family.lengths}.first(std::min(family.dashes, std::uint32_t{hatch_most_dashes}));
+    const auto dashed = std::ranges::fold_left(lengths, 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
+    return family.dashes > 0U ? dashed : double{hatch_pitch(family.marks)} * double{family.spacing};
+}
+
+auto start_of(const hatch_family& family, simd_double2 from, double largest) -> hatch_start {
+    constexpr auto turn = 0x1p32;
+    const auto numbered = [](double count) static { return static_cast<std::int32_t>(static_cast<std::uint32_t>(count - (std::floor(count / turn) * turn))); };
+    const auto angle = double{family.angle};
+    const simd_double2 heading{std::cos(angle), std::sin(angle)};
+    const simd_double2 side{-heading.y, heading.x};
+    const auto row = double{family.spacing} * largest;
+    const auto run = repeat_of(family) * largest;
+    const auto beside = simd_dot(from, side);
+    const auto line = -std::round(beside / row);
+    const auto along = simd_dot(from, heading) + (line * largest * double{family.shift});
+    const auto repeat = -std::round(along / run);
+    const auto travel = (repeat * run) + (line * largest * double{family.shift});
+    const auto wave = travel / (row * std::max(double{family.wave}, double{std::numeric_limits<float>::epsilon()}));
+    const auto offset = ((beside + (line * row)) * side) + ((along + (repeat * run)) * heading);
+    return {
+        .offset = {static_cast<float>(offset.x), static_cast<float>(offset.y)},
+        .line = numbered(line),
+        .repeat = numbered(repeat),
+        .wave = numbered(std::floor(wave)),
+        .share = static_cast<std::uint32_t>(std::min((wave - std::floor(wave)) * turn, turn - 1))
+    };
+}
+
+auto steps_of(const viewport_marking& marking) -> double {
+    constexpr auto most = 100.0;
+    constexpr auto views = 256.0;
+    const auto& marks = marking.marks;
+    const auto rate = std::log2(double{marks.growth});
+    const auto wide = marks.paper == viewport_paper_screen ? 0.0 : views * marking.visible;
+    const auto bounded = std::ranges::fold_left(listed(marking.rows, marks.count), std::min(std::floor(double{marks.steps}), std::floor(most / rate)), [&](double held, const viewport_mark& mark) {
+        const auto period = double{marks.unit} * std::max(double{mark.family.spacing}, repeat_of(mark.family));
+        return period < wide ? std::min(held, std::floor(std::log2(wide / period) / rate)) : held;
+    });
+    return marks.least > 0.0F ? bounded : 0.0;
+}
+
 auto planned(const viewport_marking& marking, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto least = std::numeric_limits<float>::min();
-    const auto& marks = marking.marks;
-    const auto cuts = listed(marking.cuts, marking.cut_count);
-    return within("marks.count", marks.count, 1.0, viewport_most_marks)
-        .and_then([&] { return within("marks.pixel", marks.pixel, 0x1p-10, 1024.0); })
-        .and_then([&] { return within("marks.unit", marks.unit, least, endless); })
-        .and_then([&] { return within("marks.least", marks.least, 0.0, endless); })
-        .and_then([&] { return within("marks.growth", marks.growth, 2.0, endless); })
-        .and_then([&] { return within("marks.steps", marks.steps, 0.0, endless); })
-        .and_then([&] { return within("marks.aspect", marks.aspect, 0.0, 1.0); })
-        .and_then([&] { return within("marks.gamma", marks.gamma, least, endless); })
-        .and_then([&] { return within("marks.outline_width", marks.outline_width, 0.0, endless); })
-        .and_then([&] { return within("cut_count", cuts.size(), marks.paper == viewport_paper_cut ? 1.0 : 0.0, viewport_section_most_planes); })
+    const auto& stated = marking.marks;
+    const auto rows = listed(marking.rows, stated.count);
+    const auto sheets = listed(marking.sheets, marking.sheet_count);
+    const auto fewest = stated.paper == viewport_paper_screen ? 0.0 : stated.paper == viewport_paper_cut ? 2.0 : 1.0;
+    return within("marks.count", stated.count, 1.0, viewport_most_marks)
+        .and_then([&] { return within("marks.pixel", stated.pixel, 0x1p-10, 1024.0); })
+        .and_then([&] { return within("marks.unit", stated.unit, least, endless); })
+        .and_then([&] { return within("marks.least", stated.least, 0.0, endless); })
+        .and_then([&] { return within("marks.growth", stated.growth, 2.0, endless); })
+        .and_then([&] { return within("marks.steps", stated.steps, 0.0, endless); })
+        .and_then([&] { return within("marks.aspect", stated.aspect, 0.0, 1.0); })
+        .and_then([&] { return within("marks.gamma", stated.gamma, least, endless); })
+        .and_then([&] { return within("marks.outline_width", stated.outline_width, 0.0, endless); })
+        .and_then([&] { return within("visible", marking.visible, 0.0, std::numeric_limits<double>::max()); })
+        .and_then([&] { return within("sheet_count", sheets.size(), fewest, 1.0 + viewport_section_most_planes); })
+        .and_then([&] {
+            return each_row(rows, [](const viewport_mark& mark, std::uint32_t row) static {
+                return within("rows.family.spacing", mark.family.spacing, least, std::numeric_limits<float>::max(), row)
+                    .and_then([&] { return within("rows.family.dashes", mark.family.dashes, 0.0, hatch_most_dashes, row); })
+                    .and_then([&] { return within("rows.family.lengths", repeat_of(mark.family), least, std::numeric_limits<float>::max(), row); });
+            });
+        })
         .transform([&] {
+            const auto steps = steps_of(marking);
+            const auto largest = std::pow(double{stated.growth}, steps);
+            const auto scene = place_of(marking.scene);
+            const bool solid = stated.paper == viewport_paper_model || stated.paper == viewport_paper_cut;
+            const auto frame = sheets.empty() ? Seat{.plane = stated.frame} : seated(sheets.front(), scene, solid);
+            const auto cuts = sheets | std::views::drop(1) | std::views::transform([&](const viewport_sheet& sheet) { return seated(sheet, scene, false); }) | std::ranges::to<std::vector>();
+            const auto padding = std::vector<simd_double2>(3U - frame.starts.size());
+            const auto froms = std::views::concat(padding, frame.starts, cuts | std::views::transform(&Seat::starts) | std::views::join);
+            const auto starts =
+                froms
+                | std::views::transform([&](simd_double2 from) {
+                      return rows | std::views::transform([&, from](const viewport_mark& mark) { return start_of(mark.family, from / double{stated.unit}, largest); }) | std::ranges::to<std::vector>();
+                  })
+                | std::views::join
+                | std::ranges::to<std::vector>();
+            const auto planes = cuts | std::views::transform(&Seat::plane) | std::ranges::to<std::vector>();
+            auto marks = stated;
+            marks.frame = frame.plane;
+            marks.steps = static_cast<float>(steps);
             Plan plan{request, viewport_mark_role_picture};
             plan.output({.function = "viewport_marked", .weight = 1.0F + static_cast<float>(marks.count)},
                 as_role(viewport_mark_role_picture, picture(request)),
                 {.resources = beside(surface_of(plan, request), {plan.supplied(viewport_mark_role_tone, picture(request))}),
-                    .records = {Record{marks}, Record{listed(marking.rows, marks.count)}, cuts.empty() ? Record{marks.frame} : Record{cuts}}});
+                    .records = {Record{marks}, Record{rows}, planes.empty() ? Record{marks.frame} : Record{planes}, Record{starts}}});
             return plan;
         });
 }
