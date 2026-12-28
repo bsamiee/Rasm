@@ -28,7 +28,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_profile {
     STAGE
 } material_profile;
 
-typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mesh {
+typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_mesh {
     material_interlacing strands MEANING("Wires, bars or bonds of the mesh and the order they cross in");
     float coil PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the wire strands are cut from, 0 for strands of one sheet") USUAL(0.0F, 10.0F);
 #ifdef __METAL_VERSION__

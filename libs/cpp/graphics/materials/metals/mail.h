@@ -82,7 +82,7 @@ ROWS(material_link);
 
 // --- [MAIL]
 
-typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mail {
+typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_mail {
     material_link_rows links MEANING("Links of one cell, the rows of mail repeating it. A chain is a cell of two links as wide as the pitch of both");
     material_guide fall PARAMETER(
         parameter_unit_meter, -1000.0F, 1000.0F, "Distance below the upper edge, whose lines the rows follow, as round a neck or across a shoulder. Straight down where it follows no field");
