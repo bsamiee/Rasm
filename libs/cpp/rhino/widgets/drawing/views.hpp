@@ -40,6 +40,7 @@ struct View {
     ON_Xform device;
     ON_Xform local;
     ON_4iRect port{};
+    ON_4iRect drawn{};
     double dpi;
     double point_size{};
     unsigned int serial{};

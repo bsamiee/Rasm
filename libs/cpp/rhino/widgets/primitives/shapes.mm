@@ -911,7 +911,7 @@ auto part_bounds(const Reader& reader) -> ON_BoundingBox {
         };
         return placed.IsValid() && placed.Transform(transform) ? padded() : ON_BoundingBox::EmptyBoundingBox;
     };
-    return std::ranges::fold_left(std::views::indices(placement.copies), ON_BoundingBox::EmptyBoundingBox, [&](const ON_BoundingBox& joined, std::uint32_t copy) {
+    return std::ranges::fold_left(std::views::indices(facts.pinned ? 0U : placement.copies), ON_BoundingBox::EmptyBoundingBox, [&](const ON_BoundingBox& joined, std::uint32_t copy) {
         return std::ranges::fold_left(facts.primitives_on(copy) | std::views::transform(std::bind_front(bounds_at, placement.frame.placed(copy))), joined, united);
     });
 }

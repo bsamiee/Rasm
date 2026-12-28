@@ -219,14 +219,15 @@ auto frame_at(const Reader& reader, const rhino_place& origin, const rhino_vecto
     return ON_Plane{place_of(reader, origin), std::bit_cast<ON_3dVector>(xaxis), std::bit_cast<ON_3dVector>(yaxis)};
 }
 
-auto frame_at(const Reader& reader, const rhino_motion& motion) -> ON_Plane { return frame_at(reader, motion.origin, motion.plane.xaxis, motion.plane.yaxis); }
+auto frame_at(const Reader& reader, const rhino_motion& motion) -> ON_Plane { return frame_at(reader.in_world(), motion.origin, motion.plane.xaxis, motion.plane.yaxis); }
 
-auto framing_of(const Reader& reader) -> ON_Xform { return framed(frame_at(reader, reader.row().origin, reader.row().xaxis, reader.row().yaxis)); }
+auto framing_of(const Reader& reader) -> ON_Xform { return framed(frame_at(reader.in_world(), reader.row().origin, reader.row().xaxis, reader.row().yaxis)); }
 
 auto part_frame_of(const Reader& reader, const View& view) -> Part_frame {
     const rhino_part& part = reader.row();
-    const auto applied = [&reader](const rhino_motion& motion) {
-        return motion_at(reader, motion, [&reader, first = motion.components.first](std::size_t index) { return reader.value(first + static_cast<std::uint32_t>(index)); });
+    const Reader world = reader.in_world();
+    const auto applied = [&reader, &world](const rhino_motion& motion) {
+        return motion_at(world, motion, [&reader, first = motion.components.first](std::size_t index) { return reader.value(first + static_cast<std::uint32_t>(index)); });
     };
     const ON_Xform xform = std::ranges::fold_right(slice(reader.rows().motions, part.motions) | std::views::transform(applied), framing_of(reader), std::multiplies{});
     const ON_3dPoint placed = xform * ON_3dPoint::Origin;
@@ -246,8 +247,8 @@ auto part_frame_of(const Reader& reader, const View& view) -> Part_frame {
         .sized = sized,
         .inverse = sized.Inverse(),
         .origin = placed,
-        .offset = place_of(reader, part.repeat_offset) - ON_3dPoint::Origin,
-        .rotation = evaluate(reader, part.repeat_rotation),
+        .offset = place_of(world, part.repeat_offset) - ON_3dPoint::Origin,
+        .rotation = evaluate(world, part.repeat_rotation),
         .point = point.value_or(0.0),
         .ahead = !sizes || !view.viewport || (point && (!view.viewport->IsPerspectiveProjection() || (view.projection.camera * placed).z < 0.0))
     };
@@ -269,7 +270,7 @@ auto motion_value_of(const Reader& reader, const rhino_motion& motion, std::size
 
 auto station_of(const Reader& reader, const rhino_motion& motion) -> ON_Plane {
     const ON_Plane stated = frame_at(reader, motion);
-    return track_of(reader, motion.rail)
+    return track_of(reader.in_world(), motion.rail)
         .transform([&](const Track& track) {
             const ON_Curve& curve = *track.curve;
             const ON_3dPoint anchor = reader.list().interaction.station.value_or(stated.origin);
@@ -283,7 +284,7 @@ auto station_of(const Reader& reader, const rhino_motion& motion) -> ON_Plane {
 }
 
 auto motion_of(const Reader& reader, const rhino_motion& motion, std::span<const double> values) -> ON_Xform {
-    return motion_at(reader, motion, [values](std::size_t index) { return values[index]; });
+    return motion_at(reader.in_world(), motion, [values](std::size_t index) { return values[index]; });
 }
 
 auto pull_of(const Reader& reader) -> ON_2dVector {
@@ -303,7 +304,7 @@ auto pull_of(const Reader& reader) -> ON_2dVector {
 auto sight_alignment(const Reader& reader, const ON_3dVector& axis) -> std::optional<double> {
     return reader.evaluation().view.viewport.and_then([&](const ON_Viewport& view) {
         const Part_frame& placed = reader.placement().frame;
-        const ON_Plane frame = frame_at(reader, reader.row().origin, reader.row().xaxis, reader.row().yaxis);
+        const ON_Plane frame = frame_at(reader.in_world(), reader.row().origin, reader.row().xaxis, reader.row().yaxis);
         ON_3dVector direction = placed.xform * ON_3dVector{axis * frame.xaxis, axis * frame.yaxis, axis * frame.zaxis};
         ON_3dVector sight = view.IsPerspectiveProjection() ? view.CameraLocation() - placed.origin : view.CameraZ();
         return direction.Unitize() && sight.Unitize() ? std::optional{std::min(1.0, std::fabs(direction * sight))} : std::nullopt;
@@ -315,7 +316,7 @@ auto faces_eye(const Reader& reader) -> bool {
     const std::span<const rhino_motion> motions = drag_motions(reader.rows(), reader.part());
     const auto turning_along = [&](const rhino_motion& motion) -> std::optional<ON_3dVector> {
         ON_Arc arc;
-        return track_of(reader, motion.rail).and_then([&arc](const Track& track) { return track.curve->IsArc(nullptr, &arc) ? std::optional{arc.plane.zaxis} : std::nullopt; });
+        return track_of(reader.in_world(), motion.rail).and_then([&arc](const Track& track) { return track.curve->IsArc(nullptr, &arc) ? std::optional{arc.plane.zaxis} : std::nullopt; });
     };
     const auto axis_of = [&](const rhino_motion& motion) {
         const ON_Plane plane = motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_of(motion.plane);
