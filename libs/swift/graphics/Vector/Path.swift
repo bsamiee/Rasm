@@ -114,7 +114,7 @@ extension vector_end {
     public var bristleWidth: Float = 0
     public var bristleLength: Float = 0
     public var widths: [Width] = []
-    public var space: vector_width_space = .path
+    public var space: vector_width_space = .user
 
     package var profile: [vector_width] {
         widths.sorted { one, other in one.position < other.position }.map { width in vector_width(position: width.position, left: width.left, right: width.right) }

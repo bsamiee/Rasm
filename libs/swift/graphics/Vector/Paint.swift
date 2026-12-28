@@ -16,7 +16,7 @@ public struct VectorPaint: Sendable {
     public enum Style: Sendable {
         case solid
         case linear(Gradient)
-        case radial(Gradient, focus: SIMD2<Float> = .zero, focusRadius: Float = 0)
+        case radial(Gradient, focalPoint: SIMD2<Float> = .zero, focalRadius: Float = 0)
         case conic(Gradient, sweep: Float = 1)
         case mesh(points: [vector_mesh_point], columns: Int, smoothness: Float = 0, interpolation: vector_interpolation = .oklab)
         case image(any MTLTexture, across: metal_wrap_mode_code = .transparentBlack, down: metal_wrap_mode_code = .transparentBlack)
@@ -47,10 +47,10 @@ public struct VectorPaint: Sendable {
         return Self(.linear(gradient), tint: tint, frame: .init(rows: (SIMD2(unit.x, -unit.y), SIMD2(unit.y, unit.x), SIMD2(-(start * unit).sum(), start.x * unit.y - start.y * unit.x))))
     }
 
-    public static func radial(_ gradient: Gradient, center: SIMD2<Float>, radius: Float, focus: SIMD2<Float>? = nil, focusRadius: Float = 0, tint: SIMD4<Float> = .one) -> Self {
+    public static func radial(_ gradient: Gradient, center: SIMD2<Float>, radius: Float, focalPoint: SIMD2<Float>? = nil, focalRadius: Float = 0, tint: SIMD4<Float> = .one) -> Self {
         let scale = 1 / max(radius, .leastNormalMagnitude)
         return Self(
-            .radial(gradient, focus: ((focus ?? center) - center) * scale, focusRadius: focusRadius * scale), tint: tint, frame: .init(rows: (SIMD2(scale, 0), SIMD2(0, scale), -center * scale)))
+            .radial(gradient, focalPoint: ((focalPoint ?? center) - center) * scale, focalRadius: focalRadius * scale), tint: tint, frame: .init(rows: (SIMD2(scale, 0), SIMD2(0, scale), -center * scale)))
     }
 
     public static func conic(_ gradient: Gradient, center: SIMD2<Float>, angle: Float = 0, sweep: Float = 1, tint: SIMD4<Float> = .one) -> Self {
@@ -71,9 +71,9 @@ public struct VectorPaint: Sendable {
         switch style {
         case .solid: ()
         case .linear(let gradient): ramp(gradient, .linear)
-        case .radial(let gradient, let focus, let focusRadius):
+        case .radial(let gradient, let focalPoint, let focalRadius):
             ramp(gradient, .radial)
-            (record.focus, record.focus_radius) = (focus, focusRadius)
+            (record.focal_point, record.focal_radius) = (focalPoint, focalRadius)
         case .conic(let gradient, let sweep):
             ramp(gradient, .conic)
             record.sweep = min(max(sweep, 0x1p-20), 1)

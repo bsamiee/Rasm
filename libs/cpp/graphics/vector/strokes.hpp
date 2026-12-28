@@ -178,9 +178,9 @@ static inline auto end_pointed(const vector_end end) -> bool { return metal::all
 
 // --- [APPROXIMATION]
 
-static inline auto reversed(const Quadratic_arc arc) -> Quadratic_arc { return {arc.end, arc.control, arc.start}; }
+static inline auto reversed(const Quadratic_curve arc) -> Quadratic_curve { return {arc.end, arc.control, arc.start}; }
 
-static inline auto arc_gap(const Quadratic_arc arc, const float t, const float2 point) -> float {
+static inline auto arc_gap(const Quadratic_curve arc, const float t, const float2 point) -> float {
     const float2 miss = point - arc.at(t);
     const float2 along = safe_normalize(arc.velocity(t));
     return metal::any(along != 0.0F) ? metal::abs(wedge(along, miss)) : metal::length(miss);
@@ -230,7 +230,7 @@ struct Pen_frame {
     static auto of(const vector_stroke stroke, const Projection projection) -> Pen_frame {
         const Projection unchanged{metal::float3x3(1.0F)};
         const metal::float2x3 nib = nib_axes(stroke.nib);
-        const bool along_path = stroke.space == vector_width_space_path;
+        const bool along_path = stroke.space == vector_width_space_user;
         return {along_path ? unchanged : projection, along_path ? projection : unchanged, symmetric(nib[0]), symmetric(nib[1]), stroke.nib.flattening > 0.0F};
     }
 
@@ -518,7 +518,7 @@ struct Outline_tracer {
 
     // --- [ARCS]
 
-    auto drawn(const Quadratic_arc arc) const -> void { emit(turned ? reversed(arc) : arc); }
+    auto drawn(const Quadratic_curve arc) const -> void { emit(turned ? reversed(arc) : arc); }
 
     auto line(const float2 from, const float2 to) const -> void { metal::any(from != to) ? drawn({from, 0.5F * (from + to), to}) : void(); }
 
@@ -666,7 +666,7 @@ struct Outline_tracer {
                 const float2 first = from.left.point - from.right.point;
                 const float2 last = to.left.point - to.right.point;
                 const float2 pivot = from.right.point + metal::saturate(safe_div(wedge(to.right.point - from.right.point, last), wedge(first, last), 0.5F)) * first;
-                const auto closed = [&](const Quadratic_arc arc) {
+                const auto closed = [&](const Quadratic_curve arc) {
                     drawn(arc);
                     line(arc.end, pivot);
                     line(pivot, arc.start);

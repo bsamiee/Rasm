@@ -56,7 +56,7 @@ struct Drawn_area {
 
     static auto of(const Box& bounds, const Projective& space, std::optional<const vector_stroke&> pen) -> Drawn_area {
         const auto reach = pen ? static_cast<double>(vector_stroke_reach(*pen)) : 0.0;
-        const bool scaled = pen && pen->space == vector_width_space_path;
+        const bool scaled = pen && pen->space == vector_width_space_user;
         return {.box = space.around(bounds.grown(scaled ? reach : 0.0)), .margin = scaled ? 0.0 : reach};
     }
 

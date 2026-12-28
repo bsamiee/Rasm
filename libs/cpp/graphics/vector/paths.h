@@ -38,7 +38,7 @@ typedef struct vector_contour {
 
 // --- [STROKES]
 
-typedef enum __attribute__((enum_extensibility(closed))) vector_width_space : uint16_t { vector_width_space_path, vector_width_space_pixels } vector_width_space;
+typedef enum __attribute__((enum_extensibility(closed))) vector_width_space : uint16_t { vector_width_space_user, vector_width_space_pixels } vector_width_space;
 
 typedef struct SUBJECT(form) vector_width {
     float position MEANING("Share of the contour's length");
@@ -220,8 +220,8 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_length_unit : ui
     vector_length_unit_pixels,
     vector_length_unit_viewport_width,
     vector_length_unit_viewport_height,
-    vector_length_unit_viewport_short_side,
-    vector_length_unit_viewport_long_side
+    vector_length_unit_viewport_min,
+    vector_length_unit_viewport_max
 } vector_length_unit;
 
 #if __STDC_HOSTED__
