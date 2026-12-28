@@ -7,7 +7,7 @@
 #include <ranges>
 #include <vector>
 
-#include "lists_fuzzer.hpp"
+#include "display_lists_fuzzer.hpp"
 #include "testing/corpus.hpp"
 #include "testing/string_makers.hpp"
 
@@ -16,7 +16,7 @@ namespace rhino::widgets {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("List decoding agrees with the text and postfix corpus", "[rhino][lists]") {
-    const auto path = GENERATE(from_range(test::seeds_of("widgets/lists/lists_fuzzer_seed_corpus")));
+    const auto path = GENERATE(from_range(test::seeds_of("widgets/lists/display_lists_fuzzer_seed_corpus")));
     const auto outcome = replay_list(test::bytes_of(path));
     CAPTURE(path, outcome);
     CHECK(outcome.has_value());

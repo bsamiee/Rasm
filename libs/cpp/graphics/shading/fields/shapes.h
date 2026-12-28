@@ -1,9 +1,9 @@
 #pragma once
 
 #include "field.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "pictures.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/dual.h"

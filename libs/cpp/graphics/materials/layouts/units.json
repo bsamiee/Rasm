@@ -47,7 +47,8 @@
             "depth": 0.015,
             "lap": [0.0, 0.055],
             "cut": [1.0, 1.0, 1.0],
-            "seed": 22
+            "seed": 22,
+            "breadth": 0.015
         },
         "pantiles": {
             "bond": "stack",
@@ -59,7 +60,8 @@
             "depth": 0.012,
             "lap": [0.0, 0.05],
             "cut": [1.0, 1.0, 1.0],
-            "seed": 23
+            "seed": 23,
+            "breadth": 0.012
         },
         "plain_tiles": {
             "bond": { "base": "stack", "divisions": { "stretchers": { "scatter": [0.03, 0, 0] } } },
@@ -70,7 +72,8 @@
             "depth": 0.01,
             "lap": [0.0, 0.045],
             "cut": [1.0, 1.0, 1.0],
-            "seed": 24
+            "seed": 24,
+            "breadth": 0.01
         },
         "slates": {
             "bond": { "base": "scale", "tiling": { "scatter": [0.03, 0.03] } },
@@ -81,7 +84,8 @@
             "depth": 0.006,
             "lap": [0.0, 0.035],
             "cut": [4.0, 4.0, 4.0],
-            "seed": 25
+            "seed": 25,
+            "breadth": 0.006
         },
         "hexagon_pavers": {
             "bond": "hexagon",

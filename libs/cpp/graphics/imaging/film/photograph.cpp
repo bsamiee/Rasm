@@ -128,8 +128,10 @@ auto process_table(Plan& plan, const Film_process& process) -> Resource {
     const auto content = plane(scheduling_format_rgba32_float, film_table_width, film_table_height);
     return plan.prepared(film_role_table, content, [&](Plan& made) {
         const auto table = made.result(film_role_table, content);
-        made.update(
-            {.function = "imaging_film_table", .grid = {film_table_width, film_table_height, 1U}, .cut = scheduling_axis_flags_all}, table, {.records = {Record{tabled(process)}}}, scheduling_access_written);
+        made.update({.function = "imaging_film_table", .grid = {film_table_width, film_table_height, 1U}, .cut = scheduling_axis_flags_all},
+            table,
+            {.records = {Record{tabled(process)}}},
+            scheduling_access_written);
         return table;
     });
 }
@@ -480,8 +482,7 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto taken = passed_through(plan, taking, marks, image, scene);
     auto exposure = photograph.exposure;
     exposure.flicker += photograph.starting * std::exp2(-2.0F * std::abs(static_cast<float>(negative_frame.index - photograph.first)));
-    const auto light =
-        exposed(plan, exposure, taking.gate, {taken, spectrum, leaked(plan, photograph, camera.frame, taking.gate.marking.frame, image), table}, as_role(film_role_light, image));
+    const auto light = exposed(plan, exposure, taking.gate, {taken, spectrum, leaked(plan, photograph, camera.frame, taking.gate.marking.frame, image), table}, as_role(film_role_light, image));
     const auto negative = strip_image(plan, camera, film_role_negative, light);
     const Exposed_strip print{.strip = photograph.print, .stage = process.print, .frame = printed_frame(photograph, camera.frame), .image = image, .table = table, .marks = marks};
     const auto printed = [&] {

@@ -28,7 +28,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
-#include "lists.h"
+#include "display_lists.h"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"

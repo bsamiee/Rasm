@@ -24,6 +24,8 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+enum { edge_constant_down MEANING("1 to follow the columns of what the rows gave") };
+
 enum { line_profile_taps = 64, line_trace_taps = 32, edge_trace_tile = 16, edge_trace_reach = 192 };
 
 // --- [TYPES] ---------------------------------------------------------------------------

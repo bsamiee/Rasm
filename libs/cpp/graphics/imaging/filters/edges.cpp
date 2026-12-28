@@ -27,6 +27,7 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::chain_of;
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
@@ -65,13 +66,13 @@ auto planned(const imaging_edge_trace& trace, const scheduling_request& request)
         .transform([&] {
             Plan plan{request, imaging_edge_trace_role_edges};
             const auto softened = static_cast<std::uint16_t>(std::ceil(3.0F * trace.deviation));
-            const auto profiled = [&](const char* function, Resource read, Reach reach) {
-                return plan.run({.function = function, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(2U * softened + 1U)},
+            const auto profiled = [&](Resource read, bool down, Reach reach) {
+                return plan.run({.function = "imaging_edge_steps", .cut = scheduling_axis_flags_all, .weight = static_cast<float>(2U * softened + 1U)},
                     plan.picture(scheduling_format_rg32_float),
-                    {.resources = {read}, .records = {Record{trace}}, .reach = {reach}});
+                    {.resources = {read}, .records = {Record{trace}}, .constants = {constant(edge_constant_down, down)}, .reach = {reach}});
             };
-            const auto rows = profiled("imaging_edge_rows", plan.supplied(imaging_edge_trace_role_scene), {.across = softened, .down = 0U});
-            const auto steps = profiled("imaging_edge_columns", rows, {.across = 0U, .down = softened});
+            const auto rows = profiled(plan.supplied(imaging_edge_trace_role_scene), false, {.across = softened, .down = 0U});
+            const auto steps = profiled(rows, true, {.across = 0U, .down = softened});
             const auto crests = plan.run({.function = "imaging_edge_crests", .cut = scheduling_axis_flags_all},
                 plan.picture(scheduling_format_r8_unorm),
                 {.resources = {steps}, .records = {Record{trace}}, .reach = {Reach{.across = 1U, .down = 1U}}});

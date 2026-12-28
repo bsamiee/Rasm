@@ -40,8 +40,6 @@ public final class Material: Sendable {
 
     public func weathered(by next: Material) -> Material { next.laid(on: Material(record, before: before, second: second, isFormed: true, number: number)) }
 
-    var pictures: Set<FieldPicture> { Set(record.pictures).union(before?.pictures ?? []).union(second?.pictures ?? []) }
-
     private func laid(on body: Material) -> Material { Material(record, before: before?.laid(on: body) ?? body, second: second, isFormed: isFormed, number: number) }
 }
 
@@ -49,20 +47,22 @@ public struct MaterialRecord<Record: BitwiseCopyable>: Sendable {
     let stated: StatedRecord
 
     public init(_ record: Record, named name: String? = nil, _ members: [MaterialMember<Record>] = []) {
-        stated = StatedRecord(type: Record.self, bytes: withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }, preset: nil, name: name, members: members.map(\.part))
+        self.init(.bytes(withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }), named: name, members)
     }
 
-    public init(_: Record.Type, preset: String, named name: String? = nil, _ members: [MaterialMember<Record>] = []) {
-        stated = StatedRecord(type: Record.self, bytes: nil, preset: preset, name: name, members: members.map(\.part))
+    public init(_: Record.Type, preset: String, named name: String? = nil, _ members: [MaterialMember<Record>] = []) { self.init(.preset(preset), named: name, members) }
+
+    private init(_ start: StatedRecord.Start, named name: String?, _ members: [MaterialMember<Record>]) {
+        stated = StatedRecord(type: String(describing: Record.self), start: start, name: name, parts: members.map(\.part))
     }
 }
 
 public struct MaterialMember<Record: BitwiseCopyable>: Sendable {
     let part: StatedRecord.Part
 
-    private init(_ content: StatedRecord.Content, at member: PartialKeyPath<Record>) {
+    private init<Value>(_ content: StatedRecord.Content, at member: KeyPath<Record, Value>) {
         switch MemoryLayout<Record>.offset(of: member) {
-        case let offset?: part = .member(.init(offset: offset, content: content))
+        case let offset?: part = .member(.init(offset: offset, type: String(describing: Value.self), content: content))
         case nil: preconditionFailure("A record keeps no bytes of its own for \(member)")
         }
     }
@@ -117,6 +117,12 @@ extension MaterialMember {
 // --- [RECORDS]
 
 struct StatedRecord: Sendable {
+    enum Start: Sendable {
+        case bytes(Data)
+        case preset(String)
+        case standing
+    }
+
     indirect enum Content: Sendable {
         case bytes(Data)
         case field(Field)
@@ -131,6 +137,7 @@ struct StatedRecord: Sendable {
 
     struct Member: Sendable {
         let offset: Int
+        let type: String
         let content: Content
     }
 
@@ -140,62 +147,22 @@ struct StatedRecord: Sendable {
     }
 
     let type: String
-    let bytes: Data?
-    let preset: String?
+    let start: Start
     let name: String?
-    let members: [Member]
-    let controls: [FieldControl]
+    let parts: [Part]
+}
 
-    init(type: Any.Type, bytes: Data?, preset: String?, name: String?, members: [Part]) {
-        (self.type, self.bytes, self.preset, self.name) = (String(describing: type), bytes, preset, name)
-        self.members = members.compactMap { part in
-            switch part {
-            case .member(let member): member
-            case .control: nil
-            }
-        }
-        controls = members.compactMap { part in
-            switch part {
-            case .control(let control): control
-            case .member: nil
-            }
-        }
-    }
-
+extension StatedRecord {
     init(_ record: AuthoredRecord) {
-        (type, bytes, preset, name, controls) = (record.name, record.bytes, nil, nil, record.controls)
-        members = record.members.map { member in
+        let members = record.members.map { member in
             let content: Content =
                 switch member.content {
                 case .field(let field): .field(field)
                 case .picture(let picture): .picture(picture)
                 case .rows(let rows, let count): .list(rows, count: count)
                 }
-            return Member(offset: member.offset, content: content)
+            return Part.member(Member(offset: member.offset, type: "", content: content))
         }
-    }
-
-    var pictures: [FieldPicture] {
-        members.flatMap { member -> [FieldPicture] in
-            switch member.content {
-            case .picture(let picture): [picture]
-            case .field(let field): StatedRecord(field.record).pictures
-            case .guide(let following, _): StatedRecord(following.field.record).pictures
-            case .part(let part): part.pictures
-            case .rows(let rows): rows.flatMap(\.pictures)
-            case .bytes, .surface, .response, .list: []
-            }
-        } + controls.flatMap { control in StatedRecord(control.following.field.record).pictures }
-    }
-
-    var hasControls: Bool {
-        !controls.isEmpty
-            || members.contains { member in
-                switch member.content {
-                case .part(let part): part.hasControls
-                case .rows(let rows): rows.contains(where: \.hasControls)
-                case .bytes, .field, .surface, .response, .guide, .picture, .list: false
-                }
-            }
+        self.init(type: record.name, start: .bytes(record.bytes), name: nil, parts: members + record.controls.map(Part.control))
     }
 }

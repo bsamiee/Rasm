@@ -115,7 +115,7 @@ typedef struct SUBJECT(pattern) material_yarns {
     float bloom PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width a yarn gains where its neighbors dive and leave it room") USUAL(0.0F, 0.6F);
     float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length these warp yarns have over the cloth because their beam ran loose, which puckers a stripe of them as in seersucker")
         USUAL(0.0F, 0.3F);
-    float pucker PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of one pucker along them, 0 for none") USUAL(0.002F, 0.01F);
+    float pucker PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean distance from one crest of a pucker to the next along them, 0 for none") USUAL(0.002F, 0.01F);
     float raised PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face under fibers a teasel pulled out of these yarns") USUAL(0.0F, 0.6F);
     uint32_t layer PARAMETER(parameter_unit_one, 0, 3, "Cloth they belong to where the draft weaves more than one at once, 0 for the face. Inside the figure the cloths change places");
     uint32_t gauze PARAMETER(parameter_unit_one, 0, 1, "1 where these warp yarns cross in pairs between one pick and the next, as in leno");
@@ -443,10 +443,11 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const Wound_yarn own = wound(0U, point[0].value, by_place);
         const material_yarns* const yarns = yarns_of(0U, own.yarn);
         const auto gathered = [&] {
-            const float reach = yarns->pucker;
+            constexpr float crests = 1.437F;
+            const float reach = yarns->pucker / crests;
             const Dual<2> place = (own.place + 0.5F) * own.pitch + own.side * (point[0] - own.center);
             const Dual<2> border = min(place, own.count * own.pitch - place);
-            const Dual<2> free = ends.runs.count > 1U ? smoothstep(0.0F, 0.75F * reach, border) : Dual<2>(1.0F);
+            const Dual<2> free = ends.runs.count > 1U ? smoothstep(0.0F, 0.3F * reach, border) : Dual<2>(1.0F);
             const auto at = placed(float2(0.0F), pixel).moved(point);
             const auto wave = gradient_noise(branch(seed, 3U)).repeating(tile, float2(reach))(at);
             return free * wave * (reach * metal::sqrt(0.5F * yarns->slack) / M_PI_F);

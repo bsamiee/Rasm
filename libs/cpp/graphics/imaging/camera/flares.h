@@ -184,12 +184,12 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : ui
     imaging_flare_role_scene MEANING("Linear picture a lamp is measured in"),
     imaging_flare_role_source
     MEANING("Light a glare selects with an opacity of 1, linear, which casts shafts and whose images the glass shows. Alpha holds the share of a lamp that shows there where no depth tells it"),
-    imaging_flare_role_depth MEANING("Distance along the view to each surface, in red, which hides a lamp behind it"),
-    imaging_flare_role_before MEANING("Light to add to, such as that of another flare or the spread of glare, linear"),
+    imaging_flare_role_depth MEANING("Meters along the view to each surface, in red, which hides a lamp behind it"),
+    imaging_flare_role_before MEANING("Light to add to, linear, such as that of another flare, the spread of glare or a finished picture. A picture keeps its coverage where shafts have no shade"),
     imaging_flare_role_reflections MEANING("What each pair of faces reflects, kept while the glass stays"),
     imaging_flare_role_aperture MEANING("Picture hung in the opening, by whose mean light passes, which ghosts then show"),
     imaging_flare_role_opening MEANING("Light each point of the opening passes, 1 on average, prepared from the glass or that picture"),
-    imaging_flare_role_lamps MEANING("Light of each lamp that shows, with the share of it that shows in alpha, a texel to a lamp"),
+    imaging_flare_role_lamps MEANING("Light of each lamp that shows, with the share of it that shows in alpha, a texel to a lamp. One the caller holds is taken as it is"),
     imaging_flare_role_light MEANING("Light of all parts, linear, which glare takes as its spread. Alpha holds the share of the picture the shafts hold back")
 } imaging_flare_role;
 

@@ -430,7 +430,6 @@
             "width": 1.0,
             "stages": [
                 { "stage": "material_units", "base": "fence" },
-                { "stage": "material_adjustment", "base": "open_joint" },
                 { "stage": "material_sawing", "base": "plain" },
                 { "stage": "material_log", "base": "larch" },
                 { "stage": "material_tooling", "base": "bandsawn" },

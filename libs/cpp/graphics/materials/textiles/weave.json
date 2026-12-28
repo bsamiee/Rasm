@@ -93,11 +93,11 @@
         },
         "gingham": { "base": "poplin", "source": "Poplin, its checks authored", "ends": { "runs": [{ "count": 28 }, { "dye": "green", "count": 28 }] }, "picks": { "runs": [{ "count": 22 }, { "dye": "green", "count": 22 }] }, "dyes": [{ "name": "green", "color": [0.012, 0.085, 0.042] }] },
         "seersucker": {
-            "source": "Cotton of 20 tex in two plies, 12.7 ends and 11.4 picks a cm, puckered stripes of 5 mm beside flat ones of 8 mm, crimps of 8.3, 49.8 and 7.1 percent (Matusiak, Autex Research Journal, 10.2478/aut-2022-0023, read in extract). Length of a pucker is an estimate",
+            "source": "Cotton of 20 tex in two plies, 12.7 ends and 11.4 picks a cm, puckered stripes of 5 mm beside flat ones of 8 mm, crimps of 8.3, 49.8 and 7.1 percent (Matusiak, Autex Research Journal, 10.2478/aut-2022-0023, read in extract). Peaks 5.4 mm apart along a puckered stripe and a deviation of 0.462 mm by optical profilometer in the same yarns (Matusiak, PMC13566725)",
             "synonyms": ["crinkle stripe", "milk and sugar"],
             "warp": { "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000787, "crimp": 0.54, "compression": 0.2 },
             "weft": { "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000877, "crimp": 0.46, "compression": 0.2 },
-            "creel": [{ "name": "slack", "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000787, "crimp": 0.54, "compression": 0.2, "slack": 0.38, "pucker": 0.006 }],
+            "creel": [{ "name": "slack", "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000787, "crimp": 0.54, "compression": 0.2, "slack": 0.38, "pucker": 0.0054 }],
             "ends": {
                 "runs": [
                     { "dye": "blue", "count": 10 },
@@ -246,40 +246,40 @@
         },
         "donegal": { "warp": { "yarn": "flecked_wool", "pitch": 0.00105, "crimp": 0.5, "compression": 0.3 }, "weft": { "yarn": "flecked_wool", "pitch": 0.00115, "crimp": 0.5, "compression": 0.3 }, "ground": "plain", "hairs": "wool", "distortion": 0.0002, "distortion_reach": [0.02, 0.02], "seed": 1 },
         "royal_stewart": {
-            "source": "Runs of the Scottish Register of Tartans, no. 3958, at a quarter of their count",
+            "source": "Counts of no. 3958 in the Scottish Register of Tartans, 424 threads to a sett, checked against its picture on Commons. The two pivots, red 144 and white 8, are entered at half, as each meets its own copy",
             "warp": "worsted",
             "weft": "worsted",
             "ends": {
                 "runs": [
-                    { "dye": "red", "count": 36 },
-                    { "dye": "blue", "count": 4 },
-                    { "dye": "black", "count": 6 },
-                    { "dye": "yellow", "count": 2 },
-                    { "dye": "black", "count": 2 },
-                    { "dye": "white", "count": 2 },
-                    { "dye": "black", "count": 2 },
-                    { "dye": "green", "count": 8 },
-                    { "dye": "red", "count": 4 },
-                    { "dye": "black", "count": 2 },
-                    { "dye": "red", "count": 2 },
-                    { "dye": "white", "count": 2 }
+                    { "dye": "red", "count": 72 },
+                    { "dye": "blue", "count": 16 },
+                    { "dye": "black", "count": 24 },
+                    { "dye": "yellow", "count": 8 },
+                    { "dye": "black", "count": 8 },
+                    { "dye": "white", "count": 8 },
+                    { "dye": "black", "count": 8 },
+                    { "dye": "green", "count": 32 },
+                    { "dye": "red", "count": 16 },
+                    { "dye": "black", "count": 8 },
+                    { "dye": "red", "count": 8 },
+                    { "dye": "white", "count": 4 }
                 ],
                 "mirrored": 1
             },
             "picks": {
                 "runs": [
-                    { "dye": "red", "count": 36 },
-                    { "dye": "blue", "count": 4 },
-                    { "dye": "black", "count": 6 },
-                    { "dye": "yellow", "count": 2 },
-                    { "dye": "black", "count": 2 },
-                    { "dye": "white", "count": 2 },
-                    { "dye": "black", "count": 2 },
-                    { "dye": "green", "count": 8 },
-                    { "dye": "red", "count": 4 },
-                    { "dye": "black", "count": 2 },
-                    { "dye": "red", "count": 2 },
-                    { "dye": "white", "count": 2 }
+                    { "dye": "red", "count": 72 },
+                    { "dye": "blue", "count": 16 },
+                    { "dye": "black", "count": 24 },
+                    { "dye": "yellow", "count": 8 },
+                    { "dye": "black", "count": 8 },
+                    { "dye": "white", "count": 8 },
+                    { "dye": "black", "count": 8 },
+                    { "dye": "green", "count": 32 },
+                    { "dye": "red", "count": 16 },
+                    { "dye": "black", "count": 8 },
+                    { "dye": "red", "count": 8 },
+                    { "dye": "white", "count": 4 }
                 ],
                 "mirrored": 1
             },
@@ -296,12 +296,12 @@
             "seed": 1
         },
         "black_watch": {
-            "source": "Runs of the modern Black Watch sett",
+            "source": "Counts of the modern Black Watch sett, 300 threads, checked against a drawing of the same count on Commons. The two pivots, blue 24 and blue 4, are entered at half, as each meets its own copy",
             "warp": "worsted",
             "weft": "worsted",
             "ends": {
                 "runs": [
-                    { "dye": "blue", "count": 24 },
+                    { "dye": "blue", "count": 12 },
                     { "dye": "black", "count": 4 },
                     { "dye": "blue", "count": 4 },
                     { "dye": "black", "count": 4 },
@@ -313,13 +313,13 @@
                     { "dye": "black", "count": 20 },
                     { "dye": "blue", "count": 22 },
                     { "dye": "black", "count": 4 },
-                    { "dye": "blue", "count": 4 }
+                    { "dye": "blue", "count": 2 }
                 ],
                 "mirrored": 1
             },
             "picks": {
                 "runs": [
-                    { "dye": "blue", "count": 24 },
+                    { "dye": "blue", "count": 12 },
                     { "dye": "black", "count": 4 },
                     { "dye": "blue", "count": 4 },
                     { "dye": "black", "count": 4 },
@@ -331,7 +331,7 @@
                     { "dye": "black", "count": 20 },
                     { "dye": "blue", "count": 22 },
                     { "dye": "black", "count": 4 },
-                    { "dye": "blue", "count": 4 }
+                    { "dye": "blue", "count": 2 }
                 ],
                 "mirrored": 1
             },

@@ -5,8 +5,8 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/session.h"
-#include "rhino/widgets/hosts/hosts.h"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/hosts/scenes.h"
+#include "rhino/widgets/lists/display_lists.h"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"
 

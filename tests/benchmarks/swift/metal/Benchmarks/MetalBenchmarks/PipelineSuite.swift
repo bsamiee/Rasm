@@ -18,7 +18,7 @@ private struct Compiler: Sendable {
     let token = UInt64.random(in: .min ... .max)
 
     init(device: any MTLDevice, function: String) async throws(any Error) {
-        library = try PipelineLibrary.loadEffectsLibrary(device: device, bundle: EffectLibrary.bundle)
+        library = try PipelineLibrary(device: device, bundle: EffectLibrary.bundle).library
         compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
         let capture = MTL4PipelineDataSetSerializerDescriptor()
         capture.configuration = .captureBinaries

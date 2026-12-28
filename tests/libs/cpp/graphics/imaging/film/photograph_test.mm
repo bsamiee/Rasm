@@ -123,8 +123,8 @@ TEST_CASE("A window of a burnt strip shows the part of the whole frame it covers
         std::vector<std::array<float, 4>> frame(std::size_t{whole.size.width} * whole.size.height);
         [light getBytes:frame.data() bytesPerRow:whole.size.width * sizeof(frame.front()) fromRegion:MTLRegionMake2D(0U, 0U, whole.size.width, whole.size.height) mipmapLevel:0U];
         photograph.origin = {left, top};
-        const auto part = window.picture(
-            imaging_film_plan, photograph, film_role_transmitted, {{.role = film_role_negative, .object = dyes(window, left, top)}, {.role = film_role_heat, .object = heat}});
+        const auto part =
+            window.picture(imaging_film_plan, photograph, film_role_transmitted, {{.role = film_role_negative, .object = dyes(window, left, top)}, {.role = film_role_heat, .object = heat}});
         const auto covered = std::views::indices(48UZ * 28UZ) | std::views::transform([&](std::size_t at) {
             const auto x = 8U + at % 48U;
             const auto y = 8U + at / 48U;

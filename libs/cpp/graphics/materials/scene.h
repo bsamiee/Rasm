@@ -218,9 +218,11 @@ PRESET material_sampling material_sampling_quick = {
     OPERATION(lighting_rig_read, material_light_rig, (const material_lighting* lighting), MEANING("Rig a lighting stands at, whose lists live until its next edit")) \
     OPERATION(lighting_environment_read, \
         metal_environment, \
-        (const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered), \
+        (const material_lighting* lighting, \
+            void* _Nullable* _Nullable radiance, \
+            void* _Nullable* _Nullable filtered, \
+            metal_light* _Nullable sun MEANING("Sun lifted out of the panorama, as it lights the scene. Dark where none stands out")), \
         MEANING("Maps of the surroundings without the sun of a panorama, which live until an edit replaces them")) \
-    OPERATION(lighting_sun_read, metal_light, (const material_lighting* lighting), MEANING("Sun lifted out of the panorama, as it lights the scene. Dark where none stands out")) \
     OPERATION(lighting_destroy, void, (material_lighting* _Nullable lighting)) \
     OPERATION(scene_create, \
         material_status, \

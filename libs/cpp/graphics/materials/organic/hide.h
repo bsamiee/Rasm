@@ -61,6 +61,7 @@ typedef struct SUBJECT(relief) material_follicles {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Distance between hairs of a group");
     float gathering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "A group stands in a row across the spine at 0 and in a ring at 1");
     float arch PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Lag of the outer hairs of such a row behind the middle one, over the distance to the next");
+    float lag PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Distance the group stands behind its place along the spine, as the fine hairs of a goat do behind its coarse ones") USUAL(0.0F, 0.0003F);
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a hair from its place in the group, over the distance to the next");
     float bald PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the regions of the body that grow none");
     float thinning PARAMETER(parameter_unit_one, 0.01F, 4.0F, "Border over which hairs thin out toward such a region, over the deviation between regions") USUAL(0.2F, 1.0F);
@@ -93,7 +94,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(relief) material_hide {
     material_grain_pattern grain MEANING("Creases the skin grew with");
     material_creases folds MEANING("Creases bending, milling and the animal's own movement left");
     material_creases veins MEANING("Vessels that show through the grain, ridges at a steepness below 0");
-    material_follicles follicles MEANING("Coarse hairs, then fine ones")[material_follicle_kinds];
+    material_follicles follicles MEANING("Coarse hairs, then fine ones, which join their groups where both stand in the same rows")[material_follicle_kinds];
     material_strands scars MEANING("Healed cuts, where no grain grew back");
     material_corium corium MEANING("Fiber under the grain, which any wear past it shows");
     float plating PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a hair mouth that staking and plating pressed shut on top of a cell, leaving pores in the creases alone at 1") USUAL(0.0F, 0.9F);
@@ -211,7 +212,7 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
 
 // --- [FOLLICLES]
 
-static inline auto sample_follicles(const material_follicles& set, const Skin_place& skin, const Follicle_relief before, const uint seed) -> Follicle_relief {
+static inline auto sample_follicles(const material_follicles& set, const Skin_place& skin, const Follicle_relief before, const uint seed, const uint kind) -> Follicle_relief {
     constexpr float largest = 3.0F;
     constexpr float faded = 2.5F;
     const auto thinned = [&] {
@@ -244,7 +245,7 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
     };
     const auto stood = [&] {
         const float ring = 0.5F / metal::sin(M_PI_F / metal::max(count, 2.0F)) * float(set.members > 1U);
-        const float gathered = set.spacing * (metal::mix(0.5F * (count - 1.0F) * (1.0F + metal::abs(set.arch)), ring, set.gathering) + M_SQRT1_2_F * set.scatter);
+        const float gathered = set.spacing * (metal::mix(0.5F * (count - 1.0F) * (1.0F + metal::abs(set.arch)), ring, set.gathering) + M_SQRT1_2_F * set.scatter) + metal::abs(set.lag);
         const float extent = metal::max(set.radius * stretch.x + set.lean * set.nodule, faded * set.nodule * stretch.y);
         const float reach = living.value * lognormal(set.radius_spread, largest) * extent + skin.pixel.value;
         const auto groups = set.groups.around(skin, seed);
@@ -253,10 +254,10 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
             const float2 way = group.offset * float2(1.0F, 0.5F * (skin.width.value + group.width));
             const auto met = [&] {
                 const uint member = index % set.members;
-                const float4 own = unit_draws(pcg(group.words + 1U + member));
+                const float4 own = unit_draws(pcg(group.words + 1U + member + kind * material_follicle_members));
                 const float rank = float(member) - 0.5F * (count - 1.0F);
                 const float2 ringed = bearing(math_tau * (unit_draws(group.words).z + float(member) / count)) * ring;
-                const float2 center = set.spacing * (metal::mix(float2(-set.arch * metal::abs(rank), rank), ringed, set.gathering) + set.scatter * (own.xy - 0.5F));
+                const float2 center = float2(set.lag, 0.0F) + set.spacing * (metal::mix(float2(-set.arch * metal::abs(rank), rank), ringed, set.gathering) + set.scatter * (own.xy - 0.5F));
                 return own.w >= set.closed && metal::distance(way, center) < reach
                            ? grown(held, group.apart(skin) - center, living * lognormal(set.radius_spread, metal::min(normal_quantile(own.z), largest)))
                            : held;
@@ -287,7 +288,7 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
 inline auto material_hide::operator()(const Surface_state held) const -> Surface_state {
     const Skin_place skin = anatomy.mapped(held.stock, branch(seed, 0U));
     const Follicle_relief hairs = fold(Steps<material_follicle_kinds>(), Follicle_relief{skin.along, skin.across}, [&](const uint kind, const Follicle_relief before) {
-        return follicles[kind].members > 0U && follicles[kind].groups.laid() ? sample_follicles(follicles[kind], skin, before, branch(seed, 1U + kind)) : before;
+        return follicles[kind].members > 0U && follicles[kind].groups.laid() ? sample_follicles(follicles[kind], skin, before, branch(seed, 1U), kind) : before;
     });
     const Skin_place turned = skin.drawn(hairs.along, hairs.across);
     const Crease_relief cells = grain.formed() ? sample_grain_pattern(grain, turned) : Crease_relief{};

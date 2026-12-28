@@ -221,7 +221,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 40, "system": { "crust": { "crystal": 0.003, "crumble": 0.12 }, "scaling": { "shedding": { "age": 0 } }, "outer": { "goethite": { "matter": { "sealing": 30 } } } } }
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 40, "system": { "crust": { "crystal": 0.003, "crumble": 0.12 }, "shedding": { "age": 0 }, "outer": { "goethite": { "matter": { "sealing": 30 } } } } }
         ]
     },
     {

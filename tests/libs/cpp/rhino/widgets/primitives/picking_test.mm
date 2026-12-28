@@ -11,8 +11,8 @@
 #include <vector>
 
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/primitives/picking.hpp"
 #include "rhino_host/evaluated_list.hpp"
 #include "rhino_host/top_view.hpp"

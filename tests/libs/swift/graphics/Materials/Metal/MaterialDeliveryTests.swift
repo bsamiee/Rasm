@@ -88,9 +88,9 @@ extension MaterialBake {
         folder = try Delivery.files ?? TemporaryFolder.current.url
     }
 
-    @Test func aDesignOpensAgainWithNoDifference() throws {
+    @Test func aDesignOpensAgainWithNoDifference() async throws {
         let url = folder.appending(component: "brick.json")
-        try design.write(to: url)
+        try await design.write(to: url)
         let changes = try MaterialDesign(contentsOf: url, in: library).changes(from: design)
         #expect(changes == [])
     }

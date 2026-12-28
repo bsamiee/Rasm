@@ -14,7 +14,6 @@
 #include <utility>
 #include <vector>
 
-#include "hosts.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
@@ -24,9 +23,10 @@
 #include "rhino/slot_map.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
+#include "scenes.h"
 
 namespace rhino::viewport {
 

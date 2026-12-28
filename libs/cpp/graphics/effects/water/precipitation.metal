@@ -270,12 +270,12 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     };
 
     constexpr uint most_sources = 4096U;
-    constexpr uint gathered_levels = 7U;
+    constexpr uint most_across = 64U;
     const uint2 position = grid_position();
     const shading_camera_view seen = frame.seen;
-    const uint levels = light.get_num_mip_levels();
-    const uint level = metal::subsat(levels, gathered_levels);
-    const uint2 sources = texture_extent(light, level);
+    const float2 extent = float2(texture_extent(light));
+    const float wide = metal::max(metal::exp2(metal::ceil(metal::log2(metal::max(extent.x, extent.y) / float(most_across)))), 1.0F);
+    const uint2 sources = uint2(metal::max(extent / wide, 1.0F));
     const auto toward = [&](const float2 texel) { return world_ray(seen, texel * extent_of(seen.camera.lens) / float2(sources)).direction; };
     const float3 sight = world_ray(whole, shading::sample_position(position) * extent_of(whole.camera.lens) / float2(texture_extent(refracted))).direction;
     const Gathered found = fold(Steps<most_sources>(sources.x * sources.y), Gathered{}, [&](const uint index, const Gathered held) {
@@ -285,10 +285,10 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
         const float solid_angle = metal::length(metal::cross(toward(middle + float2(1.0F, 0.0F)) - direction, toward(middle + float2(0.0F, 1.0F)) - direction));
         const float cosine = metal::dot(direction, sight);
         const float2 share = solid_angle * float2(Water_sphere::mirrored(cosine) + Water_sphere::refracted(cosine), flake_scattered(cosine));
-        const float4 color = light.read(source, level);
+        const float4 color = seen_wide(light, scene_light, middle / float2(sources), wide, 4U);
         return present(share) ? Gathered{held.refracted + share.x * color, held.diffused + share.y * color, held.seen + share} : held;
     });
-    const float4 mean = light.read(uint2(0U), levels - 1U);
+    const float4 mean = seen_wide(light, scene_light, float2(0.5F), metal::max(extent.x, extent.y));
     const auto around = [&](const float4 gathered, const float share, const float solid_angle) {
         const auto lit = [&] { return gathered + metal::max(1.0F - share, 0.0F) * float4(shading::Environment{frame.surroundings}.radiance(sight, solid_angle), 1.0F); };
         return metal::is_null_texture(frame.surroundings.radiance) ? safe_div(gathered, float4(share), mean) : lit();

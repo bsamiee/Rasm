@@ -199,7 +199,7 @@ extension ImageWarp {
         return Encoded(sampling: stated, moments: joined, bytes: Array(head.bytes), reads: head.reads + chains.flatMap(\.reads))
     }
 
-    private var constants: FunctionConstants {
+    private var constants: [Int: FunctionConstantValue] {
         let kinds = moments.joined().reduce(0 as UInt32) { kinds, map in kinds | 1 << map.kind.rawValue }
         let isFollowing = !members.isEmpty || moments.joined().contains(where: \.isFollowing)
         return [Int(warp_constant_kinds): .uint32(kinds), Int(warp_constant_followed): .bool(isFollowing)]
@@ -223,7 +223,7 @@ extension ImageWarp {
         _ = try targets.map { output throws(RenderingError) in try ImageGPU.match(Array(targets.prefix(1)).filter { $0 !== output }, output, sampling: encoded.reads + pictures) }
         let contents = planes.enumerated().reduce(0 as UInt32) { held, plane in held | plane.element.content.rawValue << UInt32(4 * plane.offset) }
         var constants = constants
-        constants.set(.uint32(contents), at: Int(warp_constant_contents))
+        constants[Int(warp_constant_contents)] = .uint32(contents)
         let bindings: [Pass.Binding: Pass.Argument] = [
             .texture(0): .textures(targets + repeatElement(nil, count: most - targets.count)), .buffer(0): encoded.argument,
             .buffer(1): .array(frames, accesses: pictures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) })

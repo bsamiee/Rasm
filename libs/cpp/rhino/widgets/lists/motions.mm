@@ -18,9 +18,9 @@
 #include <vector>
 
 #include "data/outcomes/overloaded.hpp"
+#include "display_lists.h"
+#include "display_lists.hpp"
 #include "evaluations.hpp"
-#include "lists.h"
-#include "lists.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/geometry.h"
 #include "rhino/widgets/drawing/views.hpp"

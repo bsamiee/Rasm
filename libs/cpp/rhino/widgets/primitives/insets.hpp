@@ -7,7 +7,7 @@
 #include <optional>
 
 #include "rhino/errors.hpp"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/text/labels.hpp"
 

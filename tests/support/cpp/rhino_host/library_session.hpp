@@ -26,7 +26,7 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/session.h"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/display_lists.h"
 
 namespace test {
 

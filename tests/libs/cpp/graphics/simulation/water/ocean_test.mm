@@ -33,9 +33,18 @@ using test::simulation::World;
 constexpr auto side = 32U;
 
 auto blown(float speed) -> simulation_ocean_sea {
-    auto sea = simulation_ocean_sea_breeze;
-    sea.wind.velocity = {speed, 0.0F, 0.0F};
-    return sea;
+    return {
+        .wind = {.velocity = {speed, 0.0F, 0.0F}},
+        .fetch = 2e5F,
+        .depth = 80.0F,
+        .peak_enhancement = 3.3F,
+        .narrowness = 1.0F,
+        .opposing = 1.0F,
+        .tension = 0.073F,
+        .choppiness = 0.9F,
+        .shortest = 0.05F,
+        .seed = 1U
+    };
 }
 
 auto summed(const std::vector<std::array<float, 4>>& texels, std::size_t lane, double power = 1.0) -> double {

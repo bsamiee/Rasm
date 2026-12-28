@@ -104,6 +104,16 @@
             ],
             "drawn_in": 0.2
         },
+        "lattice": {
+            "base": "cable",
+            "synonyms": ["trellis stitch", "diamond cable"],
+            "source": "The aran above in a lattice: cords of two stitches that swing to either side over purl and meet. The pattern is an example",
+            "chart": { "stitches": [{ "purled": 16383903 }], "wales": 24 },
+            "cables": [
+                { "wales": 1, "first": 5, "courses": 14, "lift": 1.0, "wander": 5.0, "returning": 28 },
+                { "wales": 1, "first": 17, "courses": 14, "lift": -1.0, "wander": -5.0, "returning": 28 }
+            ]
+        },
         "fishermans_rib": {
             "source": "Aran weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). A tuck on every second stitch, changing sides each course",
             "yarn": { "base": "aran", "color": [0.09, 0.13, 0.17] },

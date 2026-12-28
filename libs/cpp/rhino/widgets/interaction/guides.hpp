@@ -30,8 +30,8 @@
 #include "rhino/guides.h"
 #include "rhino/identities.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 
 namespace rhino::widgets {

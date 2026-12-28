@@ -42,7 +42,7 @@
 #include "rhino/widgets/interaction/gestures.hpp"
 #include "rhino/widgets/interaction/guides.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/display_lists.h"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;

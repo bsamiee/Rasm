@@ -78,8 +78,8 @@ public import Rendering
         defer { withExtendedLifetime((library, arena)) {} }
         let records = unsafe entries.map { entry in
             unsafe material_search_entry(
-                name: arena.copy(entry.name.utf8CString), terms: arena.buffer(entry.terms.map { term in unsafe arena.copy(term.utf8CString) }), term_count: entry.terms.count,
-                text: entry.design.map { design in unsafe arena.copy(design.utf8CString) })
+                name: arena.text(entry.name), terms: arena.buffer(entry.terms.map { term in unsafe arena.text(term) }), term_count: entry.terms.count,
+                text: entry.design.map { design in unsafe arena.text(design) })
         }
         let made = try unsafe library.runtime.made { search, error in unsafe library.runtime.search_create(library.handle, arena.buffer(records), records.count, search, error) }
         self.library = library

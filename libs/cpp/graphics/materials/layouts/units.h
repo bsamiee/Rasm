@@ -89,9 +89,13 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     simd_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of a unit, which the bond counts, 0 for one undivided piece");
     simd_float2 joint PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between units beside each other and between units above each other, where a joint of the bond states none")
         USUAL(0.0F, 0.02F);
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of that gap where nothing fills it") USUAL(0.002F, 0.05F);
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of that gap where nothing fills it. A gap deeper than the breadth of its units runs through the wall, and nothing fills it")
+        USUAL(0.002F, 0.05F);
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the pattern counterclockwise on its wall, an arch in it staying upright");
-    float breadth PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Depth of a unit into its wall, 0 for half its length less a joint, as a header needs");
+    float breadth PARAMETER(parameter_unit_meter,
+        0.0F,
+        100.0F,
+        "Depth of a unit into its wall, 0 for half its length less a joint, as a header needs. Gaps as deep as a breadth stated here leave air behind the unit, so a hole goes through it");
     material_bond bond MEANING("Courses, leaves, drawings or outlines the units are laid in, none for one undivided piece");
     material_arch arch MEANING("Segmental or semicircular ring cut into the surrounding pattern");
 
@@ -525,6 +529,7 @@ struct Unit_layout {
             .own = own,
             .distortion = distortion,
             .rise = unit.projection,
+            .depth = units.breadth > 0.0F ? units.breadth : INFINITY,
             .course = grid.pitch.y,
             .address = int3(unit.address),
             .quarters = unit.quarters,
@@ -931,6 +936,10 @@ inline auto material_units::batch(const material_lot_rows from, const uint eleme
     return unit.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(unit.surface, unit.surface.opacity * shape_coverage(-unit.unit.opening).value * solid));
 }
 
+MEANING("Whether the gap beside a unit runs through the wall, so that no mortar holds in it") static inline auto runs_through(const Surface_state held) -> bool {
+    return held.unit.opening.value + held.edge.value <= 0.0F;
+}
+
 [[gnu::always_inline]] static inline auto site_in_view(const Surface_state held) -> Surface_location {
     const Dual<2> worn = held.surroundings.worn;
     return worn.value > 0.0F ? sunk(held.site, worn) : held.site;
@@ -1014,13 +1023,17 @@ template <typename Distort>
         const Dual<2> gap = joined ? beside + max(neighbor.edge, 0.0F) : Dual<2>();
         const Dual<2> toward = gap.value > 0.0F ? min(beside / gap, 0.5F) : Dual<2>();
         const Dual<2> rise = joined ? mix(unit.face, neighbor.face, toward) : unit.face;
-        const Surface_unit own = with<&Surface_unit::opening>(unit.laid, min(min(opening.aperture, -outside), found.opening));
+        const material_joint_width parting = row_at(bond.joints, pair.first.side);
+        const float gap_depth = parting.depth > 0.0F ? parting.depth : depth;
+        const float thickness = breadth > 0.0F && gap_depth >= breadth ? breadth : held.surface.thickness;
+        const Dual<2> beyond = breadth > 0.0F && gap_depth > breadth ? -outline : Dual<2>(INFINITY);
+        const Surface_unit own = with<&Surface_unit::opening>(unit.laid, min(min(min(opening.aperture, -outside), found.opening), beyond));
         const Surface_unit beside_own = with<&Surface_unit::neighbor, &Surface_unit::neighbor_center, &Surface_unit::neighbor_half_extent, &Surface_unit::neighbor_along>(
             own, neighbor.laid.own, neighbor.laid.center, neighbor.laid.half_extent, neighbor.laid.along);
-        const material_joint_width parting = row_at(bond.joints, pair.first.side);
         const auto chips = with<&material_chipping::share>(edge.chips, metal::min(edge.chips.share / metal::max(pair.first.distortion.soundness, FLT_MIN), 0.9F));
         const Chipped chip = chips.lost(pair.first.corner.distance(), unit_coverage(outline), unit.stock, own.own.element);
-        return broken_off(held.with<&Surface_state::stock,
+        return broken_off(held.with<&Surface_state::surface,
+                                  &Surface_state::stock,
                                   &Surface_state::period,
                                   &Surface_state::edge,
                                   &Surface_state::bed,
@@ -1031,12 +1044,13 @@ template <typename Distort>
                                   &Surface_state::lot,
                                   &Surface_state::wear,
                                   &Surface_state::corner,
-                                  &Surface_state::unit>(unit.stock,
+                                  &Surface_state::unit>(with<&metal_surface_properties::thickness>(held.surface, thickness),
+                                  unit.stock,
                                   Pattern_period(float2(0.0F), held.period.stretch),
                                   outline,
                                   held.height + rise,
                                   gap,
-                                  parting.depth > 0.0F ? parting.depth : depth,
+                                  gap_depth,
                                   own.own.element,
                                   row_named<&material_unit_kind::name>(bond.kinds, own.own.kind),
                                   own.own.lot,

@@ -56,8 +56,8 @@ typedef struct SUBJECT(motion) simulation_ocean_sea {
     float repeat PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time after which the sea starts again, 0 for never");
     float tile PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a square the whole sea repeats over, as a texture on a model does, 0 for never. Waves longer than it are left out");
     uint32_t seed SEED("Draw of the waves. The same draw grows and turns with the wind");
-    uint32_t swell_count PARAMETER(parameter_unit_one, 0, simulation_ocean_most_swells, "Swells of other winds that arrive");
-    uint32_t gain_count PARAMETER(parameter_unit_one, 0, simulation_ocean_most_gains, "Points of the gains, 0 for 1 at every wavelength");
+    uint32_t swell_count COUNTS("swells");
+    uint32_t gain_count COUNTS("gains");
     simulation_ocean_swell swells[simulation_ocean_most_swells];
     simulation_ocean_gain gains MEANING("Points by growing wavelength, straight between them over its logarithm and level past the ends")[simulation_ocean_most_gains];
 } simulation_ocean_sea;
@@ -135,23 +135,6 @@ typedef struct simulation_foam_planes {
 #pragma clang assume_nonnull end
 
 #endif
-
-// --- [PRESETS]
-
-PRESET simulation_ocean_sea simulation_ocean_sea_breeze = {
-    .wind = {.velocity = {7.0F, 0.0F, 2.5F}, .roughness = 0.0002F},
-    .fetch = 200000.0F,
-    .depth = 80.0F,
-    .peak_enhancement = 3.3F,
-    .narrowness = 1.0F,
-    .opposing = 1.0F,
-    .tension = 0.073F,
-    .choppiness = 0.9F,
-    .shortest = 0.05F,
-    .seed = 1U
-};
-
-PRESET simulation_foam simulation_foam_whitecaps = {.window = {.size = 120.0F, .rings = 4U}, .breaking = {0.35F, 0.9F}, .drift = {0.15F, 0.05F}, .half_life = 4.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

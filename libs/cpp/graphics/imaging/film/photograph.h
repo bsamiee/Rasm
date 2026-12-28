@@ -74,7 +74,8 @@ typedef struct SUBJECT(tone) Film_photograph {
     Film_exposure exposure;
     double seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time of the shot at which the frame is seen");
     int32_t first MEANING("Number the first frame of the shot has on the strip");
-    float starting PARAMETER(parameter_unit_stop, -4.0F, 4.0F, "Exposure of the first frame of the shot over the others, as the camera comes up to speed. Each frame after it is over by a quarter of the one before")
+    float starting PARAMETER(
+        parameter_unit_stop, -4.0F, 4.0F, "Exposure of the first frame of the shot over the others, as the camera comes up to speed. Each frame after it is over by a quarter of the one before")
         USUAL(0.0F, 1.0F);
     const imaging_film_stop* _Nullable stop MEANING("Film that sticks in the projector, null for film that runs through. The frame stands there and creeps on");
     const Imaging_film_burn* _Nullable burn MEANING("What the lamp does to the film that sticks there, null for a frame that only stands still");

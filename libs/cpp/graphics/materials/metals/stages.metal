@@ -5,7 +5,6 @@
 #include "heat.h"
 #include "mail.h"
 #include "pattern_welding.h"
-#include "protective_paint.h"
 #include "sheet.h"
 #include "solidification.h"
 

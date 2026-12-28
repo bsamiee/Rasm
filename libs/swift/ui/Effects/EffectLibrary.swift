@@ -11,8 +11,8 @@ internal import SwiftUI
 
 public enum EffectLibrary: Sendable {
     public enum Pipeline: Hashable, Sendable {
-        case compute(String, constants: FunctionConstants = [:])
-        case render(vertex: String, fragment: String, blend: PipelineBlendMode = .disabled, vertexConstants: FunctionConstants = [:])
+        case compute(String, constants: [Int: FunctionConstantValue] = [:])
+        case render(vertex: String, fragment: String, blend: PipelineBlendMode = .disabled, vertexConstants: [Int: FunctionConstantValue] = [:])
     }
 
     private enum Filter<Owner> {}
@@ -54,13 +54,13 @@ public enum EffectLibrary: Sendable {
         return renderer
     }
 
-    internal static func computePipeline(_ kernel: String, device: any MTLDevice, constants: FunctionConstants = [:]) throws(RenderingError) -> any MTLComputePipelineState {
+    internal static func computePipeline(_ kernel: String, device: any MTLDevice, constants: [Int: FunctionConstantValue] = [:]) throws(RenderingError) -> any MTLComputePipelineState {
         try pipelineLibrary(on: device).prepared(ComputeRequest(kernel, constants: constants))
     }
 
     // --- [ENCODING]
 
-    internal static func pass(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], constants: FunctionConstants = [:], grid: Pass.Grid? = nil) -> Pass {
+    internal static func pass(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], constants: [Int: FunctionConstantValue] = [:], grid: Pass.Grid? = nil) -> Pass {
         Pass(function, bindings: Pass.bindings(textures, buffers: buffers), library: .bundle(bundle), constants: constants, grid: grid)
     }
 
