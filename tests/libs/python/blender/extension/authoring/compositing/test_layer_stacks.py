@@ -28,6 +28,7 @@ from rasm.compositing.stacks.looks import Look
 from rasm.compositing.stacks.store import SceneStacks
 from rasm.datablocks.animation import animated_paths, sample
 from rasm.datablocks.rna.values import parse_length
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import display_view
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed
@@ -235,7 +236,7 @@ def test_twelve_layers_keep_values_and_keyframes_through_edits_undo_and_a_reopen
     stack = settled(SceneStacks(SceneEffects(scene, CATALOG, STUDIO)).add(LayerStack(layers)))
     strength = settled(stack.effect("glare_1").bind(lambda glare: glare.input("strength")))
     for frame, value in ((1, 0.0), (240, 2.0)):
-        strength.value = value
+        settled(write(strength, {"value": value}))
         assert strength.keyframe_insert("value", frame=frame)
     scene.frame_set(scene.frame_end)
 
