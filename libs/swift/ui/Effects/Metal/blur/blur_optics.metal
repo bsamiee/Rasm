@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "effect.h"
 #include "graphics/effects/blur.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/filters/convolution.h"
@@ -9,12 +8,13 @@
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
-#include "surface.h"
+#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+template <typename Layer>
 struct Layer_picture {
-    Layer_site at;
+    Layer_site<Layer> at;
 
     auto position() const -> float2 { return at.site.position; }
 
@@ -45,30 +45,40 @@ struct Layer_picture {
     }
 
     template <typename Color>
-    auto resolved(const bool active, const Color color) const -> half4 {
+    auto resolved(const bool active, const Color color) const -> float4 {
         return active ? at.site.shown(color()) : at.center();
     }
 };
 
+template <typename Layer>
+Layer_picture(Layer_site<Layer>) -> Layer_picture<Layer>;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto linear_taps(const Layer_site at, const shader_blur_edge edge) { return Layer_picture{at}.taps(edge); }
+template <typename Layer>
+[[gnu::always_inline]] static inline auto linear_taps(const Layer_site<Layer> at, const shader_blur_edge edge) {
+    return Layer_picture{at}.taps(edge);
+}
 
 template <typename Record>
 struct Layer_blur {
     Record record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 { return blurred(record, Layer_picture{at}); }
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
+        return blurred(record, Layer_picture{at});
+    }
 };
 
 struct Backdrop_blur {
     shader_backdrop_blur record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
-        const half4 color = blurred(record, Layer_picture{at});
-        const bool sdr = transferred(at.site.encoding) && metal::all(color.rgb >= 0.0H) && metal::all(color.rgb <= color.a);
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
+        const float4 color = blurred(record, Layer_picture{at});
+        const bool sdr = transferred(at.site.encoding) && metal::all(color.rgb >= 0.0F) && metal::all(color.rgb <= color.a);
         const float3 lift = pixel_sequence(at.site.position, at.site.pixel).triple(0U) - 0.5F;
-        return sdr ? half4(quantized_associated(float4(color), float(UCHAR_MAX), lift, [](const float3 code) { return srgb_decoded(code); })) : color;
+        return sdr ? quantized_associated(color, float(UCHAR_MAX), lift, [](const float3 code) { return srgb_decoded(code); }) : color;
     }
 };
 
@@ -77,8 +87,9 @@ struct Backdrop_blur {
 struct Kuwahara {
     shader_kuwahara record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
-        const half4 center = at.center();
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
+        const float4 center = at.center();
         const float radius = metal::abs(varied(record.radius, at, [&] { return center; }));
         const auto painted = [&] {
             const auto tap = [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); };
@@ -97,15 +108,16 @@ struct Kuwahara {
             const metal::float2x2 reach(radius * stretch * flow.along, radius / stretch * float2(-flow.along.y, flow.along.x));
             return at.site.shown(brushed(Steps<shader_kuwahara_pairs>(), tap, at.site.linear(center), reach, record.sharpness));
         };
-        return radius >= 0.75F * at.site.pixel && center.a > 0.0H ? painted() : center;
+        return radius >= 0.75F * at.site.pixel && center.a > 0.0F ? painted() : center;
     }
 };
 
 struct Sharpen {
     Adaptive_sharpen_parameters record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
-        const half4 center = at.center();
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
+        const float4 center = at.center();
         const float4 sharpened = adaptively_sharpened(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); });
         return at.site.shown(sharpened);
     }
@@ -116,7 +128,8 @@ struct Sharpen {
 struct Starburst {
     shader_diffraction record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const auto sample = linear_taps(at, shader_blur_edge_transparent);
         const device float4* const profile = at.site.items<float4>();
         const float4 center = sample(at.site.position, 1.0F)[0];
@@ -138,11 +151,11 @@ struct Starburst {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("kawase_blur", SwiftUI::Layer, Layer_blur<shader_kawase_blur>);
-INSTANTIATE_EFFECT("field_blur", SwiftUI::Layer, Layer_blur<shader_field_blur>);
-INSTANTIATE_EFFECT("backdrop_blur", SwiftUI::Layer, Backdrop_blur);
-INSTANTIATE_EFFECT("directional_blur", SwiftUI::Layer, Layer_blur<shader_directional_blur>);
-INSTANTIATE_EFFECT("bokeh_blur", SwiftUI::Layer, Layer_blur<shader_bokeh_blur>);
-INSTANTIATE_EFFECT("kuwahara", SwiftUI::Layer, Kuwahara);
-INSTANTIATE_EFFECT("sharpen", SwiftUI::Layer, Sharpen);
-INSTANTIATE_EFFECT("diffraction", SwiftUI::Layer, Starburst);
+INSTANTIATE_NAMED_VIEW("kawase_blur", Layer_blur<shader_kawase_blur>);
+INSTANTIATE_NAMED_VIEW("field_blur", Layer_blur<shader_field_blur>);
+INSTANTIATE_NAMED_VIEW("backdrop_blur", Backdrop_blur);
+INSTANTIATE_NAMED_VIEW("directional_blur", Layer_blur<shader_directional_blur>);
+INSTANTIATE_NAMED_VIEW("bokeh_blur", Layer_blur<shader_bokeh_blur>);
+INSTANTIATE_NAMED_VIEW("kuwahara", Kuwahara);
+INSTANTIATE_NAMED_VIEW("sharpen", Sharpen);
+INSTANTIATE_NAMED_VIEW("diffraction", Starburst);

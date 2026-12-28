@@ -1,17 +1,18 @@
 #include <metal_stdlib>
 
-#include "effect.h"
 #include "graphics/effects/warp.h"
 #include "graphics/imaging/warping/coordinate_maps.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+template <typename Layer>
 struct Layer_sampler {
-    Layer_site at;
+    Layer_site<Layer> at;
     float2 extent;
 
     auto operator()(const Map_parameters map, const float2 point) const -> float4 {
@@ -25,20 +26,21 @@ struct Layer_sampler {
     }
 };
 
+template <typename Layer>
+Layer_sampler(Layer_site<Layer>, float2) -> Layer_sampler<Layer>;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SAMPLING]
 
-[[gnu::always_inline]] static inline auto layer_sample_site(const Layer_site at, const float2 point) -> Site {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto layer_sample_site(const Layer_site<Layer> at, const float2 point) -> Site {
     return {at.site.bounds, at.site.bounds.xy + point, at.site.pixel, at.site.encoding, at.site.image};
 }
 
-[[gnu::always_inline]] static inline auto layer_frame(const Layer_site at, const thread float4* poses = nullptr) -> Warp_domain {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto layer_frame(const Layer_site<Layer> at, const thread float4* poses = nullptr) -> Warp_domain {
     return {at.site.extent(), at.site.extent(), at.site.pixel, nullptr, {}, poses};
-}
-
-[[gnu::always_inline]] static inline auto strength_at(const Applied_coverage limit, const Layer_site at, const Site place) -> float {
-    return limit.varies() ? limit_amount(limit.record, with<&Site::image>(place, limit.mask), [&] { return at.clamped(place.position); }) : limit.amount;
 }
 
 // --- [DISPLACEMENT]
@@ -61,17 +63,18 @@ struct Layer_sampler {
 struct Warp {
     shader_varying share;
 
-    template <
+    template <typename Layer,
+        typename Read,
         typename Maps =
             Coordinate_map_visitor<uint(warp_map_limit), Map_parameters, Planar_map_parameters, Reprojection_map_parameters, Displacement_map_parameters, Polar_map_parameters, Shaken_map_parameters>>
-    [[gnu::always_inline]] auto sample_displaced(const Layer_site at, const Applied_coverage limit) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at, const Effect_mask<Read> mask) const -> float4 {
         const float2 middle = at.site.position - at.site.bounds.xy;
         const auto measured = [&](const float2 point) {
             const Site place = layer_sample_site(at, point);
-            const float amount = metal::all(point == middle) ? limit.amount : strength_at(limit, at, place);
+            const float amount = metal::all(point == middle) ? mask.amount : mask(place.position);
             return amount == 0.0F || share.value == 0.0F ? 0.0F : amount * (share.least == 1.0F ? share.value : varied(share, place, [&] { return at.clamped(place.position); }));
         };
-        const bool varying = share.value != 0.0F && (limit.varies() || (share.least != 1.0F && limit.amount != 0.0F && share.coverage.kind != shader_coverage_kind_constant));
+        const bool varying = share.value != 0.0F && (mask.varies || (share.least != 1.0F && mask.amount != 0.0F && share.coverage.kind != shader_coverage_kind_constant));
         const device uchar* const maps = at.site.payload;
         const device uchar* const first = maps + sizeof(metal_step_header);
         const device uchar* const end = next_record(maps);
@@ -126,7 +129,8 @@ struct Warp {
 struct Displacement {
     shader_displacement record;
 
-    [[gnu::always_inline]] auto sample_displaced(const Layer_site at, const Applied_coverage limit) const -> half4 {
+    template <typename Layer, typename Read>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at, const Effect_mask<Read> mask) const -> float4 {
         constexpr Map_parameters mirrored{coordinate_map_code_displacement, metal_sampling_code_linear, metal_wrap_mode_code_mirror, metal_wrap_mode_code_mirror, 3};
         const auto height = [&](const float2 tap) __attribute__((always_inline)) {
             const Site place = layer_sample_site(at, tap);
@@ -134,11 +138,11 @@ struct Displacement {
             return record.photographic != 0U ? straight_luma(at.site.linear(color())) : covered(record.map, place, color);
         };
         const auto trace = [&](const float2 point) { return float3(point + metal::clamp(relief_slope(height, point, record.radius) / relief_slope_gain, -1.0F, 1.0F) * record.strength, 1.0F); };
-        const auto measured = [&](const float2 tap) { return strength_at(limit, at, layer_sample_site(at, tap)); };
+        const auto measured = [&](const float2 tap) { return mask(at.site.bounds.xy + tap); };
         const Layer_sampler picture{at, at.site.extent()};
         const float2 point = at.site.position - at.site.bounds.xy;
-        const Warp_footprint footprint{mirrored, layer_frame(at), point, trace(point), limit.amount, limit.varies()};
-        const auto refine = [&](const float3 estimate, const float2 tap) { return limit.varies() ? trace(tap) : estimate; };
+        const Warp_footprint footprint{mirrored, layer_frame(at), point, trace(point), mask.amount, mask.varies};
+        const auto refine = [&](const float3 estimate, const float2 tap) { return mask.varies ? trace(tap) : estimate; };
         const auto shade = [&](const float3 seen, const float2, const float) { return picture(mirrored, seen.xy); };
         return at.site.shown(footprint.filtered<2U * uint(mirrored.reach) + 1U>(trace, measured, refine, shade));
     }
@@ -149,8 +153,9 @@ struct Displacement {
 struct Ripple {
     shader_ripple record;
 
-    [[gnu::always_inline]] auto sample_displaced(const Layer_site at, const Applied_coverage limit) const -> half4 {
-        const float share = limit.amount;
+    template <typename Layer, typename Read>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at, const Effect_mask<Read> mask) const -> float4 {
+        const float share = mask.amount;
         const float2 position = at.site.position - at.site.bounds.xy;
         const auto waves = at.site.items<shader_ripple_wave>();
         const auto waved = [&](const shader_ripple_wave wave) {
@@ -161,7 +166,7 @@ struct Ripple {
         };
         const float3 ripple = fold(Steps<shader_ripple_most_waves>(record.count), float3(0.0F), [&](const uint index, const float3 sum) { return sum + waved(waves[index]); });
         const float2 seen = at.site.position - share * ripple.xy;
-        const half4 color = record.pinned != 0U ? at.clamped(seen) : at.sample(seen);
+        const float4 color = record.pinned != 0U ? at.clamped(seen) : at.sample(seen);
         return lit_surface(at.site.encoding, color, float3(share * ripple.z));
     }
 };
@@ -169,7 +174,8 @@ struct Ripple {
 struct Emboss {
     shader_emboss record;
 
-    auto operator()(const thread Layer_site& at) const -> half4 {
+    template <typename Layer>
+    auto operator()(const thread Layer_site<Layer>& at) const -> float4 {
         const auto relief = [&] {
             const float2 shift = record.facing * record.radius;
             const auto height = [&](const float2 point) { return at.site.linear(at.clamped(point)); };
@@ -178,18 +184,21 @@ struct Emboss {
             return record.strength * (straight_luma(high) - straight_luma(low)) * metal::min(high.a, low.a);
         };
         const float shading = record.radius > 0.0F && record.strength != 0.0F ? relief() : 0.0F;
-        const half4 source = at.center();
+        const float4 source = at.center();
         const auto shaded = [&] { return at.site.shown(map_unpremultiplied(at.site.linear(source), [&](const float3 rgb) { return metal::mix(rgb, record.midpoint, record.gray) + shading; })); };
-        return source.a > 0.0H && (shading != 0.0F || record.gray > 0.0F) ? shaded() : source;
+        return source.a > 0.0F && (shading != 0.0F || record.gray > 0.0F) ? shaded() : source;
     }
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("warp", SwiftUI::Layer, Warp);
-INSTANTIATE_IMAGE_EFFECT("displacement", SwiftUI::Layer, Displacement);
-INSTANTIATE_IMAGE_EFFECT("ripple", SwiftUI::Layer, Ripple);
-INSTANTIATE_IMAGE_EFFECT("emboss", SwiftUI::Layer, Emboss);
+INSTANTIATE_NAMED_VIEW("warp", Warp);
+INSTANTIATE_NAMED_VIEW("displacement", Displacement);
+INSTANTIATE_NAMED_EFFECT("image_displacement", Displacement);
+INSTANTIATE_NAMED_VIEW("ripple", Ripple);
+INSTANTIATE_NAMED_EFFECT("image_ripple", Ripple);
+INSTANTIATE_NAMED_VIEW("emboss", Emboss);
+INSTANTIATE_NAMED_EFFECT("image_emboss", Emboss);
 
 [[kernel]] void warp_strength(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> source [[texture(1)]],
@@ -200,7 +209,7 @@ INSTANTIATE_IMAGE_EFFECT("emboss", SwiftUI::Layer, Emboss);
     constant shader_limit& limit [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const auto color = [&] { return source.read(pixel); };
-    const Site site = texture_sample_site(pixel, texture_extent(output), frame, image);
+    const Site site = texture_site(pixel, texture_extent(output), frame, image);
     const float amount = limit_amount(limit, with<&Site::image>(site, mask), color);
     const float level = amount <= 0.0F ? 0.0F : amount * (strength.least == 1.0F ? strength.value : varied(strength, site, color));
     output.write(float4(metal::fma(0.5F, level, 0.5F), amount, 0.0F, 0.0F), pixel);
@@ -217,7 +226,7 @@ INSTANTIATE_IMAGE_EFFECT("emboss", SwiftUI::Layer, Emboss);
     const uint2 pixel = grid_position();
     const auto moved = [&] {
         const float4 color = picture.read(pixel);
-        const auto joined = [&] { return blended(frame.encoding, source.read(pixel), convert_display_encoding(color, picture_encoding, frame.encoding), blending); };
+        const auto joined = [&] { return effect_mixed(frame.encoding, blending, source.read(pixel), convert_display_encoding(color, picture_encoding, frame.encoding), 1.0F); };
         return replaces(blending.mode) ? convert_display_encoding(color, picture_encoding, destination) : convert_display_encoding(joined(), frame.encoding, destination);
     };
     output.write(strength.read(pixel).g > 0.0F ? moved() : convert_display_encoding(source.read(pixel), frame.encoding, destination), pixel);

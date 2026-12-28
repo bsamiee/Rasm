@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "effect.h"
 #include "graphics/effects/background.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/shading/color/perceptual.h"
@@ -10,6 +9,7 @@
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
+#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -313,7 +313,7 @@ template <typename Pattern>
 struct Backdrop {
     Pattern pattern;
 
-    auto operator()(const Site at) const -> half4 { return at.shown(premultiply(pattern(at))) * at.color.a; }
+    auto operator()(const Site at) const -> float4 { return at.shown(premultiply(pattern(at))) * at.color.a; }
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -328,12 +328,21 @@ struct Backdrop {
     output.write(half4(half(metal::max(strap.x, strap.y) * girih.record.relief), 0.0H, 0.0H, 1.0H), pixel);
 }
 
-INSTANTIATE_IMAGE_EFFECT("color_field", half4, Backdrop<Color_field>);
-INSTANTIATE_IMAGE_EFFECT("girih", half4, Backdrop<Girih>);
-INSTANTIATE_IMAGE_EFFECT("studio", half4, Backdrop<Studio>);
-INSTANTIATE_IMAGE_EFFECT("aurora", half4, Backdrop<Aurora>);
-INSTANTIATE_IMAGE_EFFECT("silk", half4, Backdrop<Silk>);
-INSTANTIATE_IMAGE_EFFECT("light_threads", half4, Backdrop<Threads>);
-INSTANTIATE_IMAGE_EFFECT("hex_pulse", half4, Backdrop<Hex_pulse>);
-INSTANTIATE_IMAGE_EFFECT("truchet", half4, Backdrop<Truchet>);
-INSTANTIATE_IMAGE_EFFECT("layered_ridges", half4, Backdrop<Ridges>);
+INSTANTIATE_NAMED_VIEW("color_field", Backdrop<Color_field>);
+INSTANTIATE_NAMED_EFFECT("image_color_field", Backdrop<Color_field>);
+INSTANTIATE_NAMED_VIEW("girih", Backdrop<Girih>);
+INSTANTIATE_NAMED_EFFECT("image_girih", Backdrop<Girih>);
+INSTANTIATE_NAMED_VIEW("studio", Backdrop<Studio>);
+INSTANTIATE_NAMED_EFFECT("image_studio", Backdrop<Studio>);
+INSTANTIATE_NAMED_VIEW("aurora", Backdrop<Aurora>);
+INSTANTIATE_NAMED_EFFECT("image_aurora", Backdrop<Aurora>);
+INSTANTIATE_NAMED_VIEW("silk", Backdrop<Silk>);
+INSTANTIATE_NAMED_EFFECT("image_silk", Backdrop<Silk>);
+INSTANTIATE_NAMED_VIEW("light_threads", Backdrop<Threads>);
+INSTANTIATE_NAMED_EFFECT("image_light_threads", Backdrop<Threads>);
+INSTANTIATE_NAMED_VIEW("hex_pulse", Backdrop<Hex_pulse>);
+INSTANTIATE_NAMED_EFFECT("image_hex_pulse", Backdrop<Hex_pulse>);
+INSTANTIATE_NAMED_VIEW("truchet", Backdrop<Truchet>);
+INSTANTIATE_NAMED_EFFECT("image_truchet", Backdrop<Truchet>);
+INSTANTIATE_NAMED_VIEW("layered_ridges", Backdrop<Ridges>);
+INSTANTIATE_NAMED_EFFECT("image_layered_ridges", Backdrop<Ridges>);

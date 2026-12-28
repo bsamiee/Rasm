@@ -1,18 +1,13 @@
 #include <metal_stdlib>
 
-#include "effect.h"
 #include "graphics/effects/blur.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/distance_transform.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/filter.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float edt_unbounded = float(HALF_MAX);
+#include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -76,8 +71,9 @@ struct Measured_shape {
     auto stroke(const float width, const shader_stroke_position position) const -> float { return outline_coverage(nearest.x - 0.5F * width * (float(position) - 1.0F), width, 1.0F); }
 };
 
+template <typename Layer>
 struct Sampled_shape {
-    Layer_site at;
+    Layer_site<Layer> at;
     float taps;
 
     auto cast(const float2 offset, const float radius) const -> float {
@@ -103,37 +99,19 @@ struct Sampled_shape {
     }
 };
 
+template <typename Layer>
+Sampled_shape(Layer_site<Layer>, float) -> Sampled_shape<Layer>;
+
 struct Layer_styles {
     shader_layer_styles record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         return at.site.shown(styled(record, at.site.linear(at.center()), Sampled_shape{at, record.taps}, [&](const uint name) { return at.site.linear(at.site.colors[name]); }));
     }
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-[[kernel]] void edt_row_pass(metal::texture2d<half, metal::access::read> source [[texture(0)]],
-    constant shader_edt& uniforms [[buffer(0)]],
-    device ushort* offsets [[buffer(1)]],
-    const uint2 line [[thread_position_in_grid]]) {
-    edt_row(uniforms.width, line.x, line.y, offsets, [&](const uint2 pixel) { return (float(source.read(pixel).a) >= uniforms.alpha_threshold) != (uniforms.invert_mask != 0U); });
-}
-
-[[kernel]] void edt_col_pass(metal::texture2d<float, metal::access::write> field [[texture(0)]],
-    constant shader_edt& uniforms [[buffer(0)]],
-    const device packed_ushort2* offsets [[buffer(1)]],
-    device packed_ushort2* sites [[buffer(2)]],
-    const uint2 line [[thread_position_in_grid]]) {
-    const Edt_line<2U> held{offsets, sites, uint2(uniforms.width, uniforms.height), line.x, line.y != 0U};
-    held.nearest([&](const uint row, const int2 displacement, const uint slot) {
-        const float2 reach = float2(displacement);
-        const float side = held.polarity ? 1.0F : -1.0F;
-        const float distance = metal::length(reach);
-        field.write(displacement.y == INT_MAX ? float4(side * edt_unbounded, float3(0.0F)) : float4(side * (distance - 0.5F), side * reach / distance, 0.0F), uint2(line.x, row));
-        return slot;
-    });
-}
 
 [[kernel]] void image_layer_styles(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
@@ -148,4 +126,4 @@ struct Layer_styles {
     output.write(display_encoded_premultiplied(styled(styles, base, shape, [&](const uint name) { return premultiply(colors[name]); }), shown), gid);
 }
 
-INSTANTIATE_EFFECT("layer_styles", SwiftUI::Layer, Layer_styles);
+INSTANTIATE_NAMED_VIEW("layer_styles", Layer_styles);

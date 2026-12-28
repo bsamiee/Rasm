@@ -1,16 +1,17 @@
 #include <metal_stdlib>
 
-#include "coverage.h"
-#include "effect.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/light.h"
-#include "graphics/shading/fields/cellular.h"
-#include "graphics/shading/filter.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/filter.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
+#include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ static inline auto groove_turns(const shader_foil_relief relief, const float2 po
     const float radius = metal::length(point);
     const float2 place = point * relief.grain;
     const float2 turned = point * rotation(relief.angle);
-    const auto wavy = [&](const auto phase, const auto rate) { return metal::cos(phase) * wave_response(pixel * rate / math_tau); };
+    const auto wavy = [&](const auto phase, const auto rate) { return metal::cos(phase) * sinc(pixel * rate / math_tau); };
     const auto waved = [&] {
         const float around = relief.arms * metal::precise::atan2(point.y, point.x) + relief.winding * metal::log2(metal::max(radius, FLT_MIN)) + math_tau * relief.circles * radius;
         const float along = metal::length(float2(relief.arms, relief.winding * M_LOG2E_F + math_tau * relief.circles * radius)) / metal::max(radius, pixel);
@@ -41,8 +42,9 @@ static inline auto groove_turns(const shader_foil_relief relief, const float2 po
            + (relief.facets != 0.0F ? relief.facets * cracked() : 0.0F);
 }
 
-template <typename Paint>
-[[gnu::always_inline]] static inline auto flake_light(const Layer_site at, const shader_scatter scatter, const float softness, const float finest, const float spread, const Paint paint) -> float {
+template <typename Layer, typename Paint>
+[[gnu::always_inline]] static inline auto flake_light(const Layer_site<Layer> at, const shader_scatter scatter, const float softness, const float finest, const float spread, const Paint paint)
+    -> float {
     const float side = at.site.side();
     const float pixel = at.site.pixel / side;
     const auto read = scatter_reader(scatter, at, [&](const float2 position) { return at.clamped(position); });
@@ -69,8 +71,9 @@ struct Foil {
         return metal::max(spectrum, 0.0F) * (share / observed(visible_light, illuminant_d65).received.y);
     }
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
-        const half4 original = at.center();
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
+        const float4 original = at.center();
         const auto coated = [&] {
             const float2 extent = at.site.extent();
             const float2 aspect = extent / at.site.side();
@@ -81,15 +84,16 @@ struct Foil {
             const float stars = flake_light(at, record.stars, record.softness, 1.0F, 0.0F, [](const Scattered, const float2, const float disc) { return disc; });
             return lit_surface(at.site.encoding, original, record.intensity * (rainbow + stars) * at.site.linear(at.site.colors[0]).rgb);
         };
-        return original.a > 0.0H && record.intensity > 0.0F && record.light.z > 0.0F ? coated() : original;
+        return original.a > 0.0F && record.intensity > 0.0F && record.light.z > 0.0F ? coated() : original;
     }
 };
 
 struct Glitter {
     shader_glitter record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
-        const half4 original = at.center();
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
+        const float4 original = at.center();
         const auto glinted = [&] {
             const auto facets = shading::Microfacets::rough(record.roughness).widened(0.25F * record.light.w * record.light.w);
             const float3 halfway = safe_normalize(record.light.xyz + float3(0.0F, 0.0F, 1.0F));
@@ -105,7 +109,7 @@ struct Glitter {
             });
             return lit_surface(at.site.encoding, original, record.opacity * glint * at.site.linear(at.site.colors[0]).rgb);
         };
-        return original.a > 0.0H && record.opacity > 0.0F && record.light.z > 0.0F ? glinted() : original;
+        return original.a > 0.0F && record.opacity > 0.0F && record.light.z > 0.0F ? glinted() : original;
     }
 };
 
@@ -122,7 +126,7 @@ struct Coat {
         });
     }
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const auto coated = [&] {
             const float2 extent = at.extent();
             const float side = metal::min(extent.x, extent.y);
@@ -140,14 +144,14 @@ struct Coat {
             const float3 light = lit(illumination, shading::Base{polished, shading::basis(normal, float3(brushed[0], 0.0F))});
             return at.shown(float4(metal::mix(original.rgb, light * original.a, metal::saturate(record.intensity)), original.a));
         };
-        return at.color.a > 0.0H && record.intensity > 0.0F ? coated() : at.color;
+        return at.color.a > 0.0F && record.intensity > 0.0F ? coated() : at.color;
     }
 };
 
 struct Sweep {
     shader_sweep record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const float share = specular_sweep_band(at.uv(), record.axis, record.progress, record.width);
         return lit_surface(at.encoding, at.color, share * record.intensity * at.linear(at.colors[0]).rgb);
     }
@@ -156,7 +160,7 @@ struct Sweep {
 struct Glare {
     shader_glare record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const float2 offset = safe_div((at.uv() - record.center) * at.extent(), float2(record.radius));
         const float radius = metal::length(offset);
         const float reach = radius / record.core;
@@ -169,8 +173,13 @@ struct Glare {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_IMAGE_EFFECT("foil", SwiftUI::Layer, Foil);
-INSTANTIATE_IMAGE_EFFECT("glitter", SwiftUI::Layer, Glitter);
-INSTANTIATE_IMAGE_EFFECT("metallic_coat", half4, Coat);
-INSTANTIATE_IMAGE_EFFECT("specular_sweep", half4, Sweep);
-INSTANTIATE_IMAGE_EFFECT("point_glare", half4, Glare);
+INSTANTIATE_NAMED_VIEW("foil", Foil);
+INSTANTIATE_NAMED_EFFECT("image_foil", Foil);
+INSTANTIATE_NAMED_VIEW("glitter", Glitter);
+INSTANTIATE_NAMED_EFFECT("image_glitter", Glitter);
+INSTANTIATE_NAMED_VIEW("metallic_coat", Coat);
+INSTANTIATE_NAMED_EFFECT("image_metallic_coat", Coat);
+INSTANTIATE_NAMED_VIEW("specular_sweep", Sweep);
+INSTANTIATE_NAMED_EFFECT("image_specular_sweep", Sweep);
+INSTANTIATE_NAMED_VIEW("point_glare", Glare);
+INSTANTIATE_NAMED_EFFECT("image_point_glare", Glare);

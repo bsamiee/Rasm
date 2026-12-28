@@ -1,5 +1,4 @@
-#include "coverage.h"
-#include "effect.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
 #include "graphics/imaging/warping/displacements.h"
@@ -8,7 +7,9 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +35,8 @@ struct Drop_hit {
 
 // --- [CONTENT]
 
-[[gnu::always_inline]] static inline auto frosted(const Layer_site at, const float radius) {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto frosted(const Layer_site<Layer> at, const float radius) {
     return [at, radius, tap = at.clamped_linear()](const float2 position) __attribute__((always_inline)) -> float4 {
         const metal::texture2d<half> image = at.site.image;
         const auto pyramid = [&] {
@@ -45,14 +47,15 @@ struct Drop_hit {
             const float4 color = cubic_bspline_taps(read, (position - at.site.bounds.xy) / at.site.extent() * size - 0.5F, bool2(true));
             return float4(gamut_decoded(color.rgb, at.site.encoding), color.a);
         };
-        const bool filtered = at.layer.stored && !metal::is_null_texture(image) && image.get_num_mip_levels() > 1U;
-        return radius <= 0.0F ? tap(position) : filtered ? pyramid() : optical_frost(tap, position, radius);
+        const bool filtered = !metal::is_null_texture(image) && image.get_num_mip_levels() > 1U;
+        return radius <= 0.0F ? tap(position) : filtered ? pyramid() : at.soft(position, metal::float2x2(0.5F * radius));
     };
 }
 
 // --- [PANELS]
 
-[[gnu::always_inline]] static inline auto glazing(const shader_glass_panel record, const Layer_site at) {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto glazing(const shader_glass_panel record, const Layer_site<Layer> at) {
     const Site site = at;
     const float2 half_size = site.half_size();
     const float2 local = site.position - site.bounds.xy - float2(record.center) * site.bounds.zw;
@@ -64,7 +67,8 @@ struct Drop_hit {
     return Glazing{form.joined(domed(local, half_size, record.dome)), frosted(at, record.glass.frost), 1.0F, streak};
 }
 
-[[gnu::always_inline]] static inline auto glazing(const shader_glass_relief record, const Layer_site at) {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto glazing(const shader_glass_relief record, const Layer_site<Layer> at) {
     const Site site = at;
     const auto level = [&](const float2 point) {
         const auto color = [&] { return at.clamped(point); };
@@ -75,7 +79,8 @@ struct Drop_hit {
     return Glazing{Glass_form{-FLT_MAX, float2(0.0F), surface, 0.0F, 1.0F}, frosted(at, record.glass.frost)};
 }
 
-[[gnu::always_inline]] static inline auto glazing(const shader_fluted_glass record, const Layer_site at) {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto glazing(const shader_fluted_glass record, const Layer_site<Layer> at) {
     const Site site = at;
     const float2 across = float2(record.across);
     const float2 along = float2(-across.y, across.x);
@@ -108,7 +113,8 @@ struct Drop_hit {
 
 // --- [LIQUIDS]
 
-[[gnu::always_inline]] static inline auto glazing(const shader_organic_glass record, const Layer_site at) {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto glazing(const shader_organic_glass record, const Layer_site<Layer> at) {
     const Site site = at;
     const float2 half_size = site.half_size();
     const float2 local = site.centered();
@@ -118,7 +124,8 @@ struct Drop_hit {
     return Glazing{beveled({merged.distance, safe_normalize(merged.slope)}, record.droplet, record.glass.thickness, site.pixel), frosted(at, record.glass.frost)};
 }
 
-[[gnu::always_inline]] static inline auto glazing(const shader_liquid_drops record, const Layer_site at) {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto glazing(const shader_liquid_drops record, const Layer_site<Layer> at) {
     const Site site = at;
     const float2 local = site.centered();
     const auto turn = rotation(record.phase.x + math_tau / float(record.count));
@@ -142,7 +149,8 @@ struct Drop_hit {
     return Glazing{beveled({drops.distance, safe_normalize(drops.slope)}, record.radius, record.glass.thickness, site.pixel), frosted(at, record.glass.frost)};
 }
 
-[[gnu::always_inline]] static inline auto glazing(const shader_glass_drops record, const Layer_site at) {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto glazing(const shader_glass_drops record, const Layer_site<Layer> at) {
     const Site site = at;
     const float side = metal::min(site.extent().x, site.extent().y);
     const float pixel = site.pixel / side;
@@ -161,7 +169,8 @@ struct Drop_hit {
     return Glazing{Glass_form{(radius - 1.0F) * found.size * side, safe_normalize(radial), surface, 0.0F, found.cover}, frosted(at, record.glass.frost), found.gain};
 }
 
-[[gnu::always_inline]] static inline auto glazing(const shader_jelly record, const Layer_site at) {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto glazing(const shader_jelly record, const Layer_site<Layer> at) {
     const Site site = at;
     const float2 inverse_stretch = 1.0F / (1.0F + record.squash * float2(1.0F, -0.5F));
     const float2 local = site.centered();
@@ -185,7 +194,8 @@ template <typename Record>
 struct Glazed {
     Record record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const shader_glass held = record.glass;
         const auto pane = glazing(record, at);
@@ -214,7 +224,8 @@ struct Glazed {
 struct Caustics {
     shader_caustics record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const float2 raw = at.site.centered();
         const float frequency = metal::max(metal::sqrt(metal::length_squared(record.across) + metal::length_squared(record.down)), FLT_MIN);
         const auto warped = [&] {
@@ -224,7 +235,7 @@ struct Caustics {
         };
         const auto lit = [&] {
             const float2 point = record.turbulence > 0.0F ? warped() : raw;
-            const float4 band = wave_response(0.5F * at.site.pixel * record.across) * wave_response(0.5F * at.site.pixel * record.down);
+            const float4 band = sinc(0.5F * at.site.pixel * record.across) * sinc(0.5F * at.site.pixel * record.down);
             const float4 phase = record.across * point.x + record.down * point.y + record.phase;
             const float4 slopes = record.distance * band * metal::sinpi(phase);
             const metal::float3x4 bends(record.across * record.across, record.down * record.down, record.across * record.down);
@@ -242,11 +253,19 @@ struct Caustics {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_IMAGE_EFFECT("glass_panel", SwiftUI::Layer, Glazed<shader_glass_panel>);
-INSTANTIATE_IMAGE_EFFECT("glass_relief", SwiftUI::Layer, Glazed<shader_glass_relief>);
-INSTANTIATE_IMAGE_EFFECT("fluted_glass", SwiftUI::Layer, Glazed<shader_fluted_glass>);
-INSTANTIATE_IMAGE_EFFECT("organic_glass", SwiftUI::Layer, Glazed<shader_organic_glass>);
-INSTANTIATE_IMAGE_EFFECT("liquid_drops", SwiftUI::Layer, Glazed<shader_liquid_drops>);
-INSTANTIATE_IMAGE_EFFECT("glass_drops", SwiftUI::Layer, Glazed<shader_glass_drops>);
-INSTANTIATE_IMAGE_EFFECT("jelly", SwiftUI::Layer, Glazed<shader_jelly>);
-INSTANTIATE_IMAGE_EFFECT("caustics", SwiftUI::Layer, Caustics);
+INSTANTIATE_NAMED_VIEW("glass_panel", Glazed<shader_glass_panel>);
+INSTANTIATE_NAMED_EFFECT("image_glass_panel", Glazed<shader_glass_panel>);
+INSTANTIATE_NAMED_VIEW("glass_relief", Glazed<shader_glass_relief>);
+INSTANTIATE_NAMED_EFFECT("image_glass_relief", Glazed<shader_glass_relief>);
+INSTANTIATE_NAMED_VIEW("fluted_glass", Glazed<shader_fluted_glass>);
+INSTANTIATE_NAMED_EFFECT("image_fluted_glass", Glazed<shader_fluted_glass>);
+INSTANTIATE_NAMED_VIEW("organic_glass", Glazed<shader_organic_glass>);
+INSTANTIATE_NAMED_EFFECT("image_organic_glass", Glazed<shader_organic_glass>);
+INSTANTIATE_NAMED_VIEW("liquid_drops", Glazed<shader_liquid_drops>);
+INSTANTIATE_NAMED_EFFECT("image_liquid_drops", Glazed<shader_liquid_drops>);
+INSTANTIATE_NAMED_VIEW("glass_drops", Glazed<shader_glass_drops>);
+INSTANTIATE_NAMED_EFFECT("image_glass_drops", Glazed<shader_glass_drops>);
+INSTANTIATE_NAMED_VIEW("jelly", Glazed<shader_jelly>);
+INSTANTIATE_NAMED_EFFECT("image_jelly", Glazed<shader_jelly>);
+INSTANTIATE_NAMED_VIEW("caustics", Caustics);
+INSTANTIATE_NAMED_EFFECT("image_caustics", Caustics);

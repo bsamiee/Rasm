@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "coverage.h"
+#include "graphics/effects/effect.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/special_functions.h"
 

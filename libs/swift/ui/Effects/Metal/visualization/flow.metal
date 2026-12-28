@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "coverage.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/random/sequences.h"

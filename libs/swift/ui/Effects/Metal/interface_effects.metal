@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "effect.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
@@ -9,10 +8,11 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/random/sequences.h"
+#include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto composited(const Site at, const float4 overlay) -> half4 { return at.shown(blend_normal_premul(at.linear(at.color), overlay)); }
+static inline auto composited(const Site at, const float4 overlay) -> float4 { return at.shown(blend_normal_premul(at.linear(at.color), overlay)); }
 
 static inline auto falloff(const float fraction, const float power) -> float { return coverage_falloff(1.0F - metal::smoothstep(0.0F, 1.0F, fraction), power); }
 
@@ -23,18 +23,11 @@ template <typename Material>
     const device shader_merge_region* const regions = at.items<shader_merge_region>();
     const float2 point = at.position - at.bounds.xy;
     const Shape_join<float4> none{6.0F * M_LN2_F * record.radius, float4(0.0F), metal::max(record.rim, at.pixel) + 3.0F * record.radius};
-    return fold(Steps<shader_most_regions>(record.regions), none, [&](const uint index, const Shape_join<float4> held) {
-        const shader_region region = regions[index].region;
-        const auto nearby = [&] {
-            const Shape_contour own = region_contour(point, region);
-            return own.distance <= held.distance + record.support ? held.joined(own, material(index, own)) : held;
-        };
-        return region_reach(point, region.rectangle) <= metal::max(held.distance, 0.0F) + record.support ? nearby() : held;
-    });
+    return regions_joined(point, [=](const uint index) { return regions[index].region; }, record.regions, none, material);
 }
 
 template <typename Material>
-[[gnu::always_inline]] static inline auto merged_control(const Site at, const shader_control_merge record, const Material material) -> half4 {
+[[gnu::always_inline]] static inline auto merged_control(const Site at, const shader_control_merge record, const Material material) -> float4 {
     const Shape_join<float4> shape = merged(at, record, material);
     const float4 base = at.linear(at.color);
     const auto lit = [&] {
@@ -57,7 +50,7 @@ template <typename Material>
 struct Control_merge {
     shader_control_merge record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         return merged_control(at, record, [regions = at.items<shader_merge_region>()](const uint index, const Shape_contour) { return premultiply(regions[index].fill); });
     }
 };
@@ -65,7 +58,8 @@ struct Control_merge {
 struct Content_merge {
     shader_control_merge record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const float2 local = site.position - site.bounds.xy;
         const auto material = [&](const uint index, const Shape_contour contour) {
@@ -73,7 +67,7 @@ struct Content_merge {
             const float2 anchor = metal::clamp(contour.distance > 0.0F ? local - contour.slope * (contour.distance + site.pixel) : local, rectangle.xy, rectangle.xy + rectangle.zw);
             return site.linear(at.clamped(site.bounds.xy + local + metal::clamp(anchor - local, -record.reach, record.reach)));
         };
-        return swiftui_contains(site.position, site.bounds) ? merged_control(site, record, material) : half4(0.0H);
+        return site.contains(site.position) ? merged_control(site, record, material) : float4(0.0F);
     }
 };
 
@@ -82,9 +76,9 @@ struct Content_merge {
 struct Pointer_light {
     shader_pointer_light record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const float2 point = at.position - at.bounds.xy;
-        const float distance = region_contour(point, {float4(0.0F, 0.0F, at.bounds.zw), record.radii}).distance;
+        const float distance = region_contour(point, {.rectangle = float4(0.0F, 0.0F, at.bounds.zw), .radii = record.radii, .smoothness = 1.0F}).distance;
         const float border = outline_coverage(distance, record.border, at.pixel);
         const float fill = shape_coverage(distance, at.pixel);
         const float intensity = record.presence * falloff(metal::fast::length(point - record.position) / record.radius, record.falloff);
@@ -95,7 +89,8 @@ struct Pointer_light {
 struct Contrast_veil {
     shader_contrast_veil record;
 
-    [[gnu::always_inline]] auto luminance(const Layer_site at, const half4 center) const -> float {
+    template <typename Layer>
+    [[gnu::always_inline]] auto luminance(const Layer_site<Layer> at, const float4 center) const -> float {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const float2 blur = float2(record.blur, 0.0F);
         const auto mapped = [&] {
@@ -110,7 +105,7 @@ struct Contrast_veil {
         return record.mapped != 0U ? mapped() : sampled();
     }
 
-    auto veiled(const Site at, const half4 current, const float luminance) const -> half4 {
+    auto veiled(const Site at, const float4 current, const float luminance) const -> float4 {
         const float background = metal::max(luminance, 0.0F);
         const auto veil = [&] {
             const float target = record.pole == 0.0F ? record.dark : record.light;
@@ -122,25 +117,25 @@ struct Contrast_veil {
         return background > record.dark && background < record.light ? veil() : current;
     }
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const auto shade = [&] {
-            const half4 center = at.center();
+            const float4 center = at.center();
             return record.limit > 0.0F ? veiled(at.site, center, luminance(at, center)) : center;
         };
-        return swiftui_contains(at.site.position, at.site.bounds) ? shade() : half4(0.0H);
+        return at.site.contains(at.site.position) ? shade() : float4(0.0F);
     }
 };
 
-template <typename Source>
 struct Spotlight {
     shader_spotlight record;
 
-    auto shade(const Site at, const half4 original) const -> half4 {
-        const device shader_region* const regions = at.items<shader_region>();
+    auto shade(const Site at, const float4 original) const -> float4 {
+        const device effect_layer_region* const regions = at.items<effect_layer_region>();
         const float2 point = at.position - at.bounds.xy;
         const float4 current = at.linear(original);
-        const float distance = fold(Steps<shader_most_regions>(record.regions), metal::max3(record.feather, record.rim, at.pixel), [&](const uint index, const float held) {
-            return region_reach(point, regions[index].rectangle) < metal::max(held, 1e-4F) ? metal::min(held, region_contour(point, regions[index]).distance) : held;
+        const float distance = fold(Steps<effect_layer_most_regions>(record.regions), metal::max3(record.feather, record.rim, at.pixel), [&](const uint index, const float held) {
+            return region_outside(point, regions[index]) < metal::max(held, 1e-4F) ? metal::min(held, region_contour(point, regions[index]).distance) : held;
         });
         const float outside = 1.0F - falloff(distance / metal::max(record.feather, at.pixel), record.falloff);
         const float3 resting = metal::mix(current.rgb, float3(rec709_luma(current.rgb)), record.desaturation * outside);
@@ -149,10 +144,26 @@ struct Spotlight {
         return at.shown(blend_normal_premul(dimmed, premultiply(record.rim_color, rim)));
     }
 
-    [[gnu::always_inline]] auto operator()(const Source source) const -> half4 {
-        const Site at = source;
-        const half4 original = source.center();
-        return swiftui_contains(at.position, at.bounds) && (record.dim.a > 0.0F || record.rim_color.a > 0.0F || record.desaturation > 0.0F) ? shade(at, original) : original;
+    template <typename At>
+    [[gnu::always_inline]] auto shaded(const At place) const -> float4 {
+        const Site at(place);
+        const float4 original = place.center();
+        return at.contains(at.position) && (record.dim.a > 0.0F || record.rim_color.a > 0.0F || record.desaturation > 0.0F) ? shade(at, original) : original;
+    }
+};
+
+struct Color_spotlight {
+    Spotlight held;
+
+    auto operator()(const Site at) const -> float4 { return held.shaded(at); }
+};
+
+struct Layer_spotlight {
+    Spotlight held;
+
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
+        return held.shaded(at);
     }
 };
 
@@ -166,7 +177,7 @@ struct Selection_ants {
         return outline_coverage(distance, record.width, pixel) * metal::mix(premultiply(record.first), premultiply(record.second), second);
     }
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         return composited(at, edge(at.position, float(at.image.sample(linear, at.uv()).r), at.pixel));
     }
@@ -189,7 +200,7 @@ struct Voice_orb {
         return record.haze * record.color.rgb + energy * (0.5F * (sheets.x + sheets.y) * record.color.rgb + ribbons);
     }
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const float radius = metal::max(at.pixel, 0.5F * metal::min(at.bounds.z, at.bounds.w) - record.rim);
         const float2 position = at.centered() / radius;
         const float distance = (metal::length(position) - 1.0F) * radius;
@@ -225,17 +236,17 @@ struct Voice_orb {
 struct Pixel_loupe {
     shader_pixel_loupe record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const float pixel = site.pixel;
         const float2 local = site.position - site.bounds.xy;
         const float coverage = shape_coverage(region_contour(local, record.region).distance, pixel);
-        const half4 current = at.center();
+        const float4 current = at.center();
         const auto magnified = [&] {
             const float2 grid = (record.center + (local - record.anchor) / record.zoom) / pixel;
             const float2 cell = metal::floor(grid);
-            const float2 low = metal::min(float2(pixel * 0.5F), site.bounds.zw * 0.5F);
-            const half4 color = at.layer.sample(site.bounds.xy + metal::clamp((cell + 0.5F) * pixel, low, site.bounds.zw - low));
+            const float4 color = at.clamped(site.bounds.xy + (cell + 0.5F) * pixel);
             const float2 fraction = grid - cell;
             const float2 edge = metal::min(fraction, 1.0F - fraction) * (pixel * record.zoom);
             const float line = (1.0F - metal::smoothstep(0.0F, pixel, metal::min(edge.x, edge.y))) * metal::smoothstep(record.onset.x, record.onset.y, record.zoom);
@@ -243,14 +254,14 @@ struct Pixel_loupe {
             const float4 inside = blend_normal_premul(site.linear(color), premultiply(marked ? record.mark : record.grid, line));
             return site.shown(metal::mix(site.linear(current), inside, coverage));
         };
-        return coverage > 0.0F && swiftui_contains(site.position, site.bounds) ? magnified() : current;
+        return coverage > 0.0F && site.contains(site.position) ? magnified() : current;
     }
 };
 
 struct Liquid_level {
     shader_liquid_level record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const float2 point = at.position - at.bounds.xy;
         const float mask = shape_coverage(region_contour(point, record.region).distance, at.pixel);
         const float amount = record.value;
@@ -287,7 +298,7 @@ struct Liquid_level {
 struct Hold_fill {
     shader_hold_fill record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const float2 local = at.position - at.bounds.xy;
         const float distance = region_contour(local, record.region).distance;
         const float radial = metal::fast::length(local - record.press) - record.radius;
@@ -304,7 +315,7 @@ struct Hold_fill {
 struct Scan_reveal {
     shader_scan_reveal record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
         const auto revealed = [&] {
@@ -336,18 +347,29 @@ struct Scan_reveal {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_IMAGE_EFFECT("control_merge", half4, Control_merge);
-INSTANTIATE_IMAGE_EFFECT("content_merge", SwiftUI::Layer, Content_merge);
-INSTANTIATE_IMAGE_EFFECT("pointer_light", half4, Pointer_light);
-INSTANTIATE_IMAGE_EFFECT("contrast_veil", SwiftUI::Layer, Contrast_veil);
-INSTANTIATE_IMAGE_EFFECT("spotlight", SwiftUI::Layer, Spotlight<Layer_site>);
-INSTANTIATE_IMAGE_EFFECT("spotlight_color", half4, Spotlight<Site>);
-INSTANTIATE_EFFECT("selection_ants", half4, Selection_ants);
-INSTANTIATE_IMAGE_EFFECT("voice_orb", half4, Voice_orb);
-INSTANTIATE_IMAGE_EFFECT("pixel_loupe", SwiftUI::Layer, Pixel_loupe);
-INSTANTIATE_IMAGE_EFFECT("liquid_level", half4, Liquid_level);
-INSTANTIATE_IMAGE_EFFECT("hold_fill", half4, Hold_fill);
-INSTANTIATE_IMAGE_EFFECT("scan_reveal", half4, Scan_reveal);
+INSTANTIATE_NAMED_VIEW("control_merge", Control_merge);
+INSTANTIATE_NAMED_EFFECT("image_control_merge", Control_merge);
+INSTANTIATE_NAMED_VIEW("content_merge", Content_merge);
+INSTANTIATE_NAMED_EFFECT("image_content_merge", Content_merge);
+INSTANTIATE_NAMED_VIEW("pointer_light", Pointer_light);
+INSTANTIATE_NAMED_EFFECT("image_pointer_light", Pointer_light);
+INSTANTIATE_NAMED_VIEW("contrast_veil", Contrast_veil);
+INSTANTIATE_NAMED_EFFECT("image_contrast_veil", Contrast_veil);
+INSTANTIATE_NAMED_VIEW("spotlight", Layer_spotlight);
+INSTANTIATE_NAMED_EFFECT("image_spotlight", Layer_spotlight);
+INSTANTIATE_NAMED_VIEW("spotlight_color", Color_spotlight);
+INSTANTIATE_NAMED_EFFECT("image_spotlight_color", Color_spotlight);
+INSTANTIATE_NAMED_VIEW("selection_ants", Selection_ants);
+INSTANTIATE_NAMED_VIEW("voice_orb", Voice_orb);
+INSTANTIATE_NAMED_EFFECT("image_voice_orb", Voice_orb);
+INSTANTIATE_NAMED_VIEW("pixel_loupe", Pixel_loupe);
+INSTANTIATE_NAMED_EFFECT("image_pixel_loupe", Pixel_loupe);
+INSTANTIATE_NAMED_VIEW("liquid_level", Liquid_level);
+INSTANTIATE_NAMED_EFFECT("image_liquid_level", Liquid_level);
+INSTANTIATE_NAMED_VIEW("hold_fill", Hold_fill);
+INSTANTIATE_NAMED_EFFECT("image_hold_fill", Hold_fill);
+INSTANTIATE_NAMED_VIEW("scan_reveal", Scan_reveal);
+INSTANTIATE_NAMED_EFFECT("image_scan_reveal", Scan_reveal);
 
 [[kernel]] void selection_ants_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> distance [[texture(1)]],

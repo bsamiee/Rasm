@@ -10,20 +10,16 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "illumination.h"
+#include "layers/regions.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_most_regions = 256, shader_orb_steps = 12 };
+enum { shader_orb_steps = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct shader_region {
-    simd_float4 rectangle;
-    simd_float4 radii;
-} shader_region;
-
 typedef struct shader_merge_region {
-    shader_region region;
+    effect_layer_region region;
     simd_float4 fill;
 } shader_merge_region;
 
@@ -35,8 +31,7 @@ typedef struct shader_control_merge {
     float reach MEANING("Points content may move into a joint");
     float relief MEANING("Points the middle of a control rises above its edge");
     float index PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the glossy skin") USUAL(1.3F, 1.8F);
-    float support MEANING("Distance beyond which a shape adds nothing the target can store");
-    uint32_t regions PARAMETER(parameter_unit_one, 0.0F, shader_most_regions, "Shapes read after the record");
+    uint32_t regions PARAMETER(parameter_unit_one, 0.0F, effect_layer_most_regions, "Shapes read after the record");
 } shader_control_merge;
 
 typedef struct shader_pointer_light {
@@ -106,7 +101,7 @@ typedef struct shader_voice_orb {
 } shader_voice_orb;
 
 typedef struct shader_pixel_loupe {
-    shader_region region;
+    effect_layer_region region;
     simd_float4 grid;
     simd_float4 mark;
     simd_float2 center;
@@ -117,7 +112,7 @@ typedef struct shader_pixel_loupe {
 } shader_pixel_loupe;
 
 typedef struct shader_liquid_level {
-    shader_region region;
+    effect_layer_region region;
     simd_float4 top;
     simd_float4 bottom;
     simd_float4 rim;
@@ -135,7 +130,7 @@ typedef struct shader_liquid_level {
 } shader_liquid_level;
 
 typedef struct shader_hold_fill {
-    shader_region region;
+    effect_layer_region region;
     simd_float4 fill;
     simd_float4 rim;
     simd_float2 press;
@@ -159,32 +154,14 @@ typedef struct shader_scan_reveal {
     float fade MEANING("Share of the progress over which the scan leaves");
 } shader_scan_reveal;
 
-static_assert(sizeof(shader_region) == 32U && alignof(shader_region) == 16U);
-static_assert(sizeof(shader_merge_region) == 48U && alignof(shader_merge_region) == 16U);
+static_assert(sizeof(shader_merge_region) == 80U && alignof(shader_merge_region) == 16U);
 static_assert(sizeof(shader_control_merge) == 128U && alignof(shader_control_merge) == 16U);
 static_assert(sizeof(shader_pointer_light) == 64U && alignof(shader_pointer_light) == 16U);
 static_assert(sizeof(shader_contrast_veil) == 36U && alignof(shader_contrast_veil) == 4U);
 static_assert(sizeof(shader_spotlight) == 64U && alignof(shader_spotlight) == 16U);
 static_assert(sizeof(shader_selection_ants) == 48U && alignof(shader_selection_ants) == 16U);
 static_assert(sizeof(shader_voice_orb) == 208U && alignof(shader_voice_orb) == 16U);
-static_assert(sizeof(shader_pixel_loupe) == 112U && alignof(shader_pixel_loupe) == 16U);
-static_assert(sizeof(shader_liquid_level) == 144U && alignof(shader_liquid_level) == 16U);
-static_assert(sizeof(shader_hold_fill) == 96U && alignof(shader_hold_fill) == 16U);
+static_assert(sizeof(shader_pixel_loupe) == 144U && alignof(shader_pixel_loupe) == 16U);
+static_assert(sizeof(shader_liquid_level) == 176U && alignof(shader_liquid_level) == 16U);
+static_assert(sizeof(shader_hold_fill) == 128U && alignof(shader_hold_fill) == 16U);
 static_assert(sizeof(shader_scan_reveal) == 80U && alignof(shader_scan_reveal) == 16U);
-
-#ifdef __METAL_VERSION__
-#include "graphics/shading/fields/signed_distance.h"
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto region_contour(const float2 point, const shader_region region) -> Shape_contour {
-    const float2 half_size = 0.5F * region.rectangle.zw;
-    const float2 local = point - (region.rectangle.xy + half_size);
-    return metal::all(half_size > 0.0F) ? Shape_contour::of(Rounded_rectangle{half_size, region.radii, 1.0F}, local) : Shape_contour{INFINITY, float2(0.0F)};
-}
-
-static inline auto region_reach(const float2 point, const float4 rectangle) -> float {
-    const float2 outside = metal::max(rectangle.xy - point, point - rectangle.xy - rectangle.zw);
-    return metal::max3(outside.x, outside.y, 0.0F);
-}
-#endif

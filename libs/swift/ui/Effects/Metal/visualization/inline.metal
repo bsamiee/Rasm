@@ -3,11 +3,11 @@
 #include <metal_stdlib>
 
 #include "comparison.h"
-#include "effect.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/textures.h"
+#include "view.h"
 #include "visualization.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,7 +30,7 @@ struct Gauge {
         return Shape_contour::of(rounded_box(0.5F * float2(held.tick_length, held.tick_width), 0.0F), point).turned(frame);
     }
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const float2 local = at.centered();
         const float2 pixel(at.pixel);
         const float turn = metal::fract(metal::precise::atan2(local.y, local.x) / math_tau - held.start);
@@ -52,7 +52,7 @@ struct Gauge {
             const float4 ticks = held.ticks > 0U ? float4(at.colors[1]) * ticked(local, turn).area(pixel) : float4(0.0F);
             const float4 track =
                 float4(at.colors[0]) * (held.track_opacity * Shape_contour{metal::abs(metal::length(local) - held.radius) - 0.5F * held.width, safe_normalize(local), held.width}.area(pixel));
-            return half4(blend_normal_premul(blend_normal_premul(blend_normal_premul(float4(at.color), ticks), track), lit));
+            return blend_normal_premul(blend_normal_premul(blend_normal_premul(at.color, ticks), track), lit);
         };
         return held.width > 0.0F ? drawn() : at.color;
     }
@@ -60,7 +60,8 @@ struct Gauge {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_IMAGE_EFFECT("radial_gauge", half4, Gauge);
+INSTANTIATE_NAMED_VIEW("radial_gauge", Gauge);
+INSTANTIATE_NAMED_EFFECT("image_radial_gauge", Gauge);
 
 [[stitchable]] auto glyph_reveal(const float2 position,
     const SwiftUI::Layer layer,
@@ -125,7 +126,7 @@ INSTANTIATE_IMAGE_EFFECT("radial_gauge", half4, Gauge);
         [&](const shader_image_comparison held) {
             const Comparison comparison{held};
             const float pixel = swiftui_pixel_width(position);
-            const float2 at = swiftui_normalized_uv(position, bounds);
+            const float2 at = (position - bounds.xy) / metal::max(bounds.zw, float2(1e-4F));
             const float2 other = comparison.aligned(at);
             const auto compared = [&] {
                 const auto encoding = swiftui_display_encoding(palette[0], palette[1]);

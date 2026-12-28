@@ -2,17 +2,17 @@
 
 #include <metal_stdlib>
 
-#include "coverage.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/image_pair.h"
 #include "graphics/effects/transitions.h"
 #include "graphics/effects/transitions/motion.h"
 #include "graphics/effects/transitions/orders.h"
 #include "graphics/effects/transitions/planes.h"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "surface.h"
+#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -202,7 +202,8 @@ template <typename Transition>
         };
         return half4(pair_transition(settings.frame.progress, endpoint, [&] { return display_encoded(between(), pixels); }));
     };
-    return record == nullptr || size < int(sizeof(Transition)) ? layer.sample(position) : swiftui_contains(position, float4(bounds.xy, extent)) ? shown() : half4(0.0H);
+    const bool inside = metal::all(position >= bounds.xy && position < bounds.xy + extent);
+    return record == nullptr || size < int(sizeof(Transition)) ? layer.sample(position) : inside ? shown() : half4(0.0H);
 }
 
 INSTANTIATE_STITCHABLE("transition_order_field_view", transition_field_view, shader_order_transition);
