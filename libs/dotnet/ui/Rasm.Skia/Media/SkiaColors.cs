@@ -8,6 +8,7 @@ namespace Rasm.Skia.Media;
 
 internal static class SkiaColors {
     private const double Toe = 1d / 4096d;
+    private const int RoundTrip = 6;
     private static readonly float[] s_probes = [1f / 64f, 0.05f, 0.25f, 0.5f, 0.75f];
     private static readonly ConditionalWeakTable<RgbConfiguration, SKColorSpace> s_fitted = [];
 
@@ -101,10 +102,6 @@ internal static class SkiaColors {
             return s_tint.ToColorFilter(uniforms);
         }
     }
-}
-
-internal static class Unicolours {
-    private const int RoundTrip = 6;
 
     extension(Unicolour colour) {
         internal SKColorF ToSKColorF() {
