@@ -12,7 +12,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ParticleSystem: SurfaceEffect, FiniteSurfaceEffect {
+@MemberwiseInit(.public) public struct ParticleSystem: SurfaceEffect, FiniteSurfaceEffect, ComputeEffect {
     @MemberwiseInit(.public) public struct Sides: Equatable, Sendable {
         public static let open = Self()
         public static let floor = Self(bottom: .closed)
@@ -183,7 +183,7 @@ extension ParticleSystem {
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let isShown = animationWindows(in: EffectFrame(size: .zero, budget: budget)).map { windows in windows.contains { window in window.contains(context.time) } } ?? true
         return isShown
-            ? [.surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try encode(textures, in: frame, into: &graph) }] : []
+            ? [.drawn(by: self)] : []
     }
 
     // --- [ENCODING]
@@ -271,13 +271,7 @@ extension ParticleSystem {
     }
 
     private func sight(over picture: any MTLTexture, in domain: simulation_domain, behind ahead: Double, since interval: Double) -> simulation_particle_sight {
-        let extent = SIMD2(Float(picture.width), Float(picture.height))
-        let bounds = extent / extent.min()
-        var view = shading_camera_view()
-        view.camera.view_to_world.rows = (SIMD4(1, 0, 0, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, -1, 0), SIMD4(0, 0, -1, 1))
-        (view.camera.lens.kind, view.camera.lens.width, view.camera.lens.height) = (.orthographic, UInt32(picture.width), UInt32(picture.height))
-        view.camera.lens.size = bounds
-        view.depth = shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0)
+        let view = shading_camera_view.flat(over: picture)
         var sight = simulation_particle_sight()
         (sight.domain, sight.view, sight.opened, sight.up) = (domain, view, view, packed_float3(SIMD3(0, -1, 0)))
         (sight.shutter, sight.ahead, sight.interval) = (Float(shutter), Float(ahead), Float(interval))
@@ -326,6 +320,17 @@ extension ParticleSystem {
             }
         }
         return sheet
+    }
+}
+
+extension shading_camera_view {
+    internal static func flat(over picture: any MTLTexture) -> Self {
+        let extent = SIMD2(Float(picture.width), Float(picture.height))
+        var view = Self()
+        view.camera.view_to_world.rows = (SIMD4(1, 0, 0, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, -1, 0), SIMD4(0, 0, -1, 1))
+        (view.camera.lens.kind, view.camera.lens.width, view.camera.lens.height) = (.orthographic, UInt32(picture.width), UInt32(picture.height))
+        (view.camera.lens.size, view.depth) = (extent / extent.min(), shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0))
+        return view
     }
 }
 
