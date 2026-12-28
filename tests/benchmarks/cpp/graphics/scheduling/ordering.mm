@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <random>
 #include <ranges>
 #include <span>
@@ -57,12 +58,12 @@ auto compacted(std::uint32_t count) -> Work {
     };
 }
 
-auto sorted(std::uint32_t count) -> Work {
-    auto pairs = paired(drawn(count, ~0U));
+auto sorted(std::uint32_t count, std::uint32_t bits) -> Work {
+    auto pairs = paired(drawn(count, ~0U >> (32U - bits)));
     auto given = words(pairs);
     std::ranges::stable_sort(pairs, {}, &Pair::key);
     return {
-        .plan = {scheduling_sort_plan, scheduling_sort{.capacity = count, .first = 0U, .last = 32U, .descending = 0U}},
+        .plan = {scheduling_sort_plan, scheduling_sort{.capacity = count, .first = 0U, .last = bits, .descending = 0U}},
         .given = {{.role = scheduling_sort_role_pairs, .content = std::move(given)}},
         .wanted = scheduling_sort_role_sorted,
         .expected = words(pairs)
@@ -89,8 +90,8 @@ auto indexed(std::uint32_t count) -> Work {
 
 auto register_benchmarks() -> void {
     record_gpu_context();
-    const auto add = [](const std::string& name, Work (*stated)(std::uint32_t)) static {
-        benchmark::RegisterBenchmark(name, [stated](benchmark::State& state) { run_plan(state, {}, stated(static_cast<std::uint32_t>(state.range(0)))); })
+    const auto add = [](const std::string& name, std::function<Work(std::uint32_t)> stated) static {
+        benchmark::RegisterBenchmark(name, [stated = std::move(stated)](benchmark::State& state) { run_plan(state, {}, stated(static_cast<std::uint32_t>(state.range(0)))); })
             ->ArgName("count")
             ->Arg(1 << 14)
             ->Arg(1 << 22)
@@ -98,7 +99,8 @@ auto register_benchmarks() -> void {
             ->Unit(benchmark::kMicrosecond);
     };
     add("scheduling/compaction", compacted);
-    add("scheduling/sort", sorted);
+    add("scheduling/sort/half_key", std::bind_back(sorted, 16U));
+    add("scheduling/sort/whole_key", std::bind_back(sorted, 32U));
     add("scheduling/index", indexed);
 }
 

@@ -213,7 +213,7 @@ inline auto with_scene_list(benchmark::State& state, const Display_list& fixture
 
 auto display_list_define(benchmark::State& state) -> void;
 
-auto display_list_values_set(benchmark::State& state) -> void;
+auto display_list_values_set(benchmark::State& state, bool shared) -> void;
 
 auto resolve_candidates(benchmark::State& state) -> void;
 

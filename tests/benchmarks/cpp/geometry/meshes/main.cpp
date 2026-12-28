@@ -34,6 +34,7 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array<std::int64_t, 2> triangles{131'072, 2'097'152};
+constexpr std::int64_t part_triangles = 512;
 constexpr std::array<std::int64_t, 2> sites{65'536, 1'048'576};
 constexpr auto extent = 4.0F;
 constexpr auto shelter = 2.0F;
@@ -220,7 +221,9 @@ auto drainage_case(benchmark::State& state) -> void {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_benchmarks() -> void {
-    const auto whole = [](benchmark::Benchmark& registered) { registered.ArgName("triangles")->Arg(triangles[0])->Arg(triangles[1])->Unit(benchmark::kMillisecond)->UseRealTime(); };
+    const auto whole = [](benchmark::Benchmark& registered) {
+        registered.ArgName("triangles")->Arg(part_triangles)->Arg(triangles[0])->Arg(triangles[1])->Unit(benchmark::kMillisecond)->UseRealTime();
+    };
     whole(*benchmark::RegisterBenchmark("meshes/shape", shape_case));
     whole(*benchmark::RegisterBenchmark("meshes/clusters", clusters_case));
     const auto sized = [](benchmark::Benchmark& registered) {
