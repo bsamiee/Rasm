@@ -127,6 +127,29 @@ internal sealed class CommandScope {
                     .ToFin(Fault.Of(MetalReason.Refused, (image.FeatureChannels, slice)))))
                    .Bind(Wrap));
 
+    [Description("A picture with its smaller copies, for a plan that reads them. One that has them stays as it is")]
+    internal IO<MPSImage> Leveled(Picture picture)
+        => Image(picture).Bind(image => image.Texture.MipmapLevelCount > 1 ? IO.pure(image) : Leveled(Seq(image), MTLTextureType.k2D));
+
+    [Description("Images of one size in one texture, each with its smaller copies")]
+    internal IO<MPSImage> Leveled(Seq<MPSImage> images, MTLTextureType type)
+        => from size in IO.lift(images[0].Dimensions)
+           from stack in Rented(() => new MTLTextureDescriptor {
+               TextureType = type, PixelFormat = MTLPixelFormat.RGBA16Float, Width = (nuint)size.Width, Height = (nuint)size.Height, ArrayLength = (nuint)images.Count,
+               MipmapLevelCount = (nuint)(int.Log2(int.Max(size.Width, size.Height)) + 1), StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
+           })
+           from drawn in images.Map((image, slice) => Copied(image, stack, slice)).IterM(identity)
+           from reduced in when(stack.MipmapLevelCount > 1, Stream.Blit(blit => blit.GenerateMipmaps(stack))).As()
+           from wrapped in Wrap(stack)
+           select wrapped;
+
+    private IO<Unit> Copied(MPSImage image, IMTLTexture stack, int slice)
+        => from view in use(IO.lift(() => Optional(stack.CreateTextureView(stack.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
+               .ToFin(Fault.Of(MetalReason.Refused, (stack.ArrayLength, slice)))))
+           from plane in Wrap(view)
+           from copied in Dispatch(new KernelRecord(ShaderFunction.PresentCopy), plane, [Some(image)])
+           select copied;
+
     internal IO<IMTLBuffer> Rented(nuint length) => IO.lift(() => Stream.Resources.Buffer(length));
 
     internal IO<IMTLTexture> Rented(Func<MTLTextureDescriptor> shape)

@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
@@ -95,24 +94,7 @@ internal static class Films {
 
     [Description("Stack of the pictures marks take, with the smaller copies a mark far off reads")]
     private static IO<Option<MPSImage>> Drawings(CommandScope scope, Seq<Picture> pictures)
-        => pictures.IsEmpty ? IO.pure(Option<MPSImage>.None)
-            : from images in pictures.MapM(scope.Image)
-              from size in IO.lift(images[0].Dimensions)
-              from stack in scope.Rented(() => new MTLTextureDescriptor {
-                  TextureType = MTLTextureType.k2DArray, PixelFormat = MTLPixelFormat.RGBA16Float, Width = (nuint)size.Width, Height = (nuint)size.Height, ArrayLength = (nuint)images.Count,
-                  MipmapLevelCount = (nuint)(int.Log2(int.Max(size.Width, size.Height)) + 1), StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
-              })
-              from drawn in images.Map((image, slice) => Copied(scope, image, stack, slice)).IterM(identity)
-              from reduced in scope.Stream.Blit(blit => blit.GenerateMipmaps(stack))
-              from wrapped in scope.Wrap(stack)
-              select Some(wrapped);
-
-    private static IO<Unit> Copied(CommandScope scope, MPSImage image, IMTLTexture stack, int slice)
-        => from view in use(IO.lift(() => Optional(stack.CreateTextureView(stack.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
-               .ToFin(Fault.Of(MetalReason.Refused, (stack.ArrayLength, slice)))))
-           from plane in scope.Wrap(view)
-           from copied in scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), plane, [Some(image)])
-           select copied;
+        => pictures.IsEmpty ? IO.pure(Option<MPSImage>.None) : pictures.MapM(scope.Image).Bind(images => scope.Leveled(images, MTLTextureType.k2DArray)).Map(static stack => Some(stack));
 
     // --- [REACH]
 
