@@ -21,10 +21,9 @@ from rasm.compositing.effects.entries import Toward
 from rasm.compositing.operations.blending import Blend, BlendMask
 from rasm.compositing.operations.masks import TrackMatte
 from rasm.compositing.panels.effect_commands import EffectCommands
-from rasm.compositing.stacks.layers import Adjustment, IMAGE_OUTPUT, LayerStack, NodeSource, RenderPass, Source, StackLayer, StackPlace
+from rasm.compositing.stacks.layers import Adjustment, IMAGE_OUTPUT, LayerStack, NodeSource, RenderPass, Source, StackLayer, StackPlace, structure
 from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined
 from rasm.compositing.stacks.store import copy_node, PlacedStack, SceneStacks
-from rasm.compositing.stacks.values import structure
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member

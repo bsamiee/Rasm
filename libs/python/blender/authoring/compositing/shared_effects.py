@@ -15,9 +15,8 @@ from rasm.addons.registration.declarations import Declaration
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.panels.layer_stack import LayerStackEditor
-from rasm.compositing.stacks.layers import LayerStack, NodeSource, TITLE
+from rasm.compositing.stacks.layers import filled, LayerStack, NodeSource, structure, TITLE, values
 from rasm.compositing.stacks.store import copy_node, PlacedStack, SceneStacks
-from rasm.compositing.stacks.values import filled, structure, values
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
@@ -208,4 +207,4 @@ def taken_or_matching(taken: Option[EffectValues], source: EffectValues, own: Ef
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EffectCopy", "EffectValues", "SharedEffects"]
+__all__ = ["EffectCopy", "SharedEffects"]

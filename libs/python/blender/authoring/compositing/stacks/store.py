@@ -15,9 +15,8 @@ from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.entries import group_context, PlacedEffect, tagged
 from rasm.compositing.effects.graphs import CameraFrame
 from rasm.compositing.stacks.graph import stack_group
-from rasm.compositing.stacks.layers import Adjustment, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, StackPlace, TITLE
+from rasm.compositing.stacks.layers import Adjustment, filled, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, StackPlace, structure, TITLE, values
 from rasm.compositing.stacks.recombination import LightGroups, Recombined
-from rasm.compositing.stacks.values import filled, structure, values
 from rasm.datablocks.animation.curves import copy_animation
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnershipTag

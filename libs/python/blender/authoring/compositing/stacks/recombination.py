@@ -7,7 +7,7 @@ from typing import Annotated, Self
 from expression import Error, Ok, option
 import msgspec
 
-from rasm.compositing.keys import keyed
+from rasm.compositing.operations.blending import keyed
 from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
@@ -136,4 +136,4 @@ class Recombined(Case, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LightGroup", "LightGroups", "LightTerm", "Lobes", "Occlusion", "Recombination", "Recombined", "TermFilter"]
+__all__ = ["LightGroup", "LightGroups", "Lobes", "Occlusion", "Recombined"]

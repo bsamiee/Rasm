@@ -335,18 +335,4 @@ def needs_preparation(record: CompositorRecord, /) -> TypeGuard[StagedEffect]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "CompositorEffect",
-    "CompositorRecord",
-    "DerivedInputs",
-    "EffectScale",
-    "Entry",
-    "FromFile",
-    "Mix",
-    "PassThrough",
-    "Prepared",
-    "ResultOverBase",
-    "Stage",
-    "StagedEffect",
-    "needs_preparation",
-]
+__all__ = ["CompositorEffect", "CompositorRecord", "DerivedInputs", "EffectScale", "Entry", "FromFile", "Mix", "PassThrough", "Prepared", "ResultOverBase", "Stage", "StagedEffect"]
