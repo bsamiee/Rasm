@@ -6,6 +6,7 @@ import bpy
 import msgspec
 import numpy
 
+from rasm.compositing.effects.color.exposure import exposed
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
@@ -17,8 +18,6 @@ from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
-
-from .exposure import exposed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -38,12 +38,12 @@ from rasm.render.execution.slots import RenderSlots
 from rasm.render.node_previews.controls import NodePreview
 from rasm.review.comparison import ComparisonLayout, STRIP
 from rasm.review.history import HISTORY
+from rasm.review.instruments import Difference, difference
 from rasm.review.readings import cycle_loupe, PICTURE
 from rasm.review.viewer import hold_original, IMAGE_SPACE
 
 from .catalog import effect_chain
-from .color.looks import apply_film_stock, open_look, save_look
-from .effects.finish.instruments import Difference, difference
+from .looks.commands import apply_film_stock, open_look, save_look
 from .quick_grade import quick_grade
 from .render import queue
 from .render.export import delivery, single, slots

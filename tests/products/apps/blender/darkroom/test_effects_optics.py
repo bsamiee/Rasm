@@ -33,8 +33,8 @@ def test_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gai
     extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
     """Denoise removes a lone bright pixel and holds Cycles' own denoiser off. Sharpen raises an edge, less so under a later exposure gain."""
-    detail_mod = extension.module("effects.optics.detail")
-    exposure_mod = extension.module("effects.grade.exposure")
+    detail_mod = extension.module("rasm.compositing.effects.filters.detail")
+    exposure_mod = extension.module("rasm.compositing.effects.color.exposure")
 
     settled(write(camera_scene, {"render.engine": "CYCLES", "cycles.use_denoising": True}))
     denoise_entry = place_effect(camera_scene, detail_mod.denoise, values={"fireflies": True, "fireflies_threshold": 2.0, "frame_guides": "None"})
@@ -67,7 +67,7 @@ def test_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gai
 
 def test_aperture_diffraction_spreads_highlights_beyond_the_source(extension: Extension, addon: Addon, offered: SceneEffects, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """Aperture diffraction adds light around a bright source and leaves a picture below the threshold as it is."""
-    effect = extension.module("effects.optics.glare").aperture_diffraction
+    effect = extension.module("rasm.compositing.effects.camera.glare").aperture_diffraction
     frames = extension.module(Raster.__module__)
     raster = frames.Raster(bounds=frames.Rectangle(), shape=(32, 32))
     camera_scene.render.resolution_y, camera_scene.render.resolution_x = raster.shape
@@ -84,7 +84,7 @@ def test_aperture_diffraction_spreads_highlights_beyond_the_source(extension: Ex
 
 def test_uniform_defocus_keeps_light_at_a_fractional_radius_and_fringes_its_rim(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """A point blurred evenly keeps its light at a radius between whole pixels, a wider blur dims its middle, and a fringe parts red from blue."""
-    defocus = extension.module("effects.optics.lens").defocus
+    defocus = extension.module("rasm.compositing.effects.camera.lens").defocus
     camera_scene.render.resolution_y = camera_scene.render.resolution_x = 32
     point = numpy.full((32, 32, 4), (0.0, 0.0, 0.0, 1.0), dtype=numpy.float32)
     point[16, 16, :3] = 10.0
@@ -103,7 +103,7 @@ def test_uniform_defocus_keeps_light_at_a_fractional_radius_and_fringes_its_rim(
 
 def test_streaks_reach_the_same_share_of_a_small_and_a_large_picture(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """A streak of a quarter of the frame lights the same share of the frame at two resolutions."""
-    entry = place_effect(camera_scene, extension.module("effects.optics.glare").streaks, values={"length": 0.25, "color": (1.0, 1.0, 1.0, 1.0)})
+    entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.camera.glare").streaks, values={"length": 0.25, "color": (1.0, 1.0, 1.0, 1.0)})
 
     def reach(side: int) -> float:
         camera_scene.render.resolution_y = camera_scene.render.resolution_x = side
@@ -120,7 +120,7 @@ def test_lens_effects_cover_camera_iris_distortion_aberration_and_vignette(
 ) -> None:
     """Defocus copies the camera's iris and refuses an f-stop of zero. Lens Distortion at zero and Chromatic Aberration of an even picture change nothing. Vignette darkens the corners and spares highlights."""
     inputs = extension.module(entered.__module__)
-    lens_mod = extension.module("effects.optics.lens")
+    lens_mod = extension.module("rasm.compositing.effects.camera.lens")
 
     camera = camera_scene.camera
     assert camera is not None
@@ -179,7 +179,7 @@ def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(
     """Transform refuses crossed corner pins and perspective tilt on an orthographic camera."""
     inputs = extension.module(entered.__module__)
 
-    transform = extension.module("effects.optics.transform").transform
+    transform = extension.module("rasm.compositing.effects.warping.transform").transform
     transform_entry = place_effect(camera_scene, transform)
 
     uniform = numpy.full((12, 16, 4), (0.2, 0.4, 0.6, 1.0), dtype=numpy.float32)
@@ -212,8 +212,8 @@ def test_flares_and_fog_refuse_invalid_sources_and_cameras_and_emit_nonnegative_
     """A flare refuses an object source without an object, and a distant light through an orthographic camera. Fog refuses a panoramic camera and leaves what lies past its cutoff. Flare and fractal noise add light."""
     inputs = extension.module(entered.__module__)
 
-    flares_mod = extension.module("effects.optics.flares")
-    fog = extension.module("effects.optics.fog").fog
+    flares_mod = extension.module("rasm.compositing.effects.camera.flares")
+    fog = extension.module("rasm.compositing.effects.fog").fog
 
     flare_entry = place_effect(camera_scene, flares_mod.lens_flare)
     settled(inputs.entered(addon, flare_entry, {"source_kind": "Object"}))
@@ -240,7 +240,7 @@ def test_flares_and_fog_refuse_invalid_sources_and_cameras_and_emit_nonnegative_
     assert float(flared[8, 8, 0]) > float(dark_plane[8, 8, 0])
     assert float(flared[..., :3].min()) >= float(dark_plane[..., :3].min()) - 1e-4
 
-    field_entry = place_effect(camera_scene, extension.module("effects.optics.fractal_noise").fractal_noise)
+    field_entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.patterns.fractal_noise").fractal_noise)
     field_out = sampler((field_entry,), dark_plane)
     assert not numpy.allclose(field_out[..., :3], dark_plane[..., :3], atol=1e-4)
 
@@ -252,7 +252,7 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(exten
     """`Particles.applied` short-circuits unchanged with zero standard error at `density == 0` or `obstruction == 1`, and deposits deterministic positive energy when emissive."""
     integration = extension.module(Population.__module__)
 
-    particles_mod = extension.module("effects.optics.particles")
+    particles_mod = extension.module("rasm.compositing.effects.particles")
     emission = extension.module(Tint.__module__)
     defaults = particles_mod.particles.record()
     tinted = defaults.cover.kind

@@ -10,6 +10,7 @@ from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
 
+from rasm.compositing.effects.color.exposure import LATER, later
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -33,8 +34,6 @@ from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-
-from ..grade.exposure import LATER, later
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

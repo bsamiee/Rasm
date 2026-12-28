@@ -25,7 +25,7 @@ def test_remove_middle_grade(benchmark: BenchmarkFixture, extension: Extension, 
     stacks: LayerStackService = settled(catalog.stacks.bound(addon))
     layers = extension.module(LayerStack.__module__)
     inputs = extension.module(entered.__module__)
-    mix = extension.module("color.stock").MIX
+    mix = extension.module("looks.stock").MIX
     grade = tuple(extension.vendored(Entry)(settled(catalog.rows.keyed[key].seeded(camera_scene))) for key in ("exposure", "primary_grade", "curves"))
     base = layers.StackLayer("beauty", "Beauty", layers.RenderPass(layer=camera_scene.view_layers[0].name))
     adjustments = tuple(layers.StackLayer(f"grade_{index}", name, layers.Adjustment(), grade) for index, name in enumerate(("Balance", "Highlights", "Midtones", "Shadows", "Finish")))

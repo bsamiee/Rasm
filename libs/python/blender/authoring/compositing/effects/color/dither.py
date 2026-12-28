@@ -15,6 +15,7 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import space_item
+from rasm.compositing.effects.color.display import displayed_frame
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import CompositorOwner, DerivedInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -42,8 +43,6 @@ from rasm.render.compositor_effects import Enabled
 from rasm.render.files.written import Written
 from rasm.render.formats import OutputFormat
 from rasm.render_jobs.outputs import Output
-
-from ..formation.display import displayed_frame
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

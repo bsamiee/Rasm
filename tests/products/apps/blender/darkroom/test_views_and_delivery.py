@@ -35,7 +35,7 @@ def views_of(extension: Extension, addon: Addon, scene: bpy.types.Scene, cameras
 
 def test_a_grade_copied_again_keeps_the_three_views_corrected_since(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Twelve cameras share a lamp, and take a grade twice. Three of them were corrected between the copies and stay as they were."""
-    exposure = extension.module("effects.grade.exposure")
+    exposure = extension.module("rasm.compositing.effects.color.exposure")
     enter = extension.vendored(entered)
     lamp = bpy.data.objects.new("Evening", bpy.data.lights.new("Evening", "SUN"))
     camera_scene.collection.objects.link(lamp)

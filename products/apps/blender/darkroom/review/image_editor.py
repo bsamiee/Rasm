@@ -10,6 +10,7 @@ from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.compositing.color.displays import scene_view
+from rasm.compositing.effects.color.exposure import gain
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
 from rasm.review.comparison import ComparisonLayout, EffectComparison
@@ -19,7 +20,6 @@ from rasm.review.readings import Scopes
 from rasm.review.viewer import HistoryBrowser, hold_original
 
 from ..catalog import effect_chain
-from ..effects.grade.exposure import gain
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

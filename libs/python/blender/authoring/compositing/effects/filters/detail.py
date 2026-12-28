@@ -8,6 +8,7 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
 
+from rasm.compositing.effects.color.exposure import LATER, later
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.installation import CompositorEffect
@@ -31,8 +32,6 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT
 from rasm.render.view_layers.passes import denoising_guides, Family, PassRequest
-
-from ..grade.exposure import LATER, later
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

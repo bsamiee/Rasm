@@ -19,6 +19,7 @@ from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, 
 from rasm.compositing.operations.emission import Coloring, Incandescence, OptionalEmission, Spectrum, spectrum, SpectrumKind
 from rasm.compositing.operations.motion import Clock, origin, rate, Shutter
 from rasm.compositing.operations.procedural import drawn, Perlin, TextureBasis, Voronoi
+from rasm.compositing.preparation.planes import PLANES, sampled_plane
 from rasm.image_data.color import working_space
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import Input
@@ -36,8 +37,6 @@ from rasm.rasters.sampling.noise import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
-
-from ..planes import PLANES, sampled_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

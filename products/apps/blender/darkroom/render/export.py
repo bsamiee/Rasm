@@ -24,6 +24,7 @@ from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.panels import Panel, Subpanel
 from rasm.addons.screens.image_editor import image_shown
+from rasm.compositing.effects.color.dither import diffuse
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document
@@ -44,7 +45,6 @@ from rasm.review.history import HISTORY
 from rasm.review.proof import destined
 
 from ..catalog import effect_chain
-from ..effects.finish.dither import diffuse
 from ..views import of_views, on_screen
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

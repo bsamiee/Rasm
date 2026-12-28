@@ -16,6 +16,7 @@ from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.quads import PickPoint, rectangle_picker
 from rasm.addons.tools import Tool, Toolbar
+from rasm.compositing.effects.color.exposure import Exposure, exposure, gain
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import context_member
@@ -24,7 +25,6 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.review.exposure import AutoExposure
 
 from ..catalog import effect_chain
-from ..effects.grade.exposure import Exposure, exposure, gain
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

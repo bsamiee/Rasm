@@ -13,6 +13,7 @@ from numpy.typing import NDArray
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.motion import Clock
+from rasm.compositing.preparation.planes import PLANES, sampled_plane
 from rasm.nodes.expressions.textures import Noise, Voronoi
 from rasm.nodes.geometry.attributes import named_attribute, POSITION
 from rasm.nodes.geometry.evaluation import evaluate_fields
@@ -25,8 +26,6 @@ from rasm.rasters.sampling.noise import Seed, stream, Stripes
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
-
-from ..planes import PLANES, sampled_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -8,6 +8,18 @@ from expression import Error, Ok
 from msgspec.structs import replace
 
 from rasm.compositing.color import grading
+from rasm.compositing.effects.camera.glare import Bloom, bloom
+from rasm.compositing.effects.camera.lens import Vignette, vignette, VignetteFalloff
+from rasm.compositing.effects.color.exposure import Exposure
+from rasm.compositing.effects.color.primary import PrimaryGrade
+from rasm.compositing.effects.color.saturation import Saturation
+from rasm.compositing.effects.color.tonal_zones import TonalZones
+from rasm.compositing.effects.color.white_balance import White, WhiteBalance
+from rasm.compositing.effects.film.grain import film_grain, FilmGrain
+from rasm.compositing.effects.film.halation import Halation, halation
+from rasm.compositing.effects.film.stocks import FilmStock, STOCKS
+from rasm.compositing.effects.filters.outline import Outline
+from rasm.compositing.effects.halftone import Halftone
 from rasm.compositing.effects.inputs import path_key, snapshot
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.presets import Valued
@@ -15,19 +27,6 @@ from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.operations.blending import BLEND, OPACITY
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, StackLayer
 from rasm.datablocks.rna.values import Value
-
-from ..effects.finish.halftone import Halftone
-from ..effects.finish.outline import Outline
-from ..effects.formation.film import FilmStock, STOCKS
-from ..effects.grade.exposure import Exposure
-from ..effects.grade.film_grain import film_grain, FilmGrain
-from ..effects.grade.primary import PrimaryGrade
-from ..effects.grade.saturation import Saturation
-from ..effects.grade.tonal_zones import TonalZones
-from ..effects.grade.white_balance import White, WhiteBalance
-from ..effects.optics.glare import Bloom, bloom
-from ..effects.optics.halation import Halation, halation
-from ..effects.optics.lens import Vignette, vignette, VignetteFalloff
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
