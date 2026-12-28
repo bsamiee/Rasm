@@ -18,7 +18,6 @@ using Rasm.Imaging.Reconstruction;
 using Rasm.Metal;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
-using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
