@@ -1,0 +1,20 @@
+{
+    "Find": "یافتن",
+    "Find.At": "\u2068{index, number, integer}\u2069 از \u2068{count, number, integer}\u2069",
+    "Find.Count": "{count, plural, =0 {پیدا نشد} other {\u2068{count, number, integer}\u2069 جا}}",
+    "Find.Previous": "جای قبلی",
+    "Find.Next": "جای بعدی",
+    "Line": "سطر \u2068{line, number, integer}\u2069",
+    "Line.Added": "سطر \u2068{line, number, integer}\u2069، افزوده شده",
+    "Line.Removed": "سطر \u2068{line, number, integer}\u2069، حذف شده",
+    "Line.MovedTo": "سطر \u2068{line, number, integer}\u2069، رفته به سطر \u2068{other, number, integer}\u2069",
+    "Line.MovedFrom": "سطر \u2068{line, number, integer}\u2069، آمده از سطر \u2068{other, number, integer}\u2069",
+    "Moved.To": "رفته به سطر \u2068{line, number, integer}\u2069",
+    "Moved.From": "آمده از سطر \u2068{line, number, integer}\u2069",
+    "Lines": "سطرهای \u2068{first, number, integer}\u2069 تا \u2068{last, number, integer}\u2069",
+    "Lines.Hidden": "{count, plural, other {نمایش \u2068{count, number, integer}\u2069 سطر دیگر}}",
+    "Section": "بخش \u2068{heading}\u2069",
+    "Changes": "{count, plural, =0 {بدون تغییر} other {\u2068{count, number, integer}\u2069 تغییر}}",
+    "Changes.Previous": "تغییر قبلی",
+    "Changes.Next": "تغییر بعدی"
+}

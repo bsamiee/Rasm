@@ -46,13 +46,13 @@ internal sealed class VirtualExtentIndex {
         int columns = int.Max(1, perLine);
         float fallback = Usable(defaultExtent) ? defaultExtent : 1f;
         float space = float.IsFinite(gap) ? float.Max(gap, 0f) : 0f;
-        return prior.Filter(held => held.PerLine == columns && held.Gap == space && held._defaultExtent == fallback
-            && held.Keys == strict && held.Measured == measured && ViewComparison.SameReference(held._estimate, estimate)
-            && ViewComparison.SameReference(held._exact, exact)).IfNone(Index);
+        Option<VirtualExtentIndex> listed = prior.Filter(held => held.Keys == strict);
+        return listed.Filter(held => held.PerLine == columns && held.Gap == space && held._defaultExtent == fallback
+            && held.Measured == measured && ViewComparison.SameReference(held._estimate, estimate) && ViewComparison.SameReference(held._exact, exact)).IfNone(Index);
 
         VirtualExtentIndex Index() {
-            FrozenDictionary<Key, int> positions = strict.AsIterable().Select(static (key, index) => (key, index)).DistinctBy(static held => held.key)
-                .ToFrozenDictionary(static held => held.key, static held => held.index);
+            FrozenDictionary<Key, int> positions = listed.Map(static held => held._positions).IfNone(() => strict.AsIterable()
+                .Select(static (key, index) => (key, index)).DistinctBy(static held => held.key).ToFrozenDictionary(static held => held.key, static held => held.index));
             float[] extents = columns is 1 ? [.. strict.Map(Extent)]
                 : [.. strict.AsEnumerable().Chunk(columns).Select(line => line.Max(Extent))];
             double[] starts = [.. toSeq(extents).Scan(0d, (start, extent) => start + extent + space)];

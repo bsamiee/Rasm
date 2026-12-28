@@ -14,9 +14,9 @@ public sealed class DocumentTests(ViewFixture ui) : IClassFixture<ViewFixture> {
     [Fact]
     public void OutOfOrderDiffHunksStillAlignRowsAfterAnInsertionAndADeletion() {
         BuildContext context = ui.Context;
-        CodeView left = new(["anchor", "old", "middle", "removed", "tail"]) { Numbered = false };
-        CodeView right = new(["anchor", "new", "inserted", "middle", "tail"]) { Numbered = false };
-        Diff diff = new(left, right, [(3..4, 4..4), (1..2, 1..3)]);
+        CodeView left = new("anchor\nold\nmiddle\nremoved\ntail") { Numbered = false };
+        CodeView right = new("anchor\nnew\ninserted\nmiddle\ntail") { Numbered = false };
+        Diff diff = new(left, right) { Hunks = Seq((3..4, 4..4), (1..2, 1..3)) };
 
         Seq<View.List> panes = toSeq(Flattened(diff, context).OfType<View.List>());
         Seq<string> Lines(View.List pane) => pane.Keys.Map(key => string.Concat(Texts(Flattened(pane.Element(key), context))));
