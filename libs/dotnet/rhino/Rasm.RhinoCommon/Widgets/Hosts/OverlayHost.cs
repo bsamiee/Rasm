@@ -169,7 +169,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                    .Bind(static open => open.Traverse(static menu => MainLoop.Post(menu.Close.Ran([], Point3d.Unset))).As())
                    .Map(static dismissed => dismissed.IsSome),
                IO.lift(_focus.Release).Map(static _ => true)).ExistsM(identity).Map(unit).OnMainThread)
-           from pointed in Register(_control.Value)
+           from pointed in Scopes.Acquired(Calls.Accepted(() => overlay.Document.IsNone ? _control.Value.RegisterForAllDocuments() : _document.ViewUserInterface.Add(_control.Value)),
+               _ => IO.lift(_control.Value.Unregister).OnMainThread).OnMainThread
            from drawn in overlay.Document.Match(Some: Drawn, None: () => DocumentEvents.Each(Drawn))
            select unit;
 
@@ -210,11 +211,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             .Iter(static view => view.Redraw())).OnMainThread;
 
     private bool ActiveView => _source.Host is WidgetHost.Overlay overlay && overlay.In.FollowsActive;
-
-    private IO<Unit> Register(UserInterfaceObjectBase item)
-        => Scopes.Acquired(Calls.Accepted(() => _source.Host is WidgetHost.Overlay { Document.IsNone: true }
-            ? item.RegisterForAllDocuments()
-            : _document.ViewUserInterface.Add(item)), _ => IO.lift(item.Unregister).OnMainThread).OnMainThread;
 
     private IO<Unit> Refreshed(Func<object> request)
         => (from token in IO.lift(request)

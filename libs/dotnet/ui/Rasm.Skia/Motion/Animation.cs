@@ -1,4 +1,3 @@
-using Rasm.Editing;
 using Rasm.Editing.Values;
 
 namespace Rasm.Skia.Motion;
@@ -139,8 +138,6 @@ public sealed record Animation<T>(T From, T To, NodaTime.Duration Start, TimingC
                 return new Animation<T>(here, to, now, curve.WithVelocity(velocity));
             })).IfNone(() => new Animation<T>(To, to, now, curve.WithVelocity(0d)));
 }
-
-public sealed record MotionSample<T>(Key Target, T Value, NodaTime.Duration Elapsed, double Velocity) where T : notnull;
 
 public sealed record MotionCycle {
     public NodaTime.Duration Period { get; }
