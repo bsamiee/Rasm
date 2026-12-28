@@ -20,7 +20,7 @@ from rasm.materials.baking.nodes import node_losses, node_surface
 from rasm.materials.baking.positions import rendered_materials, SurfaceDomain, UnwrappedObject
 from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, install_maps, PACKED_TEXELS, PlacedDesign, plain, ShownMaps, Surface, texture_folder
 from rasm.materials.designs.materials import MaterialDesign
-from rasm.materials.designs.sources import read_plane, read_strokes, Receiver
+from rasm.materials.designs.sources import Drawn, read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
 from rasm.materials.slots import wearer
 from rasm.materials.surfaces.fields import FACINGS
@@ -364,8 +364,8 @@ def _designed(library: MaterialLibrary, designs: Mapping[int, MaterialDesign], r
     """The surface each design forms, one for the slots of one material. Images and curves are read once."""
 
     @cache
-    def strokes(source: bpy.types.Object, relative: bool) -> Outcome[tuple[Mapping[str, object], ...]]:  # ruff: ignore[boolean-annotated-positional-parameter]
-        return read_strokes(source, receiver, NAMESPACE, relative=relative)
+    def strokes(source: Drawn) -> Outcome[tuple[Mapping[str, object], ...] | None]:
+        return read_strokes(source, receiver, NAMESPACE)
 
     over = msgspec.structs.replace(receiver, strokes=strokes)
     formed = {design.id_data: design.surface(library, over) for design in designs.values()}

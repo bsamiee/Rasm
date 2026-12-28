@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager, ExitStack
 from contextvars import ContextVar
-from functools import lru_cache
+from functools import lru_cache, partial
 from itertools import pairwise
 import math
 import re
@@ -22,7 +22,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.datablocks.rna.values import length_scale
 from rasm.materials.designs.controls import control_value, hold, is_usual, plain, plain_value
-from rasm.materials.designs.sources import DRAWN, WAYPOINT
+from rasm.materials.designs.sources import DRAWN, Drawn, MarkedEdges, WAYPOINT
 from rasm.materials.designs.wiring import CONSTANT, distinct_names, followers, name_key, Text
 from rasm.nodes.settings.contents import NodeSettings
 from rasm.records.faults import Fault, Outcome, Reason
@@ -44,8 +44,8 @@ _UNLISTED: Final = Stage(name="", size=0, controls=(), surfaces=0, role=Role.FIE
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Pointer = bpy.types.Image | str | tuple[bpy.types.Object, bool]
-"""What a slot shows: an image, an attribute of the mesh by its name, or an object that draws strokes and whether they move with the material."""
+type Pointer = bpy.types.Image | str | Drawn
+"""What a slot shows: an image, an attribute of the mesh by its name, or strokes."""
 
 
 class Listed:
@@ -107,7 +107,7 @@ class StagedTree(bpy.types.NodeTree):
                 node.write(node.step, node.pointers)
                 changed = True
         pointers = (pointer for node in stages for pointer in node.pointers.values())
-        reads = tuple(dict.fromkeys((*self.laid, *(pointer[0] if isinstance(pointer, tuple) else pointer for pointer in pointers if not isinstance(pointer, str)))))
+        reads = tuple(dict.fromkeys((*self.laid, *(pointer[0] if isinstance(pointer, tuple) else pointer for pointer in pointers if not isinstance(pointer, str | MarkedEdges)))))
         if tuple(row.item for row in self.reads) != reads:
             self.reads.clear()
             for block in reads:
@@ -248,6 +248,22 @@ class MaterialDesignSlot(Answering, bpy.types.PropertyGroup):
     relative: Annotated[
         bool, bpy.props.BoolProperty(name="Move with the Material", description="Take the coordinates of the strokes from the object that wears the material, wherever the strokes themselves stand")
     ]
+    edges: Annotated[
+        str,
+        bpy.props.StringProperty(
+            name="Marked Edges",
+            description="Attribute that marks edges of the mesh for the strokes to run along, in place of a drawn curve. An object without it keeps the controls that follow the strokes at their own values",
+            search=lambda _slot, context, _text: _marks(context),
+            update=lambda slot, _context: _refreshed(slot),
+        ),
+    ]
+    width: Annotated[float, bpy.props.FloatProperty(name="Width", description="Width of the stroke along marked edges, a bare line at 0", min=0.0, soft_max=0.5, subtype="DISTANCE")]
+    ends: Annotated[
+        tuple[float, float],
+        bpy.props.FloatVectorProperty(
+            name="Free Ends", description="Length left free at both ends of a run of edges, first at the one toward the lower X, Y or Z", size=2, min=0.0, soft_max=1.0, subtype="DISTANCE"
+        ),
+    ]
     image: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(name="Image", type=bpy.types.Image, update=lambda slot, _context: _refreshed(slot))]
     attribute: Annotated[
         str,
@@ -260,12 +276,23 @@ class MaterialDesignSlot(Answering, bpy.types.PropertyGroup):
 
     @property
     def shown(self) -> Pointer | None:
-        """What the slot points to, an attribute in place of its image."""
-        return (self.drawn, self.relative) if self.drawn is not None else self.attribute or self.image
+        """What the slot points to, a drawn curve in place of marked edges and an attribute in place of its image."""
+        if self.drawn is not None:
+            return self.drawn, self.relative
+        first, last = (length * self.unit for length in self.ends)
+        return MarkedEdges(self.edges, self.width * self.unit, (first, last)) if self.edges else self.attribute or self.image
+
+    @property
+    def unit(self) -> float:
+        """Meters of one length of the node it stands on."""
+        node = _stage_of(self)
+        return 1.0 if node is None else node.unit
 
     def show(self, pointer: Pointer | None, /) -> None:
         """Points the slot to something else, or to nothing."""
         self.drawn, self.relative = pointer if isinstance(pointer, tuple) else (None, False)
+        marked, unit = pointer if isinstance(pointer, MarkedEdges) else MarkedEdges(""), self.unit
+        self.edges, self.width, self.ends = marked.name, marked.width / unit, (marked.ends[0] / unit, marked.ends[1] / unit)
         self.attribute, self.image = pointer if isinstance(pointer, str) else "", pointer if isinstance(pointer, bpy.types.Image) else None
 
     def draw_picture(self, layout: bpy.types.UILayout, context: bpy.types.Context, /) -> None:
@@ -278,10 +305,14 @@ class MaterialDesignSlot(Answering, bpy.types.PropertyGroup):
                 layout.prop(self, "attribute", text="")
 
     def draw_strokes(self, layout: bpy.types.UILayout, /) -> None:
-        """Draws the object whose curves fill a list of places."""
+        """Draws the object whose curves fill a list of places, or the edges that do."""
         layout.prop(self, "drawn", text="")
         if self.drawn is not None:
             layout.prop(self, "relative")
+            return
+        layout.prop(self, "edges", text="", icon="EDGESEL")
+        if self.edges:
+            seq.iter(partial(layout.prop, self))(("width", "ends"))
 
 
 # --- [SOCKETS]
@@ -430,7 +461,7 @@ class StageNode(DesignNode, bpy.types.Node):
     @property
     def outline(self) -> Step:
         """Controls, records and slots at the present list lengths, the entries of lists under their names."""
-        sizes, titles = {slot.name: 0 if slot.drawn is not None else slot.size for slot in self.slots}, {slot.name: slot.title for slot in self.slots}
+        sizes, titles = {slot.name: 0 if slot.drawn is not None or slot.edges else slot.size for slot in self.slots}, {slot.name: slot.title for slot in self.slots}
         entries = dict.fromkeys((*(f"{path}[{index}]" for path, size in sizes.items() for index in range(size)), *(path for path in sizes if path.endswith("]"))))
         standing = (path for path in entries if all(int(step[1]) < sizes.get(path[: step.start()], math.inf) for step in re.finditer(r"\[(\d+)\]", path)))
         return _outlined(self.listed or _UNLISTED, tuple((path, titles.get(path, "")) for path in standing))
@@ -458,7 +489,7 @@ class StageNode(DesignNode, bpy.types.Node):
 
     @property
     def strokes(self) -> tuple[MaterialDesignSlot, ...]:
-        """Lists of places along strokes, which drawn curves fill."""
+        """Lists of places along strokes, which drawn curves or marked edges fill."""
         held = self.outline.slots
         return tuple(slot for slot in self.slots if slot.name in held and held[slot.name].part == WAYPOINT)
 
@@ -749,7 +780,7 @@ class StageNode(DesignNode, bpy.types.Node):
             layout.label(text=text, translate=False)
 
     def draw_controls(self, context: bpy.types.Context, layout: bpy.types.UILayout, beside: Callable[[bpy.types.UILayout, str], None] = lambda _layout, _path: None, /) -> None:
-        """Draws everything the stage holds, a record in a panel of its own, `beside` adding buttons to each control that can follow a field and each picture."""
+        """Draws everything the stage holds, a record in a panel of its own, `beside` adding buttons to each control that can follow a field, each picture and each list of strokes."""
         held, sockets = self.outline, {socket.identifier: socket for socket in self.inputs if isinstance(socket, FieldSocket)}
         slots, strokes = {slot.name: slot for slot in self.slots}, frozenset(slot.name for slot in self.strokes)
         fields = {link.to_socket.identifier: link.from_node for link in self.tree.links if link.to_node == self and link.to_socket is not None}
@@ -782,6 +813,7 @@ class StageNode(DesignNode, bpy.types.Node):
                 beside(within, path)
             elif slot is not None and path in strokes:
                 slot.draw_strokes(within)
+                beside(within, path)
             elif path in held.controls or (place is not None and place.kind in {SlotKind.GUIDE, SlotKind.FIELD}):
                 control(within, path, title)
             elif slot is not None and path.endswith("]") and len(children) == 1 and children[0] in held.controls:
@@ -958,6 +990,13 @@ def _refreshed(slot: MaterialDesignSlot, /) -> None:
     node = None if _WRITING.get() else _stage_of(slot)
     if node is not None:
         node.refresh()
+
+
+def _marks(context: bpy.types.Context, /) -> tuple[str, ...]:
+    """Attributes that can mark edges of the active mesh."""
+    mesh = None if context.active_object is None else context.active_object.data
+    held = mesh.attributes if isinstance(mesh, bpy.types.Mesh) else ()
+    return tuple(attribute.name for attribute in held if attribute.domain == "EDGE" and attribute.data_type in {"BOOLEAN", "FLOAT"} and not attribute.name.startswith("."))
 
 
 def _presets(node: StageNode | None, path: str, /) -> tuple[tuple[str, str], ...]:

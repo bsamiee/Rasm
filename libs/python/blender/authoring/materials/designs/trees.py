@@ -35,7 +35,7 @@ from rasm.materials.designs.nodes import (
     TREE,
     writing,
 )
-from rasm.materials.designs.sources import draw_strokes, open_picture, picture_of, read_strokes, Receiver, WAYPOINT
+from rasm.materials.designs.sources import draw_strokes, Drawn, MarkedEdges, open_picture, picture_of, read_strokes, Receiver, WAYPOINT
 from rasm.materials.designs.wiring import distinct_names, Laying, Text, Wiring
 from rasm.nodes.groups.graphs import End, Graph, Link, Node
 from rasm.nodes.trees.chains import Chain
@@ -158,7 +158,7 @@ class DesignTree(StagedTree):
     def attributes(self) -> frozenset[str]:
         """Attributes of the mesh the design reads."""
         nodes = (node for tree in reachable((self,), lambda held: held.laid) for node in tree.nodes if isinstance(node, StageNode))
-        painted = {node: names for node in nodes if (names := tuple(slot.attribute for slot in node.slots if slot.attribute))}
+        painted = {node: names for node in nodes if (names := tuple(name for slot in node.slots for name in (slot.attribute, slot.edges) if name))}
         return frozenset(name for wiring in (self.nested.values() if painted else ()) for field in wiring.fields for name in painted.get(field, ()))
 
     @property
@@ -171,20 +171,20 @@ class DesignTree(StagedTree):
 
         `receiver` is what the design is formed over. A control whose field reads an attribute that
         object lacks keeps its own value. Without a receiver the design states each attribute by its
-        name and drawn curves where they stand in the world, as a file does.
+        name and drawn curves where they stand in the world, and leaves out strokes along edges, which have no mesh.
 
         Returns:
             Design, or a fault for a picture or curve that cannot be read or a value the library refuses.
         """
         world = receiver or Receiver.plane()
-        drawn = world.strokes or (lambda source, relative: read_strokes(source, world, NAMESPACE, relative=relative))
+        drawn = world.strokes or (lambda source: read_strokes(source, world, NAMESPACE))
 
         def supplied(tree: DesignTree, slot: MaterialDesignSlot, /) -> Outcome[object]:
             match slot.shown:
                 case None:
                     return Ok(None)
-                case (source, relative):
-                    return drawn(source, relative)
+                case tuple() | MarkedEdges() as strokes:
+                    return drawn(strokes)
                 case picture:
                     return picture_of(picture, tree.folder, receiver)
 
@@ -225,8 +225,9 @@ class DesignTree(StagedTree):
     def edit(self, library: MaterialLibrary, places: Mapping[str, object] = MappingProxyType({}), /, *, change: Callable[[Design], Outcome[Design]] = Ok) -> Outcome[bool]:
         """Changes the design through its own operations, then by places and values, and brings the nodes to the result in one step.
 
-        A picture is stated by a Blender image or an attribute of a mesh too, which its node then points to. A shared design the
-        change reaches changes for every material that lays it.
+        A picture is stated by a Blender image or an attribute of a mesh too, and strokes by an object that draws them, with whether
+        they move with the material, or by `MarkedEdges`. The node then points to those. A shared design the change reaches changes
+        for every material that lays it.
 
         Returns:
             Whether anything changed, or the fault of the change with every node as it was.
@@ -408,7 +409,7 @@ class _Pointers:
     """What the slots of some nodes point to while their design is edited as text, so an edit reads no picture and no curve and each comes back as it was, on a copy of its step too."""
 
     def __init__(self) -> None:
-        self.images, self.strokes = dict[str, bpy.types.Image](), list[tuple[bpy.types.Object, bool]]()
+        self.images, self.strokes = dict[str, bpy.types.Image](), list[Drawn]()
 
     def stated(self, value: object, /) -> object:
         """States an image by a word that stands for it, an attribute by its name, and strokes by one place that follows none there is."""
@@ -419,8 +420,8 @@ class _Pointers:
                 return word
             case bpy.types.Attribute():
                 return value.name
-            case (bpy.types.Object() as source, bool(relative)):
-                self.strokes.append((source, relative))
+            case (bpy.types.Object(), bool()) | MarkedEdges() as strokes:
+                self.strokes.append(strokes)
                 return [{"position": [0.0, 0.0, 0.0], "from": len(self.strokes)}]
             case Mapping():
                 return {name: self.stated(held) for name, held in value.items()}
