@@ -447,7 +447,7 @@
         },
         "purpleheart": {
             "source": "Peltogyne purpurea, dry: CIELAB (D65, 10 degrees) 42.07, 29.40, 1.08 for heartwood and 56.80, 1.20, 32.81 for sapwood, density 0.78 and vessels of 0.149 mm, http://scielo.sld.cu/scielo.php?pid=S2310-34692020000200262. Its 27 vessels on a square millimeter leave too little wood for that density, so 7 is an estimate, as are its other figures. Shrinkage: The Wood Database",
-            "fine_rays": { "pitch": 0.00014, "height": 0.0004, "width": 3e-05, "spread": 0.4 },
+            "fine_rays": { "pitch": 0.00014, "height": 0.0004, "width": 3e-5, "spread": 0.4 },
             "heartwood": [0.28, 0.08, 0.123],
             "sapwood": [0.335, 0.238, 0.077],
             "extractive": [0.11, 0.022, 0.045],
@@ -477,7 +477,7 @@
         },
         "satinwood": {
             "source": "Chloroxylon swietenia. Density, shrinkage and interlocked grain: The Wood Database. Its color, light to golden yellow there, and its other figures are estimates",
-            "fine_rays": { "pitch": 0.00013, "height": 0.0003, "width": 2.5e-05, "spread": 0.3 },
+            "fine_rays": { "pitch": 0.00013, "height": 0.0003, "width": 2.5e-5, "spread": 0.3 },
             "heartwood": [0.68, 0.43, 0.19],
             "sapwood": [0.74, 0.55, 0.31],
             "extractive": [0.46, 0.24, 0.08],
@@ -490,8 +490,8 @@
             "latewood": 0.3,
             "onset": 0.9,
             "living": 0.04,
-            "earlywood_vessel": 8e-05,
-            "latewood_vessel": 7e-05,
+            "earlywood_vessel": 8e-5,
+            "latewood_vessel": 7e-5,
             "vessel_spread": 0.4,
             "earlywood_crowding": 16.0,
             "latewood_crowding": 16.0,
