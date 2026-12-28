@@ -10,7 +10,7 @@ internal import ShadingLayout
     public enum Measure: Equatable, Sendable {
         case count
         case value(ChartColumn, chart_statistic)
-        case categories(ChartColumn, colors: [LayerColor])
+        case categories(ChartColumn, colors: [EffectColor])
     }
 
     public var size: Double = 12
@@ -70,7 +70,7 @@ extension ChartCells {
         let (category, inks): (ChartColumn, [SIMD4<Float>]) =
             switch measure {
             case .count, .value: (.number(0), [])
-            case .categories(let column, let colors): (column, colors.map { color in color.linear(in: context) })
+            case .categories(let column, let colors): (column, colors.map { color in color.sRGB(in: context) })
             }
         let columns = [across.counted(along: up, value, category), up.counted(along: across, value, category), value, category]
         let rows = columns.compactMap(\.count).min() ?? 0

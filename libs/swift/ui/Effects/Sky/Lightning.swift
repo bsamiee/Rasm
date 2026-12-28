@@ -40,17 +40,17 @@ public import SwiftUI
     public var glowFalloff: Float = 1
     public var radiance: Float = 2.4
     public var sceneFlash: Float = 0
-    public var coreColor: Color? = .white
-    public var glowColor: Color? = Color(.sRGBLinear, red: 0.1, green: 0.24, blue: 1)
+    public var coreColor: EffectColor = .white
+    public var glowColor: EffectColor = .light(SIMD4(0.1, 0.24, 1, 1))
     public var seed: UInt32 = 0
 
     public var drivers: EffectDriver { flashesPerSecond > 0 ? .clock : [] }
-    public var authoredColors: Set<Color> { Set([coreColor, glowColor].compactMap(\.self)) }
+    public var authoredColors: [EffectColor] { [coreColor, glowColor] }
     public var withoutFlashes: Self { with { bolt in bolt.flashesPerSecond = 0 } }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let block = block(in: frame.bounds.size, at: frame.context.time)
-        let colors = [frame.context.resolveColor(coreColor, fallback: \.primaryInk), frame.context.resolveColor(glowColor, fallback: \.accent)]
+        let colors = authoredColors.map { color in color.displayP3(in: frame.context) }
         let head = MemoryLayout<effect_lightning_drawing>.size
         return block.count < head
             ? .unchanged

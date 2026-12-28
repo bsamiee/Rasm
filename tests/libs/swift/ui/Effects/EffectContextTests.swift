@@ -12,7 +12,7 @@ struct EffectContextTests {
     @Test(arguments: [ColorScheme.light, .dark]) @MainActor func aSurfaceGetsItsColorsInOrderAsItsViewShowsThem(_ scheme: ColorScheme) {
         var environment = EnvironmentValues()
         environment.colorScheme = scheme
-        let context = EffectContext(environment: environment, colors: [.primary, .white, .primary])
+        let context = EffectContext(environment: environment, colors: [.stated(.primary), .white, .stated(.primary)])
         expectNoDifference(context.colors[0], context.colors[2])
         #expect((context.colors[0].x < context.colors[1].x) == (scheme == .light))
     }

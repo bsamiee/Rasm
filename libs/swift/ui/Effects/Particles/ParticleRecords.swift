@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import Darwin
+internal import Interface
 public import Rendering
 public import ShadingLayout
 public import SimulationLayout
@@ -87,7 +88,7 @@ public struct ParticleSource: Equatable, Sendable {
 }
 
 public struct ParticleLook: Equatable, Sendable {
-    public var colors: [[Color]]?
+    public var colors: [[EffectColor]]?
     public var covers: Bool
     public var fadeStart: Double
 
@@ -95,7 +96,7 @@ public struct ParticleLook: Equatable, Sendable {
     private let record: AuthoredRecord
 
     public init(
-        _ look: simulation_particle_look, colors: [[Color]]? = nil, covers: Bool = false, fadeStart: Double = 1, _ members: FieldMember<simulation_particle_look>...
+        _ look: simulation_particle_look, colors: [[EffectColor]]? = nil, covers: Bool = false, fadeStart: Double = 1, _ members: FieldMember<simulation_particle_look>...
     ) {
         (self.colors, self.covers, self.fadeStart, strength) = (colors, covers, fadeStart, look.opacity)
         record = AuthoredRecord(look, members)
@@ -106,8 +107,8 @@ public struct ParticleLook: Equatable, Sendable {
     internal func drawn(in context: EffectContext, as space: PixelColorSpace) -> AuthoredRecord {
         colors.map { ramps in
             let inks = (ramps.isEmpty ? [[]] : ramps).map { ramp in
-                (ramp.isEmpty ? [context.theme.primaryInk] : ramp.map(context.resolveRGBA)).map { color in
-                    let light = EffectContext.convertLinearDisplayP3(color, to: space)
+                (ramp.isEmpty ? [.theme(\.primaryInk)] : ramp).map { color in
+                    let light = context.straight(color, in: space)
                     return light * SIMD4(light.w, light.w, light.w, 1) * strength
                 }
             }

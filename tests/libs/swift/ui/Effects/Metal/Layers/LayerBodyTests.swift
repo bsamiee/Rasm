@@ -115,7 +115,7 @@ import simd
     func whitePaperShowsTheLightStatedForThePage(_ placement: LayerLamp.Placement) async throws {
         let (lamp, room) = (SIMD3<Float>(0.7, 0.6, 0.5), SIMD3<Float>(0.2, 0.3, 0.4))
         let source = try GPU.current.device.texture(.rgba16, 16, 16) { _, _ in SIMD4<Float16>.zero }
-        let paper = LayerSurface(material: .opaque(.stated(.white), roughness: 1, index: 1), backing: LayerBacking(thickness: 0), lighting: .falling(lamp, from: placement, room: room))
+        let paper = LayerSurface(material: .opaque(.white, roughness: 1, index: 1), backing: LayerBacking(thickness: 0), lighting: .falling(lamp, from: placement, room: room))
         let drawn = try await LayerBody(outline: .bounds, surface: paper).drawn(over: source, as: .rgba16, context: EffectContext(destination: .extendedLinearSRGB))
         let seen = SIMD4<Float>(drawn[8, 8])
         #expect(simd_distance(seen, SIMD4(lamp + room, 1)) < 0.03)
@@ -123,7 +123,7 @@ import simd
 
     @Test func aPictureOnABodyLeavesTheMaterialWhereItIsClear() async throws {
         let source = try GPU.current.device.texture(.rgba16, 32, 32) { x, _ in x < 16 ? SIMD4<Float16>(1, 0, 0, 1) : SIMD4<Float16>.zero }
-        let surface = LayerSurface(material: .opaque(.stated(Color(.sRGBLinear, red: 0, green: 0, blue: 1)), roughness: 1), content: .color, lighting: LayerLighting())
+        let surface = LayerSurface(material: .opaque(.light(SIMD4(0, 0, 1, 1)), roughness: 1), content: .color, lighting: LayerLighting())
         let drawn = try await LayerBody(outline: .bounds, surface: surface).drawn(over: source, as: .rgba16)
         let (painted, bare) = (drawn[6, 16], drawn[26, 16])
         #expect(painted.x > 4 * painted.z)

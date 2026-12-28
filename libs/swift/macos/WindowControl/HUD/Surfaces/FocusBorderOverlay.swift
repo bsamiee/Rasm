@@ -379,12 +379,12 @@ extension FocusBorderConfiguration {
         let end = isGrouped ? 1 : min(max(Double(railOffset + railSpan), start), 1)
         let outline = OverlayOutline(size: window.frame.size, radii: cornerRadii ?? window.cornerRadii)
         let edges: [(SwiftUI.Edge, Double)?] = [tabbedRail ? (.top, Double(window.frame.width)) : nil, stackedRail && !isGrouped ? (.leading, Double(window.frame.height)) : nil]
-        let color = (secondaryColor ?? primaryColor).map { color in Color(cgColor: color.cgColor) }
+        let color = (secondaryColor ?? primaryColor).map { color in Color(cgColor: color.cgColor) } ?? .accentColor
         return (end > start && railWidth > 0 ? edges.compactMap(\.self) : []).map { edge, length -> LayerStyle in
             var line = effect_layer_line.solid
             (line.part, line.place) = (outline.part(of: edge, over: (start * length)...(end * length)), alignment.side * Float(thickness) / 2)
             line.light *= 1 + hdrBoost
-            return .stroke(RegionLine(line, thickness: CGFloat(railWidth), side: -1), color: color ?? .accentColor)
+            return .stroke(RegionLine(line, thickness: CGFloat(railWidth), side: -1), color: .stated(color))
         }
     }
 

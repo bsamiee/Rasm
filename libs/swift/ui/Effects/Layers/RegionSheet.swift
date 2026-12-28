@@ -6,7 +6,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ public import SwiftUI
     public var groups: [RegionGroup]
 
     public var drivers: EffectDriver { groups.reduce([]) { held, group in held.union(group.drivers) } }
-    public var authoredColors: Set<Color> { groups.reduce([]) { held, group in held.union(group.authoredColors) } }
+    public var authoredColors: [EffectColor] { groups.flatMap(\.authoredColors) }
     public var withoutTransparency: Self { Self(groups: groups.enumerated().map { index, group in group.solid(over: groups.prefix(index).contains { below in below.covers(group) }) }) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {

@@ -68,7 +68,7 @@ extension RegionGroup {
 
     internal var drivers: EffectDriver { body.drivers.union(picture?.drivers ?? []) }
 
-    internal var authoredColors: Set<Color> { body.authoredColors.union(picture?.authoredColors ?? []) }
+    internal var authoredColors: [EffectColor] { body.authoredColors + (picture?.authoredColors ?? []) }
 
     internal func hole(in context: EffectContext) -> CGRect {
         let inset = unsafe CGFloat(opening(around: body.lowered(in: EffectFrame(bounds: frame, context: context)).edge.regions))

@@ -5,7 +5,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,20 +14,20 @@ public import SwiftUI
     public var least: EffectLength? = nil
     public var greatest: EffectLength? = nil
     public var uniformity: EffectLength? = nil
-    public var ink: Color? = nil
-    public var paper: Color? = nil
+    public var ink: EffectColor? = nil
+    public var paper: EffectColor? = nil
     public var form: (any MTLTexture)? = nil
     public var stamp: (any MTLTexture)? = nil
     public var motion: PictureMotion? = nil
     public var clock: SimulationClock? = nil
 
-    private var colors: (ink: Color, paper: Color) {
-        (ink ?? Color(light: drawing.ink, opacity: drawing.inking), paper ?? Color(light: drawing.paper, opacity: drawing.covering))
+    private var colors: (ink: EffectColor, paper: EffectColor) {
+        (ink ?? .light(drawing.ink, opacity: drawing.inking), paper ?? .light(drawing.paper, opacity: drawing.covering))
     }
 
     private var pace: SimulationClock? { clock ?? motion.map { _ in SimulationClock(stepsPerSecond: 24) } }
     public var drivers: EffectDriver { pace == nil ? [] : .clock }
-    public var authoredColors: Set<Color> { [colors.ink, colors.paper] }
+    public var authoredColors: [EffectColor] { [colors.ink, colors.paper] }
 
     private func placed(over source: any MTLTexture, in frame: EffectFrame) -> imaging_stipple {
         let space = frame.context.working(for: source)

@@ -661,11 +661,11 @@ public struct CanvasDotGrid: View {
         }
         let shown = viewport.showsPixelGrid ? CanvasGridPolicy.pixelGrid : policy
         let isFilled = shown.pattern.strap.width == 0
-        let ink = policy.color.map(LayerColor.stated) ?? .theme(\.border)
+        let ink = policy.color
         return Ornament(
             pattern: unsafe isFilled ? shown.pattern : shown.pattern.setting(\.strap.width, to: Float(min(max(pixelLength, shown.width), pitch) / pitch)), size: .points(pitch),
-            origin: UnitPoint(x: viewport.offset.x / size.width, y: viewport.offset.y / size.height), transform: CGAffineTransform(rotationAngle: viewport.rotation.radians), ground: .stated(.clear),
-            active: isFilled ? ink : .stated(.clear), upper: ink, lower: ink, behind: 1, kinds: isFilled ? 1 : 0)
+            origin: UnitPoint(x: viewport.offset.x / size.width, y: viewport.offset.y / size.height), transform: CGAffineTransform(rotationAngle: viewport.rotation.radians), ground: .clear,
+            active: isFilled ? ink : .clear, upper: ink, lower: ink, behind: 1, kinds: isFilled ? 1 : 0)
     }
 }
 

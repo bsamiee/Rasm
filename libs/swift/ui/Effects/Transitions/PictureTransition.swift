@@ -70,7 +70,7 @@ public enum TransitionGuide: Equatable, Sendable {
 public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
     private struct Paint: Equatable, Sendable {
         let place: WritableKeyPath<effect_transition, SIMD4<Float>> & Sendable
-        let color: Color
+        let color: EffectColor
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.place == rhs.place && lhs.color == rhs.color }
     }
@@ -96,12 +96,12 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
 
     fileprivate init(preset: effect_transition) { self.init(Geometry(of: preset), scene: preset.scene) }
 
-    public func painting(_ place: WritableKeyPath<effect_transition, SIMD4<Float>> & Sendable, _ color: Color) -> Self {
+    public func painting(_ place: WritableKeyPath<effect_transition, SIMD4<Float>> & Sendable, _ color: EffectColor) -> Self {
         with { transition in transition.paints = paints.filter { paint in !(paint.place == place) } + [Paint(place: place, color: color)] }
     }
 
     public var drivers: EffectDriver { guide?.field?.isMoving == true ? .clock : [] }
-    public var authoredColors: Set<Color> { Set<Color>.stated(light?.color).union(paints.map(\.color)) }
+    public var authoredColors: [EffectColor] { [light?.color].compactMap(\.self) + paints.map(\.color) }
     public var duration: TimeInterval? { scene.timing.seconds > 0 ? TimeInterval(scene.timing.seconds) : nil }
 
     // --- [RECORD]
@@ -135,9 +135,9 @@ private let premultiplied: [PartialKeyPath<effect_transition> & Sendable] = [
     \.scene.frame.surround, \.scene.fronts.0.emission, \.scene.fronts.1.emission, \.scene.fronts.2.emission, \.scene.fronts.3.emission
 ]
 
-extension Color {
+extension EffectColor {
     fileprivate func light(at place: PartialKeyPath<effect_transition> & Sendable, in context: EffectContext) -> SIMD4<Float> {
-        let light = context.resolveLinearSRGB(self)
+        let light = sRGB(in: context)
         return premultiplied.contains { weighted in weighted == place } ? SIMD4(light.x * light.w, light.y * light.w, light.z * light.w, light.w) : light
     }
 }

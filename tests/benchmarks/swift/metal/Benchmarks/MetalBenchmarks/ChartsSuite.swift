@@ -203,7 +203,7 @@ private func registerMarks() {
     [1_024, 16_384].forEach { count in
         let radius: Float = 4
         registerLayers("MarkLayer.passes", tags: ["marks": "\(count)"]) { device throws(RenderingError) in
-            let inks = visualizationColors.map(LayerColor.light)
+            let inks = visualizationColors.map(EffectColor.light)
             return try [UInt32(0x9200), 0x9201].map { salt throws(RenderingError) in
                 let (across, up) = places(count, salt: salt)
                 let categories = try ChartColumn((0..<count).map { index in UInt8(index % 4) }, on: device)

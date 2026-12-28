@@ -5,7 +5,7 @@ internal import SwiftUI
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let fogged = [WornFilm.Leak(tint: .orange)]
+private let fogged = [WornFilm.Leak(tint: .stated(.orange))]
 
 private let wear = [
     EffectCase(WornFilm(leaks: fogged, camera: nil, print: nil), ["part": "leak"], answer: changes(light: 1.001...4, detail: 0.9...1.6, touched: 0.02...1, balance: nil)),

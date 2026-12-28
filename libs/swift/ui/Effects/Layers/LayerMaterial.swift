@@ -10,7 +10,7 @@ internal import simd
 
 @MemberwiseInit(.public) public struct LayerMaterial: Equatable, Sendable {
     public var surface: metal_surface_properties
-    public var color: LayerColor? = nil
+    public var color: EffectColor? = nil
     public var colorShare: Float = 1
     public var glints: SIMD2<Float> = .zero
 }
@@ -46,7 +46,7 @@ extension LayerMaterial {
         }
     }
 
-    public static func opaque(_ color: LayerColor, roughness: Float = 0.5, index: Float = 1.5) -> Self {
+    public static func opaque(_ color: EffectColor, roughness: Float = 0.5, index: Float = 1.5) -> Self {
         var opaque = dielectric(index: index, roughness: roughness) { _ in }
         opaque.color = color
         return opaque
@@ -72,15 +72,15 @@ extension LayerMaterial {
     public static let satinSteel = metal(conductor_austenitic_steel, roughness: 0.32).brushed(0.5)
     public static let roseGold = metal(SIMD3(0.92, 0.57, 0.51), roughness: 0.22).brushed(0.22)
     public static let gunmetal = metal(SIMD3(0.24, 0.26, 0.31), roughness: 0.38).brushed(0.3)
-    public static let anodizedBlue = metal(conductor_aluminium, roughness: 0.3).brushed(0.42).colored(.stated(Color(.sRGBLinear, red: 0.12, green: 0.47, blue: 0.82)))
+    public static let anodizedBlue = metal(conductor_aluminium, roughness: 0.3).brushed(0.42).colored(.light(SIMD4(0.12, 0.47, 0.82, 1)))
     public static let soapFilm = dielectric(index: 1, roughness: 0) { surface in surface.transmission = .one }.filmed(0.3)
-    public static let obsidian = opaque(.stated(Color(.sRGBLinear, red: 0.01, green: 0.011, blue: 0.014)), roughness: 0.14)
+    public static let obsidian = opaque(.light(SIMD4(0.01, 0.011, 0.014, 1)), roughness: 0.14)
 }
 
 // --- [CHANGES]
 
 extension LayerMaterial {
-    public func colored(_ color: LayerColor?, share: Float = 1) -> Self {
+    public func colored(_ color: EffectColor?, share: Float = 1) -> Self {
         var colored = self
         (colored.color, colored.colorShare) = (color, share)
         return colored
@@ -111,7 +111,7 @@ extension LayerMaterial {
 
 extension LayerMaterial {
     internal func record(in context: EffectContext) -> metal_surface_properties {
-        let paint = color?.linear(in: context) ?? .zero
+        let paint = color?.sRGB(in: context) ?? .zero
         let painted = { (held: SIMD4<Float>) in SIMD4(simd_mix(held.lowHalf3, SIMD3(paint.x, paint.y, paint.z), SIMD3(repeating: min(max(paint.w * colorShare, 0), 1))), held.w) }
         var record = surface
         (record.base, record.conductor, record.transmission) = (painted(surface.base), painted(surface.conductor), painted(surface.transmission))

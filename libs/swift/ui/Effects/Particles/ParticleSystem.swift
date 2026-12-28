@@ -148,7 +148,7 @@ extension ParticleSystem {
         return animation?.isEmpty == true ? [] : asked.union(touched).union(.clock)
     }
 
-    public var authoredColors: Set<Color> { Set(looks.compactMap(\.colors).joined().joined()) }
+    public var authoredColors: [EffectColor] { Array(looks.compactMap(\.colors).joined().joined()) }
 
     private var animation: [Range<Double>]? {
         let emissions = sources.compactMap(\.emission).filter { emission in emission.births(within: 1) > 0 }
@@ -315,9 +315,9 @@ extension shading_camera_view {
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-extension [[Color]] {
-    fileprivate static let ember = [[Color(red: 1, green: 0.91, blue: 0.67), Color(red: 1, green: 0.43, blue: 0.12), Color(red: 0.85, green: 0.15, blue: 0.04)]]
-    fileprivate static let water = [[Color(red: 0.76, green: 0.86, blue: 1), Color.white]]
+extension [[EffectColor]] {
+    fileprivate static let ember: Self = [[.stated(Color(red: 1, green: 0.91, blue: 0.67)), .stated(Color(red: 1, green: 0.43, blue: 0.12)), .stated(Color(red: 0.85, green: 0.15, blue: 0.04))]]
+    fileprivate static let water: Self = [[.stated(Color(red: 0.76, green: 0.86, blue: 1)), .white]]
 }
 
 extension CGRect {
@@ -354,7 +354,7 @@ extension [ParticleRow<simulation_particle_force>] {
 
 extension ParticleLook {
     public static func glowing(
-        _ colors: [[Color]]? = [[]], opacity: Float = 0.75, softness: Float = 0.8, growth: Float = 1, stretch: Float = 0, tumble: Float = 0, aspect: Float? = nil, covers: Bool = false,
+        _ colors: [[EffectColor]]? = [[]], opacity: Float = 0.75, softness: Float = 0.8, growth: Float = 1, stretch: Float = 0, tumble: Float = 0, aspect: Float? = nil, covers: Bool = false,
         fadeStart: Double = 0
     ) -> Self {
         var look = simulation_particle_look.dust
@@ -365,7 +365,7 @@ extension ParticleLook {
         return Self(look, colors: colors, covers: covers, fadeStart: fadeStart, size, turn)
     }
 
-    public static func showing(pictures count: Int, tinted colors: [[Color]] = [[.white]], opacity: Float = 1, covers: Bool = true, fadeStart: Double = 1) -> Self {
+    public static func showing(pictures count: Int, tinted colors: [[EffectColor]] = [[.white]], opacity: Float = 1, covers: Bool = true, fadeStart: Double = 1) -> Self {
         var look = simulation_particle_look.dust
         (look.opacity, look.shape) = (opacity, .picture)
         return Self(
@@ -381,7 +381,7 @@ extension SurfaceEffect where Self == ParticleSystem {
     }
 
     public static func celebration(
-        at start: Double, from origin: UnitPoint = UnitPoint(x: 0.5, y: 0.7), colors: [Color] = [], count: UInt32 = 96, lasting duration: Float = 1.2, size: Float = 0.007, speed: Float = 0.49
+        at start: Double, from origin: UnitPoint = UnitPoint(x: 0.5, y: 0.7), colors: [EffectColor] = [], count: UInt32 = 96, lasting duration: Float = 1.2, size: Float = 0.007, speed: Float = 0.49
     ) -> Self {
         let place = CGRect(x: origin.x, y: origin.y, width: 0, height: 0)
         let birth = simulation_particle_birth(life: duration...duration, radius: 0.65 * size...1.35 * size, speed: 0.4 * speed...speed, within: .degrees(180))
@@ -407,13 +407,15 @@ extension SurfaceEffect where Self == ParticleSystem {
             center: packed_float3(.zero), pull: -0.2, axis: packed_float3(.zero), swirl: 0, core: 0.05, falloff: 1, reach: .infinity, line: 0)
         return Self(
             sources: [.stream(.ellipse, rate: 24, of: .init(life: 2...4, radius: 0.00004...0.00006, speed: 0...0.03))], forces: .flight(drag: 0.8, swirls: 0.02),
-            looks: [.glowing([[Color(red: 1, green: 0.96, blue: 0.62), Color(red: 0.72, green: 0.95, blue: 0.32)]], opacity: 0.9, growth: 100)], pointer: .init(shy))
+            looks: [.glowing([[.stated(Color(red: 1, green: 0.96, blue: 0.62)), .stated(Color(red: 0.72, green: 0.95, blue: 0.32))]], opacity: 0.9, growth: 100)], pointer: .init(shy))
     }
 
     public static var fireworks: Self {
-        let families = [
-            [Color(red: 1, green: 0.91, blue: 0.67), Color(red: 1, green: 0.43, blue: 0.12)], [Color(red: 0.8, green: 0.95, blue: 1), Color(red: 0.16, green: 0.45, blue: 1)],
-            [Color(red: 0.9, green: 1, blue: 0.75), Color(red: 0.2, green: 0.85, blue: 0.35)], [Color(red: 1, green: 0.82, blue: 0.95), Color(red: 0.85, green: 0.2, blue: 0.75)]
+        let families: [[EffectColor]] = [
+            [.stated(Color(red: 1, green: 0.91, blue: 0.67)), .stated(Color(red: 1, green: 0.43, blue: 0.12))],
+            [.stated(Color(red: 0.8, green: 0.95, blue: 1)), .stated(Color(red: 0.16, green: 0.45, blue: 1))],
+            [.stated(Color(red: 0.9, green: 1, blue: 0.75)), .stated(Color(red: 0.2, green: 0.85, blue: 0.35))],
+            [.stated(Color(red: 1, green: 0.82, blue: 0.95)), .stated(Color(red: 0.85, green: 0.2, blue: 0.75))]
         ]
         let source = Field.particle(.source)
         let falling = Following(source, at: [.init(0.5, SIMD4(0, 0.18, 0, 0)), .init(0.5, SIMD4(0, 0.12, 0, 0))], blend: .step)

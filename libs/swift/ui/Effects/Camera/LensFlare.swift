@@ -16,7 +16,7 @@ public import SwiftUI
     @MemberwiseInit(.public) public struct Lamp: Equatable, Sendable {
         public var position: LayerPosition = .pointer(resting: UnitPoint(x: 0.3, y: 0.4))
         public var intensity: Float = 1
-        public var tint: Color = .white
+        public var tint: EffectColor = .white
         public var radius: Float = 0.0533
         public var measured: Float = 0
         public var look: ImageFlare? = nil
@@ -34,7 +34,7 @@ public import SwiftUI
         let moves = shimmersPerSecond != 0 || looks.contains { look in look.elements.contains { element in element.shimmer != 0 } }
         return lamps.reduce(moves ? .clock : []) { held, lamp in held.union(lamp.position.drivers) }
     }
-    public var authoredColors: Set<Color> { Set(lamps.map(\.tint)) }
+    public var authoredColors: [EffectColor] { lamps.map(\.tint) }
 
     private func flares(in frame: EffectFrame, scale pixels: CGFloat = 1) -> [ImageFlare] {
         let size = frame.bounds.size
@@ -51,7 +51,7 @@ public import SwiftUI
                 return row
             }
             drawn.lamps = lamps.map { lamp in
-                let (place, color) = (lamp.position.point(in: size, following: frame.context.interaction), frame.context.resolveLinearSRGB(lamp.tint))
+                let (place, color) = (lamp.position.point(in: size, following: frame.context.interaction), lamp.tint.sRGB(in: frame.context))
                 var source = imaging_lamp(
                     at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: max(lamp.intensity, 0) * color.w * SIMD3(color.x, color.y, color.z), radius: max(unit * lamp.radius, 0))
                 source.measured = min(max(lamp.measured, 0), 1)

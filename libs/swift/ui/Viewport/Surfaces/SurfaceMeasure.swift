@@ -137,7 +137,9 @@ extension viewport_measure {
 // --- [SCALES] --------------------------------------------------------------------------
 
 extension ColorScale {
-    public static func reflectionLines(_ cycles: Float = 12, softness: Float = 0.12, dark: LayerColor = .light(SIMD4(0.08, 0.08, 0.08, 1)), light: LayerColor = .light(SIMD4(0.95, 0.95, 0.95, 1))) -> Self {
+    public static func reflectionLines(
+        _ cycles: Float = 12, softness: Float = 0.12, dark: EffectColor = .light(SIMD4(0.08, 0.08, 0.08, 1)), light: EffectColor = .light(SIMD4(0.95, 0.95, 0.95, 1))
+    ) -> Self {
         let (turns, fade) = (min(max(cycles, 1), Float(field_rows_limit / 16)), min(max(softness, 0), 0.25))
         let last = Int(2 * turns)
         let stops = (-last...last).reversed().flatMap { edge in

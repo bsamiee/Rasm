@@ -39,8 +39,8 @@ public import SwiftUI
         let parts = [outline.drivers, surface?.drivers ?? [], foil?.drivers ?? [], flakes?.drivers ?? []] + styles.map(\.drivers)
         return parts.reduce([]) { held, drivers in held.union(drivers) }
     }
-    public var authoredColors: Set<Color> {
-        styles.reduce((surface?.colors ?? []).union(flakes?.color.authored ?? []).union(LayerLighting().colors)) { held, style in held.union(style.authoredColors) }
+    public var authoredColors: [EffectColor] {
+        styles.flatMap(\.authoredColors) + (surface?.colors ?? []) + [flakes?.color].compactMap(\.self) + LayerLighting().colors
     }
     public var degradesOnReduceTransparency: Bool { surface?.passes ?? false }
 

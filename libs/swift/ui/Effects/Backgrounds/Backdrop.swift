@@ -1,6 +1,6 @@
 public import EffectsLayout
 public import Rendering
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -8,10 +8,10 @@ public protocol BackdropRecord: NativeRecord, Sendable { func shown(after cycles
 
 @dynamicMemberLookup public struct Backdrop<Record: BackdropRecord>: BackgroundEffect {
     public var record: Record
-    public var colors: [LayerColor]
+    public var colors: [EffectColor]
     public var cyclesPerSecond: Double
 
-    public init(_ record: Record, colors: [LayerColor], cyclesPerSecond: Double = 0) { (self.record, self.colors, self.cyclesPerSecond) = (record, colors, cyclesPerSecond) }
+    public init(_ record: Record, colors: [EffectColor], cyclesPerSecond: Double = 0) { (self.record, self.colors, self.cyclesPerSecond) = (record, colors, cyclesPerSecond) }
 
     public subscript<Value>(dynamicMember member: WritableKeyPath<Record, Value>) -> Value {
         get { record[keyPath: member] }
@@ -19,10 +19,10 @@ public protocol BackdropRecord: NativeRecord, Sendable { func shown(after cycles
     }
 
     public var drivers: EffectDriver { cyclesPerSecond != 0 ? .clock : [] }
-    public var authoredColors: Set<Color> { colors.reduce([]) { held, color in held.union(color.authored) } }
+    public var authoredColors: [EffectColor] { colors }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let palette = colors.prefix(Int(effect_background_most_colors)).map { color in color.stored(in: frame.context) }
+        let palette = colors.prefix(Int(effect_background_most_colors)).map { color in color.displayP3(in: frame.context) }
         let cycles = cyclesPerSecond.isFinite ? frame.context.time * cyclesPerSecond : 0
         return EffectDraw(record.shown(after: cycles, colors: max(palette.count, 1)), colors: palette + repeatElement(.zero, count: max(3 - palette.count, 0)))
     }
@@ -57,15 +57,15 @@ extension effect_background_silk: BackdropRecord {
 // --- [LOOKS]
 
 extension SurfaceEffect where Self == Backdrop<effect_background_studio> {
-    public static var studioSweep: Self { Self(.sweep, colors: [.stated(.gray), .stated(.white.opacity(0.9))]) }
+    public static var studioSweep: Self { Self(.sweep, colors: [.stated(.gray), .white.opacity(0.9)]) }
 }
 
 extension SurfaceEffect where Self == Backdrop<effect_background_curtains> {
-    public static var aurora: Self { Self(.aurora, colors: [.stated(.black), .stated(.mint), .stated(.indigo)], cyclesPerSecond: 0.038) }
+    public static var aurora: Self { Self(.aurora, colors: [.black, .stated(.mint), .stated(.indigo)], cyclesPerSecond: 0.038) }
 }
 
 extension SurfaceEffect where Self == Backdrop<effect_background_strands> {
-    public static var lightThreads: Self { Self(.threads, colors: [.stated(.black), .stated(.teal), .stated(.mint)], cyclesPerSecond: 0.056) }
+    public static var lightThreads: Self { Self(.threads, colors: [.black, .stated(.teal), .stated(.mint)], cyclesPerSecond: 0.056) }
 }
 
 extension SurfaceEffect where Self == Backdrop<effect_background_ridges> {

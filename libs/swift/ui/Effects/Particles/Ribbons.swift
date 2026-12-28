@@ -6,7 +6,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,8 +47,8 @@ public import SwiftUI
     public var count: Int = 512
     public var stations: Int = 32
     public var width: Width = .length(3)
-    public var root: Color = .white
-    public var tip: Color = .white.opacity(0.1)
+    public var root: EffectColor = .white
+    public var tip: EffectColor = .white.opacity(0.1)
     public var colors: ColorScale? = nil
     public var taper: Double = 1
     public var softness: Double = 0.35
@@ -69,7 +69,7 @@ public import SwiftUI
     }
 
     public var drivers: EffectDriver { EffectDriver([field?.drivers, starts?.drivers].compactMap(\.self)).union(.clock) }
-    public var authoredColors: Set<Color> { [root, tip] }
+    public var authoredColors: [EffectColor] { [root, tip] + (colors?.authoredColors ?? []) }
 
     public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] { [.drawn(by: self)] }
 
@@ -107,7 +107,7 @@ public import SwiftUI
             case .length(let length): (false, frame.points(length) / Double(frame.context.pixelLength))
             case .inBox(let length): (true, length)
             }
-        let knots = (colors?.knots ?? []).map { knot in
+        let knots = (colors?.knots(in: frame.context) ?? []).map { knot in
             let light = SIMD3<Float>(Gamut.sRGB.convert(SIMD3(Double(knot.value.x), Double(knot.value.y), Double(knot.value.z)), to: space.gamut))
             return field_knot(at: knot.at, value: SIMD4(light, knot.value.w))
         }

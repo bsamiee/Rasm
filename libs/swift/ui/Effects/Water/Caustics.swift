@@ -11,7 +11,7 @@ internal import simd
     public var amplitude: EffectLength = 6
     public var causticGain: CGFloat = 0.35
     public var speed: CGFloat = 0.8
-    public var tint: Color? = nil
+    public var tint: EffectColor = .white
     public var direction: Angle = .degrees(23)
     public var frequencyRatios: SIMD4<Float> = SIMD4(1, 1.4, 1.96, 2.744)
     public var seed: UInt32 = 1
@@ -22,7 +22,7 @@ internal import simd
     public var rates: SIMD4<Double> = SIMD4(1, 1.27, 0.74, 1.52)
 
     public var drivers: EffectDriver { amplitude != .zero && speed != 0 && weights != .zero && rates != .zero ? .clock : [] }
-    public var authoredColors: Set<Color> { .stated(tint) }
+    public var authoredColors: [EffectColor] { [tint] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let side = max(Float(frame.context.pixelLength), Float(min(frame.bounds.size.width, frame.bounds.size.height)))
@@ -47,6 +47,6 @@ internal import simd
         let record = effect_caustics(
             across: across, down: down, phase: turns + Float(offset) * SIMD4(1, 1.37, 2.83, 5.51), distance: reach, focusing: focus, turbulence: max(0, turbulence),
             dispersion: dispersion.isFinite ? dispersion : 0, seed: seed)
-        return EffectDraw(record, colors: [frame.context.resolveRGBA(tint ?? .white)], reach: .square(distance))
+        return EffectDraw(record, colors: [tint.displayP3(in: frame.context)], reach: .square(distance))
     }
 }
