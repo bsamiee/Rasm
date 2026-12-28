@@ -5,16 +5,15 @@
         "width": 3.0,
         "formed": [
             {
-                "stage": "material_drywall",
-                "base": "taped",
-                "coats": [
-                    { "name": "taping", "build": 0.0 },
-                    { "name": "filling", "build": 0.0 },
-                    { "name": "finishing", "build": 0.0 }
-                ],
-                "fixings": { "spacing": [0.0, 0.0] }
-            },
-            { "stage": "material_paint", "base": "rolled", "coats": { "color": { "film": { "roughness": 0.62 }, "pigments": { "colorants": [{ "name": "titanium_white" }, { "name": "ivory_black", "share": 0.019 }, { "name": "yellow_ochre", "pigment": "yellow_ochre", "share": 0.091 }] } } } }
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": {
+                    "undercoat": {
+                        "mix": { "matrix": { "relief": 0.00035, "pitch": 0.007, "hurst": 0.7, "mottle": 0.004, "patch": 0.34, "skin": { "leveling": 0.18 }, "body": { "color": [0.346, 0.262, 0.196] }, "spots": { "opacity": 0.05 }, "speckle": 0.023 } },
+                        "tool": { "stipple": [0.004, 0.004], "relief": 0.0001, "hurst": 0.8, "bead": 0.00004, "darkening": 0 }
+                    }
+                }
+            }
         ]
     },
     {
@@ -27,7 +26,13 @@
                 "base": "skip_trowel",
                 "coats": {
                     "undercoat": { "mix": { "matrix": { "body": { "color": [0.7138, 0.5181, 0.2678] } } } },
-                    "finish": { "mix": { "matrix": { "body": { "color": [0.7138, 0.5181, 0.2678] }, "relief": 0.0012, "pitch": 0.25 } }, "thickness": 0.006, "struck": 1.4, "tear": 0.003, "tool": { "bead": 0.0025, "missed": 0.0 } }
+                    "finish": {
+                        "mix": { "matrix": { "body": { "color": [0.7138, 0.5181, 0.2678] }, "relief": 0.0012, "pitch": 0.13, "mottle": 0.016 } },
+                        "thickness": 0.006,
+                        "struck": 0.87,
+                        "tear": 0.001,
+                        "tool": { "bead": 0.00032, "missed": 0.035, "bow": 1.35, "load": 0.19, "feather": 0.029, "stipple": [0.005, 0.004], "relief": 0.00012 }
+                    }
                 }
             }
         ]
@@ -36,16 +41,41 @@
         "name": "striated-white",
         "reference": "Striated Plaster Wall, White_12874_Poliigon",
         "width": 2.5,
-        "formed": [{ "stage": "material_plaster", "base": "dragged_stucco", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.412, 0.3553, 0.2781] } } } }, "finish": { "mix": { "matrix": { "body": { "color": [0.5562, 0.4944, 0.4017] } } }, "struck": 1.2, "thickness": 0.0035 } } }]
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "dragged_stucco",
+                "coats": {
+                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.412, 0.3553, 0.2781] } } } },
+                    "finish": {
+                        "mix": { "matrix": { "body": { "color": [0.5562, 0.4944, 0.4017] }, "relief": 0.00051, "pitch": 0.009, "hurst": 0.7, "mottle": 0.014, "patch": 0.34, "skin": { "leveling": 0.18 } } },
+                        "struck": 0.64,
+                        "thickness": 0.0035,
+                        "tool": { "marks": { "base": "dragged_stones", "length": 0.042, "width": 0.0085, "depth": -0.0032, "density": 0.48 }, "stipple": [0.008, 0.008], "relief": 0.00033 }
+                    }
+                }
+            }
+        ]
     },
     {
         "name": "polyhaven-cracked-concrete-wall",
         "reference": "Cracked Concrete Wall_Poly Haven",
         "width": 1.0,
         "formed": [
-            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.571, 0.495, 0.39] } } } } } },
-            { "stage": "material_paint", "base": "flaking_limewash" },
-            { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.2, "length": 0.3, "aperture": 0.0015, "share": 0.5 } }
+            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.374, 0.289, 0.196] }, "relief": 0.00036, "pitch": 0.005, "mottle": 0.165, "patch": 0.09, "speckle": 0.12 } } } } },
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": {
+                    "undercoat": {
+                        "mix": { "matrix": { "body": { "color": [0.627, 0.562, 0.461] }, "relief": 0.0004, "pitch": 0.016, "mottle": 0.095, "speckle": 0.1, "patch": 0.093 } },
+                        "tool": { "stipple": [0.003, 0.003], "relief": 0.0001, "hurst": 0.8, "bead": 0.00004 },
+                        "thickness": 0.0017,
+                        "loss": { "torn": { "size": 0.22, "share": 0.35, "hurst": 0.61, "seed": 55, "border": 0.006 }, "edge": 0.8, "crumbling": 0.001 }
+                    }
+                }
+            },
+            { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.33, "length": 0.3, "aperture": 0.0006, "share": 0.24, "turn": 0.65, "division": 0.65, "finest": 0.035 }, "filling": { "margin_width": 0.002, "open": 0.35 } }
         ]
     },
     {
@@ -53,8 +83,19 @@
         "reference": "Peeling Painted Plaster, White_12243_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_plaster", "base": "sand_float" },
-            { "stage": "material_paint", "base": "peeling_plaster" }
+            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.25, 0.236, 0.225] } } } } } },
+            {
+                "stage": "material_paint",
+                "base": "worn_limewash",
+                "coats": {
+                    "wash": {
+                        "pigments": { "colorants": [{ "pigment": { "color": [0.64, 0.66, 0.675], "scattering": 38000 }, "share": 1 }] },
+                        "loss": { "torn": { "share": 0.025, "size": 0.58, "hurst": 0.66, "seed": 102, "border": 0.004, "finest": 0.009 }, "edge": 0.6, "crumbling": 0.0003, "age": 0 },
+                        "strokes": { "missed": 0, "dry": 0.05 },
+                        "film": { "coats": 3 }
+                    }
+                }
+            }
         ]
     },
     {
@@ -65,33 +106,35 @@
         "formed": [
             {
                 "stage": "material_plaster",
-                "base": "stucco_fine",
+                "base": "gypsum_skim",
                 "coats": {
-                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.5315, 0.5377, 0.515] } } } },
-                    "finish": {
-                        "mix": {
-                            "matrix": { "body": { "color": [0.53, 0.535, 0.515], "roughness": 0.55 } },
-                            "aggregate": {
-                                "base": "thrown_lumps",
-                                "packing": {
-                                    "grading": {
-                                        "sieves": [
-                                            { "opening": 0.009, "passing": 1 },
-                                            { "opening": 0.00225, "passing": 0 }
-                                        ]
-                                    },
-                                    "volume": 0.6
-                                }
-                            },
-                            "exposure": { "recess": 0.00153, "proud": 1.0 }
-                        },
-                        "struck": 0.26
+                    "undercoat": {
+                        "mix": { "matrix": { "relief": 0.001, "pitch": 0.014, "hurst": 0.7, "mottle": 0.005, "patch": 0.34, "skin": { "leveling": 0.18 }, "body": { "color": [0.555, 0.552, 0.526] }, "spots": { "opacity": 0 } } },
+                        "tool": { "stipple": [0.012, 0.012], "relief": 0.00072, "hurst": 0.8, "bead": 0.00004, "darkening": 0 },
+                        "struck": 0.7
+                    }
+                }
+            },
+            { "stage": "material_fractures", "base": "hairlines", "network": { "share": 0.22, "length": 0.52, "spacing": 0.85, "aperture": 0.0011 } }
+        ]
+    },
+    {
+        "name": "polyhaven-painted-plaster-wall",
+        "reference": "Painted Plaster Wall_Poly Haven",
+        "width": 2.0,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "sand_float",
+                "coats": {
+                    "undercoat": {
+                        "mix": { "matrix": { "body": { "color": [0.4192, 0.378, 0.3615] }, "mottle": 0.007, "patch": 0.115, "relief": 0.00043, "pitch": 0.007, "hurst": 0.7, "skin": { "leveling": 0.18 } } },
+                        "tool": { "stipple": [0.004, 0.004], "relief": 0.00014, "hurst": 0.8, "bead": 0.00004, "darkening": 0 }
                     }
                 }
             }
         ]
     },
-    { "name": "polyhaven-painted-plaster-wall", "reference": "Painted Plaster Wall_Poly Haven", "width": 2.0, "formed": [{ "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.4192, 0.378, 0.3615] }, "mottle": 0.1, "patch": 0.35 } } } } }] },
     {
         "name": "painted-blue",
         "reference": "Painted Plaster, Blue Grey_12522_Poliigon",
@@ -105,9 +148,9 @@
                     {
                         "name": "finish",
                         "base": "skimmed",
-                        "mix": { "matrix": { "body": { "color": [0.1318, 0.206, 0.2915], "roughness": 0.76 }, "mottle": 0.08, "patch": 0.3, "relief": 0.0009, "pitch": 0.35, "hurst": 0.74, "seed": 71 } },
+                        "mix": { "matrix": { "body": { "color": [0.1318, 0.206, 0.2915], "roughness": 0.76 }, "mottle": 0.014, "patch": 0.34, "relief": 0.00058, "pitch": 0.013, "hurst": 0.7, "seed": 71, "skin": { "leveling": 0.18 } } },
                         "thickness": 0.0012,
-                        "tool": { "pass": [0.45, 0.25], "overlap": 0.3, "swing": 3.1416, "bow": 4.0, "feather": 0.03, "load": 0.35, "missed": 0.06, "seed": 72 }
+                        "tool": { "pass": [0.45, 0.25], "overlap": 0.3, "swing": 0.2, "bow": 4.0, "feather": 0.03, "load": 0.35, "missed": 0.085, "seed": 72, "stipple": [0.004, 0.004], "relief": 0.00013, "hurst": 0.8, "bead": 0.00004, "direction": 1.5708 }
                     }
                 ]
             }
@@ -125,7 +168,7 @@
                     "undercoat": { "mix": { "matrix": { "body": { "color": [0.1442, 0.1318, 0.0999] } } } },
                     "finish": {
                         "mix": {
-                            "matrix": { "body": { "color": [0.1627, 0.1493, 0.1133] } },
+                            "matrix": { "body": { "color": [0.1627, 0.1493, 0.1133] }, "relief": 0.00051, "pitch": 0.009, "hurst": 0.7, "mottle": 0.014, "patch": 0.34, "skin": { "leveling": 0.18 } },
                             "aggregate": {
                                 "base": "plaster_sand",
                                 "packing": {
@@ -140,8 +183,9 @@
                             },
                             "exposure": { "recess": 0.00015 }
                         },
-                        "struck": 0.7,
-                        "thickness": 0.0025
+                        "struck": 0.64,
+                        "thickness": 0.0025,
+                        "tool": { "marks": { "base": "dragged_stones", "length": 0.054, "width": 0.0042, "depth": -0.0026, "density": 0.23 }, "stipple": [0.004, 0.004], "relief": 0.00014 }
                     }
                 }
             }
@@ -158,7 +202,7 @@
                 "coats": {
                     "finish": {
                         "mix": {
-                            "matrix": { "body": { "color": [0.479, 0.4511, 0.4305] } },
+                            "matrix": { "body": { "color": [0.479, 0.4511, 0.4305] }, "relief": 0.00087, "pitch": 0.008, "hurst": 0.7, "mottle": 0.014, "patch": 0.34, "skin": { "leveling": 0.18 } },
                             "aggregate": {
                                 "base": "thrown_mix",
                                 "packing": {
@@ -172,8 +216,10 @@
                                     "volume": 0.72
                                 }
                             },
-                            "exposure": { "recess": 0.00187, "proud": 1.0 }
-                        }
+                            "exposure": { "recess": 0.0032, "proud": 1.0 }
+                        },
+                        "thickness": 0.007,
+                        "tool": { "stipple": [0.005, 0.005], "relief": 0.00025, "hurst": 0.8, "bead": 0.00004 }
                     }
                 }
             }
@@ -183,15 +229,29 @@
         "name": "skip-trowel",
         "reference": "Swirled Skip Trowel Stucco Wall, Golden Yellow_12215_Poliigon",
         "width": 2.5,
-        "formed": [{ "stage": "material_plaster", "base": "skip_trowel", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.6365, 0.4697, 0.2513] } } } }, "finish": { "mix": { "matrix": { "body": { "color": [0.6489, 0.479, 0.2575] }, "relief": 0.0016, "pitch": 0.4 } }, "tear": 0.006 } } }]
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "skip_trowel",
+                "coats": {
+                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.6365, 0.4697, 0.2513] } } } },
+                    "finish": {
+                        "mix": { "matrix": { "body": { "color": [0.6489, 0.479, 0.2575] }, "relief": 0.0016, "pitch": 0.13, "mottle": 0.016 } },
+                        "tear": 0.001,
+                        "tool": { "bead": 0.00032, "missed": 0.035, "bow": 1.35, "load": 0.19, "feather": 0.029, "stipple": [0.005, 0.004], "relief": 0.00012 },
+                        "struck": 0.87
+                    }
+                }
+            }
+        ]
     },
     {
         "name": "lime-render-aged",
         "reference": "Aged Painted Lime Render Plaster, Grey Lavender_12517_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.5562, 0.4439, 0.3708], "roughness": 0.83 }, "mottle": 0.05, "relief": 0.0009, "pitch": 0.5 } } } } },
-            { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.45, "length": 0.6, "aperture": 0.0009, "share": 0.5, "zone": 1.2, "zoning": 0.9 }, "filling": { "body": { "color": [0.16, 0.1, 0.075] } } }
+            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.5562, 0.4439, 0.3708], "roughness": 0.83 }, "mottle": 0.014, "relief": 0.00021, "pitch": 0.008, "hurst": 0.7, "patch": 0.34, "skin": { "leveling": 0.18 } } } } } },
+            { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.28, "length": 0.6, "aperture": 0.0015, "share": 0.8, "zone": 1.2, "zoning": 0.9, "division": 0.72, "finest": 0.05, "turn": 0.63 }, "filling": { "body": { "color": [0.16, 0.1, 0.075] } } }
         ]
     },
     {
@@ -205,25 +265,32 @@
                 "coats": {
                     "undercoat": {
                         "mix": {
-                            "matrix": { "relief": 0.0002 },
+                            "matrix": { "relief": 0.00027, "body": { "color": [0.48, 0.133, 0.041] }, "pitch": 0.006 },
                             "aggregate": {
                                 "base": "plaster_sand",
                                 "packing": {
                                     "grading": {
                                         "sieves": [
                                             { "opening": 0.0006, "passing": 1 },
-                                            { "opening": 7.5e-5, "passing": 0 }
+                                            { "opening": 0.000075, "passing": 0 }
                                         ]
                                     },
                                     "volume": 0.6
                                 }
                             },
-                            "exposure": { "recess": 6e-5 }
+                            "exposure": { "recess": 0.00006 }
                         }
                     }
                 }
             },
-            { "stage": "material_paint", "base": "limewash" }
+            {
+                "stage": "material_paint",
+                "base": "limewash",
+                "coats": {
+                    "base": { "pigments": { "colorants": [{ "pigment": { "color": [0.34, 0.082, 0.026], "scattering": 38000 }, "share": 1 }] }, "film": { "coats": 1 } },
+                    "top": { "pigments": { "colorants": [{ "pigment": { "color": [0.616, 0.177, 0.057], "scattering": 24000 }, "share": 1 }] }, "strokes": { "direction": 1.5708, "swing": 0.15, "missed": 0.27 }, "film": { "coats": 1, "thickness": 0.000028 } }
+                }
+            }
         ]
     },
     {
@@ -231,11 +298,11 @@
         "reference": "Plaster Wall 7_Textures",
         "width": 2.1,
         "formed": [
-            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.38, 0.38, 0.367], "roughness": 0.82 } } } } } },
+            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.59, 0.57, 0.54], "roughness": 0.82 } } } } } },
             {
                 "stage": "material_paint",
                 "base": "peeling_plaster",
-                "coats": { "color": { "pigments": "white", "film": { "roughness": 0.8 } } },
+                "coats": { "color": { "pigments": { "colorants": [{ "pigment": { "color": [0.347, 0.357, 0.382], "scattering": 39000 }, "share": 1 }] }, "film": { "roughness": 0.8 } } },
                 "loss": {
                     "age": {
                         "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 4.2, 0], "past": "held" },
@@ -246,13 +313,14 @@
                             [4.2, 1.8]
                         ],
                         "blend": "linear"
-                    }
+                    },
+                    "fronts": { "sites": { "spacing": 0.105, "delay": 18, "speed": 0.0033, "speed_spread": 0.65 } }
                 }
             },
             {
                 "stage": "material_dust",
                 "base": "city_sill",
-                "years": 6,
+                "years": 0.2,
                 "fall": {
                     "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 4.2, 0] },
                     "knots": [
@@ -271,18 +339,18 @@
         "reference": "Plaster Wall 8_Textures",
         "width": 3.34,
         "formed": [
-            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.316, 0.311, 0.303], "roughness": 0.84 } } } } } },
+            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.316, 0.311, 0.303], "roughness": 0.84 }, "mottle": 0.025, "patch": 0.6 } }, "tool": { "direction": 1.57, "swing": 0.1, "load": 0.6 } } } },
             { "stage": "material_stain", "base": "rained" },
             {
                 "stage": "material_dust",
                 "base": "city_sill",
-                "years": 7,
+                "years": 0.4,
                 "fall": {
                     "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 3.34, 0] },
                     "knots": [
-                        [0, 2],
-                        [2.472, 7],
-                        [3.34, 125]
+                        [0, 5],
+                        [1.5, 2],
+                        [3.34, 0.5]
                     ],
                     "blend": "linear"
                 },
@@ -295,18 +363,66 @@
         "reference": "Fine Plaster_Flying Arch",
         "width": 2,
         "formed": [
-            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.166, 0.162, 0.16], "roughness": 0.42 }, "relief": 0.00023, "pitch": 0.007 } } } } },
-            { "stage": "material_application", "base": "trowel" }
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": {
+                    "undercoat": {
+                        "mix": { "matrix": { "body": { "color": [0.166, 0.162, 0.16], "roughness": 0.42 }, "relief": 0.00035, "pitch": 0.007, "hurst": 0.7, "mottle": 0.003, "patch": 0.34, "skin": { "leveling": 0.18 }, "spots": { "opacity": 0.05 }, "speckle": 0.023 } },
+                        "tool": { "stipple": [0.003, 0.003], "relief": 0.00012, "hurst": 0.8, "bead": 0.00004, "darkening": 0 }
+                    }
+                }
+            }
         ]
     },
-    { "name": "stucco-1", "reference": "Stucco 1_Textures", "width": 1, "formed": [{ "stage": "material_plaster", "base": "stucco_fine", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.428, 0.405, 0.377], "roughness": 0.87 }, "relief": 0.00035, "pitch": 0.022 } } } } }] },
+    {
+        "name": "stucco-1",
+        "reference": "Stucco 1_Textures",
+        "width": 1,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "stucco_fine",
+                "coats": {
+                    "finish": {
+                        "mix": {
+                            "matrix": { "body": { "color": [0.428, 0.405, 0.377], "roughness": 0.87 }, "relief": 0.0017, "pitch": 0.023, "mottle": 0.003 },
+                            "exposure": { "recess": 0.0032, "proud": 0.8 },
+                            "aggregate": {
+                                "packing": {
+                                    "grading": {
+                                        "sieves": [
+                                            { "opening": 0.024, "passing": 1 },
+                                            { "opening": 0.007, "passing": 0 }
+                                        ]
+                                    }
+                                }
+                            }
+                        },
+                        "thickness": 0.0045,
+                        "struck": 0.23,
+                        "tool": { "stipple": [0.014, 0.014], "relief": 0.00047, "hurst": 0.8, "bead": 0.00004, "darkening": 0, "load": 0.1 }
+                    }
+                }
+            }
+        ]
+    },
     {
         "name": "stucco-2",
         "reference": "Stucco 2_Textures",
         "width": 2,
         "formed": [
-            { "stage": "material_plaster", "base": "stucco_fine", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.42, 0.42, 0.416], "roughness": 0.61 }, "relief": 0.00085, "pitch": 0.028 } } } } },
-            { "stage": "material_application", "base": "trowel" }
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": {
+                    "undercoat": {
+                        "mix": { "matrix": { "relief": 0.0011, "pitch": 0.087, "hurst": 0.7, "mottle": 0.002, "patch": 0.34, "skin": { "leveling": 0.18 }, "body": { "color": [0.42, 0.42, 0.416], "roughness": 0.61 }, "spots": { "opacity": 0.025 } } },
+                        "tool": { "pass": [0.46, 0.14], "direction": 0, "swing": 0.15, "bow": 0.12, "bead": 0.0012, "stipple": [0.059, 0.019], "relief": 0.00063, "darkening": 0 },
+                        "struck": 0.8
+                    }
+                }
+            }
         ]
     },
     {
@@ -314,8 +430,18 @@
         "reference": "Stucco 3_Textures",
         "width": 1,
         "formed": [
-            { "stage": "material_plaster", "base": "stucco_fine", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.429, 0.411, 0.389], "roughness": 0.51 }, "relief": 0.00045, "pitch": 0.014 } } } } },
-            { "stage": "material_spots", "base": "ironstone", "marks": { "share": 0.002, "size": 0.003 } }
+            {
+                "stage": "material_plaster",
+                "base": "stucco_fine",
+                "coats": {
+                    "finish": {
+                        "mix": { "matrix": { "body": { "color": [0.429, 0.411, 0.389], "roughness": 0.51 }, "relief": 0.001, "pitch": 0.012, "mottle": 0.003 }, "exposure": { "recess": 0.0032, "proud": 0.8 } },
+                        "thickness": 0.0045,
+                        "struck": 0.23,
+                        "tool": { "stipple": [0.007, 0.007], "relief": 0.00047, "hurst": 0.8, "bead": 0.00004, "darkening": 0, "load": 0.1 }
+                    }
+                }
+            }
         ]
     },
     {
@@ -323,14 +449,36 @@
         "reference": "Plaste 09_Flying Arch/8K",
         "width": 2,
         "source": "Width estimated in the reference study",
-        "formed": [{ "stage": "material_plaster", "base": "marmorino", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.326, 0.046, 0.02], "roughness": 0.61 }, "mottle": 0.11, "patch": 0.43 } } } } }]
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": {
+                    "undercoat": {
+                        "mix": { "matrix": { "body": { "color": [0.326, 0.046, 0.02], "roughness": 0.61 }, "mottle": 0.007, "patch": 0.115, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": { "leveling": 0.18 }, "spots": { "opacity": 0.025 } } },
+                        "tool": { "stipple": [0.004, 0.004], "relief": 0.00008, "hurst": 0.8, "bead": 0.00004, "darkening": 0, "load": 0.06 }
+                    }
+                }
+            }
+        ]
     },
     {
         "name": "painted-10",
         "reference": "Plaster 10_Flying Arch/8K",
         "width": 2,
         "source": "Width estimated in the reference study",
-        "formed": [{ "stage": "material_plaster", "base": "venetian", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.399, 0.349, 0.261], "roughness": 0.46 }, "mottle": 0.095, "patch": 0.38 } } } } }]
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": {
+                    "undercoat": {
+                        "mix": { "matrix": { "body": { "color": [0.399, 0.349, 0.261], "roughness": 0.46 }, "mottle": 0.007, "patch": 0.115, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": { "leveling": 0.18 }, "spots": { "opacity": 0.025 } } },
+                        "tool": { "stipple": [0.004, 0.004], "relief": 0.00008, "hurst": 0.8, "bead": 0.00004, "darkening": 0, "load": 0.06 }
+                    }
+                }
+            }
+        ]
     },
     {
         "name": "painted-11",
@@ -338,7 +486,16 @@
         "width": 2,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_plaster", "base": "venetian", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.49, 0.483, 0.469], "roughness": 0.29 }, "mottle": 0.06, "patch": 0.52 } } } } },
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": {
+                    "undercoat": {
+                        "mix": { "matrix": { "body": { "color": [0.49, 0.483, 0.469], "roughness": 0.29 }, "mottle": 0.025, "patch": 0.34, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": { "leveling": 0.18 } } },
+                        "tool": { "stipple": [0.004, 0.004], "relief": 0.00008, "hurst": 0.8, "bead": 0.00004, "darkening": -0.015, "load": 0.06 }
+                    }
+                }
+            },
             { "stage": "material_oiling", "base": "soap" }
         ]
     }
