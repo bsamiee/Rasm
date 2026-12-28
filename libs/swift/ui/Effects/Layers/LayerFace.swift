@@ -30,6 +30,12 @@ public import SwiftUI
     public var crossing: Float = 0
     public var alternation: Float = 0
     public var skew: Angle = .zero
+
+    @unsafe fileprivate func record(spanning unit: Float) -> field_pressing {
+        unsafe field_pressing(
+            corners: field_section_corner_rows(), pitch: unit * SIMD2(Float(pitch.width), Float(pitch.height)), origin: unit * SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians),
+            depth: unit * Float(depth), fillet: unit * Float(fillet), crossing: crossing, alternation: alternation, skew: Float(skew.radians), path: 0)
+    }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct LayerFace: Editable, Equatable, Sendable {
@@ -42,11 +48,7 @@ public import SwiftUI
     public var foldsPerSecond: SIMD2<Double> = .zero
     public var changesPerSecond: Double = 0
     public var livesPerSecond: Double = 0
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension LayerFace {
     internal var drivers: EffectDriver { foldsPerSecond != .zero || changesPerSecond != 0 || livesPerSecond != 0 ? .clock : [] }
 
     @unsafe internal func record(in frame: EffectFrame) -> effect_layer_face {
@@ -66,13 +68,5 @@ extension LayerFace {
             (beading.lives, beading.round) = (beading.lives &+ UInt32(truncatingIfNeeded: Int64(exactly: whole) ?? 0), context.round(of: rate) ?? beading.round)
         }
         return unsafe effect_layer_face(pressing: ribs.record(spanning: unit), swell: moved, brushing: grooved, relief: raised, beading: strewn)
-    }
-}
-
-extension LayerRibs {
-    @unsafe fileprivate func record(spanning unit: Float) -> field_pressing {
-        unsafe field_pressing(
-            corners: field_section_corner_rows(), pitch: unit * SIMD2(Float(pitch.width), Float(pitch.height)), origin: unit * SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians),
-            depth: unit * Float(depth), fillet: unit * Float(fillet), crossing: crossing, alternation: alternation, skew: Float(skew.radians), path: 0)
     }
 }

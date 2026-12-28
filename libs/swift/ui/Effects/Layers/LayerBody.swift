@@ -19,7 +19,7 @@ internal import ShadingLayout
     public var heights: FieldPicture? = nil
 
     public var drivers: EffectDriver {
-        let parts: [EffectDriver?] = [outline.drivers, surface?.drivers, foil?.drivers, flakes?.drivers]
+        let parts: [EffectDriver?] = [outline.drivers, heights?.drivers, surface?.drivers, foil?.drivers, flakes?.drivers]
         return EffectDriver(parts.compactMap(\.self)).union(EffectDriver(styles.map(\.drivers)))
     }
     public var authoredColors: [EffectColor] {
@@ -90,56 +90,35 @@ internal import ShadingLayout
             withExtendedLifetime(arena) { unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) } }
         }
     }
-}
 
-private struct LayerRows: Ranged, RecordGroup {
-    var edge: LayerEdge
-    var styled: StyleRows
-    var lamps: [metal_light]
-    var front: [field_section_corner]
-    var back: [field_section_corner]
-    var rim: [field_section_corner]
-
-    mutating func hold(in holder: inout RecordHolder) {
-        holder.hold(&edge.regions)
-        holder.hold(&edge.sides)
-        holder.hold(&styled.styles)
-        holder.hold(&styled.lines)
-        holder.hold(&styled.knots)
-        holder.hold(&lamps)
-        holder.hold(&front)
-        holder.hold(&back)
-        holder.hold(&rim)
-    }
-
-    @unsafe func layer(_ body: effect_layer_body, tile: Data, colors: [SIMD4<Float16>], by arena: RecordArena) -> effect_layer {
-        func drawn(_ corners: [field_section_corner]) -> field_section_corner_rows { unsafe field_section_corner_rows(first: arena.list(corners), count: UInt32(corners.count), offset: 0) }
-        var body = unsafe body
-        unsafe (body.regions, body.styles, body.lines, body.light.lamps) = (UInt32(edge.regions.count), UInt32(styled.styles.count), UInt32(styled.lines.count), UInt32(lamps.count))
-        unsafe (body.front.pressing.corners, body.back.pressing.corners, body.outline.corners) = (drawn(front), drawn(back), drawn(rim))
-        return unsafe effect_layer(
-            body: body, regions: arena.list(edge.regions), styles: arena.list(styled.styles), lines: arena.list(styled.lines), lamps: arena.list(lamps), knots: arena.list(styled.knots),
-            sides: arena.list(edge.sides), colors: arena.list(colors), tile: tile.isEmpty ? nil : UnsafeRawPointer(arena.copy(tile)).assumingMemoryBound(to: metal_surface_tile.self),
-            knot_count: UInt32(styled.knots.count), side_count: UInt32(edge.sides.count), color_count: UInt32(colors.count))
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension LayerBody {
     @unsafe internal func lowered(
         in frame: EffectFrame, storing format: MTLPixelFormat = .rgba16Float, by arena: RecordArena
     ) -> (layer: effect_layer, colors: [SIMD4<Float>], refusals: [RenderingError.Refusal]) {
         let (context, drawn) = (frame.context, surface ?? LayerSurface(backing: LayerBacking(opacity: 0)))
         let shared = surface?.lighting == nil ? context.lighting : nil
         let lit = (surface?.lighting ?? shared ?? LayerLighting()).records(in: frame, from: shared == nil ? .zero : frame.bounds.origin)
-        let edge = outline.edge(in: frame)
-        let body = unsafe drawn.body(around: edge, covering: outline.liesOverPart ? edge.widest(in: frame) : frame, in: frame, lit: lit.light)
-        let rows = LayerRows(edge: edge, styled: styles.lowered(in: context), lamps: lit.lamps, front: drawn.front.ribs.corners, back: drawn.back.ribs.corners, rim: drawn.profile.drawn)
-        let stored = rows.styled.colors.map { color in SIMD4<Float16>(EffectDraw.stored(color, in: context, for: format)) }
-        return unsafe (rows.held.layer(body.held, tile: drawn.material.cells, colors: stored, by: arena), rows.styled.colors, body.refusals + rows.refusals)
+        let (edge, rows, tile) = (outline.edge(in: frame), styles.lowered(in: context), drawn.material.cells)
+        let stated = unsafe drawn.body(around: edge, covering: outline.liesOverPart ? edge.widest(in: frame) : frame, in: frame, lit: lit.light)
+        var refusals = unsafe stated.refusals
+        @unsafe func list<Record: BitwiseCopyable>(_ stated: [Record]) -> UnsafeMutablePointer<Record>? {
+            var held = stated
+            refusals += RecordLayout(of: Record.self).hold(&held)
+            return unsafe arena.list(held)
+        }
+        @unsafe func drawing(_ corners: [field_section_corner]) -> field_section_corner_rows { unsafe field_section_corner_rows(first: list(corners), count: UInt32(corners.count), offset: 0) }
+        var body = unsafe stated.held
+        unsafe (body.regions, body.styles, body.lines, body.light.lamps) = (UInt32(edge.regions.count), UInt32(rows.styles.count), UInt32(rows.lines.count), UInt32(lit.lamps.count))
+        unsafe (body.front.pressing.corners, body.back.pressing.corners, body.outline.corners) = (drawing(drawn.front.ribs.corners), drawing(drawn.back.ribs.corners), drawing(drawn.profile.drawn))
+        let colors = rows.colors.map { color in SIMD4<Float16>(EffectDraw.stored(color, in: context, for: format)) }
+        let layer = unsafe effect_layer(
+            body: body, regions: list(edge.regions), styles: list(rows.styles), lines: list(rows.lines), lamps: list(lit.lamps), knots: list(rows.knots), sides: list(edge.sides), colors: arena.list(colors),
+            tile: tile.isEmpty ? nil : UnsafeRawPointer(arena.copy(tile)).assumingMemoryBound(to: metal_surface_tile.self), knot_count: UInt32(rows.knots.count), side_count: UInt32(edge.sides.count),
+            color_count: UInt32(colors.count))
+        return unsafe (layer, rows.colors, refusals)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension effect_layer {
     @unsafe internal func reach(in size: CGSize) -> effect_layer_reach {

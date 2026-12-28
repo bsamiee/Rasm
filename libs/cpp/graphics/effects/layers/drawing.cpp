@@ -88,7 +88,7 @@ struct Rows {
             .rim = borrowed(layer.body.outline.corners.first, layer.body.outline.corners.count),
             .sides = borrowed(layer.sides, layer.side_count),
             .colors = borrowed(layer.colors, layer.color_count),
-            .tile = borrowed(static_cast<const std::byte*>(static_cast<const void*>(layer.tile)), layer.tile != nullptr ? size_of(*layer.tile) : 0UZ)
+            .tile = borrowed(static_cast<const std::byte*>(__builtin_assume_aligned(layer.tile, alignof(std::byte))), layer.tile != nullptr ? size_of(*layer.tile) : 0UZ)
         };
     }
 
@@ -436,6 +436,27 @@ auto carried(const effect_layer_sheet& sheet, const scheduling_request& request)
 
 // --- [REACH]
 
+auto opening_of(const effect_layer& layer, const Rows& rows, float width, float height) -> float {
+    constexpr auto filled = -1.0F;
+    const auto& outline = layer.body.outline;
+    const auto inward = [&](const effect_layer_style& style) {
+        const auto lined = [&] { return effect_layer_line_reach(rows.lines[style.line - 1U], -1.0F) + std::max(std::abs(style.offset.x), std::abs(style.offset.y)) + std::max(-style.spread, 0.0F); };
+        return style.line > 0U ? lined() : style.side == effect_layer_style_side_around ? 0.0F : unbounded;
+    };
+    const auto depth = std::ranges::fold_left(rows.styles | std::views::transform(inward), 0.0F, std::ranges::max);
+    const auto cleared = [&](float inset, float corner) { return inset + std::max(depth, std::lerp(depth, corner, 1.0F - (0.5F * std::numbers::sqrt2_v<float>))); };
+    const auto framed = [&](const effect_layer_region& region) {
+        const auto& [left, top, across, down] = std::array{region.rectangle.x, region.rectangle.y, region.rectangle.z, region.rectangle.w};
+        const bool plain = region.sides == 0U && region.tracing == effect_layer_tracing_none && region.growth == 0.0F && region.hole <= 0.0F && (region.arc.y <= 0.0F || region.arc.y >= 1.0F);
+        return plain ? cleared(std::max({left, top, width - left - across, height - top - down}), std::max({region.radii.x, region.radii.y, region.radii.z, region.radii.w})) : filled;
+    };
+    const bool bare = layer.body.backing.opacity <= 0.0F && outline.growth == 0.0F && outline.stretch.x == 1.0F && outline.stretch.y == 1.0F && std::isfinite(depth);
+    return !bare                                                                                ? filled
+           : outline.source == effect_layer_outline_source_bounds                               ? cleared(0.0F, 0.0F)
+           : outline.source == effect_layer_outline_source_regions && rows.regions.size() == 1U ? framed(rows.regions.front())
+                                                                                                : filled;
+}
+
 auto styles_reach(const effect_layer& layer, const Rows& rows, float width, float height) -> effect_layer_reach {
     const auto& outline = layer.body.outline;
     const auto& origin = layer.body.light.origin;
@@ -455,7 +476,8 @@ auto styles_reach(const effect_layer& layer, const Rows& rows, float width, floa
             return std::max(by_opacity(layer) ? reach + (0.5F * effect_layer_style_deviations * std::abs(style.spread)) : 0.0F, carried);
         }),
         .thrown = farthest([](const effect_layer_style& style, float reach) static { return style.side == effect_layer_style_side_within ? 0.0F : reach; })
-                  + std::max(swollen(width, outline.center.x, outline.stretch.x), swollen(height, outline.center.y, outline.stretch.y))
+                  + std::max(swollen(width, outline.center.x, outline.stretch.x), swollen(height, outline.center.y, outline.stretch.y)),
+        .opening = opening_of(layer, rows, width, height)
     };
 }
 
@@ -492,8 +514,9 @@ auto laid_on(Page page, const effect_layer_placed& group) -> Page {
     page.colors.append_range(added ? rows.colors : std::span<const simd_half4>{});
     auto laid = place->second;
     laid.rectangle = group.rectangle;
-    laid.reach = styles_reach(*group.layer, rows, group.rectangle.z, group.rectangle.w).thrown;
-    laid.opening = group.opening;
+    const auto reach = styles_reach(*group.layer, rows, group.rectangle.z, group.rectangle.w);
+    laid.reach = reach.thrown;
+    laid.opening = group.picture > 0U ? -1.0F : reach.opening;
     laid.opacity = group.opacity;
     laid.across = group.across;
     laid.down = group.down;
@@ -594,8 +617,9 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
 }
 
 extern "C" auto effect_layer_reach_of(const effect_layer* layer, float width, float height) noexcept -> effect_layer_reach {
-    const auto styles = styles_reach(*layer, Rows::of(*layer), width, height);
-    return {.read = std::max(body_reach(*layer), styles.read), .thrown = styles.thrown};
+    auto reach = styles_reach(*layer, Rows::of(*layer), width, height);
+    reach.read = std::max(body_reach(*layer), reach.read);
+    return reach;
 }
 
 extern "C" auto effect_layer_rows(const effect_layer* layer, effect_layer_body* counted, void* rows, std::size_t size) noexcept -> std::size_t {

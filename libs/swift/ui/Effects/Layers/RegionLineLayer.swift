@@ -54,12 +54,7 @@ internal import simd
 }
 
 private struct RegionStrand: Equatable, Sendable {
-    enum Course: Sendable {
-        case even
-        case turning
-        case sweeping
-        case running
-    }
+    enum Course { case even, turning, sweeping, running }
 
     private static let steps = 64
 
@@ -83,47 +78,7 @@ private struct RegionStrand: Equatable, Sendable {
         case (_, _, _): return nil
         }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [WAVES]
-
-private func stacked(_ count: Int, _ shown: (Double) -> Double) -> [(share: Double, opacity: Double)] {
-    (1...count).map { band in
-        let (below, held) = (shown(Double(band - 1) / Double(count)), shown(Double(band) / Double(count)))
-        return (share: (Double(band) - 0.5) / Double(count), opacity: below < 1 ? (held - below) / (1 - below) : 0)
-    }
-}
-
-extension effect_layer_line {
-    fileprivate var course: RegionStrand.Course? {
-        let isWhole = part.y <= 0 || part.y >= 1
-        let isEven = wave.bend == 0 && wave.turns.w == 0 && wave.turns.y >= 0 && abs(wave.turns.z) <= 8
-        let isDrawn = isEven && tube == 0 && corner.x == 0 && width.x == width.y && across.z <= 0 && isWhole
-        let brightens = wave.split == 0 && light.x == light.y && opacity.x <= opacity.y && (standing == 1 || color_count <= 1)
-        return switch (isDrawn, wave.turns.x != 0, wave.turns.y != 0 || wave.period > 0, wave.turns.z != 0) {
-        case (true, false, false, false) where standing == 0: .even
-        case (true, true, false, false) where standing == 0: .turning
-        case (true, false, false, true) where standing == 0: .sweeping
-        case (true, false, true, false) where brightens: .running
-        case (_, _, _, _): nil
-        }
-    }
-
-    internal var stretches: [(start: Double, length: Double, opacity: Double)] {
-        let (rise, hold, fall) = (Double(wave.pulse.rise), Double(wave.pulse.hold), Double(wave.pulse.fall))
-        let shown = { (share: Double) in Double(effect_layer_raised(opacity, effect_layer_raised(SIMD2(wave.trough, 1), Float(share)))) }
-        let raised = stacked(rise + fall > 0 ? 32 : 1, shown).map { band in
-            let climbed = 0.5 + sin(asin(1 - 2 * band.share) / 3)
-            return (start: -hold / 2 - rise * climbed, length: hold + (rise + fall) * climbed, opacity: band.opacity)
-        }
-        let whole = (start: 0.0, length: 1.0, opacity: shown(0))
-        return ([whole] + raised).filter { stretch in stretch.length > 0 && stretch.opacity > 0 }
-    }
-}
-
-extension RegionStrand {
     @safe private func colors(_ steps: Int = Self.steps, _ color: (_ ink: UnsafePointer<SIMD4<Float>>?, _ count: UInt32, _ share: Float) -> SIMD4<Float>) -> [CGColor] {
         ink.withUnsafeBufferPointer { ink in
             (0...steps).map { step in
@@ -136,11 +91,7 @@ extension RegionStrand {
     private func colors(from first: Float, by span: Float, steps: Int = Self.steps) -> [CGColor] {
         colors(steps) { ink, count, share in unsafe effect_layer_line_shown(line, ink, count, first + span * share) }
     }
-}
 
-// --- [LAYERS]
-
-extension RegionStrand {
     @MainActor fileprivate func layer(of drawing: RegionLineLayer.Drawing, since epoch: CFTimeInterval) -> CALayer {
         let bounds = CGRect(origin: .zero, size: drawing.size)
         let holder = CALayer(framed: bounds, scale: drawing.scale)
@@ -236,6 +187,42 @@ extension RegionStrand {
             layer.add(motion, forKey: motion.keyPath)
         case (_, _): ()
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func stacked(_ count: Int, _ shown: (Double) -> Double) -> [(share: Double, opacity: Double)] {
+    (1...count).map { band in
+        let (below, held) = (shown(Double(band - 1) / Double(count)), shown(Double(band) / Double(count)))
+        return (share: (Double(band) - 0.5) / Double(count), opacity: below < 1 ? (held - below) / (1 - below) : 0)
+    }
+}
+
+extension effect_layer_line {
+    fileprivate var course: RegionStrand.Course? {
+        let isWhole = part.y <= 0 || part.y >= 1
+        let isEven = wave.bend == 0 && wave.turns.w == 0 && wave.turns.y >= 0 && abs(wave.turns.z) <= 8
+        let isDrawn = isEven && tube == 0 && corner.x == 0 && width.x == width.y && across.z <= 0 && isWhole
+        let brightens = wave.split == 0 && light.x == light.y && opacity.x <= opacity.y && (standing == 1 || color_count <= 1)
+        return switch (isDrawn, wave.turns.x != 0, wave.turns.y != 0 || wave.period > 0, wave.turns.z != 0) {
+        case (true, false, false, false) where standing == 0: .even
+        case (true, true, false, false) where standing == 0: .turning
+        case (true, false, false, true) where standing == 0: .sweeping
+        case (true, false, true, false) where brightens: .running
+        case (_, _, _, _): nil
+        }
+    }
+
+    internal var stretches: [(start: Double, length: Double, opacity: Double)] {
+        let (rise, hold, fall) = (Double(wave.pulse.rise), Double(wave.pulse.hold), Double(wave.pulse.fall))
+        let shown = { (share: Double) in Double(effect_layer_raised(opacity, effect_layer_raised(SIMD2(wave.trough, 1), Float(share)))) }
+        let raised = stacked(rise + fall > 0 ? 32 : 1, shown).map { band in
+            let climbed = 0.5 + sin(asin(1 - 2 * band.share) / 3)
+            return (start: -hold / 2 - rise * climbed, length: hold + (rise + fall) * climbed, opacity: band.opacity)
+        }
+        let whole = (start: 0.0, length: 1.0, opacity: shown(0))
+        return ([whole] + raised).filter { stretch in stretch.length > 0 && stretch.opacity > 0 }
     }
 }
 

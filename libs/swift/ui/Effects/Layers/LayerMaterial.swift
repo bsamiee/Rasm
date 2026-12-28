@@ -20,8 +20,6 @@ internal import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SUBSTANCES]
-
 extension LayerMaterial {
     public static func library(_ surface: metal_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
 
@@ -57,11 +55,7 @@ extension LayerMaterial {
         change(&surface)
         return Self(surface: surface)
     }
-}
 
-// --- [METALS]
-
-extension LayerMaterial {
     public static let chrome = metal(conductor_chromium, roughness: 0.08)
     public static let brushedAluminum = metal(conductor_aluminium, roughness: 0.28).brushed(0.65)
     public static let titanium = metal(conductor_titanium_evaporated, roughness: 0.34).brushed(0.45)
@@ -74,11 +68,7 @@ extension LayerMaterial {
     public static let anodizedBlue = metal(conductor_aluminium, roughness: 0.3).brushed(0.42).colored(.light(SIMD4(0.12, 0.47, 0.82, 1)))
     public static let soapFilm = dielectric(index: 1, roughness: 0) { surface in surface.transmission = .one }.filmed(0.3)
     public static let obsidian = opaque(.light(SIMD4(0.01, 0.011, 0.014, 1)), roughness: 0.14)
-}
 
-// --- [CHANGES]
-
-extension LayerMaterial {
     public func colored(_ color: EffectColor?, share: Float = 1) -> Self {
         var colored = self
         (colored.color, colored.colorShare) = (color, share)
@@ -104,11 +94,7 @@ extension LayerMaterial {
         stated.tile.leave(first..<(first + MemoryLayout<Value>.size))
         return stated
     }
-}
 
-// --- [TILES]
-
-extension LayerMaterial {
     internal var refusal: RenderingError? { tile.isEmpty || tile.grid != nil ? nil : .refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states")) }
 
     internal var cells: Data { tile.grid == nil ? Data() : tile }

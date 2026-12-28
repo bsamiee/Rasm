@@ -36,15 +36,15 @@ enum { effect_layer_group_corners = 10, effect_layer_most_pictures = 62 };
 // --- [GROUPS]
 
 typedef struct effect_layer_canvas {
-    packed_float2 size MEANING("Points across and down the target");
-    float pixel MEANING("Points across one of its pixels");
+    packed_float2 size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across and down the target");
+    float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across one of its pixels");
     shading_color_encoding encoding MEANING("Form of its colors");
 } effect_layer_canvas;
 
 typedef struct effect_layer_group {
-    simd_float4 rectangle MEANING("Place of the group on the target, as origin and size in points. Its regions count from that corner");
+    simd_float4 rectangle PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place of the group on the target, as origin and size in points. Its regions count from that corner");
     float reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points drawn around it, for what its styles and lines throw outside");
-    float opening MEANING("Points in from its sides to the empty middle, which is left out. Below 0 to draw all of it");
+    float opening PARAMETER(parameter_unit_drawing, -1.0F, INFINITY, "Points in from its sides to the empty middle, which is left out. Below 0 to draw all of it");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the group in the result");
     uint32_t body MEANING("Bytes from the first body to that of the group, whose rows follow it");
     uint32_t first_color MEANING("First of its colors");
@@ -76,8 +76,10 @@ typedef struct effect_layer {
 } effect_layer;
 
 typedef struct effect_layer_reach {
-    float read MEANING("Points from its own place at which a pixel still reads the layer");
-    float thrown MEANING("Points past the bounds of the layer its styles draw");
+    float read PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points from its own place at which a pixel still reads the layer");
+    float thrown PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points past the bounds of the layer its styles draw");
+    float opening PARAMETER(
+        parameter_unit_drawing, -1.0F, INFINITY, "Points in from its sides to the empty middle, where lines along one plain outline are all it draws. Below 0 where anything can fill it");
 } effect_layer_reach;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_layer_role : uint32_t {
@@ -91,7 +93,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_layer_role : uin
 typedef struct effect_layer_drawing {
     effect_layer layer;
     const effect_layer_finish* _Nullable finish MEANING("Foil and flakes over the layer, none where it is null. The body it holds is that of the layer");
-    packed_float4 margin MEANING("Points of room the texture holds past the layer for what its styles throw: left, top, right and bottom");
+    packed_float4 margin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points of room the texture holds past the layer for what its styles throw: left, top, right and bottom");
     float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the layer") USUAL(0.25F, 1.0F);
     shading_color_encoding encoding MEANING("Form of the colors of the layer and of the result");
     uint32_t reads PARAMETER(parameter_unit_one, 1U, effect_most_reads, "Most reads of the layer a pixel takes to soften it") USUAL(8U, 64U);
@@ -103,9 +105,8 @@ typedef struct effect_layer_drawing {
 // --- [SHEETS]
 
 typedef struct effect_layer_placed {
-    simd_float4 rectangle MEANING("Place on the target, as origin and size in points. The regions of the layer count from that corner");
+    simd_float4 rectangle PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place on the target, as origin and size in points. The regions of the layer count from that corner");
     const effect_layer* layer MEANING("Several groups can share one");
-    float opening MEANING("Points in from the sides to an empty middle, which is left out, as effect_layer_opening gives it. Below 0 to draw all of it") USUAL(-1.0F, 64.0F);
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the group in the result");
     uint32_t picture PARAMETER(parameter_unit_one, 0U, effect_layer_most_pictures, "Picture of the caller that fills the rectangle, counted from 1. 0 for none");
     uint32_t beside PARAMETER(parameter_unit_one, 0U, effect_layer_most_pictures, "Picture of the caller that holds the distances or heights, counted from 1. 0 for none");
@@ -129,13 +130,9 @@ typedef struct effect_layer_sheet {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline float effect_layer_opening(const float corner, const float depth) {
-    const float curved = 0.29289322F * corner + 0.70710678F * depth;
-    return depth > curved ? depth : curved;
-}
-
-MEANING("How far a layer this wide and high reads and draws. A rim, a dome and a relief count as bending the view as far as it can bend") [[gnu::nothrow]] effect_layer_reach effect_layer_reach_of(
-    const effect_layer* layer, float width, float height);
+MEANING("How far a layer this wide and high reads and draws, and how much of its middle it leaves empty. A rim, a dome and a relief count as bending the view as far as it can bend")
+[[gnu::nothrow]] effect_layer_reach
+effect_layer_reach_of(const effect_layer* layer, float width, float height);
 
 MEANING("Rows of a layer in one block, as its shaders read them after the record. The record it fills counts them. Returns their bytes, and writes them where the size holds all")
 [[gnu::nothrow]] size_t

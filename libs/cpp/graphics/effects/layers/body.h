@@ -34,8 +34,8 @@ typedef enum effect_layer_content : uint32_t { effect_layer_content_beneath, eff
 
 typedef struct SUBJECT(light) effect_layer_light {
     metal_studio room MEANING("Room the body mirrors, its sky toward the top of the layer");
-    packed_float2 surroundings MEANING("Share of the room a rim takes from the picture around it, and points outward that is read");
-    packed_float2 origin MEANING("Place of the layer's corner among the lamps, in points right and down");
+    packed_float2 surroundings PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of the room a rim takes from the picture around it, and points outward that is read");
+    packed_float2 origin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place of the layer's corner among the lamps, in points right and down");
     float white PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Luminance of white in cd/m2, against which a glowing body is seen") USUAL(80.0F, 200.0F);
     uint32_t lamps PARAMETER(parameter_unit_one, 0U, effect_layer_most_lamps, "metal_light rows after the record. Their lengths are points, x to the right, y up and z toward the viewer");
 #ifdef __METAL_VERSION__
@@ -62,15 +62,15 @@ typedef struct SUBJECT(light) effect_layer_body {
     effect_layer_outline outline;
     effect_layer_face front;
     effect_layer_face back MEANING("Figures of the back, raised away from the viewer");
-    packed_float3 paint MEANING("Color laid into what the body gives back, mirrors and passes, linear Rec.709");
+    packed_float3 paint COLOR("Color laid into what the body gives back, mirrors and passes, linear Rec.709");
     float painted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that color");
-    packed_float2 glints MEANING("Facets on a square point that can flash alone, and the perceptual roughness of each");
+    packed_float2 glints PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Facets on a square point that can flash alone, and the perceptual roughness of each");
     effect_layer_content content
         MEANING("What the picture of the layer is: light from beneath, the color of the body, or light it gives off. Where a coloring picture is clear, the material keeps its own color");
     uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
     uint32_t styles PARAMETER(parameter_unit_one, 0U, effect_layer_most_styles, "effect_layer_style rows after the regions, drawn in order from the bottom up");
     uint32_t lines MEANING("effect_layer_line rows after the styles, before the lamps. The knots of the styles follow the lamps");
-    packed_float2 lean MEANING("Slope the whole sheet leans by, right and down, as a card turned in the hand") USUAL(-0.5F, 0.5F);
+    packed_float2 lean PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Slope the whole sheet leans by, right and down, as a card turned in the hand") USUAL(-0.5F, 0.5F);
     uint32_t tile MEANING("Place of the metal_surface_tile behind all other rows, in bytes from the first row, counted from 1. 0 for an even material");
 } effect_layer_body;
 

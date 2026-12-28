@@ -102,7 +102,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         with { transition in transition.paints = paints.filter { paint in !(paint.place == place) } + [Paint(place: place, color: color)] }
     }
 
-    public var drivers: EffectDriver { EffectDriver([guide?.field?.drivers, density?.drivers].compactMap(\.self)) }
+    public var drivers: EffectDriver { EffectDriver([guide?.field?.drivers, density?.drivers, light?.drivers].compactMap(\.self)) }
     public var authoredColors: [EffectColor] { [light?.color].compactMap(\.self) + paints.map(\.color) }
     public var duration: TimeInterval? { scene.timing.seconds > 0 ? TimeInterval(scene.timing.seconds) : nil }
 
