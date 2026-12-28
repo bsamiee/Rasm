@@ -287,9 +287,6 @@ internal sealed class VectorRows {
 
     internal VectorView Source { get; }
 
-    internal vector_picture_role Primary => PrimaryOf(Source);
-
-    internal static vector_picture_role PrimaryOf(VectorView view) => view.InkCount is 0 ? vector_picture_role.color : vector_picture_role.inks;
 
     [Description("Shapes in the order they are drawn, without those inside a mask or a pattern")]
     internal List<VectorDrawing.Shape> Shapes { get; } = [];
