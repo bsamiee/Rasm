@@ -161,7 +161,6 @@ typedef struct SUBJECT(relief) material_tool_marks {
 
     auto left(const struct Tool_contact met, const struct Tool_path path, const Reach reach, const Dual<2> face, const float groove = 0.0F, const float width = 0.0F) const -> struct Worked_relief;
 
-    template <uint Visits = material_strand_visits / material_scratch_grades>
     auto scratched(const struct Tool_path path, const float film, const Dual<2> contact, const Dual<2> sinking) const -> Scratches;
 
     auto over(const struct Tool_contact met, const struct Tool_path path, const Surface_location at, const float film = 0.0F) const -> struct Worked_face;
@@ -778,7 +777,6 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
     return stroke > 0.0F && !path.guide.closed ? lifted() : Dual<2>(1.0F);
 }
 
-template <uint Visits>
 [[gnu::always_inline]] inline auto material_tool_marks::scratched(const Tool_path path, const float film, const Dual<2> contact, const Dual<2> sinking) const -> Scratches {
     constexpr float thinnest = 1.0e-8F;
     const material_strands stated = grit.scored();
@@ -807,7 +805,7 @@ template <uint Visits>
             scoring.curvature_spread / scale,
             scoring.density * (grade > 0U ? metal::powr(grit.abundance, float(grade)) : 1.0F),
             pcg(uint3(scoring.seed, path.key, grade)).x);
-        const Strand_sample marks = grooves.template sampled<Visits>(path.guide);
+        const Strand_sample marks = grooves.sampled(path.guide);
         const Dual<2> erased = scoring.effaced * (1.0F - held.untouched);
         const Dual<2> retained = 1.0F - erased;
         const float variance = erased.value * scoring.effaced * held.untouched.value;
@@ -1076,7 +1074,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     const float sinking = scored ? -own.scratch / tool.grit.scored().depth : 0.0F;
     const auto drawn = [&] {
         const Tool_path path = tool.path(held, held.site, branch(seed, own.scratcher));
-        const material_tool_marks::Scratches marks = tool.scratched<material_strand_visits>(path, 0.0F, path.weight, sinking);
+        const material_tool_marks::Scratches marks = tool.scratched(path, 0.0F, path.weight, sinking);
         return with<&material_tool_marks::Scratches::relief>(marks, path.gathered(marks.relief, held.site));
     };
     const material_tool_marks::Scratches scratches = scored ? drawn() : material_tool_marks::Scratches{};
