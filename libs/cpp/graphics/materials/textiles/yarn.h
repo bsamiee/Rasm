@@ -702,14 +702,14 @@ static inline auto spun_color(const material_yarn yarn, const float3 dyed, const
     return spun.color;
 }
 
-static inline auto average_yarn_color(const material_yarn yarn, const float3 dyed, const float crest = 1.0F) -> float3 {
+static inline auto average_yarn_color(const material_yarn yarn, const float3 dyed) -> float3 {
     constexpr uint places = 8U;
     const auto evenly = [](const float share) { return share; };
     const Yarn_slub slubs = average_slubs(yarn);
     const float3 spun = metal::mix(spun_color(yarn, dyed, ~0U, evenly), slubs.color, slubs.share);
     return fold(Steps<places>(), float3(0.0F), [&](const uint place, const float3 sum) {
         const float across = (float(place) + 0.5F) / float(places);
-        const float raised = crest * (1.0F - across * across);
+        const float raised = 1.0F - across * across;
         return sum + worn_color(yarn, spun, raised, yarn.abrasion * raised, evenly) / float(places);
     });
 }
