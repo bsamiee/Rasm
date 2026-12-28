@@ -14,9 +14,10 @@ public import ShadingLayout
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     public var amount: Varying = 1
     public var travel: SIMD3<Float> = .zero
+    public var crystal: Crystals? = nil
     public var lamps: [shading_light] = []
 
-    public var drivers: EffectDriver { [.clock, amount.drivers, scene.drivers, storm.drivers] }
+    public var drivers: EffectDriver { [.clock, amount.drivers, scene.drivers, storm.drivers, crystal?.drivers ?? []] }
 
     private func plan(
         size: SIMD2<Int>, raining share: Double, seen views: (seen: shading_camera_view, whole: shading_camera_view), under shelter: shading_camera_view = shading_camera_view(), at time: Double,
@@ -37,9 +38,9 @@ public import ShadingLayout
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let read = scene.reads(in: frame)
         let given: [effect_precipitation_role: Bool] = [
-            .scene: true, .depth: read.depth, .whole: read.whole, .cover: amount.follows != nil, .shelter: storm.shelter != nil, .surroundings: read.surroundings
+            .scene: true, .depth: read.depth, .whole: read.whole, .cover: amount.follows != nil, .shelter: storm.shelter != nil, .surroundings: read.surroundings, .crystal: crystal != nil
         ]
-        let isBounded = !scene.readsContent && amount.follows?.field.readsContent != true
+        let isBounded = crystal == nil && !scene.readsContent && amount.follows?.field.readsContent != true
         return try isBounded
             ? plan(size: frame.pixels, raining: amount.value, seen: scene.views(of: frame.pixels, in: frame), at: frame.context.time, reading: .expected(given.filter { _, isRead in isRead }.keys))
                 .reach : .whole
@@ -51,7 +52,7 @@ public import ShadingLayout
             let size = SIMD2(target.width, target.height)
             let (seen, shelter) = (try scene.pictures(beside: light, over: textures, in: frame, into: &graph), try storm.sheltered(by: textures, in: frame, into: &graph))
             let fields: [effect_precipitation_role: (any MTLTexture)?] = [
-                .scene: light, .depth: seen.depth, .whole: seen.whole, .cover: share.picture, .shelter: shelter.depth, .surroundings: seen.surroundings
+                .scene: light, .depth: seen.depth, .whole: seen.whole, .cover: share.picture, .shelter: shelter.depth, .surroundings: seen.surroundings, .crystal: try crystal?.ice(of: textures, in: frame, into: &graph)
             ]
             let plan = try plan(
                 size: size, raining: share.value, seen: scene.views(of: size, in: frame), under: shelter.view, at: frame.context.time,

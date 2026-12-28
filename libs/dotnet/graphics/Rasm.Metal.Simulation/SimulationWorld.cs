@@ -82,6 +82,14 @@ public sealed unsafe class SimulationWorld : IDisposable {
         }, static (growth, stated, error) => NativeMethods.simulation_reaction_edit((simulation_reaction*)growth, (simulation_reaction_scene*)stated, error),
             static growth => NativeMethods.simulation_reaction_destroy((simulation_reaction*)growth));
 
+    [Description("Ice growing on a sheet from the temperature and excess vapor of the air")]
+    public IO<Solver<CrystalScene>> Crystals(SimulationDomain box, UnitsNet.Length cell, CrystalScene scene)
+        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
+            simulation_domain domain = box.Record;
+            return NativeMethods.simulation_crystal_create(world, &domain, (float)cell.Meters, (simulation_crystal_scene*)stated, (simulation_crystal**)made, error);
+        }, static (growth, stated, error) => NativeMethods.simulation_crystal_edit((simulation_crystal*)growth, (simulation_crystal_scene*)stated, error),
+            static growth => NativeMethods.simulation_crystal_destroy((simulation_crystal*)growth));
+
     [Description("Open sea under a wind, with this many waves along a side of each band, a power of 2 from 16 to 1024. The same sea grows and turns as its wind is edited")]
     public IO<Solver<OceanSea>> Ocean(OceanSea sea, uint side = 256u)
         => Made(sea, static (_, held) => IO.pure(new BoundScene((_, pins) => (nint)pins.Of<simulation_ocean_sea>(new[] { held.Parameters() }))),
@@ -287,6 +295,9 @@ public sealed unsafe class SimulationFrame : IDisposable {
 
     public IO<VolumeGrid> Volume(Solver<ReactionScene> growth, ReactionQuantity quantity)
         => Grid(growth, quantity, (solver, frame, grid, error) => NativeMethods.simulation_reaction_field_read((simulation_reaction*)solver, frame, quantity, grid, error));
+
+    public IO<VolumeGrid> Volume(Solver<CrystalScene> growth, ReactionQuantity quantity)
+        => Grid(growth, quantity, (solver, frame, grid, error) => NativeMethods.simulation_crystal_field_read((simulation_crystal*)solver, frame, quantity, grid, error));
 
     private IO<VolumeGrid> Grid<TScene>(Solver<TScene> solver, object quantity, ReadCall<field_picture> call)
         => Of(solver, quantity, call, held => Lent(held.picture.texture, quantity).Map(cells => new VolumeGrid(cells, held)));

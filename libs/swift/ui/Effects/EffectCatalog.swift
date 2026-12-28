@@ -58,7 +58,7 @@ extension DesignCatalog {
     ]
 
     private static let solvers: Self = [
-        "particle_system": ParticleSystem.self, "ribbons": Ribbons.self, "trail_agents": TrailAgents.self, "population": Population.self, "reaction": Reaction.self, "fluid": Fluid.self
+        "particle_system": ParticleSystem.self, "ribbons": Ribbons.self, "trail_agents": TrailAgents.self, "population": Population.self, "reaction": Reaction.self, "crystals": Crystals.self, "fluid": Fluid.self
     ]
 
     private static let designs: Self = ["outline": PlacedOutline.self, "swirl": Swirl.self, "solved": FieldReading.self, "clip": ClipSource.self, "shallow_water": ShallowWater.self, "waves": Waves.self, "pointer_push": PointerPush.self]

@@ -185,6 +185,26 @@ public sealed record ReactionScene([property: Description("Kind, spacing and spe
         })));
 }
 
+[Description("Ice growing from one nucleus or a field of seeds on a sheet")]
+public sealed record CrystalScene([property: Description("Air temperature, vapor and speed of growth")] Crystal Pattern) {
+    [Description("What the ice cannot enter")]
+    public Seq<SimulationBody> Bodies { get; init; }
+
+    [Description("Initial share of ice in each cell. Left out, a nucleus forms in the center")]
+    public Option<KernelResource> Raised { get; init; }
+
+    [Description("Local multiple of the excess vapor in the air")]
+    public Option<KernelResource> Vapor { get; init; }
+
+    internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
+        => BoundSheet.Of<simulation_crystal_scene>(renderer, nameof(simulation_crystal_scene.bodies), Bodies, Raised, Vapor).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_crystal_scene>(new[] {
+            new simulation_crystal_scene {
+                parameters = Pattern.Parameters(), passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
+                raised = SimulationLibrary.Pointer(sheet.Textures[0]), vapor = SimulationLibrary.Pointer(sheet.Textures[1]),
+            },
+        })));
+}
+
 // --- [BINDING]
 
 [Description("Bodies of a scene, the fields they follow and pictures that cover the whole box, in the order they were given")]

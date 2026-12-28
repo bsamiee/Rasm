@@ -111,6 +111,7 @@ struct Snow_crystal {
 };
 
 struct Flake {
+    metal::texture3d<float> ice;
     int4 site;
     uint key;
     float radius;
@@ -161,7 +162,11 @@ struct Flake {
                 alone ? float2(0.0F) : 0.5F * metal::sqrt(first.x) * bearing(math_tau * second.z),
                 alone ? 1.0F : metal::mix(0.45F, 0.7F, second.w)
             };
-            return held + (1.0F - held) * grown.cover(at, pixel);
+            const auto pictured = [&] {
+                const float2 uv = 0.5F + 0.5F * (grown.plane * (at - grown.center)) / grown.size;
+                return metal::all(uv >= 0.0F && uv <= 1.0F) ? ice.sample(scene_light, float3(uv, 0.5F), metal::level(0.0F)).r : 0.0F;
+            };
+            return held + (1.0F - held) * (metal::is_null_texture(ice) ? grown.cover(at, pixel) : pictured());
         };
         return rimed ? metal::saturate(0.5F - (metal::length(at) - 1.0F) / metal::max(pixel, 1e-3F)) : fold(Steps<most_crystals>(count), 0.0F, crystal);
     }
@@ -324,6 +329,7 @@ static inline auto lamplight(const constant shading_light* const lamps, const ui
     metal::texture2d<float> refracted [[texture(6)]],
     metal::texture2d<float> diffused [[texture(7)]],
     metal::texture3d<float> gusts [[texture(8)]],
+    metal::texture3d<float> ice [[texture(9)]],
     constant effect_precipitation_frame& frame [[buffer(0)]],
     constant effect_precipitation_population* const populations [[buffer(1)]],
     constant shading_light* const lamps [[buffer(2)]]) {
@@ -418,7 +424,7 @@ static inline auto lamplight(const constant shading_light* const lamps, const ui
             const auto drawn = [&]() {
                 const float4 second = unit_draws(site, branch(drops.key, 1U));
                 const float radius = 0.5F * look.width * effect_precipitation_width(drops.kind, melted_width(drops, second.x));
-                const Flake flake{site, drops.key, radius, frame.moment, drops.temperature, drops.kind == effect_precipitation_kind_graupel};
+                const Flake flake{ice, site, drops.key, radius, frame.moment, drops.temperature, drops.kind == effect_precipitation_kind_graupel};
                 const metal::float2x3 swing = drops.kind == effect_precipitation_kind_flake ? flake.swing(second, look.sway) : metal::float2x3(0.0F);
                 const float3 drop = lying + swing[0];
                 const float3 toward = across(direction, drop - aside);

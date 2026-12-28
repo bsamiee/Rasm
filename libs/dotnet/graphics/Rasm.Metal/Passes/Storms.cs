@@ -16,6 +16,7 @@ internal static class Storms {
     internal static PlannedOperation Stated(WeatherView weather)
         => PlannedOperation.Of(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(weather, pins), effect_precipitation_role.picture, [
             (effect_precipitation_role.scene, weather.Scene), (effect_precipitation_role.depth, weather.Depth), (effect_precipitation_role.shelter, weather.Shelter.Map(static above => above.Depth)), (effect_precipitation_role.whole, PictureCopies.WithMipmaps(weather.Whole)),
+            (effect_precipitation_role.crystal, PlannedSource.Of(weather.Settings.Crystal)),
             .. weather.Surroundings.Map(static around => (effect_precipitation_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
         ]);
 

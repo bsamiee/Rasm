@@ -240,7 +240,16 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         const auto gusts = gusty ? plan.run({.function = "effect_precipitation_gusts"}, volume, {.records = {Record{frame}}}) : Resource::none;
         plan.output({.function = "effect_precipitation_drawn", .weight = static_cast<float>((populations.size() * look.sheets) + 1UZ)},
             as_role(effect_precipitation_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = {seen.picture, seen.depth, plan.supplied(effect_precipitation_role_cover), given_whole(plan, effect_precipitation_role_shelter), seen.light, sent[0], sent[1], gusts},
+            {.resources =
+                    {seen.picture,
+                        seen.depth,
+                        plan.supplied(effect_precipitation_role_cover),
+                        given_whole(plan, effect_precipitation_role_shelter),
+                        seen.light,
+                        sent[0],
+                        sent[1],
+                        gusts,
+                        plan.supplied(effect_precipitation_role_crystal, {.kind = scheduling_resource_kind_volume})},
                 .records = {Record{frame}, Record{populations}, Record{borrowed(scene.lamps, scene.lamp_count)}},
                 .handles = handles,
                 .reach = {Reach{}, Reach{}, Reach{}, Reach{}, everywhere}});

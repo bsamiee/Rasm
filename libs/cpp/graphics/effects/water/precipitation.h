@@ -37,7 +37,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_precipitation_ro
     MEANING("Light of the whole picture at any size, which the caller gives for a tile. Smaller levels make it finer and cheaper. Without it drops show the tile alone"),
     effect_precipitation_role_cover MEANING("Share of the rain that shows at each place, in red, which the caller gives"),
     effect_precipitation_role_shelter MEANING("Depth seen along the fall from above, coded as the shelter view states. What lies behind it stays dry"),
-    effect_precipitation_role_surroundings MEANING("Light around the scene past the edges of the picture, as shading_light_environment.radiance holds it")
+    effect_precipitation_role_surroundings MEANING("Light around the scene past the edges of the picture, as shading_light_environment.radiance holds it"),
+    effect_precipitation_role_crystal MEANING("Ice share of a crystal grown on a sheet, for flakes close enough to see its branches")
 } effect_precipitation_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_precipitation_kind : uint32_t {
