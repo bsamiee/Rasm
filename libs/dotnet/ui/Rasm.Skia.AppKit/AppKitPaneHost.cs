@@ -66,10 +66,11 @@ public sealed class AppKitPaneHost : OverlayHost {
                           .Iter(_ => ignore(Restaged())))
                       from resigned in AppKitAppearance.Observing(NSApplication.DidResignActiveNotification, _ => Deactivated())
                       from activated in AppKitAppearance.Observing(NSApplication.DidBecomeActiveNotification, _ => ignore(Restaged()))
-                      from monitored in use(() => NSEvent.AddLocalMonitorForEventsMatchingMask(NSEventMask.KeyDown | NSEventMask.KeyUp | NSEventMask.FlagsChanged, Monitored), static monitor => {
-                          NSEvent.RemoveMonitor(monitor);
-                          monitor.Dispose();
-                      })
+                      from monitored in use(() => NSEvent.AddLocalMonitorForEventsMatchingMask(NSEventMask.KeyDown | NSEventMask.KeyUp | NSEventMask.FlagsChanged,
+                          raised => Monitored(raised).ValueUnsafe()), static monitor => {
+                              NSEvent.RemoveMonitor(monitor);
+                              monitor.Dispose();
+                          })
                       select unit).Retained.Run();
     }
 
@@ -397,15 +398,15 @@ public sealed class AppKitPaneHost : OverlayHost {
 
     internal bool Sent(Key pane, InputEvent input) => Sent(input with { Pane = pane });
 
-    private NSEvent? Monitored(NSEvent monitored) {
+    private Option<NSEvent> Monitored(NSEvent monitored) {
         if (Disposed) return monitored;
         _passed = None;
         return monitored.Type switch {
             NSEventType.KeyDown when monitored.Window?.FirstResponder is { } responder && OwnsPlacedResponder(responder) => monitored,
             NSEventType.KeyDown when Shown.Entering.IsSome && monitored.Window?.FirstResponder is AppKitPaneView => monitored,
-            NSEventType.KeyDown when Struck(monitored) => null,
+            NSEventType.KeyDown when Struck(monitored) => None,
             NSEventType.KeyDown => ignore(_passed = monitored).Return(monitored),
-            NSEventType.KeyUp when Released(monitored) => null,
+            NSEventType.KeyUp when Released(monitored) => None,
             NSEventType.FlagsChanged => Views.Filter(view => view.Window?.WindowNumber == monitored.WindowNumber)
                 .Iter(view => view.ModifiersChanged(monitored.ModifierFlags.KeyModifiers)).Return(monitored),
             _ => monitored,
