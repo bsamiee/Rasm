@@ -56,12 +56,7 @@ extension DrawnEffect {
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let count = count(context: context, budget: budget)
-        return (0..<count).map { index in
-            .inline { bounds in
-                let frame = EffectFrame(bounds: bounds, context: context, budget: budget)
-                return count == 1 ? inlinePass(in: frame) : draws(in: frame)[index].inline(in: frame, passes: count)
-            }
-        }
+        return (0..<count).map { index in .inline { frame in count == 1 ? inlinePass(in: frame) : draws(in: frame)[index].inline(in: frame, passes: count) } }
     }
 
     public func inlinePass(in frame: EffectFrame) -> InlinePass { draw(in: frame).inline(in: frame) }
@@ -184,7 +179,7 @@ extension EffectDraw {
         let now = time ?? frame.context.time
         let stated = effect_placement(
             mix: Float(mix), masked: following == nil ? 0 : 1, keeps_reach: limit.limit.keepsReach ? 1 : 0, reads: UInt32(frame.reads(passes: passes)),
-            blending: limit.limit.space.blending(limit.limit.blend), margin: .zero, spread: SIMD2(Float(spread.width), Float(spread.height)), time: Float(now), shutter: 0,
+            blending: limit.limit.space.blending(limit.limit.blend), margin: frame.margin, spread: SIMD2(Float(spread.width), Float(spread.height)), time: Float(now), shutter: 0,
             pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0)
         let heading = AuthoredRecord(stated, following.map { following in [.varying(\.mix, following: following)] } ?? [])
         let conditions = FieldConditions(extent: frame.bounds.size.extent, time: now)
@@ -226,8 +221,8 @@ extension EffectDraw {
         let shader = try shader(placed, in: frame, within: .boundingRect)
         return switch function.usage {
         case _ where !extent.width.isFinite || !extent.height.isFinite: throw .samplingExtent
-        case .layerEffect: .layer(shader, maxSampleOffset: extent)
-        case .distortionEffect: .distortion(shader, maxSampleOffset: extent)
+        case .layerEffect: .layer(shader, maxSampleOffset: extent, spread: spread)
+        case .distortionEffect: .distortion(shader, maxSampleOffset: extent, spread: spread)
         case _ where placed.reach > 0: throw .samplingExtent
         default: .color(shader)
         }
