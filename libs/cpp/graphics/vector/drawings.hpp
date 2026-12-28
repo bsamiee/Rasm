@@ -26,8 +26,9 @@ extern "C" {
 
 enum : uint32_t { vector_block_alignment = 16U, vector_item_limit = 1U << 24U, vector_nesting_limit = 1U << 8U };
 
+PRESET uint32_t vector_tile_side = 1U << 4U;
+
 enum : uint32_t {
-    vector_tile_side = 1U << 4U,
     vector_tile_pixels = vector_tile_side * vector_tile_side,
     vector_strip_tiles = 1U << 5U,
     vector_window_strips = 1U << 2U,
@@ -380,7 +381,7 @@ static inline auto window_drawn(constant vector_window& window, const uint2 pixe
 
 static inline auto repeat_of(constant vector_batch& batch, const uint copy) -> int2 {
     const uint repeat = copy / metal::max(batch.placement_count, 1U);
-    return int2(batch.cell[0], batch.cell[1]) + int2(repeat % batch.cells[0], repeat / batch.cells[0]);
+    return int2(batch.cell[0], batch.cell[1]) + int2(uint2(repeat % batch.cells[0], repeat / batch.cells[0]));
 }
 
 static inline auto shared_tiles(const vector_tile_range one, const vector_tile_range other) -> vector_tile_range {

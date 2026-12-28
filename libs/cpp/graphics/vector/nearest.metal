@@ -305,8 +305,8 @@ struct Channel_distances {
     const uint index = grid_index().x;
     const Tree_writer writer{tree, layout};
     const auto held = collected<field_tree_children>([&](const uint lane) { return writer.child(level, field_tree_children * index + lane); });
-    const auto side = [&](const uint end, const uint axis) { return packed_float4(held[0U][end][axis], held[1U][end][axis], held[2U][end][axis], held[3U][end][axis]); };
-    writer.nodes()[layout.first_node[level] + index] = {{side(0U, 0U), side(0U, 1U), side(0U, 2U)}, {side(1U, 0U), side(1U, 1U), side(1U, 2U)}, packed_float4(0.0F)};
+    const auto side = [&](const uint end, const int axis) { return packed_float4(held[0U][end][axis], held[1U][end][axis], held[2U][end][axis], held[3U][end][axis]); };
+    writer.nodes()[layout.first_node[level] + index] = {{side(0U, 0), side(0U, 1), side(0U, 2)}, {side(1U, 0), side(1U, 1), side(1U, 2)}, packed_float4(0.0F)};
 }
 
 [[kernel]] void vector_distances(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -353,7 +353,7 @@ struct Channel_distances {
     const Drawing_block block{drawing};
     const float3 projected = transform(window.matrix) * float3(float2(points[index]), 1.0F);
     const float2 point = projected.xy / projected.z;
-    const float2 grid(window_grid(window));
+    const float2 grid = float2(window_grid(window));
     const float2 low = metal::floor((point - reach) / side);
     const float2 high = metal::floor((point + reach) / side);
     const bool met = projected.z > 0.0F && metal::all(low < grid) && metal::all(high >= 0.0F);
