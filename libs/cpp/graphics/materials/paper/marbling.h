@@ -44,7 +44,7 @@ typedef struct material_marbling_comb {
     float stray PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a tooth from its place") USUAL(0.0F, 0.001F);
     float pull PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance a tooth drags the paint it touches along its way") USUAL(0.003F, 0.2F);
     float reach PARAMETER(parameter_unit_meter, 0.00005F, 1.0F, "Distance from a tooth or stylus over which that drag falls to 37%, longer for a thick one or thick size") USUAL(0.0005F, 0.015F);
-    float thread PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the thread of the paint thrown first that runs on behind it") USUAL(0.0F, 0.0003F);
+    float trail PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the thread of the paint thrown first that runs on behind it") USUAL(0.0F, 0.0003F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the comb is drawn in");
     float wave PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Farthest the hand sways to the side, below 0 for a comb that starts to the other one") USUAL(0.0F, 0.02F);
     float wavelength PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance from sway to sway") USUAL(0.01F, 0.1F);
@@ -173,7 +173,7 @@ struct Floating_paint {
             const auto dragged = [&](const Drawn_teeth beside, const float number) -> Drawn_teeth {
                 const float strayed = stray * normal_draws(int2(int(number), int(index)), field).x;
                 const Dual<2> away = abs(from - (number * set + strayed));
-                return {beside.passed, beside.drag + exp(away * (-1.0F / reach)), metal::max(beside.threads, outline_coverage(away, thread).value)};
+                return {beside.passed, beside.drag + exp(away * (-1.0F / reach)), metal::max(beside.threads, outline_coverage(away, trail).value)};
             };
             const Drawn_teeth both = dragged(dragged(held, before), before + 1.0F);
             return {held.passed + gaps.first[index].width, both.drag, both.threads};
@@ -210,7 +210,7 @@ struct Floating_paint {
                         const Dual<2> swirl = safe_div(fade, away * reach);
                         return point - Dual_vector<2, 2>{{{fade - squared(offset[1]) * swirl, offset[0] * offset[1] * swirl}}}.turned<2>(heading) * stride;
                     });
-                    return with<&Floating_paint::place>(held.over(ground, beyond.x < 0.0F ? outline_coverage(line[1], thread).value : 0.0F), left);
+                    return with<&Floating_paint::place>(held.over(ground, beyond.x < 0.0F ? outline_coverage(line[1], trail).value : 0.0F), left);
                 };
                 return span > 0.0F && metal::length(float2(metal::max(beyond.x, 0.0F), beyond.y)) < farthest * reach ? swept() : held;
             };
