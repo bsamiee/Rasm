@@ -91,6 +91,8 @@ typedef struct rhino_frame_projection {
     size_t light_count;
     const bool* _Nullable clipping;
     const rhino_view_side* _Nullable side;
+    const rhino_uuid* _Nullable stands_for_outermost_first;
+    size_t stands_for_count;
     rhino_frame_push_flags flags;
     uint32_t reserved;
 } rhino_frame_projection;

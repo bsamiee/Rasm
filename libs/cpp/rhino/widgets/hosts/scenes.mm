@@ -203,15 +203,28 @@ struct Scope {
 };
 
 auto append_members(const CRhinoObject& object, ON_SimpleArray<ON_UUID>& ids) -> void {
-    const auto block = borrowed(CRhinoInstanceObject::Cast(&object)).and_then([](const CRhinoInstanceObject& instance) static { return borrowed(instance.InstanceDefinition()); });
-    std::ranges::for_each(block, [&ids](const CRhinoInstanceDefinition& definition) {
-        const auto member = [&definition](int index) { return borrowed(definition.Object(index)); };
-        std::ranges::for_each(std::views::indices(definition.ObjectCount()) | std::views::transform(member) | std::views::join, [&ids](const CRhinoObject& held) {
-            ids.Append(held.ModelObjectId());
-            append_members(held, ids);
-        });
+    viewport::for_each_member(object, [&ids](const CRhinoObject& held) {
+        ids.Append(held.ModelObjectId());
+        append_members(held, ids);
     });
 }
+
+struct Division {
+    viewport::Object_clipping object;
+    viewport::Clipping clipping;
+
+    auto draws(const CRhinoDisplayPipeline& pipeline, const CRhinoObject& member) const -> bool {
+        const auto drawn = [&] {
+            ON_SimpleArray<const CRhinoObject*> holders;
+            const auto _ = pipeline.ActiveObjectNestingLevel(&holders);
+            const auto nested = holders | std::views::drop(1) | std::views::transform([](const CRhinoObject* held) static { return borrowed(held); }) | std::views::join;
+            const auto inner = [](const viewport::Object_clipping& held, const CRhinoObject& holder) static { return held.within(holder); };
+            const auto cutting = std::ranges::fold_left(nested, object, inner).within(member).clipping;
+            return cutting.holds(clipping) && (CRhinoInstanceObject::Cast(&member) != nullptr || clipping.holds(cutting));
+        };
+        return object.sparing.empty() || drawn();
+    }
+};
 
 struct Object_display_attributes {
     Scope scope;
@@ -387,6 +400,8 @@ private:
     Conduit_settings settings_;
     ON_UUID withheld_{ON_CreateId()};
     ankerl::unordered_dense::set<unsigned int> held_back_;
+    std::optional<viewport::Clipping> prior_;
+    std::optional<const Division&> division_;
     bool drawing_looks_{};
 
     auto invalidate_ports() const -> void {
@@ -413,8 +428,10 @@ private:
                 return listed;
             });
         });
-        SetGeometryFilter(std::ranges::fold_left(scopes | std::views::transform(&Scope::geometry), 0U, std::bit_or{}));
-        SetSelectedFilter(!scopes.empty() && std::ranges::all_of(scopes, selects), std::ranges::contains(scopes, rhino_selection_scope_selected_including_subobjects, &Scope::selection));
+        const auto geometry = std::ranges::fold_left(scopes | std::views::transform(&Scope::geometry), 0U, std::bit_or{});
+        const bool divides = settings_.side && (geometry & std::to_underlying(ON::instance_reference)) != 0U;
+        SetGeometryFilter(divides ? std::to_underlying(ON::any_object) : geometry);
+        SetSelectedFilter(!divides && !scopes.empty() && std::ranges::all_of(scopes, selects), std::ranges::contains(scopes, rhino_selection_scope_selected_including_subobjects, &Scope::selection));
         SetObjectFilter(ids.value_or(ON_SimpleArray<ON_UUID>{}));
     }
 
@@ -453,6 +470,7 @@ private:
 
     auto withhold(CRhinoDisplayPipeline& pipeline, CChannelAttributes& attrs, const Drawn_object& drawn) -> void {
         const auto scene = lock_scene(state_);
+        attrs.m_bDrawObject = attrs.m_bDrawObject && (!division_ || !drawn.nested() || division_->draws(pipeline, drawn.object));
         const bool whole = scene == nullptr || scene->drawing_looks || !attrs.m_bDrawObject || drawn.nested() || pipeline.DrawingHighlightedObjects() || pipeline.InQuickDrawSurface()
                            || pipeline.GeneratingSelectionMap();
         const auto divided = !whole && splits(pipeline) && looks_on(drawn) ? kept(pipeline) : std::nullopt;
@@ -462,15 +480,23 @@ private:
                 attrs.m_bDrawObject = false;
                 held_back_.insert(drawn.object.get().RuntimeSerialNumber());
             };
-            clipping.same_planes(clipping.cutting(drawn.object)) ? clipping.with(withheld_, half).apply(pipeline) : hold_back();
+            const auto cut = [&] {
+                const auto box = [&] { return box_of(drawn.object, placed(pipeline, attrs.m_nObjectIndex, std::nullopt)); };
+                prior_ = clipping;
+                (scene->drawing_divisions ? clipping : clipping.reaching(pipeline, box())).with(withheld_, half).apply(pipeline);
+            };
+            const auto undivided = [&] {
+                return std::ranges::all_of(
+                    viewport::Object_clipping::of(clipping, drawn.object).divisions(drawn.object), [&clipping](const viewport::Clipping& held) { return held.same_planes(clipping); });
+            };
+            scene->drawing_divisions || undivided() ? cut() : hold_back();
         });
     }
 
     auto rejoin(CRhinoDisplayPipeline& pipeline, CChannelAttributes&, const Drawn_object& drawn) -> void {
-        const auto clipping = viewport::Clipping::of(pipeline);
-        const bool withheld = !drawn.nested() && std::ranges::contains(clipping.planes, withheld_, &ON_ClippingPlaneInfo::m_plane_id);
-        const auto narrowed = borrowed(withheld ? &clipping : nullptr);
-        std::ranges::for_each(narrowed, [&](const viewport::Clipping& held) { held.without(withheld_).apply(pipeline); });
+        const bool withheld = !drawn.nested() && std::ranges::contains(viewport::Clipping::of(pipeline).planes, withheld_, &ON_ClippingPlaneInfo::m_plane_id);
+        const auto prior = withheld ? std::exchange(prior_, std::nullopt) : std::nullopt;
+        std::ranges::for_each(prior, [&pipeline](const viewport::Clipping& held) { held.apply(pipeline); });
     }
 
     static auto placed(const CRhinoDisplayPipeline& pipeline, int index, const std::optional<ON_Xform>& motion) -> std::optional<ON_Xform> {
@@ -478,11 +504,18 @@ private:
         return motion ? motion.transform([&installed](const ON_Xform& moved) { return moved * installed.value_or(ON_Xform::IdentityTransformation); }) : installed;
     }
 
+    static auto box_of(const CRhinoObject& object, const std::optional<ON_Xform>& place) -> ON_BoundingBox {
+        ON_BoundingBox box = object.BoundingBox();
+        std::ranges::for_each(place, [&box](const ON_Xform& motion) { box.Transform(motion); });
+        return box;
+    }
+
     auto draw_looks(CRhinoDisplayPipeline& pipeline) -> void {
         struct Split_object {
             std::reference_wrapper<const CRhinoObject> object;
             std::optional<ON_Xform> plain;
             std::optional<ON_Xform> looked;
+            Division division;
             viewport::Clipping clipping;
             bool held_back;
             bool visible;
@@ -493,37 +526,55 @@ private:
         const auto divided = scene != nullptr && splits(pipeline) ? kept(pipeline) : std::nullopt;
         std::ranges::for_each(divided, [&](const ON_PlaneEquation& half) {
             const auto clipping = viewport::Clipping::of(pipeline);
-            const auto split = [&](int index) {
-                return borrowed(pipeline.GetObject(index)).and_then([&](const CRhinoObject& object) -> std::optional<Split_object> {
-                    const Drawn_object drawn{.object = object, .holder = object};
-                    const Pose pose = pose_of(drawn);
-                    const bool held = held_back.contains(object.RuntimeSerialNumber());
-                    const auto row = [&] {
+            const auto split = [&](const CRhinoObject& object, int index) {
+                const Drawn_object drawn{.object = object, .holder = object};
+                const Pose pose = pose_of(drawn);
+                const bool held = held_back.contains(object.RuntimeSerialNumber());
+                const auto rows = [&] {
+                    const auto cutting = viewport::Object_clipping::of(clipping, object);
+                    const auto plain = placed(pipeline, index, std::nullopt);
+                    const auto looked = placed(pipeline, index, pose.motion);
+                    ON_BoundingBox box = box_of(object, plain);
+                    box.Union(box_of(object, looked));
+                    const auto row = [&](const viewport::Clipping& division) {
                         return Split_object{
                             .object = object,
-                            .plain = placed(pipeline, index, std::nullopt),
-                            .looked = placed(pipeline, index, pose.motion),
-                            .clipping = clipping.cutting(object),
+                            .plain = plain,
+                            .looked = looked,
+                            .division = {.object = cutting, .clipping = division},
+                            .clipping = division.reaching(pipeline, box),
                             .held_back = held,
                             .visible = pose.visible
                         };
                     };
-                    return looks_on(drawn) && (held || pose.visible) ? std::optional{row()} : std::nullopt;
-                });
+                    return cutting.divisions(object) | std::views::transform(row) | std::ranges::to<std::vector>();
+                };
+                return looks_on(drawn) && (held || pose.visible) ? rows() : std::vector<Split_object>{};
             };
-            const auto draw_at = [&pipeline](const Split_object& row, const std::optional<ON_Xform>& place) { pipeline.DrawObject(&row.object.get(), place ? &*place : nullptr); };
+            const auto split_at = [&](int index) {
+                return borrowed(pipeline.GetObject(index)).transform([&](const CRhinoObject& object) { return split(object, index); }).value_or(std::vector<Split_object>{});
+            };
+            const auto draw_at = [&](const Split_object& row, const std::optional<ON_Xform>& place) {
+                division_.emplace(row.division);
+                const boost::scope::scope_exit ended{[this] noexcept { division_.reset(); }};
+                pipeline.DrawObject(&row.object.get(), place ? &*place : nullptr);
+            };
             const auto draw_halves = [&](const auto& rows) {
-                std::ranges::for_each(rows | std::views::filter(&Split_object::held_back), [&draw_at](const Split_object& row) { draw_at(row, row.plain); });
                 const auto mark = [this, &scene](bool drawing) noexcept {
                     drawing_looks_ = drawing;
                     scene->drawing_looks = drawing;
                 };
+                const boost::scope::scope_exit ended{[&] noexcept {
+                    mark(false);
+                    scene->drawing_divisions = false;
+                }};
+                scene->drawing_divisions = true;
+                std::ranges::for_each(rows | std::views::filter(&Split_object::held_back), [&draw_at](const Split_object& row) { draw_at(row, row.plain); });
                 mark(true);
-                const boost::scope::scope_exit ended{[&mark] noexcept { mark(false); }};
                 viewport::clip_to(pipeline, half, [&] { std::ranges::for_each(rows | std::views::filter(&Split_object::visible), [&draw_at](const Split_object& row) { draw_at(row, row.looked); }); });
             };
             const auto alike = [](const Split_object& before, const Split_object& after) static { return before.clipping.same_planes(after.clipping); };
-            const auto rows = std::views::indices(pipeline.GetObjectCount()) | std::views::transform(split) | std::views::join | std::ranges::to<std::vector>();
+            const auto rows = std::views::indices(pipeline.GetObjectCount()) | std::views::transform(split_at) | std::views::join | std::ranges::to<std::vector>();
             std::ranges::for_each(rows | std::views::chunk_by(alike), [&](const auto& group) { viewport::draw_clipped(pipeline, group.front().clipping, [&] { draw_halves(group); }); });
         });
     }

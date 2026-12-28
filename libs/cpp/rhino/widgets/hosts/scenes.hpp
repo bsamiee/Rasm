@@ -101,6 +101,7 @@ struct Scene : std::enable_shared_from_this<Scene> {
     std::unique_ptr<CRhinoDisplayConduit> conduit{};
     std::flat_map<ON_Arrowhead::arrow_type, std::optional<double>> arrowhead_bases{};
     std::optional<Animation_request> animated{};
+    bool drawing_divisions{};
     bool drawing_looks{};
 };
 

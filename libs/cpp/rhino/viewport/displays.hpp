@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <stop_token>
 #include <utility>
@@ -73,13 +74,26 @@ struct Clipping {
 
     auto with(const ON_UUID& id, const ON_PlaneEquation& removed) const -> Clipping;
 
-    auto without(const ON_UUID& id) const -> Clipping;
+    auto reaching(const CRhinoDisplayPipeline& pipeline, const ON_BoundingBox& box) const -> Clipping;
 
-    auto cutting(const CRhinoObject& object) const -> Clipping;
+    auto holds(const Clipping& other) const -> bool {
+        return std::ranges::all_of(other.planes, [this](const ON_ClippingPlaneInfo& plane) { return std::ranges::contains(planes, plane.m_plane_id, &ON_ClippingPlaneInfo::m_plane_id); });
+    }
 
     auto same_planes(const Clipping& other) const -> bool { return std::ranges::equal(planes, other.planes, {}, &ON_ClippingPlaneInfo::m_plane_id, &ON_ClippingPlaneInfo::m_plane_id); }
 
     auto apply(CRhinoDisplayPipeline& pipeline) const -> void;
+};
+
+struct Object_clipping {
+    Clipping clipping;
+    std::vector<std::reference_wrapper<const CRhinoClippingPlaneObject>> sparing;
+
+    static auto of(const Clipping& clipping, const CRhinoObject& object) -> Object_clipping;
+
+    auto within(const CRhinoObject& member) const -> Object_clipping;
+
+    auto divisions(const CRhinoObject& object) const -> std::vector<Clipping>;
 };
 
 struct Side {
@@ -258,6 +272,15 @@ inline auto screen_port_of(const ON_Viewport& viewport) -> std::optional<rhino_f
 }
 
 inline auto output_pass(const CRhinoDisplayPipeline& pipeline) -> bool { return pipeline.RequiresCompleteDraw() || pipeline.InViewCapture() || CRhinoPrintInfo::GetActiveDrawPrintInfo() != nullptr; }
+
+auto for_each_member(const CRhinoObject& object, std::invocable<const CRhinoObject&> auto visit) -> void {
+    const auto block =
+        data::outcomes::borrowed(CRhinoInstanceObject::Cast(&object)).and_then([](const CRhinoInstanceObject& instance) static { return data::outcomes::borrowed(instance.InstanceDefinition()); });
+    std::ranges::for_each(block, [&visit](const CRhinoInstanceDefinition& definition) {
+        const auto member = [&definition](int index) { return data::outcomes::borrowed(definition.Object(index)); };
+        std::ranges::for_each(std::views::indices(definition.ObjectCount()) | std::views::transform(member) | std::views::join, std::ref(visit));
+    });
+}
 
 inline auto drawn_viewport_of(const CRhinoDisplayPipeline& pipeline) -> ON_UUID { return active_viewport_of(pipeline).transform(&CRhinoViewport::ViewportId).value_or(pipeline.VP().ViewportId()); }
 
