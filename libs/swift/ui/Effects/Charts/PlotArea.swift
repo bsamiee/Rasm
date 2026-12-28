@@ -70,6 +70,7 @@ extension ChartFrame {
     public func encode(
         _ layers: [any ChartLayer], into target: any MTLTexture, size: CGSize, in context: EffectContext, session: ComputeEffectSession, load: MTLLoadAction = .clear, graph: inout PassGraph
     ) throws(RenderingError) {
+        try RenderingError.require([across, up].allSatisfy { axis in Float(axis.highest - axis.lowest).isFinite }, .parameters)
         let page = ChartPage(self, size: size, into: target, in: context, session: session)
         let passes = try layers.enumerated().map { index, layer throws(RenderingError) in try layer.passes(on: page.instance(index), graph: &graph) }
         try graph.encode([Pass.render(into: target, load: load, label: "Chart.Ground")] + passes.flatMap(\.self), label: "Chart")

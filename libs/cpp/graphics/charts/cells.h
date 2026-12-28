@@ -212,17 +212,20 @@ MEANING("A picture stretched over a page, its first row at the top, colored with
 }
 
 MEANING("Cells along one scale, from half a wanted size to all of it. Their edges lie at whole numbers of a power of 2, so they keep their values while a chart pans and zooms, and when its origin "
-        "moves by such a power. Where a zoom doubles them, square cells have become one with their pair before, and hexagons change at once") static inline chart_run
+        "moves by such a power. Where a zoom doubles them, square cells have become one with their pair before, and hexagons change at once. A scale of one value lies inside a cell as wide as that "
+        "value asks") static inline chart_run
 chart_run_over(const value_scale scale, const float length, const float size, const chart_cell cell) {
     const bool square = cell == chart_cell_rectangular;
     const float low = value_scale_coordinate(scale, scale.lowest);
     const float high = value_scale_coordinate(scale, scale.highest);
-    const float level = __builtin_log2f(__builtin_fabsf(high - low) * size / length);
+    const bool spread = low < high || low > high;
+    const float alone = __builtin_isnormal(low) ? __builtin_fabsf(low) : 1.0F;
+    const float level = __builtin_log2f((spread ? __builtin_fabsf(high - low) : alone) * size / length);
     const float whole = __builtin_floorf(level + 0x1p-10F);
     const float risen = value_scale_clipped(level - whole);
     const float joined = value_scale_clipped(2.0F * risen - 0.5F);
     const float pair = 2.0F * __builtin_exp2f(whole);
-    const float beyond = square ? 0.0F : 1.0F;
+    const float beyond = square && spread ? 0.0F : 1.0F;
     const float first = __builtin_floorf(__builtin_fminf(low, high) / pair) - beyond;
     const float last = __builtin_ceilf(__builtin_fmaxf(low, high) / pair) + beyond;
     const float start = value_scale_at_coordinate(scale, (low < high ? first : last) * pair);
