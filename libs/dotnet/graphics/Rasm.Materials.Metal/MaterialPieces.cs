@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Geometry.Curves;
+using Rasm.Materials.Designs;
 
 namespace Rasm.Materials.Metal;
 
@@ -172,6 +173,15 @@ public sealed record MaterialPiece {
     public bool IsTraced { get; init; } = true;
 
     public bool IsCut => Outline.Shell.Cons(Outline.Holes).Exists(static ring => ring.Exists(static side => side.IsCut));
+
+    [Description("Distance of a box with these two corners from the unit, 0 where they touch")]
+    internal double Apart(Complex first, Complex second) {
+        (Complex between, Complex reach) = ((first + second) / 2d - Middle, (second - first) / 2d);
+        (double along, double up) = (double.Abs(Along.Real), double.Abs(Along.Imaginary));
+        return double.Hypot(
+            double.Max(0d, double.Abs(between.Real) - double.Abs(reach.Real) - (along * Size.Length + up * Size.Height) / 2d),
+            double.Max(0d, double.Abs(between.Imaginary) - double.Abs(reach.Imaginary) - (up * Size.Length + along * Size.Height) / 2d));
+    }
 }
 
 [Description("Units of one kind and lot on the faces. One seen on several faces counts once")]
@@ -202,6 +212,12 @@ public sealed record MaterialPieces(Seq<MaterialPiece> Pieces, MaterialOrder Ord
     [Description("Lists the pieces without compiling the design. The last answer sets the room for this one, so a wall that is dragged is read in one call")]
     public static IO<MaterialPieces> Of(MaterialDesign design, LayoutRequest request, MaterialPieces? last = null)
         => IO.lift(() => LayoutReading.Units(design, request, last?.Room.Widened ?? LayoutRoom.Usual));
+
+    [Description("Piece nearest a point in meters, so a point in a joint gives the unit beside it")]
+    public Option<MaterialPiece> At(Complex point) => Optional(Pieces.MinBy(piece => piece.Apart(point, point)));
+
+    [Description("Pieces that a box with these two corners touches")]
+    public Seq<MaterialPiece> Between(Complex first, Complex second) => Pieces.Filter(piece => piece.Apart(first, second) is 0d).Strict();
 
     [Description("Pieces of one face as closed curves, in meters. The space between two of them is a joint")]
     public VectorPath Drawing(int face = 0) => new(Pieces.Filter(piece => piece.Face == face).Bind(static piece => VectorPath.Of(piece.Outline).Subpaths).Strict());
@@ -253,7 +269,7 @@ internal static unsafe class LayoutReading {
             using PinnedMemory pins = new();
             material_instance* instance = request.Instance.Parameters(held, pins);
             return Units(request, (asked, list) => held.Library.Called((_, error) =>
-                (MaterialLibrary.Table->design_units_read(held.Native, instance, asked, list, error), unit), nameof(LayoutRequest)), room);
+                (held.Library.Table->design_units_read(held.Native, instance, asked, list, error), unit), nameof(LayoutRequest)), room);
         }));
 
     internal static Fin<Seq<LayoutStart>> Starts(MaterialDesign design, LayoutRequest request)
@@ -261,7 +277,7 @@ internal static unsafe class LayoutReading {
             using PinnedMemory pins = new();
             material_instance* instance = request.Instance.Parameters(held, pins);
             return Starts(request, (asked, starts, capacity, count) => held.Library.Called((_, error) =>
-                (MaterialLibrary.Table->design_starts_read(held.Native, instance, asked, starts, capacity, count, error), unit), nameof(LayoutRequest)));
+                (held.Library.Table->design_starts_read(held.Native, instance, asked, starts, capacity, count, error), unit), nameof(LayoutRequest)));
         }));
 
     // --- [READING]
