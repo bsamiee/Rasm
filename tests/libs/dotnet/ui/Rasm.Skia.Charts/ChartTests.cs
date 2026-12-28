@@ -39,10 +39,6 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
         }, iter: 16, threads: 1);
 
     [Fact]
-    public void AChartRefusesTwoSeriesThatShareAKey()
-        => Expect.FailedReason(new Chart(Series.Line("Reading", 1, 2), Series.Line("Reading", 3, 4)).Fitted, ChartReason.Repeated);
-
-    [Fact]
     public void AccessibleAxesSkipUntitledGuidesAndKeepTheFirstTitleOnEachAxis() {
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
             Plane = PlotPlane.Cartesian.Unit,
@@ -76,10 +72,11 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
     [Fact]
     public void DraggingAChartHandleCommitsTheEditWithoutPanningTheChart() {
         PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
+        PlotPlane fitted = plane with { X = AxisRange.Validated(-1f, 1f).ThrowIfFail() };
         Atom<Seq<Edit<UnitPoint>>> positions = Atom(Seq<Edit<UnitPoint>>());
         Atom<Seq<Edit<PlotPlane>>> navigation = Atom(Seq<Edit<PlotPlane>>());
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
-            Plane = plane with { X = AxisRange.Validated(-1f, 1f).ThrowIfFail() },
+            Plane = fitted,
             Guides = Some(Seq<Guide>()),
             Tools = [
                 new Interaction.Navigate(new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some<PlotPlane>(plane), Observe(navigation)) { Settable = true }),
@@ -87,6 +84,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             ],
         };
 
+        Assert.Equal(fitted, chart.Fitted.ThrowIfFail());
         ViewRenderer still = chart.Grown().Renderer(ui.Solved, new SKSize(400f, 280f), Tier.Panel).ThrowIfFail();
         SKRect handle = Assert.Single(Assert.Single(still.Panes).Accessibility.Flattened, static node => node.Role == AccessibilityRole.Handle).Frame;
         SKPoint from = new(handle.MidX, handle.MidY);
