@@ -7,13 +7,11 @@ using System.Resources;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Shading;
-using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Traversals;
 using Wacton.Unicolour;
@@ -28,75 +26,20 @@ public sealed record MaterialChannel(
     internal bool Covers(MaterialChannel other) => other.Property != Property && Property <= other.Property && (int)other.Property + other.Lanes <= (int)Property + Lanes;
 }
 
-// --- [MATERIALS]
-
-[Description("What a library can lay by itself: a body, a finish or a wear over one, or several layers laid as one. A caller states materials of their own in the same form")]
-public sealed record ListedMaterial([property: Description("Tells it from every other of its library. A file or an order can keep it")] string Name, string Title) {
-    [Description("What it does in a design, none for a material of the caller")]
-    public Option<material_role> Role { get; init; }
-
-    [Description("What it is one of, as Fired clay. Empty for several layers")]
-    public string Kind { get; init; } = "";
-
-    [Description("Where its numbers come from")]
-    public Option<string> Source { get; init; }
-
-    [Description("Other words it is found by: names of the trade in any language, tags, a note or the name of its folder")]
-    public Seq<string> Terms { get; init; }
-
-    [Description("How it looks at its own width. A finish or wear has the colors it brings, and none where it only shows what lies under it")]
-    public Option<Appearance> Appearance { get; init; }
-
-    [Description("Its base color without light, which repeats at all four edges: the name of a file beside the file of looks, and the real size of what it covers")]
-    public Option<(string File, UnitsNet.Length Width, UnitsNet.Length Height)> Picture { get; init; }
-
-    [Description("Text of its design, none for a material that has a name alone")]
-    public Option<string> Design { get; init; }
-
-    [Description("The material as a design to edit, save and form")]
-    public Fin<MaterialDesign> Open(MaterialLibrary? library = null) => Design.ToFin(Fault.Of(MaterialReason.Missing, Title)).Bind(text => MaterialDesign.Read(text, library));
-}
-
-[Description("Named values of one record, as a bond or a clay. A design started from it keeps the name")]
-public sealed record MaterialPreset<TRecord> where TRecord : unmanaged {
-    private readonly MaterialListing _listing;
-
-    public string Name { get; }
-
-    public string Title => Stated.Title;
-    public string Family => Stated.Family;
-
-    [Description("Where its numbers come from")]
-    public Option<string> Source => Stated.Source;
-
-    [Description("Other names of the trade, in any language")]
-    public Seq<string> Synonyms => Stated.Synonyms;
-
-    [Description("Its numbers and lists. A field or curve that drives a control stands in the preset alone")]
-    public TRecord Value => _listing.Value<TRecord>(Name);
-
-    private MaterialPreset Stated => _listing.Record(typeof(TRecord).Name).Bind(record => record.Preset(Name)).IfNone(() => new MaterialPreset { Name = Name, Title = Name });
-
-    internal MaterialPreset(string name, MaterialListing? listing = null) => (Name, _listing) = (name, listing ?? MaterialListing.Current);
-
-    public bool Equals(MaterialPreset<TRecord>? other) => other is not null && string.Equals(Name, other.Name, StringComparison.Ordinal);
-
-    public override int GetHashCode() => Name.GetHashCode(StringComparison.Ordinal);
-
-    public static implicit operator TRecord(MaterialPreset<TRecord> preset) => preset.Value;
-}
-
-[Description("One of the cases a control offers")]
-public sealed record MaterialCase(string Name, string Title) {
-    public string Meaning { get; init; } = "";
-
-    [JsonInclude] internal long Value { get; init; }
-}
-
 // --- [CONTROLS]
 
+public sealed record MaterialCase(string Name, string Title, long Value) {
+    public string Meaning { get; init; } = "";
+}
+
+[Description("What a control reads, where it answers a field or a guide")]
+public sealed record MaterialInput(parameter_unit Unit, string Code) {
+    public Option<double> Least { get; init; }
+    public Option<double> Most { get; init; }
+}
+
 [Description("Choice of a record, by its path, and the case it has to be")]
-internal sealed record MaterialCondition(string Path, string Case);
+public sealed record MaterialCondition(string Path, string Case);
 
 [Description("Member of a record, as its header states it")]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
@@ -112,9 +55,9 @@ internal sealed record MaterialCondition(string Path, string Case);
 [JsonDerivedType(typeof(Picture), "picture")]
 [JsonDerivedType(typeof(Guide), "guide")]
 [JsonDerivedType(typeof(Response), "response")]
-internal closed record MaterialParameter {
+public closed record MaterialParameter {
     [Description("Lanes that lie in the bytes of the record")]
-    internal closed record Valued : MaterialParameter {
+    public closed record Valued : MaterialParameter {
         public parameter_scalar Scalar { get; init; }
         public Seq<string> LaneNames { get; init; }
 
@@ -150,7 +93,7 @@ internal closed record MaterialParameter {
         internal bool Whole => Scalar is not parameter_scalar.float32;
     }
 
-    internal sealed record Number : Valued {
+    public sealed record Number : Valued {
         [Description("Weight among the entries of the list that holds the record")]
         public bool Share { get; init; }
 
@@ -159,7 +102,7 @@ internal closed record MaterialParameter {
     }
 
     [Description("First three lanes in linear Rec.709")]
-    internal sealed record Color : Valued {
+    public sealed record Color : Valued {
         public static Unicolour From(Arr<double> lanes)
             => new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2], toSeq(lanes).At(3).IfNone(1d));
 
@@ -169,40 +112,48 @@ internal closed record MaterialParameter {
         };
     }
 
-    internal sealed record Choice(string Enumeration, Seq<MaterialCase> Cases) : Valued {
+    public sealed record Choice(string Enumeration, Seq<MaterialCase> Cases) : Valued {
         [Description("Several cases can hold at once")]
         public bool Flags { get; init; }
     }
 
     [Description("Number of an entry of a list, counted from 1, 0 for none")]
-    internal sealed record Entry([property: JsonPropertyName("part")] string List) : Valued;
+    public sealed record Entry([property: JsonPropertyName("part")] string List) : Valued;
 
     [Description("Number of the surface it reads, counted from 1, 0 for the one below")]
-    internal sealed record Surface : Valued;
+    public sealed record Surface : Valued;
 
     [Description("Number of another field it reads, counted from 1, 0 for none")]
-    internal sealed record Field : Valued;
+    public sealed record Field : Valued;
 
     [Description("Name kept as the hash of its text")]
-    internal sealed record Word : Valued;
+    public sealed record Word : Valued;
 
-    internal sealed record Part([property: JsonPropertyName("part")] string Record) : MaterialParameter;
+    public sealed record Part([property: JsonPropertyName("part")] string Record) : MaterialParameter;
 
     [Description("List of any length of one record")]
-    internal sealed record Rows([property: JsonPropertyName("part")] string Record) : MaterialParameter;
+    public sealed record Rows([property: JsonPropertyName("part")] string Record) : MaterialParameter;
 
-    internal sealed record Picture : MaterialParameter;
+    public sealed record Picture : MaterialParameter;
 
-    internal sealed record Guide : MaterialParameter;
+    public sealed record Guide : MaterialParameter {
+        public Option<MaterialInput> Input { get; init; }
+    }
 
     [Description("Curve from what it reads to the value it gives")]
-    internal sealed record Response : MaterialParameter;
+    public sealed record Response : MaterialParameter {
+        public Option<MaterialInput> Input { get; init; }
+    }
 
     [JsonPropertyName("path")]
     public required string Name { get; init; }
 
     public required string Title { get; init; }
     public required int Offset { get; init; }
+
+    [Description("As the header declares it, which tells the handle of a texture from the slot of a picture")]
+    public string Type { get; init; } = "";
+
     public string Meaning { get; init; } = "";
     public Option<parameter_subject> Subject { get; init; }
 
@@ -240,7 +191,7 @@ internal closed record MaterialParameter {
 }
 
 [Description("Where a member stands in a record, through the parts and entries that hold it")]
-internal sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
+public sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
     public Option<MaterialPlace> Within { get; init; }
 
     [Description("Entry of an array or a list, counted from 0, none for the whole member")]
@@ -276,32 +227,59 @@ internal sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
         => Parameter is MaterialParameter.Valued valued ? valued.Write(lanes, record[Offset..]) : unit;
 }
 
-// --- [RECORDS]
+// --- [PRESETS]
+
+[Description("Base color of a material without light on it, which repeats at all four edges")]
+public sealed record MaterialPicture(
+    [property: Description("Name of its file, beside the file of looks that states it")] string File,
+    [property: Description("Real size of what it covers")] UnitsNet.Length Width, UnitsNet.Length Height);
 
 [Description("Values a record starts from. An entry of a list has the same form")]
-internal sealed record MaterialPreset {
+public sealed record MaterialPreset {
     public string Name { get; init; } = "";
     public string Title { get; init; } = "";
     public string Family { get; init; } = "";
     public Option<string> Source { get; init; }
+
+    [Description("Other names of the trade, in any language")]
     public Seq<string> Synonyms { get; init; }
+
+    [Description("How it looks at its own width. A finish or wear has the colors it brings, and none where it only shows what lies under it")]
     public Option<Appearance> Appearance { get; init; }
+
+    [JsonIgnore]
+    public Option<MaterialPicture> Picture { get; init; }
 
     [Description("Lanes by place. A place left out is 0")]
     public ImmutableDictionary<string, ImmutableArray<double>> Values { get; init; } = [];
 
-    public ImmutableDictionary<string, Seq<MaterialPreset>> Rows { get; init; } = [];
+    [Description("Preset each part started from, by place, with its own under the empty place")]
+    public ImmutableDictionary<string, string> Bases { get; init; } = [];
 
-    [Description("Fields that drive controls, by place, each with the number it holds beside them")]
+    [Description("Names of the entries of its arrays, by place")]
+    public ImmutableDictionary<string, string> Names { get; init; } = [];
+
+    public ImmutableDictionary<string, Seq<MaterialPreset>> Rows { get; init; } = [];
     public ImmutableDictionary<string, JsonElement> Follows { get; init; } = [];
+    public ImmutableDictionary<string, JsonElement> Responses { get; init; } = [];
+    public ImmutableDictionary<string, string> Pictures { get; init; } = [];
+}
+
+[Description("Preset of one record by its name, which a design laid from it keeps")]
+public sealed record MaterialPreset<TRecord>(string Name) where TRecord : unmanaged {
+    [Description("Its numbers and lists. A field or curve that drives a control stands in the preset alone")]
+    public TRecord Value => MaterialListing.Preset<TRecord>(Name);
+
+    public static implicit operator TRecord(MaterialPreset<TRecord> preset) => preset.Value;
 }
 
 [Description("Stage, field or join, or a part they are made of")]
-internal sealed record MaterialRecord(string Name, string Title, int Size) {
+public sealed record MaterialRecord(string Name, string Title, int Size) {
     [Description("None for a part, which no design lays by itself")]
     public Option<material_role> Role { get; init; }
 
     public string Meaning { get; init; } = "";
+    public string Family { get; init; } = "";
     public Option<parameter_subject> Subject { get; init; }
     public Seq<string> Synonyms { get; init; }
 
@@ -311,6 +289,9 @@ internal sealed record MaterialRecord(string Name, string Title, int Size) {
     [Description("Meters a picture spans to show it")]
     public float Width { get; init; }
 
+    [Description("Reads the texels around its own")]
+    public bool Neighbors { get; init; }
+
     [Description("Lanes a field gives")]
     public int Lanes { get; init; }
 
@@ -319,50 +300,55 @@ internal sealed record MaterialRecord(string Name, string Title, int Size) {
     [Description("The first is the usual one")]
     public Seq<MaterialPreset> Presets { get; init; }
 
-    internal Option<MaterialPreset> Preset(string name) => Presets.Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal));
+    public Option<MaterialPreset> Preset(string name) => Presets.Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal));
 }
 
 [Description("Material or history of several stages, laid as one")]
-internal sealed record MaterialChain(string Title, material_role Role) {
+public sealed record MaterialChain(string Title, material_role Role, Seq<JsonElement> Stages) {
+    public string Meaning { get; init; } = "";
+    public string Family { get; init; } = "";
+    public Option<parameter_subject> Subject { get; init; }
     public Option<string> Source { get; init; }
     public Seq<string> Synonyms { get; init; }
     public Option<Appearance> Appearance { get; init; }
-}
 
-[Description("What a library made of its own presets, in a file of its own")]
-internal sealed record MaterialLooks {
-    internal sealed record Look(Appearance Appearance, string Picture, ImmutableArray<double> Extent);
+    [JsonIgnore]
+    public Option<MaterialPicture> Picture { get; init; }
 
-    [Description("Difference under which a measured picture holds two colors as one")]
-    private const float Alike = 0.03f;
-
-    [Description("Linear Rec.709 of what lies under each finish and wear")]
-    public ImmutableArray<double> Ground { get; init; } = [];
-
-    public ImmutableDictionary<string, ImmutableDictionary<string, Look>> Stages { get; init; } = [];
-    public ImmutableDictionary<string, Look> Chains { get; init; } = [];
-
-    internal static ListedMaterial On(ListedMaterial material, Option<MaterialLooks> looks, Func<MaterialLooks, Look?> look)
-        => (from held in looks from found in Optional(look(held)) select material with {
-            Appearance = held.Own(material.Role, found.Appearance),
-            Picture = found.Extent is [var width, var height] ? (found.Picture, UnitsNet.Length.FromMeters(width), UnitsNet.Length.FromMeters(height))
-                : throw new JsonException($"{found.Picture} covers {found.Extent.Length} lengths in place of a width and a height"),
-        }).IfNone(material);
-
-    [Description("Colors a finish or wear has of its own, none for one that shows the ground alone, as a clear glaze does")]
-    private Option<Appearance> Own(Option<material_role> role, Appearance look)
-        => (Ground, role.Exists(static held => held is material_role.finish or material_role.wear)) switch {
-            ([_, _, _], true) when Palette.Of(MaterialParameter.Color.From(toArray(Ground))).Colors[0].Oklab is var under
-                => Palette.Of(look.Palette.Colors.Filter(color => ShadingTypes.shading_oklab_difference(color.Oklab, under) >= Alike)
-                    .Map(static color => (color.Color, (double)color.Share))).ToOption().Map(palette => look with { Palette = palette }),
-            _ => look,
-        };
+    public float Width { get; init; }
+    public JsonElement Fields { get; init; }
 }
 
 // --- [LISTING]
 
-[Description("What a library of shaders states about itself: the materials it can lay, and the presets of their parts")]
+[Description("Every record, preset, chain and channel a library of shaders states about itself")]
 public sealed record MaterialListing {
+    private sealed record Look(Appearance Appearance, string Picture, ImmutableArray<double> Extent) {
+        internal MaterialPicture Shown => Extent is [var width, var height]
+            ? new MaterialPicture(Picture, UnitsNet.Length.FromMeters(width), UnitsNet.Length.FromMeters(height))
+            : throw new JsonException($"{Picture} covers {Extent.Length} lengths in place of a width and a height");
+    }
+
+    private sealed record Looks {
+        [Description("Difference under which a measured picture holds two colors as one")]
+        private const float Alike = 0.03f;
+
+        [Description("Linear Rec.709 of what lies under each finish and wear")]
+        public ImmutableArray<double> Ground { get; init; } = [];
+
+        public ImmutableDictionary<string, ImmutableDictionary<string, Look>> Stages { get; init; } = [];
+        public ImmutableDictionary<string, Look> Chains { get; init; } = [];
+
+        [Description("Colors a finish or wear has of its own, none for one that shows the ground alone, as a clear glaze does")]
+        internal Option<Appearance> Own(Option<material_role> role, Appearance look)
+            => (Ground, role.Exists(static held => held is material_role.finish or material_role.wear)) switch {
+                ([_, _, _], true) when Palette.Of(MaterialParameter.Color.From(toArray(Ground))).Colors[0].Oklab is var under
+                    => Palette.Of(look.Palette.Colors.Filter(color => ShadingTypes.shading_oklab_difference(color.Oklab, under) >= Alike)
+                        .Map(static color => (color.Color, (double)color.Share))).ToOption().Map(palette => look with { Palette = palette }),
+                _ => look,
+            };
+    }
+
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
         AllowOutOfOrderMetadataProperties = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
@@ -373,33 +359,45 @@ public sealed record MaterialListing {
 
     private FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;
 
-    [JsonInclude] internal ImmutableArray<MaterialChannel> Channels { get; init; } = [];
-    [JsonInclude] internal ImmutableDictionary<string, MaterialChain> Chains { get; init; } = [];
+    public string Digest { get; init; } = "";
+    public JsonElement Interface { get; init; }
+    public JsonElement Deliveries { get; init; }
+    public JsonElement Profiles { get; init; }
+    public ImmutableArray<MaterialChannel> Channels { get; init; } = [];
+    public ImmutableDictionary<string, MaterialChain> Chains { get; init; } = [];
 
-    [JsonInclude]
-    internal Seq<MaterialRecord> Records {
+    public Seq<MaterialRecord> Records {
         get;
         init => (field, _records) = (value, value.ToFrozenDictionary(static record => record.Name, StringComparer.Ordinal));
     }
 
-    private Option<MaterialLooks> Looks { get; init; }
-
     // --- [READING]
 
-    internal static ReadOnlyMemory<byte> Source { get; } = Embedded();
+    public static ReadOnlyMemory<byte> Source { get; } = Embedded();
 
-    [Description("That of the library every design can use, on every system and without its native part")]
     public static MaterialListing Current { get; } = Read(Source.Span);
 
     private static readonly FrozenDictionary<string, MaterialChannel> s_channels = Current.Channels.ToFrozenDictionary(static channel => channel.Exchange, StringComparer.Ordinal);
 
-    internal static Option<MaterialChannel> Channel(string exchange) => Optional(s_channels.GetValueOrDefault(exchange));
+    public static Option<MaterialChannel> Channel(string exchange) => Optional(s_channels.GetValueOrDefault(exchange));
 
-    [Description("Reads what a library states about itself, with the file of looks it made of its presets where there is one. A preset that file leaves out has no look")]
-    public static MaterialListing Read(ReadOnlySpan<byte> source, ReadOnlySpan<byte> looks = default)
-        => Decoded<MaterialListing>(source) with { Looks = looks.IsEmpty ? None : Some(Decoded<MaterialLooks>(looks)) };
+    public static MaterialListing Read(
+        ReadOnlySpan<byte> source, [Description("File of looks its library made, none where it made no picture. A preset the file leaves out has no look")] ReadOnlySpan<byte> looks = default) {
+        MaterialListing listing = Decoded<MaterialListing>(source);
+        return looks.IsEmpty ? listing : listing.Seen(Decoded<Looks>(looks));
+    }
 
     private static T Decoded<T>(ReadOnlySpan<byte> source) => JsonSerializer.Deserialize<T>(source, s_json) ?? throw new JsonException(typeof(T).Name);
+
+    private MaterialListing Seen(Looks looks)
+        => this with {
+            Records = Records.Map(record => Optional(looks.Stages.GetValueOrDefault(record.Name)).Map(held => record with {
+                Presets = record.Presets.Map(preset => Optional(held.GetValueOrDefault(preset.Name))
+                    .Map(look => preset with { Appearance = looks.Own(record.Role, look.Appearance), Picture = look.Shown }).IfNone(preset)).Strict(),
+            }).IfNone(record)).Strict(),
+            Chains = Chains.ToImmutableDictionary(static chain => chain.Key, chain => Optional(looks.Chains.GetValueOrDefault(chain.Key))
+                .Map(look => chain.Value with { Appearance = looks.Own(chain.Value.Role, look.Appearance), Picture = look.Shown }).IfNone(chain.Value)),
+        };
 
     private static byte[] Embedded() {
         using Stream listing = typeof(MaterialListing).Assembly.GetManifestResourceStream("materials.json") ?? throw new MissingManifestResourceException("materials.json");
@@ -408,42 +406,19 @@ public sealed record MaterialListing {
         return bytes;
     }
 
-    [Description("With what another states, a record or chain of it taking the place of the one of its name")]
-    internal MaterialListing With(MaterialListing later)
-        => this with { Records = Records.Filter(record => later.Record(record.Name).IsNone) + later.Records, Chains = Chains.SetItems(later.Chains) };
-
-    public bool Equals(MaterialListing? other) => ReferenceEquals(this, other);
-
-    public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
-
-    // --- [MATERIALS]
-
-    [Description("Every body, finish and wear, what forms a body first")]
-    public Seq<ListedMaterial> Materials
-        => toSeq((from record in Records
-                  from role in record.Role.Filter(static role => role is material_role.substance or material_role.finish or material_role.wear).ToSeq()
-                  from preset in record.Presets
-                  select MaterialLooks.On(new ListedMaterial($"{record.Name}/{preset.Name}", preset.Title) {
-                      Role = Some(role), Kind = record.Title, Source = preset.Source, Terms = preset.Synonyms, Appearance = preset.Appearance,
-                      Design = Laid(new JsonObject { ["stage"] = record.Name, ["base"] = preset.Name }),
-                  }, Looks, looks => looks.Stages.GetValueOrDefault(record.Name)?.GetValueOrDefault(preset.Name)))
-            .Concat(toSeq(Chains).Map(chain => MaterialLooks.On(new ListedMaterial(chain.Key, chain.Value.Title) {
-                Role = Some(chain.Value.Role), Source = chain.Value.Source, Terms = chain.Value.Synonyms, Appearance = chain.Value.Appearance, Design = Laid(new JsonObject { ["chain"] = chain.Key }),
-            }, Looks, looks => looks.Chains.GetValueOrDefault(chain.Key))))
-            .OrderBy(static material => material.Role != Some(material_role.substance))).Strict();
-
-    private static string Laid(JsonObject stage) => new JsonObject { ["formed"] = new JsonArray(stage) }.ToJsonString();
-
-    [Description("Presets of one record by its type, as every bond of material_bond, the usual one first")]
-    public Seq<MaterialPreset<TRecord>> Presets<TRecord>() where TRecord : unmanaged
-        => Record(typeof(TRecord).Name).ToSeq().Bind(static record => record.Presets).Map(preset => new MaterialPreset<TRecord>(preset.Name, this)).Strict();
+    [Description("Both, a record or chain of the second taking the place of one the first has under the same name")]
+    public static MaterialListing operator +(MaterialListing first, MaterialListing second)
+        => first with {
+            Records = first.Records.Filter(record => second.Record(record.Name).IsNone) + second.Records,
+            Chains = first.Chains.SetItems(second.Chains),
+        };
 
     // --- [PLACES]
 
-    internal Option<MaterialRecord> Record(string name) => _records.TryGetValue(name, out MaterialRecord? found) ? Some(found) : None;
+    public Option<MaterialRecord> Record(string name) => _records.TryGetValue(name, out MaterialRecord? found) ? Some(found) : None;
 
     [Description("Every place inside a record in the order it states them, each part and array before what it holds. A list is one place, as a design says what it holds")]
-    internal Seq<MaterialPlace> Places(MaterialRecord record) => Places(record, None, static (inner, _) => inner.Parameters, static place => place.Parameter.Count.IfNone(0));
+    public Seq<MaterialPlace> Places(MaterialRecord record) => Places(record, None, static (inner, _) => inner.Parameters, static place => place.Parameter.Count.IfNone(0));
 
     internal Seq<MaterialPlace> Places(
         MaterialRecord record, Option<MaterialPlace> within, Func<MaterialRecord, Option<MaterialPlace>, Seq<MaterialParameter>> members, Func<MaterialPlace, int> entries) {
@@ -456,10 +431,10 @@ public sealed record MaterialListing {
     }
 
     [Description("Member of a size in bytes, at an offset from the start of the record")]
-    internal Option<MaterialPlace> Place(MaterialRecord record, int offset, int size) => Reached(record, None, offset, size);
+    public Option<MaterialPlace> Place(MaterialRecord record, int offset, int size) => Reached(record, None, offset, size);
 
     [Description("Member at a path, as kiln.heat, corners[3].reach or color[2]")]
-    internal Option<MaterialPlace> Place(MaterialRecord record, string path)
+    public Option<MaterialPlace> Place(MaterialRecord record, string path)
         => toSeq(path.Split('.')).FoldM((Within: Option<MaterialPlace>.None, Record: Some(record)), (held, step) => Stepped(held, step)).As().Bind(static held => held.Within);
 
     private Option<(Option<MaterialPlace> Within, Option<MaterialRecord> Record)> Stepped((Option<MaterialPlace> Within, Option<MaterialRecord> Record) held, string step)
@@ -504,15 +479,16 @@ public sealed record MaterialListing {
         };
     }
 
-    // --- [VALUES]
+    // --- [PRESETS]
 
-    private static readonly Func<(MaterialListing Listing, string Record, string Preset), (byte[] Bytes, Seq<byte[]> Rows)> s_values
-        = memoUnsafe<(MaterialListing Listing, string Record, string Preset), (byte[] Bytes, Seq<byte[]> Rows)>(static key =>
-            (from record in key.Listing.Record(key.Record) from preset in record.Preset(key.Preset) select key.Listing.Stored(record, preset))
-                .IfNone(() => throw new MissingManifestResourceException($"{key.Record}/{key.Preset}")));
+    [Description("Presets of a record by its type, as every bond of material_bond")]
+    public Seq<MaterialPreset> Presets<TRecord>() where TRecord : unmanaged => Record(typeof(TRecord).Name).ToSeq().Bind(static record => record.Presets);
 
-    [Description("The lists it points to stay where they are for the life of the process")]
-    internal TRecord Value<TRecord>(string preset) where TRecord : unmanaged => MemoryMarshal.Read<TRecord>(s_values((this, typeof(TRecord).Name, preset)).Bytes);
+    private static readonly Func<(string Record, string Preset), (byte[] Bytes, Seq<byte[]> Rows)> s_presets = memoUnsafe<(string Record, string Preset), (byte[] Bytes, Seq<byte[]> Rows)>(
+        static key => (from record in Current.Record(key.Record) from preset in record.Preset(key.Preset) select Current.Stored(record, preset))
+            .IfNone(() => throw new MissingManifestResourceException($"{key.Record}/{key.Preset}")));
+
+    internal static TRecord Preset<TRecord>(string name) where TRecord : unmanaged => MemoryMarshal.Read<TRecord>(s_presets((typeof(TRecord).Name, name)).Bytes);
 
     private (byte[] Bytes, Seq<byte[]> Rows) Stored(MaterialRecord record, MaterialPreset preset) {
         byte[] bytes = new byte[record.Size];
