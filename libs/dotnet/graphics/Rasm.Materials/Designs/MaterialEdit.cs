@@ -213,33 +213,34 @@ public sealed class MaterialEdit {
     }
 
     [Description("Prints a picture on the processor with a named press, at the stated picture and paper sizes in meters")]
-    public static IO<MaterialEdit> Add(string name, PixelFrame picture, Preset<PrintProof> press, Vector2 size, Vector2 paper, SheetView view,
+    public static unsafe IO<MaterialEdit> Add(string name, PixelFrame picture, Preset<PrintProof> press, Vector2 size, Vector2 paper, SheetView view,
         Vector2 place = default, uint impression = 0, StageList? list = null, Option<string> on = default, Option<string> with = default)
         => from library in MaterialLibrary.Default
-           from edit in MaterialLibrary.Apart(_ => picture.Read(AlphaConvention.Associated, static pixels => pixels.ToArray(), ColorEncoding.LinearSrgb)
-               .Bind(pixels => Pressed(library, picture.Extent, pixels, press.Key, size, paper, place, view, impression))
+           from edit in MaterialLibrary.Apart(_ => picture.Read(AlphaConvention.Associated, pixels => {
+               fixed (Vector4* first = pixels)
+                   return Pressed(library, picture.Extent, (float*)first, press.Key, size, paper, place, view, impression);
+           }, ColorEncoding.LinearSrgb).Bind(static result => result)
                .Map(planes => Printed(name, press.Value, view, planes, list, on, with)))
            select edit;
 
-    private static unsafe Fin<Seq<(string Control, PixelFrame Frame)>> Pressed(MaterialLibrary library, PixelExtent extent, Vector4[] pixels, string press, Vector2 size,
+    private static unsafe Fin<Seq<(string Control, PixelFrame Frame)>> Pressed(MaterialLibrary library, PixelExtent extent, float* pixels, string press, Vector2 size,
         Vector2 paper, Vector2 place, SheetView view, uint impression) {
         using PinnedMemory pins = new();
         return library.Called<Seq<(string Control, PixelFrame Frame)>>((_, error) => {
-            List<(string Control, Vector4[] Values)> planes = [];
+            List<(string Control, float[] Values)> planes = [];
             float* Plane(string control) {
-                Vector4[] data = GC.AllocateUninitializedArray<Vector4>(view.Extent.Width * view.Extent.Height);
+                float[] data = GC.AllocateUninitializedArray<float>(checked(view.Extent.Width * view.Extent.Height * 4));
                 planes.Add((control, data));
-                return (float*)pins.Of<Vector4>(data);
+                return pins.Of<float>(data);
             }
             material_print_job job = new() {
                 press = pins.Text(press), size = size, paper = paper, place = place, center = view.Center, texel = view.TexelSize, impression = impression,
-                columns = (uint)extent.Width, rows = (uint)extent.Height, width = (uint)view.Extent.Width, height = (uint)view.Extent.Height, picture = (float*)pins.Of<Vector4>(pixels),
+                columns = (uint)extent.Width, rows = (uint)extent.Height, width = (uint)view.Extent.Width, height = (uint)view.Extent.Height, picture = pixels,
                 reflectance = Plane(nameof(material_printed_sheet.color)), stock = Plane(nameof(material_printed_sheet.paper)), relief = Plane(nameof(material_printed_sheet.height)),
                 specular = Plane(nameof(material_printed_sheet.mirrored)), transmission = Plane(nameof(material_printed_sheet.passed)), emission = Plane(nameof(material_printed_sheet.emission)),
             };
             var status = NativeMethods.material_print_sheet(&job, error);
-            return (status, toSeq(planes).Map(plane => (plane.Control, new PixelFrame(default, view.Extent, view.Extent, new PixelContent.Values(),
-                block => MemoryMarshal.Cast<Vector4, float>(plane.Values.AsSpan()).CopyTo(block)))));
+            return (status, toSeq(planes).Map(plane => (plane.Control, new PixelFrame(default, view.Extent, view.Extent, new PixelContent.Values(), block => plane.Values.AsSpan().CopyTo(block)))));
         }, press);
     }
 
