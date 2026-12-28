@@ -21,10 +21,6 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.operators import OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.designs.baking import bake_material_design, bake_shader_nodes, export_material_atlas, export_material_textures, import_material_atlas, receiving_maps
-from rasm.materials.designs.definitions import LIBRARY, Offered, shared_definitions
-from rasm.materials.designs.live import LIVE, live_updates
-from rasm.materials.designs.materials import MaterialDesign
-from rasm.materials.designs.nodes import GroupNode, InputSocket, OutputNode, StageNode, TREE
 from rasm.materials.designs.commands import (
     add_design_stage,
     edit_material_design,
@@ -41,6 +37,10 @@ from rasm.materials.designs.commands import (
     show_design_control,
     vary_material_design,
 )
+from rasm.materials.designs.definitions import LIBRARY, Offered, shared_definitions
+from rasm.materials.designs.live import LIVE, live_updates
+from rasm.materials.designs.materials import MaterialDesign
+from rasm.materials.designs.nodes import GroupNode, InputSocket, OutputNode, StageNode, TREE
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Outcome
 from rasm.records.names import label

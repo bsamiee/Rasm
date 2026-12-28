@@ -86,7 +86,7 @@ class MeasuredTree(bpy.types.NodeTree):
     def withdraw(self, node: "StageNode", listing: Listing, document: Mapping[str, object], /) -> None:
         """Removes the fields a preset brought to a stage that nobody has changed, named or linked elsewhere since."""
         text, links = Text.of_stage(listing, document), tuple(self.links)
-        held: dict[str, StageNode] = {place: node for place in text.wiring.steps}
+        held: dict[str, StageNode] = dict.fromkeys(text.wiring.steps, node)
         for place, sources in text.wiring.sources.items():
             for path, source in sources.items() if place in held else ():
                 link = next((link for link in links if link.to_socket is not None and link.to_node == held[place] and link.to_socket.identifier == path), None)
@@ -148,7 +148,7 @@ class Answering(Listed):
     def answer(self) -> dict[str, object]:
         """The answer in the form a design states it."""
         choices, measured = self.choices, self.measured
-        chosen = {name: control_value(choices[name], self.held[name], 1.0) if name in choices else plain_value(self.held[name]) for name in self.held.keys()}
+        chosen = {name: control_value(choices[name], self.held[name], 1.0) if name in choices else plain_value(self.held[name]) for name in sorted(self.held.keys())}
         points = [[knot["at"], plain_value(knot["value"]) if measured is None else control_value(measured[0], knot["value"], measured[1])] for knot in self.knots]
         return {**({"knots": points} if points else {}), **chosen}
 
@@ -476,6 +476,9 @@ class StageNode(DesignNode, bpy.types.Node):
 
         `following` holds the field of each control that has one, `paused` those of them that keep it for later, and `supplied` what fills
         pictures, lists, and the names of fields and surfaces. `value` stands in place of that of a constant field.
+
+        Returns:
+            The record, with nested records and lists under their paths.
         """
         held, answers = self.outline, {socket.identifier: socket.answer for socket in self.inputs if isinstance(socket, ControlSocket) and socket.identifier in following}
 
@@ -535,7 +538,7 @@ class StageNode(DesignNode, bpy.types.Node):
                 slot.title, slot.base, slot.source, slot.size = entry.name or "", entry.base or "", entry.source or "", lengths.get(slot.name, 0)
                 slot.show(pointers.get(slot.name))
                 slot.respond(responses.get(slot.name, {}))
-            seq.iter(self.controls.pop)(tuple(path for path in self.controls.keys() if path not in held.controls))
+            seq.iter(self.controls.pop)(frozenset(self.controls.keys()).difference(held.controls))
             for path, control in held.controls.items():
                 usual = _plain(self, standard.get(path, "" if control.named else control.stated((0,) * control.lanes)))
                 value = _plain(self, own(path, usual))
@@ -592,7 +595,10 @@ class StageNode(DesignNode, bpy.types.Node):
         present = {*shown, *(socket.identifier for socket in self.inputs if isinstance(socket, ControlSocket))}
         apart = frozenset(path.rpartition("[")[0] for path in present if path not in held.controls and path not in held.slots)
         slots = ((path, slot, {SlotKind.FIELD: FieldSocket, SlotKind.SURFACE: SurfaceSocket}.get(slot.kind)) for path, slot in held.slots.items())
-        varying = (*((path, slot.title, 0) for path, slot in held.slots.items() if slot.kind is SlotKind.GUIDE), *((path, control.title, control.lanes) for path, control in held.controls.items() if control.varies))
+        varying = (
+            *((path, slot.title, 0) for path, slot in held.slots.items() if slot.kind is SlotKind.GUIDE),
+            *((path, control.title, control.lanes) for path, control in held.controls.items() if control.varies),
+        )
         joins = (("on", "Surface"), ("with", "With"))[: 0 if stage.role is Role.FIELD else stage.surfaces]
         _sockets(self.outputs, {"out": (FieldSocket, "Field") if stage.role is Role.FIELD else (SurfaceSocket, "Surface")})
         _sockets(

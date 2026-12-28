@@ -3,12 +3,13 @@
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
 from functools import partial
+from itertools import starmap
 from pathlib import Path
 import secrets
 from typing import Annotated, Final, override, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, option, Some
+from expression import Error, Ok, option
 from expression.collections import seq
 import msgspec
 import numpy
@@ -255,7 +256,7 @@ class DesignTree(MeasuredTree):
 
                 return made.bind(brought)
 
-            return completed(fill(name, text) for name, text in texts.items()).map(any)
+            return completed(starmap(fill, texts.items())).map(any)
 
         with ExitStack() as scope:
             prior = Ok(dict[str, Text]()) if before is None else Text.read(before)
@@ -280,7 +281,11 @@ class DesignTree(MeasuredTree):
                 members = {**label, "node_tree": trees[held.chain], "times": held.times, "counter": held.counter}
                 return Ok(Node(kind=_registered(GroupNode), members=members))
             before = None if found is None else stood.get(found)
-            content = Ok(NOTHING) if isinstance(before, Step) and before.document == held.document else pointers.resolved(design, held, self.unit, scope).map(lambda shown: Some(StageSettings(step=held, pointers=shown)))
+            content = (
+                Ok(None)
+                if isinstance(before, Step) and before.document == held.document
+                else pointers.resolved(design, held, self.unit, scope).map(lambda shown: StageSettings(step=held, pointers=shown))
+            )
             return content.map(lambda settings: Node(kind=_registered(StageNode), members=label, content=settings))
 
         def graph(placed: Mapping[str, Node], /) -> Graph:
@@ -294,7 +299,7 @@ class DesignTree(MeasuredTree):
             ends = (Link(source=End(node=keys[place], socket="out"), target=End(node=_OUTPUT, socket=path)) for path, place in (("surface", wiring.surface), ("relief", chosen)) if place is not None)
             return Graph(kind=type(self), nodes={**{keys[place]: held for place, held in placed.items()}, _OUTPUT: Node(kind=_registered(OutputNode))}, links=(*links, *ends))
 
-        def varied(changed: bool, /) -> Outcome[bool]:  # ruff: ignore[boolean-type-hint-positional-argument]
+        def varied(changed: bool, /) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
             owned = KeyedTree.of(self, NAMESPACE).nodes
             laid = tuple((made, held.values) for place, held in text.holds.items() if isinstance(held, Laying) and isinstance(made := owned[keys[place]], GroupNode) and made.varied != held.values)
             for made, values in laid:
@@ -306,7 +311,9 @@ class DesignTree(MeasuredTree):
         gone = {f"gone_{index}": node for index, node in enumerate(used) if node not in nodes.values()}
         shown = _CHAIN.end(self)
         adopt = {**{keys[place]: node for place, node in nodes.items()}, **gone, **({_OUTPUT: shown.node} if shown is not None and shown.node is not None else {})}
-        placed = keyed((place, node(place, held)) for place, held in text.holds.items()).map(graph).bind(lambda desired: reconcile_tree(desired, self, NAMESPACE, adopt=adopt, scope=scope)).bind(varied)
+        placed = (
+            keyed((place, node(place, held)) for place, held in text.holds.items()).map(graph).bind(lambda desired: reconcile_tree(desired, self, NAMESPACE, adopt=adopt, scope=scope)).bind(varied)
+        )
         self.update()
         return placed
 
@@ -355,7 +362,8 @@ class DesignTree(MeasuredTree):
         """Removes a step and joins what stood on either side of it, or removes a field."""
         return Ok(self.nodes.remove(node)) if isinstance(node, StageNode) and node.role is Role.FIELD else _CHAIN.remove(node)
 
-    def move(self, node: StageNode | GroupNode, offset: int, /) -> Outcome[object]:
+    @staticmethod
+    def move(node: StageNode | GroupNode, offset: int, /) -> Outcome[object]:
         """Moves a step within its run, with the relief measured where it was measured before."""
         return _CHAIN.move(node, offset)
 
@@ -476,10 +484,13 @@ class _Writer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     # --- [STEPS]
 
     def rows(self, tree: DesignTree, given: frozenset[str], /) -> tuple[list[dict[str, object]], int]:
-        """States the steps of a tree in order, and counts the rows before the wear.
+        """States the steps of a tree in order.
 
         A shared design that holds its own wear, last before the wear of this one, is laid as two chains, so
         that the relief is measured inside it.
+
+        Returns:
+            One row for each step, two for a design laid in two, and the count of rows before the wear.
         """
         held, rows, formed = self.wirings[tree], list[dict[str, object]](), 0
         for index, (before, node, behind) in enumerate(zip((None, *held.steps), held.steps, (*held.steps[1:], None)), 1):
@@ -506,7 +517,10 @@ class _Writer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         handed = frozenset(name for name in sources if self.waits(inner, offered[name][0], frozenset()))
         rows, formed = self.rows(inner, handed)
         fields = self.fields(inner, handed)
-        values = {**{name: self.stage(inner, offered[name][0], handed, value) for name, value in node.varied.items() if name in offered}, **{name: self.field(tree, source, given) for name, source in sources.items()}}
+        values = {
+            **{name: self.stage(inner, offered[name][0], handed, value) for name, value in node.varied.items() if name in offered},
+            **{name: self.field(tree, source, given) for name, source in sources.items()},
+        }
         earlier, later = held.steps[: held.formation], held.steps[held.formation - (len(rows) > len(held.steps)) :]
         crossing = (source for step in (*later, *held.followed(later)) for path, source in held.sources[step].items() if path != "on" or step != later[0])
         divided = split and node.times == 1 and 0 < formed < len(rows) and not any(source in earlier for source in crossing)
