@@ -13,13 +13,12 @@
 #include <span>
 #include <vector>
 
-#include "graphics/materials/texel.h"
 #include "graphics/scheduling/queue.hpp"
-#include "pixels.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
-#include "sights.hpp"
+#include "scenes.hpp"
 #include "surfaces.h"
+#include "surfaces.hpp"
 
 namespace rhino::shading {
 
@@ -27,9 +26,7 @@ namespace rhino::shading {
 
 struct Appearance {
     std::array<std::uint32_t, rhino_shading_most_maps> channels;
-    bool cut;
-    bool translucent;
-    bool finished;
+    bool clipped;
 
     auto operator<=>(const Appearance&) const = default;
 };
@@ -40,43 +37,46 @@ public:
 
     auto run(std::span<const graphics::scheduling::Step> steps) const -> std::expected<void, values::Rhino_error>;
 
-    auto pipelines() -> viewport::Pass_pipelines& { return pipelines_; }
+    auto device() const -> id<MTLDevice> _Nonnull { return library_.device; }
+
+    auto pipelines() [[clang::lifetimebound]] -> viewport::Pass_pipelines& { return pipelines_; }
 
     auto stage(const Appearance& appearance) -> std::expected<viewport::Stage, values::Rhino_error>;
 
 private:
-    Engine(std::shared_ptr<graphics::scheduling::Queue> queue, id<MTLLibrary> _Nonnull library);
+    Engine(std::shared_ptr<graphics::scheduling::Queue> queue, id<MTLLibrary> _Nonnull library, id<MTLFunction> _Nonnull vertex);
 
     std::shared_ptr<graphics::scheduling::Queue> queue_;
     id<MTLLibrary> _Nonnull library_;
+    id<MTLFunction> _Nonnull vertex_;
     viewport::Pass_pipelines pipelines_;
-    id<MTLFunction> _Nullable place_;
     std::map<Appearance, id<MTLFunction>> fragments_{};
     std::mutex gate_{};
 };
 
-struct Pixels {
-    std::shared_ptr<const Sight> sight;
-    id<MTLTexture> _Nonnull triangles;
+struct Visibility {
+    std::shared_ptr<const View> view;
+    id<MTLTexture> _Nonnull numbers;
     id<MTLTexture> _Nonnull depth;
-    id<MTLBuffer> _Nonnull draws;
-    std::vector<rhino_shading_draw> records;
     std::vector<rhino_shading_area> areas;
 
-    static auto of(Engine& engine, std::shared_ptr<const Sight> sight) -> std::expected<std::shared_ptr<const Pixels>, values::Rhino_error>;
+    static auto of(const Engine& engine, std::shared_ptr<const View> view) -> std::expected<std::shared_ptr<const Visibility>, values::Rhino_error>;
 
-    auto read(Engine& engine, const rhino_shading_pixels& wanted) const -> std::expected<void, values::Rhino_error>;
+    auto read(const Engine& engine, const rhino_shading_pixels& wanted) const -> std::expected<void, values::Rhino_error>;
+
+    auto grid(std::uint32_t x, std::uint32_t y, std::uint32_t spacing) const -> rhino_shading_grid {
+        return {.x = x, .y = y, .spacing = spacing, .instances = view->rows.empty() ? 0U : static_cast<std::uint32_t>(view->scene->instances.size())};
+    }
 };
 
 struct Finish {
-    std::shared_ptr<const Pixels> pixels;
-    material_texel texel;
+    std::shared_ptr<const Visibility> visibility;
     std::vector<id<MTLTexture>> maps;
-    Appearance appearance;
-    rhino_shading_grid grid;
+    rhino_shading_result result;
+    std::array<std::uint32_t, rhino_shading_most_maps> channels;
     std::uint32_t slot;
 
-    static auto of(std::shared_ptr<const Pixels> pixels, const rhino_shading_finish& stated) -> std::expected<Finish, values::Rhino_error>;
+    static auto of(std::shared_ptr<const Visibility> visibility, const rhino_shading_finish& stated) -> std::expected<Finish, values::Rhino_error>;
 };
 
 }
@@ -85,10 +85,10 @@ struct Finish {
 
 struct rhino_shading_lease {
     std::shared_ptr<rhino::shading::Engine> engine;
-    std::shared_ptr<const rhino::shading::Sight> sight;
+    std::shared_ptr<const rhino::shading::View> view;
     std::function<void(std::vector<rhino::shading::Finish>)> show;
     std::mutex gate{};
-    std::optional<std::expected<std::shared_ptr<const rhino::shading::Pixels>, rhino::values::Rhino_error>> drawn{};
+    std::optional<std::expected<std::shared_ptr<const rhino::shading::Visibility>, rhino::values::Rhino_error>> drawn{};
 
-    auto pixels() -> std::expected<std::shared_ptr<const rhino::shading::Pixels>, rhino::values::Rhino_error>;
+    auto visibility() -> std::expected<std::shared_ptr<const rhino::shading::Visibility>, rhino::values::Rhino_error>;
 };

@@ -387,20 +387,30 @@ extern "C" rhino_status rhino_host_lists_read(rhino_session* session, rhino_obje
 // --- [SHADING]
 
 extern "C" rhino_status rhino_shading_register(rhino_session* session, uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks, rhino_handle* shading) noexcept {
-    return entry<&Session::shading>(session, borrowed(shading), std::bind_back(shading::add_shading, document, flags, callbacks));
+    return entry<&Session::shading>(session, borrowed(shading), std::bind_back(&shading::Shadings::add, document, flags, callbacks));
 }
 
 extern "C" rhino_status rhino_shading_surfaces_set(rhino_session* session, rhino_handle shading, const rhino_shaded_surface* _Nullable surfaces, size_t count) noexcept {
-    return entry<&Session::shading>(session, std::bind_back(shading::set_surfaces, shading, surfaces, count));
+    return entry<&Session::shading>(session, [=](const shading::Shadings& held) {
+        return values::build_from([](const std::shared_ptr<shading::Shading>& found, std::span<const rhino_shaded_surface> rows) static { return found->set(rows); },
+            held.shadings.copy(shading),
+            values::elements_of(surfaces, count));
+    });
 }
 
 extern "C" rhino_status rhino_shading_environment_set(rhino_session* session, rhino_handle shading, const rhino_shading_environment* _Nullable environment) noexcept {
-    return entry<&Session::shading>(session, std::bind_back(shading::set_environment, shading, environment));
+    return entry<&Session::shading>(session,
+        [=](const shading::Shadings& held) { return held.shadings.copy(shading).and_then([=](const std::shared_ptr<shading::Shading>& found) { return found->set(borrowed(environment)); }); });
 }
 
 extern "C" rhino_status rhino_shading_lease_open(rhino_session* session, rhino_handle shading, rhino_uuid viewport, rhino_shading_view* view, rhino_shading_lease* _Nullable* _Nonnull lease) noexcept {
     return entry<&Session::shading>(
-        session, borrowed(lease), [shading, viewport](const shading::Shadings& held, rhino_shading_view& seen) { return shading::open_lease(held, shading, viewport, seen); }, borrowed(view));
+        session,
+        borrowed(lease),
+        [=](const shading::Shadings& held, rhino_shading_view& seen) {
+            return held.shadings.copy(shading).and_then([&](const std::shared_ptr<shading::Shading>& found) { return found->lease(std::bit_cast<ON_UUID>(viewport), seen); });
+        },
+        borrowed(view));
 }
 
 }

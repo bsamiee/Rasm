@@ -1,92 +1,123 @@
 #pragma once
 
 #import <Metal/Metal.h>
+#include <ankerl/unordered_dense.h>
 
+#include <atomic>
 #include <cstdint>
 #include <expected>
+#include <flat_set>
 #include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <stop_token>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "leases.hpp"
-#include "pieces.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
 #include "rhino/registrations.hpp"
 #include "rhino/slot_map.hpp"
-#include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/passes.hpp"
-#include "sights.hpp"
+#include "scenes.hpp"
 #include "surfaces.h"
 
 namespace rhino::shading {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+class Document_changes final : public CRhinoEventWatcher {
+public:
+    Document_changes() {
+        Register();
+        Enable(TRUE);
+    }
+
+    ~Document_changes() override { UnRegister(); }
+
+    auto count() const -> std::uint64_t { return count_.load(std::memory_order_relaxed); }
+
+    auto OnAddObject(CRhinoDoc&, CRhinoObject&) -> void override { add(); }
+
+    auto OnDeleteObject(CRhinoDoc&, CRhinoObject&) -> void override { add(); }
+
+    auto OnUnDeleteObject(CRhinoDoc&, CRhinoObject&) -> void override { add(); }
+
+    auto OnModifyObjectAttributes(CRhinoDoc&, CRhinoObject&, const CRhinoObjectAttributes&) -> void override { add(); }
+
+    auto OnUpdateObjectMesh(CRhinoDoc&, CRhinoObject&, ON::mesh_type) -> void override { add(); }
+
+    auto OnDocumentPropertiesChanged(CRhinoDoc&) -> void override { add(); }
+
+    auto LayerTableEvent(layer_event, const CRhinoLayerTable&, int, const ON_Layer*) -> void override { add(); }
+
+    auto InstanceDefinitionTableEvent(idef_event, const CRhinoInstanceDefinitionTable&, int, const ON_InstanceDefinition*) -> void override { add(); }
+
+private:
+    auto add() -> void { count_.fetch_add(1U, std::memory_order_relaxed); }
+
+    std::atomic<std::uint64_t> count_{};
+};
+
 struct Surroundings {
     id<MTLTexture> _Nonnull radiance;
     id<MTLTexture> _Nonnull filtered;
     rhino_shading_environment stated;
-
-    static auto of(const rhino_shading_environment& stated) -> std::expected<Surroundings, values::Rhino_error>;
 };
 
-class Shading final : public CRhinoDisplayConduit, public values::Live_registration, public std::enable_shared_from_this<Shading> {
-public:
-    Shading(std::uint32_t document, rhino_shading_flags flags, values::Registration<rhino_shading_callbacks> registration);
+struct Viewport {
+    std::shared_ptr<const View> published{};
+    std::shared_ptr<const View> now{};
+    std::map<std::uint32_t, Finish> shown{};
+    std::vector<Run> runs{};
+    id<MTLBuffer> _Nullable rows{};
+    std::uint32_t frame{};
 
+    auto number_of(std::uint32_t instance) const -> std::uint32_t;
+};
+
+struct Shading final : CRhinoDisplayConduit, values::Live_registration, std::enable_shared_from_this<Shading> {
+    values::Registration<rhino_shading_callbacks> callbacks;
+    std::uint32_t document;
+    rhino_shading_flags flags;
+    std::shared_ptr<Engine> engine{};
+    std::shared_ptr<const std::vector<Surface>> surfaces{std::make_shared<const std::vector<Surface>>()};
+    std::flat_set<std::uint32_t> slots{};
+    std::optional<Surroundings> surroundings{};
+    Document_changes changes{};
+    Mesh_cache meshes{};
+    std::shared_ptr<const Scene> scene{};
+    std::map<ON_UUID, Viewport, std::remove_cv_t<decltype(values::uuid_less)>> viewports{};
+    std::optional<Viewport> awaited{};
+    std::uint64_t generation{};
+
+    Shading(std::uint32_t shaded, rhino_shading_flags outputs, values::Registration<rhino_shading_callbacks> registration);
     ~Shading() override;
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool& terminate) -> bool override;
 
-    auto set(std::vector<Surface> surfaces) -> void;
+    auto set(std::span<const rhino_shaded_surface> stated) -> std::expected<void, values::Rhino_error>;
 
-    auto set(std::optional<Surroundings> surroundings) -> void;
+    auto set(std::optional<const rhino_shading_environment&> stated) -> std::expected<void, values::Rhino_error>;
 
-    auto lease(const ON_UUID& viewport) -> std::expected<std::unique_ptr<rhino_shading_lease>, values::Rhino_error>;
-
-    values::Registration<rhino_shading_callbacks> callbacks;
+    auto lease(const ON_UUID& viewport, rhino_shading_view& view) -> std::expected<std::unique_ptr<rhino_shading_lease>, values::Rhino_error>;
 
 private:
-    struct View {
-        std::shared_ptr<const Sight> published{};
-        std::shared_ptr<const Sight> now{};
-        id<MTLBuffer> _Nullable draws{};
-        id<MTLBuffer> _Nullable cuts{};
-        std::uint32_t frame{};
-        std::map<std::uint32_t, Finish> shown{};
-    };
-
-    auto view_of(const ON_UUID& viewport) const -> std::optional<const View&>;
+    auto hide(const CRhinoDisplayPipeline& pipeline) const -> std::expected<void, values::Rhino_error>;
 
     auto shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::expected<void, values::Rhino_error>;
 
-    auto look(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, View& view, rhino_shading_event_kind kind) -> std::expected<void, values::Rhino_error>;
+    auto look(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, Viewport& into, rhino_shading_event_kind kind) -> std::expected<void, values::Rhino_error>;
 
-    auto composite(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, const View& view, bool translucent) const -> std::expected<void, values::Rhino_error>;
+    auto composite(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, const Viewport& drawn, bool translucent) const -> std::expected<void, values::Rhino_error>;
 
-    auto show(std::vector<Finish> finishes) -> void;
+    auto show(const View& view, std::vector<Finish> finishes) -> void;
 
-    auto forget_closed(const ON_UUID& drawn) -> void;
-
-    auto redraw() const -> void;
-
-    auto redraw(const ON_UUID& viewport) const -> void;
-
-    std::uint32_t document_;
-    rhino_shading_flags flags_;
-    std::shared_ptr<Engine> engine_{};
-    std::shared_ptr<const std::vector<Surface>> surfaces_{std::make_shared<const std::vector<Surface>>()};
-    std::optional<Surroundings> surroundings_{};
-    Pieces pieces_{};
-    std::map<ON_UUID, View, decltype(values::uuid_less)> views_{};
-    std::optional<View> awaited_{};
-    std::uint64_t generations_{};
+    auto redraw(const std::optional<ON_UUID>& viewport = std::nullopt) const -> void;
 };
 
 struct Shadings {
@@ -98,17 +129,9 @@ struct Shadings {
     explicit Shadings(std::uint32_t first_pool, std::stop_token session = {})
         : closing{std::move(session)}, shadings{first_pool} {}
 
+    auto add(std::uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
+
     auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return shadings.take(handle).transform(values::Live_registration::retire); }
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto add_shading(Shadings& shadings, std::uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
-
-auto set_surfaces(const Shadings& shadings, rhino_handle shading, const rhino_shaded_surface* _Nullable surfaces, std::size_t count) -> std::expected<void, values::Rhino_error>;
-
-auto set_environment(const Shadings& shadings, rhino_handle shading, const rhino_shading_environment* _Nullable environment) -> std::expected<void, values::Rhino_error>;
-
-auto open_lease(const Shadings& shadings, rhino_handle shading, const rhino_uuid& viewport, rhino_shading_view& view) -> std::expected<std::unique_ptr<rhino_shading_lease>, values::Rhino_error>;
 
 }
