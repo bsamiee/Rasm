@@ -107,6 +107,15 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto pitch() const -> float2 { return metal::max(size + gaps(), finest_relief); }
 
+    MEANING("Height from a course to the next, by the joint between courses where the bond states one of its own") auto course() const -> float {
+        const auto laid = [&](const uint index) {
+            const material_division row = bond.divisions.first[index];
+            return row.axis == material_axis_up && row.units.count > 0U && row.units.first[0].span[1] == 1.0F;
+        };
+        const uint row = row_where(bond.divisions, laid);
+        return size.y + (row < bond.divisions.count ? bond.between(bond.divisions.first[row].joint, joint, 1).width : gaps().y);
+    }
+
     auto widest() const -> float {
         const auto wider = [&](const uint index, const float held) {
             const material_joint_width own = bond.between(index + 1U, float2(metal::max(joint.x, joint.y)));
@@ -154,6 +163,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
 struct Unit_module {
     float2 pitch;
+    float2 course MEANING("Length of a unit and height of a course, each with its joint, which the rings of a zone count");
     float2 period MEANING("Sides after which the surface comes round, whether the pattern closes on them or not, 0 for an open one");
     Bond_module bond;
     Repeating_pattern pattern MEANING("Copies of the outlines, where outlines lay the units");
@@ -766,7 +776,7 @@ public:
         const auto met = [&](const uint index, const Laid_units held) __attribute__((always_inline)) {
             const Placed_zone own = units.zone(index, wall, start, place.point.xy, grid);
             const material_zone zone = own.zone();
-            const Zone_cut cut = zone.cut(place, grid.pitch);
+            const Zone_cut cut = zone.cut(place, grid.course);
             const Curve_place found = cut.at;
             const Dual<2> inside = min(cut.band, cut.aperture);
             const Dual<2> trim = -inside + 0.5F * length(border_normal(place, inside) * units.gaps());
@@ -816,7 +826,7 @@ inline auto material_units::steps() const -> Pattern_steps {
     };
     const Repeating_pattern pattern = coursed() ? Repeating_pattern{} : patterned();
     const auto closed = [&]() -> Repeating_lattice { return {.stated = still, .laid = still, .period = metal::select(float2(0.0F), period.length, set.closed > 0.0F)}; };
-    return {pitch(), period.length, set, pattern, upright ? closed() : coursed() ? repeating(steps(), period) : pattern.lattice};
+    return {pitch(), float2(pitch().x, course()), period.length, set, pattern, upright ? closed() : coursed() ? repeating(steps(), period) : pattern.lattice};
 }
 
 // --- [WALLS]
@@ -836,7 +846,7 @@ MEANING("Zone of the pattern, or of the wall past those, counted from a place on
     const bool shared = index < zones.count;
     const float2 shift = shared ? start(wall) - from : -from;
     const material_zone stated = shared ? zones.first[index] : wall.zones.first[index - zones.count];
-    const Placed_zone found = stated.homed(near - shift, shared ? grid.tile.period : float2(0.0F), grid.pitch);
+    const Placed_zone found = stated.homed(near - shift, shared ? grid.tile.period : float2(0.0F), grid.course);
     return {with<&material_zone::place>(found.first, metal::packed_float2(float2(found.first.place) + shift)), found.number};
 }
 

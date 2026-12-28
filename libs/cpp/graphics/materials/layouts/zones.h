@@ -39,7 +39,7 @@ typedef struct SUBJECT(pattern) material_ring {
         64,
         "Headers deep a bonded ring is, 0 or 1 for one brick through. From the left foot, a voussoir with a brick two headers long at its soffit takes turns with one that has a header there")
         USUAL(0, 6);
-    uint32_t courses PARAMETER(parameter_unit_one, 0, 64, "Courses of the wall it is deep where no thickness is given, so that the back of a flat arch lies on a bed joint. 0 for one length of a unit")
+    uint32_t courses PARAMETER(parameter_unit_one, 0, 64, "Courses of the wall it is deep where no thickness is given, the back of a flat arch lying level on a bed joint. 0 for one length of a unit")
         USUAL(0, 8);
     uint32_t kind WORD("Name of the kind its voussoirs are");
     uint32_t key WORD("Name of the kind its key is, however many bricks it takes, where an odd count leaves one, that of the others where none is stated");
@@ -175,8 +175,19 @@ struct Unit_wedge {
 
 struct Zone_rings {
     material_zone zone;
-    float2 pitch MEANING("Length and height of a unit of the wall, each with its joint");
+    float2 pitch MEANING("Length of a unit of the wall and height of its courses, each with its joint");
     float length MEANING("Meters of the soffit");
+
+    MEANING("Thickness of a ring as deep as its courses, at a share of the soffit. Where its beds aim at one point its back lies level over a soffit that rises") auto coursed(
+        const uint ring, const float share) const -> float {
+        const float height = float(zone.rings.first[ring].courses) * pitch.y;
+        const auto leveled = [&] {
+            const Curve_station at = zone.bedded(zone.station(share * length));
+            const float2 up = rotation(zone.turn) * float2(0.0F, 1.0F);
+            return (height - float(ring == 0U) * metal::dot(at.place - float2(zone.place), up)) / metal::dot(at.outward, up);
+        };
+        return zone.aim > 0.0F ? leveled() : height;
+    }
 
     MEANING("Thickness of the first rings together at a place along the soffit") template <typename Along>
     auto built(const uint rings, const Along along) const -> Along {
@@ -184,8 +195,9 @@ struct Zone_rings {
         const Along share = abs(min(max(along * safe_div(2.0F, length), 0.0F), 2.0F) - 1.0F);
         const float2 ends = fold(Steps<field_rows_limit>(rings), float2(0.0F), [&](const uint index, const float2 held) {
             const material_ring own = zone.rings.first[index];
-            const float crown = own.crown > 0.0F ? own.crown : own.courses > 0U ? float(own.courses) * pitch.y : pitch.x;
-            return held + float2(crown, own.springing > 0.0F ? own.springing : crown);
+            const bool counted = own.crown <= 0.0F && own.courses > 0U;
+            const float crown = counted ? coursed(index, 0.5F) : own.crown > 0.0F ? own.crown : pitch.x;
+            return held + float2(crown, own.springing > 0.0F ? own.springing : counted ? coursed(index, 0.0F) : crown);
         });
         return share * (ends.y - ends.x) + ends.x;
     }

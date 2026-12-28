@@ -316,7 +316,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     const uint shared = laid.zones.count;
     const uint count = search.across == 0U && search.up == 1U ? shared + wall.zones.count : 0U;
     const auto placed = [&](const uint index, const float2 near) { return laid.zone(index, wall, float2(0.0F), near, grid); };
-    const auto cut = [&](const material_zone zone) { return zone.cut({float3(middle, 0.0F), float3(0.0F), float3(0.0F)}, grid.pitch); };
+    const auto cut = [&](const material_zone zone) { return zone.cut({float3(middle, 0.0F), float3(0.0F), float3(0.0F)}, grid.course); };
     each(Steps<field_rows_limit>(count), [&](const uint index) {
         const bool stands = placed(index, middle).first.sides() > 0U;
         const auto ringed = [&](const Placed_zone nearest, const uint ring) {
