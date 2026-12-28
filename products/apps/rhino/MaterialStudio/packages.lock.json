@@ -87,6 +87,12 @@
           "SkiaSharp.NativeAssets.macOS": "4.159.0"
         }
       },
+      "SuperLinq": {
+        "type": "Direct",
+        "requested": "[6.5.0, )",
+        "resolved": "6.5.0",
+        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA\u002BhOE\u002BzJkFHA=="
+      },
       "System.Drawing.Common": {
         "type": "Direct",
         "requested": "[10.0.16, )",
@@ -1236,12 +1242,6 @@
           "SkiaSharp.Resources": "4.159.0",
           "SkiaSharp.SceneGraph": "4.159.0"
         }
-      },
-      "SuperLinq": {
-        "type": "CentralTransitive",
-        "requested": "[6.5.0, )",
-        "resolved": "6.5.0",
-        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA\u002BhOE\u002BzJkFHA=="
       },
       "Svg.Animation": {
         "type": "CentralTransitive",

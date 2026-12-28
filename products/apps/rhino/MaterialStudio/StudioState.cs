@@ -1,8 +1,8 @@
+using MaterialStudio.Delivery;
 using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Materials.Interchange;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -72,9 +72,7 @@ internal sealed record Workbench {
     public bool SizesAtPick { get; init; } = true;
     public Option<(MaterialTarget Target, MaterialPlacement Placement)> Pointed { get; init; }
     public Option<SettingOut> SettingOut { get; init; }
-    public int Texels { get; init; } = 2_048;
-    public TextureProfile Profile { get; init; } = TextureProfile.Separate;
-    public BakeSide Side { get; init; } = BakeSide.Front;
+    public DeliverySettings Delivery { get; init; } = new();
     internal int Revision { get; init; }
 
     internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Tried = None, Hovered = None, Original = false, Pointed = None };
