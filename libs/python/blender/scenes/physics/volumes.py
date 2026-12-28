@@ -37,9 +37,9 @@ from rasm.records.transactions import commit
 _KEY: Final = "fluid_volume"
 _SOLVED: Final = re.compile(r"[0-9a-f]{32}")
 _SHOWN: Final = ".shown"
-OBJECTS: Final = Ownership(kind=bpy.types.Object, key=_KEY, persistence=Persistence.USED, single=False)
-VOLUMES: Final = Ownership(kind=bpy.types.Volume, key=_KEY, persistence=Persistence.USED, single=False)
-MATERIALS: Final = Ownership(kind=bpy.types.Material, key=_KEY, persistence=Persistence.USED, single=False)
+OBJECTS: Final = Ownership(kind=bpy.types.Object, key=_KEY, persistence=Persistence.USED)
+VOLUMES: Final = Ownership(kind=bpy.types.Volume, key=_KEY, persistence=Persistence.USED)
+MATERIALS: Final = Ownership(kind=bpy.types.Material, key=_KEY, persistence=Persistence.USED)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -135,9 +135,9 @@ def show_frames(addon: Addon, scene: bpy.types.Scene, domain: bpy.types.Object, 
             shown = {"filepath": str(folder / "0001.vdb"), "is_sequence": True, "sequence_mode": "CLIP", "frame_start": scene.frame_start, "frame_duration": frames, "frame_offset": 0}
             return (
                 write(volume, shown, scope=rollback)
-                .bind(lambda _: _held(namespace).write(volume, quantities))
-                .bind(lambda _: _shaded(domain, volume, settings, namespace, rollback))
+                .bind(lambda _: _shaded(domain, volume, settings, namespace, rollback, quantities))
                 .bind(lambda _: ObjectState(values={"parent": domain}, placement=Matrix.Identity(4)).apply(item))
+                .bind(lambda _: _held(namespace).write(volume, quantities))
                 .map(lambda _: item)
             )
 
@@ -162,11 +162,13 @@ def forget_frames(addon: Addon, domain: bpy.types.Object, settings: FluidDomain,
 # --- [MATERIAL]
 
 
-def _shaded(domain: bpy.types.Object, volume: bpy.types.Volume, settings: FluidDomain, namespace: str, scope: ExitStack, /) -> Outcome[None]:
+def _shaded(domain: bpy.types.Object, volume: bpy.types.Volume, settings: FluidDomain, namespace: str, scope: ExitStack, quantities: tuple[str, ...], /) -> Outcome[None]:
     """Builds the material of a volume from the look of its box, and lays it on where the volume wears none."""
     name = volume.name
+    if any(volume.materials) and MATERIALS.find(namespace, source=domain).filter(lambda owned: owned in tuple(volume.materials)).is_none():
+        return Ok(None)
 
-    def shaped(quantities: tuple[str, ...]) -> Outcome[Expr]:
+    def shaped() -> Outcome[Expr]:
         fuel = FluidFuel(settings.fuel) if "burning" in quantities else None
         shown = {"dyed": "color" in quantities, "density": settings.density, "brightness": settings.brightness, "scale": length_scale(_scene_of(domain))}
         return smoke_volume(SmokeLook(settings.look), fuel, **shown)
@@ -182,7 +184,7 @@ def _shaded(domain: bpy.types.Object, volume: bpy.types.Volume, settings: FluidD
     def worn(material: bpy.types.Material) -> Outcome[None]:
         return Ok(None) if any(volume.materials) else bpy_call(volume, volume.materials.append, material).map(lambda _: None)
 
-    return _held(namespace).read(volume).map(lambda held: held.default_value(())).bind(shaped).bind(written).bind(worn)
+    return shaped().bind(written).bind(worn)
 
 
 def _reshaded(reference: IdReference[bpy.types.Object], addon: Addon, /) -> Outcome[Option[str]]:
@@ -193,7 +195,8 @@ def _reshaded(reference: IdReference[bpy.types.Object], addon: Addon, /) -> Outc
         match VOLUMES.find(namespace, source=domain):
             case Some(volume):
                 with ExitStack() as rollback:
-                    return commit(_shaded(domain, volume, settings, namespace, rollback), rollback).map(lambda _: NOTHING)
+                    changed = _held(namespace).read(volume).bind(lambda held: _shaded(domain, volume, settings, namespace, rollback, held.default_value(())))
+                    return commit(changed, rollback).map(lambda _: NOTHING)
             case Nothing():
                 return Ok(NOTHING)
 
