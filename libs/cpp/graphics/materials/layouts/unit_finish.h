@@ -129,7 +129,7 @@ struct Lost_unit {
         float roughness;
     };
 
-    const uint piece = held.element != 0U ? held.element : held.surroundings.region;
+    const uint piece = held.unit.own.element != 0U ? held.unit.own.element : held.element != 0U ? held.element : held.surroundings.region;
     const Shade shade = fold(Steps<field_rows_limit>(piece != 0U ? shades.count : 0U), Shade{}, [&](const uint index, const Shade before) {
         const material_piece_shade row = shades.first[index];
         const auto worn = [&] {
