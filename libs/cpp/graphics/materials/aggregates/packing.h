@@ -229,7 +229,7 @@ typedef struct SUBJECT(relief) material_exposure {
         "How far the tops of the particles stand at heights of their own, as in a bed nothing pressed, the finer ones down in the gaps the recess leaves open. 0 where a form, a roller or feet set "
         "them in one plane");
 #ifdef __METAL_VERSION__
-    auto section(const Surface_location form) const -> Surface_location { return form.moved(form.normal(), -cut); }
+    auto section(const Surface_location& form) const -> Surface_location { return form.moved(form.normal(), -cut); }
 #endif
 } material_exposure;
 
@@ -241,7 +241,7 @@ struct Particle_exposure {
     Dual<2> level = 0.0F;
     Dual<2> clearance = FLT_MAX;
 
-    auto losing(const Surface_location at) const -> Dual<2> {
+    auto losing(const Surface_location& at) const -> Dual<2> {
         const Dual<2> needed = settings.pullout.stated() ? saturate(settings.pullout(at)) : hold;
         return settings.debonding > 0.0F ? mix(needed, max(needed, 0.5F), Dual<2>(settings.debonding)) : needed;
     }
@@ -335,7 +335,7 @@ typedef struct SUBJECT(pattern) material_packing {
     }
 
     template <bool Clear = false, typename Rich = Even_content, typename... Around>
-    auto met(const Surface_location at, const Particle_exposure& wash, const Rich rich = {}, const float richest = 1.0F, const Around... around) const
+    [[gnu::always_inline]] auto met(const Surface_location& at, const Particle_exposure& wash, const Rich rich = {}, const float richest = 1.0F, const Around... around) const
         -> metal::conditional_t<Clear, Embedded_body, Packed>;
 
     [[gnu::always_inline]] auto pores(const Surface_location at) const -> Packed { return met(at, {.settings = {.cut = grading.coarsest(), .hold = 1.0F}}); }
@@ -436,9 +436,9 @@ typedef struct material_aggregate {
     material_aggregate_part_rows parts MEANING("Rocks, minerals or glasses the particles are made of, any number of them");
 #ifdef __METAL_VERSION__
     template <typename Finish, typename... Around>
-    auto operator()(const Particle_bed bed, const Particle_exposure& exposure, const Finish finish, const Around... around) const -> Surface_state;
+    [[gnu::always_inline]] auto operator()(const thread Particle_bed& bed, const Particle_exposure& exposure, const Finish finish, const Around... around) const -> Surface_state;
 
-    [[gnu::always_inline]] auto operator()(const Particle_bed bed, const Particle_exposure& exposure) const -> Surface_state {
+    [[gnu::always_inline]] auto operator()(const thread Particle_bed& bed, const Particle_exposure& exposure) const -> Surface_state {
         return (*this)(bed, exposure, [](const thread Particle_mineral& stone, const thread Aggregate_sample&) __attribute__((always_inline)) { return stone; });
     }
 
@@ -1012,7 +1012,7 @@ template <typename State, typename Rich, typename Sight, typename Step>
 // --- [EXPOSURE]
 
 template <bool Clear, typename Rich, typename... Around>
-[[gnu::always_inline]] inline auto material_packing::met(const Surface_location at, const Particle_exposure& wash, const Rich rich, const float richest, const Around... around) const
+[[gnu::always_inline]] inline auto material_packing::met(const Surface_location& at, const Particle_exposure& wash, const Rich rich, const float richest, const Around... around) const
     -> metal::conditional_t<Clear, Embedded_body, Packed> {
     return by_reference([&]() __attribute__((always_inline)) -> metal::conditional_t<Clear, Embedded_body, Packed> {
         struct Hit {
@@ -1280,7 +1280,7 @@ template <bool Clear, typename Rich, typename... Around>
             };
             return hit.top == -summit(hit.site, form) ? place.center + form.height : crossing(body.gauge<true>(normal, hit.top).skin, place.plane, hit.top, hit.filtered ? shift() : Dual<2>());
         };
-        const auto grip = [&](const Site site, const Placement& place, const float height, const Dual<2> support) {
+        const auto grip = [&](const Site& site, const Placement& place, const float height, const Dual<2> support) {
             const float3 draw = unit_draws(site.depths.w, 1U).xyz;
             const bool split = debonding > 0.0F && draw.y >= debonding;
             const Particle_exposure own = setting(site);
@@ -1585,71 +1585,74 @@ template <bool Clear, typename Rich, typename... Around>
 // --- [AGGREGATE_SURFACE]
 
 template <typename Finish, typename... Around>
-[[gnu::always_inline]] inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure& exposure, const Finish finish, const Around... around) const -> Surface_state {
-    const Surface_state& binder = bed.state;
-    const Dual<2> worn = max(binder.surroundings.worn, 0.0F);
-    const float open = metal::min(safe_div(packing.air(), 1.0F - packing.laid().volume), 0.98F);
-    const auto pockets = [&] {
-        const float width = packing.grading.coarsest();
-        return positive_share(undulation(binder.stock, 2.0F * width, branch(packing.seed, 72U)) + normal_quantile(open)) * (0.5F * width);
-    };
-    const auto faced = with<&Particle_exposure::settings, &Particle_exposure::depth, &Particle_exposure::level>(exposure,
-        with<&material_exposure::cut>(exposure.settings, exposure.settings.cut + worn.value),
-        open > 0.0F ? exposure.depth + pockets() : exposure.depth,
-        exposure.level + (worn.value - worn).without_unresolved_variance());
-    const material_packing poured = with<&material_packing::volume>(packing, weight(0.0F) > 0.0F ? packing.volume : 0.0F);
-    const Surface_location section = faced.settings.section(binder.stock.moved(binder.stock.normal(), worn));
-    const Dual<2> losing = faced.losing(section);
-    const float left = exposure.settings.residue * metal::saturate(1.0F - worn.value / finest_relief);
-    const float body_hardness = poured.volume > 0.0F ? hardness(binder.body_hardness > 0.0F ? binder.body_hardness : binder.hardness.value) : binder.body_hardness;
+[[gnu::always_inline]] inline auto material_aggregate::operator()(const thread Particle_bed& bed, const Particle_exposure& exposure, const Finish finish, const Around... around) const
+    -> Surface_state {
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const Surface_state& binder = bed.state;
+        const Dual<2> worn = max(binder.surroundings.worn, 0.0F);
+        const float open = metal::min(safe_div(packing.air(), 1.0F - packing.laid().volume), 0.98F);
+        const auto pockets = [&] {
+            const float width = packing.grading.coarsest();
+            return positive_share(undulation(binder.stock, 2.0F * width, branch(packing.seed, 72U)) + normal_quantile(open)) * (0.5F * width);
+        };
+        const auto faced = with<&Particle_exposure::settings, &Particle_exposure::depth, &Particle_exposure::level>(exposure,
+            with<&material_exposure::cut>(exposure.settings, exposure.settings.cut + worn.value),
+            open > 0.0F ? exposure.depth + pockets() : exposure.depth,
+            exposure.level + (worn.value - worn).without_unresolved_variance());
+        const material_packing poured = with<&material_packing::volume>(packing, weight(0.0F) > 0.0F ? packing.volume : 0.0F);
+        const Surface_location section = faced.settings.section(binder.stock.moved(binder.stock.normal(), worn));
+        const Dual<2> losing = faced.losing(section);
+        const float left = exposure.settings.residue * metal::saturate(1.0F - worn.value / finest_relief);
+        const float body_hardness = poured.volume > 0.0F ? hardness(binder.body_hardness > 0.0F ? binder.body_hardness : binder.hardness.value) : binder.body_hardness;
 
-    const auto finished = [&](const thread Surface_state& host, const thread Particle_mineral& stone, const thread Aggregate_sample& place, const Dual<2> share, const uint constituent)
-                              __attribute__((always_inline)) -> Filled_face {
-        return by_reference([&]() __attribute__((always_inline)) -> Filled_face {
-            const Particle_mineral work = finish(stone, place);
-            const auto patchy = [&] { return positive_share(undulation(place.stock, 0.5F * place.breadth, branch(place.element, 1U)) + normal_quantile(left)).value; };
-            const shading_surface_properties filmed = left > 0.0F ? phase_mixed(work.surface, binder.surface, left < 1.0F && place.share.value > 0.0F ? patchy() : left) : work.surface;
-            const bool named = place.share.value > 0.0F && host.dominated_by(filmed, share.value);
-            const Dual<2> firm = share * (1.0F - work.lumps);
-            const Dual<2> area = with<&Dual<2>::variance>(firm, firm.value * (1.0F - firm.value));
-            const Surface_state face = host.replaced(filmed, share, constituent, binder.pores * work.lumps)
-                                           .with<&Surface_state::wear, &Surface_state::hardness>(
-                                               metal::max(host.wear, work.wear * share.value), work.hardness.value > 0.0F ? mix(host.hardness, work.hardness, area) : host.hardness);
-            const uint element = host.element != 0U && place.element != 0U ? branch(host.element, place.element) : place.element;
-            return {
-                .state = named ? face.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent_edge, &Surface_state::constituent_breadth>(
-                                     place.stock, element, place.edge, place.edge, place.breadth)
-                               : face,
-                .grains = work.relief * share
+        const auto finished = [&](const thread Surface_state& host, const thread Particle_mineral& stone, const thread Aggregate_sample& place, const Dual<2> share, const uint constituent)
+                                  __attribute__((always_inline)) -> Filled_face {
+            return by_reference([&]() __attribute__((always_inline)) -> Filled_face {
+                const Particle_mineral work = finish(stone, place);
+                const auto patchy = [&] { return positive_share(undulation(place.stock, 0.5F * place.breadth, branch(place.element, 1U)) + normal_quantile(left)).value; };
+                const shading_surface_properties filmed = left > 0.0F ? phase_mixed(work.surface, binder.surface, left < 1.0F && place.share.value > 0.0F ? patchy() : left) : work.surface;
+                const bool named = place.share.value > 0.0F && host.dominated_by(filmed, share.value);
+                const Dual<2> firm = share * (1.0F - work.lumps);
+                const Dual<2> area = with<&Dual<2>::variance>(firm, firm.value * (1.0F - firm.value));
+                const Surface_state face = host.replaced(filmed, share, constituent, binder.pores * work.lumps)
+                                               .with<&Surface_state::wear, &Surface_state::hardness>(
+                                                   metal::max(host.wear, work.wear * share.value), work.hardness.value > 0.0F ? mix(host.hardness, work.hardness, area) : host.hardness);
+                const uint element = host.element != 0U && place.element != 0U ? branch(host.element, place.element) : place.element;
+                return {
+                    .state = named ? face.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent_edge, &Surface_state::constituent_breadth>(
+                                         place.stock, element, place.edge, place.edge, place.breadth)
+                                   : face,
+                    .grains = work.relief * share
+                };
+            });
+        };
+        const Packed packed = poured.met(section, faced, Even_content{}, 1.0F, around...);
+        const auto sanded = [&]() __attribute__((always_inline)) -> Filled_face {
+            const Dual<2> lost = packed.fines * losing;
+            const Dual<2> kept = packed.fines - lost;
+            const auto gaping = [&]() __attribute__((always_inline)) { return binder.with<&Surface_state::pores>(mix(binder.pores, 1.0F, safe_div(lost, max(1.0F - kept, FLT_EPSILON)))); };
+            const Filled_face laid = finished(lost.value > 0.0F ? gaping() : binder, mean(packed.unresolved, bed.host), Aggregate_sample{.stock = binder.stock}, kept, 1U);
+            const auto bordered = [&]() __attribute__((always_inline)) {
+                return laid.state.with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth>(Dual<2>(), packed.unresolved.breadth);
             };
-        });
-    };
-    const Packed packed = poured.met(section, faced, Even_content{}, 1.0F, around...);
-    const auto sanded = [&]() __attribute__((always_inline)) -> Filled_face {
-        const Dual<2> lost = packed.fines * losing;
-        const Dual<2> kept = packed.fines - lost;
-        const auto gaping = [&]() __attribute__((always_inline)) { return binder.with<&Surface_state::pores>(mix(binder.pores, 1.0F, safe_div(lost, max(1.0F - kept, FLT_EPSILON)))); };
-        const Filled_face laid = finished(lost.value > 0.0F ? gaping() : binder, mean(packed.unresolved, bed.host), Aggregate_sample{.stock = binder.stock}, kept, 1U);
-        const auto bordered = [&]() __attribute__((always_inline)) {
-            return laid.state.with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth>(Dual<2>(), packed.unresolved.breadth);
+            return {.state = laid.state.constituent == 1U ? bordered() : laid.state, .grains = laid.grains};
         };
-        return {.state = laid.state.constituent == 1U ? bordered() : laid.state, .grains = laid.grains};
-    };
-    const Filled_face filled = packed.fines.value > 0.0F ? sanded() : Filled_face{.state = binder};
-    const auto rendered = [&](const thread Aggregate_sample& found) __attribute__((always_inline)) {
-        const auto stony = [&]() __attribute__((always_inline)) {
-            const uint index = mineral(found.element, packing.grading.halvings(found.grade));
-            const material_particle_kind stone = parts.first[index].kind;
-            return finished(filled.state, surface(found, stone, bed.host), found, found.share, 2U + index);
+        const Filled_face filled = packed.fines.value > 0.0F ? sanded() : Filled_face{.state = binder};
+        const auto rendered = [&](const thread Aggregate_sample& found) __attribute__((always_inline)) {
+            const auto stony = [&]() __attribute__((always_inline)) {
+                const uint index = mineral(found.element, packing.grading.halvings(found.grade));
+                const material_particle_kind stone = parts.first[index].kind;
+                return finished(filled.state, surface(found, stone, bed.host), found, found.share, 2U + index);
+            };
+            const Filled_face face = found.share.value > 0.0F ? stony() : Filled_face{.state = filled.state.with<&Surface_state::constituent_edge>(max(filled.state.constituent_edge, -found.edge))};
+            const float lit = binder.local_visibility * (1.0F - packed.shade * metal::saturate(1.0F - (found.share + found.vacancy).value));
+            const Surface_state open_between = face.state.with<&Surface_state::pore_depth, &Surface_state::body_hardness, &Surface_state::local_visibility>(binder.pore_depth, body_hardness, lit);
+            const Dual<2> paste = (bed.grains * (1.0F - packed.fines) + filled.grains) * (1.0F - (found.share + found.vacancy));
+            return hollowed(open_between, found.vacancy, found.hollow * found.vacancy).raised(found.relief + paste + face.grains);
         };
-        const Filled_face face = found.share.value > 0.0F ? stony() : Filled_face{.state = filled.state.with<&Surface_state::constituent_edge>(max(filled.state.constituent_edge, -found.edge))};
-        const float lit = binder.local_visibility * (1.0F - packed.shade * metal::saturate(1.0F - (found.share + found.vacancy).value));
-        const Surface_state open_between = face.state.with<&Surface_state::pore_depth, &Surface_state::body_hardness, &Surface_state::local_visibility>(binder.pore_depth, body_hardness, lit);
-        const Dual<2> paste = (bed.grains * (1.0F - packed.fines) + filled.grains) * (1.0F - (found.share + found.vacancy));
-        return hollowed(open_between, found.vacancy, found.hollow * found.vacancy).raised(found.relief + paste + face.grains);
-    };
-    const Surface_state nearest = rendered(packed.front);
-    return packed.overlap.value > 0.0F ? blended(nearest, rendered(packed.behind), packed.overlap) : nearest;
+        const Surface_state nearest = rendered(packed.front);
+        return packed.overlap.value > 0.0F ? blended(nearest, rendered(packed.behind), packed.overlap) : nearest;
+    });
 }
 
 // --- [MIX]
