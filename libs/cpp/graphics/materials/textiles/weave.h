@@ -446,7 +446,7 @@ template <bool Embedded>
                     const auto wandered = [&] {
                         const Dual<2> distance = (point[1 - int(side)] + own.start) / own.fineness;
                         const auto sway = own.yarns->yarn.swayed(own.key, distance.value, laps[side].round / own.fineness);
-                        return own.wound.center + (side == 0U ? -1.0F : 1.0F) * own.yarns->yarn.displacement(sway, own.wound.pitch, distance);
+                        return own.wound.center + (side == 0U ? -1.0F : 1.0F) * own.yarns->yarn.displacement(sway, own.wound.pitch, distance, own.diameter);
                     };
                     return own.yarns->yarn.wander > 0.0F ? wandered() : Dual<2>(own.wound.center);
                 };

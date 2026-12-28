@@ -377,19 +377,8 @@ struct Knit_lattice {
         return fold(Steps<field_rows_limit>(knit.cables.count), wale, [&](const uint index, const float held) {
             const material_cable cable = knit.cables.first[index];
             const float away = wale + 0.5F - home(cable, wale);
-            return cable.returning > 0U && metal::abs(away) < float(cable.wales) ? home(cable, wale) - float(cable.wales) - 1.0F : held;
+            return metal::abs(away) < float(cable.wales) ? home(cable, wale) - float(cable.wales) - 1.0F : held;
         });
-    }
-
-    [[gnu::always_inline]] auto ground(const Dual_vector<2, 2> at) const -> Knit_coordinates {
-        const float2 wales = fold(Steps<field_rows_limit>(knit.cables.count), float2(-INFINITY, INFINITY), [&](const uint index, const float2 held) {
-            const material_cable cable = knit.cables.first[index];
-            const float strays = strayed(cable, at[1].value).value;
-            const float center = strays + home(cable, at[0].value - strays);
-            const float2 beside = center + repeat.x * (at[0].value < center ? float2(-1.0F, 0.0F) : float2(0.0F, 1.0F)) + float(cable.wales) * float2(1.0F, -1.0F);
-            return float2(metal::max(held.x, beside.x), metal::min(held.y, beside.y));
-        });
-        return {knit.opening > 0.0F ? opened(at) : at, 0.0F, wales};
     }
 
     [[gnu::always_inline]] auto strand(const Dual_vector<2, 2> at, const uint number) const -> Knit_coordinates {
@@ -401,7 +390,8 @@ struct Knit_lattice {
         const auto turn = turned(cable, at[1]);
         const Dual<2> across = gathering(turn[0]) * (along - center) - (0.5F * width * side) * turn[0];
         const Dual<2> bank = min(max(2.0F * across / width, -1.0F), 1.0F);
-        const float raised = knit.reverse != 0U ? -side * cable.lift : side * cable.lift;
+        const float clearance = 0.5F * metal::sqrt(1.0F - knit.loop.compression);
+        const float raised = metal::copysign(metal::max(metal::abs(cable.lift), clearance), cable.lift) * (knit.reverse != 0U ? -side : side);
         const float own = center + 0.5F * width * side;
         return {{{{own + across, at[1]}}}, knit.yarn.diameter * (raised * turn[1] + metal::saturate(metal::abs(raised)) * (1.0F - squared(squared(bank)))), own + 0.5F * width * float2(-1.0F, 1.0F)};
     }
@@ -527,15 +517,17 @@ struct Knit_lattice {
                     const auto& course = courses[numbered(index)];
                     const float wale = loose || afar ? middle.x : section.along / loop_length - float(course.start);
                     const float3 color = afar && !loose ? mean.rgb : dyed_yarn(dyes, loose ? floating_dye(course) : course[metal::floor(wale)].dye, spun(course, wale));
-                    const float depth = metal::max(loop.depth * yarn.diameter + place.lift.value - section.height.value, 0.0F);
-                    return shade_yarn_section(yarn, section, color, footprint, fiber_horizon(depth, gauge.y));
+                    const float crown = yarn.diameter * (loop.depth + 0.5F * (ribbing + metal::sqrt(flatness)));
+                    const float depth = metal::fdim(crown + metal::max(place.lift.value, 0.0F), section.height.value);
+                    return shade_yarn_section(yarn, section, color, footprint).sheltered(fiber_horizon(depth, 0.5F * metal::min(gauge.x, gauge.y)));
                 },
                 footprint);
         };
         const auto at = fabric.gathered(lattice * Dual_vector<2, 2>::variables(point));
         const float beside = afar ? 0.0F : 0.5F + loop.bulge + (radius + pixel) / gauge.x;
+        const Knit_coordinates ground{opening > 0.0F ? fabric.opened(at) : at};
         return fold(Steps<1U + 2U * field_rows_limit>(1U + 2U * cables.count), Cloth_sample{}, [&](const uint layer, const Cloth_sample below) {
-            const Knit_coordinates place = layer == 0U ? fabric.ground(at) : fabric.strand(at, layer - 1U);
+            const Knit_coordinates place = layer == 0U ? ground : fabric.strand(at, layer - 1U);
             const float across = place.at[0].value;
             return across > place.wales.x - beside && across < place.wales.y + beside ? stacked(below, looped(place, layer == 0U), footprint) : below;
         });

@@ -141,6 +141,13 @@ struct Cloth_sample {
         return with<&Cloth_sample::edge, &Cloth_sample::grade>(scaled, scaled.edge + a.cover * share.slope, scaled.grade + a.height * share.slope);
     }
 
+    MEANING("Light between fibers after repeated reflections, with equal passage in and out of the hollow") auto sheltered(const float lost) const -> Cloth_sample {
+        const float3 body = metal::saturate(color);
+        const float kept = metal::max(1.0F - metal::max3(body.r, body.g, body.b) * lost, FLT_EPSILON);
+        const float pass = metal::sqrt(metal::saturate((1.0F - lost) / kept));
+        return with<&Cloth_sample::color, &Cloth_sample::open>(*this, body * (pass * kept / metal::max(1.0F - body * lost, FLT_EPSILON)), pass);
+    }
+
     auto scattered(const Dual<2> draw) const -> Cloth_sample {
         const float spread = metal::sqrt(metal::fdim(cover * relief, height * height));
         const float delta = draw.value * spread;

@@ -207,13 +207,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
         const float2 batches(batched(at.y, width, tile, 0U), batched(at.y, width, tile, 1U));
         return average_yarn_color(yarn, metal::mix(plain * batches.x, other * batches.y, second_share(cut.inside)));
     };
-    const auto shaded = [&](const Cloth_sample sample, const float depth) {
-        const float lost = nap.lost(crowding * depth);
-        const float3 color = metal::saturate(sample.color);
-        const float brightest = metal::max3(color.r, color.g, color.b);
-        const float kept = metal::max(1.0F - brightest * lost, FLT_EPSILON);
-        return with<&Cloth_sample::color, &Cloth_sample::open>(sample, color * (kept / metal::max(1.0F - color * lost, FLT_EPSILON)), metal::saturate((1.0F - lost) / kept));
-    };
+    const auto shaded = [&](const Cloth_sample sample, const float depth) { return sample.sheltered(nap.lost(crowding * depth)); };
 
     const float2 knotted = 0.5F * float2(grid.pitch.x, metal::max(grid.pitch.y - knot.gap, 0.25F * grid.pitch.y));
     const auto tied = [&](const float2 at, const float width, const float depth) -> Cloth_sample {
@@ -311,7 +305,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
 
     const Nap_tuft tuft = combed.tufted(Nap_ground::over(held, held.stock));
     const auto far = [&](const float width) -> Cloth_sample {
-        const Cut whole_cut = cut_at(center, width);
+        const Cut whole_cut = cut_at(center - tuft.lie.lean * (longest * (1.0F - tufts.looped)), width);
         const auto filling = [](const Dual<2> length) { return length.value > 0.0F ? length.value * length.value / (length.value * length.value + length.variance) : 0.0F; };
         const auto footed = [&] {
             const Dual<2> rise = ridging(center, width) * (1.0F / peak);

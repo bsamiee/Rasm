@@ -169,9 +169,10 @@ typedef struct SUBJECT(form) material_yarn {
         return abrasion > 0.0F ? worn() : Dual<2>(1.0F);
     }
 
-    auto displacement(const Strand_sway sway, const float pitch, const Dual<2> distance) const -> Dual<2> {
+    auto displacement(const Strand_sway sway, const float pitch, const Dual<2> distance, const float width) const -> Dual<2> {
+        const float room = pitch > 0.0F ? pitch - width : INFINITY;
         const Dual<2> shift = wander * diameter * sway.at(distance, 1U);
-        return pitch > 0.0F ? shift / sqrt(1.0F + squared(shift * (2.0F / pitch))) : shift;
+        return room > 0.0F ? shift / sqrt(1.0F + squared(shift * (2.0F / room))) : Dual<2>();
     }
 #endif
 } material_yarn;
@@ -508,7 +509,7 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
         const Dual<2> pressed = sqrt(path.flatness);
         const Dual<2> kept = yarn.left(path.crest, 2.0F * path.radius * pressed);
         const Dual<2> radius = path.radius * thickness / pressed * kept;
-        const Dual<2> across = path.across - yarn.displacement(changes, path.pitch, distance);
+        const Dual<2> across = path.across - yarn.displacement(changes, path.pitch, distance, 2.0F * radius.value);
         const Dual<2> reached = length(path.forward, across);
         const Dual<2> pixel = path.projected_width.value > 0.0F ? path.projected_width : strand_width(reached.value > 0.0F ? reached : across, footprint);
         const Dual<2> fringe = max(mix(1.0F, yarn.looseness, kept) * radius, max(pixel, 0.5F * yarn.fiber.diameter));
