@@ -1952,6 +1952,7 @@ dependencies = [
     { name = "rasm-textures" },
     { name = "rasm-visual-effects" },
     { name = "scipy" },
+    { name = "structlog" },
     { name = "tenacity" },
 ]
 

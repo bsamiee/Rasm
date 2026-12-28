@@ -248,7 +248,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             available=() if self.panel.seats else tuple(client for client in Client if client.key is not None),
             each=workload(shown),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
-            lacking=lacking,
+            lacking=(*((f"{shown.medium.judges} judges, each a person or a model of its own, and {self.panel.voices} named",) if 0 < self.panel.voices < shown.medium.judges else ()), *lacking),
         )
 
     def draws(self, row: Prepared, /) -> bool:
@@ -317,13 +317,10 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         return first, *rest
 
     def opening(self, plans: tuple[Plan, ...], /) -> tuple[str, ...]:
-        """Says before anything is drawn or anybody is asked what this run will do and what its judges will get."""
+        """Says before anything is drawn or anybody is asked what a run will do and what its judges will get, nothing where no comparison reads."""
         drawn = sum(plan.drawn for plan in plans)
-        return (
-            f"{self.study.name} in {self.home}: {len(plans)} comparison{'' if len(plans) == 1 else 's'}, {drawn} picture{'' if drawn == 1 else 's'} to draw",
-            *_asking(plans),
-            *(() if self.panel.seats else (f"`mahak --study {self.call} --judge NAME` has them judged",)),
-        )
+        lines = (f"{self.study.name} in {self.home}: {len(plans)} comparison{'' if len(plans) == 1 else 's'}, {drawn} picture{'' if drawn == 1 else 's'} to draw", *_asking(plans))
+        return lines if plans else ()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -377,11 +374,11 @@ async def compare(
     plans = await gathered(*(to_thread.run_sync(run.planned, row) for row in (*rows, *accounts)))
     for faults in refused:
         yield Error(faults if plan else run.halted(faults))
+    sys.stderr.writelines(f"{line}\n" for line in run.opening(plans))
     if plan:
         for foreseen in plans:
             yield Ok(foreseen)
         return
-    sys.stderr.writelines(f"{line}\n" for line in run.opening(plans))
 
     machine = await (machines or Machines()).opened(folders.cache) if any(map(run.draws, rows)) else Ok(None)
     steps = (*((row.candidate.name, partial(run.graded, row, machine)) for row in rows), *((held.subject, partial(run.judged, held)) for held in accounts))
