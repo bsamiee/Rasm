@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
+using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using Rasm.Editing.Values;
 using Rasm.Geometry;
@@ -47,6 +48,21 @@ public closed record VectorInk(VectorPaint Paint) {
         public Seq<(Fraction At, Fraction Left, Fraction Right)> Profile { get; init; }
         [Description("Width of one bristle of a brushed cap and its longest reach past the end")]
         public (UnitsNet.Length Width, UnitsNet.Length Reach) Bristles { get; init; }
+
+        [Description("Lengths drawn and lengths left out by turns, the first drawn and the others below 0, and how far into them a path starts, as a measure gives them. Empty for a solid stroke")]
+        public (Seq<double> Runs, double Phase) Dashed(Func<UnitsNet.Length, double> measure) {
+            Seq<double> runs = Dashes.Map(measure).Fold(Seq<double>(), static (held, next) => held.Last.Filter(last => (last < 0d) == (next < 0d))
+                .Match(Some: last => held.Init.Add(last + next), None: () => held.Add(next))).Strict();
+            double phase = measure(DashPhase);
+            (Seq<double> whole, double joined) = runs is [var first, _, .., var last] && int.IsOddInteger(runs.Count) ? ((first + last).Cons(runs.Tail.Init).Strict(), phase + double.Abs(last)) : (runs, phase);
+            (Seq<double> turned, double start) = whole switch {
+                [< 0d and var gap] => (Seq(0d, gap), joined),
+                [< 0d and var gap, ..] => (whole.Tail.Add(gap).Strict(), joined + gap),
+                _ => (whole, joined),
+            };
+            double total = turned.Fold(0d, static (sum, run) => sum + double.Abs(run));
+            return turned.Count < 2 || total is 0d ? ([], 0d) : (turned, Euclid.Modulus(start, total));
+        }
     }
 }
 
@@ -152,7 +168,8 @@ public closed record VectorDrawing {
 
     [Description("""
         Places in meters for a tool or a painted line to follow, x right and y down, within the tolerance of every curve.
-        They run along each stroke as wide as it is drawn, through its dashes, or around what the fills cover, which lies on their left.
+        They run along each stroke as wide as it is drawn, each dash by itself, or around what the fills cover, which lies on their left.
+        A tool leaves ends and corners round, so one stops where the ink of a butt cap does. Butt dashes shorter than their stroke is wide are refused, as their outline alone holds them.
         Colors, masks and patterns have no part in them. The outlines of one fill may hold each other and may not cross
         """)]
     public Fin<Seq<field_waypoint>> Waypoints(UnitsNet.Length tolerance, bool fills = false)
@@ -168,14 +185,18 @@ public closed record VectorDrawing {
         return this switch {
             Shape shape => shape.Path.Transformed(placed).Subpaths.Filter(static subpath => !subpath.Segments.IsEmpty)
                 .Traverse(subpath => Sampled(subpath with { Closed = fills || subpath.Closed }, tolerance)).As().Map(static lines => lines.Filter(static line => line.Count > 1).Strict())
-                .Map(lines => shape.Inks.Bind(ink => ink switch {
-                    VectorInk.Fill fill => fills ? Enclosing(lines, fill.Rule).Map(line => Followed(line, tolerance, static (_, _) => (0d, 0d, 1d))) : [],
-                    VectorInk.Stroke stroke => fills ? [] : lines.Map(line => Followed(line, tolerance, Pen(stroke, stroke.Measure is VectorMeasure.Drawing
-                        ? length => (length / one).ToDouble() * scale : static length => (double)length.Meters))),
-                }).Strict()),
+                .Bind(lines => shape.Inks.Traverse(ink => Inked(ink, lines, one, scale, tolerance, fills)).As()).Map(static inked => inked.Flatten().Strict()),
             Group group => group.Drawings.Traverse(inner => inner.Lines(placed, one, tolerance, fills)).As().Map(static lines => lines.Flatten().Strict()),
         };
     }
+
+    private static Fin<Seq<Seq<field_waypoint>>> Inked(VectorInk ink, Seq<Seq<Complex>> lines, UnitsNet.Length one, double scale, double tolerance, bool fills)
+        => (ink, fills) switch {
+            (VectorInk.Fill fill, true) => Enclosing(lines, fill.Rule).Map(line => Followed(Measured(line), tolerance, static _ => (0d, 0d, 1d))).Strict(),
+            (VectorInk.Stroke stroke, false) => lines.Traverse(line => Stroked(stroke, line, tolerance, stroke.Measure is VectorMeasure.Drawing
+                ? length => (length / one).ToDouble() * scale : static length => (double)length.Meters)).As().Map(static held => held.Flatten().Strict()),
+            (VectorInk.Fill, false) or (VectorInk.Stroke, true) => Seq<Seq<field_waypoint>>(),
+        };
 
     private static Vector2 Stored(Complex at) => new((float)at.Real, (float)at.Imaginary);
 
@@ -207,32 +228,86 @@ public closed record VectorDrawing {
             });
     }
 
-    private static Seq<field_waypoint> Followed(Seq<Complex> line, double tolerance, Func<double, double, (double Aside, double Half, double Pressure)> pen) {
-        Seq<Complex> sides = line.Zip(line.Tail).Map(static side => side.Second - side.First).Strict();
-        Seq<double> along = sides.Scan(0d, static (sum, side) => sum + Complex.Abs(side)).Strict();
-        bool closed = line[0] == line[^1];
-        return line.Map((at, index) => {
+    [Description("Each place with its distance along the line")]
+    private static Seq<(Complex At, double Along)> Measured(Seq<Complex> line)
+        => line.Zip(line.Zip(line.Tail).Scan(0d, static (sum, side) => sum + Complex.Abs(side.Second - side.First)), static (at, along) => (At: at, Along: along)).Strict();
+
+    private static Seq<field_waypoint> Followed(Seq<(Complex At, double Along)> places, double tolerance, Func<double, (double Aside, double Half, double Pressure)> pen) {
+        Seq<Complex> sides = places.Zip(places.Tail).Map(static side => side.Second.At - side.First.At).Strict();
+        bool closed = places[0].At == places[^1].At;
+        return places.Map((place, index) => {
             Complex before = sides[index > 0 ? index - 1 : closed ? sides.Count - 1 : 0];
             Complex after = sides[index < sides.Count ? index : closed ? 0 : sides.Count - 1];
             (double arriving, double leaving) = (Complex.Abs(before), Complex.Abs(after));
             double turn = (after / before).Phase;
             double bow = double.Abs(turn) * double.Pow(double.Max(arriving, leaving), 2d) / (arriving + leaving) / 4d;
-            (double aside, double half, double pressure) = pen(along[index], along[^1]);
-            Complex place = at + Complex.ImaginaryOne * Complex.FromPolarCoordinates(aside, before.Phase + turn / 2d);
+            (double aside, double half, double pressure) = pen(place.Along);
+            Complex laid = place.At + Complex.ImaginaryOne * Complex.FromPolarCoordinates(aside, before.Phase + turn / 2d);
             return new field_waypoint {
-                position = new Vector3(Stored(place), 0f), width = (float)half, facing = Vector3.UnitZ, pressure = (float)pressure,
+                position = new Vector3(Stored(laid), 0f), width = (float)half, facing = Vector3.UnitZ, pressure = (float)pressure,
                 smoothness = double.Abs(turn) <= Corner && bow <= tolerance ? 1f : 0f,
             };
         }).Strict();
     }
 
-    [Description("Distance of the stroke's middle from its path, half its width and its share of the full width, by the distance along a path of a length")]
-    private static Func<double, double, (double Aside, double Half, double Pressure)> Pen(VectorInk.Stroke stroke, Func<UnitsNet.Length, double> meters) {
+    // --- [STROKES]
+
+    [Description("Each drawn length of a stroke as a path of its own, with a place wherever its width begins to change")]
+    private static Fin<Seq<Seq<field_waypoint>>> Stroked(VectorInk.Stroke stroke, Seq<Complex> line, double tolerance, Func<UnitsNet.Length, double> meters) {
+        Seq<(Complex At, double Along)> places = Measured(line);
+        double[] distances = [.. places.Map(static place => place.Along)];
+        double whole = distances[^1];
+        bool closed = line[0] == line[^1];
+        (Seq<double> runs, double phase) = stroke.Dashed(meters);
+        Func<double, (double Aside, double Half, double Pressure)> pen = Pen(stroke, whole, meters);
+        Seq<(Complex At, double Along)> stops = (Seq(meters(stroke.StartTaper), whole - meters(stroke.EndTaper)) + stroke.Profile.Map(static double (row) => row.At).Map(at => at * whole))
+            .Filter(stop => stop > 0d && stop < whole).Map(Placed).Strict();
+        return Fault.Unless(stroke is not { StartCap: VectorCap.Butt, EndCap: VectorCap.Butt } || runs.ForAll(run => run <= 0d || run >= meters(stroke.Width)), ImagingReason.Unsupported, nameof(VectorInk.Stroke.Dashes))
+            .Map(_ => Spans().Map(span => closed && span.To - span.From >= whole ? Followed(Between(0d, whole), tolerance, pen) : Cut(span.From, span.To)).Strict());
+
+        Seq<(double From, double To)> Spans() {
+            double period = runs.Fold(0d, static (sum, run) => sum + double.Abs(run));
+            Seq<(double From, double To)> spans = runs.IsEmpty ? Seq((From: 0d, To: whole)) : toSeq(Range(0, (int)double.Floor((whole + phase) / period) + 1))
+                .Bind(turn => runs.Zip(runs.Scan(turn * period - phase, static (sum, run) => sum + double.Abs(run)), static (run, from) => (Run: run, From: from)))
+                .Map(row => (row.Run, From: double.Max(0d, row.From), To: double.Min(whole, row.From + row.Run)))
+                .Filter(static row => row.Run is 0d ? row.From == row.To : row.Run > 0d && row.From < row.To).Map(static row => (row.From, row.To)).Strict();
+            return closed && spans.Count > 1 && spans[0].From is 0d && spans[^1].To >= whole ? spans.Tail.Init.Add((spans[^1].From, whole + spans[0].To)).Strict() : spans;
+        }
+
+        Seq<field_waypoint> Cut(double from, double to) {
+            double low = from + (stroke.StartCap is VectorCap.Butt ? pen(from).Half : 0d);
+            double high = to - (stroke.EndCap is VectorCap.Butt ? pen(to).Half : 0d);
+            double middle = (low + high) / 2d;
+            double widest = to > from ? (to - from) / 2d : double.PositiveInfinity;
+            return high - low >= tolerance ? Followed(Between(low, high), tolerance, pen)
+                : Followed(Between(middle - tolerance / 2d, middle + tolerance / 2d), tolerance, along => pen(along) switch { var (aside, half, pressure) => (aside, double.Min(half, widest), pressure) });
+        }
+
+        Seq<(Complex At, double Along)> Between(double from, double to) {
+            Seq<(Complex At, double Along)> within = (places + stops).Strict();
+            (Complex At, double Along) last = Placed(to);
+            Seq<(Complex At, double Along)> ahead = toSeq((closed ? within + within.Map(place => (place.At, Along: place.Along + whole)) : within)
+                    .Filter(place => place.Along > from && place.Along < to).OrderBy(static place => place.Along))
+                .Fold(Seq(Placed(from)), static (kept, place) => Stored(kept[^1].At) == Stored(place.At) ? kept : kept.Add(place));
+            return (ahead.Count > 1 && Stored(ahead[^1].At) == Stored(last.At) ? ahead.Init : ahead).Add(last).Strict();
+        }
+
+        (Complex At, double Along) Placed(double along) {
+            double on = along > whole ? along - whole : along;
+            int next = int.Clamp(System.Array.BinarySearch(distances, on) switch { >= 0 and var exact => exact, var missed => ~missed }, 1, distances.Length - 1);
+            double share = (on - distances[next - 1]) / (distances[next] - distances[next - 1]);
+            return (places[next - 1].At * (1d - share) + places[next].At * share, along);
+        }
+    }
+
+    [Description("Distance of the stroke's middle from its path, half its width and its share of the full width, by the distance along a path of a length. A closed path goes on past its end")]
+    private static Func<double, (double Aside, double Half, double Pressure)> Pen(VectorInk.Stroke stroke, double whole, Func<UnitsNet.Length, double> meters) {
         (double half, double offset, double start, double end) = (meters(stroke.Width) / 2d, meters(stroke.Offset), meters(stroke.StartTaper), meters(stroke.EndTaper));
         (Func<double, double> left, Func<double, double> right) = (Side(static row => row.Left), Side(static row => row.Right));
-        return (along, whole) => {
-            double tapered = Risen(along, start) * Risen(whole - along, end);
-            (double one, double other) = (tapered * left(along / whole), tapered * right(along / whole));
+        return along => {
+            double on = along > whole ? along - whole : along;
+            double tapered = Risen(on, start) * Risen(whole - on, end);
+            (double one, double other) = (tapered * left(on / whole), tapered * right(on / whole));
             return (offset + half * (one - other) / 2d, half * (one + other) / 2d, (one + other) / 2d);
         };
 
@@ -240,7 +315,7 @@ public closed record VectorDrawing {
             => stroke.Profile.IsEmpty ? static _ => 1d : LinearSpline.InterpolateSorted(
                 [-1d, .. stroke.Profile.Map(static double (row) => row.At), 2d], [read(stroke.Profile[0]), .. stroke.Profile.Map(read), read(stroke.Profile[^1])]).Interpolate;
 
-        static double Risen(double distance, double taper) => taper > 0d ? double.Min(1d, distance / taper) : 1d;
+        static double Risen(double distance, double taper) => taper > 0d ? double.Clamp(distance / taper, 0d, 1d) : 1d;
     }
 }
 
