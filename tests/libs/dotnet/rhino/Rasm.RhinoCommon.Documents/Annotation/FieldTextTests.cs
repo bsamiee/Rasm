@@ -2,8 +2,10 @@ using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.Storage.Files;
 using Rhino.DocObjects;
 using Rhino.Runtime;
 using Xunit;
@@ -13,7 +15,7 @@ namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(PythonEngine))]
-public sealed class FieldTextTests {
+public sealed class FieldTextTests(Fixtures fixtures) {
     [Fact]
     public async Task EachFieldAnswersInItsPlaceAndTextWrittenLikeAFieldStaysText() {
         const string Revision = "rév \"A\" import";
@@ -73,16 +75,21 @@ public sealed class FieldTextTests {
     }
 
     [Fact]
-    public async Task ABlockFieldShowsWhatItsInstanceHoldsInPlaceOfItsDefault() {
+    public async Task ABlockFieldReadsItsSavedInstanceOverrideAfterReopening() {
+        FilePath path = FilePath.From(await fixtures.PathAsync("Door tag.3dm")).ThrowIfFail();
         string formula = FieldText.Of(static () => $"{TextFields.BlockAttributeText("Tag", "Door tag", "Unset")}").ThrowIfFail();
-        string shown = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        Guid id = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from text in use(() => TextEntity.Create(formula, Plane.WorldXY, doc.DimStyles.Current, wrapped: false, 0d, 0d))
             from block in Definitions.Add(doc, new DefinitionMetadata("Door"), Point3d.Origin, [new GeometryPair(text, None)])
-            from placed in Instances.Place(doc, block, [Transform.Identity], HashMap(("Tag", "D-27")))
-            let instance = Assert.IsType<InstanceObject>(doc.Objects.FindId(Assert.Single(placed)))
+            from placed in Instances.Place(doc, block, [Transform.Translation(7d, 11d, 13d)], HashMap(("Tag", "D-27")))
+            from saved in RhinoHost.Write(doc, path)
+            select Assert.Single(placed)));
+
+        string shown = await RhinoHost.RunAsync(new DocumentSource.Read(path).Use(doc => (
+            from instance in IO.lift(() => Assert.IsType<InstanceObject>(doc.Objects.FindId(id)))
             let member = Assert.IsType<TextObject>(Assert.Single(instance.InstanceDefinition.GetObjects()))
             from rendered in FieldText.Format(doc, member.AnnotationGeometry.PlainTextWithFields, member, instance, instance)
-            select rendered));
+            select rendered).OnMainThread));
 
         Assert.Equal("D-27", shown);
     }
