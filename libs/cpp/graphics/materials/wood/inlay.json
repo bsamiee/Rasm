@@ -487,40 +487,11 @@
                 { "stage": "material_units", "base": "khatam_strips" },
                 { "stage": "material_sawing", "base": "end", "name": "cut" },
                 { "stage": "material_matrix", "body": { "color": [0.7, 0.61, 0.45], "free_path": [0.00044, 0.0004, 0.00036], "roughness": 0.4, "ior": 1.55, "hardness": 0.3 }, "porosity": 0.03 },
+                { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": "beads", "first_lane": "y", "other": 0.5, "share": 1.0 } }, "with": [{ "stage": "material_log", "base": "ebony", "on": "cut" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": "beads", "first_lane": "y", "other": 1.5, "share": 1.0 } }, "with": [{ "stage": "material_log", "base": "mahogany", "on": "cut" }] },
                 {
                     "stage": "material_mixture",
-                    "share": {
-                        "field": "beads",
-                        "lane": "y",
-                        "knots": [
-                            [0.5, 0.0],
-                            [0.5, 1.0]
-                        ]
-                    },
-                    "with": [{ "stage": "material_log", "base": "ebony", "on": "cut" }]
-                },
-                {
-                    "stage": "material_mixture",
-                    "share": {
-                        "field": "beads",
-                        "lane": "y",
-                        "knots": [
-                            [1.5, 0.0],
-                            [1.5, 1.0]
-                        ]
-                    },
-                    "with": [{ "stage": "material_log", "base": "mahogany", "on": "cut" }]
-                },
-                {
-                    "stage": "material_mixture",
-                    "share": {
-                        "field": "beads",
-                        "lane": "y",
-                        "knots": [
-                            [2.5, 0.0],
-                            [2.5, 1.0]
-                        ]
-                    },
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": "beads", "first_lane": "y", "other": 2.5, "share": 1.0 } },
                     "with": [
                         { "stage": "material_alloy", "base": "brass" },
                         { "stage": "material_metal_finish", "base": "polish" }
@@ -552,26 +523,18 @@
                         ]
                     }
                 },
-                {
-                    "stage": "material_mixture",
-                    "share": {
-                        "field": { "stage": "material_edge" },
-                        "knots": [
-                            [-3e-5, 0.0],
-                            [-3e-5, 1.0]
-                        ]
-                    },
-                    "with": [{ "stage": "material_alloy", "base": "brass" }]
-                },
+                { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "material_edge" }, "other": -3e-5, "share": 1.0 } }, "with": [{ "stage": "material_alloy", "base": "brass" }] },
                 {
                     "stage": "material_mixture",
                     "name": "sheet",
                     "share": {
-                        "field": { "stage": "field_combination", "operation": "least", "first": { "stage": "material_piece_side", "base": "upper" }, "second": { "stage": "material_piece_side", "base": "lower" }, "share": 1.0 },
-                        "knots": [
-                            [0.00025, 1.0],
-                            [0.00025, 0.0]
-                        ]
+                        "field": {
+                            "stage": "field_combination",
+                            "operation": "above",
+                            "first": { "stage": "field_value", "value": 0.00025 },
+                            "second": { "stage": "field_combination", "operation": "least", "first": { "stage": "material_piece_side", "base": "upper" }, "second": { "stage": "material_piece_side", "base": "lower" }, "share": 1.0 },
+                            "share": 1.0
+                        }
                     },
                     "with": [
                         { "stage": "material_sawing", "base": "quarter" },
