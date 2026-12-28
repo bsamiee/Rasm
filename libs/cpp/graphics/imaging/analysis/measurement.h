@@ -31,8 +31,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_rol
     imaging_measurement_role_picture,
     imaging_measurement_role_other MEANING("Picture a difference is taken against, with the extent of the first"),
     imaging_measurement_role_selection MEANING("Share of each pixel that counts, in red, from a picture of any size"),
-    imaging_measurement_role_quantities MEANING(
-        "The first three lanes of the first reading, and its weight in alpha, at each pixel or at as many as the measurement samples. Ranks in lanes and palettes are taken from it"),
+    imaging_measurement_role_quantities
+    MEANING("The first three lanes of the first reading, and its weight in alpha, at each pixel or at as many as the measurement samples. Ranks in lanes and palettes are taken from it"),
     imaging_measurement_role_readings MEANING("A row for each reading, with the columns of Measured_column"),
     imaging_measurement_role_followed MEANING("The same table, held steady over time"),
     imaging_measurement_role_ranks

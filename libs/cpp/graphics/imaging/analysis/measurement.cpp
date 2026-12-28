@@ -312,8 +312,8 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
         return measured_rows(plan, pictures, rows, plan.result(imaging_measurement_role_readings, table), 0U, kept);
     };
     const auto readings = plan.holds(imaging_measurement_role_readings) ? plan.supplied(imaging_measurement_role_readings, table) : read();
-    std::ranges::for_each(borrowed(measurement.followed, 1UZ),
-        [&](const Imaging_followed& settings) { followed(plan, readings, as_role(imaging_measurement_role_followed, table), going_on_followed, settings); });
+    std::ranges::for_each(
+        borrowed(measurement.followed, 1UZ), [&](const Imaging_followed& settings) { followed(plan, readings, as_role(imaging_measurement_role_followed, table), going_on_followed, settings); });
     const auto lanes = plan.run({.function = "imaging_quantities"},
         each_pixel,
         {.resources = read_by(pictures, Resource::none), .records = {Record{first}}, .constants = {scheduling::constant(quantities_constant_whole, true)}});
@@ -343,8 +343,7 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
         plan.add({.function = "imaging_scope_tallies", .grid = {scope.columns, scope.rows, 1U}, .cut = scheduling_axis_flags_all},
             {texture(0U, plan.result(imaging_measurement_role_counts, numbers(scope.columns, scope.rows)), scheduling_access_written), storage(2U, tallies)},
             {.records = {Record{scope}}});
-        plan.output(
-            {.function = "imaging_scope_cells"}, as_role(imaging_measurement_role_cells, each_pixel), {.resources = {pictures.picture}, .records = {Record{scope}, Record{pixels.place}}});
+        plan.output({.function = "imaging_scope_cells"}, as_role(imaging_measurement_role_cells, each_pixel), {.resources = {pictures.picture}, .records = {Record{scope}, Record{pixels.place}}});
     });
 
     std::ranges::for_each(borrowed(measurement.tiles, 1UZ), [&](const imaging_tiles& tiles) {
@@ -420,8 +419,7 @@ auto measured_rows(Plan& plan, const Measured_pictures& pictures, std::span<cons
     std::ranges::for_each(std::views::indices((rows.size() + most - 1U) / most), [&](std::size_t turn) {
         const auto read = rows.subspan(turn * most, std::min(most, rows.size() - turn * most));
         const auto row = first + static_cast<std::uint32_t>(turn * most);
-        const auto region =
-            std::ranges::fold_left(read | std::views::transform([](const Placed_reading& reading) static { return reading.settings.region; }), read.front().settings.region, around);
+        const auto region = std::ranges::fold_left(read | std::views::transform([](const Placed_reading& reading) static { return reading.settings.region; }), read.front().settings.region, around);
         const auto [width, height] = region_extent(region);
         const auto tiles = [](std::uint32_t side) static { return std::max((side + measured_tile_side - 1U) / measured_tile_side, 1U); };
         const auto count = static_cast<std::uint32_t>(read.size());
