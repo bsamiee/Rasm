@@ -67,6 +67,6 @@ def test_a_draft_keeps_the_size_of_an_object_and_its_thinnest_charts() -> None:
 
 def test_controls_keep_their_digits_under_another_print_style(listing: Listing) -> None:
     """Read the shortest number that stands for a single, whatever a package sets for the arrays it prints."""
-    control = next(control for control in listing.stages["material_brick"].controls if control.scalar == "float32")
+    control = next(control for control in listing.stages["material_fired_clay"].controls if control.scalar == "float32")
     with numpy.printoptions(legacy="1.13"):
         assert control.number(0.12345678) == pytest.approx(0.12345678, rel=1e-7)
