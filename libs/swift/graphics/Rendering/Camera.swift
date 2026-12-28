@@ -280,17 +280,22 @@ public struct CameraPose: Equatable, Sendable {
 
 public struct Camera: Equatable, Sendable {
     public let origin: SIMD3<Double>
+    public let visibleHeight: Double?
     private let placement: shading_camera_pose
     private let depth: shading_camera_depth
 
-    private init(origin: SIMD3<Double>, placement: shading_camera_pose, depth: shading_camera_depth) { (self.origin, self.placement, self.depth) = (origin, placement, depth) }
+    private init(origin: SIMD3<Double>, placement: shading_camera_pose, depth: shading_camera_depth, visibleHeight: Double?) {
+        (self.origin, self.placement, self.depth, self.visibleHeight) = (origin, placement, depth, visibleHeight)
+    }
 
     private init?(
-        origin: SIMD3<Double>, right: SIMD3<Double>, up: SIMD3<Double>, forward: SIMD3<Double>, eye: SIMD3<Double>, lens: shading_camera_lens, depth: shading_camera_depth
+        origin: SIMD3<Double>, right: SIMD3<Double>, up: SIMD3<Double>, forward: SIMD3<Double>, eye: SIMD3<Double>, lens: shading_camera_lens, depth: shading_camera_depth,
+        visibleHeight: Double?
     ) {
         let (right, up, backward, eye) = (SIMD3<Float>(right), SIMD3<Float>(up), SIMD3<Float>(-forward), SIMD3<Float>(eye))
         let camera = Self(
-            origin: origin, placement: shading_camera_pose(view_to_world: metal_packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(backward, 0), SIMD4(eye, 1))), lens: lens), depth: depth)
+            origin: origin, placement: shading_camera_pose(view_to_world: metal_packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(backward, 0), SIMD4(eye, 1))), lens: lens), depth: depth,
+            visibleHeight: visibleHeight)
         switch camera.drawable {
         case let camera?: self = camera
         case nil: return nil
@@ -328,7 +333,8 @@ public struct Camera: Equatable, Sendable {
         case _ where isSquare && start != 0:
             self.init(
                 origin: origin, right: right.axis, up: top.axis, forward: forward, eye: place(divides ? -w.w : near - z.w), lens: lens,
-                depth: shading_camera_depth(scale: Float(coding.x), offset: Float(coding.y), empty: order.test.clear, reciprocal: divides ? 1 : 0))
+                depth: shading_camera_depth(scale: Float(coding.x), offset: Float(coding.y), empty: order.test.clear, reciprocal: divides ? 1 : 0),
+                visibleHeight: divides ? nil : 2 / top.scale)
         default: return nil
         }
     }
@@ -337,7 +343,7 @@ public struct Camera: Equatable, Sendable {
         let (a, b, c, d) = clipFromScene.columns
         let camera = Self(clipFromWorld: simd_double4x4(simd_double(a), simd_double(b), simd_double(c), simd_double(d)), order: order)
         switch camera {
-        case let camera?: self.init(origin: origin, placement: camera.placement, depth: camera.depth)
+        case let camera?: self.init(origin: origin, placement: camera.placement, depth: camera.depth, visibleHeight: camera.visibleHeight)
         case nil: return nil
         }
     }
@@ -350,7 +356,7 @@ public struct Camera: Equatable, Sendable {
             case true: Self.parallelDepth(of: pose, through: lens, holding: boxes)
             case false: (pose.eye, shading_camera_depth(scale: Float(0x1p20 / pose.distance), offset: 0, empty: 0, reciprocal: 1))
             }
-        self.init(origin: origin, right: right, up: up, forward: forward, eye: eye - origin, lens: lens, depth: depth)
+        self.init(origin: origin, right: right, up: up, forward: forward, eye: eye - origin, lens: lens, depth: depth, visibleHeight: pose.visibleHeight)
     }
 
     private static func parallelDepth(of pose: CameraPose, through lens: shading_camera_lens, holding boxes: [BoundingBox]) -> (eye: SIMD3<Double>, depth: shading_camera_depth) {
@@ -378,7 +384,9 @@ public struct Camera: Equatable, Sendable {
         return isFinite && shading_camera_exists(placement.lens) && depth.scale != 0 ? self : nil
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.origin == rhs.origin && identical(lhs.placement, rhs.placement) && identical(lhs.depth, rhs.depth) }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.origin == rhs.origin && lhs.visibleHeight == rhs.visibleHeight && identical(lhs.placement, rhs.placement) && identical(lhs.depth, rhs.depth)
+    }
 
     public var order: DepthOrder { depth.empty == DepthOrder.reversed.test.clear ? .reversed : .forward }
 
@@ -436,7 +444,7 @@ public struct Camera: Equatable, Sendable {
         var moved = placement
         let eye = world(simd_make_float3(placement.view_to_world.rows.3))
         moved.view_to_world.rows.3 = SIMD4(SIMD3<Float>(eye - origin), 1)
-        return Self(origin: origin, placement: moved, depth: depth)
+        return Self(origin: origin, placement: moved, depth: depth, visibleHeight: visibleHeight)
     }
 
     // --- [PICTURES]
@@ -447,7 +455,7 @@ public struct Camera: Equatable, Sendable {
         let offset: SIMD2<Double> = (corner + share / 2 - 0.5) * size
         part.lens.center += SIMD2<Float>(SIMD2(offset.x, -offset.y))
         part.lens.size = SIMD2<Float>(size * share)
-        return Self(origin: origin, placement: part, depth: depth).drawable
+        return Self(origin: origin, placement: part, depth: depth, visibleHeight: visibleHeight.map { height in height * share.y }).drawable
     }
 
     public static func jitter(sample: UInt32) -> SIMD2<Float> {
