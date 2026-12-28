@@ -93,9 +93,9 @@
     {
         "name": "polyhaven-worn-tile-floor",
         "reference": "Worn Tile Floor_Poly Haven",
-        "width": 1.2,
+        "width": 2.0,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "turns": 4, "size": [0.293, 0.293], "joint": [0.007, 0.007], "depth": 0.006, "cell": "stack", "tolerance": "molded", "edge": "worn", "cut": [4, 4, 4] },
+            { "stage": "material_units", "base": "hexagon_pavers", "turns": 4, "size": [0.4883, 0.4883], "joint": [0.0117, 0.0117], "depth": 0.006, "cell": "stack", "tolerance": "molded", "edge": "worn", "cut": [4, 4, 4] },
             { "stage": "material_concrete", "base": "worn", "paste": { "cement": { "color": [0.08, 0.069, 0.049] } } },
             { "stage": "material_paint", "base": "alligatored" },
             { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.03, 0.026, 0.02] } }, "joint": { "recess": 0.005 } }

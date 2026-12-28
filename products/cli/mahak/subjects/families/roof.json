@@ -13,9 +13,9 @@
     {
         "name": "polyhaven-grey-roof-tiles",
         "reference": "Grey Roof Tiles_Poly Haven",
-        "width": 3.4,
+        "width": 3.0,
         "formed": [
-            { "stage": "material_units", "base": "pantiles", "size": [0.21, 0.34] },
+            { "stage": "material_units", "base": "pantiles", "size": [0.185, 0.3] },
             { "stage": "material_concrete", "base": "worn", "paste": { "cement": { "color": [0.125, 0.115, 0.09] } } },
             { "stage": "material_growth", "base": "lichen" },
             { "stage": "material_growth", "base": "moss" }
@@ -24,12 +24,12 @@
     {
         "name": "polyhaven-reed-roof-04",
         "reference": "Reed Roof 04_Poly Haven",
-        "width": 3,
+        "width": 2.5,
         "formed": [
             {
                 "stage": "material_units",
                 "base": "barrel_tiles",
-                "size": [0.006, 0.22],
+                "size": [0.005, 0.183],
                 "joint": [0.0004, 0],
                 "depth": 0.006,
                 "cell": "third",

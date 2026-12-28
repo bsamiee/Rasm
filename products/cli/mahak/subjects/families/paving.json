@@ -2,9 +2,9 @@
     {
         "name": "polyhaven-hexagonal-concrete-paving",
         "reference": "Hexagonal Concrete Paving_Poly Haven",
-        "width": 1.98,
+        "width": 1.6,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "size": [0.212, 0.182] },
+            { "stage": "material_units", "base": "hexagon_pavers", "size": [0.1713, 0.1471], "joint": [0.0065, 0.0065] },
             { "stage": "material_concrete", "base": "ground", "paste": { "cement": { "color": [0.44, 0.355, 0.255] } } },
             { "stage": "material_unit_variety", "base": "slight" },
             { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.09, 0.075, 0.05] } }, "joint": { "recess": 0.006 } }
@@ -37,9 +37,9 @@
     {
         "name": "polyhaven-cobblestone-floor-04",
         "reference": "Cobblestone Floor 04_Poly Haven",
-        "width": 1.8,
+        "width": 1.5,
         "formed": [
-            { "stage": "material_units", "base": "cobbles", "size": [0.128, 0.103], "joint": [0.028, 0.028] },
+            { "stage": "material_units", "base": "cobbles", "size": [0.1067, 0.0858], "joint": [0.0233, 0.0233] },
             { "stage": "material_banded_stone", "base": "sandstone", "rock": { "minerals": [{ "body": { "color": [0.357, 0.294, 0.21] } }, { "body": { "color": [0.17, 0.14, 0.1] } }, { "body": { "color": [0.204, 0.168, 0.12] } }, { "body": { "color": [0.51, 0.42, 0.3] } }] } },
             { "stage": "material_unit_variety", "base": "slight", "density": [0.22, 0.22, 0.24] },
             { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.09, 0.07, 0.03] } }, "joint": { "recess": 0.007 } },
@@ -61,9 +61,9 @@
     {
         "name": "polyhaven-mossy-cobblestone",
         "reference": "Mossy Cobblestone_Poly Haven",
-        "width": 2.3,
+        "width": 2.0,
         "formed": [
-            { "stage": "material_units", "base": "cobbles", "size": [0.17, 0.113], "joint": [0.035, 0.035] },
+            { "stage": "material_units", "base": "cobbles", "size": [0.148, 0.0983], "joint": [0.0304, 0.0304] },
             { "stage": "material_banded_stone", "base": "sandstone", "rock": { "minerals": [{ "body": { "color": [0.252, 0.2, 0.131] } }, { "body": { "color": [0.12, 0.095, 0.062] } }, { "body": { "color": [0.144, 0.114, 0.075] } }, { "body": { "color": [0.36, 0.285, 0.188] } }] } },
             { "stage": "material_unit_variety", "base": "slight", "density": [0.35, 0.35, 0.36] },
             { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.07, 0.065, 0.02] } }, "joint": { "recess": 0.0045 } },
