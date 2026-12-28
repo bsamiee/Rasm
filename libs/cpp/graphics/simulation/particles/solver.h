@@ -4,6 +4,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
+#include "neighbors.h"
 #include "sources.h"
 #include "state.h"
 #ifndef __METAL_VERSION__
@@ -27,6 +28,8 @@ typedef struct simulation_particle_frame {
     uint32_t batches;
     uint32_t seed;
     uint32_t flat;
+    uint32_t offspring MEANING("A bit for each source whose births are children of other particles");
+    neighbor_grid company MEANING("Cells the living are sorted into where they flock");
     uint32_t sources MEANING("Bytes from the first row to that of each source")[simulation_particle_source_limit];
 } simulation_particle_frame;
 
@@ -35,30 +38,34 @@ typedef struct simulation_particle_call {
     uint32_t ending MEANING("Particles born before this number end");
 } simulation_particle_call;
 
-static_assert(sizeof(simulation_particle_frame) == 144U && alignof(simulation_particle_frame) == 4U && sizeof(simulation_particle_call) == 8U);
+static_assert(sizeof(simulation_particle_frame) == 192U && alignof(simulation_particle_frame) == 4U && sizeof(simulation_particle_call) == 8U);
 
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
+typedef struct simulation_fluid simulation_fluid;
+
 typedef struct simulation_particle_design {
-    simulation_domain domain;
-    uint32_t capacity MEANING("Most particles alive at once");
     simulation_medium medium;
     simulation_particle_overflow overflow;
     uint32_t flat MEANING("1 for a system in a plane, whose swirls turn within it");
     uint32_t seed SEED("Another run of the same design");
-    uint32_t reserved;
+    uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
     const field_node* _Nullable fields MEANING("Fields that controls of the lists below follow, in an order where each reads those before it alone");
     size_t field_count;
     const field_node* _Nullable sources MEANING("What gives birth, each type a simulation_particle_origin");
     size_t source_count;
     const field_node* _Nullable forces MEANING("What moves and changes a particle, from the first to the last, each type a simulation_particle_force. Forces add up until a move applies them");
     size_t force_count;
+    const simulation_fluid* _Nullable fluid MEANING("Fluid of the same world, made before, whose air carries the particles and whose bodies stop them");
 } simulation_particle_design;
 
 typedef struct simulation_particle_step {
     const simulation_particle_design* design;
+    simulation_domain domain;
+    uint32_t capacity MEANING("Most particles alive at once");
+    uint32_t reserved;
     double time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time at which the step starts");
     double interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Length of the step");
 } simulation_particle_step;
@@ -66,7 +73,7 @@ typedef struct simulation_particle_step {
 typedef enum __attribute__((enum_extensibility(closed))) simulation_particles_role : uint32_t {
     simulation_particles_role_before MEANING("Particles before the step"),
     simulation_particles_role_order_before MEANING("Places of the living before the step"),
-    simulation_particles_role_store_before MEANING("Their count and what is owed, all zeros at the start"),
+    simulation_particles_role_store_before MEANING("Their count and what is owed. Without it the system starts empty"),
     simulation_particles_role_velocity MEANING("Velocity of a fluid the particles follow"),
     simulation_particles_role_faces MEANING("Open shares of the faces and middles of its cells"),
     simulation_particles_role_walls MEANING("Velocity of what stands in it"),
@@ -79,7 +86,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particles_ro
 
 enum { simulation_particles_picture_limit = 48 };
 
-static_assert(sizeof(simulation_particle_design) == 112U && sizeof(simulation_particle_step) == 24U);
+static_assert(sizeof(simulation_particle_design) == 80U && sizeof(simulation_particle_step) == 80U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -87,8 +94,8 @@ static_assert(sizeof(simulation_particle_design) == 112U && sizeof(simulation_pa
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("One step from the state before it to a fresh one, by which the same design gives the same bytes") size_t
-    simulation_particles_plan(const simulation_particle_step* step, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("One step from the state before it to a fresh one, by which the same design gives the same bytes") size_t simulation_particles_plan(
+    const simulation_particle_step* step, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
