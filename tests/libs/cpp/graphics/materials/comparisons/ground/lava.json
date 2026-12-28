@@ -1,4 +1,42 @@
 [
-    { "name": "ambientcg-lava-004", "reference": "Lava 004_ambientCG#procedural", "width": 2.5, "source": "Width estimated at the scale of the volcanic flow", "formed": [{ "stage": "material_lava", "base": "molten" }] },
-    { "name": "ambientcg-lava-005", "reference": "Lava 005_ambientCG#procedural", "width": 2.5, "source": "Width estimated at the scale of the volcanic flow", "formed": [{ "stage": "material_lava", "base": "crusting" }] }
+    {
+        "name": "ambientcg-lava-004",
+        "reference": "Lava 004_ambientCG#procedural",
+        "width": 2.5,
+        "source": "Width estimated at the scale of the volcanic flow",
+        "formed": [
+            {
+                "stage": "material_lava",
+                "base": "molten",
+                "swell": { "amplitude": 0.009, "wavelength": 1.1, "hurst": 0.77 },
+                "crust": { "body": { "roughness": 0.28 }, "relief": 0.00016 },
+                "folds": { "wavelength": 0.022, "run": 21, "spread": 0.034, "steepness": 0.083, "sharpness": -0.83 },
+                "refolding": 4.6,
+                "drag": 0.134,
+                "lobe": 0.93,
+                "cooling": 43,
+                "renewal": 2.35
+            }
+        ]
+    },
+    {
+        "name": "ambientcg-lava-005",
+        "reference": "Lava 005_ambientCG#procedural",
+        "width": 2.5,
+        "source": "Width estimated at the scale of the volcanic flow",
+        "formed": [
+            {
+                "stage": "material_lava",
+                "base": "crusting",
+                "swell": { "amplitude": 0.016, "wavelength": 0.9, "hurst": 0.71 },
+                "crust": { "body": { "roughness": 0.32 }, "relief": 0.00023 },
+                "folds": { "wavelength": 0.045, "run": 14, "spread": 0.091, "steepness": 0.145, "sharpness": -0.69 },
+                "refolding": 3.8,
+                "drag": 0.114,
+                "lobe": 0.63,
+                "cooling": 159,
+                "renewal": 2.18
+            }
+        ]
+    }
 ]
