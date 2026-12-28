@@ -36,7 +36,8 @@ typedef struct Lens_pupil {
         USUAL(-0.1F, 0.1F);
     float astigmatism PARAMETER(parameter_unit_one, -0.8F, 0.8F, "Share by which the blur grows along the line to the middle of the picture and shrinks across it at a corner") USUAL(-0.3F, 0.3F);
     float barrel PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radii of the opening by which the barrel shifts over it at a corner of the picture") USUAL(0.0F, 1.0F);
-    float barrel_radius PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radius of the barrel over that of the opening, by which a lens clears its corners as it closes. 0 counts as 1") USUAL(1.0F, 4.0F);
+    float barrel_radius PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radius of the barrel over that of the opening, by which a lens clears its corners as it closes. 0 counts as 1")
+        USUAL(1.0F, 4.0F);
     float swirl PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the opening at a corner of the picture");
 
 #ifdef __METAL_VERSION__
@@ -45,6 +46,7 @@ typedef struct Lens_pupil {
     static auto height(float4 landed, float aberration) -> float4;
     static auto density(float4 landed, float aberration) -> float4;
     static auto point(float2 landed, float2 field, float coma, float astigmatism) -> float3;
+
     auto around() const -> float { return barrel_radius > 0.0F ? barrel_radius : 1.0F; }
 #endif
 } Lens_pupil;
@@ -74,8 +76,10 @@ typedef struct Lens {
     Lens_pupil pupil;
     Lens_glass glass MEANING("What the glass takes from the light on its way through the opening, which highlights, ghosts and stars all show");
     imaging_exposure exposure;
-    float widest PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Smallest f-number of the lens, at which its pupil and its glass are stated. 0 where they are stated at the one it has") USUAL(0.95F, 8.0F);
-    imaging_iris_closing closing MEANING("Shape and turn of the blades from stop to stop as measured on one lens. Without stops each blade keeps its curve, so the opening grows straighter as it closes");
+    float widest PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Smallest f-number of the lens, at which its pupil and its glass are stated. 0 where they are stated at the one it has")
+        USUAL(0.95F, 8.0F);
+    imaging_iris_closing closing
+        MEANING("Shape and turn of the blades from stop to stop as measured on one lens. Without stops each blade keeps its curve, so the opening grows straighter as it closes");
 
 #ifdef __METAL_VERSION__
     auto axis(float2 extent) const -> float2;

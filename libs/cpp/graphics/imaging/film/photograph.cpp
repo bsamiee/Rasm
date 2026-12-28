@@ -173,8 +173,7 @@ auto gathered_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> 
     const auto texel = pixel * static_cast<float>(film.image.extent[0]) / static_cast<float>(content.extent[0]);
     const Film_halo halo{.shares = shares * std::pow(10.0F, -2.0F * film.stage.backing * antihalation), .thickness = film.stage.halation_size * thickness / texel, .index = index};
     const auto farthest = texels((film_halation_radius(halo.thickness, outermost) + 1.0F) * texel / pixel / static_cast<float>(halvings > 0U ? half.step : 1U));
-    return plan.delivered(
-        film.returned, plan.run({.function = "imaging_film_halation"}, content, {.resources = {reduced}, .records = {Record{halo}}, .reach = {around(farthest)}}));
+    return plan.delivered(film.returned, plan.run({.function = "imaging_film_halation"}, content, {.resources = {reduced}, .records = {Record{halo}}, .reach = {around(farthest)}}));
 }
 
 // --- [DEVELOPMENT]
@@ -191,9 +190,7 @@ auto developed(Plan& plan, const Exposed_strip& film, Resource light) -> Resourc
     const auto held = plan.supplied(film.returned, standing_whole(plane(scheduling_format_any, 0U, 0U)));
     const auto returned = held == Resource::none && returns ? gathered_by_base(plan, film, light) : held;
     const auto spanned = held != Resource::none ? Record{film.frame.origin, film.whole} : Record{metal_grid_origin{}, metal_grid_origin{.x = film.image.extent[0], .y = film.image.extent[1]}};
-    return plan.run({.function = "imaging_film_development"},
-        film.image,
-        {.resources = {soft, returned, inhibitor, film.table}, .records = {frame, spanned}, .reach = {Reach{}, around(1U)}});
+    return plan.run({.function = "imaging_film_development"}, film.image, {.resources = {soft, returned, inhibitor, film.table}, .records = {frame, spanned}, .reach = {Reach{}, around(1U)}});
 }
 
 auto widest_cloud(const Film_granularity& crystals) -> float {

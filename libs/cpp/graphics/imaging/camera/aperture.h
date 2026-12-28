@@ -61,7 +61,8 @@ imaging_iris_closed(metal_iris_parameters iris, const imaging_iris_closing closi
         to = to.f_number <= f_number ? next : to;
         from = next.f_number <= f_number ? next : from;
     }
-    const float share = from.f_number > 0.0F && to.f_number > from.f_number && f_number > from.f_number ? __builtin_log2f(f_number / from.f_number) / __builtin_log2f(to.f_number / from.f_number) : 0.0F;
+    const float share =
+        from.f_number > 0.0F && to.f_number > from.f_number && f_number > from.f_number ? __builtin_log2f(f_number / from.f_number) / __builtin_log2f(to.f_number / from.f_number) : 0.0F;
     iris.roundness = closing.count > 0U ? from.roundness + share * (to.roundness - from.roundness) : iris.roundness;
     iris.rotation += closing.count > 0U ? from.turn + share * (to.turn - from.turn) : 0.0F;
     iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness);

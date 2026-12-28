@@ -362,10 +362,12 @@ struct Film_pipeline {
         const auto gray = [&](const float4 light) { return positive.inverse(float4(positive.mean(positive(positive.pivot + light)))); };
         const float4 even = safe_div(gray(darker) - gray(lighter), darker - lighter, float4(1.0F));
         const float4 lights = light_shares() * metal::exp10(float3(settings->printing.points) * (decades_per_stop / points_per_stop));
-        return {projected(taken, kept),
+        return {
+            projected(taken, kept),
             pivot,
             metal::log10(metal::max(lights * reciprocity(positive, settings->print.seconds), FLT_MIN)) + settings->print.stops * decades_per_stop,
-            metal::mix(float4(1.0F), even, settings->printing.tracking)};
+            metal::mix(float4(1.0F), even, settings->printing.tracking)
+        };
     }
 
     [[gnu::always_inline]] auto printing(const float3 dye) const -> float4 {
