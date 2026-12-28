@@ -70,7 +70,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 with ExitStack() as rollback:
                     writes = completed(
                         read_value(owner)
-                        .bind(lambda value: converted_value(value, tuple[float, float, float, float], owner))
+                        .bind(lambda value: converted_value(tuple[float, float, float, float], owner, value))
                         .bind(recolor)
                         .bind(lambda value: written_member(rollback, holder, ("value",), value))
                         for holder in holders

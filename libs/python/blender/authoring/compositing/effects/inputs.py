@@ -110,7 +110,7 @@ def entry_values[T](identity: Identity, entry: CompositorOwner, keys: Iterable[I
 def value[T](values: Mapping[Identifier, Value], form: TypeForm[T], /, *path: Step) -> Outcome[T]:
     """Reads the input value a declaration path ends at from values by item key, converted to form."""
     key = path_key(*path)
-    return option.of_optional(values.get(key)).to_result_with(partial(Fault.of, Reason.ABSENT, "input values", member=key)).bind(lambda held: converted_value(held, form, key))
+    return option.of_optional(values.get(key)).to_result_with(partial(Fault.of, Reason.ABSENT, "input values", member=key)).bind(lambda held: converted_value(form, key, held))
 
 
 def toggled[T](values: Mapping[Identifier, Value], read: Callable[[], Outcome[T]], /, *path: Step) -> Outcome[Option[T]]:

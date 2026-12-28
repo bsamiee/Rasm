@@ -38,7 +38,7 @@ def unwrap[T](outcome: Outcome[T], /) -> T:
         case Ok(value):
             return value
         case Error(faults):
-            raise RuntimeError("\n".join(fault.message for fault in faults))
+            raise RuntimeError("\n".join(fault.message for fault in faults)) from next((fault.cause for fault in faults if isinstance(fault.cause, BaseException)), None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -173,7 +173,13 @@ class Definitions(Struct, frozen=True, kw_only=True):
 
     def reader(self, scope: Document | NodeGraph, instance: Instance, /, *, interface: Callable[[str], PortValue] | None = None) -> Callable[[PortElement], PortValue]:
         """Read the graph with units applied independently at each connection and interface."""
-        return graph_values(scope, lambda _, declaration, output, operand: self.translate(declaration, output, operand, instance=instance), self.port_value, interface=interface, connection=lambda port, value: value.at_unit(port.getUnit()))
+        return graph_values(
+            scope,
+            lambda _, declaration, output, operand: self.translate(declaration, output, operand, instance=instance),
+            self.port_value,
+            interface=interface,
+            connection=lambda port, value: value.at_unit(port.getUnit()),
+        )
 
     def length(self, node: PlacedNode, key: str, target: float, default: str = "", /) -> Term:
         """Convert an authored distance to the target coordinate system."""
@@ -275,7 +281,7 @@ def normal_vector(_: Definitions, node: PlacedNode, /) -> PortValue:
     charts = (recorded,) if isinstance(recorded, str) else tuple(inputs["in"].samples) if inferred else ()
     match charts or ("",):
         case (str(chart),):
-            base = converted_value(metadata.get("normalBase"), Literal["ORIGINAL", "DISPLACED"], node).to_option().to_optional()
+            base = converted_value(Literal["ORIGINAL", "DISPLACED"], node, metadata.get("normalBase")).to_option().to_optional()
             return normal_map(inputs, component_count(node.kinds["scale"]), chart, base=base, invert=metadata.get("bumpInvert"), filter_width=metadata.get("bumpFilterWidth"))
         case _:
             raise MaterialXError("normal texture requires one identifiable UV chart", charts)

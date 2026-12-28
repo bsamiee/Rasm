@@ -179,11 +179,11 @@ def _file_node(live: bpy.types.Node, /) -> Outcome[bpy.types.CompositorNodeOutpu
 
 def _bindings(output: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[dict[str, ItemBinding]]:
     key = property_identifier(namespace, FileItems.binding_key)
-    return converted_value(_builtins(output.get(key, {})), dict[str, ItemBinding], output)
+    return converted_value(dict[str, ItemBinding], output, _builtins(output.get(key, {})))
 
 
 def _read_labels(output: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[FileLabels | None]:
-    return converted_value(_builtins(output.get(property_identifier(namespace, FileItems.labels_key))), FileLabels | None, output)
+    return converted_value(FileLabels | None, output, _builtins(output.get(property_identifier(namespace, FileItems.labels_key))))
 
 
 def _socket_items(output: bpy.types.CompositorNodeOutputFile, /) -> dict[str, bpy.types.NodeCompositorFileOutputItem]:

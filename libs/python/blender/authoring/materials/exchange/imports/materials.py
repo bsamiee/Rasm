@@ -65,7 +65,7 @@ def material_plan(path: str, read: Callable[[str], PortValue | None], /, *, meth
     faults = accumulated(results).swap().to_option().to_optional()
     if surface is displacement is volume is thickness is None:
         return Error(faults or Fault.of(Reason.ABSENT, path, member="MaterialX terminal"))
-    held = converted_value(method, Literal["BUMP", "DISPLACEMENT", "BOTH"], path).default_value("DISPLACEMENT") if displacement is not None else None
+    held = converted_value(Literal["BUMP", "DISPLACEMENT", "BOTH"], path, method).default_value("DISPLACEMENT") if displacement is not None else None
     return Ok(MaterialPlan(surface, displacement, volume, thickness, held, faults))
 
 

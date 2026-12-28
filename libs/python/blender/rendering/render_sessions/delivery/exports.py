@@ -263,7 +263,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 def selected_compression(properties: Still) -> Outcome[Option[Compression]]:
     """Returns the chosen compression case at its defaults, Nothing while the writer default stands."""
-    return converted_value({"kind": properties.compression}, Compression, properties.compression).map(Some) if properties.use_compression else Ok(NOTHING)
+    return converted_value(Compression, properties.compression, {"kind": properties.compression}).map(Some) if properties.use_compression else Ok(NOTHING)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

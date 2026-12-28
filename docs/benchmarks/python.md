@@ -69,6 +69,7 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 ## [05]-[BREAKS]
 
 Each row names the production change that turns its cases red and the metric that change moves:
+- `bench_records_faults` `test_accumulated`, `test_accumulated_faults`, `test_completed`: an effect builder or one more pass per result (`wall_ns`, `instructions`)
 - `bench_records_files` `test_record_file_written`: `RecordFile.written` encoding twice, or syncing past the staged file (`written_bytes`)
 - `bench_records_files` `test_record_file_read`: `RecordFile.read` decoding to builtins in place of its typed decoder (`wall_ns`, `alloc_count`)
 - `bench_records_hashes` `test_content_hash`: `content_hash` re-encoding each mapping to order its keys (`wall_ns`, `instructions`)

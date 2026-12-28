@@ -354,7 +354,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def nudge(entry: bpy.types.SceneCompositorEffect, offset: float, /) -> Outcome[Option[str]]:
             return (
                 entry_value(identity, entry, self.stops)
-                .bind(lambda held: converted_value(held, float, self.stops))
+                .bind(lambda held: converted_value(float, self.stops, held))
                 .bind(lambda stops: entered(identity, entry, {self.stops: stops + offset}).map(lambda _: NOTHING))
             )
 

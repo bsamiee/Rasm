@@ -6,7 +6,7 @@ import sys
 import msgspec
 import pytest
 
-from rasm.records.fields import AtLeastOne, Bearing, Count, Finite, Inclination, Name, NonNegative, Percent, Positive, Unit
+from rasm.records.fields import AtLeastOne, Bearing, Count, Finite, Identifier, Inclination, Name, NonNegative, Percent, Positive, Unit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -28,6 +28,7 @@ _SUBNORMAL = sys.float_info.min / 2.0
         (Inclination, (-math.pi / 2.0, 0.0, math.pi / 2.0), (math.nextafter(-math.pi / 2.0, -2.0), math.nextafter(math.pi / 2.0, 2.0), math.inf, math.nan)),
         (Count, (1, 2, 10**9), (0, -1, 1.5)),
         (Name, ("a", " ", "scene_01"), ("",)),
+        (Identifier, ("a", "rim_light2", "x_9"), ("", "Rim", "_rim", "rim_", "rim__light", "9rim", "rim-light", "rim\n", "نور")),
     ],
 )
 def test_domain_meta_bounds_accept_inclusive_limits_and_reject_outside_values(domain: object, accepted: tuple[object, ...], rejected: tuple[object, ...]) -> None:

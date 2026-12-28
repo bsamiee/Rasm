@@ -130,7 +130,7 @@ def rig_frame(
 
         def placed(center: Vector, orientation: Matrix, /) -> Outcome[tuple[Matrix, float]]:
             radius = float(numpy.linalg.norm(numpy.abs(bounds - center[:]).max(axis=0)))
-            return converted_value(radius, Positive, f"{target!r}.bound_box {bounds.tolist()}").map(lambda held: (Matrix.LocRotScale(center[:], orientation, None).freeze(), held))
+            return converted_value(Positive, f"{target!r}.bound_box {bounds.tolist()}", radius).map(lambda held: (Matrix.LocRotScale(center[:], orientation, None).freeze(), held))
 
         return combined(centered(bounds, evaluated, world), axes(world, depsgraph)).bind(placed)
 

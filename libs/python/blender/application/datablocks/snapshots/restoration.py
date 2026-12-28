@@ -158,13 +158,13 @@ def decoded_tree(tree: StoredTree) -> Outcome[NativeTree]:
         subject = rna(descriptor.path)
         match descriptor.prop, value:
             case _ if descriptor.compound:
-                return converted_value(value, StoredTree, subject).bind(compound)
+                return converted_value(StoredTree, subject, value).bind(compound)
             case bpy.types.PointerProperty(), bpy.types.ID() | None:
                 return Ok(value)
             case bpy.types.PointerProperty(), _:
                 return Error(Fault.of(Reason.OUTSIDE, subject, type(value).__name__, member=bpy.types.ID))
             case _:
-                return converted_value(value, Value, subject)
+                return converted_value(Value, subject, value)
 
     def member(
         resolved: Callable[[bpy.types.ID, RnaPath, RnaPath], Option[Descriptor]], name: RnaPath, row: tuple[tuple[object, RnaPath], object]

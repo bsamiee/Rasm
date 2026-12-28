@@ -282,7 +282,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                 return held == os.fsdecode(desired)
             case bpy.types.FloatProperty() as prop, _:
                 return (
-                    converted_value(desired, float | tuple[float, ...], prop)
+                    converted_value(float | tuple[float, ...], prop, desired)
                     .map(lambda number: numpy.array_equal(numpy.asarray(held, numpy.float32).view(numpy.uint32), numpy.asarray(number, numpy.float32).view(numpy.uint32)))
                     .default_value(value=False)
                 )
@@ -303,12 +303,12 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             match self.prop, value:
                 case bpy.types.FloatProperty() as real, _:
                     limits = float_bounds(owner, real)
-                    return converted_value(value, float | tuple[float, ...], real).bind(partial(storable_floats, real, limits=limits)).map(lambda target: target if target.ndim else float(target))
+                    return converted_value(float | tuple[float, ...], real, value).bind(partial(storable_floats, real, limits=limits)).map(lambda target: target if target.ndim else float(target))
                 case bpy.types.IntProperty() as integer, _:
                     bounded = Annotated[int, self.meta]
-                    return converted_value(value, bounded | tuple[bounded, ...], integer)
+                    return converted_value(bounded | tuple[bounded, ...], integer, value)
                 case bpy.types.StringProperty(subtype="BYTE_STRING") as text, str(encoded):
-                    return converted_value(encoded, bytes, text).bind(partial(storable_text, text))
+                    return converted_value(bytes, text, encoded).bind(partial(storable_text, text))
                 case bpy.types.StringProperty() as text, str() | bytes() as content:
                     return storable_text(text, content)
                 case bpy.types.EnumProperty(is_enum_flag=True), tuple(chosen):

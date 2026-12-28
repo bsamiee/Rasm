@@ -204,7 +204,7 @@ def property_identifier(namespace: str, key: str, /) -> str:
 def _field[V](held: idprop.types.IDPropertyGroup, name: str, kind: TypeForm[V], /) -> Option[V]:
     """Returns a stored tag field as kind, Nothing for an absent or invalid field."""
     value: object = held.get(name)
-    return option.of_optional(value).bind(lambda stored: converted_value(stored, kind, name).to_option())
+    return option.of_optional(value).bind(lambda stored: converted_value(kind, name, stored).to_option())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

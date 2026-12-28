@@ -2,7 +2,7 @@
 
 __lazy_modules__ = ("expression",)
 
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Iterable
 from datetime import date
 from enum import StrEnum
 from functools import singledispatch
@@ -15,7 +15,7 @@ import traceback
 from types import FunctionType
 from typing import Final, overload, override
 
-from expression import effect, Error, Ok, Result
+from expression import Error, Ok, Result
 import msgspec
 from typing_extensions import TypeForm
 
@@ -35,6 +35,7 @@ class Reason(StrEnum):
     FAILED = "{subject} failed"
     UNREADABLE = "{subject} is unreadable"
     UNWRITABLE = "{subject} is unwritable"
+    LOCKED = "{subject} is already locked"
 
 
 class _Bounded(reprlib.Repr):
@@ -100,8 +101,12 @@ def shown(value: object, /) -> str:
     return _BOUNDED.repr(value)
 
 
-shown.register(str, str.__str__)
-shown.register(os.PathLike, os.fsdecode)
+def _printable(value: str | os.PathLike[str] | os.PathLike[bytes], /) -> str:
+    """Keeps text and paths as they read, with an escape for each byte of a file name that is no UTF-8, as no log, terminal or JSON file takes it."""
+    return os.fsdecode(value).encode(errors="backslashreplace").decode()
+
+
+shown.register(str | os.PathLike, _printable)
 shown.register(type | FunctionType, lambda value: value.__qualname__)
 shown.register(date, str)
 
@@ -119,23 +124,22 @@ def _references(template: str, name: str, /) -> bool:
 
 def completed[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
     """Reads results up to the first fault, so a lazy source starts no later operation."""
-
-    @effect.result[tuple[T, ...], Faults]()
-    def collect() -> Generator[tuple[T, ...]]:
-        yield tuple(chain.from_iterable(results))
-
-    return collect()
+    held: list[T] = []
+    for result in results:
+        if isinstance(result, Error):
+            return result
+        held.append(result.ok)
+    return Ok(tuple(held))
 
 
 def accumulated[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
     """Reads every result, keeping every fault in input order."""
     held = tuple(results)
-    faults = chain.from_iterable(result.error for result in held if isinstance(result, Error))
-    match next(faults, None):
-        case None:
+    match tuple(chain.from_iterable(result.error for result in held if isinstance(result, Error))):
+        case (first, *rest):
+            return Error((first, *rest))
+        case _:
             return Ok(tuple(result.ok for result in held if isinstance(result, Ok)))
-        case first:
-            return Error((first, *faults))
 
 
 @overload
@@ -158,13 +162,13 @@ def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
     return Ok(value) if isinstance(value, kind) else Error(Fault.of(Reason.OUTSIDE, subject, type(value), member=kind))
 
 
-def converted_value[T](value: object, kind: TypeForm[T], subject: object) -> Outcome[T]:
-    """Returns value converted to a type msgspec reads, `OUTSIDE` fault holding the constraint it failed."""
+def converted_value[T](kind: TypeForm[T], subject: object, value: object, /) -> Outcome[T]:
+    """Returns value converted to a type msgspec reads, `INVALID` fault holding the type or constraint it misses."""
     try:
-        converted: T = msgspec.convert(value, kind)
+        held: T = msgspec.convert(value, kind)
     except msgspec.ValidationError as error:
-        return Error(Fault.of(Reason.OUTSIDE, subject, error, member=kind))
-    return Ok(converted)
+        return Error(Fault.of(Reason.INVALID, subject, error))
+    return Ok(held)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

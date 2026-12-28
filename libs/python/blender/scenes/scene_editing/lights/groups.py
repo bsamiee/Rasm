@@ -186,7 +186,7 @@ def light_groups_assign(call: Call[Assignment]) -> Outcome[Answer]:
     def applied(lights: Grouping, emissive: Grouping, world: Grouping, scope: tuple[bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object, ...]) -> Outcome[Answer]:
         worlds = dict.fromkeys(item for owner in scope if isinstance(owner, bpy.types.Scene | bpy.types.ViewLayer) for item in effective_worlds(owner))
         rules = chain(((lights if isinstance(item.data, bpy.types.Light) else emissive, item) for item in objects_in(scope) if emitting(item)), ((world, item) for item in worlds))
-        shared = converted_value(properties.shared, Name, "Shared Group") if Grouping.SHARED in {lights, emissive, world} else Ok(properties.shared)
+        shared = converted_value(Name, "Shared Group", properties.shared) if Grouping.SHARED in {lights, emissive, world} else Ok(properties.shared)
 
         def assign(name: Name) -> Outcome[Answer]:
             return accumulated(written(holder, ("lightgroup",), group).map(lambda prior: prior.map(lambda _: group)) for rule, holder in rules for group in rule.name_for(holder, name).to_list()).map(
@@ -200,9 +200,9 @@ def light_groups_assign(call: Call[Assignment]) -> Outcome[Answer]:
         return shared.bind(assign)
 
     return combined(
-        converted_value(properties.lights, Grouping, "Light group assignment"),
-        converted_value(properties.emissive, Grouping, "Light group assignment"),
-        converted_value(properties.world, Grouping, "Light group assignment"),
+        converted_value(Grouping, "Light group assignment", properties.lights),
+        converted_value(Grouping, "Light group assignment", properties.emissive),
+        converted_value(Grouping, "Light group assignment", properties.world),
         chosen(properties).bind(lambda scope: scope.owners(call.context)),
     ).bind(applied)
 

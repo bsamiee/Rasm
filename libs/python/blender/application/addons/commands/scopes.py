@@ -34,7 +34,7 @@ def scope_choice(default: type[Scope]) -> bpy.props._PropertyDeferred:
 
 def chosen(form: ScopeForm) -> Outcome[Scope]:
     """Returns the scope a form's choice names, a collection's objects by its name, outside fault for a choice naming no scope."""
-    return converted_value({Case.__struct_config__.tag_field: form.scope, "collection": form.collection}, Scope, form)
+    return converted_value(Scope, form, {Case.__struct_config__.tag_field: form.scope, "collection": form.collection})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
