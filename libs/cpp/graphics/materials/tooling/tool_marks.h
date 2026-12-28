@@ -1076,10 +1076,10 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
             return tool.share * tool.depth() * whole.value > 0.0F ? passed() : before;
         });
         const float width = cut.splinter.x;
-        const float share = cut.splinter.y;
+        const float splintered = cut.splinter.y;
         const auto torn = [&]() __attribute__((always_inline)) {
-            const bool strewn = share < 1.0F;
-            const Dual<2> field = strewn ? undulation(held.stock, run * width, branch(seed, passes.count)) + normal_quantile(share) : Dual<2>(1.0F);
+            const bool strewn = splintered < 1.0F;
+            const Dual<2> field = strewn ? undulation(held.stock, run * width, branch(seed, passes.count)) + normal_quantile(splintered) : Dual<2>(1.0F);
             const Dual<2> opening = strewn ? ramp_form().averaged(field) : field;
             const Dual<2> depth = opening.value <= 0.0F ? Dual<2>()
                                   : met.distinct        ? crowned(1.0F)(met.edge / (opening * width)) * opening
@@ -1148,8 +1148,8 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     const Dual<2> moved = (taken.depth - own.loss).without_unresolved_variance() + marks;
     const Worked_relief relief = scored ? own.relief.marked(own.relief.height + marks, 0.0F, 0.0F, own.scratch, tool.grit.scored().width * metal::sqrt(sinking)) : own.relief;
     const auto face = with<&Abraded::renewed, &Abraded::scattered, &Abraded::crushed>(own, own.renewed * solid, own.scattered * solid, own.crushed * solid).seen(taken);
-    const auto left = [&](const Dual<2> before, const Dual<2> hidden, const float share) {
-        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(before + moved * share, hidden.variance, hidden.slope_covariance);
+    const auto left = [&](const Dual<2> before, const Dual<2> hidden, const float portion) {
+        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(before + moved * portion, hidden.variance, hidden.slope_covariance);
     };
     return relief.left(held).with<&Surface_state::surface, &Surface_state::wear, &Surface_state::leveled, &Surface_state::height, &Surface_state::coat>(
         face.finished(held.surface, scratches, held.site),
