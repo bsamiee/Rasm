@@ -31,7 +31,7 @@ internal enum ShaderFunction {
     ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray, ImagingPresentFragment, ImagingPresentPlacedVertex,
     ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal, ImagingReferencePicture,
     ImagingResidualRestored, ImagingSelectiveGrade, ImagingSharpen, ImagingToneCurveLogarithmic, ImagingToneCurveNeutral, ImagingToneCurveRational, ImagingToneCurveSegmented,
-    ImagingToneCurveSigmoid, ImagingTransfer, ImagingUnpremultiplied, ImagingWarp, ImagingWarpPlaces, PopulationRelax,
+    ImagingToneCurveSigmoid, ImagingTransfer, ImagingUnpremultiplied, PopulationRelax,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

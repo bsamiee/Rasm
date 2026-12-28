@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Properties;
@@ -42,6 +43,12 @@ public closed record SortOrder {
         [Range(0f, 1f)] public float Share { get; init; } = 1f;
 
         public HashSeed Seed { get; init; }
+
+        [Description("First pixel of the picture in the whole one, from whose corner lines and runs count")]
+        public Point Origin { get; init; }
+
+        [Description("Gives the way from each pixel to the one it takes, in pixels right and down, in place of the sorted picture")]
+        public bool Moves { get; init; }
 
         [Description("Where pixels may move, in red. Everywhere when empty")]
         public Option<Picture> Within { get; init; }
@@ -97,9 +104,17 @@ public sealed record PixelSort(
 
     public int Seed { get; init; }
 
+    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Runs(context)).ToOption());
+
+    [Description("The moves of the sort as a map, so a chain of warps with a sort in it reads the picture once, and the planes of the scene go along")]
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Some<EffectResult>(new Picture.Sorted(input, new SortOrder.Spans(Key, context.Encoding, Low, High) {
-            Stops = Stops, Heading = Heading, Descending = Descending, Jitter = Jitter, Raggedness = Raggedness, Share = Share, Seed = context.Seeded(Seed),
-            Length = Length.Map(length => int.Max(2, (int)double.Round(length.Pixels(context.Extent), MidpointRounding.ToEven))).IfNone(0),
-        }));
+        => new Warp(new WarpMap.Offsets(new Picture.Sorted(input, Runs(context)), Matrix4x4.CreateScale(1f / context.Extent.ShortSide) with { M33 = 0f }) { Sampling = Sampling.Nearest }) {
+            Sampler = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp),
+        }.Result;
+
+    private SortOrder.Spans Runs(EffectContext context)
+        => new(Key, context.Encoding, Low, High) {
+            Stops = Stops, Heading = Heading, Descending = Descending, Jitter = Jitter, Raggedness = Raggedness, Share = Share, Seed = context.Seeded(Seed), Origin = context.Origin, Moves = true,
+            Length = Length.Map(length => int.Max(2, (int)double.Round(length.Pixels(context.Canvas), MidpointRounding.ToEven))).IfNone(0),
+        };
 }

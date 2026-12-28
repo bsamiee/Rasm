@@ -33,8 +33,12 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
 
     public EffectNeeds Needs => Shake is { Still: true } or { Rate: 0f, Sway: 0f } ? EffectNeeds.None : Shake.Clock.Needs;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        PixelExtent extent = context.Extent;
+    public Option<EffectReach> Reach(EffectContext context) => Moving(context).Reach(context);
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Moving(context).Result;
+
+    private Warp Moving(EffectContext context) {
+        PixelExtent extent = context.Canvas;
         double start = Shake.Clock.At(context).Held.TotalSeconds;
         double open = Shutter.Seconds.TotalSeconds + Shutter.Read;
         bool swept = (Travel, Turn, Zoom) != (Vector2.Zero, Angle.Zero, 1f) || (!Shake.Still && open > 0d);
@@ -43,7 +47,7 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
             Matrix4x4 moved = Back(Travel * (float)share, (float)((double)Turn.Radians * share), new Vector2(float.Pow(Zoom, (float)share)), Vector2.Zero)
                 * (Shake.Still ? rest : Shake.At(start + seconds, context.Seeded(Shake.Seed), extent) * rest);
             return moved.IsIdentity ? [] : [new WarpMap.Homography(moved)];
-        }) with { Sampler = Sampler }).Result;
+        }) with { Sampler = Sampler }).In(context);
 
         Matrix4x4 Back(Vector2 offset, float turn, Vector2 scale, Vector2 skew) {
             Vector2 pivot = extent.Point(Pivot.Vector);
@@ -93,20 +97,25 @@ public sealed record CornerPin : IEffect<CornerPin> {
     [Description("Corners of each plane in the picture as shares of it, four at a time around from the top left. They can lie outside it, and planes that share two meet without a seam")]
     public Seq<Vector2> Taken { get; init; } = s_frame;
     [Description("Where the result shows those corners")] public Seq<Vector2> Shown { get; init; } = s_frame;
+    [Description("Sides of a plane that show. One whose corners go round the other way is seen from behind, as the back of a page that turns")] public WarpSides Sides { get; init; }
     public Sampler Sampler { get; init; } = Sampler.Default;
 
     public static CornerPin Default { get; } = new() { Taken = [new(0.055f, 0f), new(0.945f, 0f), Vector2.One, Vector2.UnitY] };
 
     public bool Idle => Taken == Shown;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+    public Option<EffectReach> Reach(EffectContext context) => Moving(context).ToOption().Bind(warp => warp.Reach(context));
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Moving(context).Map(static warp => warp.Result);
+
+    private Fin<Warp> Moving(EffectContext context) {
         return from paired in Fault.Unless(!Taken.IsEmpty && Taken.Count % 4 is 0 && Taken.Count == Shown.Count, ImagingReason.Miscounted, (Taken.Count, Shown.Count))
                from planes in toSeq(Range(0, Taken.Count / 4)).Traverse(plane => (Quad(Shown, plane), Quad(Taken, plane))
                    .Apply(static (shown, taken) => (Onto: shown.Inverse, Taken: taken.Homography))).As()
-               select new Warp(planes is [var only] ? new WarpMap.Homography(only.Onto * only.Taken) : new WarpMap.Faces(planes)) { Sampler = Sampler }.Result;
+               select new Warp(planes is [var only] ? new WarpMap.Homography(only.Onto * only.Taken) : new WarpMap.Faces(planes)) { Sampler = Sampler, Sides = Sides }.In(context);
 
         Fin<FrameQuad> Quad(Seq<Vector2> corners, int plane)
-            => corners.Skip(4 * plane).Map(context.Extent.Point).Strict() is [var topLeft, var topRight, var bottomRight, var bottomLeft, ..]
+            => corners.Skip(4 * plane).Map(context.Canvas.Point).Strict() is [var topLeft, var topRight, var bottomRight, var bottomLeft, ..]
                 ? FrameQuad.Validated(topLeft, topRight, bottomRight, bottomLeft)
                 : Fault.Of(ImagingReason.Miscounted, corners.Count);
     }

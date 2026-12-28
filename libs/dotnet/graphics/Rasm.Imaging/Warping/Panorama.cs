@@ -20,8 +20,12 @@ public sealed record Panorama : IEffect<Panorama> {
 
     public static Panorama Default { get; } = new() { Heading = Angle.FromDegrees(5) };
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => (from camera in context.Camera
+    public Option<EffectReach> Reach(EffectContext context) => Moving(context).ToOption().Bind(warp => warp.IfNone(Warp.Unmoved).Reach(context));
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Moving(context).Map(static moved => moved.Bind(static warp => warp.Result));
+
+    private Fin<Option<Warp>> Moving(EffectContext context)
+        => (from camera in context.WholeView.ToOption()
             from rendering in camera.Rectilinear
             where Output is not PanoramaProjection.Rectilinear || (Heading, Elevation, Roll) != (Angle.Zero, Angle.Zero, Angle.Zero)
             select (Camera: camera, Rendering: rendering))
@@ -29,8 +33,8 @@ public sealed record Panorama : IEffect<Panorama> {
                 Vector3 up = Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(view.Camera.Orientation));
                 Quaternion turn = new PanoramaView(Heading, Elevation, Roll).Rotation;
                 Quaternion level = Quaternion.CreateFromYawPitchRoll(0f, float.Atan2(-up.Z, float.Hypot(up.X, up.Y)), float.Atan2(up.X, up.Y));
-                return new Warp(new WarpMap.Lens(shown, view.Rendering, Quaternion.Conjugate(shown.Upright ? turn * level : turn))) { Sampler = Sampler }.Result;
-            })).As().Map(static found => found.Flatten());
+                return new Warp(new WarpMap.Lens(shown, view.Rendering, Quaternion.Conjugate(shown.Upright ? turn * level : turn))) { Sampler = Sampler }.In(context);
+            })).As();
 }
 
 public closed record PanoramaProjection {

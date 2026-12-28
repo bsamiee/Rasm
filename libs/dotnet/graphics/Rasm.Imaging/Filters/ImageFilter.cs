@@ -71,6 +71,8 @@ public closed record ImageFilter {
         [Description("Averages the four lanes apart, as light that covers nothing needs. Pictures of numbers always are")] public bool Apart { get; init; }
     }
     public sealed record Residual(Picture Reference, Picture Estimate) : ImageFilter;
+    [Description("Places of the picture that maps read, as shares of it downward and past its edges, for a chain that goes on from them")]
+    public sealed record Traced(Warp Warp) : ImageFilter;
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
     public sealed record NormalScores : ImageFilter;
@@ -150,7 +152,9 @@ public closed record ImageFilter {
         [Description("What lies beyond the picture. Left out of the mean where unset")] public Option<WrapMode> Border { get; init; }
     }
     [Description("Moves that strokes of a brush lay over a picture, in short sides right and down. The picture itself tells its size alone")]
-    public sealed record Brushwork(Seq<LiquifyStroke> Strokes) : ImageFilter;
+    public sealed record Brushwork(Seq<LiquifyStroke> Strokes) : ImageFilter {
+        [Description("Whole picture the strokes were laid on, where this is a part of it")] public Option<PixelExtent> Canvas { get; init; }
+    }
     [Description("A picture photographed on film, and shown")]
     public sealed record Photographed(FilmPhotograph Film, FilmRun Run, Gamut Working) : ImageFilter {
         [Description("What the film is exposed to")] public FilmLight Light { get; init; } = new FilmLight.Color();

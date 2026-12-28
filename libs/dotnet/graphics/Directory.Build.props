@@ -60,6 +60,8 @@
         <RecordEnumeration Include="Rasm.Imaging.Pixels.Sampling" Declaration="metal_sampling_code" />
         <RecordEnumeration Include="Rasm.Imaging.Pixels.TextureScalar" Declaration="texture_scalar" />
         <RecordEnumeration Include="Rasm.Imaging.Pixels.WrapMode" Declaration="metal_wrap_mode_code" />
+        <RecordEnumeration Include="Rasm.Imaging.Warping.PolarUnrolling" Declaration="warp_unrolling" />
+        <RecordEnumeration Include="Rasm.Imaging.Warping.WarpSides" Declaration="warp_sides" />
         <RecordEnumeration Include="Rasm.Imaging.VectorCap" Declaration="vector_cap" />
         <RecordEnumeration Include="Rasm.Imaging.VectorFillRule" Declaration="vector_fill_rule" />
         <RecordEnumeration Include="Rasm.Imaging.VectorJoin" Declaration="vector_join" />

@@ -177,6 +177,6 @@ public sealed record Glitch(
            let damaged = context.Field(signal)
            select Some<EffectResult>(new EffectResult.Replacement(transfer is Transfer.Linear ? damaged : context.Encoded(new Picture.Point(damaged, transfer.Decode))) {
                Moves = Some(new Warp(new WarpMap.Offsets(context.Field(signal with { Moves = true }),
-                   new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f, M34 = 1f })) { Sampler = new(Sampling.Nearest, Wrap, Wrap) }).Filter(_ => Moves),
+                   new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f, M34 = 1f }) { Sampling = Sampling.Nearest }) { Sampler = new(Sampling.Nearest, Wrap, Wrap) }).Filter(_ => Moves),
            });
 }

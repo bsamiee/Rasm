@@ -8,6 +8,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
 using Rasm.Traversals;
 
 namespace Rasm.Imaging.Effects;
@@ -15,7 +16,7 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("A step that can read around each pixel: a filter, a rounding to fewer levels or colors, or what is drawn over a picture")]
-public readonly union PictureStep(ImageFilter, QuantizationScheme, ProceduralField);
+public readonly union PictureStep(ImageFilter, QuantizationScheme, ProceduralField, SortOrder);
 
 public sealed record EffectReach(
     [property: Description("Pixels read on every side of one")] int Pixels,
