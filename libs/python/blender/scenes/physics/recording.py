@@ -455,6 +455,8 @@ def _starts(scene: bpy.types.Scene, objects: tuple[bpy.types.Object, ...], span:
                     yield from unbaked(surface.point_cache for surface in surfaces)
                 case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings(has_cache_baked_data=False) as domain):
                     yield domain.cache_frame_start
+                case _:
+                    pass
     for item in zones:
         yield scene.frame_start
         yield from (bake.frame_start for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) for bake in modifier.bakes if bake.use_custom_simulation_frame_range)
@@ -521,7 +523,7 @@ def _cut(mesh: bpy.types.Mesh, placement: Matrix, box: Box, /) -> tuple[NDArray[
 
 
 def _three(values: Color | Vector | NDArray[numpy.float64] | PropertyArray[float], /) -> tuple[float, float, float]:
-    x, y, z = map(float, values)
+    x, y, z = map(float, values[:])
     return x, y, z
 
 
