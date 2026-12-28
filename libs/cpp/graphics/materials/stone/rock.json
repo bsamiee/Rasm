@@ -1228,10 +1228,20 @@
         },
         "travertine_abbasabad": {
             "base": "travertine_classico",
-            "source": "Pale dense travertine of Abbasabad, Mahallat. Sellers give 1 to 3 % porosity, below the classico, and no measured fabric was found, so shares and colors are estimates",
+            "source": "Pale dense travertine of Abbasabad, Mahallat. Pores that water reaches take 4.5 to 4.9 % of it, Salt crystallization of twelve Iranian travertines 2017, studies/evidence/masonry/stone.md, and as much again lies closed, which the beds here leave out. No measured fabric was found, so shares and colors are estimates",
             "slabs": { "place": [57.0, 1.0, 4.0] },
             "minerals": { "calcite": { "body": { "color": [0.7, 0.62, 0.5] } }, "ochre": { "body": { "color": [0.5, 0.38, 0.24] } }, "clay": { "body": { "color": [0.56, 0.49, 0.39] } }, "spar": { "body": { "color": [0.84, 0.79, 0.7] } } },
-            "strata": { "crust": { "share": 12.0 }, "shrub": { "share": 2.0 }, "micrite": { "share": 6.0 }, "bubble": { "share": 0.5 }, "radial": { "share": 5.0 }, "reed": { "share": 0.2 }, "algae": { "share": 0.5 } },
+            "strata": {
+                "crust": { "share": 12.0, "porosity": 0.04 },
+                "shrub": { "share": 2.0, "porosity": 0.045 },
+                "micrite": { "share": 6.0, "porosity": 0.032 },
+                "bubble": { "share": 0.5, "porosity": 0.08 },
+                "radial": { "share": 5.0, "porosity": 0.064 },
+                "reed": { "share": 0.2, "porosity": 0.032 },
+                "algae": { "share": 0.5, "porosity": 0.032 },
+                "wavy": { "porosity": 0.08 },
+                "mud": { "porosity": 0.032 }
+            },
             "inclusions": { "fenestrae": { "bodies": { "volume": 0.00311 } } }
         },
         "tufa": {
@@ -1316,6 +1326,54 @@
                         { "stratum": "shelly", "content": 1.8 },
                         { "stratum": "lime mud", "content": 0.5 }
                     ]
+                }
+            ]
+        },
+        "limestone_crinoidal": {
+            "source": "Crinoidal limestone, stems and loose rings filling over half of it, which is what makes an encrinite, in a softer lime mud with clay. Stems 4.0 to 12.4 mm wide as measured in Mississippi Geology 16, no. 2, plate 6. Colors mixed from measured mineral spectra, USGS splib06a. Share of clay, pores of the mud, middles of the rings and the rest are designed",
+            "layering": { "beds": { "thickness": 0.15, "variation": 0.6, "correlation": 0.2, "extent": 30.0, "doublings": 3, "seed": 5 }, "attitude": { "lean": 1.5708 }, "seed": 53 },
+            "minerals": [
+                { "name": "mud", "body": { "base": "dense", "color": [0.627, 0.545, 0.43], "hardness": 0.3 } },
+                { "name": "clay", "body": { "base": "dense", "color": [0.297, 0.216, 0.13], "hardness": 0.2 }, "gathering": 1.0 },
+                { "name": "crinoid", "body": { "base": "clouded_calcite", "color": [0.721, 0.652, 0.557] } }
+            ],
+            "mottle": { "size": 0.03, "stretch": 2.0, "contrast": 0.5, "hurst": 0.6 },
+            "strata": [{ "name": "packstone", "share": 1.0, "content": [0.2, 0.0, 0.0], "grain": "micrite", "porosity": 0.1 }],
+            "inclusions": [
+                {
+                    "name": "rings",
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.008, "passing": 1.0 },
+                                { "opening": 0.003, "passing": 0.6 },
+                                { "opening": 0.0008, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "flatness": 0.8, "flatness_spread": 0.15, "elongation": 0.95, "roundness": 1.0, "raggedness": 0.03, "fraying": 0.574, "wall": 0.6 },
+                        "volume": 0.42,
+                        "film": 0.0002,
+                        "alignment": 0.5
+                    },
+                    "mineral": "crinoid",
+                    "concentration": 0.95
+                },
+                {
+                    "name": "stems",
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0124, "passing": 1.0 },
+                                { "opening": 0.004, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "flatness": 0.95, "elongation": 0.2, "roundness": 0.6, "raggedness": 0.02, "fraying": 0.574 },
+                        "volume": 0.15,
+                        "film": 0.0005,
+                        "alignment": 1.0
+                    },
+                    "mineral": "crinoid",
+                    "concentration": 0.95
                 }
             ]
         },
@@ -1421,7 +1479,7 @@
         },
         "onyx_amber": {
             "base": "onyx",
-            "source": "The onyx with iron, gathered at a few contacts beside white and clear bands, and healed cracks that step the bands and stain the stone beside them. Colors, crack spacing and the step are estimates",
+            "source": "The onyx with iron, gathered at a few contacts beside white and clear bands, and healed cracks that step the bands and stain the stone beside them. Colors, crack spacing and the step are estimates. Pores that water reaches take 1.77 % of the red onyx of Dastjerd, Azarshahr, Salt crystallization of twelve Iranian travertines 2017",
             "slabs": { "place": [5.0, 8.0, 2.0] },
             "veins": [
                 {
@@ -1453,11 +1511,12 @@
             "partings": [
                 { "name": "break in growth", "mineral": "iron" },
                 { "name": "white", "seam": { "thickness": 0.0025, "occupancy": 0.12, "reach": 0.1, "swelling": 2.0, "gradation": 0.004, "contact": "bed" }, "mineral": "milk" }
-            ]
+            ],
+            "strata": { "fringe": { "porosity": 0.018 }, "banded": { "porosity": 0.018 }, "milky": { "porosity": 0.018 }, "botryoidal": { "porosity": 0.018 } }
         },
         "onyx_green": {
             "base": "onyx",
-            "source": "Green onyx of Turan Posht, Yazd (trade name and place alone, no measured fabric found). Colors and band widths are estimates",
+            "source": "Green onyx of Turan Posht, Yazd (trade name and place alone, no measured fabric found). Colors and band widths are estimates. Pores that water reaches take 0.54 % of the green onyx of Dastjerd, Azarshahr, Salt crystallization of twelve Iranian travertines 2017",
             "slabs": { "place": [83.0, 2.0, 5.0] },
             "veins": [
                 {
@@ -1474,7 +1533,8 @@
                 "blue": { "name": "iron", "body": { "color": [0.42, 0.2, 0.06], "free_path": [0.004, 0.002, 0.0009] }, "beds": { "contrast": 1.8, "coherence": 0.3 } },
                 "milk": { "body": { "color": [0.8, 0.85, 0.74] } }
             },
-            "partings": [{ "name": "break in growth", "seam": { "thickness": 0.0009, "occupancy": 0.4 }, "mineral": "iron" }]
+            "partings": [{ "name": "break in growth", "seam": { "thickness": 0.0009, "occupancy": 0.4 }, "mineral": "iron" }],
+            "strata": { "banded": { "porosity": 0.005 }, "milky": { "porosity": 0.015 } }
         },
         "onyx_gold_veined": {
             "base": "onyx",
@@ -2039,6 +2099,26 @@
                 { "stage": "material_dressing", "base": "split", "depth": 0.0 },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.16, 0.16, 0.16] } } },
                 { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.29, 0.27, 0.24] } } }, "joint": { "recess": 0.004, "splay": 0.0, "hollow": -0.004 }, "smear": 0.12 }
+            ]
+        },
+        "crinoidal_ledge": {
+            "width": 0.3,
+            "source": "A century of rain on a ledge, 25 storms a year, studies/materials.md, What one storm takes",
+            "synonyms": ["encrinite", "weathered crinoidal limestone", "sea lily limestone"],
+            "stages": [
+                { "stage": "material_rock", "base": "limestone_crinoidal" },
+                { "stage": "material_weathering", "base": "rain_worn_stone", "weather": { "storm": { "storms": 2500.0 } } }
+            ]
+        },
+        "travertine_dado": {
+            "width": 2.4,
+            "source": "Slabs of one block opened like a book, so every second joint is a mirror line. Slab size and joint are estimates",
+            "synonyms": ["ezareh", "matched slabs", "bookmatched travertine", "ازاره"],
+            "stages": [
+                { "stage": "material_units", "base": "ashlar", "bond": "stack", "size": [0.799, 1.199], "joint": [0.001, 0.001], "cut": [0.0, 0.0, 0.0], "turns": 1 },
+                { "stage": "material_rock", "base": "travertine_abbasabad", "slabs": { "base": "bookmatched", "extent": [0.8, 1.2], "place": [57.0, 1.0, 4.0] } },
+                { "stage": "material_abrasion", "base": "honed" },
+                { "stage": "material_pointing", "base": "gypsum" }
             ]
         }
     }
