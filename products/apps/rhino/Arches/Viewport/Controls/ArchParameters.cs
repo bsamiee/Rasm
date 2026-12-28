@@ -307,15 +307,38 @@ internal static class ArchParameters {
     public static Seq<(Property<ArchState, double> Span, Property<ArchState, double> Heading)> Feet { get; } =
         [(Span, Heading), (BothFeet, Headed(0.5)), (Spanned(1d), Headed(1d))];
 
+    public static Property<ArchState, double> Ramp { get; } = Length(
+        Property.Of(static (ArchState state) => state.Ramp, static (state, ramp) => state.Shaped(state.Arch.Shape with { Slope = ramp / state.Span })) with {
+            Help = "Height of the right foot above the left. A negative length lifts the left foot",
+        },
+        static _ => Scale.Length.Within(0d, s_maximumDistance) with { Signed = true, Detents = [new(0d, "Feet level")] });
+
+    internal static Property<ArchState, double> Springing(bool left) {
+        double Height(ArchState state, bool start) => state.Arch.Stilt + double.Max(0d, start ? -state.Ramp : state.Ramp);
+        return Own(Length(new Property<ArchState, double>(new Key.Position(left ? 0u : 1u).Under(Ramp.Key), left ? "Left foot" : "Right foot", state => Height(state, left)) {
+            Write = Some<Func<ArchState, double, Fin<ArchState>>>((state, height) => {
+                double still = Height(state, !left);
+                return state.Fitted(state.Arch with {
+                    Shape = state.Arch.Shape with { Slope = (left ? still - height : height - still) / state.Span },
+                    Stilt = double.Min(still, height),
+                });
+            }),
+        }, state => Scale.Length.Above(Limit.Of(0d, ArchReason.FeetSunk)) with {
+            Detents = new Detent(Height(state, !left), "Feet level").Cons(Courses(state)),
+        }));
+    }
+
+    private static Seq<Detent> Courses(ArchState state) => state.CourseMarks.Map(static at => new Detent(at, "Wall course"));
+
     public static Property<ArchState, double> Stilt { get; } = Length(
         Property.Of(static (ArchState state) => state.Arch.Stilt, static (state, stilt) => state.Fitted(state.Arch with { Stilt = stilt })) with {
             Key = new Key.Named("SideHeight"),
             Name = "Side height",
-            Help = "Height of the straight sides, from the floor to the feet of the arch",
+            Help = "Height from the floor to the lower foot",
         },
         static state => Scale.Length.Above(Limit.Of(0d, ArchReason.FeetSunk)) with {
             Detents = new Detent(0d, "On the floor")
-                .Cons(Shared(state, "Feet of {0}", other => other.Stilt > 0d ? (other.Facing.Origin - state.Arch.Span.Frame.Origin) * state.Arch.Up : 0d)),
+                .Cons(Courses(state) + Shared(state, "Feet of {0}", other => other.Stilt > 0d ? (other.Foot(other.Ramp >= 0d) - state.Arch.Span.Frame.Origin) * state.Arch.Up : 0d)),
         });
 
     public static Property<ArchState, double> Tilt { get; } = Own(Ruled(
@@ -375,7 +398,9 @@ internal static class ArchParameters {
 
     // --- [STONES]
 
-    public static double Around(ArchState state) => 2d * state.Arch.Shape.Profile.Bedding.Length * state.Span;
+    public static double Around(ArchState state) => state.Arch.Shape.Profile.Bedding.TotalLength * state.Span;
+
+    private static double Available(ArchState state) => state.Arch.Section.Map(section => section.Available * state.Span).IfNone(() => Around(state));
 
     private static Limit Widest(ArchState state, double taper) {
         double thickest = double.Min(state.Arch.Shape.Profile.Thickest * state.Span, s_maximumDistance);
@@ -409,7 +434,7 @@ internal static class ArchParameters {
         static state => Stones(state, state.Stone));
 
     private static Scale Stones(ArchState state, ArchRing ring) {
-        double fits = double.Floor(Around(state) / double.Max(Thinnest(state), 2.5 * ring.Joint));
+        double fits = double.Floor(Available(state) / double.Max(Thinnest(state), 2.5 * ring.Joint));
         return (ring.Keystone
             ? Scale.Count.Within(Limit.Of(3d, MasonryReason.KeystoneAlone),
                 Limit.Of(double.Clamp(2d * double.Floor((fits - 1d) / 2d) + 1d, 3d, ArchRing.MaximumStones), MasonryReason.StonesThin)) with { Step = 2d }
@@ -418,16 +443,39 @@ internal static class ArchParameters {
 
     public static Property<ArchState, double> Joint { get; } = Length(
         Stone(static ring => ring.Joint),
-        static state => Scale.Length.Within(0d, Limit.Of(Around(state) / (2.5 * state.Stone.Count), MasonryReason.JointsWide)));
+        static state => Scale.Length.Within(0d, Limit.Of(Available(state) / (2.5 * state.Stone.Count), MasonryReason.JointsWide)));
 
     // --- [RINGS]
 
     private static double Thinnest(ArchState state) => 0.05 * state.Metre;
 
+    internal static Property<ArchState, double> OrderDepth(int index)
+        => Length(new Property<ArchState, double>(new Key.Ordinal((uint)index).Under(Depth.Key), LocalText.Of("Order {0}", LocalText.Culture.Figure(index + 1)).Local,
+            state => state.Arch.Ring.Bind(ring => ring.Orders.At(index).Map(order => order.Depth.IfNone(ring.Depth)))) {
+            Help = "Depth to the back of this order. Set it to the full depth to follow the arch",
+            Write = Some<Func<ArchState, double, Fin<ArchState>>>((state, depth) => state.Fitted(state.Arch with {
+                Ring = state.Arch.Ring.Map(ring => ring with {
+                    Orders = ring.Orders.Map((order, place) =>
+                    place == index ? order with { Depth = Some(depth).Filter(value => value < ring.Depth) } : order).Strict()
+                }),
+            })),
+        }, state => Scale.Length.Within(Limit.Of(0d, ArchReason.DepthClosed) with { Excluded = true }, Limit.Of(state.Depth, ArchReason.OrdersDeep)) with {
+            Detents = [new(state.Depth, "Full depth")],
+        });
+
+    private static Seq<ArchOrder> Orders(ArchRing ring, RingOrders orders) {
+        Seq<ArchOrder> laid = orders.Laid;
+        return laid.Map((order, index) => {
+            bool Same(ArchOrder other) => other.Kind with { Projection = order.Kind.Projection } == order.Kind;
+            int prior = laid.Take(index).Filter(Same).Count;
+            return order with { Depth = ring.Orders.Filter(Same).At(prior).Bind(static held => held.Depth) };
+        }).Strict();
+    }
+
     private static Property<ArchState, T> Laid<T>(Expression<Func<RingOrders, T>> member, bool pulled = false) where T : notnull
         => Property.Of(member).Under<ArchState>(static state => state.Arch.Ring.Map(RingOrders.Of),
             (state, orders) => state.Fitted(state.Arch with {
-                Ring = state.Arch.Ring.Map(ring => ring with { Orders = orders.Laid, Crown = pulled ? RingOrders.Thickness(ring, orders.Laid) : ring.Crown }),
+                Ring = state.Arch.Ring.Map(ring => ring with { Orders = Orders(ring, orders), Crown = pulled ? RingOrders.Thickness(ring, orders.Laid) : ring.Crown }),
             }));
 
     [Description("A count of orders as it is pulled out of a ring, which grows by bricks as thick as it has. A typed count shares out the thickness the ring has")]
@@ -480,7 +528,10 @@ internal static class ArchParameters {
     }
 
     public static Property<ArchState, double> CourseHeight { get; } = Length(Stone(static ring => ring.CourseHeight), static state =>
-        Scale.Length.Above(0d) with { Detents = [new(0d, "None"), new(Around(state) / state.Stone.Count, "As thick as a stone")] });
+        Scale.Length.Above(0d) with {
+            Detents = [new(0d, "None"), new(Around(state) / state.Stone.Count, "As thick as a stone"),
+            .. state.Courses.Map(static course => new Detent(double.Abs(course.Pitch), "Wall course")).ToSeq()]
+        });
 
     public static Property<ArchState, bool> JambsFollow { get; } = Stone(static ring => ring.JambsFollow);
 

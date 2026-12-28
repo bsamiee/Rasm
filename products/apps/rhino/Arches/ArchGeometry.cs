@@ -106,7 +106,7 @@ internal static class ArchGeometry {
 
     private static IO<Curve> SoffitOf(Conditions conditions, Arch arch) {
         IO<Curve> profile = Soffit(conditions, arch);
-        return arch.Stilt > 0d
+        return arch.Springing > 0d
             ? Scopes.Acquired(profile).Bind(curve =>
                 new CurveCombination.Chained { From = arch.Span.Start, To = arch.Span.End, PreserveDirection = true }.Single(conditions, [curve])).Bracket()
             : profile;
@@ -116,6 +116,12 @@ internal static class ArchGeometry {
         (Rhino.Geometry.Plane frame, double span) = (arch.Facing, arch.Length);
         Point3d At(Complex at) => frame.PointAt(at.Real * span, at.Imaginary * span);
         return arch.Shape.Profile.Line switch {
+            ProfileLine.Ramp ramp => Scopes.Acquired(Soffit(conditions, arch with { Shape = arch.Shape with { Slope = 0d }, Stilt = arch.Springing }))
+                .Bind(curve => Scopes.Transfer(Calls.Of<Curve>(() => curve.ToNurbsCurve()), spline => {
+                    Transform shear = Transform.PlaneToPlane(Rhino.Geometry.Plane.WorldXY, frame) * (Transform.Identity with { M10 = ramp.Slope })
+                        * Transform.PlaneToPlane(frame, Rhino.Geometry.Plane.WorldXY);
+                    return Calls.Accepted(() => spline.Transform(shear)).Map(_ => spline);
+                })).Bracket(),
             ProfileLine.Struck struck => struck.Whole.Match(
                 Some: whole => new CurveForm.Placed(whole) { Scale = span }.Run(conditions, frame),
                 None: () => IO.lift(struck.Half.Mirrored(Complex.Zero, Complex.ImaginaryOne)).Bind(opposite => Joined(
@@ -211,12 +217,13 @@ internal static class ArchGeometry {
            select new Shapes<Brep>(voids);
 
     [Description("What the arch leaves on a wall for whoever lays its bricks. The axes take meters into the model, z into the wall")]
-    public static Fin<Placed<MasonryOpening>> Lining(Conditions conditions, Arch bay, uint work, double metres) {
+    public static Fin<Placed<MasonryOpening>> Lining(Conditions conditions, Arch bay, Seq<ArchStone> stones, uint work, double metres) {
         (double tolerance, double scale) = (conditions.Tolerances.Absolute, bay.Length * metres);
         return from face in Opening(tolerance / bay.Length, bay, bay.Floor)
-               from stones in bay.Ring.IsSome ? ArchStone.Of(bay, tolerance) : Seq<ArchStone>()
                select new Placed<MasonryOpening>(bay.Facing.Origin, bay.Facing.XAxis / metres, bay.Up / metres, bay.Inward / metres, new MasonryOpening(face.Placed(0d, scale)) {
                    Back = Conversions.Present(!bay.Ring.ForAll(static ring => ring.Square), bay.Splayed(face, bay.Depth).Placed(0d, scale)),
+                   Span = scale,
+                   Ends = bay.Ends.Scaled(metres),
                    Depth = bay.Depth * metres,
                    Units = stones.Map(stone => stone.Unit.Placed(0d, scale) with { Work = work }).Strict(),
                });

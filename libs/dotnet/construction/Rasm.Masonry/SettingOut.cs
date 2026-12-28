@@ -74,6 +74,18 @@ internal static class SettingOut {
 
     // --- [MARKS]
 
+    [Description("The plumb ordinates of the original line transferred to the line between the springings")]
+    public static Seq<Mark> Ramp(ArchProfile profile) {
+        ProfileLine line = profile.Line;
+        Seq<double> stations = toSeq(Generate.LinearSpaced(13, 0d, 2d).Concat(line.Stations).Concat(line.Stations.Map(static at => 2d - at)).Distinct().Order());
+        return [
+            new Mark.Trace(line.At(0d), line.At(2d)) { Line = MarkLine.Guide, Whole = true },
+            new Mark.Trace(line.Level.Sampled()) { Line = MarkLine.Extension, Whole = true },
+            .. profile.Enclosing.Map<Mark>(static enclosing => new Mark.Trace(enclosing.Sampled()) { Line = MarkLine.Guide, Whole = true }).ToSeq(),
+            .. stations.Map(line.At).Map<Mark>(at => new Mark.Trace(ProfileLine.Inclined(at.Real, line.Slope), at) { Whole = true, Minor = true }),
+        ];
+    }
+
     public static Seq<Complex> Arc(PlanarCircle circle, double from, double to)
         => toSeq(Generate.LinearSpacedMap(49, from, to, angle => circle.Center + Complex.FromPolarCoordinates(circle.Radius, angle)));
 
@@ -144,7 +156,7 @@ internal static class SettingOut {
 
     public static Seq<Mark> Chain(ArchProfile profile)
         => [new Mark.Trace(profile.Line.Sampled().Map(Complex.Conjugate).Strict())
-            { Line = MarkLine.Chain, Subject = MarkSubject.Chain, Stated = 2d * profile.Line.Length, Whole = true }];
+            { Line = MarkLine.Chain, Subject = MarkSubject.Chain, Stated = profile.Line.TotalLength, Whole = true }];
 
     public static Seq<Mark> Strings(ArchProfile profile) {
         Complex tip = new(0d, 2d * profile.Rise);

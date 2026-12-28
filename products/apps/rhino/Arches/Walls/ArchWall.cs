@@ -5,6 +5,7 @@ using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using Rasm.Masonry;
 using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.PlugIns.Input;
@@ -17,14 +18,21 @@ namespace Arches.Walls;
 
 [Description("The wall an arch stands in, measured around it: how high it goes over each part of the opening, and how thick it is there")]
 internal sealed record ArchWall(double Top, double Depth) {
+    private static readonly DictionaryCodec<Seq<Placed<double>>> s_courses = DictionaryCodec.Placed<double>("WallCourses", version: 1);
+
+    internal Seq<Placed<double>> Courses { get; init; }
+
+    internal static Seq<Placed<double>> CoursesOf(RhinoObject wall) => s_courses.Read(wall).ToOption().Flatten().IfNone([]);
+
     public Option<double> CrestElevation { get; init; }
     public Seq<(double Across, double CrestElevation, double Depth)> Stations { get; init; }
     public Seq<Option<ArchWall>> Bays { get; init; }
 
-    public Option<ArchWall> AtBay(int index) => index < 0 ? None : Bays.IsEmpty ? Some(this) : Bays.At(index).Flatten();
+    public Option<ArchWall> AtBay(int index) => index < 0 ? None : Bays.IsEmpty ? Some(this) : Bays.At(index).Flatten().Map(bay => bay with { Courses = Courses });
 
     public static Option<ArchWall> Along(Seq<ArchWall> walls)
-        => walls.Head.Map(first => walls is [_] || first.Bays.IsEmpty ? first : first with {
+        => walls.Head.Map(first => walls is [_] ? first : first with {
+            Courses = walls.Bind(static wall => wall.Courses).Strict(),
             Bays = first.Bays.Map((_, index) => walls.Choose(wall => wall.AtBay(index)).Head).Strict(),
         });
 
@@ -34,7 +42,7 @@ internal sealed record ArchWall(double Top, double Depth) {
         double datum = bay.Facing.Origin.Z;
         double depth = bay.Ring.Map(static ring => ring.Depth).IfNone(Depth);
         return Stations.IsEmpty
-            ? WallLoad.Uniform(CrestElevation.Map(Height).IfNone(() => (Top - bay.Stilt) * -gravity.Imaginary / vertical), Depth / depth)
+            ? WallLoad.Uniform(CrestElevation.Map(Height).IfNone(() => (Top - bay.Springing) * -gravity.Imaginary / vertical), Depth / depth)
             : new WallLoad(Stations.Map(station => (station.Across / span, Height(station.CrestElevation), station.Depth / depth)).Strict());
 
         double Height(double elevation) => (elevation - datum) / vertical;
@@ -91,7 +99,8 @@ internal sealed record ArchWall(double Top, double Depth) {
     public static Option<ArchWall> Around(RhinoObject source, Arch arch)
         => Units(source).Bind(tolerances => s_fits.GetOrAdd(
             (source.RuntimeSerialNumber, arch with { Wall = None, Walls = [] }, tolerances),
-            key => Read(source, wall => Around(wall, key.Arch, key.Tolerances))));
+            key => Read(source, wall => Around(wall, key.Arch, key.Tolerances))))
+            .Map(wall => wall with { Courses = CoursesOf(source) });
 
     internal static Option<ArchWall> Around(GeometryBase wall, Arch arch, Tolerances tolerances) => Read(wall, solid => Around(solid, arch, tolerances));
 
@@ -116,7 +125,7 @@ internal sealed record ArchWall(double Top, double Depth) {
         Interval depth = face.ZAxis * bay.Inward > 0d ? new Interval(bound.Min.Z, bound.Max.Z) : new Interval(-bound.Max.Z, -bound.Min.Z);
         return from frame in Fault.Unless(face.IsValid && bay.Length is > 0d and < double.PositiveInfinity && double.IsFinite(bay.Floor), RhinoReason.Invalid, bay.Span)
                from laid in bay.Ring.Traverse(_ => bay.Stonework).As()
-               from contacts in bound.IsValid && bound.Min.Z <= tolerances.Absolute && bound.Max.Z >= -tolerances.Absolute && bound.Max.Y > -bay.Stilt
+               from contacts in bound.IsValid && bound.Min.Z <= tolerances.Absolute && bound.Max.Z >= -tolerances.Absolute && bound.Max.Y > -bay.Springing
                    ? Samples(wall, bay, bound, depth, tolerances) : Seq<Contact>()
                select contacts;
     }
@@ -194,7 +203,7 @@ internal sealed record ArchWall(double Top, double Depth) {
         Seq<(double Across, double CrestElevation, double Depth)> stations = toSeq(measurements.AsIterable().DistinctBy(static station => station.Across)
             .OrderBy(static station => station.Across)).Strict();
         return toSeq(stations.Where(static station => station.Depth > 0d).OrderBy(static station => double.Abs(station.Across))).Head.Map(middle => {
-            double top = bay.Stilt + (middle.CrestElevation - frame.Origin.Z) * frame.YAxis.Z;
+            double top = bay.Springing + (middle.CrestElevation - frame.Origin.Z) * frame.YAxis.Z;
             return new ArchWall(top, middle.Depth) { CrestElevation = Some(middle.CrestElevation), Stations = stations };
         });
     }

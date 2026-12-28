@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Arches.Walls;
 using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Units;
@@ -102,6 +103,7 @@ internal sealed partial class ArchSpan {
 
 [Description("What a person picked to stand an arch on: a point, the view it was picked in, and the face and wall under it")]
 internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d At, Plane Frame)> Face) {
+    public Seq<Placed<double>> Courses { get; init; }
     public Option<(ObjectRevision Revision, double Depth)> Wall { get; init; }
 
     private const ObjectType Surfaces = ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD;
@@ -112,6 +114,7 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
            from point in Fault.Ensure(pick.Resolved, static at => at.IsValid, ArchReason.FeetMeet)
            select Resolved(point, view, pick.Face) with {
                Wall = pick.Face.Bind(ArchWall.At),
+               Courses = pick.Face.Map(static hit => ArchWall.CoursesOf(hit.Object)).IfNone([]),
            };
 
     public static ArchGround Resolved(Point3d point, ViewFrame view, Option<FaceHit> face)

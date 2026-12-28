@@ -32,6 +32,7 @@ public sealed partial class MasonryReason : IFaultReason {
     public static readonly MasonryReason LobesFew = new("Two lobes is the fewest");
     public static readonly MasonryReason LobesMany = new("The arch has too many lobes");
     public static readonly MasonryReason RiseMissing = new("The rise has to be a length");
+    public static readonly MasonryReason SlopeMissing = new("The ramp needs a finite slope");
     public static readonly MasonryReason RiseFixed = new("The rise follows from how the arch is set out");
     public static readonly MasonryReason CrownFixed = new("The arch has no crown of that form");
     public static readonly MasonryReason LobesFixed = new("The arch has no lobes to count");

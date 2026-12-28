@@ -55,8 +55,8 @@ internal static class Construction {
         Rhino.Geometry.Plane face = arch.Facing;
         Rhino.Geometry.Plane beside = arch.Span.Frame with { Origin = face.Origin };
         WidgetPart center = WidgetPart.Anchored(face.PointAt(0d, height / 2d));
-        WidgetPart left = WidgetPart.Anchored(face.PointAt(-span / 2d, 0d));
-        WidgetPart right = WidgetPart.Anchored(face.PointAt(span / 2d, 0d));
+        WidgetPart left = WidgetPart.Anchored(arch.Foot(true));
+        WidgetPart right = WidgetPart.Anchored(arch.Foot(false));
         WidgetPart foot = WidgetPart.Anchored(face.Origin);
         WidgetPart head = WidgetPart.Anchored(face.PointAt(0d, span));
         ArchSnap increments = held.Snap;
@@ -90,12 +90,12 @@ internal static class Construction {
             ? (ArchParameters.BothFeet, 0.5d) : (ArchParameters.Span, 0d));
         Widget grid = Field(state, state.Of(spanProperty), held.Turned ? 1d - anchor : anchor, rise, factor, extent, heightLimit, aids, increments);
         Widget datums = new(
-            Trace(new Primitive.Path(face.PointAt(-extent, 0d), face.PointAt(extent, 0d)), s_line.Faded(0.53d)),
+            Trace(new Primitive.Path(face.PointAt(-extent, -extent * arch.Shape.Slope), face.PointAt(extent, extent * arch.Shape.Slope)), s_line.Faded(0.53d)),
             new WidgetPart(new Primitive.Label(Readout.Length(span), face.Origin) {
                 Places = [new LabelPlace(new Vector2d(0d, 17d)) { Vertical = TextVerticalAlignment.Bottom }, .. LabelPlace.Beside], Priority = 21, Most = 56d,
             }) { Role = WidgetRole.Measure, Style = new WidgetStyle { Reveal = WidgetReveal.Always } },
             Trace(new Primitive.Path(face.PointAt(-extent, height), face.PointAt(extent, height)), s_line.Faded(0.78d) with { Stroke = Between(caught, Ink, Caught) }),
-            Trace(new Primitive.Path(face.PointAt(0d, -arch.Stilt), face.PointAt(0d, heightLimit)), s_line.Faded(0.56d)),
+            Trace(new Primitive.Path(face.PointAt(0d, -arch.Springing), face.PointAt(0d, heightLimit)), s_line.Faded(0.56d)),
             Trace(new Primitive.Path(new Point3d(10d, 0d, 0d), new Point3d(10d, 10d, 0d), new Point3d(0d, 10d, 0d)), s_line.Faded(0.72d)) with {
                 Frame = new PartFrame.Sized(face),
                 Shown = Some(height > 20d * unit),
@@ -104,7 +104,7 @@ internal static class Construction {
         Seq<WidgetPart> targets = levels.Parts.Filter(static part => part.Input is PartInput.Choose).Strict();
         Scalar preview = targets.Fold((Scalar)0d, static (any, part) => any.Max(part.Eased(WidgetStyleState.Hover, WidgetStyleState.Focused)));
         Widget drawing = datums + levels + s_settingOut.GetValue(arch, SettingOutOf).While(1d - preview);
-        Seq<Handle> pulls = held.Reach.IsSome && !arch.Shape.Profile.Foiled && !held.Type.HasSkewback
+        Seq<Handle> pulls = held.Reach.IsSome && arch.Ramp is 0d && !arch.Shape.Profile.Foiled && !held.Type.HasSkewback
             ? CompassPulls(state, rise, scale, unit, follows)
             : [];
         Scalar approach = targets.Fold(near.Max(crown.Grip.In(WidgetStyleState.Hover)), static (any, part) => any.Max(part.PointerDistance() < 96d));
@@ -117,6 +117,18 @@ internal static class Construction {
             placed with { Beside = placed.Beside + Seq(center, left, right, foot, head) + sides + grid.While(field).Parts + drawing.While(visible).Parts },
             .. pulls.Map(pull => pull.While(settable)),
         ];
+    }
+
+    internal static Widget Courses(ArchState state) {
+        Arch arch = state.Arch;
+        Point3d middle = arch.Span.Frame.Origin;
+        Vector3d width = 0.65d * arch.Length * arch.Span.Frame.XAxis;
+        return Monoid.combine(state.CourseMarks.Filter(height => double.Abs(height - arch.Springing) <= arch.Length + double.Abs(arch.Ramp))
+            .Map(height => {
+                Point3d at = middle + arch.Up * height;
+                bool met = double.Min(double.Abs(height - arch.Stilt), double.Abs(height - arch.Stilt - double.Abs(arch.Ramp))) <= ArchProfile.Tolerance * arch.Length;
+                return (Widget)Trace(new Primitive.Path(at - width, at + width), met ? s_line.Stroked(Caught, 1.6d) : s_line.Faded(0.34d) with { Dash = Broken });
+            }));
     }
 
     private static Widget Field(WidgetState<ArchState> state, Bound<double> width, double anchor, Bound<double> rise, double factor, double extent, double top,
@@ -146,7 +158,7 @@ internal static class Construction {
             bool reverse = from > to;
             Point3d start = plane.PointAt(from, 0d);
             return Lines(new Primitive.Path(start, plane.PointAt(to, 0d)), start, plane.PointAt(zero, 0d), plane.XAxis * (reverse ? -1d : 1d),
-                double.Abs(pace), double.Abs(to - from), reverse ? new Interval(-top, arch.Stilt) : new Interval(-arch.Stilt, top), width);
+                double.Abs(pace), double.Abs(to - from), reverse ? new Interval(-top, arch.Springing) : new Interval(-arch.Springing, top), width);
         }
 
         Seq<Primitive> spanGrid = anchor switch {
@@ -154,11 +166,11 @@ internal static class Construction {
             1d => [Across(extent, -extent, span / 2d, -1d)],
             _ => [Across(0d, extent, 0d, 2d), Across(0d, -extent, 0d, -2d)],
         };
-        Point3d floor = plane.PointAt(0d, -arch.Stilt);
+        Point3d floor = plane.PointAt(0d, -arch.Springing);
         Primitive.Path vertical = new(floor, plane.PointAt(0d, top));
         bool ground = state.Holds(ArchParameters.Stilt);
         Primitive.Ruler upright = Lines(vertical, floor, ground ? floor : plane.Origin, plane.YAxis, ground ? 1d : sign / factor,
-            arch.Stilt + top, new Interval(-extent, extent), ground ? state.Of(ArchParameters.Stilt) : rise);
+            arch.Springing + top, new Interval(-extent, extent), ground ? state.Of(ArchParameters.Stilt) : rise);
         return new WidgetPart(spanGrid.Add(upright)) {
             Style = s_line.Faded(state.Held ? 1d : 0.82d) with { Stroke = Wash(Ink, 0.30d, 0.26d), Ink = Wash(Ink, 0.11d, 0.08d), Width = Some<Scalar>(1d) },
         };

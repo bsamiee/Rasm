@@ -57,8 +57,12 @@ internal static class WallOpening {
             return arches.Traverse(arch => {
                 Option<ArchWall> fit = ArchWall.Around(wall, arch.State, tolerances);
                 uint work = MemoryMarshal.Read<uint>(arch.Id.ToByteArray());
-                return ArchGeometry.Bays(arch.State).Bind(bays => bays.Map((bay, row) => (Bay: bay, Row: row)).Filter(held => fit.Exists(around => around.AtBay(held.Row).IsSome))
-                    .Traverse(held => ArchGeometry.Lining(tolerances, held.Bay, new UnitAddress(held.Row, 0).Element(work), metres)).As());
+                return from bays in ArchGeometry.Bays(arch.State)
+                       from laid in arch.State.Ring.IsSome ? ArchGeometry.Laid(tolerances, arch.State) : Fin.Succ(Seq<(int Row, ArchStone Stone)>())
+                       let stones = laid.ToLookup(static row => row.Row, static row => row.Stone)
+                       from lined in bays.Map((bay, row) => (Bay: bay, Row: row)).Filter(held => fit.Exists(around => around.AtBay(held.Row).IsSome))
+                           .Traverse(held => ArchGeometry.Lining(tolerances, held.Bay, toSeq(stones[held.Row]), new UnitAddress(held.Row, 0).Element(work), metres)).As()
+                       select lined;
             }).As().Map(static rows => rows.Flatten().Strict());
         });
 

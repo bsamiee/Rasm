@@ -44,9 +44,17 @@ internal sealed record Arcade(int Bays = 1) {
 
     private Fin<Seq<ArchSpan>> Straight(Arch arch, Seq<double> widths, Seq<double> piers) {
         Seq<double> starts = widths.Init.Zip(piers, static (width, pier) => width + pier).Scan(0d, static (at, pitch) => at + pitch).Strict();
-        double origin = starts[Lead];
-        return widths.Zip(starts).Traverse(bay => {
-            Point3d start = arch.Span.Start + arch.Span.Frame.XAxis * (bay.Second - origin);
+        Seq<(double Left, double Right)> feetAt = widths.Map((width, index) => {
+            Arch bay = OwnAt(index).IfNone(arch);
+            double ramp = bay.Shape.Slope * width;
+            double turn = double.CopySign(1d, bay.Shape.Rise);
+            return (turn * double.Max(0d, -ramp), turn * double.Max(0d, ramp));
+        }).Strict();
+        Seq<double> heights = feetAt.Zip(feetAt.Tail).Scan(0d, static (height, pair) => height + pair.First.Right - pair.Second.Left).Strict();
+        Seq<Point3d> feet = starts.Zip(heights, (along, up) => arch.Span.Start + arch.Span.Frame.XAxis * (along - starts[Lead])
+            + arch.Span.Frame.YAxis * (up - heights[Lead]));
+        return widths.Zip(feet).Traverse(bay => {
+            Point3d start = bay.Second;
             return ArchSpan.Validated(start, start + arch.Span.Frame.XAxis * bay.First, arch.Span.Normal);
         }).As();
     }

@@ -118,7 +118,7 @@ internal static class ThrustSolutions {
     private static Readout Factor(double value) => value is double.PositiveInfinity ? "∞" : Readout.Of(value, new Notation.Number(2));
 
     private static Readout Push(RingStability standing, Arch bay)
-        => double.Abs(bay.Span.Frame.XAxis.Z) <= Rhino.RhinoMath.SqrtEpsilon ? Readout.Of($"Pushes each foot out with {Percent(standing.Push)} of its weight")
+        => double.Abs(bay.Foot(false).Z - bay.Foot(true).Z) <= Rhino.RhinoMath.SqrtEpsilon * bay.Length ? Readout.Of($"Pushes each foot out with {Percent(standing.Push)} of its weight")
             : Readout.Of($"Pushes the lower foot out with {Percent(standing.Push)} of its weight");
 
     public static Readout Sentence(RingStability standing, Arch bay)

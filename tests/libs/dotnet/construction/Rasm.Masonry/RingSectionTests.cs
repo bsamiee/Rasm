@@ -40,13 +40,15 @@ public sealed class RingSectionTests {
     [MemberData(nameof(Curves), DisableDiscoveryEnumeration = true)]
     public void AtEqualSagTheCurveAndItsBedsFollowTheAnalyticProfile(ArchType type, Func<double, double, (double Height, double Fall)> ordinate) {
         double drop = double.Cosh(1d) - 1d;
-        RingSection section = RingSection.Of(ArchShape.First(type).Risen(drop / 2d), new ArchRing(0.05)).ThrowIfFail();
-        Assert.All(Enumerable.Range(1, 19), station => {
-            Complex at = section.Inner(1d + station / 20d);
-            Complex bed = section.Outer(1d + station / 20d) - at;
-            (double height, double fall) = ordinate(2d * at.Real, drop);
-            Assert.Equal(height / 2d, at.Imaginary, 1e-9);
-            Assert.Equal(fall * bed.Imaginary, bed.Real, 1e-9);
+        Assert.All(Seq(0d, 0.25d, -0.25d), slope => {
+            RingSection section = RingSection.Of(ArchShape.First(type).Risen(drop / 2d) with { Slope = slope }, new ArchRing(0.05)).ThrowIfFail();
+            Assert.All(Enumerable.Range(1, 39), station => {
+                Complex at = section.Inner(station / 20d);
+                Complex bed = section.Outer(station / 20d) - at;
+                (double height, double fall) = ordinate(2d * at.Real, drop);
+                Assert.Equal(height / 2d + slope * at.Real, at.Imaginary, 1e-9);
+                Assert.Equal((fall - slope) * bed.Imaginary, bed.Real, 1e-9);
+            });
         });
     }
 

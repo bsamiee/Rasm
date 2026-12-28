@@ -191,12 +191,29 @@ internal static class ArchParts {
                 state.Spanned(still, (held, anchor) => held.Across(distance / state.Metres, anchor))),
         };
 
+    private static readonly PropertyHandle<ArchState> s_ramp = Part(ArchParameters.Ramp, Ramped) with {
+        Explanation = static state => GuideDrawing.SettingOutOf(state.Arch) + Construction.Courses(state),
+    };
+
+    private static Seq<Handle> Ramped(Bound<double> _, Arch arch, WidgetState<ArchState> state)
+        => Seq(true, false).Map(left => {
+            Point3d ground = left ? arch.Span.Start : arch.Span.End;
+            Plane plane = new(arch.Foot(left), arch.Up, arch.Span.Frame.XAxis);
+            return Handles.Along(state.Of(ArchParameters.Springing(left)), new Ray3d(ground, arch.Up))
+                .Drawn(new PartFrame.Sized(plane), Arrow(10d, 30d), Bar(10d, 5d))
+                .Gripped(grip => Near(grip, 1, 9d, 90d) with {
+                    Role = WidgetRole.Axis,
+                    HoverInstance = new Key.Position(left ? 0u : 1u),
+                    Tooltip = "Pull this foot up or down. The other stays in place",
+                });
+        });
+
     private static Seq<Handle> SpringingLine(Bound<double> stilt, Arch arch, WidgetState<ArchState> _)
-        => [Barred(Handles.Along(stilt, new Ray3d(arch.Span.Frame.Origin, arch.Up)), arch.Facing.Origin, 0.44d * arch.Length * arch.Facing.XAxis, 5, 7d, 18d, grip => Fits(grip, arch, 0.88d, 44d))];
+        => [Barred(Handles.Along(stilt, new Ray3d(arch.Span.Frame.Origin + arch.Up * (arch.Springing - arch.Stilt), arch.Up)), arch.Facing.Origin, 0.44d * (arch.Foot(false) - arch.Foot(true)), 5, 7d, 18d, grip => Fits(grip, arch, 0.88d, 44d))];
 
     private static Seq<Handle> Turning(Bound<double> tilt, Arch arch, WidgetState<ArchState> _)
         => arch.Span.Turning.ToSeq().Bind(turning => Handles.InSight(Seq(1d, -1d).Map(side =>
-            Turned(tilt, arch, turning, double.Max(arch.Stilt + arch.Shape.Profile.Rise * arch.Length, arch.Length / 4d), side))));
+            Turned(tilt, arch, turning, double.Max(arch.Springing + arch.Shape.Profile.Rise * arch.Length, arch.Length / 4d), side))));
 
     private static Handle Turned(Bound<double> tilt, Arch arch, Plane turning, double radius, double side) {
         Handle handle = Handles.Of(new PartMotion.Rotate(tilt, turning)).Gripped(grip => grip with {
@@ -230,9 +247,9 @@ internal static class ArchParts {
 
     private static Handle PierPlace(WidgetState<ArchState> state, Arch before, Arch after, int index) {
         Vector3d along = before.Span.Frame.XAxis;
-        double middle = before.Span.End.DistanceTo(after.Span.Start) / 2d;
-        return Quiet(Handles.Along(state.Of(ArchParameters.PierPlace(index)), new Ray3d(before.Facing.PointAt(middle - before.Length / 2d, 0d), along))
-            .Drawn(new PartFrame.Sized(new Plane(before.Facing.PointAt(before.Length / 2d + middle, 0d), along, before.Up)),
+        double middle = (after.Span.Start - before.Span.End) * along / 2d;
+        return Quiet(Handles.Along(state.Of(ArchParameters.PierPlace(index)), new Ray3d(before.Foot(false) + (middle - before.Length) * along, along))
+            .Drawn(new PartFrame.Sized(new Plane(before.Foot(false) + middle * along, along, before.Up)),
                 new Primitive.Path(new Point3d(-13d, 0d, 0d), new Point3d(13d, 0d, 0d)) { Start = DimensionStyle.ArrowType.SolidTriangle, End = DimensionStyle.ArrowType.SolidTriangle })
             .Gripped(static grip => grip with { Role = WidgetRole.Axis, Tooltip = "Drag to move the pier. The openings on both sides give and take" }), 1, 13d, 95d) with {
             Follows = Readout.Of($"{Readout.Length(after.Length)} beyond the pier"),
@@ -275,7 +292,7 @@ internal static class ArchParts {
     private static Seq<Handle> Ring(Bound<double> ring, Arch arch, WidgetState<ArchState> state) {
         Option<RingSection> section = arch.Section;
         Plane outward = new(arch.Facing.Origin, -arch.Facing.ZAxis);
-        Track bedding = section.Bind(static held => held.Aim).Map(Swung).Filter(static arc => arc.IsValid)
+        Track bedding = section.Filter(_ => arch.Ramp is 0d).Bind(static held => held.Aim).Map(Swung).Filter(static arc => arc.IsValid)
             .Match(Track.Along, () => new Track(GuideDrawing.Path(arch.At(arch.Shape.Profile.Bedding.Sampled())), 0d, 1d));
         Seq<Point3d> outline = arch.At(section.Map(static held => held.Extrados(0d, 2d)).IfNone(() => arch.Shape.Profile.Line.Sampled()));
         Primitive.Path silhouette = GuideDrawing.Path(outline);
@@ -515,9 +532,11 @@ internal static class ArchParts {
 
     public static Seq<PropertyHandle<ArchState>> Controls { get; } = [
         s_springings,
+        s_ramp,
         Part(ArchParameters.Stilt, SpringingLine) with {
-            Matched = Matches(static (arch, other) => Caught(other.Facing.PointAt(other.Length / 2d, 0d), arch.Facing.PointAt(-arch.Length / 2d, 0d), 1.4d, GuideDrawing.Broken)),
-            Follows = static state => Readout.Of($"crown at {Readout.Length(state.Arch.Stilt + state.Arch.Shape.Profile.Rise * state.Span)}"),
+            Explanation = Construction.Courses,
+            Matched = Matches(static (arch, other) => Caught(other.Foot(other.Ramp >= 0d), arch.Foot(arch.Ramp >= 0d), 1.4d, GuideDrawing.Broken)),
+            Follows = static state => Readout.Of($"crown at {Readout.Length(state.Arch.Springing + state.Arch.Shape.Profile.Rise * state.Span)}"),
         },
         Part(ArchParameters.Ring, Ring) with {
             Follows = static state => state.Arch.Ring.Map(RingOrders.Of).Map(static orders => orders is { Rings: 1, HeadersDeep: 1 } ? new Readout()
@@ -531,7 +550,7 @@ internal static class ArchParts {
             Offered = static state => state.Arch.Ring.IsSome && !state.Type.HasSkewback,
         },
         RingPart(ArchParameters.Slope, static (slope, arch, section, _) => [
-            Cornered(new PartMotion.Rotate(slope, new Plane(arch.At(-ArchProfile.Foot), arch.Span.Frame.XAxis, arch.Up)), arch.At(section.Outer(2d)), 1, 12d, 120d),
+            Cornered(new PartMotion.Rotate(slope, new Plane(arch.Foot(false), arch.Span.Frame.XAxis, arch.Up)), arch.At(section.Outer(2d)), 1, 12d, 120d),
         ]) with {
             Offered = static state => state.Arch.Ring.IsSome && state.Type.HasSkewback,
             Explanation = static state => GuideDrawing.SettingOutOf(state.Arch),
@@ -544,7 +563,7 @@ internal static class ArchParts {
         },
         RingPart(ArchParameters.Depth, static (depth, arch, section, _) => {
             Func<Point3d, Point3d> back = arch.AtDepth(1d);
-            Point3d Low(System.Numerics.Complex at) => arch.Facing.PointAt(at.Real * arch.Length, -arch.Stilt);
+            Point3d Low(System.Numerics.Complex at) => arch.Facing.PointAt(at.Real * arch.Length, -arch.Springing);
             return Handles.InSight(Seq(Low(section.Outer(0d)), Low(section.Outer(2d)), arch.At(section.Outer(1d)), Low(section.Inner(2d)), Low(section.Inner(0d))).Map((corner, index) => {
                 Vector3d through = back(corner) - corner;
                 return Handles.Along(depth, new Ray3d(corner, through / through.Length), through.Length).Arrowed(new Plane(corner, arch.Inward)).Gripped(grip => Near(grip, 2, 13d, 130d) with {
@@ -589,15 +608,30 @@ internal static class ArchParts {
             Follows = static state => RingOrders.Of(state.Stone) is { EdgeStrip: true } orders
                 ? Readout.Of($"{Readout.Length(RingOrders.Thickness(state.Stone, orders.Strip.ToSeq()))} wide") : new Readout(),
         },
-        Typed(ArchParameters.CourseHeight) with { Offered = static state => Backed(state).IsNone && state.Arch.Ring.Exists(static ring => !RingOrders.Of(ring).WholeBricks) },
-        Typed(ArchParameters.JambsFollow) with { Offered = static state => state.Arch.Stilt > 0d && state.Arch.Ring.Exists(static ring => ring.Orders.Count > 1) },
+        RingPart(ArchParameters.CourseHeight, static (height, arch, section, _) => {
+            Point3d at = arch.Span.Start - arch.Span.Frame.XAxis * section.Ring.Foot * arch.Length;
+            return [Spare(Handles.Along(height, new Ray3d(at, arch.Up)).Arrowed(new Plane(at, arch.Up), 12d), arch, section, "Pull up to step the back to the wall courses")];
+        }) with {
+            Offered = static state => Backed(state).IsNone && state.Arch.Ring.Exists(static ring => !RingOrders.Of(ring).WholeBricks),
+            Explanation = Construction.Courses,
+        },
+        Typed(ArchParameters.JambsFollow) with { Offered = static state => state.Arch.Springing > 0d && state.Arch.Ring.Exists(static ring => ring.Orders.Count > 1) },
         Typed(ArchParameters.ToothedEdge) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Chequer) with { Offered = static state => state.Arch.Ring.Exists(static ring => RingOrders.Of(ring).Rings > 1) },
         Typed(ArchParameters.Screen) with { Offered = static state => state.Arch.Ring.IsSome },
-        Typed(ArchParameters.ScreenBack) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Screen.IsSome) },
+        RingPart(ArchParameters.ScreenBack, static (back, arch, section, _) => {
+            Point3d at = (arch.Span.Frame.Origin + arch.Top) / 2d;
+            return [Spare(Handles.Along(back, new Ray3d(at, arch.Inward)).Arrowed(new Plane(at, arch.Inward)), arch, section, "Push the screen into the opening")];
+        }) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Screen.IsSome) },
         Typed(ArchParameters.Back) with { Offered = static state => state.Arch.Ring.IsSome },
-        Typed(ArchParameters.BackWidth) with { Offered = static state => Backed(state).IsSome },
-        Typed(ArchParameters.BackProud) with { Offered = static state => Backed(state).Exists(static back => back != RingBack.Lip) },
+        RingPart(ArchParameters.BackWidth, static (width, arch, section, _) => [
+            Pulled(width, arch, section, 0.75d, (section.Ring.Crown - RingOrders.Of(section.Ring).BackWidth, 1d / arch.Length),
+                "Pull outward to widen the cover", Bar(0d, 7d), Arrow(4d, 22d)),
+        ]) with { Offered = static state => Backed(state).IsSome },
+        RingPart(ArchParameters.BackProud, static (proud, arch, section, _) => {
+            Point3d at = arch.At(section.Outer(0.5d));
+            return [Spare(Handles.Along(proud, new Ray3d(at, -arch.Inward)).Arrowed(new Plane(at, -arch.Inward)), arch, section, "Pull the hood out of the wall")];
+        }) with { Offered = static state => Backed(state).Exists(static back => back != RingBack.Lip) },
         RingPart(ArchParameters.LevelCourses, Level) with {
             Offered = static state => state.Arch.Ring.IsSome && !state.Type.HasSkewback,
             Follows = static state => state.Arch.Standard.Bind(static bay => bay.Section).Filter(static section => section.Ring.Level > 0d)
@@ -607,5 +641,5 @@ internal static class ArchParts {
     ];
 
     public static Seq<PropertyHandle<ArchState>> All { get; } = Crown(None).Cons(Controls);
-    public static Seq<PropertyHandle<ArchState>> Placement { get; } = [s_springings];
+    public static Seq<PropertyHandle<ArchState>> Placement { get; } = [s_springings, s_ramp];
 }

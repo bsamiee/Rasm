@@ -266,7 +266,7 @@ internal static class ArchPlacement {
         remembered: Some(Seq<Property<PlacementSession>>(Type, s_crown, s_lobes, s_plane, s_stones,
             Property.Of(static (PlacementSession placing) => placing.Row.Bays), Property.Of(static (PlacementSession placing) => placing.Row.Piers),
             Property.Of(static (PlacementSession placing) => placing.Row.SharesSpringers),
-            Property.Of(static (PlacementSession placing) => placing.StiltRatio), Property.Of(static (PlacementSession placing) => placing.Reach),
+            Property.Of(static (PlacementSession placing) => placing.Shape.Slope), Property.Of(static (PlacementSession placing) => placing.StiltRatio), Property.Of(static (PlacementSession placing) => placing.Reach),
             Property.Of(static (PlacementSession placing) => placing.Ring.Deepest))
             + Property.Derived<ArchRing>().Filter(static property => !s_derivedDimensions.Contains(property.Key))
                 .Map(static property => property.Under(s_ring.Read, s_ring.Written) with { Key = property.Key.Under(s_ring.Key) }))) with {

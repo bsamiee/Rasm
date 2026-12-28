@@ -165,7 +165,7 @@ internal static class ArchMenu {
             return new(new Vector2d(2d * theme.Control, theme.Control), (at, frame) => {
                 double scale = double.Min(frame.X / span, frame.Y / double.Max(high - low, RhinoMath.ZeroTolerance));
                 ScalarPoint On(Complex point) => new(at.X + point.Real * scale, at.Y + (point.Imaginary - (low + high) / 2d) * scale, 0d);
-                return [new Primitive.Path(On(ArchProfile.Foot), On(-ArchProfile.Foot)), new Primitive.Path(outline.Map(On).Strict())];
+                return [new Primitive.Path(On(outline[0]), On(outline[^1])), new Primitive.Path(outline.Map(On).Strict())];
             }) { Style = new WidgetStyle { Width = Some<Scalar>(1.05d) } };
         }
 

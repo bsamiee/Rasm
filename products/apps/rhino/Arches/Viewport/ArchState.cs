@@ -8,6 +8,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Masonry;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Events;
@@ -42,6 +43,28 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     public double Rise => Arch.Rise;
     public double Span => Arch.Length;
+    public double Ramp => Arch.Ramp;
+
+    internal Seq<Placed<double>> WallCourses { get; init; }
+
+    internal Option<(double Start, double Pitch, int Count)> Courses {
+        get {
+            Arch arch = Arch;
+            return toSeq(arch.Wall.Map(static wall => wall.Courses).IfNone(WallCourses)
+                .Filter(course => course.X.IsParallelTo(arch.Span.Frame.XAxis) is not 0 && course.Z.IsParallelTo(arch.Span.Frame.ZAxis) is not 0)
+                .OrderBy(course => double.Abs(arch.Facing.DistanceTo(course.Origin)))).Head
+                .Map(course => (Start: (course.Origin - arch.Span.Frame.Origin) * arch.Up, Pitch: course.Y * arch.Up, Count: int.CreateSaturating(course.Value)))
+                .Filter(static course => course.Pitch is not 0d && course.Count > 0);
+        }
+    }
+
+    internal Seq<double> CourseMarks => Courses.Match(
+        Some: course => toSeq(Range(0, course.Count + 1)).Map(index => course.Start + index * course.Pitch).Filter(static at => at >= 0d).Strict(),
+        None: () => Arch.Ring.Filter(static ring => ring.CourseHeight > 0d).Map(ring => {
+            int first = int.Max(1, int.CreateSaturating(Arch.Stilt / ring.CourseHeight) - ArchRing.MaximumStones);
+            return toSeq(Range(first, 2 * ArchRing.MaximumStones)).Map(index => index * ring.CourseHeight).Strict();
+        }).IfNone([]));
+
     public double Heading => Arch.Span.Heading;
     public double Tilt => Arch.Span.Tilt.IfNone(0d);
     public double Ring => Arch.Ring.Map(static ring => ring.Crown).IfNone(0d);
@@ -137,7 +160,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
         Atom<HashSet<Guid>> pinned = Pinned(doc);
         StateSource<(Guid Owner, Arch State)> arches = ArchObjects.Definition.Owned(doc, touched);
         HostEvent<Unit> nearby = (HostEvent.Of(ArchObjects.Definition.States(doc).Changed) + ArchSnap.Changed
-            + DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
+            + DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
             + DocumentEvents.UnitsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()).PerTurn().Signal();
         IO<Seq<Guid>> scope = touched.Match(Some: static id => IO.pure(Seq(id)), None: () => arches.Read.Map(static rows => rows.Map(static row => row.Owner)));
         StateSource<bool> thrust = StateSource.Of(

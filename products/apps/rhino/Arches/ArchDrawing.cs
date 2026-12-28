@@ -109,11 +109,11 @@ internal static class ArchDrawing {
             + marks.Choose(static mark => mark is Mark.Point { At: var at } ? mark.Subject.Map(subject => (At: at, Named: LocalText.Of(GuideDrawing.Said(subject)).Local)) : None))
             .DistinctBy(static center => center.At)).Strict();
 
-        Seq<double> levels = toSeq(Seq(arch.Floor, 0d, arch.Shape.Profile.Rise, top).Order());
+        Seq<double> levels = toSeq(Seq(arch.Floor, -arch.Shape.Slope / 2d, arch.Shape.Slope / 2d, arch.Shape.Profile.Rise, top).Order());
         DrawingMarks drawn = new DrawingMarks([
                 .. stones.Map(stone => Line(LineRole.MaterialBoundary, stone.Face)),
                 Line(LineRole.Outline, contour),
-                Line(LineRole.Center, [new(-edge - letter, 0d), new(edge + letter, 0d)]),
+                Line(LineRole.Center, [new(-edge - letter, (-edge - letter) * arch.Shape.Slope), new(edge + letter, (edge + letter) * arch.Shape.Slope)]),
                 Line(LineRole.Center, [new(0d, arch.Floor), new(0d, top + letter)]),
                 .. marks.Filter(static mark => !mark.Minor).Bind(Guides),
                 .. centers.Bind(static center => Sides(center.At)).Bind(at => Seq(
@@ -148,7 +148,7 @@ internal static class ArchDrawing {
 
         DrawingMarks Courses() {
             Seq<double> beds = toSeq((stones.Filter(static stone => stone.Unit.Address.Course < 0).Map(static stone => stone.Face.Map(static at => at.Imaginary).Max(double.NegativeInfinity))
-                + arch.Section.Map(static section => section.Beds.Filter(static along => along <= 1d).Map(along => section.Inner(along).Imaginary)).IfNone([]))
+                + arch.Section.Map(static section => section.Beds.Filter(along => section.Shape.Slope is not 0d || along <= 1d).Map(along => section.Inner(along).Imaginary)).IfNone([]))
                 .Filter(at => at - arch.Floor > ArchProfile.Tolerance).Distinct().Order()).Strict();
             double rod = -edge - first.Millimeters.ToDouble() / size;
             return beds.Last.Map(last => new DrawingMarks(

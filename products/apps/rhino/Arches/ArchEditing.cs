@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
@@ -17,6 +18,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Documents.Views;
+using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.PlugIns.Notices;
@@ -24,6 +26,7 @@ using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Gumballs;
 using Rasm.RhinoCommon.Widgets.Interactions;
+using Rasm.Skia.Panels;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
@@ -34,6 +37,23 @@ using Rhino.Input.Custom;
 namespace Arches;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+[Guid("19621927-ab9e-4357-9166-f36fd8b9a14e")]
+internal static class ArchPanel {
+    private static readonly Group<ArchState> s_depths = new() {
+        Name = "Order depths",
+        Content = static (snapshot, _) => snapshot.Targets.Head.Bind(static state => state.Arch.Ring).ToSeq()
+            .Bind(static ring => ring.Orders.Map(static Row<ArchState> (_, index) => Row.Of(ArchParameters.OrderDepth(index)))),
+    };
+
+    internal static PanelDefinition<ArchState> Definition { get; } = new(
+        new Interface<ArchState>(new Tool<ArchState>(nameof(Arches), new Group<ArchState>(ArchEditing.Fields), s_depths)),
+        static doc => ArchState.Selected(doc)) {
+        Identity = typeof(ArchPanel),
+        Presentation = new(nameof(ArchPanel)) { Caption = nameof(Arches), Icon = ArchesPlugIn.Icon(nameof(ArchEditing.Edit)) },
+        Clock = TimeProvider.System,
+    };
+}
 
 internal static class ArchEditing {
     internal enum ThrustVisibility { Toggle, On, Off }
@@ -56,6 +76,8 @@ internal static class ArchEditing {
 
     private static readonly Seq<PropertyHandle<ArchState>> s_values = ArchParts.All.Filter(static handle => handle.Value.Key != ArchParameters.Pier.Key).Map(static handle =>
         handle is PropertyHandle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => ArchParameters.Types } } : handle).Strict();
+
+    internal static Seq<Row<ArchState>> Fields => s_values.Map(static Row<ArchState> (handle) => Row.Of(handle.Value) with { Shown = handle.Offered }).Strict();
 
     internal static Seq<Property<ArchState>> Values { get; } = s_values.Map(static handle => handle.Value).Strict();
 

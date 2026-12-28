@@ -26,7 +26,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         [ArchFamily.ThreeCentered, ArchFamily.FourCentered], [ArchFamily.Persian, ArchFamily.Kalil], [ArchFamily.Multifoil, ArchFamily.Catenary, ArchFamily.Flat],
     ];
 
-    private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones, ArchDrawing.Definition];
+    private static readonly Seq<CommandDefinition> s_actions = [ArchPanel.Definition.Open, ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones, ArchDrawing.Definition];
 
     private static readonly CommandItem<Macro> s_edit = ArchPlacement.Definition.Item(MacroStep.Word(nameof(ArchEditing.Edit))) with {
         Presentation = new(nameof(ArchEditing.Edit)) { Help = "Edit arches by typing their values", Icon = Icon(nameof(ArchEditing.Edit)) },
@@ -38,6 +38,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         Logger = PlugInTelemetry.Logger(),
         Commands = (s_actions + Seq(ArchPlacement.Definition, ArchSnap.Definition)).Map(static command => command with { Refusal = static (_, error) => ArchReason.Said(error) }).Strict(),
+        Views = [ArchPanel.Definition.Panel],
         Stored = [s_holdsArches],
         Load = [
             ArchSnap.Load,

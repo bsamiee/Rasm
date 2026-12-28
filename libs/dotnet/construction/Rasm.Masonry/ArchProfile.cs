@@ -29,14 +29,36 @@ public sealed record ArchProfile(
 
     public bool Foiled => Enclosing.IsSome;
 
-    public bool Pointed => double.Abs(Bedding.Outward(1d).Real) > Tolerance;
+    public bool Pointed => Complex.Abs(Bedding.Normal(1d, true) - Bedding.Normal(1d, false)) > 2d * Tolerance;
 
-    public double Thickest => ThickestFrom(0d);
+    public double Thickest => ThickestBetween(0d, 2d);
 
-    internal double ThickestFrom(double station)
-        => Bedding is ProfileLine.Struck { Half: var half }
-            ? 0.98 * half.Arcs.Zip(half.Stations).Filter(pair => pair.First.Sweep > 0d && pair.Second > station).Map(static pair => pair.First.Radius).Min(double.PositiveInfinity)
+    internal ArchProfile Inclined(double slope)
+        => slope is 0d ? this : new(new ProfileLine.Ramp(Line, slope), Enclosing.Map<ProfileLine>(line => new ProfileLine.Ramp(line, slope)));
+
+    internal double ThickestBetween(double from, double to) {
+        ProfileLine line = Bedding;
+        return line.Level is ProfileLine.Struck { Half: var chain }
+            ? 0.98d * double.Min(Limit(chain, from, line.Slope), Limit(chain, 2d - to, -line.Slope))
             : double.PositiveInfinity;
+
+        static double Limit(ArcChain half, double start, double slope)
+            => start >= 1d ? double.PositiveInfinity : half.Arcs.Zip(half.Stations)
+                .Filter(pair => pair.First.Sweep > 0d && pair.Second > start)
+                .Map(pair => slope is 0d ? pair.First.Radius : Radius(pair.First, double.Max(0d, 1d - (pair.Second - start) * half.Length / pair.First.Length), slope))
+                .Min(double.PositiveInfinity);
+
+        static double Radius(CircularArc arc, double first, double slope) {
+            double angle = arc.Tangent(first).Phase;
+            double turn = (1d - first) * arc.Sweep;
+            double least = Euclid.Modulus((double.Atan2(2d * slope, slope * slope) + double.Pi) / 2d - angle, double.Pi);
+            double stretch = least <= turn ? 2d / (double.Hypot(2d, slope) + double.Abs(slope))
+                : double.Min(Stretch(first), Stretch(1d));
+            return arc.Radius * stretch * stretch * stretch;
+
+            double Stretch(double at) => Complex.Abs(ProfileLine.Inclined(arc.Tangent(at), slope));
+        }
+    }
 
     private static ProfileLine.Struck Chained(Seq<ArcTurn> turns) => new(ArcChain.About(Foot, turns, Tolerance).ThrowIfFail());
 }
@@ -211,7 +233,44 @@ public closed class ProfileLine {
 
     // --- [STATIONS]
 
+    public sealed class Ramp : ProfileLine {
+        private readonly Lazy<(Func<double, double> Left, Func<double, double> Right)> _lengths;
+
+        internal Ramp(ProfileLine level, double slope) {
+            (Level, Slope) = (level, slope);
+            _lengths = new(() => (Measure(slope), Measure(-slope)));
+        }
+
+        public override ProfileLine Level { get; }
+        public override double Slope { get; }
+        public override Seq<double> Stations => Level.Stations;
+        public override double Length => _lengths.Value.Left(1d);
+        public override double TotalLength => Length + _lengths.Value.Right(1d);
+
+        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => Level.HalfAt(share);
+
+        internal override double Measured(double share, bool left) => (left ? _lengths.Value.Left : _lengths.Value.Right)(share);
+
+        private Func<double, double> Measure(double slope) {
+            Seq<double> cuts = Broken(0d, 1d, Stations);
+            Seq<(double Start, double End, CubicSpline Speed)> parts = cuts.Zip(cuts.Tail).Map(pair => {
+                double[] at = Generate.LinearSpacedMap(257, 0d, double.Pi, angle => double.Lerp(pair.First, pair.Second, (1d - double.Cos(angle)) / 2d));
+                double Speed(double t) => Level.Length * Complex.Abs(Inclined(Level.HalfAt(t).Tangent, slope));
+                double[] speed = [.. at.Select(t => Speed(double.Clamp(t, double.BitIncrement(pair.First), double.BitDecrement(pair.Second))))];
+                return (pair.First, pair.Second, CubicSpline.InterpolateNaturalSorted(at, speed));
+            }).Strict();
+            return share => parts.Sum(part => share <= part.Start ? 0d : part.Speed.Integrate(double.Min(share, part.End)));
+        }
+    }
+
+    public virtual ProfileLine Level => this;
+    public virtual double Slope => 0d;
+
+    [Description("Length from the left foot to the crown")]
     public abstract double Length { get; }
+    public virtual double TotalLength => 2d * Length;
+
+    internal virtual double Measured(double share, bool left) => share * Length;
 
     public virtual Seq<CircularArc> Arcs => [];
 
@@ -219,11 +278,18 @@ public closed class ProfileLine {
 
     private protected abstract (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share);
 
-    public (Complex Point, Complex Outward, Option<int> Arc) Bed(double along) {
-        bool left = along <= 1d;
-        (Complex point, Complex tangent, Option<int> arc) = HalfAt(left ? along : 2d - along);
-        return (left ? point : -Complex.Conjugate(point), Complex.ImaginaryOne * (left ? tangent : Complex.Conjugate(tangent)), arc);
+    internal static Complex Inclined(Complex point, double slope) => new(point.Real, point.Imaginary + slope * point.Real);
+
+    internal Complex Normal(double share, bool left) => Side(share, left).Outward;
+
+    internal (Complex Point, Complex Outward, Option<int> Arc) Side(double share, bool left) {
+        (Complex point, Complex tangent, Option<int> arc) = HalfAt(share);
+        Complex direction = Inclined(left ? tangent : Complex.Conjugate(tangent), Slope);
+        return (Inclined(left ? point : -Complex.Conjugate(point), Slope),
+            Complex.ImaginaryOne * (Slope is 0d ? direction : direction / Complex.Abs(direction)), Slope is 0d ? arc : None);
     }
+
+    public (Complex Point, Complex Outward, Option<int> Arc) Bed(double along) => along <= 1d ? Side(along, true) : Side(2d - along, false);
 
     public Complex At(double along) => Bed(along).Point;
 
@@ -255,8 +321,13 @@ public closed class ProfileLine {
         => ArcPolygon.Traced(At, Broken(from, to, Stations.Add(1d) + Stations.Map(static station => 2d - station)), tolerance);
 
     [Description("Clear opening under the line, down to a floor")]
-    public ArcPolygon Opening(double tolerance, double floor = 0d)
-        => new((floor < 0d ? Seq(ArchProfile.Foot, -ArchProfile.Foot).Map(foot => new ArcVertex(foot + new Complex(0d, floor))) : []) + Traced(2d, 0d, tolerance));
+    public ArcPolygon Opening(double tolerance, double floor = 0d) {
+        double sill = Floor(floor);
+        return new(Seq(At(0d), At(2d)).Filter(foot => foot.Imaginary > sill + ArchProfile.Tolerance)
+            .Map(foot => new ArcVertex(new(foot.Real, sill))) + Traced(2d, 0d, tolerance));
+    }
+
+    internal double Floor(double floor) => double.Min(floor, -double.Abs(Slope) / 2d);
 
     public Seq<Complex> Sampled(double from = 0d, double to = 2d)
         => (from, to) is (0d, 2d)

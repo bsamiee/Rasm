@@ -132,7 +132,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
             Row = Row with { Piers = Row.Piers.Map(share => share * arch.Length).Strict() },
             Stilt = StiltRatio * arch.Length,
             Ring = ring.Map(stones => Cut.Map(held => stones with { Depth = held.Depth }).IfNone(stones)),
-        }, ArchState.Nearest(arch, Beside), Metres);
+        }, ArchState.Nearest(arch, Beside), Metres) { WallCourses = Site.Map(static site => site.Ground.Courses).IfNone([]) };
         return ArchPlacement.DimensionOrder.Filter(key => Cut.IsNone || key != ArchParameters.Depth.Key).Choose(Edits.Find)
             .Fold((State: bare, Refusals: Seq<PlacementRefusal>()), static (held, edit) => {
                 (ArchState state, Option<PlacementRefusal> refusal) = edit.Applied(held.State);
@@ -157,7 +157,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
         ArchShape shape = AtSpan.IsSome ? Shape : ArchShape.First(type).Crowned(Shape.Crown).Lobed(Type.Lobes.IsSome ? Shape.Lobes : type.Lobes.IfNone(1));
         return this with {
             Named = true,
-            Shape = shape.Taking(type, rise),
+            Shape = shape.Taking(type, rise) with { Slope = Shape.Slope },
             Height = Height.Filter(_ => rise.IsNone),
             Ring = Type.HasSkewback == type.HasSkewback ? Ring : Ring.Taking(type),
         };

@@ -96,7 +96,7 @@ internal static class ArchPreview {
         double rise = arch.Shape.Profile.Rise * arch.Length;
         Seq<Primitive> witnesses = [
             .. draft.SpanPicked ? Seq<Primitive>(new Primitive.Path(face.Origin, arch.Top), new Primitive.Path(face.PointAt(-1.4d * half, rise), face.PointAt(1.4d * half, rise))) : [],
-            .. draft.Centered ? Seq<Primitive>(new Primitive.Path(face.PointAt(-half, 0d), face.Origin, face.PointAt(half, 0d))) : [],
+            .. draft.Centered || arch.Ramp is not 0d ? Seq<Primitive>(new Primitive.Path(arch.Foot(true), face.Origin, arch.Foot(false))) : [],
         ];
         return Preview(arch)
             + Linework(new WidgetStyle { Width = Some<Scalar>(1d), Dash = DashPattern.Of(4d, 4d), Opacity = Some<Scalar>(0.75), Reveal = WidgetReveal.Always },
@@ -207,7 +207,7 @@ internal static class ArchPreview {
     private static readonly Func<ArchState, Point3d> s_end = static state => state.Arch.Stood.Last.Map(static bay => bay.Span.End).IfNone(state.Arch.Span.End);
 
     private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_first = [
-        (ArchParameters.Type, s_top), (ArchParameters.Lobes, s_top), (ArchParameters.Crown, s_top), (ArchParameters.Span, s_foot), (ArchParameters.Rise, s_top), (ArchParameters.Stilt, s_foot),
+        (ArchParameters.Type, s_top), (ArchParameters.Lobes, s_top), (ArchParameters.Crown, s_top), (ArchParameters.Span, s_foot), (ArchParameters.Rise, s_top), (ArchParameters.Ramp, static state => state.Arch.Foot(state.Arch.Ramp < 0d)), (ArchParameters.Stilt, s_foot),
     ];
 
     private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_last = [
@@ -287,7 +287,7 @@ internal static class ArchPreview {
         double parallel = double.Cos(tolerances.Angle);
         Seq<Arch> neighbors = state.Beside.Map(static row => row.Bay);
         static Point3d Bearing(Arch arch, bool right)
-            => arch.Section.Map(section => arch.Facing.PointAt(section.Outer(right ? 2d : 0d).Real * arch.Length, -arch.Stilt))
+            => arch.Section.Map(section => arch.Facing.PointAt(section.Outer(right ? 2d : 0d).Real * arch.Length, -arch.Springing))
                 .IfNone(() => right ? arch.Span.End : arch.Span.Start);
         return moved.Stood.Bind(bay => neighbors.Choose(other => {
             Plane frame = bay.Span.Frame;

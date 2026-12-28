@@ -426,6 +426,8 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from cut in Opened(doc, Springings.Semicircle with { Ring = new ArchRing(1d, 0.5) { Count = 5, Orders = ArchOrder.Recessed(2, 0.1, new ArchOrder()) } })
             from stated in IO.lift(() => {
                 Placed<MasonryOpening> opening = Assert.Single(WallOpening.Openings.Read(ArchDocument.Live(doc, cut.Wall)).ThrowIfFail().IfNone([]));
+                Assert.Equal(Springings.Semicircle.Length * metres, opening.Value.Span, 1e-9);
+                Assert.Equal(Springings.Semicircle.Ends, opening.Value.Ends);
                 Assert.Equal(18d * double.Pi, opening.Value.Outline.Area / (metres * metres), 1e-6);
                 Assert.Equal((0.5, -0.1), (double.Round(opening.Value.Depth / metres, 9, MidpointRounding.ToEven), double.Round(opening.Value.Units[0].Kind.Projection / metres, 9, MidpointRounding.ToEven)));
                 Assert.Equal(Parts(doc, cut.Arch).Count, opening.Value.Units.Map(static unit => unit.Element).Distinct().Count);

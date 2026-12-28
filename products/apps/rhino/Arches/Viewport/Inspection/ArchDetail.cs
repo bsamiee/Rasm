@@ -251,20 +251,25 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             });
             bool row = bays.Count > 1;
             (Point3d from, Point3d to) = (first.Span.Start, row && arch.Row.Rail.IsNone ? bays[^1].Span.End : first.Span.End);
-            Point3d springing = first.Span.Frame.Origin + first.Up * first.Stilt;
+            Point3d springing = first.Facing.Origin;
+            Point3d lower = first.Foot(first.Ramp >= 0d);
+            Point3d right = first.Foot(false);
+            bool ramping = widget.Active(ArchParameters.Ramp);
+            Point3d across = row && arch.Row.Rail.IsNone ? to - first.Up * ((to - from) * first.Up) : to;
             double rise = springing.DistanceTo(first.Top);
             Seq<CalloutMark> measures = row
-                ? [Measured(At(first.Span.End), At(bays[1].Span.Start), 12d, Readout.Of($"Pier  {Readout.Length(first.Span.End.DistanceTo(bays[1].Span.Start))}"),
+                ? [Measured(At(first.Foot(false)), At(bays[1].Foot(true)), 12d, Readout.Of($"Pier  {Readout.Length(first.Foot(false).DistanceTo(bays[1].Foot(true)))}"),
                     widget.Active(ArchParameters.Pier))]
                 : [
-                    .. first.Stilt > 0d ? Seq<CalloutMark>(Dashed([At(from + first.Up * first.Stilt), At(to + first.Up * first.Stilt)], stilting ? GuideDrawing.Active : GuideDrawing.Ink, 0.85d)) : [],
+                    .. first.Springing > 0d ? Seq<CalloutMark>(Dashed([At(first.Foot(true)), At(right)], stilting || ramping ? GuideDrawing.Active : GuideDrawing.Ink, 0.85d)) : [],
                     .. selected.Map(index => Lettered(At(first.Facing.PointAt(-0.19d * first.Length, rise / 2d)),
                         Readout.Of($"Stone {ThrustSolutions.Numbered(index + 1)}"))).ToSeq(),
                     Measured(At(springing), At(first.Top), 0d, Readout.Length(rise), rising),
-                    Measured(At(first.Span.Frame.Origin), At(springing), 0d, Readout.Length(first.Stilt), stilting),
+                    Measured(At(lower - first.Up * first.Stilt), At(lower), 0d, Readout.Length(first.Stilt), stilting),
+                    .. first.Ramp is 0d ? [] : Seq(Measured(At(right - first.Up * first.Ramp), At(right), 10d, Readout.Length(first.Ramp), ramping)),
                     new CalloutMark.Dot(At(first.Top), 2.7d, rising ? GuideDrawing.Active : GuideDrawing.Ink),
                 ];
-            return [.. backs.Map<CalloutMark>(outline => Dashed(outline.Map(project), GuideDrawing.Faded(GuideDrawing.Ink, 0.6d), 0.8d)), .. faces, Measured(At(from), At(to), -10d, Readout.Length(from.DistanceTo(to)), spanning), .. measures];
+            return [.. backs.Map<CalloutMark>(outline => Dashed(outline.Map(project), GuideDrawing.Faded(GuideDrawing.Ink, 0.6d), 0.8d)), .. faces, Measured(At(from), At(across), -10d, Readout.Length(from.DistanceTo(across)), spanning), .. measures];
         }));
     }
 

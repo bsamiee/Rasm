@@ -144,6 +144,12 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
 [Description("Opening in the face of a wall and the units that line it, as they were set out. Lengths are meters, in the plane of the face with y up")]
 public sealed record MasonryOpening(
     [property: Description("What the bricks of the wall are cut to. The joint around it belongs to the wall")] ArcPolygon Outline) {
+    [Description("Clear span between the two springings")]
+    public double Span { get; init; }
+
+    [Description("Where the ring ends over each pier, measured out from the springing")]
+    public RingEnds Ends { get; init; } = new();
+
     [Description("Outline at the depth of the lining, where the jambs splay")]
     public Option<ArcPolygon> Back { get; init; }
 

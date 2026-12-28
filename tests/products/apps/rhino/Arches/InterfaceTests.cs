@@ -288,9 +288,10 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState millimetres = new(new Arch(shape, Springings.Span.Reaching(10_000d).ThrowIfFail()) {
             Ring = new ArchRing(750d, 1000d) { Taper = 1.5, Keystone = true }, Row = new Arcade(2),
         }, [], 0.001);
-        Property<ArchState, double>[] offered = [.. ArchParts.All.OfType<PropertyHandle<ArchState, double>>()
+        Property<ArchState, double>[] offered = [ArchParameters.OrderDepth(0), .. ArchParts.All.OfType<PropertyHandle<ArchState, double>>()
             .Where(handle => handle.Offered(metres)).Select(static handle => handle.Member)];
         Assert.Contains(offered, static part => part.Key == ArchParameters.Rise.Key);
+        Assert.Contains(offered, static part => part.Key == ArchParameters.Ramp.Key);
         Assert.Contains(offered, static part => part.Key == ArchParameters.Ring.Key);
         Assert.All(offered, part => {
             Scale scale = Assert.IsType<Domain<double>.Measured>(part.Domain(metres)).Scale;
