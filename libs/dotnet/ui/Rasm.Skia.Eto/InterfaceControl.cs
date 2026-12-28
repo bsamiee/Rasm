@@ -59,9 +59,18 @@ public sealed class InterfaceControl : Panel {
 
     // --- [SESSION]
 
+    public IO<InterfaceSession<Unit>> Show(View view) => Show(StateSource.Held(unit), _ => view);
+
+    public IO<InterfaceSession<TState>> Show<TState>(StateSource<TState> state, Func<TState, View> view) where TState : notnull => Show(state, Interface.Of(view));
+
+    public IO<InterfaceSession<TState>> Show<TState>(StateSource<TState> state, Interface<TState> declared, Option<StateSource<SessionLayout>> layout = default) where TState : notnull
+        => Showing(declared.Open(Host, state, _clock, layout));
+
     public IO<InterfaceSession<TState>> Show<TState>(Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared) where TState : notnull
-        => IO.liftVAsync(environment => ShowAsync(declared.Open(Host, store, layout, _clock), environment))
-            .Bind(static result => IO.lift(result));
+        => Showing(declared.Open(Host, store, layout, _clock));
+
+    private IO<InterfaceSession<TState>> Showing<TState>(IO<InterfaceSession<TState>> open) where TState : notnull
+        => IO.liftVAsync(environment => ShowAsync(open, environment)).Bind(static result => IO.lift(result));
 
     private async ValueTask<Fin<InterfaceSession<TState>>> ShowAsync<TState>(IO<InterfaceSession<TState>> open, EnvIO environment) where TState : notnull {
         TaskCompletionSource turn = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -1,5 +1,9 @@
 using Rasm.Editing;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -8,6 +12,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
 using Rhino;
+using SkiaSharp;
 
 namespace MaterialStudio.Library;
 
@@ -16,11 +21,13 @@ namespace MaterialStudio.Library;
 internal sealed record SavedDesign(string Text) {
     public Option<string> Folder { get; init; }
     public Option<Rasm.Imaging.Analysis.Appearance> Look { get; init; }
+    public Option<string> Picture { get; init; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SavedDesigns {
+    private const int PicturePixels = 256;
     private static readonly Atom<Option<FolderPath>> s_studio = Atom(Option<FolderPath>.None);
 
     internal static PresetLocation Mine { get; } = new PresetLocation.User();
@@ -64,10 +71,10 @@ internal static class SavedDesigns {
            select (preset.Location.Bind(static location => location is PresetLocation.Shared { Folder: var folder } ? Some(folder.To()) : None) || saved.Folder)
                .Map(design.At).IfNone(design);
 
-    internal static IO<Unit> Keep(RhinoDoc doc, MaterialDesign design, string name, Rasm.Imaging.Analysis.Appearance look, PresetLocation to)
+    internal static IO<Unit> Keep(RhinoDoc doc, MaterialDesign design, string name, (Option<Rasm.Imaging.Analysis.Appearance> Look, Option<string> Picture) kept, PresetLocation to)
         => from saved in to is PresetLocation.Shared { Folder: var folder } ? Gathered(design, name, folder)
                : IO.pure(new SavedDesign(design.To()) { Folder = design.Origin })
-           from added in Library.Add(Some(doc), name, to, saved with { Look = Some(look) }, Some($"Keep {name}"))
+           from added in Library.Add(Some(doc), name, to, saved with { Look = kept.Look, Picture = kept.Picture }, Some($"Keep {name}"))
            select unit;
 
     private static IO<SavedDesign> Gathered(MaterialDesign design, string name, FolderPath folder)
@@ -82,4 +89,16 @@ internal static class SavedDesigns {
            from moved in IO.lift(design.Relocated(folder.To(), path => pictures.Find(row => string.Equals(row.Source.To(), path, StringComparison.Ordinal))
                .Map(static row => row.Target.To()).IfNone(path)))
            select new SavedDesign(moved.To());
+
+    // --- [PICTURES]
+
+    internal static IO<string> Encoded(PixelFrame picture)
+        => (from display in IO.lift(PictureRegion.Whole(picture.Size).Swatch(picture, PicturePixels).Bind(static small => small.Straight.Converted(ColorEncoding.Srgb)))
+            from stream in use(static () => new MemoryStream())
+            from written in new ImageFile.Jpeg(display, JpegCodec.Default).Write(FileMetadata.Empty, stream)
+            select Convert.ToBase64String(stream.ToArray())).Bracket();
+
+    internal static Fin<Rasm.Skia.Media.ImageSource> Decoded(string picture)
+        => Try.lift(() => Optional(SKImage.FromEncodedData(Convert.FromBase64String(picture)))).Run()
+            .Bind(static image => image.Map<Rasm.Skia.Media.ImageSource>(static held => new Rasm.Skia.Media.ImageSource.Still(held)).ToFin(Fault.Of(RhinoReason.Unreadable, nameof(SavedDesign.Picture))));
 }

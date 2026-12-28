@@ -131,9 +131,9 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
                 && NodePlace.Absolute(glass.Bounds, frame.Frame.Location).IntersectsWith(bounds)));
     }
 
-    internal bool IsExitVisible(Seq<Key> path, Exit exit)
+    internal bool IsExitVisible(Seq<Key> path, Departure departure)
         => Stage.Phase != StagePhase.Hidden && path.Head.Exists(pane => Closing.ContainsKey(pane)
-            || Map.PresentedFrame(pane).Exists(frame => Damage.Extents(exit.Last, exit.Place)
+            || Map.PresentedFrame(pane).Exists(frame => Damage.Extents(departure.Last, departure.Place)
                 .Exists(extents => NodePlace.Absolute(extents, frame.Frame.Location)
                     .IntersectsWith(VisibleBounds(frame)))));
 
@@ -183,7 +183,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
 
     private static PaneContent Scrim(Key pane)
         => new(Slots.Scrim.Under(pane), new Place.Floating(UnitPoint.Center) { Region = Region.Stage, Overlaps = true }, Tier.Body,
-            new View.Layers { Style = StyleRole.Scrim, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) }) {
+            new View.Layers { Style = StyleRole.Scrim, Width = Sizing.Fill, Height = Sizing.Fill }) {
             Width = Sizing.Fill,
             Height = Sizing.Fill,
             Entrance = Some<Entrance>(new Entrance.Fade()),
@@ -242,7 +242,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
 
     private Option<(SKRect At, Option<Key> Region)> Source(Option<OpenedView> opening, PaneContent content, Pointers pointers)
         => opening.Bind(Option<(SKRect At, Option<Key> Region)> (view) =>
-                Openings.Open.Find(view.Anchor).Flatten().Map(point => (At: SKRect.Create(point, SKSize.Empty), Region: Map.Region(view.Anchor))) | Staged(view.Anchor))
+                Openings.Open.Find(view.Identity).Flatten().Map(point => (At: SKRect.Create(point, SKSize.Empty), Region: Map.Region(view.Anchor))) | Staged(view.Anchor))
             | pointers.Help.Filter(_ => content.Pane == Slots.Help).Bind(help => Staged(help.Node))
             | pointers.Rejected(Map).Filter(_ => content.Pane == Slots.Refusal).Bind(refusal => Staged(refusal.Node))
             | content.Place switch {
@@ -610,7 +610,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
                 Scrollers = shown.Scrollers,
                 InFlight = toHashSet(Landings.Filter(path => path.Head == Some(shown.Pane)) + held.Map(static node => node.Layout.Path)),
                 Held = held.IsEmpty ? None : Some((held, rest)),
-                Leaving = Tweens.Departures(shown.Pane, now).Filter(departure => !closing || !ReferenceEquals(departure.Last, tree.Layout)),
+                Leaving = Tweens.Departures(shown.Pane).Filter(departure => !closing || !ReferenceEquals(departure.Last, tree.Layout)),
                 Overlays = toHashMap(toSeq(shown.Fragments.AsIterable()).Choose(entry => shown.At(entry.Key).Map(plot => (entry.Key, (plot, entry.Value))))),
                 Tones = Tweens.Tones(shown.Pane, active, now),
                 Ring = focus.Filter(held => held.Traversed && held.Node.Head == Some(shown.Pane) && Stage.Phase == StagePhase.Active)

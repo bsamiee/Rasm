@@ -117,7 +117,7 @@ public sealed record Stripes(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from span in Fault.Unless(Wavelength > 0f, ImagingReason.Range, Wavelength)
-           from colors in RampTable.Levels(Colors, context.Working)
+           from colors in RampTable.Of(Colors, context.Working, count: 4096)
            let time = Clock.At(context).Held.TotalSeconds
            let travel = Speed * time
            let start = Phase % 1f + travel % 1d + double.FusedMultiplyAdd(Speed, time, -travel) % 1d

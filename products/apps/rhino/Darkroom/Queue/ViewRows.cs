@@ -312,23 +312,23 @@ internal static class ViewRows {
 
     internal static IO<Unit> SavedCamera(Workspace workspace, ViewportTarget source, Option<CameraView> camera, Option<AnimationSeries> series = default)
         => from stopped in CameraNavigation.Stop(workspace.Document)
-           from named in NamedViews.Table.Entries(workspace.Document).OnMainThread
+           from named in NamedViewState.Table.Rows(workspace.Document)
            let basis = Wording.Write(LocalText.Culture, camera.IsSome ? "AddView.CameraName" : "AddView.ThisCamera")
-           from name in IO.lift(StateName.Validated(NextName(named, basis)))
+           let name = NextName(named, basis)
            let entry = QueuedRender.Of(new RenderView.Named(name)) with { Series = series }
            let label = Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label))
            let view = new NamedViewState(name) { Source = source, Camera = camera }
            from committed in Commits.Commit(workspace.Document, label,
-               from namedView in NamedStates.Apply(workspace.Document, [view])
+               from saved in view.Save(workspace.Document)
                from id in QueuedRender.Identify(workspace.Document, entry.View)
                from added in Edited(workspace.Document, label, queue => queue.Added(entry with { SourceId = id }))
                select added, echo: true)
            from selected in Select(workspace, entry)
            select unit;
 
-    internal static string NextName(Seq<NamedEntry> named, string basis)
+    internal static string NextName(Seq<NamedState> named, string basis)
         => Enumerable.InfiniteSequence(2, 1).Select(index => string.Create(LocalText.Culture, $"{basis} {index}")).Prepend(basis)
-            .First(name => !named.Exists(entry => NamedViews.Table.Comparer.Equals(entry.Name, name)));
+            .First(name => !named.Exists(view => NamedViewState.Table.Names.Equals(view.Name, name)));
 
     internal static IO<Unit> Chosen<T>(Workspace workspace, string message, T initial, Seq<T> options, Func<T, Item<T>> face, Func<T, IO<Unit>> accepted)
         where T : notnull

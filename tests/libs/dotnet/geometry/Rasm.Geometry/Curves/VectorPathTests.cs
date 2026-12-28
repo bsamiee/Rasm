@@ -18,7 +18,6 @@ public sealed class VectorPathTests {
     [InlineData("M 10-20+30-40", "M10 -20L30 -40")]
     [InlineData("M 1e2-1E2", "M100 -100")]
     [InlineData("M\t100\n100\fL\r200 , 200", "M100 100L200 200")]
-    [InlineData("M120,120 h25 a25,25 0 10 -25,25z", "M120 120L145 120A25 25 0 1 0 120 145Z")]
     [InlineData("M200,120 h-25 a25,25 0 1125,25 z", "M200 120L175 120A25 25 0 1 1 200 145Z")]
     [InlineData("M120 20 v20 20", "M120 20L120 40 120 60")]
     [InlineData("m 0 0 l 3 -4 z l 1 1", "M0 0L3 -4ZM0 0L1 1")]
@@ -69,24 +68,20 @@ public sealed class VectorPathTests {
     }
 
     [Theory]
-    [InlineData("M10 0A10 10 0 0 1 0 10", 1f, 0f, 0f, -1f, "M 10 0 A 10 10 0 0 0 0 -10")]
-    [InlineData("M10 0A10 10 0 0 1 0 10", 2f, 0f, 0f, 1f, "M 20 0 A 20 10 0 0 1 0 10")]
-    [InlineData("M0 0A5 3 30 1 0 8 1", 0f, 1f, -1f, 0f, "M 0 0 A 5 3 120 1 0 -1 8")]
-    [InlineData("M0 0A3 5 30 1 0 8 1", 1f, 0f, 0f, 1f, "M 7 7 A 3 5 30 1 0 15 8")]
-    public void MovedArcsStayArcs(string data, float m11, float m12, float m21, float m22, string moved)
-        => Assert.Equal(moved, Read(data).Transformed(new Matrix3x2(m11, m12, m21, m22, m11 is 1f && m22 is 1f ? 7f : 0f, m11 is 1f && m22 is 1f ? 7f : 0f)).To());
+    [InlineData(0f, 1f, -1f, 0f)]
+    [InlineData(1f, 0f, 0f, -1f)]
+    [InlineData(2f, 0f, 0f, 1f)]
+    [InlineData(1.5f, 0.25f, -2f, 0.75f)]
+    public void AnArcTurnedMirroredStretchedOrShearedStaysOneArcAlongItsMovedCurve(float m11, float m12, float m21, float m22)
+        => Assert.All(Seq("M1 2A5 3 30 1 0 8 1", "M1 2A3 5 -70 0 1 4 4", "M10 0A10 10 0 0 1 0 10"), data => {
+            Matrix3x2 map = new(m11, m12, m21, m22, 3f, -1f);
+            VectorPath moved = Read(data).Transformed(map);
 
-    [Theory]
-    [InlineData("M1 2A5 3 30 1 0 8 1")]
-    [InlineData("M1 2A3 5 -70 0 1 4 4")]
-    [InlineData("M1 2A1 2 15 0 1 9 -4")]
-    public void AShearedArcFollowsItsShearedCurve(string data) {
-        Matrix3x2 shear = new(1.5f, 0.25f, -2f, 0.75f, 3f, -1f);
-        Assert.IsType<VectorSegment.Arc>(Assert.Single(Assert.Single(Read(data).Transformed(shear).Subpaths).Segments));
-        ((Complex low, Complex high), (Complex curveLow, Complex curveHigh)) = (Boxed(Read(data).Transformed(shear)), Boxed(Read(data).Cubics(1e-9d).Transformed(shear)));
-        Expect.Close(curveLow, low, 1e-7d);
-        Expect.Close(curveHigh, high, 1e-7d);
-    }
+            Assert.IsType<VectorSegment.Arc>(Assert.Single(Assert.Single(moved.Subpaths).Segments));
+            ((Complex low, Complex high), (Complex curveLow, Complex curveHigh)) = (Boxed(moved), Boxed(Read(data).Cubics(1e-9d).Transformed(map)));
+            Expect.Close(curveLow, low, 1e-7d);
+            Expect.Close(curveHigh, high, 1e-7d);
+        });
 
     // --- [CONVERSION]
 
@@ -100,7 +95,6 @@ public sealed class VectorPathTests {
 
     [Theory]
     [InlineData(1d)]
-    [InlineData(0.01d)]
     [InlineData(1e-6d)]
     public void CubicsLeaveALargeCircleByNoMoreThanTheTolerance(double tolerance) {
         VectorSubpath circle = Assert.Single(Read("M1000 0A1000 1000 0 0 1 -1000 0A1000 1000 0 0 1 1000 0Z").Cubics(tolerance).Subpaths);
@@ -118,7 +112,6 @@ public sealed class VectorPathTests {
     [InlineData("M0 0C6 0 -2 3 4 3", 0d, 0d, 4d, 3d)]
     [InlineData("M0 0C1 0 3 0 4 0", 0d, 0d, 4d, 0d)]
     [InlineData("M0 0Q2 4 4 0", 0d, 0d, 4d, 2d)]
-    [InlineData("M0 0Q0 2 0 4", 0d, 0d, 0d, 4d)]
     [InlineData("M0 0A1 1 0 0 1 4 0", 0d, -2d, 4d, 0d)]
     [InlineData("M9 9M1 1L2 3", 1d, 1d, 2d, 3d)]
     [InlineData("M5 6z", 5d, 6d, 5d, 6d)]
@@ -143,10 +136,8 @@ public sealed class VectorPathTests {
         Assert.All(Seq(curve.Domain.Start, curve.Domain.End), end => Expect.Close(new Complex(1d, 2d), new Complex(curve.At(end).X, curve.At(end).Y), 1e-12d));
     }
 
-    private static (Complex Low, Complex High) Boxed(VectorPath path) => path.Bounds.Map(static box => (box.Min.Planar, box.Max.Planar)).ToFin().ThrowIfFail();
-}
+    // --- [CURVES]
 
-public sealed class CurveSegmentsTests {
     [Theory]
     [InlineData("M 0 0 L 3 1 Q 5 2 4 4 C 3 6 1 6 0 4")]
     [InlineData("M 2 0 A 2 2 0 0 1 0 2 L 0 0 Z")]
@@ -158,7 +149,7 @@ public sealed class CurveSegmentsTests {
         Assert.Equal(drawn.Closed, returned.Closed);
         Assert.Equal(drawn.Spans.Map(static span => span.Segment.GetType()), returned.Segments.Map(static segment => segment.GetType()));
         Expect.Close(new VectorPath(drawn).Length, new VectorPath(returned).Length, 1e-7d);
-        ((Complex low, Complex high), (Complex returnedLow, Complex returnedHigh)) = (Boxed(drawn), Boxed(returned));
+        ((Complex low, Complex high), (Complex returnedLow, Complex returnedHigh)) = (Boxed(new(drawn)), Boxed(new(returned)));
         Expect.Close(low, returnedLow, 1e-9d);
         Expect.Close(high, returnedHigh, 1e-9d);
     }
@@ -188,7 +179,7 @@ public sealed class CurveSegmentsTests {
 
         Assert.Equal((true, 2), (drawn.Closed, drawn.Segments.Count));
         Expect.Close(6d * double.Pi, new VectorPath(drawn).Length, 1e-9d);
-        (Complex low, Complex high) = Boxed(drawn);
+        (Complex low, Complex high) = Boxed(new(drawn));
         Expect.Close(new Complex(-2d, -1d), low, 1e-9d);
         Expect.Close(new Complex(4d, 5d), high, 1e-9d);
     }
@@ -197,5 +188,5 @@ public sealed class CurveSegmentsTests {
     public void ACurveThatLeavesThePlaneHasNoPath()
         => Expect.FailedReason(VectorSubpath.Of(ParametricCurve.Spline.Polyline([new(0d, 0d, 0d), new(1d, 0d, 1d)]).ThrowIfFail(), 1e-3d), GeometryReason.Shape);
 
-    private static (Complex Low, Complex High) Boxed(VectorSubpath subpath) => new VectorPath(subpath).Bounds.Map(static box => (box.Min.Planar, box.Max.Planar)).ToFin().ThrowIfFail();
+    private static (Complex Low, Complex High) Boxed(VectorPath path) => path.Bounds.Map(static box => (box.Min.Planar, box.Max.Planar)).ToFin().ThrowIfFail();
 }

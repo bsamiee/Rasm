@@ -85,12 +85,7 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
     // --- [FACES]
 
     internal static View Drawn(Item<T> item) {
-        View face = item.Picture.Map(static picture => LivePicture.Pictured(picture)).IfNone(() => new View.Flex(PhysicalAxis.Horizontal,
-            item.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq()
-            + Seq<View>(new View.Text(item.Name) { Role = TypeRole.Body, MaxLines = 1 })
-            + item.Note.Map<View>(static note => new View.Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
-            Align = UnitPoint.Center,
-        });
+        View face = item.Picture.Map(static picture => LivePicture.Pictured(picture)).IfNone(() => item.Lined(TypeRole.Body));
         return face with { Accessibility = face.Accessibility.Combine(new() { Label = item.Name, Help = item.Note }) };
     }
 }
@@ -149,36 +144,11 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                     radial: static state => state.Radial()),
                 None: () => Arrangement.Match(Some: Arranged, None: Collapsed)).Showing(held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
 
-        View Offer((Key Key, T Item) row, int index) {
-            View face = Choices<T>.Drawn(choices.Face(row.Item));
-            return face with {
-                Accessibility = face.Accessibility with {
-                    Role = multiple ? AccessibilityRole.CheckBox : AccessibilityRole.Radio,
-                    PositionInSet = index + 1,
-                    SetSize = keys.Count,
-                    Selected = selected.Contains(row.Key),
-                },
-            };
-        }
+        View Linear(PhysicalAxis axis) => choices.Rows.IsEmpty ? Empty
+            : choose.Segmented(axis, held.Name, choices.Rows.Map(row => (row.Key, Choices<T>.Drawn(choices.Face(row.Item)))));
 
-        View Linear(PhysicalAxis axis) => choices.Rows.IsEmpty ? Empty : choose.Drawn(member => new Flex(axis, choices.Rows.Map((row, index) => {
-            View face = Offer(row, index);
-            return member(axis == PhysicalAxis.Horizontal ? face with {
-                Style = StyleRole.Button,
-                BoxSizing = BoxSizing.Content with { Width = new Sizing.Share(Fraction.Clamped(1f / keys.Count)) },
-            } : new Flex(PhysicalAxis.Horizontal,
-                new Layers { Style = new(StyleRole.Checkmark) { States = selected.Contains(row.Key) ? [StyleState.Chosen] : [] } }, face) {
-                Align = UnitPoint.Center,
-                Accessibility = face.Accessibility,
-            }, row.Key);
-        })) {
-            Gap = Gap.Row,
-            Style = axis == PhysicalAxis.Horizontal ? new(StyleRole.Segment) : ElementStyle.None,
-            Accessibility = new() { Orientation = axis, Label = held.Name },
-        });
-
-        View Radial() => choose.Drawn(member => new Plotted(PlotPlane.Polar.Unit,
-            choices.Rows.Map((row, index) => new Positioned(new Vector2((float)index / keys.Count, 1f), member(Offer(row, index), row.Key)))) {
+        View Radial() => choose.Drawn(member => new Plotted(PlotPlane.Polar.Unit, choices.Rows.Map((row, index) => new Positioned(new Vector2((float)index / keys.Count, 1f),
+            member(choose.Offered(Choices<T>.Drawn(choices.Face(row.Item)), row.Key, index), row.Key)))) {
             BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
             Accessibility = new() { Label = held.Name },
         });
@@ -187,7 +157,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             => arrangement switch {
                 Forms.Arrangement.Form => Collapsed(),
                 Forms.Arrangement.Line => Linear(PhysicalAxis.Horizontal),
-                Forms.Arrangement.Tabs or Forms.Arrangement.Icons or Forms.Arrangement.List or Forms.Arrangement.Outline
+                Forms.Arrangement.Tabs or Forms.Arrangement.Icons or Forms.Arrangement.List
                     or Forms.Arrangement.Table or Forms.Arrangement.Frames or Forms.Arrangement.Gallery or Forms.Arrangement.Sheets
                     or Forms.Arrangement.Sentence => Changing(arrangement, Find),
             };
@@ -202,22 +172,21 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             View face = picked is [var only] ? Choices<T>.Drawn(only)
                 : summary.Map<View>(static text => new Text(text) { Role = TypeRole.Body, MaxLines = 1 })
                     .IfNone(() => held.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder });
-            View trigger = new Flex(PhysicalAxis.Horizontal, face.Stretched(PhysicalAxis.Horizontal),
-                new Layers { Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] } }) {
+            return new FieldFrame(held, face.Stretched(PhysicalAxis.Horizontal)) {
                 Key = new Key.Named(nameof(Menu)).Under(held.Key),
-                Align = UnitPoint.Leading,
-                Style = new(StyleRole.Button) { States = held.Settable ? [] : [StyleState.Disabled] },
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-                Accessibility = new() { Role = AccessibilityRole.PopUpButton, Label = held.Name, Help = held.Help, Value = summary },
-            };
-            return !held.Settable ? trigger : new Opening(trigger, () => Query.Map<View>(query => new Fitted(Popup(Find, unitIO),
-                new Flex(PhysicalAxis.Vertical, new TextField(query) { Kind = ControlKind.Search },
-                    Popup(query.Value.Map(Search.Of).Filter(static search => !search.Terms.IsEmpty).IfNone(Find), query.Write(EditPhase.Commit, ""))) { Gap = Gap.Row }) { Along = PhysicalAxis.Vertical })
-                .IfNone(() => Popup(Find, unitIO)));
+                Role = StyleRole.Button,
+                States = held.Settable ? [] : [StyleState.Disabled],
+                Opens = new FieldList(() => Query.IsNone ? Popup(None) : new Fitted(Popup(None), Popup(Query)) { Along = PhysicalAxis.Vertical }),
+                Accessibility = new() { Role = AccessibilityRole.PopUpButton, Value = summary },
+            }.Drawn(culture);
         }
 
-        View Popup(Search find, IO<Unit> after)
-            => Value is Bound<T> one ? choices.Picking(find, one.Value, value => one.Write(EditPhase.Commit, value) >> after) : Changing(new Arrangement.List(), find);
+        CollectionView<T> Popup(Option<Bound<string>> query) {
+            Search find = Search.Everything.With(query).Terms.IsEmpty ? Find : Search.Everything;
+            return (Value is Bound<T> one
+                ? choices.Picking(find, one.Value, value => one.Write(EditPhase.Commit, value) >> query.Map(static asked => asked.Write(EditPhase.Commit, "")).IfNone(unitIO))
+                : Changing(new Arrangement.List(), find)) with { Query = query };
+        }
 
         View Typed()
             => Value switch {
@@ -303,7 +272,7 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
             new Layers { Style = StyleRole.Overflow }) {
             Key = new Key.Named(nameof(Pick)).Under(Value.Key),
             Align = UnitPoint.Center,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Behavior = Behavior.None with {
                 Interaction = Value.Settable
                     ? Some<Interaction>(new Interaction.Press(frame => Pick(frame).Bind(picked => picked.IsSome ? Apply(picked) : unitIO)) {

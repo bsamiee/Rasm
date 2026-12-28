@@ -17,9 +17,7 @@ struct IllustrationElem {
 }
 
 impl Construct for IllustrationElem {
-    fn construct(_: &mut Engine<'_>, args: &mut Args) -> SourceResult<Content> {
-        bail!(args.span, "an illustration needs a laid-out frame")
-    }
+    fn construct(_: &mut Engine<'_>, args: &mut Args) -> SourceResult<Content> { bail!(args.span, "an illustration needs a laid-out frame") }
 }
 
 #[must_use]
@@ -33,11 +31,7 @@ pub fn embed(frame: Frame, alt: impl Into<EcoString>) -> Content {
 #[func(contextual)]
 fn figure(context: Tracked<'_, Context<'_>>, body: Content, alt: EcoString) -> HintedStrResult<Content> {
     Ok(match context.styles()?.get(TargetElem::target) {
-        Target::Html => HtmlElem::new(tag::div)
-            .with_attr(attr::role, "img")
-            .with_attr(attr::aria_label, alt)
-            .with_body(Some(FrameElem::new(body).pack()))
-            .pack(),
+        Target::Html => HtmlElem::new(tag::div).with_attr(attr::role, "img").with_attr(attr::aria_label, alt).with_body(Some(FrameElem::new(body).pack())).pack(),
         Target::Paged | Target::Bundle => FigureElem::new(body).with_alt(Some(alt)).with_numbering(None).pack(),
     })
 }

@@ -9,6 +9,16 @@ namespace Rasm.Imaging.Film;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public sealed partial record FilmStop {
+    [Description("Time the film has stood in the gate at a time of the shot")]
+    public NodaTime.Duration Stood(NodaTime.Duration time)
+        => NodaTime.Duration.Max(NodaTime.Duration.Zero, Length > NodaTime.Duration.Zero ? NodaTime.Duration.Min(time - Start, Length) : time - Start);
+
+    [Description("Picture in the gate at a time of the film, which is the one that stopped there while the film stands")]
+    internal Fin<(Picture Input, EffectContext Context)> Scene(Picture input, EffectContext context, NodaTime.Duration time)
+        => context.Time.Filter(_ => Stood(time) > NodaTime.Duration.Zero).Map(now => context.At(now - Stood(time))).IfNone((input, context));
+}
+
 public sealed partial record FilmBurn : IEffect<FilmBurn> {
     [Description("When the film sticks in the gate, for how long, and how it creeps there")]
     public FilmStop Stop { get; init; } = FilmStop.Default;
@@ -25,18 +35,20 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
     [Description("Another number burns with other blisters, streaks and tears")]
     public int Seed { get; init; }
 
-    public EffectNeeds Needs => new() { Time = true, Shot = true, Clips = Behind.Map(static clip => clip.Path).ToSeq() };
+    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + new EffectNeeds { Time = true, Shot = true };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         NodaTime.Duration now = context.Time.IfNone(Stop.Start + Still);
-        NodaTime.Duration stood = Stop.Length > NodaTime.Duration.Zero ? NodaTime.Duration.Min(now - Stop.Start, Stop.Length) : now - Stop.Start;
-        return stood <= NodaTime.Duration.Zero
+        return Stop.Stood(now) == NodaTime.Duration.Zero
             ? Option<EffectResult>.None
-            : from scene in context.Time.IsSome ? context.At(now - stood) : (Input: input, Context: context)
-              from behind in Behind.Traverse(clip => context.Clip(clip).Map(held => clip.At(context, held).Map(shown => held.Covering(shown.Index, context.Extent)))).As()
-              let burned = new Picture.Filtered(scene.Context.Decoded(scene.Input), new ImageFilter.Burned(this, now, context.Seeded(Seed)))
-              select Some<EffectResult>(context.Encoded(behind.Flatten().Match<Picture>(
-                  Some: shown => BlendingMode.Normal.Composite(new Picture.Point(shown.Opaque, new ColorTransform.Affine(Matrix4x4.CreateTranslation(-Vector3.One))), burned, 1f, []),
-                  None: () => burned.Opaque)));
+            : from scene in Stop.Scene(input, context, now)
+              from burned in Laid(new Picture.Filtered(scene.Context.Decoded(scene.Input), new ImageFilter.Burned(this, now, context.Seeded(Seed))), context)
+              select Some<EffectResult>(context.Encoded(burned.Opaque));
     }
+
+    [Description("Light that passed the film, with what shows through the hole laid under it")]
+    internal Fin<Picture> Laid(Picture passed, EffectContext context)
+        => Behind.Traverse(clip => context.Clip(clip).Map(held => clip.At(context, held).Map(shown => held.Covering(shown.Index, context.Extent)))).As().Map(behind => behind.Flatten().Match(
+            Some: shown => BlendingMode.Normal.Composite(new Picture.Point(shown.Opaque, new ColorTransform.Affine(Matrix4x4.CreateTranslation(-Vector3.One))), passed, 1f, []),
+            None: () => passed));
 }

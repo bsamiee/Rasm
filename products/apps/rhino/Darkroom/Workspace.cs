@@ -237,7 +237,7 @@ internal sealed record Workspace(
                 .Bind(static finding => finding.Objects).Distinct().Strict() switch {
                 { IsEmpty: true } => graded,
                     var missing => new PictureKind.Isolated(stack, new CoverageSource.Objects(missing), DimOutside: false, s_missing,
-                        Some(new OverlayHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), 9f, 0.62f) {
+                        Some(new OverlayHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), PictureKind.Isolated.Boundary, 9f, 0.62f) {
                             Duty = Fraction.Clamped(0.2f),
                             FilterWidth = 1f,
                         })),

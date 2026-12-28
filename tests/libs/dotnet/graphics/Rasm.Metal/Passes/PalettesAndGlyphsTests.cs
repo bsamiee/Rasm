@@ -20,7 +20,7 @@ public sealed class PalettesAndGlyphsTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static sample =>
             sample.X < sample.Y + 1 ? new(0.1875f, 0.0625f, 0.625f, 1f) : new(0.625f, 0.4375f, 0.25f, 1f));
         Picture color = TextureSamples.Pass(pixels, extent).Opaque;
-        Picture mapped = new Picture.Quantized(color, new Palettized(new PaletteSource.Mapped(palette), Dither.Off, 1f));
+        Picture mapped = new Picture.Quantized(color, new QuantizationScheme.Palettized(palette, Dither.Off, 1f));
 
         PixelFrame actual = await TestHost.Renderer.Rendered(mapped, extent).RunAsync(TestContext.Current.CancellationToken);
 
@@ -35,7 +35,7 @@ public sealed class PalettesAndGlyphsTests {
         PixelExtent extent = PixelExtent.Validated(64, 16).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, sample =>
             new(sample.X / (float)extent.Width, sample.Y / (float)extent.Height, (sample.X + sample.Y) / (float)(extent.Width + extent.Height), 1f)), extent).Opaque;
-        Picture reduced = new Picture.Quantized(source, new Palettized(new PaletteSource.Reduced(Some(swatches)), Dither.Off, 1f));
+        Picture reduced = new Picture.Quantized(source, new QuantizationScheme.Palettized(swatches, Dither.Off, 1f));
 
         PixelFrame actual = await TestHost.Renderer.Rendered(reduced, extent).RunAsync(TestContext.Current.CancellationToken);
 

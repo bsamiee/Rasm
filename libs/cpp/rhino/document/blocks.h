@@ -41,7 +41,7 @@ typedef struct rhino_linked_layer {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_block_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers);
+[[gnu::nothrow]] rhino_status rhino_block_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers, int32_t* refused);
 
 [[gnu::nothrow]] rhino_status rhino_block_promote(uint32_t document, rhino_uuid definition, rhino_text name);
 

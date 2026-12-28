@@ -63,7 +63,7 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
 
     internal IO<Unit> Write(Stream stream) {
         PixelContent content = Picture.Color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
-        Func<Vector4, Vector4> encode = content.Encoding.Map(ColorMetadata.LinearSrgb.Encoding.Transform).IfNone(identity);
+        Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
         PixelStream pixels = Maps.Stream(content, Picture.Sources[0], Picture.Sources.Tail,
             (texel, value) => encode(Vector4.Clamp(Stored(Picture.Packed(texel, value)), Vector4.Zero, Vector4.One)));
         return new ImageFile.Png(pixels, Picture.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8, Range.Varies(3))

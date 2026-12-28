@@ -111,7 +111,7 @@ internal sealed record ValueDifference<TState, T> : Difference<TState> where TSt
                 bool beyond = (EqDefault<T>.Equals(next, _travel.To) && Refused(_states.After, next)) || (EqDefault<T>.Equals(next, _travel.From) && Refused(_states.Before, next));
                 return held => _property.Read(held) == Some(next)
                     ? held
-                    : _property.Write.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(write => write(held, beyond ? next : _property.Domain(held).Nearest(next).At));
+                    : _property.Write.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(write => (beyond ? next : _property.Domain(held).Clamped(next)).Bind(reached => write(held, reached)));
             },
             None: static () => static held => held);
 

@@ -8,13 +8,14 @@ shift 2
 
 nonce='' pack=0 wip='' head='' object_format='' branch='' refs=keep history=full spec=''
 command='' workspace='' directory='' root='' input='' ready='' desktop='' window=600
-out=0 err=0 boot='' discard='' beside=''
+out=0 err=0 boot='' discard='' beside='' scratch='' activation=''
 (($# == 0)) || declare -- "$@" || exit
 
 project=${repo##*/}
 state=${NAVGAN_RUNNER_STATE:-/home/user/.navgan}
 job=${NAVGAN_RUNNER_JOBS:-/tmp/navgan-jobs-${UID}}/${nonce}
 artifacts=${state}/out/${nonce}
+scratch=${scratch:+${artifacts}.scratch}
 index=${repo}/.git/navgan-index
 boot_id=${NAVGAN_RUNNER_BOOT_ID:-$(</proc/sys/kernel/random/boot_id)} || exit
 [[ -d ${state}/in && -d ${state}/out ]] || mkdir -p "${state}"/{in,out} || exit
@@ -263,7 +264,7 @@ receive() {
     done
     enter || return
     [[ -n ${beside} ]] || locked checkout create_repository || return
-    find "${state}/in" -type f -mmin +1440 -delete || return
+    find "${state}/in" -maxdepth 1 -type f -mmin +1440 -delete || return
     case ${pack} in
         0) ;;
         @*)
@@ -780,11 +781,15 @@ record_changes() {
     tree=${written}
 }
 
+remove_scratch() {
+    [[ -z ${scratch} ]] || rm -rf -- "${state}/in/${nonce}.scratch" "${scratch}"
+}
+
 conclude() {
     local tree=- bytes=0
     cd "${repo}" || exit
     release_token
-    [[ -n ${beside} ]] || locked checkout record_changes || say "could not record the command's file changes"
+    [[ -n ${beside}${scratch} ]] || locked checkout record_changes || say "could not record the command's file changes"
     rm -f "${artifacts}".{pid,serve,cancelled,hand-back}
     trailer "$1" "${tree}" "${bytes}" "${measures[@]}"
     ((${#measures[@]} == 0)) || maintain_when_due || :
@@ -795,7 +800,7 @@ execute() {
     local status=0 began client='' watchers=() session hand_back=/dev/null handed='' ticks measures=() cgroup processor open_files
     local cgroup_root=${NAVGAN_RUNNER_CGROUP_ROOT:-/sys/fs/cgroup}
     set +m
-    trap release_token EXIT
+    trap 'release_token; remove_scratch' EXIT
     cd "${repo}" || return
     link_root || :
     each configure_identity "${!identity[@]}" && apply_environment || return
@@ -816,6 +821,11 @@ execute() {
         say "the sandbox's checkout has no directory ${directory}; the command did not run"
         event no-directory
         conclude 125
+    }
+    [[ -z ${scratch} ]] || {
+        mv -T -- "${state}/in/${nonce}.scratch" "${scratch}" || conclude 125
+        export NAVGAN_CHECKOUT=${repo}
+        printf -v command '%sbash -c %q' "${activation:+${activation} }" "cd -- ${scratch@Q} || exit 125"$'\n'"${command}" || conclude 125
     }
 
     open_files=$(ulimit -Hn) && ulimit -n "${open_files}" || return
@@ -888,6 +898,7 @@ renew() { echo "${EPOCHSECONDS}" >"${job}/lease"; }
 
 supervise() {
     local runner renewed
+    trap remove_scratch EXIT
     echo "${BASHPID}" >"${job}/pid" || return
     set -m
     execute 4>&- &

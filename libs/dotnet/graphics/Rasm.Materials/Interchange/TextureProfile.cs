@@ -129,7 +129,8 @@ public sealed record TextureProfile(string Name, Seq<TextureFile> Files) {
 
     internal bool Joins => Files.Exists(static file => file.Channels.Exists(static lane => lane.Channel.Property is material_property.joined_roughness or material_property.joined_direction));
 
-    internal static FidelityRule OneHighlight(Option<string> held) => new(Fidelity.Approximated) { As = held, Reason = "One wider highlight stands for the sharp core and the haze around it" };
+    internal static FidelityRule OneHighlight(material_property property, Option<string> held)
+        => FidelityTable.Gltf.Rules.Find(property).Bind(static rules => rules.Head).IfNone(FidelityTable.Gltf.Otherwise) with { As = held, Extension = None };
 
     internal Fin<TextureProfile> Validated
         => from unique in Fault.Unless(Files.Map(static file => file.Suffix).ToFrozenSet(StringComparer.OrdinalIgnoreCase).Count == Files.Count, ImagingReason.Repeated, Name)

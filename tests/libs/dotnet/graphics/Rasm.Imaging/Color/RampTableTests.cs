@@ -18,20 +18,20 @@ public sealed class RampTableTests {
             new RampStop(new Unicolour(ColourSpace.RgbLinear, 0d, 0d, 1d), Fraction.MaxValue),
         ]) { Space = ColourSpace.RgbLinear };
 
-        Vector4 midpoint = RampTable.Levels(ramp, Gamut.StandardRgb, 3).ThrowIfFail().Samples[1];
+        Vector4 midpoint = RampTable.Of(ramp, Gamut.StandardRgb, count: 3).ThrowIfFail().Samples[1];
 
         Expect.Close(new Vector4(0f, 0f, 1f, 0.5f), midpoint, 1e-5d);
     }
 
     [Fact]
-    public void EndpointSamplingRequiresSpaceForBothStops() => Expect.FailedReason(RampSampling.Endpoint.Positions(1), ImagingReason.Range);
+    public void EndpointSamplingRequiresSpaceForBothStops() => Expect.FailedReason(RampTable.Of(Ramp(), Gamut.StandardRgb, count: 1), ImagingReason.Range);
 
     [Theory]
     [InlineData(false, 0.3f, 0.5f, 0.65f)]
     [InlineData(true, 0.2625f, 0.4625f, 0.70625f)]
     public void ARampEasesWithinTheIntervalBetweenItsStops(bool smoothstep, float red, float green, float blue) {
         ColorRamp.Smooth ramp = Ramp() with { Easing = smoothstep ? Easing.Smoothstep : Easing.Linear };
-        Vector4 light = RampTable.Levels(ramp, Gamut.StandardRgb, 9).ThrowIfFail().Samples[3];
+        Vector4 light = RampTable.Of(ramp, Gamut.StandardRgb, count: 9).ThrowIfFail().Samples[3];
 
         Expect.Close(new Vector4(red, green, blue, 1f), light, 1e-5d);
     }
@@ -41,13 +41,13 @@ public sealed class RampTableTests {
     [InlineData(2, 0.2d)]
     [InlineData(6, 0.6d)]
     [InlineData(8, 0.6d)]
-    public void RampSamplesClampOutsideTheFirstAndLastStop(int sample, double expected) => Assert.Equal(expected, RampTable.Levels(Ramp(), Gamut.StandardRgb, 9).ThrowIfFail().Samples[sample].X, 6);
+    public void RampSamplesClampOutsideTheFirstAndLastStop(int sample, double expected) => Assert.Equal(expected, RampTable.Of(Ramp(), Gamut.StandardRgb, count: 9).ThrowIfFail().Samples[sample].X, 6);
 
     [Fact]
     public void EmptyRampHasNoColorAndCannotBuildATable() {
         ColorRamp empty = new ColorRamp.Smooth([]);
 
-        _ = Expect.FailedReason(RampTable.Of(empty, Gamut.StandardRgb, RampSampling.Endpoint), ImagingReason.NoSamples);
+        _ = Expect.FailedReason(RampTable.Of(empty, Gamut.StandardRgb), ImagingReason.NoSamples);
     }
 
     private static ColorRamp.Smooth Ramp()
@@ -63,8 +63,23 @@ public sealed class RampTableTests {
             new RampStop(new Unicolour(ColourSpace.RgbLinear, 1d), Fraction.MaxValue),
         ]) { Space = ColourSpace.RgbLinear };
 
-        Assert.Equal(0.5f, Assert.Single(RampTable.Integral(ramp, Gamut.StandardRgb, 1).ThrowIfFail().Samples).X, 1e-5f);
+        Assert.Equal(0.5f, Assert.Single(RampTable.Of(ramp, Gamut.StandardRgb, offset: 0.5f, count: 1).ThrowIfFail().Samples).X, 1e-5f);
         Expect.Close([0.125f, 0.375f, 0.625f, 0.875f],
-            RampTable.Integral(ramp, Gamut.StandardRgb, 4).ThrowIfFail().Samples.Select(static color => color.X).ToArray(), 1e-5f);
+            RampTable.Of(ramp, Gamut.StandardRgb, offset: 0.5f, count: 4).ThrowIfFail().Samples.Select(static color => color.X).ToArray(), 1e-5f);
+    }
+
+    [Theory]
+    [InlineData(0d, 1800d)]
+    [InlineData(0.25d, 2188.235294d)]
+    [InlineData(0.5d, 2790d)]
+    [InlineData(1d, 6200d)]
+    public void AGlowPassesThroughTemperaturesEvenlySpacedInMired(double share, double kelvins) {
+        RampTable glow = new Blackbody(UnitsNet.Temperature.FromKelvins(1800d), UnitsNet.Temperature.FromKelvins(6200d)).Glow(Gamut.Rec2020).ThrowIfFail();
+        Configuration wide = Gamut.Rec2020.Configuration;
+        Vector4 light = glow.Samples[(int)(share * (glow.Samples.Length - 1))];
+
+        Expect.Close(new Unicolour(wide, new Wacton.Unicolour.Temperature(kelvins)).Chromaticity,
+            new Unicolour(wide, ColourSpace.RgbLinear, light.X, light.Y, light.Z).Chromaticity, 1e-4d,
+            static (expected, actual) => double.Hypot(expected.X - actual.X, expected.Y - actual.Y));
     }
 }

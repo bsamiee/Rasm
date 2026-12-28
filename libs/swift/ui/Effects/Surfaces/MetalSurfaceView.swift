@@ -369,7 +369,7 @@ private struct SurfaceHostState: Sendable {
                 case (let device?, _): try FrameRing(device: device, depth: configuration.ringDepth, label: configuration.label)
                 case (nil, _): throw .metal4Unsupported
                 }
-            try ring.residency.attachLayer(layer, to: ring.commandQueue, owner: self, evictable: false)
+            try ring.residency.attachLayer(layer, owner: self, evictable: false)
             (frameRing, pipelineError) = (ring, nil)
             _ = activeSession(for: ring)
         } catch { (frameRing, computeSession, pipelineError) = (nil, nil, error) }
@@ -456,7 +456,7 @@ private struct SurfaceHostState: Sendable {
     private func detachRingResources(layer: CAMetalLayer?) {
         computeSession = nil
         switch (frameRing, layer) {
-        case (let ring?, let layer?): ring.residency.detachLayer(layer, from: ring.commandQueue)
+        case (let ring?, let layer?): ring.residency.detachLayer(layer)
         default: ()
         }
         frameRing = nil
@@ -507,7 +507,7 @@ private struct SurfaceHostState: Sendable {
     private func releaseDrawables() {
         stopScheduling()
         switch (frameRing, metalLayer) {
-        case (let ring?, let layer?): ring.residency.detachLayer(layer, from: ring.commandQueue)
+        case (let ring?, let layer?): ring.residency.detachLayer(layer)
         default: ()
         }
         metalLayer.take()?.removeFromSuperlayer()

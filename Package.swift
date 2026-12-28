@@ -456,7 +456,7 @@ let layouts: [Target] = [
     layout(
         "SchedulingLayout", "libs/cpp/graphics/scheduling", ["ShadingLayout"],
         exclude: ["ordering.metal"],
-        sources: ["ordering.cpp"]),
+        sources: ["ordering.cpp", "pace.cpp"]),
     layout(
         "ShadingLayout", "libs/cpp/graphics/shading",
         exclude: [

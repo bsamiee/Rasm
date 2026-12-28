@@ -245,19 +245,16 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     internal Bound<TValue> Focused<TValue>(OutlineRow<Lane<T>> row, Key key, string name, Func<Lane<T>, TValue> read,
         Func<Lane<T>, TValue, Fin<Lane<T>>> write) where TValue : notnull
         => Lanes.Focused(
-            lanes => Found(lanes, row.Path).Map(held => read(held.Lane)),
+            lanes => Found(lanes, row.Path).Map(read),
             (lanes, value) => Replaced(lanes, row.Path, held => write(held, value))) with { Key = key, Name = name, Value = Some(read(row.Item)) };
 
     private static Fin<Seq<Lane<T>>> Replaced(Seq<Lane<T>> lanes, Seq<Key> path, Func<Lane<T>, Fin<Lane<T>>> change)
-        => Found(lanes, path).ToFin(Fault.Of(SkiaReason.Missing, path)).Bind(held => change(held.Lane).Map(held.Replace));
+        => Fault.Unless(Found(lanes, path).IsSome, SkiaReason.Missing, path).Bind(_ => OutlineRow<Lane<T>>.Rewritten(lanes, [path], static lane => lane.Key,
+            Some<(Func<Lane<T>, Seq<Lane<T>>> Read, Func<Lane<T>, Seq<Lane<T>>, Fin<Lane<T>>> Write)>((static lane => lane.Children, static (lane, children) => lane with { Children = children })),
+            lane => change(lane).Map(Some)));
 
-    private static Option<(Lane<T> Lane, Func<Lane<T>, Seq<Lane<T>>> Replace)> Found(Seq<Lane<T>> lanes, Seq<Key> path)
-        => path.Head.Bind(key => lanes.Map(static (lane, index) => (Lane: lane, Index: index)).Find(held => held.Lane.Key == key)).Bind(position => {
-            Seq<Lane<T>> Replace(Lane<T> next) => lanes.Take(position.Index).Add(next) + lanes.Skip(position.Index + 1);
-            return path.Count is 1 ? Some<(Lane<T> Lane, Func<Lane<T>, Seq<Lane<T>>> Replace)>((position.Lane, Replace))
-                : Found(position.Lane.Children, path.Tail).Map<(Lane<T>, Func<Lane<T>, Seq<Lane<T>>>)>(held =>
-                    (held.Lane, next => Replace(position.Lane with { Children = held.Replace(next) })));
-        });
+    private static Option<Lane<T>> Found(Seq<Lane<T>> lanes, Seq<Key> path)
+        => path.Head.Bind(key => lanes.Find(lane => lane.Key == key)).Bind(lane => path.Count is 1 ? Some(lane) : Found(lane.Children, path.Tail));
 }
 
 internal sealed record TimelineFrame(PlotPlane.Track Plane, Option<Interaction.Navigate> Navigate, SequenceDomain Domain, Option<AxisRange> Authored, AxisRange Total) {

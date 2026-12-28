@@ -103,7 +103,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
         StyleSheet styles = context.Sheet;
         List list = choose.Listed(PhysicalAxis.Vertical, key => LineOf(key).Map(Line).IfNone(static () => new Layers {
             Style = StyleRole.Gutter,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
         }));
         return new(list with { Keys = keys, Anchor = choose.Anchor || Selection.Of(Chosen).Lead, Behavior = list.Behavior with { Lift = lift } }, Estimate,
             () => Lines.IsEmpty ? 0f : context.Measure(Line(0), Some(new SKSize(context.Width, float.PositiveInfinity))).Height);
@@ -142,7 +142,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
                     Rules = face.Combine(painted),
                 },
                 Gap = Gap.Row,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Width = Sizing.Fill,
                 Behavior = Behavior.None with { Help = help.Map<View>(static note => new Text(note)) },
                 Accessibility = new() { Help = help },
             };

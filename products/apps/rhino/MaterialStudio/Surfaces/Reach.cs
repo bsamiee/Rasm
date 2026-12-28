@@ -1,5 +1,6 @@
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets;
@@ -63,6 +64,17 @@ internal sealed partial class Reach {
 
     internal static Seq<Reach> Offered(StudioState state) => toSeq(Items).Filter(reach => reach.Target(state).IsSome).Strict();
 
+    internal static (Reach Reach, MaterialTarget Target) Under(StudioState state, FaceHit hit, HeldKey keys)
+        => hit.Layer.Filter(_ => keys.HasFlag(HeldKey.Option | HeldKey.Shift)).Map(static layer => (Layers, (MaterialTarget)new MaterialTarget.ByLayer(new ComponentRef<Layer>(layer.Id))))
+            .IfNone(() => (hit.Piece.Within.IsEmpty, keys.HasFlag(HeldKey.Option)) switch {
+                (true, false) when SurfaceTarget.IsFace(hit.Face) && hit.Object.Geometry is not Brep { Faces.Count: 1 } => (Faces, new MaterialTarget.Surfaces(new SurfaceTarget(hit.Object.Id, hit.Face))),
+                (true, _) => (Objects, new MaterialTarget.Surfaces(SurfaceTarget.Whole(hit.Object.Id)) {
+                    Faces = state.Bench.ReplacesFaces ? RenderMaterial.AssignToSubFaceChoices.Remove : RenderMaterial.AssignToSubFaceChoices.Keep,
+                }),
+                (false, false) => (Block, new MaterialTarget.Surfaces(SurfaceTarget.Whole(hit.Object.Id))),
+                (false, true) => (EveryBlock, new MaterialTarget.Surfaces(SurfaceTarget.Whole(hit.Object.Id)) { Blocks = RenderMaterial.AssignToBlockChoices.Always }),
+            });
+
     private static Option<Seq<SelectedSurface>> Rows(StudioState state, Func<SelectedSurface, bool> holds)
         => Some(state.Selected.Filter(holds).Strict()).Filter(static rows => !rows.IsEmpty);
 
@@ -76,7 +88,8 @@ internal sealed partial class Reach {
 
     internal static Widget Outlined(WidgetState<StudioState> state) {
         StudioState studio = state.Value;
-        BoundingBox held = studio.Selected.Fold(BoundingBox.Empty, static (box, row) => BoundingBox.Union(box, row.Bounds));
+        BoundingBox held = (studio.Bench.Carried.IsSome ? studio.Reached.Map(static row => row.Placed.Owner.Geometry.GetBoundingBox(accurate: false)) : studio.Selected.Map(static row => row.Bounds))
+            .Fold(BoundingBox.Empty, static (box, bounds) => BoundingBox.Union(box, bounds));
         bool unmarked = state.Held || studio.Bench.Original || studio.Bench.Pointed.IsSome
             || state.Session.ForAll(static session => session.Hidden || session.Stage.Moving);
         return unmarked || studio.Reached.IsEmpty ? Widget.Empty

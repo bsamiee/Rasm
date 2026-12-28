@@ -87,14 +87,8 @@ internal sealed record Photo(FilePath File, PixelFrame Pixels, Rasm.Skia.Media.I
         => MaterialBake.InBackground(from read in Rasm.Imaging.Files.ImageFile.Read(file.To())
                                      from pixels in IO.lift(PictureRegion.Whole(read.Size).Swatch(read,
                                          int.CreateSaturating(read.Size.ShortSide * float.Min(1f, LongSide / int.Max(read.Size.Width, read.Size.Height)))))
-                                     from picture in IO.lift(() => Shown(pixels.Straight.Converted(ColorEncoding.Srgb).IfFail(pixels), file))
+                                     from picture in IO.lift(() => pixels.Shown)
                                      select new Photo(file, pixels, picture));
-
-    private static Fin<Rasm.Skia.Media.ImageSource> Shown(PixelFrame frame, FilePath file) {
-        SKImageInfo info = new(frame.Size.Width, frame.Size.Height, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb());
-        return Optional(SKImage.FromPixelCopy(info, MemoryMarshal.AsBytes(frame.Block), info.RowBytes)).Map(static image => (Rasm.Skia.Media.ImageSource)new Rasm.Skia.Media.ImageSource.Still(image))
-            .ToFin(Fault.Of(RhinoReason.Unreadable, file));
-    }
 
     internal Fin<Appearance> Whole(PhotoRegion region)
         => _measured.Swap(held => held.Filter(last => last.Corners == region.Corners && last.Known == region.Known)
@@ -106,4 +100,17 @@ internal sealed record Photo(FilePath File, PixelFrame Pixels, Rasm.Skia.Media.I
            from palette in region.LeftOut.FoldM(whole.Palette, static (held, left) =>
                held.Colors.Find(color => color.Oklab == left.Oklab).Map(held.Without).IfNone(() => held)).As()
            select whole with { Palette = palette };
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class FramePictures {
+    extension(PixelFrame frame) {
+        internal Fin<Rasm.Skia.Media.ImageSource> Shown
+            => frame.Straight.Converted(ColorEncoding.Srgb).Bind(static display => {
+                SKImageInfo info = new(display.Size.Width, display.Size.Height, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb());
+                return Optional(SKImage.FromPixelCopy(info, MemoryMarshal.AsBytes(display.Block), info.RowBytes))
+                    .Map<Rasm.Skia.Media.ImageSource>(static image => new Rasm.Skia.Media.ImageSource.Still(image)).ToFin(Fault.Of(RhinoReason.Unreadable, display.Size));
+            });
+    }
 }

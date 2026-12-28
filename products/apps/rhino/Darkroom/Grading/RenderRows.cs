@@ -37,7 +37,7 @@ internal static class RenderRows {
             string camera = Overlays.CameraName(workspace);
             string dimensions = Wording.Write(culture, "Picture.Dimensions", ("width", source.Extent.Width), ("height", source.Extent.Height));
             View proof = new LivePicture(RenderPicture.Thumbnail(workspace, EffectChain.Empty)) {
-                BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 3f }), new Sizing.Fixed(new StyleLength { Controls = 2f })),
+                Width = new Sizing.Fixed(new StyleLength { Controls = 3f }), Height = new Sizing.Fixed(new StyleLength { Controls = 2f }),
                 Accessibility = new() { Role = AccessibilityRole.Image, Label = camera },
             };
             View details = new View.Flex(PhysicalAxis.Vertical, [
@@ -49,7 +49,7 @@ internal static class RenderRows {
                 new View.Flex(PhysicalAxis.Horizontal, proof, details) { Gap = Gap.Group, Align = UnitPoint.Leading },
                 new View.Flex(PhysicalAxis.Vertical, proof, details) { Gap = Gap.Inner }) {
                 Key = new Key.Named(nameof(RenderSource)),
-                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
+                Width = Sizing.Fill,
             };
         }));
 

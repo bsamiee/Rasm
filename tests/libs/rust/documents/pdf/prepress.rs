@@ -217,7 +217,7 @@ fn preserves_source_group_color_space_and_print_visibility() -> Result<(), Failu
     let group = parsed.get_object(source)?.as_stream()?.dict.get_deref(b"Group", parsed)?.as_dict()?;
     assert_eq!(group.get_deref(b"CS", parsed)?.as_name()?, b"DeviceCMYK");
     assert!(group.get_deref(b"I", parsed)?.as_bool()?);
-    let inherited = groups(&output)?.into_iter().map(|(_, layer)| (layer.print, layer.view)).collect::<Vec<_>>();
+    let inherited = groups(&output)?.into_iter().map(|(_, visibility)| (visibility.print, visibility.view)).collect::<Vec<_>>();
     assert_eq!(inherited, [(Visibility::Visible, Visibility::Hidden)]);
     Ok(())
 }

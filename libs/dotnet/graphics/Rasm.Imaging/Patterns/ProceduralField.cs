@@ -14,6 +14,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
+using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -89,13 +90,14 @@ public closed record ProceduralField {
 
     // --- [ATMOSPHERE]
 
-    public sealed record AirTable(shader_sky_air Air, AirTableKind Kind) : ProceduralField;
-
-    public sealed record ClearSky(shader_sky_air Air, Camera Camera, float Limb) : ProceduralField;
-
-    public sealed record CloudDeck(metal_cloud_layer Clouds, shader_sky_air Air, Camera Camera, Picture Depth, int Cells) : ProceduralField;
-
-    public sealed record AirLayer(shader_sky_air Air, Option<metal_cloud_layer> Clouds, Camera Camera, Picture Depth, int Cells) : ProceduralField;
+    [Description("A sky from a camera in the world, or a scene seen through its air and before it. Linear Rec.709")]
+    public sealed record SkyView(Sky Settings, CloudDrawing Drawing, Camera Camera, double Time, uint Stream) : ProceduralField {
+        public Option<Picture> Scene { get; init; }
+        public Option<Picture> Depth { get; init; }
+        public Seq<Option<Picture>> Faces { get; init; }
+        public Option<Picture> Galaxy { get; init; }
+        public Seq<KernelVolume> Volumes { get; init; }
+    }
 
     public sealed record Slice(Picture Table, int Index) : ProceduralField;
 
@@ -110,20 +112,18 @@ public closed record ProceduralField {
 
     public sealed record Spread(PointSpread Function) : ProceduralField;
 
-    public sealed record Surface(GlassSurface Glass, float Scale, HashSeed Seed, Option<PointScatter> Drops) : ProceduralField;
-
     public sealed record STMap(Warp Warp, PixelExtent Source) : ProceduralField;
 
     // --- [ATMOSPHERE]
 
     public sealed record Fog(
-        Projection Lens, Picture Depth, RampTable Colors, ColorEncoding Encoding, NoiseSource Source, float Variation, double Time, Matrix3x2 Frame,
-        HashSeed Seed, Extinction Extinction, VaryingNumber Density, float Falloff, Vector3 Up, Vector3 Sun, float Glow, float Forward)
+        Camera Camera, Picture Depth, RampTable Colors, ColorEncoding Encoding, NoiseSource Source, float Width, float Variation, double Time,
+        HashSeed Seed, Extinction Extinction, VaryingNumber Density, Option<float> Rise, Vector3 Sun, float Glow, float Forward, int Samples)
         : ProceduralField;
 
     public sealed record Starfield(
         Skies.Starfield Settings, PointPopulation Stars, RampTable StarColors, Option<Picture> Instrument, RampTable NebulaColors,
-        Option<Picture> NebulaMask, Option<Picture> DustMask, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares) : ProceduralField;
+        Option<Picture> NebulaMask, Option<Picture> DustMask) : ProceduralField;
 
     public sealed record InstrumentSpread(StarInstrument Instrument) : ProceduralField;
 
@@ -164,8 +164,6 @@ public closed record ProceduralField {
 
     public sealed record FilmTable(FilmProcess Process, Gamut Working) : ProceduralField;
 
-    public sealed record FlickerStops(float Depth, float Position, Octaves Flutter, HashSeed Seed) : ProceduralField;
-
     public sealed record ScatterSites(uint Seed, Relaxation Relaxation) : ProceduralField;
 
     public sealed record PopulationLayer(
@@ -176,7 +174,7 @@ public closed record ProceduralField {
         PointScatter Elements, float Softness, Vector2 Velocity, NoiseBasis Wind, float Eddy, float Evolution, float Depth, float DepthVariation, float FocusPlane,
         Iris Aperture, float Fringe, double Shutter, float Fade, bool Covering, RampTable Colors, RampTable Coating, RampTable Glow, float Incandescence,
         float Twinkle, float TwinkleRate, float Turbulence, float Defocus, Option<float> Radiance, float Cooling, float Haze, Option<(Picture Depth, float Nearest)> Scene,
-        GaussLegendreRule Integration, ColorEncoding Encoding, Vector4 Emitter, float Launch, float Rim, float CatEye, float DropRange, float Gravity = 0f) : ProceduralField {
+        GaussLegendreRule Integration, ColorEncoding Encoding, Vector4 Emitter, float Launch, float Rim, float CatEye, float Gravity = 0f) : ProceduralField {
 
         public double Focal => double.Pow(Depth, -(double)FocusPlane);
 
@@ -187,7 +185,7 @@ public closed record ProceduralField {
             int strata = Emitter.Z > 0f || (Velocity == Vector2.Zero && Gravity is 0f) || spread is 0d || Depth is 1f ? 1 : 4;
             double side = extent.ShortSide;
             double pixel = 1d / side;
-            double radius = Elements.Largest(0) * double.Max(1d, DropRange);
+            double radius = Elements.Largest(0);
             double focal = Focal;
             return toSeq(Range(0, Elements.Places.Levels)).Bind(layer => {
                 double middle = (layer + 0.5d) / Elements.Places.Levels;
@@ -273,10 +271,28 @@ public closed record ProceduralField {
         ShapeStyle Style, DistanceField Field, PointScatter Elements, float Radius, float Turn, float SizeSpread, float Thinness, float Band, HashSeed Seed,
         ColorEncoding Encoding) : ProceduralField;
 
-    public sealed record Bolt(
-        Matrix3x2 Frame, float Length, float Thickness, float Displacement, float Reach, Angle BranchAngle, float Taper, float Clock, int Depth, int Branches, HashSeed Seed,
-        float Roughness, float Chance, float GlowReach, Option<float> Glow) : ProceduralField {
-        public const int Levels = (int)Bolt_limit.levels;
+    [Description("A scene seen through the volumes around it. Linear Rec.709")]
+    public sealed record Volumes(VolumeScene Settings, Camera Camera, double Time, uint Stream) : ProceduralField {
+        public Option<Picture> Scene { get; init; }
+        public Option<Picture> Depth { get; init; }
+        public Seq<VolumeGrid> Grids { get; init; }
+    }
+
+    [Description("What a storm lets fall between a camera and the scene. Linear Rec.709")]
+    public sealed record Weather(Skies.Weather Settings, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
+        public Option<Picture> Scene { get; init; }
+        public Option<Picture> Depth { get; init; }
+    }
+
+    [Description("A picture seen through a wet pane, whose drops a renderer keeps from frame to frame")]
+    public sealed record WetPane(Skies.WetPane Settings, Picture Scene, [property: Description("Seconds since the storm began")] double Time, NodaTime.Duration Step) : ProceduralField;
+
+    [Description("A bolt through places before a camera, over the scene where one is given. Linear Rec.709")]
+    public sealed record Bolt(Lightning Settings, Camera Camera, Seq<Vector3> Places) : ProceduralField {
+        [Description("Seconds since this flash began")] public double Elapsed { get; init; }
+        public HashSeed Seed { get; init; }
+        public Option<Picture> Scene { get; init; }
+        public Option<Picture> Depth { get; init; }
     }
 
     // --- [VIDEO]
@@ -307,14 +323,4 @@ public closed record ProceduralField {
         public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
         public Vector2 Speeds { get; init; }
     }
-}
-
-[SmartEnum]
-public sealed partial class AirTableKind {
-    public static readonly AirTableKind Depths = new(256, 96);
-    public static readonly AirTableKind Scattering = new(48, 32);
-    public static readonly AirTableKind Radiance = new(192, 160);
-
-    public int Width { get; }
-    public int Height { get; }
 }

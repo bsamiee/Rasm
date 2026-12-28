@@ -186,6 +186,9 @@ impl<'document> Renderer<'document> {
         let row_bytes = layout.height_stride;
         let band_height = usize::from(side(rows));
         let mut bands = iter::zip(positions(rows, tile), image.as_flat_samples_mut().samples.chunks_mut(row_bytes * band_height));
+        let copy = |band: &mut [u8], offset: usize, pixels: &[u8], run: usize| {
+            iter::zip(band.chunks_exact_mut(row_bytes), pixels.chunks_exact(run)).for_each(|(row, samples)| row[offset..][..run].copy_from_slice(samples));
+        };
         let target = &mut self.painter;
         match columns {
             count if count <= NonZero::<u32>::from(tile).get() => bands.try_for_each(|(y, pixels)| draw(target, [0, y], pixels)),
@@ -198,7 +201,7 @@ impl<'document> Renderer<'document> {
                         let run = usize::from(side(columns - x)) * layout.width_stride;
                         let pixels = &mut scratch[..usize::from(side(rows - y)) * run];
                         draw(target, [x, y], pixels)?;
-                        iter::zip(band.chunks_exact_mut(row_bytes), pixels.chunks_exact(run)).for_each(|(row, samples)| row[offset..][..run].copy_from_slice(samples));
+                        copy(band, offset, pixels, run);
                         Ok::<_, PdfError>(())
                     })
                 })

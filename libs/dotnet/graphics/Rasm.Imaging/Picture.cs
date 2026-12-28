@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
@@ -84,6 +85,9 @@ public closed class Picture : KernelResource {
 
     public sealed class Measured(Picture input, Measurement measurement) : InputPass(input) {
         public Measurement Measurement { get; } = measurement;
+
+        [Description("Primaries whose light is measured")]
+        public Gamut Working => (Measurement.Working || Input.Content.Encoding.Map(static stated => stated.Gamut)).IfNone(Gamut.StandardRgb);
     }
 
     public sealed class Quantized(Picture input, QuantizationScheme scheme) : InputPass(input) {
@@ -117,6 +121,9 @@ public closed class Picture : KernelResource {
 
     public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new ImageSource.Held(texture, content));
 
+    [Description("A picture larger than it should stand in memory, read a band at a time once it is drawn. Equal keys hold equal pixels. ImageFile.Deferred makes one of a file")]
+    public static Picture Of(PixelStream pixels, UInt128 key) => new Image(new ImageSource.Deferred(key, pixels.Content, IO.pure(pixels)));
+
     public static Picture Of(PixelFrame frame, ColorEncoding working)
         => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
 
@@ -125,10 +132,11 @@ public closed class Picture : KernelResource {
 
     public Reading<T> Read<T>(IMeasurement<T> measurement) where T : notnull {
         Measured request = measurement.Of(this);
-        return new([request], found => found(request).Bind(static value => value is T held ? Some(held) : None).ToFin(Fault.Of(ImagingReason.Missing, request.Measurement)));
+        return new([request], found => found(request).Bind(Fin<T> (value) => value is T held ? held : Fault.Of(ImagingReason.Mismatch, request.Measurement)));
     }
 
-    public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
+    [Description("Numbers a kernel or an operation looks up, in rows of a width, or in one row without one")]
+    public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels, Option<int> width = default) => PixelFrame.Row(texels, new PixelContent.Values(), width).Map(Of);
 
     public PixelContent Content
         => this switch {
@@ -138,36 +146,37 @@ public closed class Picture : KernelResource {
             Image image => image.Source switch {
                 ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
                 ImageSource.Frame { Data.Content: var content } => content.WithAlpha(AlphaConvention.Associated),
-                ImageSource.File file => file.Content.Map(Uploaded).IfNone(s_colors),
                 ImageSource.Held held => held.Content,
                 ImageSource.Deferred deferred => Uploaded(deferred.Content),
             },
             Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
             Positional pass => pass.Operation switch {
-                PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation or PositionalOperation.Pull
+                PositionalOperation.Difference or PositionalOperation.Overlay or PositionalOperation.Pull
                     or PositionalOperation.PictureGrain or PositionalOperation.BrightPass
-                    or PositionalOperation.PictureDamage or PositionalOperation.FlickerGain
-                    or PositionalOperation.ChromaKey or PositionalOperation.ThresholdMatte or PositionalOperation.ColorFill or PositionalOperation.Premultiply
+                    or PositionalOperation.ChromaKey or PositionalOperation.ThresholdMatte or PositionalOperation.ColorFill
                     => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
-                PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition or PositionalOperation.BokehDepth
+                PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition
                     or PositionalOperation.Reciprocal => s_values,
                 PositionalOperation.Channels channels when channels.Alpha == ChannelSource.SourceAlpha
                     && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
                     => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
                 PositionalOperation.Channels => pass.Input.Content,
-                PositionalOperation.Opaque => pass.Input.Content.WithAlpha(AlphaConvention.Opaque),
-                PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
+                PositionalOperation.Alpha { Convention: var held } => pass.Input.Content.WithAlpha(held),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
-            Generated { Field: DrawnVectors drawn } => drawn.Reading is VectorReading.Ink ? new PixelContent.Colors(AlphaConvention.Associated, Some(drawn.Page)) : s_values,
+            Generated { Field: DrawnVectors drawn } => drawn.Reading switch {
+                VectorReading.Ink => new PixelContent.Colors(AlphaConvention.Associated, Some(drawn.Page)),
+                VectorReading.Shape => new PixelContent.Values { Whole = true },
+                _ => s_values,
+            },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
-                or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
-                or ProceduralField.FilmTable or ProceduralField.FlickerStops or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
+                or ProceduralField.Normals or ProceduralField.NoiseMask
+                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
             Filtered { Filter: ImageFilter.ReliefMap } => s_values,
             Masked => s_values,
-            Filtered { Filter: ImageFilter.Film film } => new PixelContent.Colors(AlphaConvention.Associated, Some(film.Output)),
+            Filtered { Filter: ImageFilter.Photographed film } => new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(film.Working))),
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };
@@ -178,11 +187,11 @@ public closed class Picture : KernelResource {
     // --- [ADJUSTMENTS]
 
     public Picture Opaque => Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
-        ? this : new Positional(this, new PositionalOperation.Opaque());
+        ? this : new Positional(this, new PositionalOperation.Alpha(AlphaConvention.Opaque));
 
     public Picture Straight => Content switch {
         PixelContent.Values => this,
-        PixelContent.Colors { Alpha: var alpha } when alpha == AlphaConvention.Associated => new Positional(this, new PositionalOperation.Unpremultiply()).Opaque,
+        PixelContent.Colors { Alpha: var alpha } when alpha == AlphaConvention.Associated => new Positional(this, new PositionalOperation.Alpha(AlphaConvention.Straight)).Opaque,
         PixelContent.Colors => Opaque,
     };
 
@@ -203,7 +212,7 @@ public closed class Picture : KernelResource {
             _ => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this),
         };
 
-    public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
+    public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.Alpha(AlphaConvention.Associated));
 
     public Picture Drawn(PixelKernel kernel) => new KernelRun(kernel with { Reads = ((KernelResource)this).Cons(kernel.Reads) }, new KernelOutput.Picture()).Picture();
 

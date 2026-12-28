@@ -114,7 +114,7 @@ internal static class MaterialBar {
         ]) {
             Align = UnitPoint.Center,
             Gap = Gap.Inner,
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(Width(session, theme))), Sizing.Content),
+            Width = new Sizing.Fixed(new StyleLength(Width(session, theme))),
             Style = StudioTheme.Bar,
             Accessibility = new() { Role = AccessibilityRole.Toolbar, Label = "Material Studio", Orientation = PhysicalAxis.Horizontal },
         });
@@ -129,7 +129,7 @@ internal static class MaterialBar {
         ]) { Align = UnitPoint.Center, Gap = Gap.Cell }.Stretched(PhysicalAxis.Horizontal), menu) {
             Key = row.Key,
             Side = UnitPoint.Top,
-            BoxSizing = new BoxSizing(width, Sizing.Content),
+            Width = width,
             Style = StyleRole.Button,
             Behavior = Behavior.None with { Help = Some<View>(new View.Text(title) { Role = TypeRole.Note }) },
             Accessibility = new() { Role = AccessibilityRole.MenuButton, Label = string.Join(", ", Seq(title, note).Filter(static part => part.Length > 0)), Help = row.Help },
@@ -176,6 +176,6 @@ internal static class MaterialBar {
                 Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
                     Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(physical.BaseColor.ToUnicolour()))),
                 }),
-            })).Map(view => view with { BoxSizing = new BoxSizing(side, side) }).ToSeq();
+            })).Map(view => view with { Width = side, Height = side }).ToSeq();
     }
 }

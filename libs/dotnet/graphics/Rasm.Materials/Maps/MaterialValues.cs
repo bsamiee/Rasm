@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Pixels;
 
@@ -42,6 +43,7 @@ public sealed record MaterialValues {
 
     public Seq<material_property> Properties => material_texel.Stored.Map(static channel => channel.Property).Filter(Includes).Strict();
 
+    [Description("Whether a property is known to be the same everywhere, for a derived one through every source of it")]
     public bool Includes(material_property property) => property.Sources.ForAll(source => source.Lanes.All(Lanes.Contains));
 
     internal Seq<(MaterialChannel Channel, int Lane, float Value)> Omitted(Seq<material_property> written)

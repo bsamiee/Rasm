@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.InteropServices;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -22,38 +21,43 @@ namespace Rasm.Imaging.Filters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PointSpread {
-    public sealed record Veiling(double DegreesPerPixel) : PointSpread;
-    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread;
-    public sealed record Bokeh(Iris Iris, double Fringe, Vector4 Radii) : PointSpread;
+    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread {
+        [Description("What stands in the opening beside the blades, each bending light its own way")]
+        public LensGlass Glass { get; init; } = LensGlass.Default;
+    }
+    [Description("Light of a point out of focus, by the blur of red, green, blue and alpha in pixels")]
+    public sealed record Bokeh(LensPupil Pupil, Vector4 Radii) : PointSpread {
+        public LensGlass Glass { get; init; } = LensGlass.Default;
+
+        [Description("Farthest of the four, with its side of the focus")]
+        public float Widest => TensorPrimitives.MaxMagnitude([Radii.X, Radii.Y, Radii.Z, Radii.W]);
+    }
 
     public Fin<Picture> Convolved(Picture light, PixelExtent frame, WrapMode border)
         => (this switch {
-            Veiling or Diffraction => PixelExtent.Validated(2 * frame.Width - 1, 2 * frame.Height - 1),
-            Bokeh bokeh => ImageFilter.TapsWithin(float.Abs(TensorPrimitives.MaxMagnitude([bokeh.Radii.X, bokeh.Radii.Y, bokeh.Radii.Z, bokeh.Radii.W])) * bokeh.Iris.Reach)
-                .Bind(static side => PixelExtent.Validated(side, side)),
-        }).Map(Picture (spread) => new Picture.Convolved(light, new Picture.Generated(spread, new ProceduralField.Spread(this)), border));
+            Diffraction => 2 * int.Max(frame.ShortSide / 4, int.Min(frame.ShortSide, 128)) - 1,
+            Bokeh bokeh => ImageFilter.TapsWithin(float.Abs(bokeh.Widest) * bokeh.Pupil.Reach),
+        }).Bind(static side => PixelExtent.Validated(side, side))
+            .Map(Picture (spread) => new Picture.Convolved(light, new Picture.Generated(spread, new ProceduralField.Spread(this)), border));
+}
+
+public closed record GlareCause {
+    [Description("The eye, which scatters light over all it sees")]
+    public sealed record Eye(double DegreesPerPixel) : GlareCause {
+        [Description("Age of the eye, which veils more with the years")] public double Years { get; init; }
+    }
+    [Description("Halo out to a radius in pixels, whose light loses Falloff stops with each doubling of its radius")]
+    public sealed record Halo(float Share, double Reach, float Falloff = 0f) : GlareCause {
+        [Description("Pixels around a light over which its halo is even")] public double Core { get; init; } = 1d;
+    }
 }
 
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
         public Gaussian(double sigma, WrapMode border) : this(sigma, sigma, border) { }
-
-        public static Fin<ImmutableArray<double>> Weights(double sigma, double norm = 1d)
-            => (TapsWithin(4d * sigma), Fault.Unless(norm > 0d, ImagingReason.Range, norm)).Apply((taps, _) => {
-                double[] weights = taps is 1 ? [1d] : Window.Gauss(taps, 2d * sigma / (taps - 1));
-                double magnitude = norm switch {
-                    1d => TensorPrimitives.Sum(weights),
-                    2d => TensorPrimitives.Norm(weights),
-                    _ => MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(weights).Norm(norm),
-                };
-                TensorPrimitives.Divide(weights, magnitude, weights);
-                return ImmutableCollectionsMarshal.AsImmutableArray(weights);
-            }).As();
     }
-    public sealed record Separable(ImmutableArray<double> Row, ImmutableArray<double> Column, WrapMode Border) : ImageFilter;
+    [Description("Weighs the neighbors of each pixel by taps held row by row. The pixel itself stands on column Width / 2 and row Height / 2")]
     public sealed record Correlation(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
-    public sealed record Box(int Width, int Height) : ImageFilter;
-    public sealed record Integral(bool Squares) : ImageFilter;
     public sealed record AdaptiveSharpen(float Amount, float Radius, float Onset, float Ceiling, Gamut Working) : ImageFilter;
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Crop(Rectangle Region) : ImageFilter;
@@ -62,41 +66,44 @@ public closed record ImageFilter {
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
     public sealed record NormalScores : ImageFilter;
-    public sealed record Bloom(int Levels, float Core = 1f, float Falloff = 0f) : ImageFilter {
-        internal const int InitialOutlierSuppressionLevels = 1;
-
-        public Vector3 Tint { get; init; } = Vector3.One;
-        public float OutermostWeight { get; init; } = 1f;
-        public int OutlierSuppressionLevels { get; init; } = InitialOutlierSuppressionLevels;
+    [Description("Light that leaves where it was headed and spreads around it, as its cause scatters it")]
+    public sealed record Glare(GlareCause Cause) : ImageFilter {
+        [Description("Factor on the light that arrives")] public Vector3 Tint { get; init; } = Vector3.One;
+        [Description("Halvings of the picture that hold back single bright texels, whose light is then lost")] public int Restraint { get; init; }
     }
     public sealed record Ghosts(Picture Wide, int Count, float First, float Last, float Modulation, float Shift) : ImageFilter;
-    public sealed record BokehGather(BokehShape Shape, Picture Radius, double Smoothing, double Cap) : ImageFilter {
-        public Option<Vector4> ChannelScale { get; init; }
+    [Description("Light as a lens out of focus spreads it. Radius is the blur in pixels where nothing else states one, and the widest any place takes")]
+    public sealed record Defocused(LensPupil Pupil, double Radius) : ImageFilter {
+        [Description("Meters to what each place shows, in red, which the lens turns into a blur")]
         public Option<Picture> Depth { get; init; }
+        [Description("Focus of the lens and the view it looks through")]
+        public Option<(LensFocus Focus, Projection View)> Lens { get; init; }
+        [Description("Blur of each place in pixels, in red and below 0 in front of the focus, measured elsewhere")]
+        public Option<Picture> Radii { get; init; }
+        [Description("Share of the blur at each place, from 0 to 1 in red")]
+        public Option<Picture> Share { get; init; }
+        [Description("Picture this filter made of what the scene hides. The alpha of the scene is then the share of a pixel it holds")]
+        public Option<Picture> Behind { get; init; }
+        [Description("Distances before and behind the focus that stay sharp")]
+        public (UnitsNet.Length Before, UnitsNet.Length Behind) Zone { get; init; }
+        [Description("Factors on the blur in front of the focus and behind it")]
+        public Vector2 Strength { get; init; } = Vector2.One;
+        public Vector4 ChannelScale { get; init; } = Vector4.One;
+        public LensGlass Glass { get; init; } = LensGlass.Default;
+        [Description("Stops by which clipped white was brighter than the picture holds")] public float Highlights { get; init; }
+        [Description("Most pixels from the middle of a blur to its rim")] public float Detail { get; init; } = 8f;
+        [Description("The same for a light so bright that its blur shows by itself")] public float HighlightDetail { get; init; } = 32f;
         public WrapMode Border { get; init; } = WrapMode.Clamp;
-
-        [Description("Taps across the widest blur, one where nothing blurs")]
-        public Fin<int> Taps {
-            get {
-                Vector4 scale = ChannelScale.IfNone(Vector4.One);
-                return from optics in Shape.Valid
-                       from size in Fault.Unless(Vector4.GreaterThanOrEqualAll(scale, Vector4.Zero) && Cap is >= 0d and <= float.MaxValue && Smoothing is >= 0d and < double.PositiveInfinity,
-                           ImagingReason.Range, (scale, Cap, Smoothing))
-                       from span in TapsWithin(Cap * Shape.Iris.Reach * TensorPrimitives.Max([scale.X, scale.Y, scale.Z, scale.W]))
-                       select span;
-            }
-        }
     }
-    public sealed record Film(Picture Table, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
-        public bool Printed { get; init; }
-        public float Enlargement { get; init; } = 1f;
-        public Point Origin { get; init; }
-        public FilmExposureSource Exposure { get; init; } = new FilmExposureSource.Scene();
-        public ColorEncoding Output { get; init; } = ColorMetadata.LinearSrgb.Encoding;
+    [Description("A picture photographed on film, and shown")]
+    public sealed record Photographed(FilmPhotograph Film, FilmRun Run, Gamut Working) : ImageFilter {
+        [Description("Whether the picture is the exposure of each layer, as FilmProcess.Exposed gives it, in place of light")] public bool Layered { get; init; }
+        [Description("Exposure the layers hold beside the picture, for the second half of a double exposure. Omit for what the leaks give")] public Option<Picture> Before { get; init; }
+        [Description("Light that has passed the film, with the share of film in alpha, to show in place of what the film lets through")] public Option<Picture> Passed { get; init; }
+        [Description("Gives the light that passes the film, with the share of film in alpha, ahead of gate and lens")] public bool Transmits { get; init; }
     }
-    public sealed record FilmGate(Imaging.Film.FilmGate Gate, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
-        public Point Origin { get; init; }
-    }
+    [Description("A finished picture as worn film shows it")]
+    public sealed record Worn(WornFilm Film, FilmRun Run, Gamut Working) : ImageFilter;
     [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha")]
     public sealed record Burned(FilmBurn Burn, NodaTime.Duration Time, HashSeed Strip) : ImageFilter;
     public sealed record Captured(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {
@@ -143,17 +150,11 @@ public closed record ImageFilter {
     public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter {
         public ForegroundPart Part { get; init; } = ForegroundPart.Cutout;
     }
-    public sealed record KuwaharaSectors(
-        VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter {
-        [Description("Taps across the longest sector, one where nothing blurs")]
-        public Fin<int> Taps {
-            get {
-                double stretch = 1d + Eccentricity;
-                return stretch is > 0d and < double.PositiveInfinity
-                    ? TapsWithin(Radius.Magnitude * double.Max(stretch, 1d / stretch))
-                    : Fault.Of(ImagingReason.Range, Eccentricity);
-            }
-        }
+    [Description("Calm patches along the form of the picture, as a broad dry brush leaves them")]
+    public sealed record Flattened(Kuwahara Brush) : ImageFilter {
+        [Description("Where the brush is as wide as stated, in red. Elsewhere it takes its least share")] public Option<Picture> Radii { get; init; }
+        [Description("Region of each pixel as a whole number. A brush reads its own alone")] public Option<Picture> Regions { get; init; }
+        [Description("Directions the brush lies along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
     }
     public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
     public sealed record Canny(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter {
@@ -182,36 +183,21 @@ public closed record ImageFilter {
         [Description("Share of its distance a row can stray as it moves with the picture before it is laid again")][Range(0f, 1f)] public float Slack { get; init; } = 0.5f;
         public uint Seed { get; init; }
     }
-    public sealed record Stippled(int Dots, float LeastRadius, float GreatestRadius, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
-        [Description("Moves of every dot toward the center of the darkness it stands for")][Range(0, 64)] public int Rounds { get; init; } = 12;
-        [Range(0f, 1f)] public float Jitter { get; init; } = 0.7f;
-        [Description("Share of the way each move goes")][Range(0f, 1f)] public float Relaxation { get; init; } = 0.85f;
-        [Description("Exponent on darkness. Above 1 gathers dots in the shadows")][Range(0f, 16f)] public float Power { get; init; } = 1f;
-        [Description("Share of the greatest dot under which dots fade out")][Range(0f, 1f)] public float Faint { get; init; } = 0.12f;
-        public uint Seed { get; init; }
+    public sealed record Stippled(Stipple Dots, Gamut Working) : ImageFilter {
+        [Description("Directions dots are drawn out along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+        [Description("Shape of a dot in red over its square, drawn to the right, in place of a disc")] public Option<Picture> Stamp { get; init; }
     }
-    public sealed record Watercolor(Picture Paper) : ImageFilter {
+    [Description("Paint on a sheet. The picture and the painting are linear light of Rec.709")]
+    public sealed record Painted(PaintedSheet Work) : ImageFilter {
+        [Description("Height of the bare sheet in meters, in place of its tooth")] public Option<Picture> Relief { get; init; }
         [Description("Region of each pixel as a whole number. Paint stays inside its region")] public Option<Picture> Regions { get; init; }
-        [Description("Steps the water runs. What still floats then settles where it is")][Range(0, 512)] public int Steps { get; init; } = 96;
-        [Description("Water laid with the paint, in depths of a usual wash")][Range(0f, 8f)] public float Water { get; init; } = 0.6f;
-        [Description("Share by which the water varies from place to place, whose fronts leave backruns")][Range(0f, 1f)] public float Unevenness { get; init; } = 0.5f;
-        [Description("Pixels between pools of the water")] public float Wavelength { get; init; } = 60f;
-        [Description("Share of the pigment the paper takes at once")][Range(0f, 1f)] public float Staining { get; init; } = 0.6f;
-        [Range(0f, 0.25f)] public float Flow { get; init; } = 0.22f;
-        [Range(0f, 0.25f)] public float Spreading { get; init; } = 0.05f;
-        [Description("Height of the paper, in depths of a usual wash")][Range(0f, 1f)] public float Relief { get; init; } = 0.07f;
-        [Description("Water lost everywhere in one step")][Range(0f, 1f)] public float Drying { get; init; } = 0.004f;
-        [Description("Water lost besides where a wash ends, which draws pigment to a dark edge")][Range(0f, 1f)] public float Rim { get; init; } = 0.08f;
-        [Range(0f, 1f)] public float Settling { get; init; } = 0.012f;
-        [Description("Share by which more settles in the valleys of the paper")][Range(0f, 1f)] public float Granulation { get; init; } = 1f;
-        [Description("Change of density between neighbors, as a share of their density, at which a wash ends")][Range(0.01f, 16f)] public float Ending { get; init; } = 0.25f;
-        [Description("Density under which the paper stays dry")][Range(0f, 1f)] public float Bare { get; init; } = 0.07f;
-        public float PaperRepeat { get; init; } = 1f;
-        public Angle PaperTurn { get; init; } = Angle.Zero;
-        [Description("Linear reflectance of the unpainted paper")] public Vector3 PaperWhite { get; init; } = Vector3.One;
-        [Description("Pigment scattering at unit absorption density")][Range(0f, 8f)] public float Scattering { get; init; }
-        public uint Seed { get; init; }
+        [Description("Directions strokes turn along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+        [Description("Air over the wet sheet, in meters per second to the right and down")] public Option<Picture> Air { get; init; }
+        [Description("Drawn strokes a step names by number: the pigment, water, load and coverage each leaves, then where and how the brush touches")]
+        public Seq<(Picture Deposit, Option<Picture> Contact)> Strokes { get; init; }
     }
+    [Description("A picture behind a pane of glass that spans the canvas. Origin is where the filtered part of it starts")]
+    public sealed record Glazed(Warping.Glass Pane, PixelExtent Canvas, Point Origin, Gamut Working) : ImageFilter;
     [Description("Measures the relief a picture holds, such as its normals, its open sky or the way water runs off it")]
     public sealed record ReliefMap(ReliefGrid Grid, ReliefMeasure Measure) : ImageFilter {
         public ReliefSource Source { get; init; } = new ReliefSource.Heights();
@@ -227,7 +213,7 @@ public closed record ImageFilter {
     }
 
     [Description("Taps on both sides of a pixel and on it that a radius reaches")]
-    public static Fin<int> TapsWithin(double radius)
+    internal static Fin<int> TapsWithin(double radius)
         => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => 2 * (int)double.Ceiling(radius) + 1);
 }
 

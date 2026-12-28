@@ -3,7 +3,6 @@ using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
-using Rasm.Imaging.Pixels;
 using Rasm.Storage.Digests;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
@@ -19,6 +18,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     private static readonly Transfer s_linear = new Transfer.Linear();
 
     public static ColorEncoding Srgb { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
+    public static ColorEncoding LinearSrgb { get; } = Linear(Gamut.StandardRgb);
 
     public static ColorEncoding Linear(Gamut gamut) => new(gamut, s_linear);
 
@@ -146,7 +146,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             Transfer.Linear => Fixed(IccTypeSignature.ParametricCurve, [1f], 0u),
             Transfer.Gamma { Offset: 0f } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent], 0u),
             Transfer.Gamma { Curve: var curve } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent, curve.Scale, curve.Shift, curve.Slope, curve.Joint], 3u << 16),
-            Transfer.Pq or Transfer.Hlg or Transfer.AcesCc or Transfer.Log => None,
+            Transfer.Pq or Transfer.Hlg or Transfer.Log => None,
         };
 
     private Option<IccProfile> Assembled(IccColorSpaceType space, Seq<(Seq<IccProfileTag> Tags, Option<byte[]> Data)> channels, Option<DateTimeOffset> created) {
@@ -203,56 +203,4 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         BinaryPrimitives.ReverseEndianness(words, MemoryMarshal.Cast<byte, uint>(encoded.AsSpan()));
         return encoded;
     }
-}
-
-public sealed record ColorMetadata {
-    private ColorMetadata(PixelContent content, float edrHeadroom = 1f,
-        Option<float> contentAverageLightLevel = default, Option<float> masteringPeakNits = default)
-        => (Content, EdrHeadroom, ContentAverageLightLevel, MasteringPeakNits) = (content, edrHeadroom, contentAverageLightLevel, masteringPeakNits);
-
-    public PixelContent Content { get; }
-    public ColorEncoding Encoding => Content.Encoding.IfNone(static () => ColorEncoding.Linear(Gamut.StandardRgb));
-    public float EdrHeadroom { get; }
-    public Option<float> ContentAverageLightLevel { get; }
-    public Option<float> MasteringPeakNits { get; }
-
-    public static ColorMetadata LinearSrgb { get; } = Linear(Gamut.StandardRgb);
-    public static ColorMetadata Srgb { get; } = Display(Gamut.StandardRgb);
-    public static ColorMetadata LinearDisplayP3 { get; } = Linear(Gamut.DisplayP3);
-    public static ColorMetadata DisplayP3 { get; } = Display(Gamut.DisplayP3);
-    public static ColorMetadata LinearRec2020 { get; } = Linear(Gamut.Rec2020);
-    public static ColorMetadata Acescg { get; } = Linear(Gamut.Acescg);
-    public static ColorMetadata HdrPq { get; } = High(Transfer.Pq.High);
-    public static ColorMetadata HdrHlg { get; } = High(Transfer.Hlg.High);
-    public static ColorMetadata Data { get; } = new(new PixelContent.Values());
-
-    private static ColorMetadata Linear(Gamut gamut) => new(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Linear(gamut)));
-
-    private static ColorMetadata Display(Gamut gamut) => new(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb with { Gamut = gamut }));
-
-    private static ColorMetadata High(Transfer transfer)
-        => new(new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(Gamut.Rec2020, transfer)),
-            edrHeadroom: (float)(transfer.Range.MaxLuminance / transfer.Range.WhiteLuminance),
-            masteringPeakNits: Some((float)transfer.Range.MaxLuminance));
-
-    public static Fin<ColorMetadata> Validated(
-        PixelContent content,
-        float edrHeadroom = 1f,
-        Option<float> contentAverageLightLevel = default,
-        Option<float> masteringPeakNits = default)
-        => Fault.Unless(
-                edrHeadroom is >= 1f and < float.PositiveInfinity
-                && contentAverageLightLevel.ForAll(static value => value is >= 0f and < float.PositiveInfinity)
-                && masteringPeakNits.ForAll(static value => value is > 0f and < float.PositiveInfinity),
-                ImagingReason.Range, (edrHeadroom, contentAverageLightLevel, masteringPeakNits))
-            .Map(_ => new ColorMetadata(content, edrHeadroom, contentAverageLightLevel, masteringPeakNits));
-
-    public static ColorMetadata FromContent(PixelContent content) => content is PixelContent.Values ? Data : new(content);
-
-    public XxHash128 AppendDigest(XxHash128 hash)
-        => hash.Optional(Content is PixelContent.Colors colors ? Some(colors) : None, static (digest, color) =>
-                digest.Text(color.Alpha.Key).Optional(color.Stated, static (current, encoding) => encoding.AppendDigest(current)))
-            .Single(EdrHeadroom)
-            .Optional(ContentAverageLightLevel, static (h, v) => h.Single(v))
-            .Optional(MasteringPeakNits, static (h, v) => h.Single(v));
 }

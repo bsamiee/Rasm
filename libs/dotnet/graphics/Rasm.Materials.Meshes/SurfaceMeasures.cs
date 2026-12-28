@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Geometry.Meshes;
@@ -44,14 +45,15 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
     public IO<Option<MeshDrainage>> Drained(MeshScene scene)
         => SurfaceMeasure.Water.Properties.Exists(Asks) ? scene.Drainage(Rain with { up = Up }).Map(static found => Some(found)) : IO.pure(Option<MeshDrainage>.None);
 
-    [Description("Measures one body under a window of its atlas, the whole where none is given. A drainage followed once over the scene serves every window and every body")]
+    [Description("Measures one body under a window of its atlas, the whole where none is given, to be laid on what was measured of the rest. A drainage followed once over the scene serves every window and every body")]
     public IO<MeasuredSurface> Over(MeshScene scene, int body, MeshAtlas atlas, Option<mesh_window> window = default, Option<MeshDrainage> drainage = default)
         => from known in IO.lift(Fault.Unless(Properties.ForAll(static property => SurfaceMeasure.Items.Any(measure => measure.Properties.Exists(held => held == property))),
                ImagingReason.Missing, Properties))
            let part = window.IfNone(atlas.Whole)
-           from extent in IO.lift(PixelExtent.Validated((int)part.width, (int)part.height))
+           from extent in IO.lift(PixelExtent.Validated((int)atlas.Raster.width, (int)atlas.Raster.height))
+           from size in IO.lift(PixelExtent.Validated((int)part.width, (int)part.height))
            from laid in atlas.Sites(body, part)
-           let place = new MeasuredPlace(this, scene, body, atlas, part, extent, laid.Sites, drainage)
+           let place = new MeasuredPlace(this, scene, body, atlas, part, extent, size, laid.Sites, drainage)
            from planes in toSeq(SurfaceMeasure.Items).Filter(measure => measure.Properties.Exists(Asks)).TraverseM(measure => measure.Planes(place)).As()
            select new MeasuredSurface(place.Frame(laid.Sites, static site => new Vector4(site.coverage)), UnitsNet.Length.FromMeters(atlas.Pitch),
                planes.Flatten().Filter(plane => Asks(plane.Property)).Strict());
@@ -76,21 +78,23 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
 }
 
 internal sealed record MeasuredPlace(
-    SurfaceMeasures Asked, MeshScene Scene, int Body, MeshAtlas Atlas, mesh_window Window, PixelExtent Extent, ReadOnlyMemory<mesh_site> Sites, Option<MeshDrainage> Drainage) {
+    SurfaceMeasures Asked, MeshScene Scene, int Body, MeshAtlas Atlas, mesh_window Window, PixelExtent Extent, PixelExtent Size, ReadOnlyMemory<mesh_site> Sites, Option<MeshDrainage> Drainage) {
     internal Seq<float> Radii { get; } = Asked.Radii.IfNone(() => Range(0, 4).Map(octave => Atlas.Pitch * MathF.Pow(4f, octave)).ToSeq()).Strict();
 
     internal PixelFrame Frame<T>(ReadOnlyMemory<T> rows, Func<T, Vector4> lanes)
-        => new(default, Extent, Extent, new PixelContent.Values(), block => {
+        => new(new Point((int)Window.x, (int)Window.y), Size, Extent, new PixelContent.Values(), block => {
             Span<Vector4> texels = MemoryMarshal.Cast<float, Vector4>(block);
             ReadOnlySpan<T> values = rows.Span;
             for (int index = 0; index < texels.Length; index++)
                 texels[index] = lanes(values[index]);
         });
 
+    internal MeasuredPlane Plane<T>(material_property property, ReadOnlyMemory<T> rows, Func<T, Vector4> lanes) => new(property, Frame(rows, lanes));
+
     internal IO<Seq<MeasuredPlane>> Lines(mesh_edge_kind kind, material_property property, Func<MeshLinePlanes, ReadOnlyMemory<float>> plane, float sign = 1f)
         => (from lines in use(Scene.Edges(new() { body = (uint)Body, kind = kind, crease = Asked.Crease, gap = Asked.Gap }))
             from read in Atlas.Lines(Scene, Body, lines, Asked.Reach, Asked.Up, Window)
-            select Seq(new MeasuredPlane(property, Frame(plane(read), value => new Vector4(sign * value))))).Bracket();
+            select Seq(Plane(property, plane(read), value => new Vector4(sign * value)))).Bracket();
 
     internal IO<MeshWater> Water()
         => (from drainage in Drainage.Match(Some: IO.pure, None: () => use(Scene.Drainage(Asked.Rain with { up = Asked.Up })))
@@ -101,7 +105,7 @@ internal sealed record MeasuredPlace(
 [SmartEnum]
 internal sealed partial class SurfaceMeasure {
     public static readonly SurfaceMeasure Curvature = new(among: false, [material_property.convexity], static at => at.Atlas.Curvature(at.Radii, detail: at.Asked.Detail, window: at.Window)
-        .Map(planes => at.Radii.Zip(planes, (radius, rows) => new MeasuredPlane(material_property.convexity, at.Frame(rows, static bend => new Vector4(bend, 0f, 0f))) { Radius = radius }).Strict()));
+        .Map(planes => at.Radii.Zip(planes, (radius, rows) => at.Plane(material_property.convexity, rows, static bend => new Vector4(bend, 0f, 0f)) with { Radius = radius }).Strict()));
     public static readonly SurfaceMeasure Arris = new(among: false, [material_property.edge_distance], static at =>
         at.Lines(mesh_edge_kind.convex, material_property.edge_distance, static read => read.Distances, sign: -1f));
     public static readonly SurfaceMeasure Corner = new(among: false, [material_property.corner_distance], static at =>
@@ -109,24 +113,24 @@ internal sealed partial class SurfaceMeasure {
     public static readonly SurfaceMeasure Boundary = new(among: false, [material_property.boundary_distance], static at =>
         at.Lines(mesh_edge_kind.boundary, material_property.boundary_distance, static read => read.Distances));
     public static readonly SurfaceMeasure Thickness = new(among: false, [material_property.thickness], static at => at.Atlas.Thickness(at.Asked.Depth, at.Asked.Detail, at.Window)
-        .Map(rows => Seq(new MeasuredPlane(material_property.thickness, at.Frame(rows, static depth => new Vector4(depth))))));
+        .Map(rows => Seq(at.Plane(material_property.thickness, rows, static depth => new Vector4(depth)))));
     public static readonly SurfaceMeasure Facing = new(among: false, [material_property.facing], static at => at.Scene.Facing(at.Sites, at.Asked.Up)
-        .Map(rows => Seq(new MeasuredPlane(material_property.facing, at.Frame(rows, static facing => facing with { W = 0f })))));
+        .Map(rows => Seq(at.Plane(material_property.facing, rows, static facing => facing with { W = 0f }))));
     public static readonly SurfaceMeasure Contact = new(among: true, [material_property.contact], static at =>
         from places in at.Scene.Positions(at.Sites)
         from nearest in at.Scene.Nearest(MemoryMarshal.ToEnumerable(places).Select(static place => new Vector3(place.X, place.Y, place.Z)).ToArray(), at.Asked.Reach, except: at.Body)
-        select Seq(new MeasuredPlane(material_property.contact, at.Frame(nearest.Distances, static distance => new Vector4(distance)))));
+        select Seq(at.Plane(material_property.contact, nearest.Distances, static distance => new Vector4(distance))));
     public static readonly SurfaceMeasure Foot = new(among: true, [material_property.contact_height], static at =>
         at.Lines(mesh_edge_kind.contact, material_property.contact_height, static read => read.Heights));
     public static readonly SurfaceMeasure Sky = new(among: true, [material_property.sky, material_property.visibility], static at =>
         at.Atlas.Openness(at.Scene, at.Body, at.Asked.Sky with { toward = at.Asked.Up, reach = at.Asked.Reach, space = mesh_space.raster }, at.Asked.Detail, at.Window).Map(found => Seq(
-            new MeasuredPlane(material_property.sky, at.Frame(found.Open, static open => open with { W = 0f })),
-            new MeasuredPlane(material_property.visibility, at.Frame(found.Open, static open => new Vector4(open.W))))));
+            at.Plane(material_property.sky, found.Open, static open => open with { W = 0f }),
+            at.Plane(material_property.visibility, found.Open, static open => new Vector4(open.W)))));
     public static readonly SurfaceMeasure Water = new(among: true, [material_property.rain, material_property.splash, material_property.flow], static at =>
         at.Water().Map(water => Seq(
-            new MeasuredPlane(material_property.rain, at.Frame(water.Arriving, static depth => new Vector4(depth))),
-            new MeasuredPlane(material_property.splash, at.Frame(water.Splash, static depth => new Vector4(depth))),
-            new MeasuredPlane(material_property.flow, at.Frame(water.Runoff, static flow => new Vector4(flow, 0f, 0f))))));
+            at.Plane(material_property.rain, water.Arriving, static depth => new Vector4(depth)),
+            at.Plane(material_property.splash, water.Splash, static depth => new Vector4(depth)),
+            at.Plane(material_property.flow, water.Runoff, static flow => new Vector4(flow, 0f, 0f)))));
 
     public bool Among { get; }
 

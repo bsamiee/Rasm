@@ -1,8 +1,7 @@
-import { constants } from 'node:os';
+import { convertProcessSignalToExitCode } from 'node:util';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { assertSome } from '@effect/vitest/utils';
-import { runProcess } from '@rasm/process/run';
+import { assertNone, assertSome } from '@effect/vitest/utils';
 import { ProcessTable } from '@rasm/process/table';
 import { ProcessTree } from '@rasm/process/tree';
 import { ByteSize, DateTime, Duration, Effect, FileSystem, Layer, Option, Stream, Struct } from 'effect';
@@ -18,13 +17,6 @@ const start = Effect.fnUntraced(function* (script: string, ...words: readonly st
     return child;
 });
 
-const entryOf = (pid: number) => Effect.flatMap(ProcessTree.read, (tree) => Effect.fromOption(tree.get(pid)));
-
-const instanceOf = (pid: number) =>
-    process.platform === 'linux'
-        ? FileSystem.FileSystem.use(({ readFileString }) => Effect.map(Effect.all([readFileString('/proc/sys/kernel/random/boot_id'), readFileString(`/proc/${pid}/stat`)]), ([boot, stat]) => `${boot.trim()}:${stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19]}`))
-        : runProcess(['ps', '-o', 'lstart=', '-p', String(pid)], { env: { LC_ALL: 'C', TZ: 'UTC' } }).pipe(Effect.map(({ text }) => String(DateTime.toEpochSeconds(DateTime.makeUnsafe(`${text.trim()} UTC`)))));
-
 const cpuMicros = () => {
     const { user, system } = process.cpuUsage();
     return user + system;
@@ -34,104 +26,86 @@ const cpuMicros = () => {
 
 const processTableCases = <E>(table: Layer.Layer<ProcessTable, E, NodeServices>) =>
     it.layer(Layer.provideMerge(table, layer), { excludeTestServices: true })('process table contract', (suite) => {
-        // --- [IDENTITY]
-
         suite.effect(
-            'lists a live child with its parent, full command line, and native identity',
+            'identifies a child by its start and command and counts the current parent’s CPU time once',
             Effect.fnUntraced(function* () {
                 const words = ['two words', 'x'.repeat(4096)];
                 const before = yield* DateTime.now;
                 const child = yield* start(READY, ...words);
                 const after = yield* DateTime.now;
-                const entry = yield* entryOf(child.pid);
+                const tree = yield* ProcessTree.read;
+                const entry = Option.getOrThrow(tree.get(child.pid));
+                const parent = Option.getOrThrow(tree.ancestor(child.pid));
+                const { instance, cpuTime } = yield* ProcessTable;
 
-                assert.deepStrictEqual(Struct.pick(entry, ['parentPid', 'commandLine', 'instance']), { parentPid: process.pid, commandLine: ['/bin/sh', '-c', READY, 'sh', ...words].join(' '), instance: yield* instanceOf(child.pid) });
-                const { instance } = yield* ProcessTable;
+                assert.strictEqual(parent.pid, process.pid);
+                assert.strictEqual(entry.commandLine, ['/bin/sh', '-c', READY, 'sh', ...words].join(' '));
                 assertSome(yield* instance(child.pid), entry.instance);
                 assert.isTrue(DateTime.between(entry.started, { minimum: DateTime.subtractDuration(before, '2 seconds'), maximum: DateTime.addDuration(after, '2 seconds') }));
-            }),
-        );
 
-        // --- [RESOURCES]
-
-        suite.effect(
-            'counts CPU time once for the current instance of a reused PID',
-            Effect.fnUntraced(function* () {
-                const entry = yield* entryOf(process.pid);
-                const { cpuTime } = yield* ProcessTable;
-                const stale = { ...entry, instance: `${entry.instance}:previous` };
-                const before = cpuMicros();
-                const measured = Duration.toMicros(yield* cpuTime([stale, entry, entry]));
-                const after = cpuMicros();
-
+                const stale = { ...parent, instance: `${parent.instance}:previous` };
+                const initial = cpuMicros();
+                const measured = Duration.toMicros(yield* cpuTime([stale, parent, parent]));
                 assert.isAbove(measured, 0);
-                assert.isAtLeast(measured, before - 20_000);
-                assert.isAtMost(measured, after + 20_000);
-                const replaced = new ProcessTree({ processes: [entry, stale] });
-                assert.strictEqual(Duration.toMicros(yield* replaced.cpuTime()), 0);
+                assert.isAtLeast(measured, initial - 20_000);
+                assert.isAtMost(measured, cpuMicros() + 20_000);
+                assert.strictEqual(Duration.toMicros(yield* new ProcessTree({ processes: [parent, stale] }).cpuTime()), 0);
             }),
         );
 
         suite.effect(
-            'lists each current writable file once with its size, newest first',
+            'lists writable files once per owner until unlink or exit, with canonical paths and the newest change first',
             Effect.fnUntraced(function* () {
                 const fs = yield* FileSystem.FileSystem;
                 const folder = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
-                const older = `${folder}/older`;
+                const older = `${folder}/older (deleted)`;
                 const newer = `${folder}/newer`;
                 const readOnly = `${folder}/read`;
                 const removed = `${folder}/removed`;
                 const link = `${folder}/link`;
-                yield* Effect.all([fs.writeFileString(older, 'a'), fs.writeFileString(newer, 'abc'), fs.writeFileString(readOnly, ''), fs.writeFileString(removed, '')]);
+                yield* Effect.all([fs.writeFileString(older, 'a'), fs.writeFileString(newer, 'abc'), fs.writeFileString(readOnly, '')]);
                 yield* Effect.all([fs.utimes(older, 1, 1), fs.utimes(newer, 2, 2), fs.symlink(older, link)]);
                 const child = yield* start(`exec 3>>"$1" 4<>"$2" 5<"$3" 6>>"$1" 7>>"$4"; ${READY}`, older, newer, readOnly, removed);
                 yield* fs.remove(removed);
-                const tree = yield* ProcessTree.read;
-                const subtree = Option.getOrThrow(tree.subtree(child.pid));
-                const entry = Option.getOrThrow(subtree.get(child.pid));
-                const { filesOpenForWrite } = yield* ProcessTable;
-                const [all, selected, stale] = yield* Effect.all([subtree.filesOpenForWrite(), subtree.filesOpenForWrite([older, link, readOnly, removed]), filesOpenForWrite([{ ...entry, instance: `${entry.instance}:previous` }])]);
+                yield* fs.writeFileString(`${removed} (deleted)`, 'another file');
+                const tree = Option.getOrThrow((yield* ProcessTree.read).subtree(child.pid));
+                const entry = Option.getOrThrow(tree.get(child.pid));
+                const { filesOpenForWrite, instance } = yield* ProcessTable;
                 const olderFile = { pid: child.pid, path: older, modified: DateTime.makeUnsafe(1000), size: ByteSize.bytes(1) };
 
                 assert.deepStrictEqual(
-                    all.filter(({ path }) => path.startsWith(folder)),
+                    (yield* tree.filesOpenForWrite()).filter(({ path }) => path.startsWith(folder)),
                     [{ pid: child.pid, path: newer, modified: DateTime.makeUnsafe(2000), size: ByteSize.bytes(3) }, olderFile],
                 );
-                assert.deepStrictEqual(selected, [olderFile]);
-                assert.deepStrictEqual(stale, []);
+                assert.deepStrictEqual(yield* tree.filesOpenForWrite([link, readOnly, removed]), [olderFile]);
+                assert.deepStrictEqual(yield* filesOpenForWrite([{ ...entry, instance: 'previous' }]), []);
                 yield* Stream.make('done\n').pipe(Stream.encodeText, Stream.run(child.stdin));
                 yield* child.exitStatus;
-                assert.deepStrictEqual(yield* subtree.filesOpenForWrite(), []);
-                assert.isTrue(Option.isNone(yield* ProcessTable.use(({ instance }) => instance(child.pid))));
+                assert.deepStrictEqual(yield* tree.filesOpenForWrite(), []);
+                assertNone(yield* instance(child.pid));
             }),
         );
 
-        // --- [SIGNALS]
-
         suite.effect(
-            'signals the members of a real subtree and leaves a stale PID instance alone',
+            'signals the owner and its worker while a stale PID remains alive',
             Effect.fnUntraced(function* () {
-                const owner = yield* start(`sleep 30 & worker=$!; trap 'wait "$worker" 2>/dev/null; exit "$?"' TERM; ${READY}`);
+                const owner = yield* start(`sleep 30 & worker=$!; trap 'wait "$worker" 2>/dev/null; exit "$?"' TERM; echo "$worker"; ${READY}`);
+                const worker = Number(Option.getOrThrow(yield* owner.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead)));
                 const unaffected = yield* start(`${READY}; echo "$line"`);
-                const ended = yield* ChildProcess.make('/bin/sh', ['-c', 'exit 0']);
-                yield* ended.exitStatus;
                 const tree = yield* ProcessTree.read;
                 const subtree = Option.getOrThrow(tree.subtree(owner.pid));
+                assert.sameMembers(subtree.processes.map(Struct.get('pid')), [owner.pid, worker]);
                 const stale = { ...Option.getOrThrow(tree.get(unaffected.pid)), instance: 'previous' };
-                const selection = new ProcessTree({ processes: [...subtree.processes, stale, { ...stale, pid: ended.pid }] });
-
-                assert.lengthOf(subtree.processes, 2);
+                const selection = new ProcessTree({ processes: [...subtree.processes, stale] });
                 const unsupported = yield* Effect.flip(selection.signal(process.platform === 'linux' ? 'SIGINFO' : 'SIGSTKFLT'));
                 assert.include(['Exited', 'Unknown'], unsupported.reason._tag);
                 yield* selection.signal('SIGTERM');
-                assert.deepStrictEqual(yield* owner.exitStatus.pipe(Effect.timeout('5 seconds')), { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(128 + constants.signals.SIGTERM) });
+                assert.deepStrictEqual(yield* owner.exitStatus.pipe(Effect.timeout('5 seconds')), { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(convertProcessSignalToExitCode('SIGTERM')) });
                 yield* Stream.make('alive\n').pipe(Stream.encodeText, Stream.run(unaffected.stdin));
                 assert.strictEqual(yield* unaffected.stdout.pipe(Stream.decodeText, Stream.mkString), 'alive\n');
                 const remaining = yield* ProcessTree.read;
-                assert.deepStrictEqual(
-                    [...subtree.processes, ended].filter(({ pid }) => Option.isSome(remaining.get(pid))),
-                    [],
-                );
+                assertNone(remaining.get(owner.pid));
+                assertNone(remaining.get(worker));
             }),
         );
     });

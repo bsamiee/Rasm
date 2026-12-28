@@ -16,12 +16,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rhino_snapshot_edit_kind : uint32_t { rhino_snapshot_edit_kind_texts, rhino_snapshot_edit_kind_client_data, rhino_snapshot_edit_kind_client_partial_restore } rhino_snapshot_edit_kind;
-
-typedef struct rhino_snapshot_texts {
-    const rhino_text_pair* _Nullable pairs;
-    size_t count;
-} rhino_snapshot_texts;
+typedef enum rhino_snapshot_edit_kind : uint32_t { rhino_snapshot_edit_kind_client_data, rhino_snapshot_edit_kind_client_partial_restore } rhino_snapshot_edit_kind;
 
 typedef struct rhino_snapshot_client_data {
     rhino_uuid client;
@@ -36,7 +31,6 @@ typedef struct rhino_snapshot_client_partial_restore {
 } rhino_snapshot_client_partial_restore;
 
 typedef union rhino_snapshot_edit_data {
-    rhino_snapshot_texts texts;
     rhino_snapshot_client_data client_data;
     rhino_snapshot_client_partial_restore client_partial_restore;
 } rhino_snapshot_edit_data;
@@ -62,11 +56,13 @@ typedef struct rhino_snapshot_client {
 
 [[gnu::nothrow]] rhino_status rhino_snapshot_client_data_read(uint32_t document, rhino_text name, rhino_uuid client, rhino_rows bytes);
 
-[[gnu::nothrow]] rhino_status rhino_snapshot_thumbnail_read(uint32_t document, rhino_text name, int32_t width, int32_t height, rhino_rows pixels);
-
 [[gnu::nothrow]] rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, ON_3dmView* view);
 
 [[gnu::nothrow]] rhino_status rhino_snapshot_edit_apply(uint32_t document, rhino_text name, const rhino_snapshot_edit* edit);
+
+[[gnu::nothrow]] rhino_status rhino_snapshots_read(uint32_t document, rhino_rows bytes);
+
+[[gnu::nothrow]] rhino_status rhino_snapshots_write(uint32_t document, const uint8_t* _Nullable bytes, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_snapshot_temporary_save(rhino_session* session, uint32_t document, rhino_handle* handle);
 

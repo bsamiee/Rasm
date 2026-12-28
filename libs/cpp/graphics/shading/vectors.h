@@ -52,6 +52,13 @@ typedef struct simd_uint2 {
     uint32_t y;
 } simd_uint2;
 
+typedef struct simd_half4 {
+    alignas(4U * sizeof(_Float16)) _Float16 x;
+    _Float16 y;
+    _Float16 z;
+    _Float16 w;
+} simd_half4;
+
 typedef struct simd_float3 {
     alignas(4U * sizeof(float)) float x;
     float y;

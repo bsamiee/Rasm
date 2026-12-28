@@ -76,7 +76,7 @@ internal static class CameraMotion {
             ? source.Id.Map(id => (Id: id, Name: name)) : None).Strict();
 
     private static IO<AnimationKind.Keyframes> Connect(RhinoDoc doc, Option<Guid> source)
-        => from rows in NamedViews.Table.Entries(doc).OnMainThread
+        => from rows in NamedViewState.Table.Rows(doc)
            let names = rows.Choose(static row => row.Id.Map(id => (Id: id, row.Name))).Strict()
            from enough in IO.lift(Fault.Unless(!names.IsEmpty, RhinoReason.Missing, Wording.Write(LocalText.Culture, "Camera.NeedNamedView")))
            let first = source.Filter(id => names.Exists(name => name.Id == id)).IfNone(() => names[0].Id)

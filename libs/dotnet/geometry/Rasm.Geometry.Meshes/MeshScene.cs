@@ -32,7 +32,7 @@ public sealed unsafe class MeshScene : MeshHandle {
                 mesh_placement[] stated = Rows<mesh_placement>(placements.Count);
                 placements.Map((placed, index) => new mesh_placement {
                     shape = (mesh_shape*)shapes[index], identity = placed.Identity, shelters = placed.Shelters ? 1u : 0u,
-                    frame = mesh_frame.Of(placed.Frame with { Translation = placed.Frame.Translation + From(origin, placed.Origin) }),
+                    frame = PinnedMesh.FrameOf(placed.Frame with { Translation = placed.Frame.Translation + From(origin, placed.Origin) }),
                 }).AsSpan().CopyTo(stated);
                 nuint refused = 0;
                 nuint* at = &refused;

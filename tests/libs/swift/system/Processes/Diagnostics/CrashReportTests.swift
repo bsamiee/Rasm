@@ -96,7 +96,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         try [
             ("Header.ips", #"{"bug_type":309}"#), ("Body.ips", "{\"bug_type\":\"309\"}\n{"), ("NoBody.ips", #"{"bug_type":"309"}"#),
             ("Time.ips", "{\"bug_type\":\"309\"}\n{\"pid\":106,\"captureTime\":\"2025-01-01 00:00:03.0000 +0000 invalid\"}"), ("Field.hang", "Date/Time: 2025-01-01 00:00:01.241 +0000\n"),
-            ("Stackshot.ips", "{\"bug_type\":\"288\"}\n{\"snapshot\":[]}"), ("Notes.txt", "none")
+            ("Stackshot.ips", "{\"bug_type\":\"288\"}\n{\"snapshot\":[]}"), ("Reset.diag", "{\"bug_type\":\"115\"}\n{}"), ("Notes.txt", "none")
         ].forEach { name, contents in try Data(contents.utf8).write(to: folder.appending(component: name)) }
         let found = CrashReport.reports(in: [folder, folder.appending(component: "absent")])
         let refused = try found.failures.map { failure in try #require(failure[case: \.decoding]?.1?.lastComponent?.string) }

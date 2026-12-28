@@ -12,7 +12,6 @@ using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Shading;
 using Rasm.Storage.Digests;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -89,16 +88,6 @@ public sealed partial class ShortSideLength {
 }
 
 [SmartEnum<string>]
-public sealed partial class WrapMode {
-    public static readonly WrapMode Black = new("black", metal_wrap_mode_code.black);
-    public static readonly WrapMode Clamp = new("clamp", metal_wrap_mode_code.clamp);
-    public static readonly WrapMode Periodic = new("periodic", metal_wrap_mode_code.periodic);
-    public static readonly WrapMode Mirror = new("mirror", metal_wrap_mode_code.mirror);
-
-    public metal_wrap_mode_code Code { get; }
-}
-
-[SmartEnum<string>]
 public sealed partial class AlphaConvention {
     private readonly struct WithoutAlpha : IKernel<Vector4, Vector4> {
         public Vector4 Invoke(Vector4 source) => source with { W = 1f };
@@ -112,13 +101,23 @@ public sealed partial class AlphaConvention {
 }
 
 public closed record PixelContent {
-    public sealed record Values : PixelContent;
+    public sealed record Values : PixelContent {
+        [Description("Whole numbers of 32 bits, as the names of shapes or surfaces. A kernel reads them as such, and nothing mixes or measures them")]
+        public bool Whole { get; init; }
+    }
 
-    public sealed record Colors(AlphaConvention Alpha, Option<ColorEncoding> Stated = default) : PixelContent;
+    public sealed record Colors(AlphaConvention Alpha, Option<ColorEncoding> Stated = default) : PixelContent {
+        [Description("Brightest light the colors reach, where 1 is paper white")]
+        public float Headroom { get; init; } = 1f;
+    }
 
     public Option<ColorEncoding> Encoding => this switch { Values => None, Colors colors => colors.Stated };
 
     public PixelContent Encoded(Option<ColorEncoding> encoding) => this switch { Values values => values, Colors colors => colors with { Stated = encoding } };
+
+    public XxHash128 AppendDigest(XxHash128 hash)
+        => (this is Values { Whole: true } ? hash.Flag(true) : hash).Optional(this is Colors colors ? Some(colors) : None, static (digest, color) =>
+            digest.Text(color.Alpha.Key).Single(color.Headroom).Optional(color.Stated, static (current, encoding) => encoding.AppendDigest(current)));
 
     internal PixelContent WithAlpha(AlphaConvention alpha)
         => this is Colors colors && colors.Alpha != alpha ? colors with { Alpha = alpha } : this;
@@ -193,9 +192,12 @@ public sealed class PixelFrame {
 
     private UInt128 Digested() {
         XxHash128 digest = new XxHash128().Integer(Origin.X).Integer(Origin.Y).Integer(Size.Width).Integer(Size.Height).Integer(Extent.Width).Integer(Extent.Height);
-        ColorMetadata.FromContent(Content).AppendDigest(digest);
+        Content.AppendDigest(digest);
         for (int y = 0; y < Size.Height; y++)
             digest.Append(MemoryMarshal.AsBytes(View.Span.GetRowSpan(y)));
+        ReadOnlyMemory2D<uint> samples = UInt32Samples.IfNone(default(ReadOnlyMemory2D<uint>));
+        for (int y = 0; y < samples.Height; y++)
+            digest.Append(MemoryMarshal.AsBytes(samples.Span.GetRowSpan(y)));
         return digest.GetCurrentHashAsUInt128();
     }
 
@@ -223,9 +225,12 @@ public sealed class PixelFrame {
         return frame;
     }
 
-    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content) {
-        Vector4[] row = texels.ToArray();
-        return PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, content, row));
+    [Description("Texels in rows of a width, or in one row without one")]
+    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content, Option<int> width = default) {
+        Vector4[] held = texels.ToArray();
+        int across = width.IfNone(held.Length);
+        return Fault.Unless(across > 0 && held.Length > 0 && held.Length % across is 0, ImagingReason.Miscounted, (across, held.Length))
+            .Bind(_ => PixelExtent.Validated(across, held.Length / across)).Map(extent => new PixelFrame(default, extent, extent, content, held));
     }
 
     public static PixelFrame From<TPixel>(ReadOnlySpan<byte> bytes, int stride, PixelExtent size, PixelContent content)
@@ -378,23 +383,28 @@ public sealed class PixelFrame {
             }),
             None: static () => Option<Action<Span<Vector4>>>.None);
 
-    private bool Holds(AlphaConvention alpha, Option<ColorEncoding> encoding)
-        => Origin.IsEmpty && Size == Extent && Content switch {
+    private bool Holds(int top, int bottom, AlphaConvention alpha, Option<ColorEncoding> encoding)
+        => Origin.X is 0 && Size.Width == Extent.Width && Origin.Y <= top && bottom <= Origin.Y + Size.Height && Content switch {
             PixelContent.Values => encoding.IsNone,
             PixelContent.Colors colors => colors.Alpha == alpha && encoding.ForAll(stated => colors.Stated == Some(stated)),
         };
 
     [Description("Hands over whole rows from the top, many at a time, with the index of the first. What has to be converted is converted a few megabytes at a time")]
-    public Fin<Unit> Read(AlphaConvention alpha, Action<int, ReadOnlySpan<Vector4>> rows, Option<ColorEncoding> encoding = default) {
-        return Holds(alpha, encoding) ? fun(() => rows(0, _pixels))() : Converting(alpha, encoding).Map(convert => Banded(convert.ValueUnsafe()));
+    public Fin<Unit> Read(AlphaConvention alpha, Action<int, ReadOnlySpan<Vector4>> rows, Option<ColorEncoding> encoding = default)
+        => Read(0, Extent.Height, alpha, rows, encoding);
+
+    internal Fin<Unit> Read(int top, int bottom, AlphaConvention alpha, Action<int, ReadOnlySpan<Vector4>> rows, Option<ColorEncoding> encoding) {
+        return Holds(top, bottom, alpha, encoding)
+            ? fun(() => rows(top, _pixels.AsSpan((top - Origin.Y) * Extent.Width, (bottom - top) * Extent.Width)))()
+            : Converting(alpha, encoding).Map(convert => Banded(convert.ValueUnsafe()));
 
         Unit Banded(Action<Span<Vector4>>? convert) {
-            int height = int.Clamp(BandPixels / Extent.Width, 1, Extent.Height);
+            int height = int.Clamp(BandPixels / Extent.Width, 1, bottom - top);
             using MemoryOwner<Vector4> band = MemoryOwner<Vector4>.Allocate(height * Extent.Width);
-            for (int top = 0; top < Extent.Height; top += height) {
-                Memory<Vector4> filled = band.Memory[..(int.Min(height, Extent.Height - top) * Extent.Width)];
-                ignore(CopyRows(top, filled, alpha, convert));
-                rows(top, filled.Span);
+            for (int first = top; first < bottom; first += height) {
+                Memory<Vector4> filled = band.Memory[..(int.Min(height, bottom - first) * Extent.Width)];
+                ignore(CopyRows(first, filled, alpha, convert));
+                rows(first, filled.Span);
             }
 
             return unit;
@@ -402,8 +412,8 @@ public sealed class PixelFrame {
     }
 
     public Fin<T> Read<T>(AlphaConvention alpha, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> encoding = default)
-        => Holds(alpha, encoding)
-            ? consume(_pixels)
+        => Holds(0, Extent.Height, alpha, encoding)
+            ? consume(_pixels.AsSpan(-Origin.Y * Extent.Width, Extent.Width * Extent.Height))
             : Fault.Unless((long)Extent.Width * Extent.Height <= PixelExtent.MaximumPixels, ImagingReason.Oversize, (Extent.Width, Extent.Height)).Bind(_ => Copied(alpha, consume, encoding));
 
     private Fin<T> Copied<T>(AlphaConvention alpha, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> encoding) {
@@ -447,14 +457,10 @@ public sealed class PixelFrame {
 public closed record ImageSource {
     public sealed record Frame(PixelFrame Data) : ImageSource;
 
-    public sealed record File(string Path, Option<string> Layer = default) : ImageSource {
-        public Option<PixelContent> Content { get; init; }
-    }
-
     public sealed record Held(IGpuResource Resource, PixelContent Content) : ImageSource;
 
-    [Description("Pixels known by a key and read once a picture of them is drawn. Equal keys hold equal pixels")]
-    public sealed record Deferred(UInt128 Key, PixelContent Content, IO<PixelFrame> Read) : ImageSource;
+    [Description("Pixels known by a key, opened once a picture of them is drawn and read a band at a time. Equal keys hold equal pixels. What they are read from closes with the scope they are opened in")]
+    public sealed record Deferred(UInt128 Key, PixelContent Content, IO<PixelStream> Opened) : ImageSource;
 }
 
 public sealed record LevelRange(float Low, float High);

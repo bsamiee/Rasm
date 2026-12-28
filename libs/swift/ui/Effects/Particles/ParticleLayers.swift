@@ -193,13 +193,13 @@ public enum ParticleLayers: Sendable {
                 progress: min(max(0, progress), 1), excursion: turbulence * side, radius: radius * side, shrink: shrink, turbulence_scale: turbulenceScale, slots: pairing.halfSlots, seed: seed)
             let function = "image_particles"
             let pipeline = try EffectLibrary.computePipeline(function, device: device, constants: [2: .bool(pairing.mode == .covered), 3: .bool(pairing.mode == .authored)])
-            let grid = MTLSize(width: count, height: 1, depth: 1)
-            let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
+            let grid = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
+            let group = try grid.threadsPerThreadgroup(of: pipeline)
             let sortPasses =
                 try pairing.dynamic.map { dynamic throws(RenderingError) in
                     try sortImagePoints(images, keys: dynamic.keys, order: dynamic.order, minimumAlpha: dynamic.minimumAlpha, layout: layout, groupWidth: UInt32(group.width))
                 } ?? []
-            let dispatchGrid: Pass.Grid = pairing.dynamic.map { .indirect(arguments: $0.keys.buffer, offset: $0.keys.dispatchOffset) } ?? .threads(grid)
+            let dispatchGrid: Pass.Grid = pairing.dynamic.map { .indirect(arguments: $0.keys.buffer, offset: $0.keys.dispatchOffset) } ?? grid
             let evaluate = Pass(
                 pipeline: pipeline, bindings: Pass.bindings(images, buffers: [.buffer(particles), .value(layout.grids), .value(layout.bounds), .value(motion), pairing.argument]), grid: dispatchGrid)
             try EffectLibrary.encode(sortPasses + [evaluate], into: &graph, label: function)

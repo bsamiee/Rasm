@@ -31,7 +31,7 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
             })).IfNone(Bound.Blank);
         return new Flex(PhysicalAxis.Vertical, bar.Stretched(PhysicalAxis.Horizontal).Cons(Lists ? Value.Value.Map(held => Listed(held, segments, format)).ToSeq() : [])) {
             Gap = Gap.Row,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Accessibility = new() { Role = AccessibilityRole.Group },
         }.Showing(Value);
     }
@@ -50,7 +50,7 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
         return new Grid(new Tracks(Seq<Sizing>(Sizing.Fill, Sizing.Content, Sizing.Content) + toSeq(Enumerable.Repeat<Sizing>(Sizing.Content, extra))),
             held.Rows.Map((row, index) => Seq<View>(Typed(held, segments[index], index), Counted(segments[index]), Locked(segments[index], index, format)) + details[index])) {
             Align = UnitPoint.Leading,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
         };
     }
 

@@ -8,10 +8,10 @@ use tiny_skia::{BYTES_PER_PIXEL, IntRect, Pixmap, PremultipliedColorU8, Transfor
 use typst::foundations::Bytes;
 use typst::layout::{Abs, Axes, Sides, Size};
 use typst::syntax::VirtualPath;
-use typst_layout::{Page, PagedDocument};
+use typst_layout::Page;
 use typst_render::RenderOptions;
 
-use crate::{Document, TypstError};
+use crate::TypstError;
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -42,42 +42,36 @@ struct Projection {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-impl Document<PagedDocument> {
-    pub fn preview(
-        &self, number: NonZero<usize>, options: &RenderOptions, raster: Raster, viewport: Option<IntRect>,
-    ) -> Result<Option<Preview>, TypstError> {
-        let path = self.world.main.get().vpath();
-        let page = super::page(path, &self.output, number)?;
-        let projection = raster.projection(path, page, options)?;
+impl Raster {
+    pub(super) fn preview(self, path: &VirtualPath, number: NonZero<usize>, page: &Page, options: &RenderOptions, viewport: Option<IntRect>) -> Result<Option<Preview>, TypstError> {
+        let projection = self.projection(path, page, options)?;
         let Axes { x: width, y: height } = projection.pixels;
         let bounds = match viewport {
             None => Some(IntRect::from_xywh(0, 0, width, height).ok_or_else(|| TypstError::Raster { path: path.clone(), page: number, width, height })?),
-            Some(view) => IntRect::from_ltrb(
-                view.left().max(0), view.top().max(0),
-                view.right().min(i32::try_from(width).unwrap_or(i32::MAX)),
-                view.bottom().min(i32::try_from(height).unwrap_or(i32::MAX)),
-            ),
+            Some(view) =>
+                IntRect::from_ltrb(view.left().max(0), view.top().max(0), view.right().min(i32::try_from(width).unwrap_or(i32::MAX)), view.bottom().min(i32::try_from(height).unwrap_or(i32::MAX))),
         };
-        bounds.map(|bounds| {
-            let (w, h) = (bounds.width(), bounds.height());
-            let pixels = pixel_count(path, number, Axes::new(w, h))?;
-            limit(path, pixels, raster.budget)?;
-            let (transform, pixmap) = viewport::render(page, &projection, bounds).ok_or_else(|| TypstError::Raster {
-                path: path.clone(), page: number, width: w, height: h,
-            })?;
-            Ok(Preview { bounds, transform, pixmap })
-        }).transpose()
+        bounds
+            .map(|bounds| {
+                let pixels = pixel_count(path, number, Axes::new(bounds.width(), bounds.height()))?;
+                limit(path, pixels, self.budget)?;
+                let (transform, pixmap) =
+                    viewport::render(page, &projection, bounds).ok_or_else(|| TypstError::Raster { path: path.clone(), page: number, width: bounds.width(), height: bounds.height() })?;
+                Ok(Preview { bounds, transform, pixmap })
+            })
+            .transpose()
     }
-}
 
-impl Raster {
     pub(super) fn prepare(self, path: &VirtualPath, number: NonZero<usize>, page: &Page, options: &RenderOptions) -> Result<(RenderOptions, u128), TypstError> {
         let Projection { options, pixels, .. } = self.projection(path, page, options)?;
         Ok((options, pixel_count(path, number, pixels)?))
     }
 
     fn projection(self, path: &VirtualPath, page: &Page, options: &RenderOptions) -> Result<Projection, TypstError> {
-        let bleed = options.render_bleed.then_some(page.bleed).unwrap_or_default();
+        let bleed = match options {
+            RenderOptions { render_bleed: true, .. } => page.bleed,
+            _ => Sides::default(),
+        };
         let size = page.frame.size() + bleed.sum_by_axis();
         let (density, pixels) = fit(size, options.pixel_per_pt.get(), self.fit);
         let native = density.cast::<f32>();
@@ -88,15 +82,15 @@ impl Raster {
 
 impl Preview {
     pub fn changed_rows(&self, previous: Option<&Self>) -> impl Iterator<Item = ((u32, u32), &[PremultipliedColorU8])> {
-        let stride = self.bounds.width().strict_cast::<usize>() * BYTES_PER_PIXEL;
-        let rows = iter::zip(0..self.bounds.height(), self.pixmap.data().chunks_exact(stride));
+        let stride = self.bounds.width().strict_cast::<usize>();
+        let rows = iter::zip(0..self.bounds.height(), self.pixmap.pixels().chunks_exact(stride));
         match previous.filter(|before| (before.bounds, before.transform) == (self.bounds, self.transform)) {
             Some(previous) => Either::Left(
-                rows.zip(previous.pixmap.data().chunks_exact(stride))
+                rows.zip(previous.pixmap.pixels().chunks_exact(stride))
                     .filter(|((_, row), before)| row != before)
-                    .flat_map(|((y, row), before)| changed_spans(bytemuck::cast_slice(before), bytemuck::cast_slice(row)).map(move |(x, pixels)| ((x, y), pixels))),
+                    .flat_map(|((y, row), before)| changed_spans(before, row).map(move |(x, pixels)| ((x, y), pixels))),
             ),
-            None => Either::Right(rows.map(|(y, row)| ((0, y), bytemuck::cast_slice(row)))),
+            None => Either::Right(rows.map(|(y, row)| ((0, y), row))),
         }
     }
 }
@@ -125,33 +119,27 @@ pub(super) fn encode(page: &Page, options: &RenderOptions, compression: Compress
     Ok(Bytes::new(data))
 }
 
-pub(super) fn pixels(path: &VirtualPath, number: NonZero<usize>, page: &Page, options: &RenderOptions) -> Result<u128, TypstError> {
-    Raster::default().prepare(path, number, page, options).map(|(_, pixels)| pixels)
-}
-
 fn fit(size: Size, requested: f64, fit: Option<Axes<NonZero<u32>>>) -> (f64, Axes<u32>) {
     let points = size.map(Abs::to_pt);
     let native = points.map(f64::cast::<f32>);
     let fit = fit.filter(|_| requested.is_finite() && requested > 0.0).map(|axes| axes.map(NonZero::get));
     let preferred = fit.map_or(requested, |bounds| {
-        let limits = bounds.zip_map(points, |pixels, points| f64::from(pixels) / points);
+        let limits = bounds.zip_map(points, |pixels, length| f64::from(pixels) / length);
         requested.min(limits.x).min(limits.y)
     });
     let dimensions = |density: f32| native.map(|axis| projected(axis, density));
-    let size = dimensions(preferred.cast::<f32>());
+    let pixels = dimensions(preferred.cast::<f32>());
     match fit {
-        Some(bounds) if size.x > bounds.x || size.y > bounds.y => {
-            let limits = bounds.zip_map(native, |pixels, points| f64::from(floor_f32(f64::from(pixels))) / f64::from(points));
+        Some(bounds) if pixels.x > bounds.x || pixels.y > bounds.y => {
+            let limits = bounds.zip_map(native, |limit, length| f64::from(floor_f32(f64::from(limit))) / f64::from(length));
             let density = floor_f32(preferred.min(limits.x).min(limits.y));
             (f64::from(density), dimensions(density))
         }
-        _ => (preferred, size),
+        _ => (preferred, pixels),
     }
 }
 
-fn projected(points: f32, density: f32) -> u32 {
-    (density * points).round().max(1.0).to_int_saturating::<u32>()
-}
+fn projected(points: f32, density: f32) -> u32 { (density * points).round().max(1.0).to_int_saturating::<u32>() }
 
 fn floor_f32(value: f64) -> f32 {
     match value.cast::<f32>() {

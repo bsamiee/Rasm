@@ -42,7 +42,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
     public void AWideRowProjectsEverySiblingWithoutDeepeningTheStack() {
         Seq<View> siblings = toSeq(Range(0, 1 << 15)).Map(static index => (View)new View.Layers {
             Key = new Key.Ordinal((uint)index),
-            BoxSizing = new(RasterFixture.Fixed(1f), RasterFixture.Fixed(1f)),
+            Width = RasterFixture.Fixed(1f), Height = RasterFixture.Fixed(1f),
             Accessibility = new() { Role = AccessibilityRole.Image, Label = "tile" },
         });
 
@@ -187,6 +187,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
 
     private static View Slid(Bound<float> held, PlotPlane plane)
         => new Interaction.Drag<float>(held, Grips.Along(PhysicalAxis.Horizontal, Lens.identity<float>())).Drawn(plane) with {
-            BoxSizing = new(RasterFixture.Fixed(200f), RasterFixture.Fixed(20f)),
+            Width = RasterFixture.Fixed(200f),
+            Height = RasterFixture.Fixed(20f),
         };
 }

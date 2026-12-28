@@ -5,6 +5,7 @@ using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Volumes;
 using Rasm.Metal.Textures;
 using UnitsNet;
 
@@ -106,6 +107,9 @@ public sealed unsafe class SimulationFrame : IDisposable {
 public sealed record SolvedVolume(IMTLTexture Texture, field_picture Reading, SimulationFrame Frame) {
     [Description("The quantity as a kernel of the caller's own reads it, to slice, grade or draw it as a picture. Hold the frame until that work has ended")]
     public KernelVolume Volume => new KernelVolume.Held(TextureLease.Lent(Texture));
+
+    [Description("The quantity as fog, smoke, fire and clouds take it, with its unit and its box")]
+    public VolumeGrid Grid => new(Volume, Reading);
 }
 
 [Description("The smoothest picture that bends as asked: heights from the slopes of a normal map, a dome under a mask, a patch without a seam")]

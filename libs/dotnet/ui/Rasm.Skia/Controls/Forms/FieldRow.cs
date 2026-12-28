@@ -4,7 +4,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 
@@ -113,12 +112,8 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
 
     internal static float Rest(BuildContext context) => context.Width * (float)context.Theme.Theme.Metrics.Label;
 
-    internal static Option<Axis> Reach(BuildContext context) {
-        (float near, float far) = (context.Theme.Control, context.Width - context.Theme.Control);
-        return far > near
-            ? (context.RightToLeft ? AxisRange.Validated(far, near) : AxisRange.Validated(near, far)).ToOption().Map<Axis>(static range => range)
-            : None;
-    }
+    internal static Option<(float Least, float Most)> Reach(BuildContext context)
+        => Some((Least: context.Theme.Control, Most: context.Width - context.Theme.Control)).Filter(static held => held.Least < held.Most);
 
     internal static View Spanned(View view, Tracks columns) => view with { BoxSizing = view.BoxSizing with { Span = new TrackSpan(columns.Sizes.Count, 1) } };
 

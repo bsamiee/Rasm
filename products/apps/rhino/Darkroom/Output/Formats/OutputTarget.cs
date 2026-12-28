@@ -4,6 +4,7 @@ using System.Text;
 using Darkroom.Grading;
 using Rasm.Editing.Properties;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
@@ -371,7 +372,7 @@ internal closed record OutputTarget {
                 from after in Formed(current.Root, current.Context, stack.Formation)
                 let brighter = after.Pass.Converted(after.Encoding, ColorEncoding.Srgb)
                 let reference = before.Pass.Converted(before.Encoding, ColorEncoding.Srgb)
-                select ((Picture)new Picture.Positional(brighter, new PositionalOperation.Difference(new Picture.Retained(reference), gain)), ColorEncoding.Srgb)).Bind(Whole),
+                select ((Picture)new Picture.Positional(brighter, new PositionalOperation.Difference(new Measurement.Difference(new Picture.Retained(reference)), gain)), ColorEncoding.Srgb)).Bind(Whole),
             (Layered layered, LayerKey.Raw or LayerKey.Effect or LayerKey.Stage) => Raster(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, width, layered.Depth, graph =>
                 TiffImages(layered, stack, graph).Find(row => row.Key == key).ToFin(Fault.Of(FinishingReason.Missing, key))
                     .Bind(row => TiffPicture(stack.Formation, row, layered.Depth.Levels.IsSome, TiffEncoding(layered, stack.Formation, graph.Start.Display, graph.Start.Encoding)))).Bind(Whole),

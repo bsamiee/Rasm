@@ -3,14 +3,11 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -44,27 +41,6 @@ struct Geometry_output {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [REPORTS]
-
-template <typename Report>
-    requires std::is_trivially_copyable_v<Report>
-auto cleared(Report* _Nullable slot [[clang::lifetimebound]], std::type_identity_t<Report> blank = {}) noexcept -> std::optional<Report&> {
-    const auto held = data::outcomes::borrowed(slot);
-    std::ranges::for_each(held, [&blank](Report& report) noexcept { report = blank; });
-    return held;
-}
-
-template <typename Step>
-auto naming(std::int32_t& refused [[clang::lifetimebound]], Step step) {
-    return [&refused, step = std::move(step), next = std::int32_t{}](auto&& row) mutable {
-        const auto at = next++;
-        return std::invoke(step, std::forward<decltype(row)>(row)).transform_error([&refused, at](values::Rhino_error cause) {
-            refused = at;
-            return cause;
-        });
-    };
-}
-
 // --- [PIECES]
 
 template <std::derived_from<ON_Geometry> Piece>
@@ -77,12 +53,10 @@ auto piece_of(const ON_Geometry* _Nullable lent [[clang::lifetimebound]]) -> std
 }
 
 template <std::derived_from<ON_Geometry> Geometry>
-auto pieces_of(const ON_Geometry* _Nonnull const* _Nullable first [[clang::lifetimebound]], std::size_t count) -> std::expected<ON_SimpleArray<const Geometry*>, values::Rhino_error> {
-    return values::elements_of(first, count)
-        .and_then([](std::span<const ON_Geometry* const> lent) static { return data::outcomes::traverse(lent, piece_of<Geometry>); })
-        .and_then([](const std::vector<std::reference_wrapper<const Geometry>>& held) static {
-            return values::simple_array_of(held, [](std::reference_wrapper<const Geometry> piece) static { return &piece.get(); });
-        });
+auto pieces_of(std::span<const ON_Geometry* const> lent [[clang::lifetimebound]]) -> std::expected<ON_SimpleArray<const Geometry*>, values::Rhino_error> {
+    return data::outcomes::traverse(lent, piece_of<Geometry>).and_then([](const std::vector<std::reference_wrapper<const Geometry>>& held) static {
+        return values::simple_array_of(held, [](std::reference_wrapper<const Geometry> piece) static { return &piece.get(); });
+    });
 }
 
 }

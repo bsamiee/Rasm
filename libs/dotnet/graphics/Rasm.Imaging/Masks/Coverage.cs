@@ -43,7 +43,7 @@ public closed record CoverageSource {
     public sealed record Scattered(
         Scatter Elements, [property: Description("0 draws sharp discs, 1 discs that fade from their center")][property: Range(0d, 1d)] float Softness = 1f)
         : CoverageSource {
-        public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Distribution.PerLevel(1f, 1) });
+        public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Patterns.Distribution.PerLevel(1f, 1) });
 
         public EffectClock Clock { get; init; } = EffectClock.Default;
     }
@@ -196,9 +196,7 @@ public closed record CoverageSource {
     // --- [PLANES]
 
     private static Picture KeyedColor((Picture Pass, ColorEncoding Encoding) source, HueRange range)
-        => new Picture.Point(source.Pass.Straight, ColorTransform.Of([
-            source.Encoding.Transfer.Decode, range.Weight(GradingStyle.Linear, source.Encoding.Gamut),
-        ])).Opaque;
+        => new Picture.Masked(source.Pass.Converted(source.Encoding, ColorEncoding.Linear(source.Encoding.Gamut)), range.Selection(GradingStyle.Linear, source.Encoding.Gamut));
 
     private static Fin<Picture> Coarse(EffectContext context, Func<Matrix3x2, ProceduralField> field)
         => PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(Picture (extent) => new Picture.Generated(extent, field(
@@ -237,7 +235,7 @@ public closed record CoverageSource {
         ])).Opaque;
 
     private static Picture KeyedSky(Picture input, EffectContext context) {
-        Picture linear = input.Converted(context.Encoding, ColorMetadata.LinearSrgb.Encoding);
+        Picture linear = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
         Picture profile = new Picture.Generated(s_skyProfile, new ProceduralField.SkyProfile(linear));
         return context.Field(new ProceduralField.SkyKey(linear, profile));
     }
@@ -251,7 +249,7 @@ public closed record CoverageSource {
         Picture Blurred(double width) => new Picture.Filtered(light, new ImageFilter.Gaussian(width, WrapMode.Clamp));
         return new Picture.Generated(extent, new ProceduralField.Peaks(
             light, Blurred(scale), Blurred(2d * scale), Blurred(4d * scale), Blurred(8d * scale),
-            new Picture.Measured(light, new Measurement.Luminance(FrameStatistic.Maximum, context.Working)), stops, within, context.Working));
+            new Picture.Measured(light, new Measurement.Luminance(FrameStatistic.Maximum) { Working = context.Working }), stops, within, context.Working));
     }
 
     private static Fin<Option<Picture>> Owned(PlaneRole role, Seq<Guid> ids, EffectContext context)

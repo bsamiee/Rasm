@@ -297,8 +297,8 @@ public static unsafe class Grips {
     public static IO<Unit> Drag(RhinoDoc doc, Seq<GripReference> grips, (Vector3d By, Line Pointer, Guid Viewport) motion)
         => Capture(doc, grips).Bind(held => IO.lift(() => {
             Seq<uint> serials = held.Map(static grip => grip.GripSerial).Strict();
-            return serials.IsEmpty ? unit : Native.Pinned(serials, indices => Native.Value<byte>(motion, _ =>
-                DocumentNative.rhino_grips_drag(doc.RuntimeSerialNumber, motion.Viewport, motion.Pointer, motion.By, indices, (nuint)serials.Count))).Map(static _ => unit);
+            return serials.IsEmpty ? unit : Native.Refusing(refused => Native.Pinned(serials, indices => Native.Value<byte>(motion, _ =>
+                DocumentNative.rhino_grips_drag(doc.RuntimeSerialNumber, motion.Viewport, motion.Pointer, motion.By, indices, (nuint)serials.Count, refused)))).Map(static _ => unit);
         })).OnMainThread;
 
     public static IO<Unit> Move(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion)

@@ -21,5 +21,5 @@ public sealed class DriverFieldTests {
     }
 
     private static View Built<T>(T value, Domain<T> domain) where T : notnull
-        => new FieldControls().Build(new Bound<T>(new Key.Named("glaze"), "Glaze", Some(value), static _ => unitIO) { Domain = domain, Settable = true }, None, None);
+        => new FieldControls().Build(new Bound<T>(new Key.Named("glaze"), "Glaze", Some(value), static _ => unitIO) { Domain = domain, Settable = true }, None, None).Control;
 }

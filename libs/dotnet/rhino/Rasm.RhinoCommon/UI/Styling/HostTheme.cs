@@ -73,7 +73,7 @@ public static class HostTheme {
         });
 
     public static IO<SolvedTheme> Solved(FontCollection fonts, Option<RhinoDoc> doc = default)
-        => Read(fonts, doc).Bind(static host => IO.lift(Skia.Styling.Theme.Of(host).Solved(host)));
+        => Read(fonts, doc).Bind(static host => IO.lift(host.Solved()));
 
     public static IO<Option<SolvedTheme>> SolvedInWindow(FontCollection fonts, RhinoDoc doc)
         => IO.lift(() => Application.Instance is null ? None : Optional(RhinoEtoApp.MainWindowForDocument(doc)))

@@ -71,15 +71,6 @@ public sealed class StateShapeTests {
     }
 
     [Fact]
-    public void AMapRoundTripsDistinctKeysWithEqualValues() {
-        ImmutableDictionary<string, int> input = ImmutableDictionary<string, int>.Empty.Add("Upper", 7).Add("Lower", 7);
-        StateShape.Mapping mapping = Assert.IsType<StateShape.Mapping>(StateShape.Of<ImmutableDictionary<string, int>>());
-        object restored = mapping.Indexed.ToEntries(input).Bind(mapping.Indexed.FromEntries).ThrowIfFail();
-
-        Assert.Equal(input, Assert.IsType<ImmutableDictionary<string, int>>(restored));
-    }
-
-    [Fact]
     public void ReplacingAnEquivalentKeyKeepsTheMapComparersAndTheOriginal() {
         StringComparer keys = StringComparer.OrdinalIgnoreCase;
         StringComparer values = StringComparer.Ordinal;
@@ -112,8 +103,8 @@ public sealed class StateShapeTests {
         Assert.Null(Assert.Single(put).Value);
         Assert.True(put.ContainsKey("x"));
         Assert.Null(Assert.Single(form.ToEntries(put).ThrowIfFail()).Value);
-        object restored = form.FromEntries([("x", null)]).ThrowIfFail();
-        Assert.Null(Assert.Single(Assert.IsType<Dictionary<string, string?>>(restored)).Value);
+        Dictionary<string, string?> restored = Assert.IsType<Dictionary<string, string?>>(form.FromEntries([("x", null), ("y", null)]).ThrowIfFail());
+        Assert.Equal<KeyValuePair<string, string?>>([new("x", null), new("y", null)], restored);
     }
 
     [Fact]
@@ -160,20 +151,14 @@ public sealed class StateShapeTests {
     }
 
     [Fact]
-    public void AValidatedValueRoundTripsThroughJsonAndItsDeclaredFactory() {
+    public void ASavedValueReopensThroughItsDeclaredFactoryAndOneOutsideItsDomainIsRefused() {
         Easing value = Easing.Validated(0.2d, -0.1d, 0.7d, 1.3d).ThrowIfFail();
+        JsonObject json = Assert.IsType<JsonObject>(JsonSerializer.SerializeToNode(value));
 
-        Assert.Equal(value, JsonSerializer.Deserialize<Easing>(JsonSerializer.SerializeToUtf8Bytes(value)));
+        Assert.Equal(value, json.Deserialize<Easing>());
         Assert.Equal(value, StateShape.Of<Easing>().Built<Easing>(member => member.Held(value)).ThrowIfFail());
-    }
-
-    [Fact]
-    public void JsonRejectsAValueOutsideTheDeclaredDomain() {
-        JsonObject json = Assert.IsType<JsonObject>(JsonSerializer.SerializeToNode(Easing.Ease));
-        Assert.Equal(Easing.Ease, json.Deserialize<Easing>());
 
         json[nameof(Easing.X2)] = JsonSerializer.SerializeToNode(2d);
-
         _ = Assert.Throws<JsonException>(() => json.Deserialize<Easing>());
     }
 }

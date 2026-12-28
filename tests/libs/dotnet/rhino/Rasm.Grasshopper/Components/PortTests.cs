@@ -47,11 +47,7 @@ internal sealed class Girth : IDefined<ObjectDefinition> {
 internal sealed class Bend : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0xb01725c7, 0x5072, 0x4b50, 0xa1, 0x23, 0xf0, 0x03, 0x2d, 0xf4, 0x23, 0xbb),
-        static (BendExtent extent) => extent switch {
-            BendExtent.Angle angle => double.Cos(angle.Radians),
-            BendExtent.Spine => -1d,
-            BendExtent.ThroughPoint => 1d,
-        });
+        static (BendExtent extent) => extent is BendExtent.Angle angle ? double.Cos(angle.Radians) : extent == BendExtent.Spine ? -1d : 1d);
 }
 
 internal sealed class Reciprocal : IDefined<ObjectDefinition> {

@@ -5,7 +5,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Storage.Digests;
@@ -108,17 +107,6 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
     }
 
     // --- [DIGESTS]
-
-    internal static UInt128 PathDigest(ImageSource.File file) => FileKey(file).GetCurrentHashAsUInt128();
-
-    internal static UInt128 Digest(ImageSource.File file, FileInfo stamp)
-        => FileKey(file).Flag(stamp.Exists).Integer(stamp.LastWriteTimeUtc.Ticks).Integer(stamp.Exists ? stamp.Length : 0L).GetCurrentHashAsUInt128();
-
-    private static XxHash128 FileKey(ImageSource.File file)
-        => file.Layer.Fold(new XxHash128().Text(file.Path).Flag(file.Layer.IsSome), static (digest, layer) => digest.Text(layer))
-            .Optional(file.Content, static (digest, content) => ColorMetadata.FromContent(content).AppendDigest(digest));
-
-    internal static UInt128 Digest(PixelTable table) => Memoized(table, static held => new XxHash128().Integer(held.Width).Bytes(MemoryMarshal.AsBytes(held.Texels.AsSpan())));
 
     internal static UInt128 Digest(Lut3D table)
         => Memoized(table, static held => new XxHash128().Integer(held.Size)

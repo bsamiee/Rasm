@@ -62,10 +62,9 @@
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'MediaTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" Plans="exclude" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'DisplayTypes'))" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'FilmTypes'))" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" Presets="false" Plans="exclude" />
-        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'PlateTypes'))" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'PlateTypes'))" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading;static $(RootNamespace).Media.MediaTypes" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'WarpPoses'))" Layout="true" Bodies="true" Namespace="$(RootNamespace).Warping" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" Presets="false" />
         <BindingHeader Include="$(NativeSources)imaging/analysis/appearance.h" MethodClassName="AnalysisTypes" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Analysis" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" />
-        <BindingHeader Include="$(NativeSources)effects/environment/clouds.h;$(NativeSources)effects/environment/sky.h" MethodClassName="AtmosphereTypes" Access="Public" Layout="true" Namespace="$(RootNamespace).Skies" Using="$(RootNamespace).Shading" />
     </ItemGroup>
 
     <ItemGroup Label="Build Inputs">
@@ -73,7 +72,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Tables">
-        <EmbeddedResource Include="$(NativeSources)effects/environment/clouds.json" LogicalName="clouds.json" WithCulture="false" />
         <EmbeddedResource Include="$(NativeSources)imaging/analysis/light_rigs.json" LogicalName="light_rigs.json" WithCulture="false" />
         <EmbeddedResource Include="$(NativeSources)imaging/analysis/reference_lighting.json" LogicalName="reference_lighting.json" WithCulture="false" />
         <FetchedResource Include="$(BlenderColorManagement)/luts/AgX_Base_P3.cube" Sha256="6075ac4726cc41ca2d36de65782959d060d20cc9306202c02395796d3b3f7328" />

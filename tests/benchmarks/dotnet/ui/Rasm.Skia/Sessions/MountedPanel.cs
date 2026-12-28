@@ -64,7 +64,7 @@ internal sealed class MountedPanel : IDisposable {
                 })), fonts);
             SKRect bounds = SKRect.Create(size);
             Stage stage = new(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) };
-            SolvedTheme theme = Theme.Of(appearance).Solved(appearance).ThrowIfFail();
+            SolvedTheme theme = appearance.Solved().ThrowIfFail();
             return new(fonts, theme, Mount.Over(stage, theme, fonts));
         } catch {
             fonts.Dispose();
@@ -88,7 +88,7 @@ internal sealed class MountedPanel : IDisposable {
         => [.. Enumerable.Range(0, rows).Select(index => new View.Flex(PhysicalAxis.Horizontal,
             new View.Text(Prose(script, words: 7, DeterministicLcg.DefaultSeed + (uint)index * 17u + revision)) {
                 MaxLines = 1,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Width = Sizing.Fill,
             },
             new View.Text($"{((uint)index * 17u + revision) % 100u}%") {
                 Style = StyleRole.Caption,

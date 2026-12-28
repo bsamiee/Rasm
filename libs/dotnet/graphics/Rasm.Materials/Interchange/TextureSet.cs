@@ -39,7 +39,7 @@ public sealed record TextureSet : MaterialFormat {
 
     private FidelityRule Rule(MaterialMaps maps, material_property property) {
         Seq<TextureFile> files = Profile.Files.Filter(file => file.Channels.Exists(lane => lane.Channel.Property.Sources.Exists(source => source == property)
-            && !(lane.Channel.Property is material_property.color && TextureProfile.Haze.Contains(property)))).Strict();
+            && (lane.Channel.Property, property) is not (material_property.color, material_property.haze))).Strict();
         bool whole = Enumerable.Range(0, property.Channel.Lanes).All(lane => Profile.States(property, lane) || maps.Constant(property, lane) == Some(material_texel.Unformed.Values(property)[lane]));
         bool colored = files.Exists(static file => file.Channels.Exists(static lane => lane.Channel.Property is material_property.color));
         Option<string> held = Some(string.Join(", ", files.Map(static file => file.Suffix)));
@@ -49,7 +49,7 @@ public sealed record TextureSet : MaterialFormat {
             },
             (material_property.coat_height, _) when Raises(maps) => new(Interchange.Fidelity.Kept) { As = held },
             (_, true) => new(Interchange.Fidelity.Dropped) { Reason = "No file of this set holds it" },
-            _ when Profile.Joins && TextureProfile.Haze.Contains(property) => TextureProfile.OneHighlight(held),
+            _ when TextureProfile.Haze.Contains(property) && !Profile.States(property, 0) => TextureProfile.OneHighlight(property, held),
             _ when colored && maps.Mixed => new(Interchange.Fidelity.Approximated) { As = held, Reason = "One color stands for the metal and for the body beside it in a texel" },
             (material_property.emission, _) when !Profile.States(property, 3) => new(Interchange.Fidelity.Approximated) { As = held, Reason = "The picture says how the light spreads, and not how bright it is" },
             _ when colored || files.Exists(static file => file.Channels.Exists(static lane => lane.Channel.Derived)) || whole => new(Interchange.Fidelity.Kept) { As = held },
@@ -212,7 +212,7 @@ internal sealed record PackedTexture(TextureFile File, MaterialMaps Maps, Seq<ma
     private PixelStream Pixels {
         get {
             PixelContent content = File.Color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
-            Func<Vector4, Vector4> encode = content.Encoding.Map(ColorMetadata.LinearSrgb.Encoding.Transform).IfNone(identity);
+            Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
             return Maps.Stream(content, Sources[0], Sources.Tail, (texel, _) => encode(Packed(Folded(texel))));
         }
     }

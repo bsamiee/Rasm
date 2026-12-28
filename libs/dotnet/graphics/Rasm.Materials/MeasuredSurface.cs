@@ -29,6 +29,20 @@ public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel,
             })).Strict(),
         };
 
+    [Description("This surface with a window of it measured again, as those that a moved neighbor changed. Everything outside the window stays")]
+    public MeasuredSurface With(MeasuredSurface window) {
+        return this with {
+            Coverage = Laid(Coverage, window.Coverage),
+            Planes = Planes.Map(plane => plane with { Values = window.Plane(plane.Property, plane.Radius).Fold(plane.Values, Laid) }).Strict(),
+        };
+
+        static PixelFrame Laid(PixelFrame held, PixelFrame part) => held.Sampled(held.Content, index => {
+            (int row, int column) = int.DivRem(index, held.Size.Width);
+            (int x, int y) = (held.Origin.X + column - part.Origin.X, held.Origin.Y + row - part.Origin.Y);
+            return x >= 0 && x < part.Size.Width && y >= 0 && y < part.Size.Height ? part[(y * part.Size.Width) + x] : held[index];
+        });
+    }
+
     public Option<ReadOnlyMemory2D<float>> Lane(material_property property, int lane = 0, float radius = 0f, int margin = 4)
         => Plane(property, radius).Filter(_ => lane is >= 0 and < 4).Map(plane => {
             (int width, int height) = (plane.Size.Width, plane.Size.Height);

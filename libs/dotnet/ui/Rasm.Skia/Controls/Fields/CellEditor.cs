@@ -69,7 +69,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
         => Value.Value.Filter(static grid => grid.Rows > 0).Map(grid => {
             View canvas = Canvas(grid, context);
             return Tools && Value.Settable ? new Flex(PhysicalAxis.Vertical, Bar(context.Format.Culture), canvas) {
-                Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Gap = Gap.Row, Width = Sizing.Fill,
             } : canvas;
         }).IfNone(Bound.Blank).Showing(Value);
 

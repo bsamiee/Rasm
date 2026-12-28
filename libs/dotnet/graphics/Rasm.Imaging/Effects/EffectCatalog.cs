@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Text.Json.Serialization.Metadata;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
@@ -15,6 +16,7 @@ using Rasm.Imaging.Print;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
+using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging.Effects;
@@ -42,13 +44,16 @@ public sealed class EffectCatalog {
         Registered("fog", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["haze", "mist", "atmosphere", "aerial"], static (Fog state) => state.Amount) with { Exposure = 0f },
         Registered("sky", EffectStage.SceneLight, EffectFamily.Atmosphere,
-            ["sun", "clouds", "horizon", "daylight", "aerial perspective"], static (Sky state) => state.Haze),
+            ["sun", "clouds", "horizon", "daylight", "aerial perspective"], static (Sky state) => state.White),
+        Registered<VolumeScene>("volumes", EffectStage.SceneLight, EffectFamily.Atmosphere, ["fog", "smoke", "fire", "steam", "shafts", "god rays"]) with { Exposure = 0f },
         Registered("noise-texture", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["clouds", "smoke", "perlin", "voronoi"], static (NoiseTexture state) => state.Warp) with { Exposure = 0f },
         Registered("fire", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["flames", "embers", "fire"], static (NoiseTexture state) => state.Warp) with { Exposure = 0f, Preset = nameof(NoiseTexture.Fire), State = NoiseTexture.Fire },
         Registered("particle-field", EffectStage.SceneLight, EffectFamily.Atmosphere,
-            ["rain", "snow", "sparks", "dust", "flakes"], static (ParticleField state) => state.Elements.Density.Value) with { Exposure = 0f },
+            ["sparks", "dust", "flakes", "bokeh"], static (ParticleField state) => state.Elements.Density.Value) with { Exposure = 0f },
+        Registered<Weather>("weather", EffectStage.SceneLight, EffectFamily.Atmosphere, ["rain", "snow", "sleet", "storm", "blizzard"]) with { Exposure = 0f },
+        Registered<WetPane>("wet-pane", EffectStage.SceneLight, EffectFamily.Optics, ["raindrops", "window", "fogged glass", "wiper", "condensation"]) with { Exposure = 0f },
         Registered<Lightning>("lightning", EffectStage.SceneLight, EffectFamily.Atmosphere, ["bolt", "storm", "arc", "electric"]) with { Exposure = 0f },
         Registered<LightRays>("light-rays", EffectStage.SceneLight, EffectFamily.Optics, ["god rays", "sunbeams", "crepuscular"]) with { Exposure = 0f },
         Registered<LensFlare>("lens-flare", EffectStage.SceneLight, EffectFamily.Optics, ["flare", "anamorphic", "starburst"]) with { Exposure = 0f },
@@ -85,7 +90,7 @@ public sealed class EffectCatalog {
             ["scroll", "roll", "curled paper"], static (EdgeCurl state) => state.Curl),
         Registered<MapDisplacement>("map-displacement", EffectStage.SceneLight, EffectFamily.Warping, ["displace", "stmap", "uv map", "refract", "motion", "optical flow", "slit scan"]),
         Registered("glass", EffectStage.SceneLight, EffectFamily.Warping,
-            ["raindrops", "frosted", "refraction", "wet"], static (Glass state) => state.Strength),
+            ["fluted", "reeded", "frosted", "pressed", "blocks", "refraction", "window"], static (Warping.Glass state) => state.Distance),
         Registered("kaleidoscope", EffectStage.SceneLight, EffectFamily.Warping, ["mirror", "symmetry", "prism"], static (RadialWarp state) => state.Mirrors) with {
             Preset = nameof(RadialWarp.Kaleidoscope),
             State = RadialWarp.Kaleidoscope,
@@ -104,6 +109,8 @@ public sealed class EffectCatalog {
             ["cdl", "asc cdl", "slope offset power"], static (ColorDecisionList state) => state.Correction.Saturation),
         Registered("primary-grade", EffectStage.SceneLight, EffectFamily.Grading,
             ["contrast", "punch", "saturation", "vibrance", "levels", "black point", "white point", "clipping"], static (PrimaryGrade state) => state.Contrast),
+        Registered("grading-primary", EffectStage.SceneLight, EffectFamily.Grading,
+            ["lift gamma gain", "offset", "printer points", "opencolorio", "primaries"], static (GradingPrimary state) => state.Saturation) with { Preset = "Lift, Gamma and Gain" },
         Registered("tone-zones", EffectStage.SceneLight, EffectFamily.Grading,
             ["highlights", "shadows", "blacks", "whites"], static (ToneZones state) => state.Zones.SContrast),
         Registered("point-curve-grade", EffectStage.SceneLight, EffectFamily.Grading,
@@ -111,7 +118,10 @@ public sealed class EffectCatalog {
         Registered<HueCurveGrade>("hue-curve-grade", EffectStage.SceneLight, EffectFamily.Grading, ["hsl", "hue vs sat", "color curves"]),
         Registered("selective-color", EffectStage.SceneLight, EffectFamily.Grading,
             ["qualifier", "key color", "recolor"], static (SelectiveColor state) => state.Saturation),
-        Registered<HueIsolation>("hue-isolation", EffectStage.SceneLight, EffectFamily.Grading, ["color splash", "spot color", "isolate hue"]),
+        Registered<SelectiveColor>("hue-isolation", EffectStage.SceneLight, EffectFamily.Grading, ["color splash", "spot color", "isolate hue"]) with {
+            Preset = nameof(SelectiveColor.HueIsolation),
+            State = SelectiveColor.HueIsolation,
+        },
         Registered<GradientMapping>("gradient-mapping", EffectStage.SceneLight, EffectFamily.Grading, ["duotone", "false color", "split tone"]),
         Registered<ReferenceGamutCompression>("reference-gamut-compression", EffectStage.SceneLight, EffectFamily.Grading, ["gamut", "aces", "out of gamut"]),
         Registered<ColorLut>("color-lut", EffectStage.SceneLight, EffectFamily.Grading, ["lut", "cube", "3dl", "film look"]),
@@ -135,7 +145,6 @@ public sealed class EffectCatalog {
         Registered("ink-adjustment", EffectStage.SceneLight, EffectFamily.Grading, ["cmyk", "ink", "hue families", "whites", "blacks"], static (InkAdjustment state) => state.Amount),
         Registered("monochrome", EffectStage.SceneLight, EffectFamily.Grading, ["black and white", "red filter", "panchromatic"], static (Monochrome state) => state.Amount),
         Registered("color-vision", EffectStage.SceneLight, EffectFamily.Grading, ["color blind", "protanopia", "deuteranopia", "tritanopia", "daltonize"], static (ColorVision state) => state.Severity),
-        Registered("film-flicker", EffectStage.SceneLight, EffectFamily.Film, ["projector", "strobe", "flutter"], static (FilmFlicker state) => state.Depth),
         Registered<GuidedFilter>("guided-filter", EffectStage.SceneLight, EffectFamily.Detail, ["edge preserving", "smooth"]),
         Registered("dehaze", EffectStage.SceneLight, EffectFamily.Atmosphere, ["haze", "mist", "atmosphere"], static (Dehaze state) => state.Strength),
         Registered("depth-relight", EffectStage.SceneLight, EffectFamily.Grading,
@@ -146,7 +155,6 @@ public sealed class EffectCatalog {
             ["ambient", "ao", "contact", "clay"], static (AmbientOcclusion state) => state.Strength),
         Registered("sun-shadow", EffectStage.SceneLight, EffectFamily.Patterns, ["sunlight", "shade", "daylight"], static (SunShadow state) => state.Strength),
         Registered<GainMap>("gain-map", EffectStage.SceneLight, EffectFamily.Formation, ["HDR", "headroom", "ISO 21496"]),
-        Registered("light-leak", EffectStage.SceneLight, EffectFamily.Film, ["light leak", "flare"], static (LightLeak state) => state.Strength),
         Registered<ImageFormation>("image-formation", EffectStage.Formation, EffectFamily.Formation,
             ["tone map", "agx", "aces", "filmic"]) with { Mixes = false, Initial = true },
         Registered<ColorLut>("display-lut", EffectStage.Display, EffectFamily.Grading, ["display lut", "cube", "print lut"]),
@@ -161,13 +169,25 @@ public sealed class EffectCatalog {
             ["newsprint", "offset", "risograph", "letterpress", "linocut", "engraving", "photocopy", "scan", "torn", "crumpled", "poster"]),
         Registered("glyph-cells", EffectStage.Display, EffectFamily.Print, ["ascii", "text art", "typewriter", "matrix"], static (GlyphPage state) => state.Size),
         Registered("pixel-sort", EffectStage.Display, EffectFamily.Video, ["smear", "streak", "glitch sort", "melt"], static (PixelSort state) => state.High),
-        Registered("painterly", EffectStage.Display, EffectFamily.Detail,
-            ["kuwahara", "oil paint", "brush", "paint"], static (Painterly state) => state.Size.Value),
+        Registered("painterly", EffectStage.Display, EffectFamily.Detail, ["kuwahara", "flat patches", "brush", "paint"], static (Kuwahara state) => state.Radius),
+        Registered<PaintedSheet>("painted-sheet", EffectStage.Display, EffectFamily.Print, ["watercolor", "oil paint", "wash", "brush strokes", "impasto", "canvas"]),
+        Registered("stipple", EffectStage.Display, EffectFamily.Print, ["pointillism", "ink dots", "pen"], static (Stipple state) => state.Dots) with { Fine = true },
         Registered<EdgeDetect>("edge-detect", EffectStage.Display, EffectFamily.Detail, ["sketch", "sobel", "ink", "line art"]) with { Exposure = 0f },
         Registered("geometry-outline", EffectStage.Display, EffectFamily.Detail,
             ["wireframe", "toon", "cel", "contour", "pen"], static (GeometryOutline state) => state.Outer.Width.Value) with { Exposure = 0f },
         Registered("film-damage", EffectStage.Display, EffectFamily.Film,
-            ["dust", "scratches", "hairs", "vintage"], static (FilmDamage state) => state.Wear.Amount),
+            ["dust", "scratches", "hairs", "vintage", "gate weave", "splice"], static (WornFilm state) => state.Wear.Damage.Marking.Amount),
+        Registered<WornFilm>("film-flicker", EffectStage.Display, EffectFamily.Film, ["projector", "strobe", "flutter"]) with {
+            Preset = "Film Flicker",
+            State = WornFilm.Flicker,
+            Main = Effect.Setting(Property.Of(static (FilmGate gate) => gate.Flicker).Under(Property.Of(static (WornFilm film) => film.Wear.Gate).Inside())),
+        },
+        Registered<WornFilm>("light-leak", EffectStage.Display, EffectFamily.Film, ["light leak", "flare", "fogged film", "roll end"]) with {
+            Preset = "Light Leak",
+            State = WornFilm.Leaking,
+            Main = Effect.Setting(Property.Of(static (LightLeak leak) => leak.Exposure).Under<WornFilm>(
+                static film => film.Leaks.Head, static (film, leak) => film with { Leaks = leak.Cons(film.Leaks.Tail).Strict() })),
+        },
         Registered("film-burn", EffectStage.Display, EffectFamily.Film,
             ["burning", "projector", "stuck film", "melt", "blisters", "hole"], static (FilmBurn state) => state.Lamp.Pace),
         Registered("codec-damage", EffectStage.Display, EffectFamily.Video,

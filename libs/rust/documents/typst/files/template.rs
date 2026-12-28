@@ -8,9 +8,10 @@ use typst::foundations::Bytes;
 use typst_bundle::VirtualFs;
 use typst_library::diag::{FileError, FileResult, PackageError};
 use typst_syntax::package::{PackageManifest, PackageSpec};
-use typst_syntax::{FileId, VirtualPath, VirtualRoot};
+use typst_syntax::{FileId, PathError, VirtualPath, VirtualRoot};
 
-use super::{Files, Root, project_id};
+use super::directory::Root;
+use super::{Files, project_id};
 use crate::TypstError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -60,39 +61,42 @@ impl Template {
     }
 
     pub fn thumbnail(&self) -> FileResult<Option<Bytes>> {
-        self.thumbnail.get_or_try_init(|| {
-            self.manifest.template.as_ref().and_then(|template| template.thumbnail.as_ref())
-                .map(|path| read(&self.memory, self.package.as_ref(), path)).transpose()
-        }).cloned()
+        self.thumbnail
+            .get_or_try_init(|| self.manifest.template.as_ref().and_then(|template| template.thumbnail.as_ref()).map(|path| read(&self.memory, self.package.as_ref(), path)).transpose())
+            .cloned()
     }
 
-    pub fn files(&self) -> Result<&HashMap<FileId, Bytes>, TypstError> {
-        self.files.get_or_try_init(|| self.starter_files())
-    }
+    pub fn files(&self) -> Result<&HashMap<FileId, Bytes>, TypstError> { self.files.get_or_try_init(|| self.starter_files()) }
 
-    pub fn instantiate(mut self) -> Result<HashMap<FileId, Bytes>, TypstError> {
-        self.files.take().map_or_else(|| self.starter_files(), Ok)
-    }
+    pub fn instantiate(mut self) -> Result<HashMap<FileId, Bytes>, TypstError> { self.files.take().map_or_else(|| self.starter_files(), Ok) }
 
     fn starter_files(&self) -> Result<HashMap<FileId, Bytes>, TypstError> {
         (try bikeshed FileResult<_> {
-            let mut files = self.memory.iter().filter_map(|(path, bytes)| {
-                let relative = VirtualPath::new(path.relative_from(&self.starter)).ok()?;
-                (!relative.is_root()).then(|| (project_id(relative), bytes.clone()))
-            }).collect::<HashMap<_, _>>();
-            self.root.as_ref().map(|root| -> FileResult<()> {
-                root.paths()?.try_for_each(|path| {
-                    let path = path?;
-                    match files.entry(project_id(path)) {
-                        Entry::Occupied(_) => Ok(()),
-                        Entry::Vacant(slot) => {
-                            let bytes = root.read(slot.key().vpath())?;
-                            slot.insert(bytes);
-                            Ok(())
-                        }
-                    }
+            let mut files = self
+                .memory
+                .iter()
+                .filter_map(|(path, bytes)| match VirtualPath::new(path.relative_from(&self.starter)) {
+                    Ok(relative) => (!relative.is_root()).then(|| Ok((project_id(relative), bytes.clone()))),
+                    Err(PathError::Escapes) => None,
+                    Err(error) => Some(Err(other(error))),
                 })
-            }).transpose()?;
+                .collect::<FileResult<HashMap<_, _>>>()?;
+            self.root
+                .as_ref()
+                .map(|root| -> FileResult<()> {
+                    root.paths()?.try_for_each(|path| {
+                        let path = path?;
+                        match files.entry(project_id(path)) {
+                            Entry::Occupied(_) => Ok(()),
+                            Entry::Vacant(slot) => {
+                                let bytes = root.read(slot.key().vpath())?;
+                                slot.insert(bytes);
+                                Ok(())
+                            }
+                        }
+                    })
+                })
+                .transpose()?;
             files.contains_key(&self.main).ok_or_else(|| FileError::NotFound(self.main.vpath().get_without_slash().into()))?;
             files
         })

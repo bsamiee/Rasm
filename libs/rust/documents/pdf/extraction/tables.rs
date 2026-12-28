@@ -124,13 +124,18 @@ where I: IntoIterator<Item = usize> {
             Some(text.marked(scope.clone(), *id))
         };
         let geometric = |area: Rect| glyphs.locate_in_envelope(AABB::from_corners([area.x0, area.y0], [area.x1, area.y1]));
+        let glyph_ranges = |area: Option<Rect>| {
+            let ranges = area.into_iter().flat_map(geometric).map(|glyph| glyph.data.clone()).sorted_unstable_by_key(|range| range.start);
+            coalesced(ranges).collect::<Vec<_>>()
+        };
         let cells = tables.iter().enumerate().flat_map(|(table, source)| placements(source).map(move |cell| (table, cell)));
         let locations = cells
             .map(|(table, (row, slot, column, cell, applied))| {
                 let area = cell.bbox.map(|rect| project(rect, applied)).filter(|area| area.is_finite() && !area.is_zero_area());
                 let ranges = match &tables[table].tagged {
                     Some(_) => cell.mcids.iter().filter_map(&mut marked).flatten().cloned().collect::<Vec<_>>(),
-                    None => coalesced(area.filter(|_| !cell.text.is_empty()).into_iter().flat_map(geometric).map(|glyph| glyph.data.clone()).sorted_unstable_by_key(|range| range.start)).collect(),
+                    None if cell.text.is_empty() => Vec::new(),
+                    None => glyph_ranges(area),
                 };
                 let tagged_bounds = || text.bounds(ranges.iter().cloned());
                 let bounds = match &tables[table].tagged {

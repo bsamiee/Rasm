@@ -52,10 +52,10 @@ internal static class QueueSession {
         string time = workspace.Run.Time(entry).Map(ViewRows.Span).IfNone(static () => Wording.Write(LocalText.Culture, "Views.NoTime"));
         return new(PhysicalAxis.Horizontal, new View.Layers {
             Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(color)) })]) },
-            BoxSizing = new BoxSizing(new Sizing.Share(share), Sizing.Fill),
+            Width = new Sizing.Share(share), Height = Sizing.Fill,
         }) {
             Key = PanelInterface.KeyOf(entry.Id), Align = UnitPoint.Leading,
-            BoxSizing = new BoxSizing(width, Sizing.Fill),
+            Width = width, Height = Sizing.Fill,
             Behavior = Behavior.None with {
                 Interaction = new Interaction.Press(_ => workspace.Run.InProgress ? ViewRows.Select(workspace, entry) : ViewRows.Stand(workspace, entry)),
                 Help = PanelLayout.Note($"{name} · {time}"),
@@ -85,7 +85,7 @@ internal static class QueueSession {
                 .. status.Map<View>(PanelLayout.Note).ToSeq(),
             ]) { Align = UnitPoint.Leading },
             new View.Flex(PhysicalAxis.Horizontal, bars) {
-                Gap = new StyleLength(2f), BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 0.25f })),
+                Gap = new StyleLength(2f), Width = Sizing.Fill, Height = new Sizing.Fixed(new StyleLength { Controls = 0.25f }),
             },
             .. measure.Map<View>(PanelLayout.Note).ToSeq(),
             .. timeline.Opens.Map(_ => ViewTimeline.Clock(timeline, DarkroomPlugIn.Zone, state.Format.Culture)).ToSeq(),
@@ -146,7 +146,7 @@ internal static class QueueSession {
                 !run.CanControlRenderer ? "Run.PauseThere" : run.Paused ? "Run.Held" : run.CanPause ? "Run.PauseHonest" : "Run.PauseRestart"));
         return PanelLayout.Stage(layout, heading, [
             new View.Flex(PhysicalAxis.Vertical, PanelLayout.Rule, Timeline(workspace, form.State, timeline, run.Rendering, estimate)) {
-                BoxSizing = new BoxSizing(layout.Axis == PhysicalAxis.Horizontal ? PanelInterface.Fixed(210f) : Sizing.Fill, Sizing.Content),
+                Width = layout.Axis == PhysicalAxis.Horizontal ? PanelInterface.Fixed(210f) : Sizing.Fill,
             },
             prints, .. results ? Seq<View>() : Seq(QueuePlanning.Schedule(workspace)),
         ], controls, hint);

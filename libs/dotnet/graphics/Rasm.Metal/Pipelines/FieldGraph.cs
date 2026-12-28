@@ -7,6 +7,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -22,10 +23,18 @@ internal sealed record FieldNode<TSource>(uint Kind, BoundRecord<TSource> Record
 
     internal static FieldNode<TSource> Of<T>(field_kind kind, T record) where T : unmanaged => new((uint)kind, BoundRecord.Of<T, TSource>(record));
 
-    [Description("Picture laid whole over the one it is read for, each lane as it is stored. Without one, the picture under the effect")]
-    internal static FieldNode<TSource> Over(Option<TSource> picture, field_sampling sampling = field_sampling.linear) {
+    [Description("Picture that moves a number between the share it keeps where the picture is 0 and the whole of it where the picture is 1")]
+    internal static FieldNode<TSource> Of(TSource picture, float value, float least, field_basis basis = field_basis.site)
+        => Over(Some(picture), basis: basis, scale: value * (1f - least), offset: value * least);
+
+    [Description("Picture laid whole over the one it is read for, each lane as it is stored. Without one, the picture under the effect. Over a frame it lies on the view, whatever the points stand for. A scale and an offset turn what is stored into the quantity")]
+    internal static FieldNode<TSource> Over(
+        Option<TSource> picture, field_sampling sampling = field_sampling.linear, field_basis basis = field_basis.site, float scale = 0f, float offset = 0f) {
         metal_wrap_mode_code edge = WrapMode.Clamp.Code;
-        FieldNode<TSource> whole = Of(field_kind.picture, new field_picture { fit = picture_fit.stretched, sides = new[] { edge, edge, edge }, sampling = sampling });
+        FieldNode<TSource> whole = Of(field_kind.picture, new field_picture {
+            place = new field_placement { basis = basis }, extent = basis is field_basis.frame ? new Vector3(1f, 1f, 0f) : Vector3.Zero, fit = picture_fit.stretched, sides = new[] { edge, edge, edge }, sampling = sampling,
+            scale = scale, offset = offset,
+        });
         return whole with { Record = whole.Record with { Handles = picture.ToSeq().Map(static read => ((int)Marshal.OffsetOf<field_picture>(nameof(field_picture.picture)), read)).Strict() } };
     }
 }
@@ -115,6 +124,36 @@ internal sealed record FieldGraph<TSource>(params Seq<FieldNode<TSource>> Fields
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class DrawnEffect {
+    [Description("Kernel of an effect whose numbers follow fields, on a canvas where every pixel is a point. Followers count their offsets from the record of the effect")]
+    internal static unsafe Fin<KernelRecord> Of<T>(
+        ShaderFunction even, ShaderFunction varied, Func<Func<KernelSource, metal_table_texture>, T> record, FieldGraph<Picture> graph, ReadOnlyMemory<byte> colors) where T : unmanaged {
+        BoundRecord<KernelSource> stated = BoundRecord.Of<T, KernelSource>(bind => record(source => bind(source)));
+        byte[] whole = [
+            .. MemoryMarshal.AsBytes<effect_placement>([
+                new() { mix = 1f, reads = 1u, blending = new Blending_parameters { mode = Blending_mode_code.normal }, time = graph.Time, shutter = graph.Shutter, pixel = 1f },
+            ]), .. stated.Bytes.Span,
+        ];
+        return (graph.Fields.IsEmpty ? new FieldChain<Picture>(whole, default, []) : (graph with {
+            Followers = graph.Followers.Map(static follower => follower with { Control = follower.Control with { offset = follower.Control.offset + (uint)sizeof(effect_placement) } }),
+        }).Lowered(whole)).Map(chain => new KernelRecord(chain.Bytes.IsEmpty ? even : varied) with {
+            Record = new(Placed(chain), []),
+            Buffers = [
+                stated with { Bytes = chain.Record[sizeof(effect_placement)..] }, new BoundRecord<KernelSource>(colors, []),
+                new BoundRecord<KernelSource>(new byte[int.Max(chain.Pictures.Count, 1) * sizeof(metal_table_texture)],
+                    chain.Pictures.Map(static (picture, index) => (index * sizeof(metal_table_texture), (KernelSource)picture)).Strict()),
+            ],
+        });
+
+        static byte[] Placed(FieldChain<Picture> chain) {
+            ReadOnlySpan<byte> parts = MemoryMarshal.AsBytes<effect_picture_part>([.. chain.Pictures.Map(static _ => new effect_picture_part { area = new Vector4(0f, 0f, 1f, 1f) })]);
+            int start = (sizeof(effect_placement) + parts.Length + ShadingTypes.field_alignment - 1) / ShadingTypes.field_alignment * ShadingTypes.field_alignment;
+            effect_placement placement = MemoryMarshal.Read<effect_placement>(chain.Record.Span) with { chain = chain.Bytes.IsEmpty ? 0u : (uint)start };
+            return [.. MemoryMarshal.AsBytes<effect_placement>([placement]), .. parts, .. new byte[start - sizeof(effect_placement) - parts.Length], .. chain.Bytes.Span];
+        }
+    }
+}
 
 internal static class FollowedNumbers {
     extension<TSource>(BoundRecord<TSource> record) where TSource : notnull {

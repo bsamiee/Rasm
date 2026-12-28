@@ -40,6 +40,9 @@ public interface IRenderedFrame {
     public IO<Unit> Write(FrameSave save, FilePath path) => save.Written(this, path);
 }
 
+[Description("Files of the frames of a shot by number, each with every size it was saved at. Effects that read other frames than the one they draw take them from here")]
+public sealed record FrameSequence([property: Description("Frames a second")] double Rate, HashMap<int, Seq<FilePath>> Files);
+
 [Description("A finished picture with the model and the camera it shows")]
 public sealed record RenderedView(IRenderedFrame Frame, RhinoDoc Document, CameraView Camera) {
     public Option<NodaTime.Duration> Time { get; init; }

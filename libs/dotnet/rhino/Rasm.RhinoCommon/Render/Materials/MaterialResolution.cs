@@ -74,13 +74,17 @@ internal readonly record struct ShownRepeat(double Across, double Up, double Met
 }
 
 [Description("Texels one repeat of a material holds, against the pixels it covers where a view shows it")]
-public sealed record MaterialResolution(Guid Material, string Name, [property: Description("Texels across and up one repeat now")] Size Held) {
+public sealed record MaterialResolution(Guid Material, string Name, [property: Description("Texels across and up one repeat now, or a whole object with maps of its own")] Size Held) {
     [Description("Image files with this many texels. Empty for maps the material forms itself")]
     public Seq<string> Pictures { get; init; }
 
+    [Description("Design behind maps formed for one object alone. They get finer as its texels do, where ObjectForming follows the document")]
+    public Option<Guid> Design { get; init; }
+
     internal Seq<Seq<ShownRepeat>> Views { get; init; }
 
-    public bool Forms => Pictures.IsEmpty;
+    [Description("Whether Prepare can form it finer")]
+    public bool Forms => Pictures.IsEmpty && Design.IsNone;
 
     [Description("Widest texel anywhere, in pixels")]
     public double Widest => Views.Flatten().Map(row => row.Texel(Held)).Max(0d);
@@ -130,6 +134,7 @@ public sealed record MaterialResolution(Guid Material, string Name, [property: D
 
 file sealed record WornMap(Guid Material, string Name, Size Held, TextureProjectionMode Projection, int Channel, Transform Local) {
     internal Seq<string> Pictures { get; init; }
+    internal Option<Guid> Design { get; init; }
 }
 
 file sealed record WornMaterial(Guid Id, bool IsClear, Seq<WornMap> Maps) {
@@ -141,6 +146,12 @@ file sealed record WornMaterial(Guid Id, bool IsClear, Seq<WornMap> Maps) {
                 from laid in IO.lift(() => finish.Projected(finish.Formed).Place(placed, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
                 select Seq(new WornMap(material.Id, material.Name, new Size(finish.Texels, finish.Texels),
                     placed.ProjectionMode.ToTextureProjectionMode(), finish.MappingChannel, placed.LocalMappingTransform))).Bracket(),
+            FormedMaterial formed =>
+                from surface in IO.lift(formed.Binding.Read)
+                from extents in formed.Shown.ToSeq().MapM(static bake => bake.Extent)
+                select extents.Somes().Map(held => new WornMap(material.Id, material.Name, new Size(held.Width, held.Height), TextureProjectionMode.MappingChannel, surface.Channel, Transform.Identity) {
+                    Design = Some(surface.Design),
+                }).Strict(),
             _ => IO.lift(() => toSeq(toSeq(LanguageExt.List.unfold(Optional(material.FirstChild), static child => child.Map(static held => (held, Optional(held.NextSibling)))))
                 .Choose(static slot => Optional(slot as RenderTexture))
                 .Filter(slot => material.ChildSlotOn(slot.ChildSlotName)
@@ -308,6 +319,7 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
                    .WithCancellation(environment.Token).SelectMany(at => Merged(Row(at / grid.Height, at % grid.Height, layers))))).Strict()))
                select toSeq(seen.GroupBy(static row => row.Key.Map, static row => row.Value)).Map(static rows => new MaterialResolution(rows.Key.Material, rows.Key.Name, rows.Key.Held) {
                    Pictures = rows.Key.Pictures,
+                   Design = rows.Key.Design,
                    Views = [toSeq(rows).Strict()],
                }).Strict();
 

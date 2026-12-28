@@ -1,10 +1,11 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using CommunityToolkit.HighPerformance;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Pixels;
@@ -18,7 +19,7 @@ public interface IGpuResource {
     public Option<UInt128> Version { get; }
 }
 
-[Description("What a kernel reads: a picture, a table of texels, rows of a buffer or a volume")]
+[Description("What a kernel reads: a picture, rows of a buffer or a volume. Picture.Table makes a picture of numbers a kernel looks up")]
 public closed class KernelResource {
     private sealed class Absent : KernelResource;
 
@@ -27,22 +28,6 @@ public closed class KernelResource {
 
     [Description("This picture, or the texture left out where there is none")]
     public static KernelResource Of(Option<Picture> picture) => picture.Map(static held => (KernelResource)held).IfNone(Unbound);
-}
-
-public sealed class PixelTable : KernelResource {
-    public ImmutableArray<Vector4> Texels { get; }
-    public int Width { get; }
-
-    private PixelTable(ImmutableArray<Vector4> texels, int width) => (Texels, Width) = (texels, width);
-
-    public static Fin<PixelTable> Row(ReadOnlySpan<Vector4> texels) => Validated([.. texels], texels.Length);
-
-    [MethodShape]
-    public static Fin<PixelTable> Validated(ImmutableArray<Vector4> texels, int width)
-        => (Width: width, Count: texels.AsSpan().Length) switch {
-            ( > 0, > 0 and var count) when count % width is 0 => new PixelTable(texels, width),
-            var held => Fault.Of(ImagingReason.Miscounted, held),
-        };
 }
 
 public closed class KernelRows(int count, int stride) : KernelResource {
@@ -72,6 +57,12 @@ public closed class KernelRows(int count, int stride) : KernelResource {
     [Description("Rows whose texture fields come from the function each is handed, as for a record")]
     public static KernelRows Of<TRow, T>(Seq<TRow> rows, Func<Func<KernelResource, KernelHandle>, TRow, T> stated) where T : unmanaged
         => new Stated(BoundRecord.Stacked(rows.Map(row => BoundRecord.Of<T, KernelResource>(bind => stated(bind, row)))), Unsafe.SizeOf<T>());
+
+    [Description("Their values, once what writes them has run. A renderer reads them in one pass with the measurements they are combined with")]
+    public Reading<ReadOnlyMemory<T>> Read<T>() where T : unmanaged
+        => new(this is Stated ? [] : [this], found => Fault.Unless(Stride == Unsafe.SizeOf<T>(), ImagingReason.Mismatch, (typeof(T), Stride))
+            .Bind(_ => this is Stated stated ? Fin.Succ<object>(stated.Record.Bytes) : found(this))
+            .Bind(Fin<ReadOnlyMemory<T>> (bytes) => bytes is ReadOnlyMemory<byte> held ? held.Cast<byte, T>() : Fault.Of(ImagingReason.Mismatch, (typeof(T), Count))));
 }
 
 public closed class KernelVolume : KernelResource {

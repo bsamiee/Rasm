@@ -220,12 +220,12 @@ internal static class ViewportStyleEditor {
         ]) {
             Align = UnitPoint.Center,
             Gap = Gap.Float,
-            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
+            Width = Sizing.Fill,
         };
         return new View.Flex(PhysicalAxis.Vertical, content, PanelInterface.Rule(PhysicalAxis.Horizontal), footer) { Gap = Gap.Row }.Grown();
 
         static View.Scroll Column(Seq<View> children, Sizing width)
-            => new(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, children) { Gap = Gap.Group }) { BoxSizing = new BoxSizing(width, Sizing.Fill) };
+            => new(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, children) { Gap = Gap.Group }) { Width = width, Height = Sizing.Fill };
     }
 
     private static Group<Workspace> Differing(ViewportStyle current, string name, StyleVariation active, QuantityFormat format)
@@ -272,7 +272,7 @@ internal static class ViewportStyleEditor {
             Folded = true,
         }.Button(form.State, face: Overlays.IconFor("Down").Map<View>(static icon => new View.Flex(PhysicalAxis.Horizontal, new View.Glyph(icon)) {
             Align = UnitPoint.Center,
-            BoxSizing = new BoxSizing(PanelInterface.Fixed(28f), PanelInterface.Fixed(28f)),
+            Width = PanelInterface.Fixed(28f), Height = PanelInterface.Fixed(28f),
         }));
         ViewportStyle shown = active.Look.Shown;
         Seq<string> facts = [
@@ -287,9 +287,9 @@ internal static class ViewportStyleEditor {
         ];
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Flex(PhysicalAxis.Horizontal, Seq(Some(active.Palette.Paper), active.Palette.Horizon, active.Palette.Surface, Some(active.Palette.Ink), active.Palette.Accent).Somes()
-                .Map<View>(static color => ColorPicker.Patch(color) with { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(12f)) })) {
+                .Map<View>(static color => ColorPicker.Patch(color) with { Width = Sizing.Fill, Height = PanelInterface.Fixed(12f) })) {
                 Gap = Gap.Inner,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Width = Sizing.Fill,
             },
             new View.Flex(PhysicalAxis.Horizontal,
                 new TextField(name.In(form.State)) {
@@ -298,7 +298,7 @@ internal static class ViewportStyleEditor {
                 menu) {
                 Align = UnitPoint.Center,
                 Gap = Gap.Inner,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Width = Sizing.Fill,
             },
             Note(active.HasEdits
                 ? Wording.Write(culture, "Style.BasisChanged", ("basis", active.Source.Name), ("count", active.EditCount))
@@ -307,7 +307,7 @@ internal static class ViewportStyleEditor {
             Note(Wording.Write(culture, "Style.Distinction")),
         ]) {
             Gap = Gap.Inner,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
         };
 
         Option<string> Worded<T>(Option<T> value) where T : notnull => value.Bind(held => new Domain<T>.Any().Worded(format, held));

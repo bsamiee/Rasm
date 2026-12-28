@@ -37,11 +37,12 @@ Files of the Swift workspace and the change each owns:
 Layout rules:
 - Use `docs/architecture/Swift.md` for module categories and target folders
 - Apps are a library target at their product folder and an `.xcodeproj` that links its library product and builds the bundle
+- Nx passes SwiftPM the compiler’s host triple with the manifest’s macOS version so linked dependencies and tools use the package deployment target
 - SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build` for every package
 - Benchmark builds with traits write a sibling scratch, `.build-AllocationCounting` for counted runs
-- Checkouts share Xcode's compilation cache under `$(CCHROOT)` and SwiftPM's `build-cache`, each bounded by its tool's share of free disk
-- Xcode keeps DerivedData and test products under `$CACHE_DIR/xcode/{DerivedData,Products}`. Nx publishes outputs in `.artifacts/swift/<project>`
-- Nx shares Xcode package checkouts in `$XDG_CACHE_HOME/swift/SourcePackages` or `~/.cache/swift/SourcePackages` when `XDG_CACHE_HOME` is unset
+- SwiftPM uses its shared `build-cache`. Xcode compilation caching is off. Each project keeps its incremental build state in DerivedData
+- Xcode keeps DerivedData and test products under `$CACHE_DIR/xcode/<project>/{DerivedData,Products}`. Nx publishes outputs in `.artifacts/swift/<project>`
+- Nx resolves `swift/SourcePackages` under the cache directory from `UserDirectories`. On macOS an absolute `XDG_CACHE_HOME` takes precedence over `~/Library/Caches`
 
 ## [02]-[TOOLCHAIN]
 
@@ -188,7 +189,7 @@ Package, build, and test settings in force:
 |  [01]   | `.defaultIsolation(MainActor.self)`              | `Package.swift`           | Main-actor default for `Inspector` and `Relay`           |
 |  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`        | `Package.swift`           | C2y for C and Swift imports, C++2d for C++ and ObjC++     |
 |  [03]   | Trait `Experimental`                             | `Package.swift`           | OpenTelemetry conventions still in development           |
-|  [04]   | `COMPILATION_CACHE_*`, `*_PREFIX_MAPPING*`       | `xcode.xcconfig`          | One relocatable compilation cache for every checkout     |
+|  [04]   | `COMPILATION_CACHE_*`, `*_PREFIX_MAPPING*`       | `xcode.xcconfig`          | Cache location and path mappings when enabled             |
 |  [05]   | `CLANG_DISABLE_CXX_MODULES = NO`                 | `xcode.xcconfig`          | Clang modules in Objective-C++ as in C and Objective-C   |
 |  [06]   | `ARCHS = arm64`                                  | `xcode.xcconfig`          | Apple silicon alone, where `ARCHS_STANDARD` adds Intel   |
 |  [07]   | `SWIFT_OPTIMIZATION_LEVEL[config=Release]`       | `xcode.xcconfig`          | Size-optimized Release builds of every Xcode target      |
@@ -326,7 +327,7 @@ Suites, fixtures, and runs:
 - Default cases pass Imaging a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` via `xcodebuild` switches, allowing 600 seconds per test
-- Nx stages results in `$CACHE_DIR/xcode/Results` and publishes each run in `.artifacts/swift/<project>/results/<scheme>-<plan>[-<suite>][-<configuration>]/`
+- Nx stages results in `$CACHE_DIR/xcode/<project>/Results` and publishes each run in `.artifacts/swift/<project>/results/<scheme>-<plan>[-<suite>][-<configuration>]/`
 - Open `1.xcresult` for the original run. After a process crash, numbered bundles keep later attempts alongside it. The original failure still fails the run
 - Use `docs/benchmarks/swift.md` for Swift benchmarks
 

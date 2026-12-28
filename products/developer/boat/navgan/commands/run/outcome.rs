@@ -57,6 +57,8 @@ struct Report<'run> {
     execution: &'run Execution,
     #[serde(skip_serializing_if = "Option::is_none")]
     commit: Option<&'run Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scratch: Option<&'run std::path::Path>,
     exit_code: u8,
     command_exit_code: Option<i32>,
     seconds: Seconds,
@@ -77,6 +79,7 @@ struct Report<'run> {
 pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &Ran) -> CopyBack {
     run.stream.close();
     match (ran.mirrored.end.as_ref(), ran.outcome.cancelled) {
+        _ if run.record.caller.scratch.is_some() => CopyBack::None,
         (Some(Finished { exit_code, patch_bytes: bytes @ 1.., resources, .. }), false) => {
             let killed = match (*exit_code, resources.oom_kills_since_last_run) {
                 (129..=192, _) => Some(format!("signal {}", exit_code - 128)),
@@ -145,6 +148,7 @@ pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u
         crate::output::Output::Json | crate::output::Output::Frames => run.stream.result(Report {
             execution,
             commit: run.serve.is_none().then_some(&run.record.commit),
+            scratch: run.record.caller.scratch.as_deref(),
             exit_code,
             command_exit_code: status,
             seconds,

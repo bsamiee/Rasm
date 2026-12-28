@@ -1,15 +1,11 @@
-using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Interactions;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Styling;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.Controls.Fields;
@@ -43,33 +39,16 @@ public sealed record GradientEditor(Bound<ColorRamp> Value) : View.Component {
             Grips = Grips.Ramp.OnLattice() with { Adjusted = placed.Grips.Adjusted },
             Chosen = Chosen,
             Snaps = Snaps,
-            Face = (key, at) => Stopped(placed.Face(key, at) with { Style = StyleRole.Stop }, key, format, context),
-        }).Drawn(track.Plane, Painted(ramp))).IfNone(Bound.Blank).Grown();
-        return (new Flex(PhysicalAxis.Horizontal, Seq(bar) + (offered.IsEmpty ? [] : Seq<View>(new ChoiceField<ColorRamp>(Value) {
+            Face = (key, at) => Value.Stopped(key, placed.Face(key, at), static (held, at) => held.Stops.At(at).Map(static stop => stop.Color),
+                static (held, at, color) => held.WithStops(held.Stops.Map((stop, index) => Grips.Keyed(index) == at ? stop with { Color = color } : stop)),
+                stop => stop.Value.Map<View>(color => new ColorPicker(stop) { Alpha = Alpha, Gamut = Gamut, Space = Space, Fine = Fine, Snaps = Snaps }
+                    .Picker(ColorPicker.In(color, Gamut.IfNone(context.Theme.Theme.ColorScheme.Gamut)), [], format.Culture)).IfNone(Bound.Blank)),
+        }).Drawn(track.Plane, Painted(ramp))).IfNone(Bound.Blank);
+        return Value.Tracked(bar, offered.IsEmpty ? [] : Seq<View>(new ChoiceField<ColorRamp>(Value) {
             Kind = ControlKind.Menu,
             Offered = offered.Map(static preset => preset.Value),
             Face = ramp => new Item<ColorRamp>(names.Find(ramp).IfNone(() => Item.Named(unit, ramp).Name)).Styled(picture: new ItemPicture.Drawn(Painted(ramp))),
-        }))) {
-            Gap = Gap.Row,
-            Style = StyleRole.Field,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Accessibility = new() { Role = AccessibilityRole.Group },
-        }).Showing(Value);
-    }
-
-    private View Stopped(View marker, Key key, QuantityFormat format, BuildContext context) {
-        return Value.Settable ? new Opening(marker, Opened) { Trigger = new Trigger.Secondary() } : marker;
-
-        View Opened() {
-            Configuration gamut = Gamut.IfNone(context.Theme.Theme.ColorScheme.Gamut);
-            Bound<Unicolour> stopColor = Value.Focused(
-                held => held.Stops.At(key).Map(static stop => stop.Color),
-                (held, color) => held.WithStops(held.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = color } : stop))) with {
-                Key = key.Under(Value.Key),
-            };
-            ColorPicker editor = new(stopColor) { Alpha = Alpha, Gamut = Gamut, Space = Space, Fine = Fine, Snaps = Snaps };
-            return stopColor.Value.Map<View>(color => editor.Picker(ColorPicker.In(color, gamut), [], format.Culture)).IfNone(Bound.Blank);
-        }
+        }));
     }
 
     private static View Painted(ColorRamp ramp) => ColorPicker.Patched(new Paint.Gradient(ramp, new GradientShape.Linear(0f)));

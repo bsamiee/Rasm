@@ -99,6 +99,7 @@
     "Warning": "Warning",
     "Informational": "Information",
     "Verbose": "Verbose",
+    "Log": "Log",
     "Log.Repeated": "{count, plural, =0 {Not logged} one {Logged once} other {Logged {count, number, integer} times}}",
     "Log.LevelCount": "\u2068{level}\u2069, {count, plural, =0 {no entries} one {{count, number, integer} entry} other {{count, number, integer} entries}}",
     "Chart.Points": "{count, plural, =0 {no data points} one {{count, number, integer} data point} other {{count, number, integer} data points}}",

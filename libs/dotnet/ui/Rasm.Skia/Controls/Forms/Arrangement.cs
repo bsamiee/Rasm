@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -22,6 +23,7 @@ public closed record Arrangement {
 
     public sealed record Icons : Arrangement;
 
+    [Description("Items below one another. Those with children of their own unfold")]
     public sealed record List : Arrangement {
         public Sizing Height { get; init; } = Sizing.Content;
         public Sizing RowHeight { get; init; } = Sizing.Content;
@@ -31,8 +33,6 @@ public closed record Arrangement {
         public Option<BoxSizing> Thumbnail { get; init; }
         public bool Separators { get; init; }
     }
-
-    public sealed record Outline : Arrangement;
 
     public sealed record Table : Arrangement;
 

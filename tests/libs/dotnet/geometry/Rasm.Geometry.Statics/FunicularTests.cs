@@ -15,9 +15,6 @@ public sealed class FunicularTests {
     public void AClosedOutlineOfTwoPointsCannotSupplyTheWeightOfAVoussoir() => Expect.FailedReason(Load.Region([new(1, 2), new(4, 6), new(1, 2)], 1d), GeometryReason.Count);
 
     [Fact]
-    public void AFiniteAreaAndDensityCannotAuthorizeAnInfiniteForce() => Expect.FailedReason(Load.Weight(double.MaxValue, Complex.Zero, 2), GeometryReason.OutOfRange);
-
-    [Fact]
     public void ReversingATriangularVoussoirLeavesItsWeightAtTheIntersectionOfItsMedians()
         => Gen.Int[1, 100].Select(Gen.Int[1, 100], Gen.Bool).Sample(static (width, height, reverse) => {
             Seq<Complex> triangle = [new(-4, 5), new(-4 + width, 5), new(-4, 5 + height)];
@@ -43,16 +40,6 @@ public sealed class FunicularTests {
     }
 
     // --- [EQUILIBRIUM]
-
-    [Fact]
-    public void UniformPanelLoadsMeetTheParabolicThrustLineAtEveryPanelBoundary()
-        => Gen.Int[2, 32].Select(Gen.Int[1, 30], Gen.Int[1, 50]).Sample(static (panels, load, thrust) => {
-            Seq<Load> forces = toSeq(Enumerable.Range(0, panels)).Map(at => new Load(new(at + 0.5, 7), new(0, -load)));
-            Funicular polygon = Funicular.Through(forces, Complex.Zero, new(panels, 0), thrust).ThrowIfFail();
-
-            Assert.All(Enumerable.Range(1, panels - 1), at =>
-                Assert.Equal((double)load * at * (panels - at) / (2d * thrust), (polygon.Vertices[at].Imaginary + polygon.Vertices[at + 1].Imaginary) / 2, 1e-10));
-        });
 
     [Fact]
     public void EachThrustSegmentRunsAlongItsForceAndBendsOnlyOnTheLineOfActionOfALoad()

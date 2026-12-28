@@ -27,7 +27,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         => new() {
             Key = key,
             Accessibility = new() { Role = AccessibilityRole.Group },
-            BoxSizing = new(Fixed(width), Fixed(height)),
+            Width = Fixed(width), Height = Fixed(height),
         };
 
     private Mount Mounted(View view, SKSize size, CultureInfo? culture = null) {
@@ -95,7 +95,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     public void AOneLineWrappedColumnStartsWhereAnUnwrappedColumnStartsInRightToLeftText() {
         Key wrapped = new Key.Ordinal(0);
         Key single = new Key.Ordinal(1);
-        static View Column(Key key, bool wraps) => new View.Flex(PhysicalAxis.Vertical, Cell(key, 20f, 20f)) { Wraps = wraps, BoxSizing = new(Sizing.Fill, Sizing.Content) };
+        static View Column(Key key, bool wraps) => new View.Flex(PhysicalAxis.Vertical, Cell(key, 20f, 20f)) { Wraps = wraps, Width = Sizing.Fill };
         Mount panel = Mounted(new View.Flex(PhysicalAxis.Vertical, Column(wrapped, wraps: true), Column(single, wraps: false)), new SKSize(300f, 100f), CultureInfo.GetCultureInfo("fa-IR"));
         Assert.True(Framed(panel, single).Left > 150f);
 
@@ -110,7 +110,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Key top = new Key.Ordinal(1);
         Key bottom = new Key.Ordinal(2);
         Key end = new Key.Ordinal(3);
-        static View Tile(Key key) => Cell(key, 0f, 30f) with { BoxSizing = new(Sizing.Fill, Fixed(30f)) };
+        static View Tile(Key key) => Cell(key, 0f, 30f) with { Width = Sizing.Fill, Height = Fixed(30f) };
         View grid = new View.Grid(new Tracks(Fixed(100f), Fixed(100f), Fixed(100f)), [
             [Tile(tall) with { BoxSizing = new(Sizing.Fill, Fixed(60f)) { Span = new TrackSpan(1, 2) } }, Tile(top)],
             [Tile(bottom), Tile(end)],
@@ -149,8 +149,8 @@ public sealed class LayoutTests(RasterFixture ui) {
         Key lower = new Key.Ordinal(1);
         View Grid(Key key, float width)
             => new View.Grid(new Tracks(Sizing.Content, Sizing.Fill) { Shared = shared }, [[
-                new View.Layers { BoxSizing = new(Fixed(width), Fixed(20f)) },
-                Cell(key, 20f, 20f) with { BoxSizing = new(Sizing.Fill, Fixed(20f)) },
+                new View.Layers { Width = Fixed(width), Height = Fixed(20f) },
+                Cell(key, 20f, 20f) with { Width = Sizing.Fill, Height = Fixed(20f) },
             ]]);
 
         Mount panel = Mounted(new View.Flex(PhysicalAxis.Vertical, Grid(upper, 30f), Grid(lower, 150f)), new SKSize(300f, 120f));
@@ -203,7 +203,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Key first = new Key.Named("first");
         Key next = new Key.Named("next");
         static View Header(Key key) => Cell(key, 120f, 20f) with { BoxSizing = new(Sizing.Fill, Fixed(20f)) { Sticks = PhysicalAxis.Vertical } };
-        View body = new View.Layers { BoxSizing = new(Sizing.Fill, Fixed(80f)) };
+        View body = new View.Layers { Width = Sizing.Fill, Height = Fixed(80f) };
         View scroll = new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, Header(first), body, Header(next), body));
         Mount panel = Mounted(scroll, new SKSize(200f, 100f));
         float distance = Framed(panel, next).Top - 10f;

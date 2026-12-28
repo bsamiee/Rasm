@@ -23,6 +23,9 @@ public sealed record Stage(SKRect Bounds, float Scale) {
 
     public Option<StageRegion> Active => ActiveRegion.Bind(key => Regions.Find(held => held.Key == key)) || Regions.Head;
 
+    internal Stage Untoned => Regions.Exists(static region => region.Beneath.IsSome)
+        ? this with { Regions = Regions.Map(static region => region with { Beneath = None }).Strict() } : this;
+
     public Option<SKRect> Detached(Option<Key> region) => region.Bind(key => Regions.Find(held => held.Key == key)).Bind(static held => held.Window);
 
     public static Option<(UnitPoint Edge, SKRect Frame)> Edged(SKRect covered, SKRect panel)

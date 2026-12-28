@@ -7,6 +7,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Wacton.Unicolour;
+using static Rasm.Imaging.Media.DisplayTypes;
 using static Rasm.Imaging.Media.MediaTypes;
 
 namespace Rasm.Imaging.Video;
@@ -50,7 +51,7 @@ public sealed record AnalogVideo(
     [property: Description("Camera, wires, tapes and set the picture passes, with what bends the signal between them")] Video_path Path) : IEffect<AnalogVideo> {
     public static AnalogVideo Default { get; } = new(video_path_vhs);
 
-    public static Seq<EffectLook<AnalogVideo>> Looks { get; } = MediaRecords.Looks(typeof(MediaTypes), static (Video_path path) => new AnalogVideo(path));
+    public static Seq<EffectLook<AnalogVideo>> Looks { get; } = MediaRecords.Looks(typeof(DisplayTypes), static (Video_path path) => new AnalogVideo(path));
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 

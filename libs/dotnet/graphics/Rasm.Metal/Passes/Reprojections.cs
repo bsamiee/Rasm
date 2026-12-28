@@ -5,6 +5,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Depth;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
@@ -84,7 +85,8 @@ internal static class Reprojections {
         Fin<Seq<(Picture Picture, PixelExtent Extent)>> Levels(Picture source, FlowSettings settings) {
             int reductions = int.Clamp((int)double.Ceiling(double.Log2(double.Max(settings.Reach.Pixels(extent), 1d))), 1, int.Max(1, BitOperations.Log2((uint)extent.ShortSide) - 2));
             return toSeq(Range(0, reductions)).FoldM(Seq((Picture: source, Extent: extent)),
-                static (held, _) => Resampling.Halved(held[^1].Picture, held[^1].Extent).Map(next => held.Add(next))).As();
+                static (held, _) => PixelExtent.Validated(int.Max(1, held[^1].Extent.Width / 2), int.Max(1, held[^1].Extent.Height / 2))
+                    .Map(size => held.Add((new Picture.Filtered(held[^1].Picture, new ImageFilter.Scale(size, Sampling.Linear)), size)))).As();
         }
 
         Picture Descended(FlowSettings settings, Seq<((Picture Picture, PixelExtent Extent) First, (Picture Picture, PixelExtent Extent) Second)> pairs) {

@@ -81,7 +81,7 @@ public sealed class HostingTests {
 
     private static Func<RowScope, IO<Mounted>> Defaults(StateSource<int> source)
         => scope => from content in use(static () => new Panel())
-                    from draft in scope.Mode.Over(source)
+                    from draft in scope.Over(source)
                     select new Mounted(content) {
                         Listen = HostEvent.Of(draft.Changed).Within(static _ => unitIO),
                         Reset = draft.Write(new Commit<int>(nameof(Mounted.Reset), static _ => 7)),
@@ -94,14 +94,14 @@ public sealed class HostingTests {
         HostView.Page definition = new() {
             Identity = typeof(CountPanel),
             Presentation = new CommandPresentation(nameof(Defaults)),
-            Kind = PageDialog.DocumentProperties,
-            Commit = static held => new CommitMode.Deferred(held),
+            Kind = OptionsDialogPage.PageType.DocumentProperties,
+            Commit = CommitMode.Deferred,
             Children = [Defaults(preference.State)],
         };
         return RhinoHost.RunAsync(RhinoHost.Headless(doc => RhinoHost.Native(
             from loaded in ViewCatalog.Load(new ViewCatalog([definition])) >> Scopes.Released(ViewCatalog.Load(new ViewCatalog([])))
             let pages = new List<OptionsDialogPage>()
-            from listed in ViewCatalog.Pages(PageDialog.DocumentProperties, Some(doc), pages)
+            from listed in ViewCatalog.Pages(OptionsDialogPage.PageType.DocumentProperties, Some(doc), pages)
             from applied in IO.lift(() => {
                 OptionsDialogPage page = Assert.Single(pages);
                 using IDisposable lifetime = Assert.IsType<IDisposable>(page, exactMatch: false);

@@ -29,7 +29,7 @@ public abstract class FramePassBenchmarks {
     private EnvIO? _scope;
 
     private MetalRenderer? _renderer;
-    private Seq<Picture.Measured> _readings;
+    private Seq<KernelResource> _readings;
 
     private ImmutableArray<(Picture Pass, FrameTextures Textures)> _frames;
     private ImmutableArray<(ulong Digest, Option<ImmutableArray<Vector4>> Reference)> _expected;
@@ -53,7 +53,7 @@ public abstract class FramePassBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         Extent = Plates.Extent(PictureSize.FullHd);
-        _readings = Readings.Measured;
+        _readings = Readings.Reads;
         EnvIO scope = EnvIO.New(token: CancellationToken.None);
         _scope = scope;
         try {

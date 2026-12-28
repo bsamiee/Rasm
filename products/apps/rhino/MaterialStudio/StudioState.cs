@@ -1,6 +1,7 @@
 using MaterialStudio.Delivery;
 using MaterialStudio.Editing;
 using MaterialStudio.Library;
+using MaterialStudio.Repairs;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -43,6 +44,7 @@ internal sealed record SelectedSurface(
     SurfaceTarget Target, HashMap<ComponentIndex, Guid> Materials, BoundingBox Bounds, Guid Layer, string LayerName, Option<string> Block) {
     internal Option<Guid> Material => Materials.Find(Target.Face);
     internal bool IsFormed { get; private init; }
+    internal uint Revision { get; private init; }
 
     internal static IO<SelectedSurface> Read(RhinoDoc doc, SurfaceTarget target)
         => (from materials in target.Materials(doc)
@@ -54,7 +56,7 @@ internal sealed record SelectedSurface(
                 .Filter(static box => box.IsValid).IfNone(whole)
             let formed = toHashMap(toSeq(materials.AsIterable()).Choose(row => Optional(doc.RenderMaterials.Find(row.Value) as FormedMaterial).Map(held => (row.Key, held))))
             select new SelectedSurface(target, materials.Map((face, id) => formed.Find(face).Bind(static held => held.Source).Map(static design => design.Id).IfNone(id)), bounds, layer.Id, layer.Name,
-                Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face) }).Bracket();
+                Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face), Revision = owner.RuntimeSerialNumber }).Bracket();
 }
 
 internal closed record Subject {
@@ -78,14 +80,19 @@ internal sealed record Workbench {
     public TextureMappingType Shape { get; init; }
     public bool SizesAtPick { get; init; } = true;
     public Option<(MaterialTarget Target, MaterialPlacement Placement)> Pointed { get; init; }
+    public Option<(Reach Reach, MaterialTarget Target)> Carried { get; init; }
     public Option<SettingOut> SettingOut { get; init; }
     public bool Guided { get; init; }
     public Option<WallMeasure> Colored { get; init; }
+    public Repairing Repair { get; init; } = new();
     public HashSet<Key> Locked { get; init; } = [];
+    public Option<LotColors> Colors { get; init; }
+    public Option<WallOrder> Order { get; init; }
+    public PackOrder Packs { get; init; } = new();
     public DeliverySettings Delivery { get; init; } = new();
     internal int Revision { get; init; }
 
-    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None };
+    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None, Carried = None, Colors = None, Repair = Repair with { Chosen = None } };
 }
 
 internal sealed record Candidate(Option<MaterialEntry> Entry, Option<MaterialAppearance> Appearance, Option<string> Name) {
@@ -138,9 +145,11 @@ internal sealed record StudioState {
                 let state = new StudioState(doc, this, model, held) {
                     Bench = bench, Rival = rival, Tried = tried, Gallery = gallery, Measured = measured, Realtime = realtime, Appearance = held.Appearance, Name = held.Name,
                 }
-                from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
+                from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.Carried.Map(static over => over.Target)
+                    || shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
                     Some: Reached, None: static () => IO.pure(Seq<ReachedSurface>()))
-                select state with { Reached = reached }).OnMainThread;
+                from painted in RepairBrush.Read(state, Reached)
+                select state with { Reached = reached, Painted = painted }).OnMainThread;
 
         private IO<Seq<ReachedSurface>> Reached(MaterialTarget target)
             => _kept.ValueIO.Bind(held => held.Reached.Find(target).Match(
@@ -193,6 +202,7 @@ internal sealed record StudioState {
     internal GalleryContents Gallery { get; private init; } = GalleryContents.Empty;
     internal BuildingReading Measured { get; private init; } = BuildingReading.Empty;
     internal Seq<ReachedSurface> Reached { get; private init; }
+    internal Seq<WallRepairs> Painted { get; init; }
     internal bool Realtime { get; private init; }
     public Workbench Bench { get; init; } = new();
     internal Option<MaterialAppearance> Appearance { get; init; }
@@ -208,7 +218,7 @@ internal sealed record StudioState {
     private bool IsWorn => Shown.Entry.IsSome && Shown.Entry.Map(static entry => entry.Id) == Worn.Map(static entry => entry.Id);
     internal bool HasMaps => Finish.IsSome || Physical.Exists(static held => !held.Textures.IsEmpty);
     internal HashSet<Guid> Wearing => toHashSet(Selected.Bind(static row => toSeq(row.Materials.Values)));
-    internal Reach Reach => (Bench.Reach.Filter(held => held.Target(this).IsSome) || Reach.Offered(this).Head).IfNone(Reach.Objects);
+    internal Reach Reach => (Bench.Carried.Map(static over => over.Reach) || Bench.Reach.Filter(held => held.Target(this).IsSome) || Reach.Offered(this).Head).IfNone(Reach.Objects);
 
     internal static StateScope<StudioState, MaterialDesign> Designed { get; } = new(static state => state.Finish.Map(static finish => finish.Design)) {
         Write = Some<Func<StudioState, MaterialDesign, Fin<StudioState>>>(static (state, design) =>
@@ -260,6 +270,8 @@ internal sealed record StudioState {
                                Building.Ask(doc, state.Bench.Guided ? state.Selected.Map(static row => row.Target).Strict() : [])).As()
                            from colored in Building.Show(doc, state.Bench.Colored.Filter(_ => visible && state.Bench.Guided))
                            from moved in state.Bench.Split.Traverse(split => session.Line.SwapMaybeIO(line => Conversions.Present(line != split, split))).As()
+                           from picked in view.Read.Bind(panel => RepairBrush.Show(doc,
+                               panel.Exists(static open => !open.Hidden && open.Panel != PanelState.Closed && open.Tool == StudioTools.Paint), state.Painted))
                            from drawn in Seq((Preview: shownFirst, Worn: state.OnReach, Side: state.Side(rival: false)), (Preview: shownBeside, Worn: state.OnOther, Side: state.Side(rival: true)))
                                .Map(half => half.Worn.Filter(_ => visible && !state.Bench.Original).Match(
                                    Some: next => half.Preview.Show(next.Appearance, next.Target, next.Placement, half.Side),
@@ -267,7 +279,7 @@ internal sealed record StudioState {
                            select unit
                from followed in (session.Changes + HostEvent.Of(session.Drafting).Signal() + HostEvent.Of(view.Changed).Signal()).PerTurn().Within(_ => shown)
                from opened in shown
-               from closed in Scopes.Released(session.Visible.SwapIO(static _ => false).Map(unit))
+               from closed in Scopes.Released(session.Visible.SwapIO(static _ => false).Map(unit) >> RepairBrush.Show(doc, open: false, []))
                select unit;
     }
 
@@ -278,7 +290,8 @@ internal sealed record StudioState {
 
     private Option<(MaterialAppearance Appearance, MaterialTarget Target, Option<MaterialPlacement> Placement)> OnReach
         => from appearance in Shown.Appearance.Filter(_ => Differs || Bench.Pointed.IsSome)
-           from row in Bench.Pointed.Map(at => (Appearance: appearance, at.Target, Placement: Some(at.Placement)))
+           from row in Bench.Carried.Map(over => (Appearance: appearance, over.Target, Placement: Option<MaterialPlacement>.None))
+               || Bench.Pointed.Map(at => (Appearance: appearance, at.Target, Placement: Some(at.Placement)))
                || Bench.SettingOut.Bind(held => held.Walls(Bench.Beside).Map(target => held.On(appearance, target)))
                || Showing.Map(target => (Appearance: appearance, Target: target, Placement: Option<MaterialPlacement>.None))
            select row;
@@ -292,7 +305,7 @@ internal sealed record StudioState {
     private Option<(Atom<ViewLine> Line, bool Opposite)> Side(bool rival)
         => Bench.Split.Filter(_ => Rival.IsSome).Map(_ => (Current.Line, rival == Bench.ShowsRival));
 
-    internal bool Differs => Shown.Appearance.IsSome && (Bench.SettingOut.IsSome, InPlace.IsSome, Shown.Entry.IsSome) switch {
+    internal bool Differs => Shown.Appearance.IsSome && (Bench.SettingOut.IsSome || Bench.Carried.IsSome, InPlace.IsSome, Shown.Entry.IsSome) switch {
         (true, _, _) or (_, _, false) => true,
         (false, true, true) => !IsWorn,
         (false, false, true) => Appearance != Held.Appearance || (!IsWorn && !Selected.IsEmpty),
@@ -321,8 +334,8 @@ internal sealed record StudioState {
 
     internal StudioState With(MaterialAppearance appearance) => this with { Appearance = Some(appearance) };
 
-    private IO<Unit> Write(string label, StudioState next)
-        => when(Bench.Subject != next.Bench.Subject, Take(Document, label, next.Bench.Subject)).As()
+    private IO<Unit> Write(string label, StudioState next) {
+        IO<Unit> written = when(Bench.Subject != next.Bench.Subject, Take(Document, label, next.Bench.Subject)).As()
             >> when(Bench != next.Bench, Bring(_ => next.Bench)).As()
             >> when(Appearance != next.Appearance || Name != next.Name, next.Appearance.Traverse(appearance => Stored.Match(
                 Some: entry => Commits.Commit(Document, label, entry.Content(Document).Bind(content =>
@@ -331,6 +344,8 @@ internal sealed record StudioState {
                 None: () => UndoRecords.Write(Document, label, Current.Bench.ValueIO.Map(static bench => bench.Subject),
                     subject => Bring(bench => bench with { Subject = subject }),
                     Bench.Subject is Subject.Draft draft ? draft with { Appearance = appearance, Name = next.Name } : next.Bench.Subject))).As().Map(unit)).As();
+        return Painted == next.Painted ? written : RepairBrush.Write(this, label, next.Painted, written);
+    }
 
     internal static IO<Unit> Renamed(RenderMaterial content, string name)
         => Contents.Edit(content, Step.Write<RenderContent>(held => IO.lift(() =>

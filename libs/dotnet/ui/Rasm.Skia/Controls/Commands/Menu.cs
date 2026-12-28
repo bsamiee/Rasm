@@ -4,6 +4,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Interactions;
@@ -29,7 +30,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
 
     public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
-        Search found = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything);
+        Search found = Search.Everything.With(Query);
         Seq<(CommandEntry<TState> Entry, View Item, Option<IO<Unit>> Run, Option<IO<Unit>> Preview)> items = Matching(found, culture).Map(entry => {
             Option<string> badge = State.Targets.Head.Bind(target => Badges(target, entry.Identity));
             (View view, Option<IO<Unit>> run, Option<IO<Unit>> preview) = entry.Row switch {
@@ -58,11 +59,8 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
                 Behavior = Behavior.None with { Interaction = choose },
             }).Grown());
         View body = ReferenceEquals(Preview, s_noPreview) ? list : Inspected();
-        return new Flex(PhysicalAxis.Vertical, Query.Map<View>(query => new TextField(query) {
+        return new Flex(PhysicalAxis.Vertical, Query.Field.Map<View>(entry => entry with {
             Key = Slots.Search,
-            Kind = ControlKind.Search,
-            Clears = true,
-            PreserveOnBlur = true,
             Submitted = Some<Func<string, IO<Unit>>>(text => Submitted(Search.Of(text)).IfNone(unitIO)),
         }).ToSeq().Add(body)) {
             Style = StyleRole.Menu,
@@ -120,7 +118,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         }
 
         View Submenu(Row<TState> row, Seq<Row<TState>> children, Option<string> badge)
-            => new Opening(Face(row, [Label(row)], badge, Some(CommandAppearance.Chevron(context.RightToLeft ? Some(180f) : None)), context),
+            => new Opening(Face(row, [Label(row)], badge, Some(CommandAppearance.Chevron(UnitPoint.Trailing, [StyleState.Changed])), context),
                 () => new Menu<TState>(children, State) {
                     Badges = Badges, EmptyContent = EmptyContent, Preview = Preview, LivePreview = LivePreview, SubmenuDelay = SubmenuDelay, Messages = Messages,
                 }) {

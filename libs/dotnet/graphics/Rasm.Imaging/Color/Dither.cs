@@ -7,9 +7,7 @@ using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using MathNet.Numerics.Statistics;
 using Rasm.Editing.Properties;
-using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 
@@ -19,9 +17,6 @@ namespace Rasm.Imaging.Color;
 
 [Description("What decides between two levels at each pixel")]
 public closed record DitherPattern {
-    [Description("Nothing, so each pixel takes the nearest level")]
-    public sealed record Rounding : DitherPattern;
-
     [Description("Thresholds that repeat over the picture")]
     public sealed record Ordered : DitherPattern {
         public ReadOnlyMemory2D<float> Thresholds { get; }
@@ -35,11 +30,9 @@ public closed record DitherPattern {
         }
     }
 
-    public sealed record WhiteNoise : DitherPattern;
-
-    [Description("Noise spread evenly over a tile that repeats")]
-    public sealed record Mask(PixelExtent Extent, ProceduralField.NoiseMask Noise) : DitherPattern {
-        public Picture Values => new Picture.Generated(Extent, Noise with { Domain = Noise_mask_domain_code.uniform });
+    [Description("Random thresholds, spread evenly over a tile that repeats, or drawn for each pixel alone without one")]
+    public sealed record Noise(Option<(PixelExtent Extent, ProceduralField.NoiseMask Mask)> Tile = default) : DitherPattern {
+        public Option<Picture> Values => Tile.Map(static Picture (tile) => new Picture.Generated(tile.Extent, tile.Mask with { Domain = Noise_mask_domain_code.uniform }));
     }
 
     [Description("Spreads what each pixel loses over the pixels still to be written")]
@@ -70,15 +63,14 @@ public closed record DitherPattern {
         }
     }
 
-    public static Mask BlueNoise { get; } = new(PixelExtent.Validated(64, 64).ThrowIfFail(), new ProceduralField.NoiseMask());
+    public static Noise BlueNoise { get; } = new(Some((PixelExtent.Validated(64, 64).ThrowIfFail(), new ProceduralField.NoiseMask())));
 
     [Description("Pixels after which the pattern repeats, none for one that runs over the whole picture")]
     public Option<int> Repeat
         => this switch {
-            Rounding => Some(1),
             Ordered ordered => Some(ordered.Thresholds.Width),
-            Mask mask when mask.Extent.Width == mask.Extent.Height => Some(mask.Extent.Width),
-            Mask or WhiteNoise or Diffusion => None,
+            Noise noise => noise.Tile.Filter(static tile => tile.Extent.Width == tile.Extent.Height).Map(static tile => tile.Extent.Width),
+            Diffusion => None,
         };
 
     public static Fin<Ordered> Bayer(int side)
@@ -101,8 +93,8 @@ public closed record DitherPattern {
 
 [SmartEnum<string>]
 public sealed partial class Dither {
-    public static readonly Dither Off = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Off)), new DitherPattern.Rounding());
-    public static readonly Dither WhiteNoise = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(WhiteNoise)), new DitherPattern.WhiteNoise());
+    public static readonly Dither Off = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Off)), new DitherPattern.Ordered(1, [0d]));
+    public static readonly Dither WhiteNoise = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(WhiteNoise)), new DitherPattern.Noise());
     public static readonly Dither BlueNoise = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(BlueNoise)), DitherPattern.BlueNoise);
     public static readonly Dither Bayer2 = new("bayer-2", DitherPattern.Bayer(2).ThrowIfFail());
     public static readonly Dither Ordered3 = new("ordered-3", DitherPattern.Bayer(3).ThrowIfFail());
@@ -132,10 +124,16 @@ public sealed partial class Dither {
 }
 
 public closed record QuantizationScheme {
+    [Description("Every channel rounds to levels of its own")]
     public sealed record Uniform(Quantizer Levels, DitherPattern Pattern, float Amount, uint Period = 0u) : QuantizationScheme {
         public Transfer Encoding { get; init; } = new Transfer.Linear();
-        public float Evenness { get; init; }
+        [Description("0 keeps the mean light of every level, 1 gives every level noise of equal strength")] public float Evenness { get; init; }
+        [Description("Share of the hue that rounding single channels may not turn")] public float PreserveHue { get; init; }
+        [Description("Side in pixels of the square that shares one threshold")] public float Cell { get; init; } = 1f;
     }
+
+    [Description("Every color becomes one of a palette, which holds a number of the picture's own or the lights of another picture")]
+    public sealed record Palettized(Either<int, Picture> Colors, DitherPattern Pattern, float Strength, uint Period = 0u) : QuantizationScheme;
 
     [Description("A picture in display code values as JPEG files give it back, each saved from the one before")]
     public sealed record Jpeg(Seq<Video.JpegSave> Saves) : QuantizationScheme;
@@ -149,7 +147,7 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f), Usual
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    private bool Refreshed => Amount is not 0f && Method.Pattern is not (DitherPattern.Rounding or DitherPattern.Diffusion);
+    private bool Refreshed => Amount is not 0f && Method != Dither.Off && Method.Pattern is not DitherPattern.Diffusion;
 
     public EffectNeeds Needs => Refreshed ? Clock.Reseeding : EffectNeeds.None;
 
@@ -160,32 +158,18 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f), Usual
             levels, Method, Amount, Refreshed ? Clock.At(context).Period : 0u) { Encoding = context.Signal, Evenness = Evenness }));
 }
 
-public sealed record Posterized : QuantizationScheme {
-    public Quantizer Levels { get; }
-    public float Amount { get; }
-    public float PreserveHue { get; }
-    public float Cell { get; }
-    public Transfer Encoding { get; init; } = new Transfer.Linear();
-
-    private Posterized(Quantizer levels, float amount, float preserveHue, float cell) => (Levels, Amount, PreserveHue, Cell) = (levels, amount, preserveHue, cell);
-
-    [MethodShape]
-    public static Fin<Posterized> Validated(Quantizer levels, float amount, float preserveHue, float cell)
-        => Fault.Unless(cell > 0f && TensorPrimitives.IsFiniteAll([cell, amount, preserveHue]), ImagingReason.Range,
-            (amount, preserveHue, cell)).Map(_ => new Posterized(levels, amount, preserveHue, cell));
-}
-
 public sealed record Posterize(
     [property: Description("Levels each color channel rounds to")][property: Range(2d, double.PositiveInfinity), Usual(2d, 24d)] int Levels = 9,
-    [property: Description("0 posterizes each channel alone, 1 keeps the hue of each light")] float RetainHue = 0f,
-    [property: Description("Ordered dither added before rounding, in steps of one level")] float DitherStrength = 0f) : IEffect<Posterize> {
+    [property: Description("0 posterizes each channel alone, 1 keeps the hue of each light")][property: Range(0f, 1f)] float RetainHue = 0f,
+    [property: Description("Ordered dither added before rounding, in steps of one level")][property: Range(0d, double.PositiveInfinity), Usual(0d, 1d)] float DitherStrength = 0f)
+    : IEffect<Posterize> {
     public static Posterize Default { get; } = new();
 
     [Description("Side of one ordered dither cell, one pixel unless set")]
-    public Option<ShortSideLength> DitherCell { get; init; }
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public Option<ShortSideLength> DitherCell { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from levels in Quantizer.Validated(Levels)
-           from scheme in Posterized.Validated(levels, DitherStrength, RetainHue, DitherCell.Map(cell => (float)cell.Pixels(context.Canvas)).IfNone(1f))
-           select Some<EffectResult>(new Picture.Quantized(input, scheme with { Encoding = context.Signal }));
+        => Quantizer.Validated(Levels).Map(levels => Some<EffectResult>(new Picture.Quantized(input, new QuantizationScheme.Uniform(levels, Dither.Bayer8, DitherStrength) {
+            Encoding = context.Signal, PreserveHue = RetainHue, Cell = DitherCell.Map(cell => (float)cell.Pixels(context.Canvas)).IfNone(1f),
+        })));
 }

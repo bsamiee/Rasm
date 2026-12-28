@@ -22,12 +22,11 @@ public sealed class MaterialDesignTests : IDisposable {
         DirectoryInfo folder = Directory.CreateTempSubdirectory();
         try {
             MaterialDesign wall = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_clinker, _library).ThrowIfFail();
-            MaterialRows lots = wall.Rows("wall", static (ref material_fired_clay stage) => ref stage.kiln.lots);
+            MaterialRows lots = wall.Rows("wall", static (ref material_fired_clay stage) => ref stage.units.lots);
             MaterialDesign design = wall.Edit(
-                lots.Set(
-                    ("red", new material_fired_lot { share = 6f, temperature = -20f }),
-                    ("pale", new material_fired_lot { share = 3f, temperature = -90f }),
-                    ("burnt", new material_fired_lot { share = 1f, temperature = 80f })),
+                lots.Set(("red", new material_lot { share = 6f }), ("pale", new material_lot { share = 3f }), ("burnt", new material_lot { share = 1f })),
+                wall.Rows("wall", static (ref material_fired_clay stage) => ref stage.kiln.lots).Set(
+                    ("red", new material_fired_lot { temperature = -20f }), ("pale", new material_fired_lot { temperature = -90f }), ("burnt", new material_fired_lot { temperature = 80f })),
                 MaterialEdit.Field("repair", new field_stroke()),
                 MaterialEdit.Add("render", MaterialPresets.material_plaster_limewash, StageList.Weathered, on: "wall"),
                 MaterialEdit.Add("patched", MaterialPresets.material_layer_fill, StageList.Weathered, on: "wall", with: "render"),

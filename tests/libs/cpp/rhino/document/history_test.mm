@@ -3,9 +3,11 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <utility>
 
 #include "rhino/document/history.h"
 #include "rhino_host/headless_document.hpp"
@@ -29,9 +31,12 @@ TEST_CASE("History edge batches require Rhino's main thread even when empty", "[
     const rhino_poly_edge edge{.segments = &segment, .parameters = parameters.data(), .segment_count = 1U, .parameter_count = parameters.size(), .evaluation_mode = 0, .reserved = 0U};
     const rhino_subd_edge_chain chain{.subd = absent, .reserved = 0U, .edges = &id, .count = 1U};
     const auto* rows = kind == rhino_history_value_kind_poly_edges ? static_cast<const void*>(&edge) : &chain;
-    const auto declined = test::off_main_thread([&] { return std::array{rhino_history_values_write(&history, kind, 0, rows, 1U), rhino_history_values_write(&history, kind, 0, nullptr, 0U)}; });
+    std::int32_t refused{};
+    const auto write = [&](const void* first, std::size_t count) { return rhino_history_values_write(&history, kind, 0, first, count, &refused); };
+    const auto declined = test::off_main_thread([&] { return std::array{write(rows, 1U), write(nullptr, 0U)}; });
     CHECK(declined == std::array{rhino_status_declined, rhino_status_declined});
-    CHECK(rhino_history_values_write(&history, kind, 0, rows, 1U) == rhino_status_missing);
+    CHECK(refused == -1);
+    CHECK(write(rows, 1U) == rhino_status_missing);
 }
 
 TEST_CASE("History owns independent geometry copies and a bad replacement cannot destroy the previous slot", "[rhino][document]") {
@@ -41,16 +46,20 @@ TEST_CASE("History owns independent geometry copies and a bad replacement cannot
     CRhinoHistory history{*static_cast<ON_HistoryRecord**>(std::inout_ptr(storage))};
     REQUIRE(storage == nullptr);
     constexpr int slot = 7;
-    const auto write = [&history](std::span<const ON_Geometry* const> sources) {
-        return rhino_history_values_write(&history, rhino_history_value_kind_geometries, slot, std::as_bytes(sources).data(), sources.size());
+    std::int32_t refused{};
+    const auto write = [&](std::span<const ON_Geometry* const> sources) {
+        return rhino_history_values_write(&history, rhino_history_value_kind_geometries, slot, std::as_bytes(sources).data(), sources.size(), &refused);
     };
     ON_LineCurve segment{ON_3dPoint::Origin, ON_3dPoint{3.0, 4.0, 0.0}};
     ON_Point point{ON_3dPoint{1.0, 2.0, 3.0}};
     REQUIRE(write(std::array<const ON_Geometry*, 2>{&segment, &point}) == rhino_status_done);
+    CHECK(refused == -1);
     REQUIRE(segment.Scale(2.0));
     std::array<const ON_Geometry*, 3> broken{&point, &segment, &point};
-    broken[GENERATE(0UZ, 1UZ, 2UZ)] = nullptr;
+    const auto at = GENERATE(0UZ, 1UZ, 2UZ);
+    broken[at] = nullptr;
     CHECK(write(broken) == rhino_status_invalid);
+    CHECK(std::cmp_equal(refused, at));
     ON_SimpleArray<const ON_Geometry*> preserved;
     REQUIRE(record->GetGeometryValues(slot, preserved) == 2);
     const auto* curve = ON_Curve::Cast(preserved[0]);

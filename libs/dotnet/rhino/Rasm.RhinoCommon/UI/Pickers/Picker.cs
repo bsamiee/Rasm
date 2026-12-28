@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq.Expressions;
 using Eto.Forms;
 using Rasm.Editing;
@@ -14,16 +15,9 @@ using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Rhino.UI;
-using Rhino.UI.Controls;
 using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.UI.Pickers;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed record ColorSource(DisplayAndPrintColorSourceMode Source, Unicolour Color);
-
-public sealed record ColorPair(ColorSource Display, ColorSource Print);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -90,8 +84,10 @@ public static class Picker {
                 preview: value.Value.IsSome ? color => value.Write(EditPhase.Preview, color) : null)
             .Ensuring(outcome => outcome.IsFail ? value.Value.Traverse(original => value.Write(EditPhase.Cancel, original)).As().Map(static _ => unit) : unitIO), static color => color.Hex);
 
-    public static Field<TState, ColorPair> Colors<TState>(Expression<Func<TState, ColorPair>> member, TimeProvider clock) where TState : notnull
+    // --- [FORMS]
+
+    [Description("Field that shows a record as text and edits it in a dialog built from its members")]
+    public static Field<TState, T> Form<TState, T>(Expression<Func<TState, T>> member, TimeProvider clock, Func<T, string>? named = null) where TState : notnull where T : notnull
         => Of(member, (value, doc) => IO.lift(() => value.Value.ToFin(Fault.Of(RhinoReason.Missing, value.Name)))
-                .Bind(held => StockDialog.Form(value.Name, held, clock, owner: Some(doc))),
-            static pair => LocalText.Of("{0} / {1}", Item.Of(pair.Display.Source).Name, Item.Of(pair.Print.Source).Name).Local);
+            .Bind(held => StockDialog.Form(value.Name, held, clock, owner: Some(doc))), named);
 }

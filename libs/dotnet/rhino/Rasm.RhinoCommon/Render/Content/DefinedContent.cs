@@ -61,12 +61,9 @@ public static class ContentDefinition {
     }
 
     private static IO<Seq<ContentBinding<TState>>> Held<TState>(RowScope scope) where TState : notnull
-        => scope.Mode switch {
-            CommitMode.Contents { Selected: var selected } =>
-                selected.Map(static contents => contents.Choose(static content => Optional((content as IDefinedContent<TState>)?.Binding)).Strict()),
-            CommitMode.Immediate or CommitMode.Revertible or CommitMode.Deferred or CommitMode.Targets =>
-                IO.fail<Seq<ContentBinding<TState>>>(Fault.Of(RhinoReason.Mismatched, (scope.Identity, scope.Mode.GetType()))),
-        };
+        => scope.Contents.Match(
+            Some: static selected => selected.Map(static contents => contents.Choose(static content => Optional((content as IDefinedContent<TState>)?.Binding)).Strict()),
+            None: () => IO.fail<Seq<ContentBinding<TState>>>(Fault.Of(RhinoReason.Mismatched, scope.Identity)));
 }
 
 public sealed class ContentBinding<TState>(RenderContent content, ContentDefinition<TState> definition) where TState : notnull {
@@ -261,7 +258,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
         _section = section;
         _hosted = new HostedSection(this, section.View.Actions, Some(SectionModels.DataChanged(this, ProviderIds.ContentSelection)), () => Excluded, visible: true,
             Selected.Bind(selected => section.View.Open(
-                new RowScope(section.View.Identity, selected.Head.Bind(static content => Optional(content.DocumentAssoc)), new CommitMode.Contents(Selected)))));
+                new RowScope(section.View.Identity, selected.Head.Bind(static content => Optional(content.DocumentAssoc))) { Contents = Some(Selected) })));
     }
 
     // --- [IDENTITY]

@@ -25,9 +25,7 @@ impl<'files> Files<'files> for Locations {
     type Name = &'files str;
     type Source = &'files str;
 
-    fn name(&'files self, (id, _): Self::FileId) -> Result<Self::Name, Error> {
-        self.files.get(&id).map(|file| file.name.as_str()).ok_or(Error::FileMissing)
-    }
+    fn name(&'files self, (id, _): Self::FileId) -> Result<Self::Name, Error> { self.files.get(&id).map(|file| file.name.as_str()).ok_or(Error::FileMissing) }
 
     fn source(&'files self, id: Self::FileId) -> Result<Self::Source, Error> { self.lines(id).map(Lines::text) }
 
@@ -38,13 +36,11 @@ impl<'files> Files<'files> for Locations {
         }
     }
 
-    fn location(&'files self, id: Self::FileId, byte_index: usize) -> Result<files::Location, Error> {
-        self.position(id, byte_index).map(Into::into).ok_or(Error::FileMissing)
-    }
+    fn location(&'files self, id: Self::FileId, byte_index: usize) -> Result<files::Location, Error> { self.position(id, byte_index).map(Into::into).ok_or(Error::FileMissing) }
 
-    fn line_range(&'files self, id: Self::FileId, given: usize) -> Result<Range<usize>, Error> {
+    fn line_range(&'files self, id: Self::FileId, line_index: usize) -> Result<Range<usize>, Error> {
         let lines = self.lines(id)?;
-        lines.line_to_range(given).ok_or_else(|| Error::LineTooLarge { given, max: lines.len_lines() - 1 })
+        lines.line_to_range(line_index).ok_or_else(|| Error::LineTooLarge { given: line_index, max: lines.len_lines() - 1 })
     }
 }
 
@@ -63,7 +59,9 @@ pub(super) fn plain<'source, T, R>(
     diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>,
     retain: impl Fn(Diagnostic) -> T,
 ) -> (R, String)
-where R: FromIterator<T> {
+where
+    R: FromIterator<T>,
+{
     let mut locations = Locations::default();
     let mut writer = NoColor::new(Vec::new());
     let config = Config {
@@ -74,16 +72,19 @@ where R: FromIterator<T> {
         tab_width: 2,
         ..Config::default()
     };
-    let result = diagnostics.into_iter().map(|source| {
-        let diagnostic = locations.describe(world, source);
-        let start = writer.get_ref().len();
-        diagnostic.emit(&mut writer, &config, &locations).unwrap_or_else(|error| {
-            tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "cannot render diagnostic");
-            writer.get_mut().truncate(start);
-            writer.get_mut().extend(diagnostic.message.bytes().chain([b'\n']));
-        });
-        retain(diagnostic)
-    }).collect();
+    let result = diagnostics
+        .into_iter()
+        .map(|source| {
+            let diagnostic = locations.describe(world, source);
+            let start = writer.get_ref().len();
+            diagnostic.emit(&mut writer, &config, &locations).unwrap_or_else(|error| {
+                tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "cannot render diagnostic");
+                writer.get_mut().truncate(start);
+                writer.get_mut().extend(diagnostic.message.bytes().chain(*b"\n"));
+            });
+            retain(diagnostic)
+        })
+        .collect();
     (result, String::from_utf8_lossy_owned(writer.into_inner()))
 }
 
@@ -107,10 +108,13 @@ impl Diagnostic {
                     (_, Some(location)) => Either::Right(format!("hint: {message} at {location}")),
                     (_, None) => Either::Right(format!("hint: {message}")),
                 });
-                diagnostic.with_labels(labels).with_notes_iter(notes.into_iter().chain(self.trace.iter().map(|(point, location)| match location {
-                    Some(location) => format!("{point} at {location}"),
-                    None => point.to_string(),
-                })))
+                diagnostic.with_labels(labels).with_notes_iter(core::iter::chain(
+                    notes,
+                    self.trace.iter().map(|(point, location)| match location {
+                        Some(location) => format!("{point} at {location}"),
+                        None => point.to_string(),
+                    }),
+                ))
             }
         };
         term::emit_to_write_style(writer, config, locations, &diagnostic)
