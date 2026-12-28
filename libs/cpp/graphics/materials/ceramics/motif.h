@@ -148,15 +148,17 @@ static inline auto unfolded(const Surface_location& at, const shading_symmetry s
 }
 
 [[gnu::always_inline]] inline auto material_motif::traced(const Surface_state held, const Tile_frame tile) const -> Motif_trace {
-    constexpr float inside = -1.0F;
-    const bool single = frame == material_motif_frame_tile;
-    const float2 extent(shape.extent);
-    const float2 fit = single && metal::all(extent > 0.0F && metal::isfinite(tile.half_extent)) ? 0.5F * extent / tile.half_extent : float2(1.0F);
-    const float2 placed = shift > 0.0F ? shift * normal_quantile(unit_draws(int2(as_type<int>(tile.key), 0), seed)).xy : float2(0.0F);
-    const Surface_location at = single ? tile.on_tile(held) : tile.on_panel(held);
-    const Surface_location place = unfolded(at.shifted(-float3(placed, 0.0F)) * float3(fit, 1.0F), symmetry);
-    const Dual<2> strayed = wander > 0.0F ? rough(at, reach, hurst, branch(seed, tile.key)) * wander : Dual<2>();
-    return {shape.field > 0U ? shape.edge(place) * metal::rsqrt(fit.x * fit.y) + strayed : Dual<2>(inside), place};
+    return by_reference([&]() __attribute__((always_inline)) -> Motif_trace {
+        constexpr float inside = -1.0F;
+        const bool single = frame == material_motif_frame_tile;
+        const float2 extent(shape.extent);
+        const float2 fit = single && metal::all(extent > 0.0F && metal::isfinite(tile.half_extent)) ? 0.5F * extent / tile.half_extent : float2(1.0F);
+        const float2 placed = shift > 0.0F ? shift * normal_quantile(unit_draws(int2(as_type<int>(tile.key), 0), seed)).xy : float2(0.0F);
+        const Surface_location at = single ? tile.on_tile(held) : tile.on_panel(held);
+        const Surface_location place = unfolded(at.shifted(-float3(placed, 0.0F)) * float3(fit, 1.0F), symmetry);
+        const Dual<2> strayed = wander > 0.0F ? rough(at, reach, hurst, branch(seed, tile.key)) * wander : Dual<2>();
+        return {shape.field > 0U ? shape.edge(place) * metal::rsqrt(fit.x * fit.y) + strayed : Dual<2>(inside), place};
+    });
 }
 
 #endif

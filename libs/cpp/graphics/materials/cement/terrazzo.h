@@ -91,29 +91,31 @@ struct Terrazzo_floor {
 }
 
 [[gnu::always_inline]] inline auto material_terrazzo_mix::filled(const Surface_state bed, const Dual<2> border) const -> Surface_state {
-    const auto poured = [&] {
-        const Packed holes = air.volume > 0.0F ? air.pores(bed.stock) : Packed{};
-        const material_mix stirred{.matrix = with<&material_matrix::body>(matrix, matrix.body.pigmented(pigments)), .aggregate = chips, .exposure = exposure};
-        const Surface_state set = stirred.cast(bed.with<&Surface_state::constituent>(0U), {.bubbles = holes.occupied_share(), .sunk = holes.front.relief, .clearance = -border});
-        return set.with<&Surface_state::color_ior>(pigments.count > 0U && set.constituent == 0U ? matrix.body.index() : 1.0F);
-    };
-    const auto cloven = [&] {
-        const uint index = chips.mineral(bed.element);
-        const material_particle_kind rock = chips.parts.first[index].kind;
-        const Particle_mineral stone = chips.surface({.stock = bed.stock, .element = bed.element}, rock);
-        const float2 half_extent = float3(bed.unit.half_extent).xy;
-        return bed
-            .with<&Surface_state::surface,
-                &Surface_state::color_ior,
-                &Surface_state::soaked,
-                &Surface_state::constituent,
-                &Surface_state::constituent_edge,
-                &Surface_state::constituent_breadth,
-                &Surface_state::hardness>(
-                stone.surface, 1.0F, shading::Soaked_face{}, 2U + index, border, 2.0F * metal::min(half_extent.x, half_extent.y), stone.hardness.value > 0.0F ? stone.hardness : bed.hardness)
-            .raised(stone.relief);
-    };
-    return matrix.body.stated() ? poured() : chips.parts.count > 0U ? cloven() : bed;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const auto poured = [&] {
+            const Packed holes = air.volume > 0.0F ? air.pores(bed.stock) : Packed{};
+            const material_mix stirred{.matrix = with<&material_matrix::body>(matrix, matrix.body.pigmented(pigments)), .aggregate = chips, .exposure = exposure};
+            const Surface_state set = stirred.cast(bed.with<&Surface_state::constituent>(0U), {.bubbles = holes.occupied_share(), .sunk = holes.front.relief, .clearance = -border});
+            return set.with<&Surface_state::color_ior>(pigments.count > 0U && set.constituent == 0U ? matrix.body.index() : 1.0F);
+        };
+        const auto cloven = [&] {
+            const uint index = chips.mineral(bed.element);
+            const material_particle_kind rock = chips.parts.first[index].kind;
+            const Particle_mineral stone = chips.surface({.stock = bed.stock, .element = bed.element}, rock);
+            const float2 half_extent = float3(bed.unit.half_extent).xy;
+            return bed
+                .with<&Surface_state::surface,
+                    &Surface_state::color_ior,
+                    &Surface_state::soaked,
+                    &Surface_state::constituent,
+                    &Surface_state::constituent_edge,
+                    &Surface_state::constituent_breadth,
+                    &Surface_state::hardness>(
+                    stone.surface, 1.0F, shading::Soaked_face{}, 2U + index, border, 2.0F * metal::min(half_extent.x, half_extent.y), stone.hardness.value > 0.0F ? stone.hardness : bed.hardness)
+                .raised(stone.relief);
+        };
+        return matrix.body.stated() ? poured() : chips.parts.count > 0U ? cloven() : bed;
+    });
 }
 
 // --- [FLOOR]

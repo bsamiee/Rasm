@@ -170,35 +170,39 @@ struct Dressed_clay {
 // --- [GLAZE]
 
 [[gnu::always_inline]] inline auto material_glaze::fired(const uint piece, const float heat, const float years) const -> Fired_glaze {
-    constexpr float oldest = 1.0e+6F;
-    constexpr uint firing = 8U;
-    const float2 departure = normal_draws(int4(as_type<int>(piece), 0, 0, 0), branch(melt.seed, firing)).xy;
-    const float once = heat > 0.0F ? heat : maturity;
-    const float kelvin = temperature > 0.0F ? temperature + spread * departure.x : once;
-    const float doublings = flow.knots.count > 0U ? flow(kelvin - maturity).x : 0.0F;
-    const float marked = staining.knots.count > 0U ? metal::saturate(staining(metal::min(years, oldest)).x) : 1.0F;
-    const material_fracture_filling stain = melt.cracks.pattern.filling;
-    const auto taken = with<&material_fracture_filling::opacity, &material_fracture_filling::alteration_strength>(stain, stain.opacity * marked, stain.alteration_strength * marked);
-    const auto crazes = with<&material_shrinkage::pattern>(melt.cracks, with<&material_fractures::filling>(melt.cracks.pattern, taken));
-    const auto standing = with<&material_detachment::age>(melt.loss, metal::min(melt.loss.age, years));
-    const Glaze_mixture raw{.reduction = reduction, .reoxidized = reoxidized, .strength = metal::exp(stray * (departure.y - 0.5F * stray))};
-    return {with<&material_coating::cracks, &material_coating::loss>(melt, crazes, standing).flowing(doublings), metal::exp2(doublings), raw.holding(melt.pigments, melt.film.ior)};
+    return by_reference([&]() __attribute__((always_inline)) -> Fired_glaze {
+        constexpr float oldest = 1.0e+6F;
+        constexpr uint firing = 8U;
+        const float2 departure = normal_draws(int4(as_type<int>(piece), 0, 0, 0), branch(melt.seed, firing)).xy;
+        const float once = heat > 0.0F ? heat : maturity;
+        const float kelvin = temperature > 0.0F ? temperature + spread * departure.x : once;
+        const float doublings = flow.knots.count > 0U ? flow(kelvin - maturity).x : 0.0F;
+        const float marked = staining.knots.count > 0U ? metal::saturate(staining(metal::min(years, oldest)).x) : 1.0F;
+        const material_fracture_filling stain = melt.cracks.pattern.filling;
+        const auto taken = with<&material_fracture_filling::opacity, &material_fracture_filling::alteration_strength>(stain, stain.opacity * marked, stain.alteration_strength * marked);
+        const auto crazes = with<&material_shrinkage::pattern>(melt.cracks, with<&material_fractures::filling>(melt.cracks.pattern, taken));
+        const auto standing = with<&material_detachment::age>(melt.loss, metal::min(melt.loss.age, years));
+        const Glaze_mixture raw{.reduction = reduction, .reoxidized = reoxidized, .strength = metal::exp(stray * (departure.y - 0.5F * stray))};
+        return {with<&material_coating::cracks, &material_coating::loss>(melt, crazes, standing).flowing(doublings), metal::exp2(doublings), raw.holding(melt.pigments, melt.film.ior)};
+    });
 }
 
 template <typename Overglaze>
 [[gnu::always_inline]] inline auto material_glaze::over(const Surface_state bare, const Fired_glaze fired, const Film_laying laying, const Glaze_mixture glass, const Overglaze overglaze) const
     -> Surface_state {
-    const auto topped = [&](const Surface_state& set, const Dual<2> kept) {
-        const Dual<2> thickness = max(set.coat - bare.coat, 0.0F);
-        const auto gathered = [&](const material_spots& feature, const Surface_state& ground, const float left) {
-            const float deepest = feature.marks.depth * feature.marks.size * metal::exp2(-feature.marks.stretch);
-            return feature.settled(ground, kept * left, deepest > 0.0F ? min(1.0F, thickness * (1.0F / deepest)) : Dual<2>(1.0F), thickness);
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const auto topped = [&](const Surface_state& set, const Dual<2> kept) {
+            const Dual<2> thickness = max(set.coat - bare.coat, 0.0F);
+            const auto gathered = [&](const material_spots& feature, const Surface_state& ground, const float left) {
+                const float deepest = feature.marks.depth * feature.marks.size * metal::exp2(-feature.marks.stretch);
+                return feature.settled(ground, kept * left, deepest > 0.0F ? min(1.0F, thickness * (1.0F / deepest)) : Dual<2>(1.0F), thickness);
+            };
+            return overglaze(gathered(pinholes, gathered(spots, set, metal::min(1.0F, fired.fluid)), metal::min(1.0F, 1.0F / fired.fluid)), kept);
         };
-        return overglaze(gathered(pinholes, gathered(spots, set, metal::min(1.0F, fired.fluid)), metal::min(1.0F, 1.0F / fired.fluid)), kept);
-    };
-    const bool crawled = metal::min(crawling.sites.spacing, crawling.sites.speed) > 0.0F;
-    const Film_laying drawn_back = crawled ? with<&Film_laying::margin>(laying, min(laying.margin, -crawling(bare.with<&Surface_state::site>(bare.stock), 1.0F).depth)) : laying;
-    return melt.film.thickness > 0.0F ? fired.coat.applied(bare, drawn_back, glass, topped).shown() : bare;
+        const bool crawled = metal::min(crawling.sites.spacing, crawling.sites.speed) > 0.0F;
+        const Film_laying drawn_back = crawled ? with<&Film_laying::margin>(laying, min(laying.margin, -crawling(bare.with<&Surface_state::site>(bare.stock), 1.0F).depth)) : laying;
+        return melt.film.thickness > 0.0F ? fired.coat.applied(bare, drawn_back, glass, topped).shown() : bare;
+    });
 }
 
 // --- [PAINTING]
@@ -212,68 +216,73 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
 }
 
 [[gnu::always_inline]] inline auto material_decoration::laid(const Dressed_clay before, const Motif_trace mark, const material_film film) const -> Dressed_clay {
-    const Glaze_mixture mixture = before.mixture;
-    const bool glazed = film.thickness > 0.0F;
-    const Dual<2> share = shape_coverage(mark.edge, bleeding);
-    const float carried = spreading > 0.0F ? metal::max(share.value, metal::exp(metal::max(mark.edge.value, 0.0F) * (-M_LN2_F / spreading))) : share.value;
-    const float depth = loaded(mark) * (step == material_decoration_step_filled && thickness <= 0.0F ? film.total() : thickness);
-    const Pigment soaked = color.dissolved(mixture.reduction) * depth;
-    const auto painted = [&](const bool dry) __attribute__((always_inline)) {
-        const Surface_state clay = before.clay;
-        const Pigment coat = color.dispersed(1.0F) * depth;
-        const auto surface = recolored(clay.surface, mix(clay.bands(), (dry ? coat + soaked : coat).over(clay.bands()), share.value));
-        return with<&Dressed_clay::clay, &Dressed_clay::mixture>(
-            before, clay.with<&Surface_state::surface>(surface).raised(section(mark.edge) * thickness), dry ? mixture : with<&Glaze_mixture::under>(mixture, mixture.under + soaked * carried));
-    };
-    const auto filled = [&]() __attribute__((always_inline)) {
-        const Glaze_mixture held = mixture.holding(color, film.ior, share.value);
-        const auto tinged = with<&Glaze_mixture::under>(held, held.under + soaked * ((carried - share.value) * mixture.strength));
-        return with<&Dressed_clay::mixture, &Dressed_clay::load>(before, tinged, mix(before.load, section(mark.edge) * (depth / film.total()), share));
-    };
-    const auto sunk = [&]() __attribute__((always_inline)) {
-        const Dual<2> laid = share * depth;
-        const Pigment coat = soaked * carried + color.dispersed(film.ior) * laid.value;
-        const auto dipped = with<&Glaze_mixture::upper, &Glaze_mixture::laid>(mixture, mixture.upper + coat, mixture.laid + laid.value);
-        return with<&Dressed_clay::mixture, &Dressed_clay::load>(before, dipped, before.load + laid * (1.0F / film.total()));
-    };
-    switch (step) {
-    case material_decoration_step_under:
-        return painted(!glazed);
-    case material_decoration_step_resist:
-        return with<&Dressed_clay::margin>(painted(true), min(before.margin, mark.edge));
-    case material_decoration_step_filled:
-        return glazed ? filled() : before;
-    case material_decoration_step_in:
-        return glazed ? sunk() : before;
-    case material_decoration_step_over:
-        return before;
-    }
+    return by_reference([&]() __attribute__((always_inline)) -> Dressed_clay {
+        const Glaze_mixture mixture = before.mixture;
+        const bool glazed = film.thickness > 0.0F;
+        const Dual<2> share = shape_coverage(mark.edge, bleeding);
+        const float carried = spreading > 0.0F ? metal::max(share.value, metal::exp(metal::max(mark.edge.value, 0.0F) * (-M_LN2_F / spreading))) : share.value;
+        const float depth = loaded(mark) * (step == material_decoration_step_filled && thickness <= 0.0F ? film.total() : thickness);
+        const Pigment soaked = color.dissolved(mixture.reduction) * depth;
+        const auto painted = [&](const bool dry) __attribute__((always_inline)) {
+            const Surface_state clay = before.clay;
+            const Pigment coat = color.dispersed(1.0F) * depth;
+            const auto surface = recolored(clay.surface, mix(clay.bands(), (dry ? coat + soaked : coat).over(clay.bands()), share.value));
+            return with<&Dressed_clay::clay, &Dressed_clay::mixture>(
+                before, clay.with<&Surface_state::surface>(surface).raised(section(mark.edge) * thickness), dry ? mixture : with<&Glaze_mixture::under>(mixture, mixture.under + soaked * carried));
+        };
+        const auto filled = [&]() __attribute__((always_inline)) {
+            const Glaze_mixture held = mixture.holding(color, film.ior, share.value);
+            const auto tinged = with<&Glaze_mixture::under>(held, held.under + soaked * ((carried - share.value) * mixture.strength));
+            return with<&Dressed_clay::mixture, &Dressed_clay::load>(before, tinged, mix(before.load, section(mark.edge) * (depth / film.total()), share));
+        };
+        const auto sunk = [&]() __attribute__((always_inline)) {
+            const Dual<2> laid = share * depth;
+            const Pigment coat = soaked * carried + color.dispersed(film.ior) * laid.value;
+            const auto dipped = with<&Glaze_mixture::upper, &Glaze_mixture::laid>(mixture, mixture.upper + coat, mixture.laid + laid.value);
+            return with<&Dressed_clay::mixture, &Dressed_clay::load>(before, dipped, before.load + laid * (1.0F / film.total()));
+        };
+        switch (step) {
+        case material_decoration_step_under:
+            return painted(!glazed);
+        case material_decoration_step_resist:
+            return with<&Dressed_clay::margin>(painted(true), min(before.margin, mark.edge));
+        case material_decoration_step_filled:
+            return glazed ? filled() : before;
+        case material_decoration_step_in:
+            return glazed ? sunk() : before;
+        case material_decoration_step_over:
+            return before;
+        }
+    });
 }
 
 [[gnu::always_inline]] inline auto material_decoration::fixed(const Surface_state glazed, const Dual<2> kept, const Motif_trace mark, const float ior, const float reduction) const -> Surface_state {
-    const float load = loaded(mark);
-    const Dual<2> raised = section(mark.edge) * thickness * kept;
-    const shading_surface_properties under = glazed.surface;
-    const float3 seen = metal::saturate(shading_surface_color(under) * metal::mix(float3(1.0F), under.coat.rgb, under.coat.a));
-    const Band_spectrum ground = glazed.entered(Band_spectrum::reflecting(seen, under.metamerism), ior);
-    const Band_spectrum body = ((color.dissolved(reduction) + color.dispersed(ior)) * (raised.value * load)).over(ground).mapped([&](const float4 within) { return saunderson_external(within, ior); });
-    const auto enamel = with<&shading_surface_properties::metamerism,
-        &shading_surface_properties::ior,
-        &shading_surface_properties::conductor,
-        &shading_surface_properties::film_weight,
-        &shading_surface_properties::film_thickness,
-        &shading_surface_properties::film_ior>(dielectric_surface(metal::saturate(body.color()), luster.roughness),
-        body.metamerism(),
-        ior,
-        float4(float3(luster.metal), luster.metalness),
-        float(luster.metalness * luster.cover > 0.0F),
-        luster.cover,
-        ior);
-    const float covered = shape_coverage(mark.edge, bleeding).value * kept.value * (luster.metalness > 0.0F ? load : 1.0F);
-    return glazed
-        .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked>(
-            phase_mixed(under, enamel, covered), glazed.color_ior_beside(ior, 0.0F, covered), glazed.soaked_beside(enamel, {}, covered))
-        .raised(raised);
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const float load = loaded(mark);
+        const Dual<2> raised = section(mark.edge) * thickness * kept;
+        const shading_surface_properties under = glazed.surface;
+        const float3 seen = metal::saturate(shading_surface_color(under) * metal::mix(float3(1.0F), under.coat.rgb, under.coat.a));
+        const Band_spectrum ground = glazed.entered(Band_spectrum::reflecting(seen, under.metamerism), ior);
+        const Band_spectrum body =
+            ((color.dissolved(reduction) + color.dispersed(ior)) * (raised.value * load)).over(ground).mapped([&](const float4 within) { return saunderson_external(within, ior); });
+        const auto enamel = with<&shading_surface_properties::metamerism,
+            &shading_surface_properties::ior,
+            &shading_surface_properties::conductor,
+            &shading_surface_properties::film_weight,
+            &shading_surface_properties::film_thickness,
+            &shading_surface_properties::film_ior>(dielectric_surface(metal::saturate(body.color()), luster.roughness),
+            body.metamerism(),
+            ior,
+            float4(float3(luster.metal), luster.metalness),
+            float(luster.metalness * luster.cover > 0.0F),
+            luster.cover,
+            ior);
+        const float covered = shape_coverage(mark.edge, bleeding).value * kept.value * (luster.metalness > 0.0F ? load : 1.0F);
+        return glazed
+            .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked>(
+                phase_mixed(under, enamel, covered), glazed.color_ior_beside(ior, 0.0F, covered), glazed.soaked_beside(enamel, {}, covered))
+            .raised(raised);
+    });
 }
 
 // --- [GLAZING]

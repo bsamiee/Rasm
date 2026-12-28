@@ -62,23 +62,25 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
 // --- [CEMENT]
 
 [[gnu::always_inline]] inline auto material_cement::set(const material_matrix matrix, const float gained, const float3 tint) const -> material_matrix {
-    constexpr float water_stated = 0.5F;
-    constexpr float hydration_stated = 0.8F;
-    constexpr float gel_scattering = 0.05F;
-    constexpr float densest = 0.4F;
-    constexpr float gel_volume = 0.68F;
-    constexpr float cement_volume = 0.32F;
-    constexpr float bound_water = 0.36F;
-    const auto capillaries = [](const float mixed, const float hydrated) { return metal::max(mixed - bound_water * hydrated, 0.0F) / (mixed + cement_volume); };
-    const material_constituent body = matrix.body;
-    const float ratio = water * metal::max(1.0F + gained, 0.0F);
-    const float stated = capillaries(water_stated, hydration_stated);
-    const float open = capillaries(ratio, hydration);
-    const float3 color = kubelka_munk_reflectance(kubelka_munk_ratio(float3(body.solved().color)) * (gel_scattering + stated), float3(gel_scattering + open));
-    const float hardness = densest * gel_volume * hydration / (cement_volume * hydration + ratio);
-    const auto paste = with<&material_constituent::color, &material_constituent::absorption, &material_constituent::scattering, &material_constituent::roughness, &material_constituent::hardness>(
-        body, tinted(color, tint), float3(0.0F), float3(0.0F), metal::saturate(body.roughness * (1.0F + open - stated)), hardness);
-    return with<&material_matrix::body, &material_matrix::porosity>(matrix, paste, open);
+    return by_reference([&]() __attribute__((always_inline)) -> material_matrix {
+        constexpr float water_stated = 0.5F;
+        constexpr float hydration_stated = 0.8F;
+        constexpr float gel_scattering = 0.05F;
+        constexpr float densest = 0.4F;
+        constexpr float gel_volume = 0.68F;
+        constexpr float cement_volume = 0.32F;
+        constexpr float bound_water = 0.36F;
+        const auto capillaries = [](const float mixed, const float hydrated) { return metal::max(mixed - bound_water * hydrated, 0.0F) / (mixed + cement_volume); };
+        const material_constituent body = matrix.body;
+        const float ratio = water * metal::max(1.0F + gained, 0.0F);
+        const float stated = capillaries(water_stated, hydration_stated);
+        const float open = capillaries(ratio, hydration);
+        const float3 color = kubelka_munk_reflectance(kubelka_munk_ratio(float3(body.solved().color)) * (gel_scattering + stated), float3(gel_scattering + open));
+        const float hardness = densest * gel_volume * hydration / (cement_volume * hydration + ratio);
+        const auto paste = with<&material_constituent::color, &material_constituent::absorption, &material_constituent::scattering, &material_constituent::roughness, &material_constituent::hardness>(
+            body, tinted(color, tint), float3(0.0F), float3(0.0F), metal::saturate(body.roughness * (1.0F + open - stated)), hardness);
+        return with<&material_matrix::body, &material_matrix::porosity>(matrix, paste, open);
+    });
 }
 
 // --- [CONCRETE]

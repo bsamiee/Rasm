@@ -48,20 +48,22 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto glowing(const shading_surface_properties printed, const imaging_ink_fluorescence glow, const float share) -> shading_surface_properties {
-    constexpr uint samples = sizeof(glow.excitation.values) / sizeof(float);
-    constexpr float half_height = 2.3548F;
-    const auto lit = [&]() __attribute__((always_inline)) {
-        const float3 moments = fold(Steps<samples>(), float3(0.0F), [&](const uint index, const float3 sum) {
-            const float wave = glow.excitation.shortest + float(index) * glow.excitation.interval;
-            return sum + glow.excitation.values[index] * float3(1.0F, wave, wave * wave);
-        });
-        const float center = safe_div(moments.y, moments.x);
-        const float width = half_height * metal::sqrt(metal::max(safe_div(moments.z, moments.x) - center * center, 0.0F));
-        const float3 seen = metal::max(observed(shading_spectrum_samples_visible, shading_lamp{.spectrum = shading_lamp_spectrum_sampled, .sampled = glow.emission}).color(), 0.0F);
-        const float4 given(safe_div(seen, float3(metal::max3(seen.x, seen.y, seen.z))), glow.efficiency * float(moments.x > 0.0F));
-        return phase_mixed(printed, with<&shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(printed, given, float2(center, width)), share);
-    };
-    return share * glow.efficiency * glow.excitation.interval * glow.emission.interval > 0.0F ? lit() : printed;
+    return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
+        constexpr uint samples = sizeof(glow.excitation.values) / sizeof(float);
+        constexpr float half_height = 2.3548F;
+        const auto lit = [&]() __attribute__((always_inline)) {
+            const float3 moments = fold(Steps<samples>(), float3(0.0F), [&](const uint index, const float3 sum) {
+                const float wave = glow.excitation.shortest + float(index) * glow.excitation.interval;
+                return sum + glow.excitation.values[index] * float3(1.0F, wave, wave * wave);
+            });
+            const float center = safe_div(moments.y, moments.x);
+            const float width = half_height * metal::sqrt(metal::max(safe_div(moments.z, moments.x) - center * center, 0.0F));
+            const float3 seen = metal::max(observed(shading_spectrum_samples_visible, shading_lamp{.spectrum = shading_lamp_spectrum_sampled, .sampled = glow.emission}).color(), 0.0F);
+            const float4 given(safe_div(seen, float3(metal::max3(seen.x, seen.y, seen.z))), glow.efficiency * float(moments.x > 0.0F));
+            return phase_mixed(printed, with<&shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(printed, given, float2(center, width)), share);
+        };
+        return share * glow.efficiency * glow.excitation.interval * glow.emission.interval > 0.0F ? lit() : printed;
+    });
 }
 
 [[gnu::always_inline]] static inline auto metallized(const shading_surface_properties printed, const imaging_ink_metal leaf, const float share) -> shading_surface_properties {

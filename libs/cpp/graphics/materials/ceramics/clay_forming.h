@@ -93,34 +93,36 @@ inline auto material_clay_crack::opened(const Surface_state& held, const float c
 }
 
 [[gnu::always_inline]] inline auto material_forming::shaped(const Surface_state held, const float skin, const float cracked) const -> Surface_state {
-    const Opened_body body = Opened_body::of(held);
-    const Dual<2> face = 1.0F - body.deeper(0.0F, metal::max(skin, finest_relief));
-    const Dual<2> struck = fold(Steps<field_rows_limit>(face.value > 0.0F ? marks.count : 0U), Dual<2>(), [&](const uint index, const Dual<2> before) {
-        const material_clay_mark mark = marks.first[index];
-        const float run = mark.strands.length;
-        const auto drawn = [&] {
-            const uint stream = branch(mark.strands.seed, held.element);
-            const Dual<2> path = mark.wander > 0.0F ? rough(held.stock, 2.0F * farthest_deviation * run, mark.hurst, branch(stream, 1U)) * mark.wander : Dual<2>();
-            const auto weighed = [&] {
-                const float own = normal_quantile(unit_draws(int2(as_type<int>(stream), 0), seed)).x;
-                return exp((rough<1U>(held.stock, run, 1.0F, branch(stream, 2U)) + own) * (M_SQRT1_2_F * mark.pressure)) * face;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const Opened_body body = Opened_body::of(held);
+        const Dual<2> face = 1.0F - body.deeper(0.0F, metal::max(skin, finest_relief));
+        const Dual<2> struck = fold(Steps<field_rows_limit>(face.value > 0.0F ? marks.count : 0U), Dual<2>(), [&](const uint index, const Dual<2> before) {
+            const material_clay_mark mark = marks.first[index];
+            const float run = mark.strands.length;
+            const auto drawn = [&] {
+                const uint stream = branch(mark.strands.seed, held.element);
+                const Dual<2> path = mark.wander > 0.0F ? rough(held.stock, 2.0F * farthest_deviation * run, mark.hurst, branch(stream, 1U)) * mark.wander : Dual<2>();
+                const auto weighed = [&] {
+                    const float own = normal_quantile(unit_draws(int2(as_type<int>(stream), 0), seed)).x;
+                    return exp((rough<1U>(held.stock, run, 1.0F, branch(stream, 2U)) + own) * (M_SQRT1_2_F * mark.pressure)) * face;
+                };
+                return before + mark.strands.relief(straight_guide(held.stock, 0.0F, held.period).steered(path)) * (mark.pressure > 0.0F ? weighed() : face);
             };
-            return before + mark.strands.relief(straight_guide(held.stock, 0.0F, held.period).steered(path)) * (mark.pressure > 0.0F ? weighed() : face);
+            return on_side(held.unit, mark.sides) ? drawn() : before;
+        });
+        const Dual<2> cut = struck + crack.opened(held, cracked);
+        const Dual<2> torn = skin > 0.0F ? unit_coverage(cut + skin) * face : Dual<2>();
+        const auto stepped = [&]() __attribute__((always_inline)) {
+            constexpr float riser = 0.15F;
+            const Dual<2> layers = body.depth * (1.0F / lamination) + rough(held.stock, 32.0F * lamination, 0.8F, branch(seed, 3U)) * 0.25F;
+            const float whole = metal::floor(layers.value);
+            const float seen = frequency_clamp(metal::length(layers.slope));
+            return (layers - whole - smoothstep(0.5F - riser, 0.5F + riser, layers - whole)) * (lamination * seen) * body.broken;
         };
-        return on_side(held.unit, mark.sides) ? drawn() : before;
+        const Dual<2> ledges = lamination > 0.0F && body.broken.value > 0.0F && held.unit.sawn == 0U ? stepped() : Dual<2>();
+        const Surface_state worked = broken_off(held, Chipped{-cut * torn, torn}).raised(cut * (1.0F - torn) + ledges + swell(held.stock, seed));
+        return pores.settled(sand.settled(worked, face * (1.0F - torn) * (1.0F - bare(held.stock))), 1.0F);
     });
-    const Dual<2> cut = struck + crack.opened(held, cracked);
-    const Dual<2> torn = skin > 0.0F ? unit_coverage(cut + skin) * face : Dual<2>();
-    const auto stepped = [&]() __attribute__((always_inline)) {
-        constexpr float riser = 0.15F;
-        const Dual<2> layers = body.depth * (1.0F / lamination) + rough(held.stock, 32.0F * lamination, 0.8F, branch(seed, 3U)) * 0.25F;
-        const float whole = metal::floor(layers.value);
-        const float seen = frequency_clamp(metal::length(layers.slope));
-        return (layers - whole - smoothstep(0.5F - riser, 0.5F + riser, layers - whole)) * (lamination * seen) * body.broken;
-    };
-    const Dual<2> ledges = lamination > 0.0F && body.broken.value > 0.0F && held.unit.sawn == 0U ? stepped() : Dual<2>();
-    const Surface_state worked = broken_off(held, Chipped{-cut * torn, torn}).raised(cut * (1.0F - torn) + ledges + swell(held.stock, seed));
-    return pores.settled(sand.settled(worked, face * (1.0F - torn) * (1.0F - bare(held.stock))), 1.0F);
 }
 
 #endif

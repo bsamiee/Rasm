@@ -174,95 +174,97 @@ inline auto material_slack::hung(const Surface_location& at, const float thickne
 // --- [TENSION]
 
 [[gnu::always_inline]] inline auto material_tension::laid(const Surface_location at, const Pattern_period period, const float stated) const -> Taut_sheet {
-    constexpr float narrowing = 0.45F;
-    constexpr float amplitude = M_SQRT2_F * M_1_PI_F;
-    constexpr float cell = 0.6F;
-    constexpr float unbroken = 0.5F;
-    constexpr float contrast = 0.6F;
-    constexpr float lobes = 3.0F;
-    const float caliper = thickness > 0.0F ? thickness : stated;
-    const float stiffness = wrinkle_spacing * metal::sqrt(caliper);
-    const auto place = in_plane(at);
-    const auto over_ties = [&](const auto start, const auto visit) {
-        return fold(Steps<field_rows_limit>(ties.count), start, [&](const uint index, const auto held) {
-            const material_tie tie = ties.first[index];
-            const float2 step = copy_steps(period, float2(tie.pitch));
-            const auto around = [&](const Dual_vector<2, 2> offset, const auto before) {
-                const auto near = [&](const int axis) { return step[axis] > 0.0F ? max(1.0F - squared(offset[axis] / step[axis]), 0.0F) : Dual<2>(1.0F); };
-                return visit(index, tie, offset, near(0) * near(1), before);
-            };
-            return tie.radius > 0.0F ? over_copies(place - float2(tie.place), step, held, around) : held;
-        });
-    };
-    const auto stretched = [&]() __attribute__((always_inline)) -> Taut_sheet {
-        const auto axis = rotation(-direction);
-        const Surface_location own = metal::float3x3(float3(axis[0], 0.0F), float3(axis[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at;
-        const float width = stiffness * metal::sqrt(span) * metal::powr(strain, -0.25F);
-        const float height = amplitude * metal::sqrt(gathering * narrowing * strain) * width;
-        const Dual<2> folds = height > 0.0F ? undulation(own, float3(unbroken * span, cell * width, 1.0F), branch(seed, 1U)) * (M_SQRT1_2_F * height) : Dual<2>();
-        const Dual<2> uneven = banding > 0.0F ? max(1.0F + contrast * undulation(own, float3(banding, 8.0F * banding, 1.0F), branch(seed, 2U)), 0.0F) : Dual<2>(1.0F);
-        return {folds, strain * uneven};
-    };
-    const auto tied = [&](const uint index, const material_tie tie, const Dual_vector<2, 2> offset, const Dual<2> near, const Taut_sheet held) __attribute__((always_inline)) -> Taut_sheet {
-        const Dual<2> away = length(offset);
-        const Dual<2> eased = away.value > tie.radius ? tie.radius / away : Dual<2>(1.0F);
-        const auto gathered = [&] {
-            const float scale = stiffness * metal::powr(tie.pull * tie.radius, -0.25F);
-            const float settled = metal::max(span, tie.radius);
-            const float around_tie = math_tau * metal::powr(settled, 0.25F) / scale;
-            const float joined = metal::ceil(0.25F * joining * metal::log2(settled / tie.radius));
-            const float fewest = metal::max(metal::rint(around_tie * metal::exp2(-joined)), 1.0F);
-            const Dual<2> number = max(powr(away / settled, 0.25F * joining) * around_tie, fewest);
-            const Dual<2> doubling = log(number / fewest) * M_LOG2E_F;
-            const float octave = metal::floor(doubling.value);
-            const float folds_here = fewest * metal::exp2(octave);
-            const Dual<2> around = turn(offset[0], offset[1]);
-            const float2 draw = unit_draws(seed, index).xy;
-            const Dual<2> phase = around * folds_here + (draw.x * metal::exp2(octave) + 0.5F * float(octave > 0.0F));
-            const float crest = metal::rint(phase.value);
-            const float own = crest - folds_here * metal::floor(crest / folds_here);
-            const float start = stagger * unit_draws(seed, index, as_type<uint>(int(octave)), as_type<uint>(int(own))).x;
-            const Dual<2> split = smoothstep(start, 1.0F - stagger + start, doubling - octave);
-            const Dual<2> wave = mix(cospi(phase * 2.0F), -cospi(phase * 4.0F), split) * (1.0F + contrast * cospi((around * lobes + draw.y) * 2.0F));
-            const auto ended = [&]() __attribute__((always_inline)) {
-                const Dual<2> shorter = cospi((around * lobes + draw.y) * 2.0F) + cospi((around * (2.0F * lobes + 1.0F) + draw.x) * 2.0F) - 2.0F;
-                return 1.0F - smoothstep(0.5F, 1.0F, (away - tie.radius) / (exp(shorter * (0.75F * M_LN2_F)) * reach));
-            };
-            const Dual<2> fading = near / (1.0F + squared(away * safe_div(1.0F, span))) * (reach > 0.0F ? ended() : Dual<2>(1.0F));
-            const float share = metal::sqrt(gathering * tie.pull);
-            const float width = math_tau * away.value / number.value;
-            const float seen = frequency_clamp(at.footprint() / width);
-            const Dual<2> height = (amplitude * share * math_tau * tie.radius) / number * fading * smoothstep(tie.radius, 2.0F * tie.radius, away);
-            const float slope = 2.0F * share * eased.value * fading.value;
-            const float power = (0.5F + 0.25F * contrast * contrast) * height.value * height.value * (1.0F - seen * seen);
-            return wave * height * seen + with<&Dual<2>::variance>(at.hidden(slope * slope, seen), power);
+    return by_reference([&]() __attribute__((always_inline)) -> Taut_sheet {
+        constexpr float narrowing = 0.45F;
+        constexpr float amplitude = M_SQRT2_F * M_1_PI_F;
+        constexpr float cell = 0.6F;
+        constexpr float unbroken = 0.5F;
+        constexpr float contrast = 0.6F;
+        constexpr float lobes = 3.0F;
+        const float caliper = thickness > 0.0F ? thickness : stated;
+        const float stiffness = wrinkle_spacing * metal::sqrt(caliper);
+        const auto place = in_plane(at);
+        const auto over_ties = [&](const auto start, const auto visit) {
+            return fold(Steps<field_rows_limit>(ties.count), start, [&](const uint index, const auto held) {
+                const material_tie tie = ties.first[index];
+                const float2 step = copy_steps(period, float2(tie.pitch));
+                const auto around = [&](const Dual_vector<2, 2> offset, const auto before) {
+                    const auto near = [&](const int axis) { return step[axis] > 0.0F ? max(1.0F - squared(offset[axis] / step[axis]), 0.0F) : Dual<2>(1.0F); };
+                    return visit(index, tie, offset, near(0) * near(1), before);
+                };
+                return tie.radius > 0.0F ? over_copies(place - float2(tie.place), step, held, around) : held;
+            });
         };
-        const Dual<2> folds = away.value > tie.radius && tie.pull * gathering > 0.0F ? gathered() : Dual<2>();
-        const float hollow = opening * tie.radius;
-        const auto ringed = [&](const Taut_sheet sheet) __attribute__((always_inline)) -> Taut_sheet {
-            const Dual<2> hole = shape_coverage(away - hollow);
-            const Dual<2> crown = 1.0F - squared((away * 2.0F - (tie.radius + hollow)) / (tie.radius - hollow));
-            return {sheet.rise + max(crown, 0.0F) * (0.25F * (tie.radius - hollow)), sheet.strain, max(sheet.hole, hole), max(sheet.ring, shape_coverage(away - tie.radius) * (1.0F - hole))};
+        const auto stretched = [&]() __attribute__((always_inline)) -> Taut_sheet {
+            const auto axis = rotation(-direction);
+            const Surface_location own = metal::float3x3(float3(axis[0], 0.0F), float3(axis[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at;
+            const float width = stiffness * metal::sqrt(span) * metal::powr(strain, -0.25F);
+            const float height = amplitude * metal::sqrt(gathering * narrowing * strain) * width;
+            const Dual<2> folds = height > 0.0F ? undulation(own, float3(unbroken * span, cell * width, 1.0F), branch(seed, 1U)) * (M_SQRT1_2_F * height) : Dual<2>();
+            const Dual<2> uneven = banding > 0.0F ? max(1.0F + contrast * undulation(own, float3(banding, 8.0F * banding, 1.0F), branch(seed, 2U)), 0.0F) : Dual<2>(1.0F);
+            return {folds, strain * uneven};
         };
-        const Taut_sheet drawn = with<&Taut_sheet::rise, &Taut_sheet::strain>(held, held.rise + folds, held.strain + tie.pull * eased);
-        return opening > 0.0F ? ringed(drawn) : drawn;
-    };
-    const auto hung = [&] {
-        const Dual<2> between = ties.count > 0U ? Dual<2>(1.0F) : 0.5F - 0.5F * cospi(plane_axis(at, bearing(direction)) / span * 2.0F);
-        return over_ties(between, [&](const uint, const material_tie, const Dual_vector<2, 2> offset, const Dual<2>, const Dual<2> hanging) __attribute__((always_inline)) {
-            return hanging * -expm1(length_squared(offset) * (-4.0F / (span * span)));
-        }) * -sag;
-    };
-    const Taut_sheet drawn = strain * span > 0.0F ? stretched() : Taut_sheet{0.0F, strain};
-    const Taut_sheet held = over_ties(drawn, tied);
-    const Dual<2> loose = fold(Steps<field_rows_limit>(slacks.count), held.rise, [&](const uint index, const Dual<2> rise) {
-        const material_slack slack = slacks.first[index];
-        const float2 middle = slack.middle();
-        return over_copies(place - middle, period.length, rise, [&](const Dual_vector<2, 2>& offset, const Dual<2> before) {
-            return before + slack.hung(at.shifted(float3(offset.value() + middle - at.point.xy, 0.0F)), caliper, branch(branch(seed, 3U), index));
+        const auto tied = [&](const uint index, const material_tie tie, const Dual_vector<2, 2> offset, const Dual<2> near, const Taut_sheet held) __attribute__((always_inline)) -> Taut_sheet {
+            const Dual<2> away = length(offset);
+            const Dual<2> eased = away.value > tie.radius ? tie.radius / away : Dual<2>(1.0F);
+            const auto gathered = [&] {
+                const float scale = stiffness * metal::powr(tie.pull * tie.radius, -0.25F);
+                const float settled = metal::max(span, tie.radius);
+                const float around_tie = math_tau * metal::powr(settled, 0.25F) / scale;
+                const float joined = metal::ceil(0.25F * joining * metal::log2(settled / tie.radius));
+                const float fewest = metal::max(metal::rint(around_tie * metal::exp2(-joined)), 1.0F);
+                const Dual<2> number = max(powr(away / settled, 0.25F * joining) * around_tie, fewest);
+                const Dual<2> doubling = log(number / fewest) * M_LOG2E_F;
+                const float octave = metal::floor(doubling.value);
+                const float folds_here = fewest * metal::exp2(octave);
+                const Dual<2> around = turn(offset[0], offset[1]);
+                const float2 draw = unit_draws(seed, index).xy;
+                const Dual<2> phase = around * folds_here + (draw.x * metal::exp2(octave) + 0.5F * float(octave > 0.0F));
+                const float crest = metal::rint(phase.value);
+                const float own = crest - folds_here * metal::floor(crest / folds_here);
+                const float start = stagger * unit_draws(seed, index, as_type<uint>(int(octave)), as_type<uint>(int(own))).x;
+                const Dual<2> split = smoothstep(start, 1.0F - stagger + start, doubling - octave);
+                const Dual<2> wave = mix(cospi(phase * 2.0F), -cospi(phase * 4.0F), split) * (1.0F + contrast * cospi((around * lobes + draw.y) * 2.0F));
+                const auto ended = [&]() __attribute__((always_inline)) {
+                    const Dual<2> shorter = cospi((around * lobes + draw.y) * 2.0F) + cospi((around * (2.0F * lobes + 1.0F) + draw.x) * 2.0F) - 2.0F;
+                    return 1.0F - smoothstep(0.5F, 1.0F, (away - tie.radius) / (exp(shorter * (0.75F * M_LN2_F)) * reach));
+                };
+                const Dual<2> fading = near / (1.0F + squared(away * safe_div(1.0F, span))) * (reach > 0.0F ? ended() : Dual<2>(1.0F));
+                const float share = metal::sqrt(gathering * tie.pull);
+                const float width = math_tau * away.value / number.value;
+                const float seen = frequency_clamp(at.footprint() / width);
+                const Dual<2> height = (amplitude * share * math_tau * tie.radius) / number * fading * smoothstep(tie.radius, 2.0F * tie.radius, away);
+                const float slope = 2.0F * share * eased.value * fading.value;
+                const float power = (0.5F + 0.25F * contrast * contrast) * height.value * height.value * (1.0F - seen * seen);
+                return wave * height * seen + with<&Dual<2>::variance>(at.hidden(slope * slope, seen), power);
+            };
+            const Dual<2> folds = away.value > tie.radius && tie.pull * gathering > 0.0F ? gathered() : Dual<2>();
+            const float hollow = opening * tie.radius;
+            const auto ringed = [&](const Taut_sheet sheet) __attribute__((always_inline)) -> Taut_sheet {
+                const Dual<2> hole = shape_coverage(away - hollow);
+                const Dual<2> crown = 1.0F - squared((away * 2.0F - (tie.radius + hollow)) / (tie.radius - hollow));
+                return {sheet.rise + max(crown, 0.0F) * (0.25F * (tie.radius - hollow)), sheet.strain, max(sheet.hole, hole), max(sheet.ring, shape_coverage(away - tie.radius) * (1.0F - hole))};
+            };
+            const Taut_sheet drawn = with<&Taut_sheet::rise, &Taut_sheet::strain>(held, held.rise + folds, held.strain + tie.pull * eased);
+            return opening > 0.0F ? ringed(drawn) : drawn;
+        };
+        const auto hung = [&] {
+            const Dual<2> between = ties.count > 0U ? Dual<2>(1.0F) : 0.5F - 0.5F * cospi(plane_axis(at, bearing(direction)) / span * 2.0F);
+            return over_ties(between, [&](const uint, const material_tie, const Dual_vector<2, 2> offset, const Dual<2>, const Dual<2> hanging) __attribute__((always_inline)) {
+                return hanging * -expm1(length_squared(offset) * (-4.0F / (span * span)));
+            }) * -sag;
+        };
+        const Taut_sheet drawn = strain * span > 0.0F ? stretched() : Taut_sheet{0.0F, strain};
+        const Taut_sheet held = over_ties(drawn, tied);
+        const Dual<2> loose = fold(Steps<field_rows_limit>(slacks.count), held.rise, [&](const uint index, const Dual<2> rise) {
+            const material_slack slack = slacks.first[index];
+            const float2 middle = slack.middle();
+            return over_copies(place - middle, period.length, rise, [&](const Dual_vector<2, 2>& offset, const Dual<2> before) {
+                return before + slack.hung(at.shifted(float3(offset.value() + middle - at.point.xy, 0.0F)), caliper, branch(branch(seed, 3U), index));
+            });
         });
+        return with<&Taut_sheet::rise>(held, span > 0.0F && sag != 0.0F ? loose + hung() : loose);
     });
-    return with<&Taut_sheet::rise>(held, span > 0.0F && sag != 0.0F ? loose + hung() : loose);
 }
 
 inline auto material_tension::drawn(const material_constituent body, const float reached) const -> material_constituent {

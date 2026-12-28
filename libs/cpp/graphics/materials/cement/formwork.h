@@ -204,70 +204,74 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
 // --- [LINING]
 
 [[gnu::always_inline]] inline auto material_formwork::pressed(const Surface_state held, const Dual<2> tied) const -> Formed_face {
-    enum Stream : uint { sheets = 1U, openings, crumbs };
+    return by_reference([&]() __attribute__((always_inline)) -> Formed_face {
+        enum Stream : uint { sheets = 1U, openings, crumbs };
 
-    const auto against = [&]() __attribute__((always_inline)) -> Formed_face {
-        const Surface_state lining = faced(held);
-        const bool divided = metal::isfinite(lining.bed.value);
-        const uint key = lining.unit.own.element;
-        const float standard = key != 0U ? normal_quantile(unit_draws(key, seed, sheets).x) : 0.0F;
+        const auto against = [&]() __attribute__((always_inline)) -> Formed_face {
+            const Surface_state lining = faced(held);
+            const bool divided = metal::isfinite(lining.bed.value);
+            const uint key = lining.unit.own.element;
+            const float standard = key != 0U ? normal_quantile(unit_draws(key, seed, sheets).x) : 0.0F;
 
-        // --- [LEAKS]
+            // --- [LEAKS]
 
-        const auto near = [&](const Dual<2> distance) __attribute__((always_inline)) { return exp(max(distance, 0.0F) / -metal::max(leakage, finest_relief)); };
-        const Dual<2> beside = divided ? near(-lining.edge) : Dual<2>();
-        const Dual<2> bored = metal::isfinite(tied.value) ? near(tied) : Dual<2>();
-        const Dual<2> parted = divided ? patches(undulation(held.site, run, branch(seed, openings)), opened) : Dual<2>();
-        const Dual<2> lost = max(parted * beside, bored);
-        const Dual<2> drunk = lining.pores * (thirst * lognormal(variety, standard) / metal::max(uses, 1.0F));
+            const auto near = [&](const Dual<2> distance) __attribute__((always_inline)) { return exp(max(distance, 0.0F) / -metal::max(leakage, finest_relief)); };
+            const Dual<2> beside = divided ? near(-lining.edge) : Dual<2>();
+            const Dual<2> bored = metal::isfinite(tied.value) ? near(tied) : Dual<2>();
+            const Dual<2> parted = divided ? patches(undulation(held.site, run, branch(seed, openings)), opened) : Dual<2>();
+            const Dual<2> lost = max(parted * beside, bored);
+            const Dual<2> drunk = lining.pores * (thirst * lognormal(variety, standard) / metal::max(uses, 1.0F));
 
-        // --- [TEARS]
+            // --- [TEARS]
 
-        const Dual<2> weakness = variety * standard + prying * max(beside, bored);
-        const Dual<2> torn = with<&material_patches::seed>(tears, branch(tears.seed, key))(lining.unit.within, weakness);
-        const Dual<2> fallen = max(torn * depth, lost * washout);
-        const Dual<2> broken = saturate(fallen / finest_relief);
+            const Dual<2> weakness = variety * standard + prying * max(beside, bored);
+            const Dual<2> torn = with<&material_patches::seed>(tears, branch(tears.seed, key))(lining.unit.within, weakness);
+            const Dual<2> fallen = max(torn * depth, lost * washout);
+            const Dual<2> broken = saturate(fallen / finest_relief);
 
-        // --- [CAST_FACE]
+            // --- [CAST_FACE]
 
-        const Dual<2> plane = (divided ? lining.bed : Dual<2>()) - lining.leveled.field();
-        const Dual<2> level = -mix(plane, lining.coat, (1.0F - broken) * transfer) - film;
-        const Surface_unit whole = with<&Surface_unit::broken, &Surface_unit::break_depth>(lining.unit, Differential{}, Differential{});
-        const Surface_state shaped =
-            unformed(site_in_view(held), held.surroundings, held.period)
-                .with<&Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap>(level, level, lining.edge, -plane, lining.gap);
-        const Surface_state wall =
-            shaped.with<&Surface_state::corner, &Surface_state::element, &Surface_state::lot, &Surface_state::unit, &Surface_state::object>(lining.corner, key, lining.lot, whole, held.object);
-        const auto closed = [&]() __attribute__((always_inline)) {
-            const Dual<2> crumbled = saturate(0.5F + 0.5F * rough(held.site, metal::max(leakage, finest_relief), brownian, branch(seed, crumbs)));
-            const Dual<2> standing = joint.recess < 0.0F ? parted * crumbled : parted;
-            return pointed(wall, joint.bedded(wall).raised((1.0F - standing) * joint.recess));
+            const Dual<2> plane = (divided ? lining.bed : Dual<2>()) - lining.leveled.field();
+            const Dual<2> level = -mix(plane, lining.coat, (1.0F - broken) * transfer) - film;
+            const Surface_unit whole = with<&Surface_unit::broken, &Surface_unit::break_depth>(lining.unit, Differential{}, Differential{});
+            const Surface_state shaped =
+                unformed(site_in_view(held), held.surroundings, held.period)
+                    .with<&Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap>(level, level, lining.edge, -plane, lining.gap);
+            const Surface_state wall =
+                shaped.with<&Surface_state::corner, &Surface_state::element, &Surface_state::lot, &Surface_state::unit, &Surface_state::object>(lining.corner, key, lining.lot, whole, held.object);
+            const auto closed = [&]() __attribute__((always_inline)) {
+                const Dual<2> crumbled = saturate(0.5F + 0.5F * rough(held.site, metal::max(leakage, finest_relief), brownian, branch(seed, crumbs)));
+                const Dual<2> standing = joint.recess < 0.0F ? parted * crumbled : parted;
+                return pointed(wall, joint.bedded(wall).raised((1.0F - standing) * joint.recess));
+            };
+            const thread shading_surface_properties& sheet = lining.surface;
+            const float shine = 1.0F - metal::mix(sheet.roughness, sheet.coat_roughness, sheet.coat.a);
+            return {
+                .state = broken_off((divided ? closed() : wall).with<&Surface_state::bed>(Dual<2>(-INFINITY)), Chipped{fallen, broken}),
+                .draw = key,
+                .standard = standard,
+                .drawn = saturate(drunk + lost * leak),
+                .polish = shine * (1.0F - lining.pores.value) * (1.0F - lost.value) / (1.0F + film / finest_relief)
+            };
         };
-        const thread shading_surface_properties& sheet = lining.surface;
-        const float shine = 1.0F - metal::mix(sheet.roughness, sheet.coat_roughness, sheet.coat.a);
-        return {
-            .state = broken_off((divided ? closed() : wall).with<&Surface_state::bed>(Dual<2>(-INFINITY)), Chipped{fallen, broken}),
-            .draw = key,
-            .standard = standard,
-            .drawn = saturate(drunk + lost * leak),
-            .polish = shine * (1.0F - lining.pores.value) * (1.0F - lost.value) / (1.0F + film / finest_relief)
-        };
-    };
-    return transfer > 0.0F ? against() : Formed_face{.state = held, .draw = held.unit.own.element};
+        return transfer > 0.0F ? against() : Formed_face{.state = held, .draw = held.unit.own.element};
+    });
 }
 
 [[gnu::always_inline]] inline auto material_formwork::marked(const Surface_state body, const Surface_state lining, const Dual<2> skin) const -> Surface_state {
-    const float bled = skin.value * lining.pores.value * stain / metal::max(uses, 1.0F);
-    const Dual<2> left = skin * fibers;
-    const auto dyed = [&]() __attribute__((always_inline)) {
-        const Band_spectrum bath = Pigment::from(lining.surface.base.rgb).absorption * bled;
-        return redyed(body, [&](const Band_spectrum own) { return own + bath; });
-    };
-    const auto shown = [&]() __attribute__((always_inline)) {
-        const Surface_state stained = bled > 0.0F ? dyed() : body;
-        return left.value > 0.0F ? stained.replaced(lining.surface, left, 3U + uint(material_particle_kinds) + lining.constituent, lining.pores) : stained;
-    };
-    return transfer > 0.0F ? shown() : body;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const float bled = skin.value * lining.pores.value * stain / metal::max(uses, 1.0F);
+        const Dual<2> left = skin * fibers;
+        const auto dyed = [&]() __attribute__((always_inline)) {
+            const Band_spectrum bath = Pigment::from(lining.surface.base.rgb).absorption * bled;
+            return redyed(body, [&](const Band_spectrum own) { return own + bath; });
+        };
+        const auto shown = [&]() __attribute__((always_inline)) {
+            const Surface_state stained = bled > 0.0F ? dyed() : body;
+            return left.value > 0.0F ? stained.replaced(lining.surface, left, 3U + uint(material_particle_kinds) + lining.constituent, lining.pores) : stained;
+        };
+        return transfer > 0.0F ? shown() : body;
+    });
 }
 
 // --- [TIES]

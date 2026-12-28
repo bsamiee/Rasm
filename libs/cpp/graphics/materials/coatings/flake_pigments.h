@@ -42,55 +42,57 @@ typedef struct SUBJECT(light) material_flakes {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_flakes::over(const Surface_state held, const Surface_location at, const Dual<2> carrier) const -> Surface_state {
-    struct Flake {
-        Dual<2> plane;
-        float gauge = 1.0F;
-        float cover;
-    };
-
-    const auto apply_flakes = [&]() __attribute__((always_inline)) {
-        const float seen = frequency_clamp(at.footprint() / size);
-        const auto sample_flake = [&] {
-            const uint stream = branch(seed, 1U);
-            const auto point = (at * float3(1.0F / size)).coordinates();
-            const auto domain = Place<3, 2, true>{point, metal::float2x2(1.0F), int3(0), 0U, 0U}.branched(seed);
-            const auto cells = Cells<>{{}, 1.0F, 0.0F}(domain);
-            const auto face = [&](const float3 from, const uint4 words) {
-                const float4 lean = normal_quantile(unit_draws(pcg(words)));
-                const float gauge = lognormal(lognormal_deviation(shell_spread), lean.w);
-                const Dual<2> plane(-size * metal::dot(from, tilt * lean.xyz), at.differential(tilt * lean.xyz));
-                const float covered = float(unit_draws(words).x < cover);
-                return Flake{plane * covered, gauge, covered};
-            };
-            const Flake own = face(cells.first.from, hashed(cells.first.cell, stream));
-            const auto add = [&](const Flake mean, const Voronoi_section::Site site, const Dual<2> area) {
-                const Flake adjacent = face(site.from, cell_words(site.draw));
-                return Flake{mean.plane + area * (adjacent.plane - own.plane), mean.gauge + area.value * (adjacent.gauge - own.gauge), mean.cover + area.value * (adjacent.cover - own.cover)};
-            };
-            const auto finish = [&](const Flake mean, const Dual<2> scale) {
-                const Dual<2> area = squared(scale);
-                return Flake{area * mean.plane, metal::mix(1.0F, mean.gauge, area.value), metal::mix(cover, metal::saturate(mean.cover), area.value)};
-            };
-            return seen > 0.0F ? integrate_cells(cells, stream, own, add, finish) : own;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        struct Flake {
+            Dual<2> plane;
+            float gauge = 1.0F;
+            float cover;
         };
-        const Flake sample = seen > 0.0F || shell * shell_spread > 0.0F ? sample_flake() : Flake{};
-        const Dual<2> resolved = carrier * (opacity * seen);
-        const float unresolved = opacity * carrier.value * (1.0F - seen) * cover;
-        const float shown = resolved.value * sample.cover + unresolved;
-        const float thickness = shell * sample.gauge;
-        const auto flake = with<&shading_surface_properties::conductor,
-            &shading_surface_properties::edge,
-            &shading_surface_properties::conductor_weight,
-            &shading_surface_properties::roughness,
-            &shading_surface_properties::film_weight,
-            &shading_surface_properties::film_thickness,
-            &shading_surface_properties::film_ior>(
-            held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), thickness, metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
-        const Dual<2> facing = sample.plane * resolved + hidden(sample.plane, resolved.value * (1.0F - resolved.value)) + at.hidden(2.0F * unresolved * tilt * tilt);
-        const auto flashing = held.flakes.mixed(shading::Flakes::of(safe_div(unresolved, shown * size * size), roughness), shown);
-        return held.replaced(flake, shown, held.constituent + 1U).with<&Surface_state::height, &Surface_state::flakes>(held.height + facing, flashing);
-    };
-    return cover * opacity * size * carrier.value > 0.0F ? apply_flakes() : held;
+
+        const auto apply_flakes = [&]() __attribute__((always_inline)) {
+            const float seen = frequency_clamp(at.footprint() / size);
+            const auto sample_flake = [&] {
+                const uint stream = branch(seed, 1U);
+                const auto point = (at * float3(1.0F / size)).coordinates();
+                const auto domain = Place<3, 2, true>{point, metal::float2x2(1.0F), int3(0), 0U, 0U}.branched(seed);
+                const auto cells = Cells<>{{}, 1.0F, 0.0F}(domain);
+                const auto face = [&](const float3 from, const uint4 words) {
+                    const float4 lean = normal_quantile(unit_draws(pcg(words)));
+                    const float gauge = lognormal(lognormal_deviation(shell_spread), lean.w);
+                    const Dual<2> plane(-size * metal::dot(from, tilt * lean.xyz), at.differential(tilt * lean.xyz));
+                    const float covered = float(unit_draws(words).x < cover);
+                    return Flake{plane * covered, gauge, covered};
+                };
+                const Flake own = face(cells.first.from, hashed(cells.first.cell, stream));
+                const auto add = [&](const Flake mean, const Voronoi_section::Site site, const Dual<2> area) {
+                    const Flake adjacent = face(site.from, cell_words(site.draw));
+                    return Flake{mean.plane + area * (adjacent.plane - own.plane), mean.gauge + area.value * (adjacent.gauge - own.gauge), mean.cover + area.value * (adjacent.cover - own.cover)};
+                };
+                const auto finish = [&](const Flake mean, const Dual<2> scale) {
+                    const Dual<2> area = squared(scale);
+                    return Flake{area * mean.plane, metal::mix(1.0F, mean.gauge, area.value), metal::mix(cover, metal::saturate(mean.cover), area.value)};
+                };
+                return seen > 0.0F ? integrate_cells(cells, stream, own, add, finish) : own;
+            };
+            const Flake sample = seen > 0.0F || shell * shell_spread > 0.0F ? sample_flake() : Flake{};
+            const Dual<2> resolved = carrier * (opacity * seen);
+            const float unresolved = opacity * carrier.value * (1.0F - seen) * cover;
+            const float shown = resolved.value * sample.cover + unresolved;
+            const float thickness = shell * sample.gauge;
+            const auto flake = with<&shading_surface_properties::conductor,
+                &shading_surface_properties::edge,
+                &shading_surface_properties::conductor_weight,
+                &shading_surface_properties::roughness,
+                &shading_surface_properties::film_weight,
+                &shading_surface_properties::film_thickness,
+                &shading_surface_properties::film_ior>(
+                held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), thickness, metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
+            const Dual<2> facing = sample.plane * resolved + hidden(sample.plane, resolved.value * (1.0F - resolved.value)) + at.hidden(2.0F * unresolved * tilt * tilt);
+            const auto flashing = held.flakes.mixed(shading::Flakes::of(safe_div(unresolved, shown * size * size), roughness), shown);
+            return held.replaced(flake, shown, held.constituent + 1U).with<&Surface_state::height, &Surface_state::flakes>(held.height + facing, flashing);
+        };
+        return cover * opacity * size * carrier.value > 0.0F ? apply_flakes() : held;
+    });
 }
 
 #endif
