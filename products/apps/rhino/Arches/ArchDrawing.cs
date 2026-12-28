@@ -31,7 +31,7 @@ namespace Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record DrawingOutput([property: Display(Name = "Scale 1 to")] [property: Range(1, 1_000)] int Scale = 50);
+internal sealed record DrawingOutput([property: Display(Name = "Scale 1 to")][property: Range(1, 1_000)] int Scale = 50);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ internal static class ArchDrawing {
 
     private static DrawingMarks Elevations(DocumentUnits units, StyleMetrics style, Arch arch)
         => toSeq(ArchGeometry.Shown(arch).GroupBy(row => (row.Bay.Shape, row.Bay.Ring, row.Bay.Stilt, row.Bay.Ends, Span: units.Format(row.Bay.Length),
-                Springer: row.Stones.Find(static stone => stone.Unit.Kind with { Projection = 0d } == UnitKind.Springer).Map(static stone => stone.Unit.Face))))
+                Springer: row.Stones.Find(static stone => stone.Unit.Kind.Is(UnitKind.Springer)).Map(static stone => stone.Unit.Face))))
             .Map(alike => Elevation(units, style, alike.First().Bay, alike.First().Stones, alike.Count()))
             .Fold(new DrawingMarks(), (row, next) => (from before in row.Bounds
                                                       from own in next.Bounds

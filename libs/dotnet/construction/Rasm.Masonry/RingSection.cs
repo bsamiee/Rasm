@@ -388,7 +388,7 @@ public sealed class RingSection {
     [Description("Bricks of the screen in level courses, those along the edge cut to it. The middle of the opening holds one of the lowest")]
     private Seq<MasonryUnit> Screened(ArchScreen screen, Seq<MasonryUnit> stones, double tolerance, double floor) {
         ArcPolygon opening = Profile.Line.Opening(tolerance, floor).Inflated(-Ring.Joint);
-        Seq<ArcPolygon> clear = Ring.KeyDrop > 0d ? stones.Find(static stone => stone.Kind with { Projection = 0d } == UnitKind.Key)
+        Seq<ArcPolygon> clear = Ring.KeyDrop > 0d ? stones.Find(static stone => stone.Kind.Is(UnitKind.Key))
             .Map(key => opening.Difference(key.Face.Inflated(Ring.Joint), tolerance)).IfNone(Seq(opening)) : [opening];
         Bounds bounds = opening.Bounds;
         (double left, double bottom, double right, double top) = (bounds.Min.X, bounds.Min.Y, bounds.Max.X, bounds.Max.Y);

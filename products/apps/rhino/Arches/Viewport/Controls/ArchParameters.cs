@@ -108,7 +108,7 @@ internal sealed record RingOrders(int Rings, [property: Description("How far eac
     }
 
     internal static RingOrders Of(ArchRing ring) {
-        Seq<ArchOrder> bearing = ring.Orders.Filter(static order => order.Bears && order.Kind != UnitKind.Dentil).Strict();
+        Seq<ArchOrder> bearing = ring.Orders.Filter(static order => order.Bears && !order.Kind.Is(UnitKind.Dentil)).Strict();
         (RingBack back, double header) = (RingBack.Of(ring.Orders), HeaderOf(ring));
         ArchOrder outermost = ring.Orders[^1];
         return new(bearing.Count, bearing is [var inner, var outer, ..] ? outer.Kind.Projection - inner.Kind.Projection : 0d, bearing[^1] with { Toothed = 0d },

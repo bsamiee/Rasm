@@ -38,6 +38,9 @@ public sealed record UnitKind(string Name, double Projection = 0d) {
 
     [Description("A brick along the back of a ring that stands out over what is below it")]
     public static UnitKind Hood { get; } = new("Hood brick");
+
+    [Description("The same kind of unit, regardless of how far it projects")]
+    public bool Is(UnitKind kind) => string.Equals(Name, kind.Name, StringComparison.Ordinal);
 }
 
 public readonly record struct UnitAddress(int Place, int Course, int Layer = 0) {
@@ -105,6 +108,13 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
 
     // --- [PLACEMENT]
 
+    [Description("Front and back in the wall's units, measured into the wall. A stone set for a deeper wall comes forward as far as the face")]
+    public (double Front, double Back) Through(double depth, double scale = 1d) {
+        double front = -Kind.Projection * scale;
+        double rear = Depth.Map(value => value * scale).IfNone(depth);
+        return (double.Max(double.Min(front, 0d), front - double.Max(0d, rear - depth)), double.Min(rear, depth));
+    }
+
     public MasonryUnit Placed(Complex origin, Complex scaleRotation) {
         double scale = Complex.Abs(scaleRotation);
         return this with {
@@ -135,7 +145,7 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     public static Seq<(MasonryUnit Unit, int Count)> Schedule(Seq<MasonryUnit> units, double tolerance)
         => units.Fold(Seq<(MasonryUnit Unit, Seq<double> Measures, int Count)>(), (held, unit) => {
             Seq<double> measures = (Seq(unit.Size.Length, unit.Size.Height, unit.Depth.IfNone(0d)) + toSeq(unit.Face.Rings.Flatten().Map(static side => side.Length).Order())).Strict();
-            return toSeq(Range(0, held.Count)).Find(at => held[at] is var row && row.Unit.Kind.Name.Equals(unit.Kind.Name, StringComparison.Ordinal)
+            return toSeq(Range(0, held.Count)).Find(at => held[at] is var row && row.Unit.Kind.Is(unit.Kind)
                     && row.Measures.Count == measures.Count && row.Measures.Zip(measures).ForAll(pair => double.Abs(pair.First - pair.Second) <= tolerance))
                 .Match(Some: at => held.Map((row, index) => index == at ? row with { Count = row.Count + 1 } : row).Strict(), None: () => held.Add((unit, measures, 1)));
         }).Map(static row => (row.Unit, row.Count)).Strict();

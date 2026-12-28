@@ -25,12 +25,10 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
 
     public bool IsCrown => Unit.Address is { Place: 0, Course: 0, Layer: 0 };
 
-    [Description("From its front to its back, into the wall. A stone set for a deeper wall comes forward, no farther than the face")]
     public Interval Through {
         get {
-            (double front, double rear) = (-Unit.Kind.Projection * Bay.Length, Unit.Depth.Map(depth => depth * Bay.Length).IfNone(Bay.Depth));
-            double past = double.Max(0d, rear - Bay.Depth);
-            return new(double.Max(double.Min(front, 0d), front - past), rear - past);
+            (double front, double back) = Unit.Through(Bay.Depth, Bay.Length);
+            return new(front, back);
         }
     }
 
@@ -65,8 +63,7 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
 
     public Fin<Unit> Describe(ObjectAttributes attributes, int row, Option<double> volume = default) {
         ArchivableDictionary data = new();
-        UnitKind kind = Unit.Kind with { Projection = 0d };
-        string role = kind != UnitKind.Jamb ? kind.Name : Unit.Address.Place < 0 ? "Left jamb" : "Right jamb";
+        string role = !Unit.Kind.Is(UnitKind.Jamb) ? Unit.Kind.Name : Unit.Address.Place < 0 ? "Left jamb" : "Right jamb";
         return Fault.Unless(data.Set("Bay", row + 1) && data.Set(nameof(UnitAddress.Layer), Unit.Address.Layer) && data.Set(nameof(UnitAddress.Course), Unit.Address.Course) && data.Set(nameof(UnitAddress.Place), Unit.Address.Place)
             && data.Set("Role", role) && volume.ForAll(held => data.Set(nameof(VolumeMassProperties.Volume), held)) && (Unit.Beds is not [var start, var end] || Measured(start, end))
             && attributes.UserDictionary.Set("Stone", data), RhinoReason.Unwritable, (row, Unit.Address));

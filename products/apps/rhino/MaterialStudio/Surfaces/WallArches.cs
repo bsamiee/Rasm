@@ -35,7 +35,7 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
     // --- [READING]
 
     internal static Seq<LaidLine> Of(MasonryOpening opening, double joint)
-        => toSeq(opening.Units.GroupBy(static unit => (unit.Work, unit.Address.Layer, Side: Is(unit, UnitKind.Jamb) || (Is(unit, UnitKind.Mortar) && unit.Address.Course < 0) ? unit.Address.Place : 0)))
+        => toSeq(opening.Units.GroupBy(static unit => (unit.Work, unit.Address.Layer, Side: unit.Kind.Is(UnitKind.Jamb) || (unit.Kind.Is(UnitKind.Mortar) && unit.Address.Course < 0) ? unit.Address.Place : 0)))
             .Choose(alike => (alike.Key.Side is 0 ? Ringing(toSeq(alike).Strict(), joint) : Standing(toSeq(alike).Strict(), alike.Key.Side, joint)).ToOption().Map(line => line with {
                 Zone = line.Zone with {
                     Name = LayoutEntry.Of(string.Create(CultureInfo.InvariantCulture, $"arch {alike.Key.Work:x8} {alike.Key.Layer} {alike.Key.Side}")),
@@ -43,8 +43,6 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
                         + opening.Ends.Right.Map(right => new LayoutLimit(opening.Span / 2d + right, Complex.One)).ToSeq()).Strict(),
                 },
             })).Strict();
-
-    internal static bool Is(MasonryUnit unit, UnitKind kind) => string.Equals(unit.Kind.Name, kind.Name, StringComparison.Ordinal);
 
     private static Fin<LaidLine> Ringing(Seq<MasonryUnit> units, double joint) {
         Seq<(int Course, Seq<MasonryUnit> Stones)> courses = toSeq(units.Filter(static unit => unit.IntradosSides > 0).GroupBy(static unit => unit.Address.Course).OrderBy(static row => row.Key))
@@ -69,22 +67,22 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
     }
 
     private static bool IsBonded(Seq<MasonryUnit> first, Seq<MasonryUnit> next)
-        => !Is(first[0], UnitKind.Mortar) && !Is(next[0], UnitKind.Mortar) && next.Zip(next.Tail).ForAll(static pair => pair.Second.Address.Place > pair.First.Address.Place + 1)
+        => !first[0].Kind.Is(UnitKind.Mortar) && !next[0].Kind.Is(UnitKind.Mortar) && next.Zip(next.Tail).ForAll(static pair => pair.Second.Address.Place > pair.First.Address.Place + 1)
             && next.ForAll(stone => first.Exists(under => under.Address.Place == stone.Address.Place && stone.Lengths.Intrados < 2d * under.Lengths.Extrados))
-            && first.Exists(under => !Is(under, UnitKind.Key) && !next.Exists(stone => stone.Address.Place == under.Address.Place));
+            && first.Exists(under => !under.Kind.Is(UnitKind.Key) && !next.Exists(stone => stone.Address.Place == under.Address.Place));
 
     private static (LayoutRing Ring, Seq<LaidUnit> Units) Ring(ArcChain soffit, Seq<MasonryUnit> own, Seq<MasonryUnit> stones, (int From, int End) courses, int ring, double beside) {
         int places = stones[^1].Address.Place - stones[0].Address.Place + 1;
         (double from, double to) = (Along(stones[0].Beds[0].Intrados), Along(stones[^1].Beds[1].Intrados));
         int count = int.Max(places, to > from ? (int)double.Round(places / (to - from), MidpointRounding.ToEven) : places);
         int start = stones[0].Address.Place - int.Min(count - places, (int)double.Round(from * count, MidpointRounding.ToEven));
-        Seq<(double Bend, double Thick)> whole = stones.Filter(stone => !Is(stone, UnitKind.Key) && own.Filter(unit => unit.Address.Place == stone.Address.Place).ForAll(IsWhole)).Choose(Measured).Strict();
+        Seq<(double Bend, double Thick)> whole = stones.Filter(stone => !stone.Kind.Is(UnitKind.Key) && own.Filter(unit => unit.Address.Place == stone.Address.Place).ForAll(IsWhole)).Choose(Measured).Strict();
         Seq<(double Bend, double Thick)> measured = whole.IsEmpty ? stones.Choose(Measured).Strict() : whole;
         ((double Bend, double Thick) crown, (double Bend, double Thick) foot) = (measured.MinBy(static row => row.Bend), measured.MaxBy(static row => row.Bend));
         double slope = foot.Bend - crown.Bend is > 0.25d and var apart ? (foot.Thick - crown.Thick) / apart : 0d;
         return (new LayoutRing {
             Crown = Some(UnitsNet.Length.FromMeters(crown.Thick - slope * crown.Bend + beside)), Springing = Some(UnitsNet.Length.FromMeters(crown.Thick + slope * (1d - crown.Bend) + beside)),
-            Mortar = Is(stones[0], UnitKind.Mortar),
+            Mortar = stones[0].Kind.Is(UnitKind.Mortar),
             Voussoirs = Some(count), Headers = Conversions.Present(courses.End - courses.From > 1, courses.End - courses.From),
         }, own.Map(unit => new LaidUnit(unit, ring, unit.Address.Place - start, unit.Address.Course - courses.From,
             own.Filter(other => other.Address.Place == unit.Address.Place && other.Address.Course > unit.Address.Course).Map(static other => other.Address.Course).Min(courses.End) - courses.From))
@@ -133,7 +131,7 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
         (double low, double high) = (boxes.Map(static box => box.Min.Y).Min(double.PositiveInfinity), boxes.Map(static box => box.Max.Y).Max(double.NegativeInfinity));
         (Complex from, Complex to) = side < 0 ? (new Complex(inner, low), new Complex(inner, high)) : (new Complex(inner, high), new Complex(inner, low));
         return ArcChain.Validated([CircularArc.Between(from, to)], Fit).Map(face => new LaidLine(new LayoutZone(face, new LayoutRing {
-            Crown = Some(UnitsNet.Length.FromMeters(boxes.Map(static box => box.Size.X).Max(0d) + joint)), Voussoirs = Some(rows.Count), Mortar = Is(rows[0], UnitKind.Mortar),
+            Crown = Some(UnitsNet.Length.FromMeters(boxes.Map(static box => box.Size.X).Max(0d) + joint)), Voussoirs = Some(rows.Count), Mortar = rows[0].Kind.Is(UnitKind.Mortar),
         }), rows.Map(static (block, row) => new LaidUnit(block, 0, row, 0, 1)).Strict()));
     }
 
@@ -171,14 +169,14 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
             (int headers, int seen) = (own.Headers.IfNone(1), Vector3d.CrossProduct(opening.X, opening.Y) * opening.Z > 0d ? own.Voussoirs.IfNone(1) - 1 - unit.Voussoir : unit.Voussoir);
             bool alone = (unit.From is not 0 && int.IsOddInteger(unit.From - seen)) || unit.To != int.Min(unit.From + (unit.From is 0 && int.IsOddInteger(seen) ? 1 : 2), headers);
             LaidUnit held = alone ? unit with { From = 0, To = 1 } : unit;
-            LaidLine line = Ringed(ring => alone ? ring with { Headers = None } : ring);
-            (_, _, double across, double through) = line.Cell(held);
-            double deep = stone.Depth.IfNone(opening.Value.Depth) + stone.Kind.Projection;
+            LaidLine line = alone ? Ringed(static ring => ring with { Headers = None }) : this;
+            (_, Complex direction, double across, double through) = line.Cell(held);
+            (double front, double back) = stone.Through(opening.Value.Depth);
             double wide = double.Max(across, shape.Face.Area / shape.Size.Length + Open);
             Placed<LayoutZone> face = Laid(through * Longer < shape.Size.Length ? shape.Size.Length + joint : through);
-            Vector3d upward = face.X * line.Cell(held).Outward.Real + face.Y * line.Cell(held).Outward.Imaginary;
+            Vector3d upward = face.X * direction.Real + face.Y * direction.Imaginary;
             return new WallSetting(face) {
-                Stone = Some(new WallStone(new Plane(At(shape.Middle), upward, Vector3d.CrossProduct(opening.Z, upward)), wide * opening.X.Length, Laid(double.Max(shape.Size.Length, deep) + joint))),
+                Stone = Some(new WallStone(new Plane(At(shape.Middle), upward, Vector3d.CrossProduct(opening.Z, upward)), wide * opening.X.Length, Laid(double.Max(shape.Size.Length, back - front) + joint))),
             };
 
             LaidLine Ringed(Func<LayoutRing, LayoutRing> change)
@@ -212,7 +210,7 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
     private const double Slack = 1e-6;
 
     internal Option<WallSetting> Setting(RhinoObject found, double joint)
-        => (LaidLine.Is(Unit, UnitKind.Mortar) ? Lip(joint) : Lines(joint).Choose(line => line.Around(Opening, Unit, Shape(found.Geometry), joint)).Head).Map(setting => setting with {
+        => (Unit.Kind.Is(UnitKind.Mortar) ? Lip(joint) : Lines(joint).Choose(line => line.Around(Opening, Unit, Shape(found.Geometry), joint)).Head).Map(setting => setting with {
             Wall = Some<PlacedObject>(Wall),
             Set = Some(Unit.Work),
             Sides = found.Geometry is Brep solid ? Seen(solid) : [],
@@ -243,6 +241,7 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
 
     private Seq<ComponentIndex> Seen(Brep solid) {
         (Plane front, double reach) = (Front, Unit.Size.Height / 2d * Opening.X.Length);
+        (double start, double end) = Unit.Through(Opening.Value.Depth);
         BoundingBox wall = Wall.Geometry.GetBoundingBox(front);
         Point3d middle = Opening.ToModel * new Point3d(Unit.Middle.Real, Unit.Middle.Imaginary, 0d);
         Seq<(MasonryOpening Opening, Transform Into, Seq<MasonryUnit> Units)> near = Beside.Choose(other => other.ToModel.TryGetInverse(out Transform into)
@@ -253,12 +252,14 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
         bool IsCovered(BrepFace face, double share) {
             (double u, double v) = (face.Domain(0).ParameterAt(share), face.Domain(1).ParameterAt(share));
             Point3d at = face.PointAt(u, v) + (face.OrientationIsReversed ? -reach : reach) * face.NormalAt(u, v);
-            return near.Exists(row => row.Units.Exists(unit => unit.Face.Contains(On(row.Into, at)))) || (Unit.Kind.Projection <= Slack && near.ForAll(row => !row.Opening.Outline.Contains(On(row.Into, at)))
+            return near.Exists(row => row.Units.Exists(unit => unit.Face.Contains(On(row.Into, at)))) || (start >= -Slack && near.ForAll(row => !row.Opening.Outline.Contains(On(row.Into, at)))
                 && front.RemapToPlaneSpace(at, out Point3d inside) && inside.X > wall.Min.X && inside.X < wall.Max.X && inside.Y > wall.Min.Y && inside.Y < wall.Max.Y);
         }
 
-        bool Covers(MasonryUnit unit, MasonryOpening opening)
-            => unit.Kind.Projection >= Unit.Kind.Projection - Slack && unit.Depth.IfNone(opening.Depth) >= Unit.Depth.IfNone(Opening.Value.Depth) - Slack;
+        bool Covers(MasonryUnit unit, MasonryOpening opening) {
+            (double from, double to) = unit.Through(opening.Depth);
+            return from <= start + Slack && to >= end - Slack;
+        }
 
         static Complex On(Transform into, Point3d at) {
             Point3d local = into * at;
@@ -310,7 +311,8 @@ internal static class WallArches {
             => openings.Filter(static opening => !opening.Value.Units.IsEmpty).Bind(opening => {
                 Func<double, Seq<LaidLine>> lines = memoUnsafe((double joint) => LaidLine.Of(opening.Value, joint));
                 return opening.Value.Units.Choose(unit => {
-                    Point3d at = opening.ToModel * new Point3d(unit.Face.Bounds.Center.X, unit.Face.Bounds.Center.Y, (unit.Depth.IfNone(opening.Value.Depth) - unit.Kind.Projection) / 2d);
+                    (double front, double back) = unit.Through(opening.Value.Depth);
+                    Point3d at = opening.ToModel * new Point3d(unit.Face.Bounds.Center.X, unit.Face.Bounds.Center.Y, (front + back) / 2d);
                     return toSeq(loose[unit.Address].Where(row => row.Box.Contains(at)).OrderBy(row => row.Box.Center.DistanceToSquared(at))).Head
                         .Map(row => (row.Id, Stone: new LaidStone(wall, opening, unit, openings, lines)));
                 });
