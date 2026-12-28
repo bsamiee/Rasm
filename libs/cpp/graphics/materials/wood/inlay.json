@@ -471,7 +471,7 @@
         },
         "khatam": {
             "synonyms": ["khatamkari", "Persian star marquetry", "Shiraz inlay"],
-            "source": "Rods as Wulff, The Traditional Crafts of Persia, pages 92 to 97, has a master of Shiraz build them: a core of light and dark, brass on its sides, red wood in its notches, six points of dark beads around a light one, bone between them, and brass foil around the rod. Beads of dark and light fill between two rods. The choice of each wood and the foil of 0.03 mm are estimates",
+            "source": "Rods as Wulff, The Traditional Crafts of Persia, pages 92 to 97, has a master of Shiraz build them: a core of light and dark, brass on its sides, red wood in its notches, six points of dark beads around a light one, bone between them, and brass foil around the rod. Beads of dark and light fill between two rods, and a pale sheet closes the strip along both edges. The choice of each wood, the foil of 0.03 mm and the sheet of 0.25 mm are estimates",
             "width": 0.09,
             "fields": {
                 "beads": {
@@ -562,6 +562,21 @@
                         ]
                     },
                     "with": [{ "stage": "material_alloy", "base": "brass" }]
+                },
+                {
+                    "stage": "material_mixture",
+                    "name": "sheet",
+                    "share": {
+                        "field": { "stage": "field_combination", "operation": "least", "first": { "stage": "material_piece_side", "base": "upper" }, "second": { "stage": "material_piece_side", "base": "lower" }, "share": 1.0 },
+                        "knots": [
+                            [0.00025, 1.0],
+                            [0.00025, 0.0]
+                        ]
+                    },
+                    "with": [
+                        { "stage": "material_sawing", "base": "quarter" },
+                        { "stage": "material_log", "base": "satinwood" }
+                    ]
                 },
                 { "stage": "material_paint", "base": "varnished" }
             ]
