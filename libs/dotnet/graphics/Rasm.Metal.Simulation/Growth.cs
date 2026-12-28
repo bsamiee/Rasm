@@ -21,7 +21,7 @@ public static class Growth {
             : Fault.Of(ImagingReason.Range, (height, crown, stem, clearStem));
     }
 
-    private static unsafe Fin<Seq<(Vector3, float, uint)>> Branches(float width, float baseHeight, float rise, float radius, int seed) {
+    private static unsafe Fin<Seq<(Vector3 Position, float Radius, uint Parent)>> Branches(float width, float baseHeight, float rise, float radius, int seed) {
         simulation_branch_parameters tree = NativeMethods.simulation_branch_parameters_tree;
         float scale = float.Max(width, rise) / tree.leader;
         tree.spacing *= scale;
@@ -44,9 +44,9 @@ public static class Growth {
         scheduling_refusal refusal = default;
         fixed (field_branch_station* stations = rows.Span) {
             nuint count = NativeMethods.simulation_branches_grow(&scene, &tree, stations, tree.most, &refusal);
-            Seq<(Vector3, float, uint)> trunk = baseHeight > 0f ? [(Vector3.Zero, radius, 0u)] : [];
+            Seq<(Vector3 Position, float Radius, uint Parent)> trunk = baseHeight > 0f ? [(Vector3.Zero, radius, 0u)] : [];
             return count is 0 ? refusal.Refused(nameof(Tree)) : trunk + toSeq(rows.Span[..(int)count].ToArray())
-                .Map(row => (row.position, row.radius, row.parent + (uint)trunk.Count)).Strict();
+                .Map(row => (Position: row.position, Radius: row.radius, Parent: row.parent + (uint)trunk.Count)).Strict();
         }
     }
 }
