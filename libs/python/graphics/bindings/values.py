@@ -188,9 +188,10 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             case Native(native=native):
                 return Ok((native,) if isinstance(native, int) and layout is not None and not member.pointer else native)
             case numpy.ndarray() if member.pointer:
-                kind = interface.scalars.get(member.type, value.dtype)
-                if not value.flags.c_contiguous or value.dtype != kind:
-                    return Error(Fault.of(Reason.OUTSIDE, place, value.dtype, member=f"an array of {kind} without gaps"))
+                rows, kind = value.dtype.fields, interface.scalars.get(member.type, value.dtype)
+                laid = rows is None or (layout is not None and {name: row[1] for name, row in rows.items()} == {field.name: field.offset for field in layout.fields})
+                if not value.flags.c_contiguous or value.dtype != kind or not laid:
+                    return Error(Fault.of(Reason.OUTSIDE, place, value.dtype, member=f"an array of {member.type} without gaps"))
                 element = msgspec.structs.replace(member, pointer=member.pointer - 1)
                 return Ok(value.ctypes.data_as(ctypes.c_void_p if member.type == "void" else ctypes.POINTER(self.types.native(element))))
             case Callable() if isinstance(value, Buffer):
