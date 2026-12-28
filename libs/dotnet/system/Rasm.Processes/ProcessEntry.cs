@@ -103,8 +103,7 @@ public static partial class ProcessEntry {
     }
 
     private static int Report(Error error, ProcessContext context, Activity? activity) {
-        activity?.SetStatus(ActivityStatusCode.Error, error.Message);
-        context.Logger.Failed(error, context.Name);
+        _ = error.Report(activity, context.Logger, member: context.Name);
         return 1;
     }
 

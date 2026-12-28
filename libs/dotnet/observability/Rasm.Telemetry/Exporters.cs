@@ -49,14 +49,15 @@ public static class Exporters {
             return new(disabled, propagator, [], [], [], rejections.Strict());
 
         Seq<SignalExporter> available = [.. exporters];
+        Option<string> otlp = available.Find(static exporter => exporter == OtlpExporter).Map(static exporter => exporter.Name);
+        bool endpoint = Stated(configuration, "OTEL_EXPORTER_OTLP_ENDPOINT").IsSome;
         (Seq<Action<TracerProviderBuilder>> traces, Seq<SettingRejection> traceRejections) = Read("TRACES", static item => item.Traces);
         (Seq<Action<MeterProviderBuilder>> metrics, Seq<SettingRejection> metricRejections) = Read("METRICS", static item => item.Metrics);
         (Seq<Action<LoggerProviderBuilder>> logs, Seq<SettingRejection> logRejections) = Read("LOGS", static item => item.Logs);
         return new(disabled, propagator, traces, metrics, logs, (rejections + traceRejections + metricRejections + logRejections).Strict());
 
         (Seq<Action<T>> Chosen, Seq<SettingRejection> Rejected) Read<T>(string signal, Func<SignalExporter, Option<Action<T>>> registration) {
-            Option<string> unset = (Stated(configuration, $"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") | Stated(configuration, "OTEL_EXPORTER_OTLP_ENDPOINT"))
-                .Bind(_ => available.Find(static exporter => exporter == OtlpExporter)).Map(static exporter => exporter.Name);
+            Option<string> unset = otlp.Filter(_ => endpoint || Stated(configuration, $"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT").IsSome);
             (Seq<Option<Action<T>>> selected, Seq<SettingRejection> rejected) = Select(configuration, $"OTEL_{signal}_EXPORTER",
                 () => HashMap<EqStringOrdinalIgnoreCase, string, Option<Action<T>>>()
                     .AddOrUpdateRange(available.Choose(exporter => registration(exporter).Map(apply => (exporter.Name, Some(apply)))))
