@@ -52,7 +52,7 @@
             "streaks": { "amount": 0.03, "width": 0.004, "length": 0.4, "angle": 1.570796 }
         },
         "risograph": {
-            "source": "sites.saic.edu EverythingRiso_2024.pdf and intranet.mcad.edu riso-info.pdf: register within a few millimeters between passes. Tracks of the feed tire by eye",
+            "source": "sites.saic.edu EverythingRiso_2024.pdf and intranet.mcad.edu riso-info.pdf: register within a few millimeters between passes. riso-info.pdf and web.faa.illinois.edu riso_print_guide.pdf: path of the feed tire 1 inch wide, down the middle. Its circumference and lift by eye",
             "film": 4e-6,
             "roughness": 0.9,
             "spread": 8e-6,
