@@ -25,6 +25,7 @@ typedef enum imaging_paint_limit : uint32_t {
     imaging_paint_limit_rounds = 6U,
     imaging_paint_limit_drawings = 16U,
     imaging_paint_limit_brushes MEANING("Brushes that paint from the picture whose strokes a clip keeps, or a caller hands over") = 16U,
+    imaging_paint_limit_media = 8U,
     imaging_paint_limit_reach MEANING("Cells to each side whose strokes can cross a point. A painting starts with a stroke in one cell of four") = 6U,
     imaging_paint_limit_margin MEANING("Cells of strokes outside the sheet") = 2U
 } imaging_paint_limit;
@@ -74,6 +75,11 @@ typedef struct SUBJECT(pattern) imaging_paint_water {
     float fall PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction downhill on the sheet, from the right toward the bottom") USUAL(-3.1415927F, 3.1415927F);
     uint32_t seed SEED("Draw of the ways water takes");
 } imaging_paint_water;
+
+typedef struct SUBJECT(color) imaging_paint_medium {
+    imaging_paint_palette palette;
+    imaging_paint_water water MEANING("How the water of its washes runs and dries, or how stiff the paint is");
+} imaging_paint_medium;
 
 typedef struct imaging_paint_round {
     float cell MEANING("Side of a cell of the grid, meters");
@@ -150,6 +156,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_step_kind
 typedef struct SUBJECT(form) imaging_paint_step {
     imaging_paint_step_kind kind;
     uint32_t drawing PARAMETER(parameter_unit_one, 0, imaging_paint_limit_drawings, "Drawn stroke it follows, counted from 1. 0 follows the picture, or covers the sheet where there is none");
+    uint32_t medium PARAMETER(parameter_unit_one,
+        0,
+        imaging_paint_limit_media - 1U,
+        "Medium it is painted in, by its place in the list from 0. A step in another palette than the one before lays its paint over the dry painting, out of reach of its water");
     float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the paint then runs before the next step. Past the time it takes to dry, it is dry. A glaze is dry already");
     imaging_paint_wash wash;
     imaging_paint_brush brush;
@@ -162,7 +172,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
     MEANING("The painting after the last step, for a caller who paints on. Planes of floating pigment, of settled pigment, then height, water and wet share, in micrometers, and the roughness "
             "of what is dry below"),
     imaging_paint_role_ground MEANING("What is dry below it, as reflectance seen in air in eight bands on two planes"),
-    imaging_paint_role_painted_before MEANING("A painting to go on from, by the same palette, or by any other where its last step was a glaze"),
+    imaging_paint_role_painted_before MEANING("A painting to go on from, with as many planes as the medium it was left in gives it. It comes with its ground"),
     imaging_paint_role_ground_before,
     imaging_paint_role_picture MEANING("Picture to paint from, premultiplied linear Rec.709"),
     imaging_paint_role_relief MEANING("Height of the bare sheet over the painting in meters, as a formed sheet or a print gives it, or the prepared picture its tooth repeats"),
@@ -172,8 +182,8 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
     MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. A stroke begins and ends there, and a wash stops"),
     imaging_paint_role_form MEANING("Direction of form as a structure tensor, for strokes that turn along another form than that of the picture"),
     imaging_paint_role_air MEANING("Air over the wet sheet, meters per second to the right and down"),
-    imaging_paint_role_motion MEANING("Motion that carries the strokes of the frame before"),
-    imaging_paint_role_mixtures MEANING("Films of pigment for each color of the picture"),
+    imaging_paint_role_motion MEANING("Motion that carries the strokes of the frame before, which the stream of the run keeps. Without a stream every frame lays them anew"),
+    imaging_paint_role_mixtures MEANING("Films of pigment for each color of the picture, by the palette of a medium"),
     imaging_paint_role_drawings
     MEANING("First of the drawn strokes. Each takes two roles: what it leaves (micrometers of pigment, micrometers of water, load, coverage), then its contact (meters along, "
             "place across from -1 to 1, pressure, heading in radians). After the last of them come the strokes of each brush that paints from the picture, one role each, a texel for a stroke: "
@@ -184,19 +194,21 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
 static_assert(sizeof(imaging_paint_pigment) == sizeof(metal_pigment) + 16U && sizeof(imaging_paint_palette) == 8U * sizeof(imaging_paint_pigment) + 16U && alignof(imaging_paint_palette) == 4U);
 static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(paper_tooth) && sizeof(imaging_paint_water) == 36U && sizeof(imaging_paint_round) == 20U && sizeof(imaging_paint_wash) == 68U
               && sizeof(imaging_paint_brush) == 188U);
-static_assert(sizeof(imaging_paint_step) == 12U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) && alignof(imaging_paint_step) == 4U);
+static_assert(sizeof(imaging_paint_medium) == sizeof(imaging_paint_palette) + sizeof(imaging_paint_water)
+              && sizeof(imaging_paint_step) == 16U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) && alignof(imaging_paint_step) == 4U);
 static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings + imaging_paint_limit_brushes <= 64U);
 
 #ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(form) imaging_paint_work {
-    imaging_paint_palette palette;
     imaging_paint_sheet sheet;
-    imaging_paint_water water;
     Sheet_light light MEANING("Lamp over the finished sheet, all ambient for its color alone");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deepest water still on a painting it goes on from");
+    uint32_t before PARAMETER(parameter_unit_one, 0, imaging_paint_limit_media - 1U, "Medium that painting was left in, by its place in the list from 0");
     float interval SUPPLIED("Seconds since the frame before, for strokes that stay on what moves");
     motion_field motion SUPPLIED("What the picture of motion holds");
+    const imaging_paint_medium* _Nullable media MEANING("Paints it is made with");
+    uint32_t medium_count;
     const imaging_paint_step* _Nullable steps MEANING("What is done to the sheet, in order");
     uint32_t step_count;
 } imaging_paint_work;

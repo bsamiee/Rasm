@@ -36,7 +36,7 @@ private let hatchings = [2, 6].map { count in
 }
 
 private let watercolor = EffectCase(
-    Painting(layers: [ImagePainting(palette: .watercolor, sheet: .coldPressed, water: .watercolor, steps: [.washed])]), answer: changes(light: 0.5...2.03, detail: 0.02...1.5, touched: 0.95...1, balance: 0.1...1.6))
+    Painting(painting: ImagePainting(sheet: .coldPressed, layers: [.init(medium: .watercolor, steps: [.washed])])), answer: changes(light: 0.5...2.03, detail: 0.02...1.5, touched: 0.95...1, balance: 0.1...1.6))
 
 private let stipples = [1_024, 8_192].map { dots in
     EffectCase(
