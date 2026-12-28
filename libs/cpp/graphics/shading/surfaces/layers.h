@@ -802,22 +802,21 @@ struct Over_lobes {
         template <typename Response>
         [[gnu::always_inline]] auto received(const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
             const float3 normal = over.top.frame[2];
-            const float index = over.index;
             const bool rises = metal::dot(lobe.axis, normal) > 0.0F;
             const auto leaving = [&] {
-                const float cosine = refraction_cosine(lobe.cosine, 1.0F / (lobe.index * index));
-                return (1.0F - over.top.lobe.trapped(metal::min(lobe.index * lobe.facets, 1.0F), cosine)) * over.top.passed(index, cosine);
+                const float cosine = refraction_cosine(lobe.cosine, 1.0F / (lobe.index * over.index));
+                return (1.0F - over.top.lobe.trapped(metal::min(lobe.index * lobe.facets, 1.0F), cosine)) * over.top.passed(over.index, cosine);
             };
             const float3 usual = !rises ? float3(1.0F) : lobe.diffuse ? over.outward : leaving();
             const auto entering = [&](const Incidence at) {
                 const auto crossed = [&] {
-                    const float3 inside = lobe.diffuse ? refracted(at.outside, normal, index) : at.inside;
-                    return over.crossing(at.outside * over.top.frame) * (lobe.diffuse ? 1.0F / (index * index) : 1.0F) * response.value(with<&Incidence::inside>(at, inside));
+                    const float3 inside = lobe.diffuse ? refracted(at.outside, normal, over.index) : at.inside;
+                    return over.crossing(at.outside * over.top.frame) * (lobe.diffuse ? 1.0F / (over.index * over.index) : 1.0F) * response.value(with<&Incidence::inside>(at, inside));
                 };
                 return rises ? crossed() : response.value(at);
             };
             const Received beyond = around.received(
-                rises && !lobe.diffuse ? lobe.immersed(normal, index) : lobe, Light_response{usual * response.color, entering, response.metamerism, response.fewest, response.flashing}, body);
+                rises && !lobe.diffuse ? lobe.immersed(normal, over.index) : lobe, Light_response{usual * response.color, entering, response.metamerism, response.fewest, response.flashing}, body);
             return {beyond.radiance, usual.b * beyond.glow};
         }
     };
