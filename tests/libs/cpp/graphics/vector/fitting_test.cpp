@@ -25,7 +25,6 @@ constexpr double rate = 240;
 constexpr double shake = 0.4;
 
 struct Hand_record {
-    std::vector<packed_float2> points{};
     std::vector<vector_pen_sample> samples{};
 
     static auto of(std::size_t count, auto way) -> Hand_record {
@@ -33,8 +32,7 @@ struct Hand_record {
         std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
             const auto time = static_cast<double>(index) / rate;
             const simd_double2 at = way(static_cast<double>(index)) + shake * simd_double2{std::sin(61 * time + 1), std::sin(73 * time)};
-            made.points.push_back({static_cast<float>(at.x), static_cast<float>(at.y)});
-            made.samples.push_back({.distance = 0, .pressure = 0.5F, .altitude = 1, .azimuth = 0, .roll = 0, .time = static_cast<float>(time), .values = {0, 0, 0, 0}});
+            made.samples.push_back({.place = {static_cast<float>(at.x), static_cast<float>(at.y)}, .pressure = 0.5F, .altitude = 1, .time = static_cast<float>(time)});
         });
         return made;
     }
@@ -63,7 +61,7 @@ struct Stored_paths {
 };
 
 auto fitted(const Hand_record& hand, const vector_smoothing& smoothing) -> Stored_paths {
-    return Stored_paths::of([&](void* storage, std::size_t size) { return vector_paths_fit(hand.points.data(), hand.samples.data(), hand.points.size(), &smoothing, storage, size, nullptr); });
+    return Stored_paths::of([&](void* storage, std::size_t size) { return vector_paths_fit(hand.samples.data(), hand.samples.size(), &smoothing, storage, size, nullptr); });
 }
 
 auto drawn_by_hand(std::span<const vector_verb> verbs, std::span<const packed_float2> points, std::span<const float> weights, vector_hand hand) -> Stored_paths {
