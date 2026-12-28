@@ -13,6 +13,7 @@
 #include "clouds.h"
 #include "ephemeris.h"
 #include "fog.h"
+#include "graphics/effects/volumes/lit_scene.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/light/sources.h"
 #include "stars.h"
@@ -34,7 +35,7 @@ typedef enum __attribute__((enum_extensibility(open))) effect_sky_role : uint32_
     effect_sky_role_transmission MEANING("Share of the scene's light that passes the air"),
     effect_sky_role_distances MEANING("Mean distance that light comes from in meters, and the mean of its square"),
     effect_sky_role_sunlight MEANING("Share that reaches each surface past the clouds of the lamp effect_sky_lights_read gives for the body that shines strongest on the eye, the moon at night. "
-                                     "The level takes it where that lies before the surfaces or none stand"),
+                                     "The level takes it where that lies before the surfaces or none stand. Alpha is the rain that falls there from the clouds, in millimeters an hour"),
     effect_sky_role_air_depth MEANING("Light lost from a height toward an angle"),
     effect_sky_role_air_scattering MEANING("Light the air sends on many times, by height and angle to a body"),
     effect_sky_role_light MEANING("Light of the clear sky in every direction, without the bodies themselves. sky_light reads it"),
@@ -47,7 +48,10 @@ typedef enum __attribute__((enum_extensibility(open))) effect_sky_role : uint32_
         + effect_sky_most_bodies,
     effect_sky_role_clouds MEANING("The clouds behind the air in front of them, premultiplied and linear"),
     effect_sky_role_cloud_textures
-    MEANING("First of the eight textures that decks, fogs and the fields they follow name by number, counted from 1, which the caller gives. The 34 roles past them hold what the clouds prepare")
+    MEANING("First of the eight textures that decks, fogs and the fields they follow name by number, counted from 1, which the caller gives. The 34 roles past them hold what the clouds prepare"),
+    effect_sky_role_lights MEANING("metal_light rows of effect_sky_lights_read, dimmed by the clouds that stand between each body and the eye") = effect_sky_role_cloud_textures + 42,
+    effect_sky_role_shade
+    MEANING("Depth of the scene drawn from a body, which the caller gives with effect_sky_scene.shade. Buildings and hills then cut shafts into the light of the air and shade the ground")
 } effect_sky_role;
 
 #ifndef __METAL_VERSION__
@@ -71,6 +75,8 @@ typedef struct effect_sky_scene {
     const effect_cloud_drawing* _Nullable clouds MEANING("Decks of cloud, null for a clear sky");
     const effect_sky_fog* _Nullable fogs;
     const effect_sky_night* _Nullable night MEANING("Stars and the light between them, drawn while no sun is up. Null for none");
+    const effect_volume_shade* _Nullable shade
+        MEANING("Camera that drew the depth of effect_sky_role_shade, its lamp the place of the body it looks from. Null for none. Shafts want as many samples as streets they cross");
 } effect_sky_scene;
 
 #endif
@@ -87,7 +93,7 @@ static_assert(sizeof(effect_sky_lens) == 16U + sizeof(shading_camera_view) && al
 
 #ifndef __METAL_VERSION__
 
-static_assert(sizeof(effect_sky_scene) == 992U + sizeof(shading_camera_view) && alignof(effect_sky_scene) == 8U && __builtin_offsetof(effect_sky_scene, view) == 944U);
+static_assert(sizeof(effect_sky_scene) == 1000U + sizeof(shading_camera_view) && alignof(effect_sky_scene) == 8U && __builtin_offsetof(effect_sky_scene, view) == 944U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

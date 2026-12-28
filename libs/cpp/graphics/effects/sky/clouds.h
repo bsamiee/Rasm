@@ -22,7 +22,8 @@ enum {
     effect_cloud_most_lamps = 16,
     effect_cloud_most_stations = 256,
     effect_cloud_most_textures = 8,
-    effect_cloud_most_cells = 512
+    effect_cloud_most_cells = 512,
+    effect_cloud_most_averaged = 64
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -273,9 +274,13 @@ typedef struct SUBJECT(form) effect_cloud_drawing {
     float interval SUPPLIED("Seconds since the picture before, 0 for a picture of its own");
     float half_life PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which half of an earlier picture is forgotten, 0 for a picture of its own") USUAL(0.0F, 0.2F) SUBJECT(quality);
     float deviations PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Deviations an earlier pixel may lie from its neighbors now") USUAL(1.0F, 2.0F) SUBJECT(quality);
+    uint32_t averaged PARAMETER(
+        parameter_unit_one, 0, effect_cloud_most_averaged, "Drawings with samples of their own whose mean a picture of its own shows, so a still holds no noise. 0 and 1 for one") USUAL(1, 16)
+        SUBJECT(quality);
+    uint32_t reserved;
 } effect_cloud_drawing;
 
-static_assert(sizeof(effect_cloud_drawing) == 80U && alignof(effect_cloud_drawing) == 8U && sizeof(effect_cloud_following) == 24U);
+static_assert(sizeof(effect_cloud_drawing) == 88U && alignof(effect_cloud_drawing) == 8U && sizeof(effect_cloud_following) == 24U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

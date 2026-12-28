@@ -47,6 +47,10 @@ public import ShadingLayout
         public var camera: Camera
         public var lamp: Int = 0
         public var bias: Float = 0.01
+
+        internal func record(over depth: any MTLTexture) throws(RenderingError) -> effect_volume_shade {
+            effect_volume_shade(view: try camera.placed(width: depth.width, height: depth.height), lamp: UInt32(clamping: lamp), bias: bias)
+        }
     }
 
     @Init(label: "_") public var volumes: [Volume]
@@ -101,9 +105,7 @@ public import ShadingLayout
                 effect_volume_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, .texture(texture)) }
             }
         }
-        let views = try zip(shades, depths).map { shade, depth throws(RenderingError) in
-            effect_volume_shade(view: try shade.camera.placed(width: depth.width, height: depth.height), lamp: UInt32(clamping: shade.lamp), bias: shade.bias).held
-        }
+        let views = try zip(shades, depths).map { shade, depth throws(RenderingError) in try shade.record(over: depth).held }
         let reading = given.merging(numbered) { given, _ in given }
         return Pass.Plan(size: size, reading: reading, writing: writing, making: making, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
             let arena = RecordArena()
