@@ -36,8 +36,8 @@ typedef struct SUBJECT(pattern) material_terrazzo_mix {
 #ifdef __METAL_VERSION__
     auto fits(const Unit_identity panel) const -> bool { return !figure.stated() && (kind == 0U || kind == panel.kind) && (lot == 0U || lot == panel.lot); }
 
-    auto drawn(const Surface_state held, const Unit_identity beneath, const float width) const -> Surface_state;
-    auto filled(const Surface_state bed, const Dual<2> border) const -> Surface_state;
+    auto drawn(const Surface_state& held, const Unit_identity beneath, const float width) const -> Surface_state;
+    auto filled(const Surface_state& bed, const Dual<2> border) const -> Surface_state;
 #endif
 } material_terrazzo_mix;
 
@@ -50,7 +50,7 @@ typedef struct material_terrazzo_strip {
 #ifdef __METAL_VERSION__
     auto fits(const uint between, const uint2 kinds) const -> bool { return (joint == 0U || joint == between) && (kind == 0U || metal::any(kinds == kind)); }
 
-    auto standing(const Surface_state bed, const float around) const -> Surface_state;
+    auto standing(const Surface_state& bed, const float around) const -> Surface_state;
 #endif
 } material_terrazzo_strip;
 
@@ -86,14 +86,14 @@ struct Terrazzo_floor {
 
 // --- [MIX]
 
-[[gnu::always_inline]] inline auto material_terrazzo_mix::drawn(const Surface_state held, const Unit_identity beneath, const float width) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_terrazzo_mix::drawn(const Surface_state& held, const Unit_identity beneath, const float width) const -> Surface_state {
     const uint element = metal::max(branch(chips.packing.seed, kind), 1U);
     const Surface_unit piece{.own = {element, element, kind, lot}, .neighbor = beneath, .within = held.stock * wall_axes};
     return held.with<&Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::gap_depth, &Surface_state::element, &Surface_state::lot, &Surface_state::unit>(
         figure.edge(held.site) + 0.5F * width, held.height, Dual<2>(width), 0.0F, element, lot, piece);
 }
 
-[[gnu::always_inline]] inline auto material_terrazzo_mix::filled(const Surface_state bed, const Dual<2> border) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_terrazzo_mix::filled(const Surface_state& bed, const Dual<2> border) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const auto poured = [&]() __attribute__((always_inline)) {
             const Packed holes = air.volume > 0.0F ? air.pores(bed.stock) : Packed{};
@@ -128,7 +128,7 @@ struct Terrazzo_floor {
 
 // --- [FLOOR]
 
-[[gnu::always_inline]] inline auto material_terrazzo_strip::standing(const Surface_state bed, const float around) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_terrazzo_strip::standing(const Surface_state& bed, const float around) const -> Surface_state {
     return bed.with<&Surface_state::surface,
         &Surface_state::color_ior,
         &Surface_state::soaked,
@@ -150,11 +150,11 @@ struct Terrazzo_floor {
     const uint pointing = slabs && !divided ? row_where(mixes, [&](const uint at) { return at > paving && mixes.first[at].matrix.body.stated() && mixes.first[at].fits(own); }) : mixes.count;
 
     const auto parted = [](const Surface_state& bed) __attribute__((always_inline)) { return bed.with<&Surface_state::pieces>(bed.pieces.parted(bed.unit.piece(bed.edge))); };
-    const auto dated = [&](const uint mix, const Dual<2> edge, const Surface_state face) __attribute__((always_inline)) {
+    const auto dated = [&](const uint mix, const Dual<2> edge, const Surface_state& face) __attribute__((always_inline)) {
         const float age = mix < mixes.count ? mixes.first[mix].age : 0.0F;
         return face.with<&Surface_state::edge, &Surface_state::age>(edge, age > 0.0F ? metal::min(age, held.age) : held.age);
     };
-    const auto barred = [&](const uint strip, const uint mix, const Surface_state piece) __attribute__((always_inline)) {
+    const auto barred = [&](const uint strip, const uint mix, const Surface_state& piece) __attribute__((always_inline)) {
         const auto firm = [&] {
             const material_terrazzo_mix beside = mixes.first[mix];
             return beside.chips.hardness(beside.matrix.body.resistance(held.hardness).value);
@@ -187,7 +187,7 @@ struct Terrazzo_floor {
 
     const Dual<2> area = unit_coverage(panel.edge);
     const Dual<2> joint = panel.gap.value > 0.0F ? figured.bare * (1.0F - area) : Dual<2>();
-    const auto laid = [&](const uint mix, const Surface_state bed) __attribute__((always_inline)) {
+    const auto laid = [&](const uint mix, const Surface_state& bed) __attribute__((always_inline)) {
         const auto poured = [&]() __attribute__((always_inline)) {
             const material_terrazzo_mix mixed = mixes.first[mix];
             return dated(mix, panel.edge, mixed.filled(bed, max(bed.edge, figured.border)));

@@ -66,6 +66,7 @@
         "hosed": { "source": "Wash of 2 to 4 mm for stone of 8 to 12 mm in the HEBAU table", "recess": 0.003, "fillet": 0.0008, "hold": 0.3, "hold_spread": 0.1 }
     },
     "material_terrazzo_mix": {
+        "marble_slivers": {"base": "black_resin_mix", "source": "NTMA numbers 1 and 2. Narrow broken pieces of light marble in black resin. Aspect ratio and dose are estimates.", "chips": {"packing": {"grading": "chips_1_2", "shape": {"base": "crushed", "elongation": 0.33, "flatness": 0.25}}, "parts": [{"name": "white", "kind": "botticino", "share": 1.0}]}},
         "cement_mix": { "source": "Bubbles and hold of the chips estimated", "matrix": "white_terrazzo_paste", "chips": { "packing": "rolled_chips" }, "air": "pinholes", "exposure": { "hold_spread": 0.02 } },
         "standard_marble_mix": {
             "base": "cement_mix",
