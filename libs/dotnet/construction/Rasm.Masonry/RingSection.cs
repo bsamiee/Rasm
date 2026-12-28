@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
-using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
@@ -14,7 +13,7 @@ namespace Rasm.Masonry;
 
 [Description("A ring of stones on an arch, its lengths as shares of the clear span. Stations run along the soffit, 0 at the left foot, 1 at the crown and 2 at the right foot")]
 public sealed class RingSection {
-    private const double Drawn = 1e-5;
+    internal const double Drawn = 1e-5;
 
     private sealed record OuterEdge(Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks);
 
@@ -63,7 +62,7 @@ public sealed class RingSection {
         _crownCut = new(ResolveCrownCut);
         _sections = new(() => toSeq((ProfileLine.Sampling(0d, 2d, Profile.Bedding) + Beds).Distinct().Order()).Map(at => (At: at, Joint: Across(at))).Strict());
         _stones = new(() => Spans.Map((_, stone) => Stone(stone, Drawn)).Strict());
-        _roof = new(() => RoofBetween(0d, 2d));
+        _roof = new(() => RoofParts.Bind(part => Extrados(part.From, part.To, part.Raised)).Strict());
     }
 
     private Func<double, double> FoilCuts(ArcChain arcs) {
@@ -263,16 +262,14 @@ public sealed class RingSection {
 
     public Complex Outer(double along, double raised = 0d) => Rim(raised).At(RimStation(along, raised));
 
-    [Description("Points along the back of the ring between two stations of the soffit")]
-    public Seq<Complex> Extrados(double from, double to, double raised = 0d) {
+    private Seq<ArcVertex> Back(double from, double to, double raised, double tolerance) {
         OuterEdge rim = Rim(raised);
-        double end = RimStation(to, raised);
-        Seq<double> stops = ProfileLine.Broken(RimStation(from, raised), end, rim.Breaks);
-        return stops.Zip(stops.Tail).Bind(pair => {
-            int divisions = rim.End > 2d && pair.First is >= 1d and < 3d ? 12 : int.Max(2, (int)double.Ceiling((pair.Second - pair.First) * 72d));
-            return toSeq(Generate.LinearSpaced(divisions + 1, pair.First, pair.Second)).Init;
-        }).Add(end).Map(rim.At).Strict();
+        return ArcPolygon.Traced(rim.At, ProfileLine.Broken(from, to, rim.Breaks), tolerance);
     }
+
+    [Description("The back of the ring between two stations of the soffit, as the line it is drawn by")]
+    public Seq<Complex> Extrados(double from, double to, double raised = 0d)
+        => ArcPolygon.Flattened(Back(RimStation(to, raised), RimStation(from, raised), raised, Drawn), Drawn).Rev().Strict();
 
     // --- [OUTLINES]
 
@@ -296,13 +293,6 @@ public sealed class RingSection {
 
     [Description("The back of the ring from foot to foot, up and over a raised keystone")]
     public Seq<Complex> Roof => _roof.Value;
-
-    internal Seq<Complex> RoofBetween(double start, double end)
-        => RoofParts.Bind(part => {
-            double from = double.Max(start, part.From);
-            double to = double.Min(end, part.To);
-            return from < to ? Extrados(from, to, part.Raised) : [];
-        }).Strict();
 
     public Seq<Complex> Outline(double floor) {
         Seq<Complex> jamb = floor < 0d ? [JambAt(floor), new(ArchProfile.Foot.Real, floor)] : [];
@@ -383,11 +373,6 @@ public sealed class RingSection {
             return MasonryUnit.Of(UnitKind.Jamb, new UnitAddress(side, row - rows),
                 new ArcPolygon(corners.Map(at => new ArcVertex(side < 0 ? at : -Complex.Conjugate(at))).Strict()), Complex.One);
         }).Strict();
-    }
-
-    private Seq<ArcVertex> Back(double from, double to, double raised, double tolerance) {
-        OuterEdge rim = Rim(raised);
-        return ArcPolygon.Traced(rim.At, ProfileLine.Broken(from, to, rim.Breaks), tolerance);
     }
 
     // --- [STABILITY]

@@ -12,12 +12,11 @@ public sealed record WallLoad(Seq<(double At, double Height, double Depth)> Stat
     public static WallLoad Uniform(double height, double depth = 1d) => new([(0d, height, depth)]);
 
     internal Fin<Seq<Seq<Load>>> Over(RingSection section, Complex gravity) {
-        Seq<Seq<Complex>> edges = section.Beds.Zip(section.Beds.Tail, (start, end) => section.RoofBetween(start, end)).Strict();
-        Seq<Option<Complex>> joints = edges.Zip(edges.Skip(1), static (left, right) =>
+        Seq<Seq<Complex>> backs = section.Stones.Map(static stone => stone.Outlines(RingSection.Drawn).Extrados).Strict();
+        Seq<Option<Complex>> joints = backs.Zip(backs.Skip(1), static (left, right) =>
             from end in left.Last from start in right.Head select (end + start) / 2d).Strict();
-        Seq<Seq<Complex>> roofs = edges.Zip(Option<Complex>.None.Cons(joints).Zip(joints.Add(None)), (edge, ends) =>
-            (ends.First.ToSeq() + edge + ends.Second.ToSeq()).Strict()).Strict();
-        return Load.Fill(roofs, Stations, 1d, gravity);
+        return Load.Fill(backs.Zip(Option<Complex>.None.Cons(joints).Zip(joints.Add(None)), static (back, ends) =>
+            (ends.First.ToSeq() + back + ends.Second.ToSeq()).Strict()).Strict(), Stations, 1d, gravity);
     }
 }
 

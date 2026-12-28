@@ -47,9 +47,9 @@ public sealed class RingSectionTests {
                 double thickness = 0.1 + raised;
                 double peak = corner == ArcCorner.Round ? double.Sqrt(3d) / 2d + thickness : double.Sqrt(double.Pow(1d + thickness, 2d) - 0.25);
                 Assert.Equal(peak, section.Outer(1d, raised).Imaginary, 1e-9);
-                Assert.Equal(peak, section.Extrados(0.9, 1.1, raised).Max(static at => at.Imaginary), 1e-9);
+                Assert.Equal(peak, section.Extrados(0.9, 1.1, raised).Max(static at => at.Imaginary), 2e-5);
                 if (raised > 0d)
-                    Assert.Equal(peak, section.Outline(0d).Max(static at => at.Imaginary), 1e-9);
+                    Assert.Equal(peak, section.Outline(0d).Max(static at => at.Imaginary), 2e-5);
             });
         });
     }
