@@ -3,14 +3,11 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -43,27 +40,6 @@ struct Geometry_output {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [REPORTS]
-
-template <typename Report>
-    requires std::is_trivially_copyable_v<Report>
-auto cleared(Report* _Nullable slot [[clang::lifetimebound]], std::type_identity_t<Report> blank = {}) noexcept -> std::optional<Report&> {
-    const auto held = data::outcomes::borrowed(slot);
-    std::ranges::for_each(held, [&blank](Report& report) noexcept { report = blank; });
-    return held;
-}
-
-template <typename Step>
-auto naming(std::int32_t& refused [[clang::lifetimebound]], Step step) {
-    return [&refused, step = std::move(step), next = std::int32_t{}](auto&& row) mutable {
-        const auto at = next++;
-        return std::invoke(step, std::forward<decltype(row)>(row)).transform_error([&refused, at](values::Rhino_error cause) {
-            refused = at;
-            return cause;
-        });
-    };
-}
 
 // --- [PIECES]
 

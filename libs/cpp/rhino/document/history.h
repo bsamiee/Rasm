@@ -77,7 +77,7 @@ typedef struct rhino_history_record {
 
 [[gnu::nothrow]] rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t value_id, rhino_rows values);
 
-[[gnu::nothrow]] rhino_status rhino_history_values_write(CRhinoHistory* history, rhino_history_value_kind kind, int32_t value_id, const void* _Nullable values, size_t count);
+[[gnu::nothrow]] rhino_status rhino_history_values_write(CRhinoHistory* history, rhino_history_value_kind kind, int32_t value_id, const void* _Nullable values, size_t count, int32_t* refused);
 
 [[gnu::nothrow]] rhino_status rhino_history_relation_read(rhino_object object, rhino_uuid other, rhino_history_relation* relation);
 

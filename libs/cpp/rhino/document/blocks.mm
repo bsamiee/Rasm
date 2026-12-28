@@ -28,6 +28,7 @@
 #include "rhino/text.hpp"
 
 using data::outcomes::borrowed;
+using data::outcomes::fold;
 using data::outcomes::traverse;
 
 namespace rhino::document {
@@ -94,13 +95,8 @@ auto definition_index(const CRhinoInstanceDefinitionTable& table, rhino_uuid id)
     return found >= 0 ? std::expected<int, values::Rhino_error>{found} : std::unexpected{values::Rhino_error::missing};
 }
 
-auto reference_settings(const CRhinoInstanceDefinition& definition, std::span<const rhino_uuid> path) -> std::optional<const ON_ReferencedComponentSettings&> {
-    return std::ranges::fold_left(path, borrowed(definition.LinkedIdefReferenceComponentSettings()), [](auto parent, rhino_uuid id) static {
-        return parent.and_then([id](const ON_ReferencedComponentSettings& held) { return borrowed(held.NestedLinkedIdefSettings(std::bit_cast<ON_UUID>(id))); });
-    });
-}
-
-auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino_uuid id, values::Text_rows& texts) -> std::expected<std::vector<rhino_linked_layer>, values::Rhino_error> {
+auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino_uuid id, values::Text_rows& texts, std::int32_t& refused)
+    -> std::expected<std::vector<rhino_linked_layer>, values::Rhino_error> {
     const auto& table = doc.m_instance_definition_table;
     return definition_index(table, id).and_then([&table](int index) { return values::present(table[index], values::Rhino_error::missing); }).and_then([&](const CRhinoInstanceDefinition& definition) {
         const auto read = [&](const ON_ReferencedComponentSettings& settings) {
@@ -124,8 +120,14 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
                     settings_of(doc, current, texts));
             });
         };
-        const auto settings = reference_settings(definition, path);
-        return !settings && path.empty() ? std::expected<std::vector<rhino_linked_layer>, values::Rhino_error>{std::in_place} : values::present(settings, values::Rhino_error::missing).and_then(read);
+        const auto nested = [](const ON_ReferencedComponentSettings& parent, const rhino_uuid& child) static {
+            return values::present(parent.NestedLinkedIdefSettings(std::bit_cast<ON_UUID>(child)), values::Rhino_error::missing);
+        };
+        const auto root = borrowed(definition.LinkedIdefReferenceComponentSettings());
+        return !root && path.empty() ? std::expected<std::vector<rhino_linked_layer>, values::Rhino_error>{std::in_place}
+                                     : values::present(root, values::Rhino_error::missing)
+                                           .and_then([&](const ON_ReferencedComponentSettings& held) { return fold(path, std::cref(held), values::naming(refused, nested)); })
+                                           .and_then(read);
     });
 }
 
@@ -138,15 +140,15 @@ auto edit_definition(std::uint32_t document, rhino_uuid definition, const rhino_
 
 }
 
-extern "C" rhino_status rhino_block_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers) noexcept {
+extern "C" rhino_status rhino_block_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers, int32_t* refused) noexcept {
     return values::boundary(
-        [=](const rhino_rows& receiver) {
+        [=](const rhino_rows& receiver, std::int32_t& named) {
             values::Text_rows texts;
-            return values::build_from(std::bind_back(linked_layers, definition, std::ref(texts)), document_at(document), values::elements_of(nested, count)).transform([&receiver](const auto& rows) {
-                values::deliver(receiver, rows);
-            });
+            return values::build_from(std::bind_back(linked_layers, definition, std::ref(texts), std::ref(named)), document_at(document), values::elements_of(nested, count))
+                .transform([&receiver](const auto& rows) { values::deliver(receiver, rows); });
         },
-        values::receiver_of(layers));
+        values::receiver_of(layers),
+        values::cleared(refused, -1));
 }
 
 extern "C" rhino_status rhino_block_promote(uint32_t document, rhino_uuid definition, rhino_text name) noexcept {

@@ -114,7 +114,7 @@ typedef struct rhino_dimension_display {
 
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_read(const ON_Geometry* annotation, rhino_rows runs);
 
-[[gnu::nothrow]] rhino_status rhino_annotation_runs_write(ON_Geometry* annotation, const rhino_text_run* _Nullable runs, size_t count);
+[[gnu::nothrow]] rhino_status rhino_annotation_runs_write(ON_Geometry* annotation, const rhino_text_run* _Nullable runs, size_t count, int32_t* refused);
 
 [[gnu::nothrow]] rhino_status rhino_dimension_display_read(const ON_Geometry* dimension, const ON_DimStyle* style, double scale, rhino_dimension_display* display);
 

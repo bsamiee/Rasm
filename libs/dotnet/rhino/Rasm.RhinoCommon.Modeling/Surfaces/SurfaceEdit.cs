@@ -261,7 +261,7 @@ public sealed record FaceBend(params Seq<FaceBendConstraint> Constraints) : ISin
         => from token in cancelToken
            from lowered in IO.lift(() => Calls.Each(Constraints, static (constraint, index) => constraint.Lowered(index)))
            from bent in Operations.Abandonable((Seq<GeometryBase>(face.Brep) + lowered.Choose(static row => row.Target)).Strict(), held => IO.lift(() => Native.Cancelable(cancellation =>
-               Operations.Refusing(refused => Native.Geometry<NurbsSurface>(this, made => {
+               Native.Refusing(refused => Native.Geometry<NurbsSurface>(this, made => {
                    rhino_bend_constraint[] rows = [.. lowered.Map((row, index) => row.Target.IsNone ? row.Row : row.Row with {
                        geometry = (ON_Geometry*)Interop.NativeGeometryConstPointer(held[1 + lowered.Take(index).Count(static prior => prior.Target.IsSome)]),
                    })];
