@@ -10,6 +10,7 @@ using Rasm.Geometry.Meshes;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Depth;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
@@ -44,6 +45,17 @@ public sealed record ScenePicture([property: Description("Linear light with cove
     [Description("Part of the light that the surface shown or a pane before it mirrors, which moves with its image. Gathered as the light is, in a texture of the same kind. A denoised picture has none")] public Option<IMTLTexture> Reflected { get; init; }
     [Description("Texture this view was drawn into before, for one that goes through a ring of them. Omit for the same texture. Motion counts from there and a denoised picture keeps its frames, while other light starts anew")] public Option<IMTLTexture> Follows { get; init; }
     [Description("Forgets the samples the light holds, as for a texture whose pixels came from elsewhere")] public bool Restarts { get; init; }
+
+    [Description("Its light as a view of any other camera lays it over the same surfaces, for a scene of one camera drawn with its depths. The frame is the one that drew it")]
+    public Fin<SurfaceLight> From(SceneFrame frame) {
+        return from view in frame.Views is [var only] ? Fin.Succ(only) : Fault.Of(MetalReason.Unsupported, frame.Views.Count)
+               from depths in Plane(PlaneRole.Depth).ToFin(Fault.Of(MetalReason.Missing, PlaneRole.Depth))
+               select new SurfaceLight(Picture.Of(TextureLease.Lent(Radiance), new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb)), view.Camera, depths) {
+                   Coding = view.Depth, Identities = Plane(PlaneRole.ObjectId),
+               };
+
+        Option<Picture> Plane(PlaneRole role) => Planes.TryGetValue(role, out FrameTexture held) ? Some(Picture.Of(TextureLease.Lent(held.Texture), new PixelContent.Values())) : None;
+    }
 
     internal unsafe Fin<material_picture> Parameters {
         get {

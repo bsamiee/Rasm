@@ -51,7 +51,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
     [Description("Names what goes on from the frame before")] internal Option<object> Kept { get; init; }
     [Description("Roles left out where it is asked how far it reads, as what stands there is read at each pixel alone or is no part of the picture")] internal Seq<uint> Beside { get; private init; }
     [Description("Roles of what the library prepares once, which count as filled where it is asked")] internal Seq<uint> Prepared { get; private init; }
-    [Description("Textures the record itself names by their handles")] internal Seq<IMTLResource> Reached { get; init; }
+    [Description("What the record or the rows it reads name by address or handle alone, as the buffers of a mesh")] internal Seq<PlannedSource> Reached { get; init; }
     [Description("Library whose shaders the plan names")] internal Assembly Library { get; init; } = typeof(PlannedOperation).Assembly;
 
     internal static unsafe PlannedOperation Of<T, TRole>(string planner, Func<PinnedMemory, T> record, Seq<TRole> written, Seq<(TRole Role, PlannedSource Source)> read = default)
@@ -79,7 +79,9 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
         => new(new KernelPlan(Library, Planner, extent, () => {
             PinnedMemory pins = new();
             return (Record(pins), pins);
-        }) { Reads = Read.Choose(static row => Resource(row.Source).Map(resource => (row.Role, resource))).Strict(), Writes = Written, Version = version, Kept = Kept }, outputs);
+        }) {
+            Reads = Read.Choose(static row => Resource(row.Source).Map(resource => (row.Role, resource))).Strict(), Reached = Reached.Choose(Resource).Strict(), Writes = Written, Version = version, Kept = Kept,
+        }, outputs);
 
     private static Option<KernelResource> Resource(PlannedSource source)
         => source switch {
@@ -143,6 +145,7 @@ internal sealed unsafe class PlannedCall(PlannedOperation operation, PixelExtent
     private readonly List<NativeResource> _held = [];
     private readonly graphics_resource[] _roles = new graphics_resource[resources.Map(static resource => (int)resource.Role + 1).Max(0)];
 
+    internal Seq<IMTLResource> Reached { get; init; }
     internal Option<GraphicsStream> Stream { get; init; }
     internal Option<GraphicsShaders> Shaders { get; init; }
 
@@ -158,7 +161,7 @@ internal sealed unsafe class PlannedCall(PlannedOperation operation, PixelExtent
                 shaders = (graphics_shaders*)Held(Shaders.Map(static shaders => shaders.Native)),
                 request = PlannedOperation.Request(size, resources),
                 resources = _pins.Of<graphics_resource>(_roles), resource_count = (nuint)_roles.Length,
-                reached = (void**)_pins.Of<nint>(operation.Reached.Map(static held => (nint)held.Handle).ToArray()), reached_count = (nuint)operation.Reached.Count,
+                reached = (void**)_pins.Of<nint>(Reached.Map(static held => (nint)held.Handle).ToArray()), reached_count = (nuint)Reached.Count,
                 stream = (graphics_stream*)Held(Stream.Map(static stream => stream.Native)),
             },
         });

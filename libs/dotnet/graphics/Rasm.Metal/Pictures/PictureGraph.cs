@@ -234,6 +234,7 @@ internal sealed class PictureGraph {
                     (Digest: new XxHash128().Integer(8).Integer(PictureDigest.s_library(plan.Library)).Integer((long)plan.Planner).Integer(plan.Size.Width).Integer(plan.Size.Height)
                         .Integer(plan.Version.IfNone(() => (UInt128)(uint)RuntimeHelpers.GetHashCode(plan))).Rows(plan.Writes, static (written, role) => written.Integer(role)), Edges: Seq<UInt128>()),
                     (read, given) => HashRead((read.Digest.Integer(given.Role), read.Edges), given.Resource)).As()
+                .Bind(read => plan.Reached.FoldM(read, HashRead).As())
                 .Bind(read => run.Outputs.FoldM(read, HashOutput).As()),
             Work.Output output => (new XxHash128().Integer(5).Integer(output.Run).Integer(output.Index), Seq(output.Run)),
             Work.Render render => render.Digest(new PictureDigest(self.Identity, HashRead, Content)),
@@ -427,6 +428,8 @@ internal sealed class PictureGraph {
                 from keeps in known ? Streams.Counted(frame, generated.Extent).Map(static plan => plan is not { Earlier: 1u, Carried: 0UL }) : frame.Runs
                 from digest in Lower(generated, Streams.Shown(frame, generated.Extent, keeps, stable: known || !keeps))
                 select known && keeps ? Replayed(generated, frame, digest) : digest,
+            Picture.Generated { Field: SurfacePlane plane } generated => Models.Encode(plane, generated.Extent).Bind(work => Lower(generated, work))
+                .Bind(drawn => Lower(generated, new Work.Output(drawn, (int)plane.Role, Textured: true))),
             Picture.Generated generated => Generated(generated).Bind(work => Lower(generated, work)),
             Picture.Pattern pattern => Patterns.Plan(pattern).Bind(work => Lower(pattern, work)),
             Picture.Convolved convolved => Lower(convolved, PictureOperations.Plan(convolved)),
@@ -460,6 +463,7 @@ internal sealed class PictureGraph {
             Finishing.Debanding deband => Restoration.Debanded(deband),
             Finishing.EncodeGain encode => Restoration.Encoded(encode),
             Finishing.DecodeGain decode => Restoration.Decoded(decode),
+            SurfacePicture { Work: ModelLayers layers } drawn => Models.Layered(drawn, layers, generated.Extent),
             ProceduralField.SkyView sky => Atmospheres.Encode(sky, generated.Extent),
             ProceduralField.Fog fog => Atmospheres.Encode(fog, generated.Extent),
             ProceduralField.PaintedFlame flame => LitVolumes.Encode(flame),
