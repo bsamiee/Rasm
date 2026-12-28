@@ -50,7 +50,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_folding {
     float memory PARAMETER(parameter_unit_one,
         0.0F,
         1.0F,
-        "Share of its angle a fold keeps once let go, about 0.8 for copy paper, 0.7 for polyester film, 0.64 for cotton shirting, 0.35 for polyethylene and 1 for aluminum foil");
+        "Share of its angle a fold keeps once let go, about 0.8 for copy paper, 0.7 for polyester film, 0.5 for cotton shirting, 0.35 for polyethylene and 1 for aluminum foil");
     float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bends pulled, ironed or pressed out since, the broken face staying");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Farthest a fold strays from its line") USUAL(0.0F, 0.0005F);
     float wander_length PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance along a fold between one stray and the next") USUAL(0.01F, 0.1F);
