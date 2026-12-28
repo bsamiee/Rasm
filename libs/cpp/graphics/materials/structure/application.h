@@ -397,7 +397,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
         return finished(hand, hand.load + passes.firm / whole);
     };
     const auto unpassed = [&] {
-        const Application_sample hand = with<&Application_sample::second>(marked(straight_guide(at, direction).steered(stray), leveling, 0U), Dual<2>(second));
+        const Application_sample hand = with<&Application_sample::second>(marked(straight_guide(at, direction, period).steered(stray), leveling, 0U), Dual<2>(second));
         return finished(hand, hand.load);
     };
     return pass[0] > 0.0F ? worked() : unpassed();
