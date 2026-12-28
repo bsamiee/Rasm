@@ -22,13 +22,13 @@ extension Antialias: ImageKernel {
 }
 
 extension Edge_matte: SingleImageKernel {
-    public static let function = "edge_matte"
+    public static let function = "imaging_edge_matte"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(reach.isFinite && reach >= 0, .parameters) }
 }
 
 extension Coherent_lines: ImageKernel {
-    public static let function = "coherent_lines"
+    public static let function = "imaging_coherent_lines"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(width.isFinite && width > 0 && threshold.isFinite && [softness, coherence, fill].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
@@ -39,7 +39,7 @@ extension Coherent_lines: ImageKernel {
         try ImageGPU.match([source], target)
         let (tensor, response) = (try ImageGPU.surface(source), try ImageGPU.surface(source))
         return try [ImageGPU.kernel("imaging_structure_tensor", into: tensor, reading: [source])] + ImageConvolution.smooth(smoothing, in: tensor) + [
-            ImageGPU.kernel("line_response", into: response, reading: [source, tensor], buffers: [.value(self)]),
+            ImageGPU.kernel("imaging_line_response", into: response, reading: [source, tensor], buffers: [.value(self)]),
             ImageGPU.kernel(Self.function, into: target, reading: [source, response], buffers: [.value(self)])
         ]
     }

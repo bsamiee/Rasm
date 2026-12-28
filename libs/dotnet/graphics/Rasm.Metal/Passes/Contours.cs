@@ -23,7 +23,7 @@ internal static class Contours {
             from under in lines.Underlay.Match(Some: target.Read, None: () => target.Scope.Image(ColorKernels.Lit(lines.Under)))
             from sites in Sites(target, target.Source, new imaging_distance_transform { threshold = lines.Threshold, first = 0b0111 })
             from strength in lines.Strength.Traverse(target.Scope.Image).As()
-            from drawn in target.Dispatch(Parameters.Of(bind => lines.Parameters(lines.Width.Parameters(plane => bind(plane)))).Called(lines),
+            from drawn in target.Dispatch(Parameters.Of(bind => lines.Parameters(lines.Width.Parameters(plane => bind(plane)))).Called("imaging_lines"),
                 [sites, strength.IfNone(target.Source), line, under])
             select drawn).Bracket();
 

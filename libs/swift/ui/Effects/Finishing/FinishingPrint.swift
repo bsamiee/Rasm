@@ -60,13 +60,13 @@ extension FinishingEffect {
             let record = Pass.Argument.value(
                 Coherent_lines(
                     ink: FinishingEffect.light(ink, in: frame.context, for: source.pixelFormat), paper: FinishingEffect.light(paper, in: frame.context, for: source.pixelFormat),
-                    width: simd_clamp(lineWidth, 0.25, Float(max(width, height))), threshold: threshold, softness: sharpnessScale / sharpness, coherence: structure.share, fill: max(0, fill)))
+                    light: .init(Gamut.sRGB.luminanceWeights), width: simd_clamp(lineWidth, 0.25, Float(max(width, height))), threshold: threshold, softness: sharpnessScale / sharpness, coherence: structure.share, fill: max(0, fill)))
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
                 let (tensor, preparation) = try structure.passes(source: input, session: textures.session, in: graph)
                 return preparation + [
-                    Pass("line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .rendering),
-                    Pass("coherent_lines", bindings: Pass.bindings([output, input, response], buffers: [record]), library: .rendering)
+                    Pass("imaging_line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .rendering),
+                    Pass("imaging_coherent_lines", bindings: Pass.bindings([output, input, response], buffers: [record]), library: .rendering)
                 ]
             }
         }

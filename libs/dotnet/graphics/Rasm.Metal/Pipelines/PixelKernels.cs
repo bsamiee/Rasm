@@ -106,9 +106,9 @@ internal static class PixelKernels {
             PositionalOperation.Opaque opaque => Parameters.NoArguments.Called(opaque),
             PositionalOperation.Unpremultiply => Unpremultiply,
             PositionalOperation.Premultiply => Premultiply,
-            PositionalOperation.EdgeSource edge => (edge.Source is EdgeSource.Luma luma
-                    ? Parameters.Of(new Edge_source_luma_parameters { luminance = luma.Working.Luminance }) : Parameters.NoArguments)
-                .Called(edge, edge.Source),
+            PositionalOperation.EdgeSource edge => Parameters.Of(new imaging_edge_source {
+                measure = edge.Source.Code(), light = edge.Source is EdgeSource.Luma luma ? new Light_weights { rgb = luma.Working.Luminance } : default,
+            }).Called("imaging_edge_source"),
             PositionalOperation.BokehDepth depth => Parameters.Of(bind => new Defocus_radius {
                 scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
                 lens = new Lens { projection = depth.Lens.Parameters(), focus = depth.Optics },

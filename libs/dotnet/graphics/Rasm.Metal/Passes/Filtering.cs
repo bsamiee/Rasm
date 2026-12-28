@@ -65,7 +65,7 @@ internal static class Filtering {
                 IO.lift(Fault.Unless(
                     sharpen.Amount is >= 0f and < float.PositiveInfinity && sharpen.Radius is >= 0f and < float.PositiveInfinity
                     && sharpen.Onset >= 0f && sharpen.Ceiling >= sharpen.Onset && float.IsFinite(sharpen.Ceiling), ImagingReason.Range, sharpen))
-                .Bind(_ => target.Dispatch(Parameters.Of(sharpen.Parameters(sharpen.Working.Luminance)).Called(sharpen, taps: 9L), [target.Source]))),
+                .Bind(_ => target.Dispatch(Parameters.Of(sharpen.Parameters(new Light_weights { rgb = sharpen.Working.Luminance })).Called("imaging_sharpen", 9L), [target.Source]))),
             ImageFilter.Dilate dilate => Pass(target =>
                 (from probe in IO.lift(Odd(dilate))
                  from kernel in use(() => new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
@@ -146,12 +146,12 @@ internal static class Filtering {
             ImageFilter.CoherentLines lines => Pass(target => Inked(target, lines)),
             ImageFilter.EdgeMatte { Matte: var matte } edge => Pass(target =>
                 IO.lift(Fault.Unless(edge.Reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, edge.Reach))
-                .Bind(_ => target.Dispatch(KernelPrograms.Kernel(new Edge_matte {
+                .Bind(_ => target.Dispatch(Parameters.Of(new Edge_matte {
                     matte = new Threshold_matte {
                         foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
                     },
                     reach = edge.Reach,
-                }, 9L), [target.Source]))),
+                }).Called("imaging_edge_matte", 9L), [target.Source]))),
             ImageFilter.Hatched hatched => Pass(target => Painting.Hatch(target, hatched)),
             ImageFilter.Stippled stippled => Pass(target => Painting.Stipple(target, stippled)),
             ImageFilter.Watercolor wash => Pass(target => Painting.Wash(target, wash)),
@@ -229,7 +229,7 @@ internal static class Filtering {
         => IO.lift(Fault.Unless(kernel.Width > 0 && kernel.Height > 0 && (long)kernel.Width * kernel.Height == kernel.Weights.Length,
                 ImagingReason.Miscounted, (kernel.Width, kernel.Height, kernel.Weights.Length)))
             .Bind(_ => target.Scope.Dispatch(
-                Parameters.Of(Window(kernel)).Called("convolution") with { WorkUnits = kernel.Weights.Length, Vertical = kernel is { Width: 1, Height: > 1 } },
+                Parameters.Of(Window(kernel)).Called("imaging_correlation") with { WorkUnits = kernel.Weights.Length, Vertical = kernel is { Width: 1, Height: > 1 } },
                 target.Destination, [target.Source], inlineWeights: kernel.Weights.AsMemory()));
 
     private static Fin<(int Width, int Height, float[] Values)> Odd(ImageFilter.Dilate dilation)
@@ -301,9 +301,9 @@ internal static class Filtering {
            let weights = edge.Kernels.SelectMany(static kernel => kernel.Weights).ToArray()
            from bounded in IO.lift(Fault.Unless(weights.Length <= (int)InternalMetalTypes.convolution_tap_limit, ImagingReason.Range, (edge.Key, weights.Length)))
            from responded in target.Scope.Dispatch(
-               Parameters.Of(new Convolution_edges {
-                   window = Window(first), count = (uint)edge.Kernels.Count, response = new Edge_response_parameters { strongest = edge.Strongest.Flag, gain = edge.Gain },
-               }).Called(PixelKernel.DefaultEntry<Convolution_edges>()) with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
+               Parameters.Of(new imaging_edge_filters {
+                   window = Window(first), count = (uint)edge.Kernels.Count, strongest = edge.Strongest.Flag, gain = edge.Gain,
+               }).Called("imaging_edge_response") with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
            select responded;
 
     internal static IO<MPSImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, PixelPass Picture)> guides = default) {
@@ -343,8 +343,8 @@ internal static class Filtering {
                 from response in target.Scratch
                 from structure in Structure(target, lines.Smoothing)
                 from measured in target.Scope.Dispatch(
-                    Parameters.Of(settings).Called("line_response", 2L * (long)float.Min(InternalMetalTypes.line_profile_taps, 3f * lines.Width + 6f)), response, [target.Source, structure])
-                from inked in target.Dispatch(KernelPrograms.Kernel(settings, 2L + 2L * (long)float.Min(InternalMetalTypes.line_trace_taps, float.Ceiling(lines.Width * lines.Coherence))), [target.Source, response])
+                    Parameters.Of(settings).Called("imaging_line_response", 2L * (long)float.Min(InternalMetalTypes.line_profile_taps, 3f * lines.Width + 6f)), response, [target.Source, structure])
+                from inked in target.Dispatch(Parameters.Of(settings).Called("imaging_coherent_lines", 2L + 2L * (long)float.Min(InternalMetalTypes.line_trace_taps, float.Ceiling(lines.Width * lines.Coherence))), [target.Source, response])
                 select inked).Bracket();
     }
 

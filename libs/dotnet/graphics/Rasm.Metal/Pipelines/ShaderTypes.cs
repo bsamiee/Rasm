@@ -270,7 +270,7 @@ public static partial class ShaderTypes {
 
     internal static partial Canvas_weave_parameters Parameters(this CanvasWeave source);
 
-    internal static partial Adaptive_sharpen_parameters Parameters(this ImageFilter.AdaptiveSharpen source, Vector3 luminance);
+    internal static partial Adaptive_sharpen_parameters Parameters(this ImageFilter.AdaptiveSharpen source, Light_weights light);
 
     internal static partial Ghost_copies Parameters(this ImageFilter.Ghosts source);
 

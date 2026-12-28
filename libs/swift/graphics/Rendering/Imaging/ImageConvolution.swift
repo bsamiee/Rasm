@@ -21,6 +21,14 @@ public struct ImageConvolution: Sendable {
         self.weights = weights
     }
 
+    private init(window: SIMD2<Int32>, origin: SIMD2<Int32>, across: metal_wrap_mode_code, down: metal_wrap_mode_code, weights: [Float]) {
+        self.size = window
+        self.origin = origin
+        self.across = across
+        self.down = down
+        self.weights = weights
+    }
+
     public var transposed: Self {
         get throws(RenderingError) {
             let columns = Int(size.x)
@@ -51,10 +59,21 @@ public struct ImageConvolution: Sendable {
         let group = tile
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
         return ImageGPU.kernel(
-            function ?? "convolution", into: target, reading: [source], buffers: [parameters ?? .value(window), nil, .buffer(weights)], grid: .threads(extent, threadsPerThreadgroup: group))
+            function ?? "imaging_correlation", into: target, reading: [source], buffers: [parameters ?? .value(window), nil, .buffer(weights)], grid: .threads(extent, threadsPerThreadgroup: group))
     }
 
-    func sharesWindow(with other: Self) -> Bool { size == other.size && origin == other.origin && across == other.across && down == other.down }
+    static func sharingWindow(_ filters: [Self]) -> [Self] {
+        let low = filters.reduce(SIMD2(repeating: Int32.max)) { held, filter in pointwiseMin(held, filter.origin) }
+        let high = filters.reduce(SIMD2(repeating: Int32.min)) { held, filter in pointwiseMax(held, filter.origin &+ filter.size) }
+        return filters.map { filter in filter.laid(in: high &- low, from: low) }
+    }
+
+    private func laid(in window: SIMD2<Int32>, from corner: SIMD2<Int32>) -> Self {
+        let first = origin &- corner
+        let taps = (0..<window.y).flatMap { row in (0..<window.x).map { column in SIMD2(column, row) &- first } }
+        let laid = taps.map { tap in all(tap .>= 0) && all(tap .< size) ? weights[Int(tap.y) * Int(size.x) + Int(tap.x)] : 0 }
+        return Self(window: window, origin: corner, across: across, down: down, weights: laid)
+    }
 
     package static func gaussianWeights(sigma: Double, reach: Int) -> [Float] {
         switch reach {
@@ -109,15 +128,15 @@ public struct ImageConvolution: Sendable {
     public static func adaptiveSharpen(
         _ source: any MTLTexture, into target: any MTLTexture, luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85
     ) throws(RenderingError) -> [Pass] {
-        try Adaptive_sharpen_parameters(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
+        try Adaptive_sharpen_parameters(light: .init(luminance), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
             .passes(from: source, into: target)
     }
 }
 
 extension Adaptive_sharpen_parameters: SingleImageKernel {
-    public static let function = "adaptive_sharpen"
+    public static let function = "imaging_sharpen"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require([luminance.x, luminance.y, luminance.z, amount, radius, onset, ceiling].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
+        try RenderingError.require([light.rgb.x, light.rgb.y, light.rgb.z, amount, radius, onset, ceiling].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
     }
 }

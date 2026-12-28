@@ -3,7 +3,7 @@
 #include "callable.h"
 #include "graphics/effects/blur.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/imaging/filters/convolution.h"
+#include "graphics/imaging/filters/sharpening.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"
@@ -116,7 +116,7 @@ struct Sharpen {
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const float4 center = at.center();
-        const float4 sharpened = adaptively_sharpened(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); });
+        const float4 sharpened = sharpened_detail(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); });
         return at.site.shown(sharpened);
     }
 };

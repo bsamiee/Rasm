@@ -1,5 +1,8 @@
 #pragma once
 
+#include "convolution.h"
+#include "graphics/imaging/color/luminance.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/keying.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -16,19 +19,17 @@ enum { line_profile_taps = 64, line_trace_taps = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Edge_source_luma_parameters {
-    packed_float3 luminance;
-} Edge_source_luma_parameters;
+typedef struct imaging_edge_source {
+    imaging_measure measure MEANING("Quantity whose changes count as edges. A hue is a point on a circle as wide as the color is strong, so a gray lies in its middle and red stays beside magenta");
+    Light_weights light MEANING("Shares of the channels in light, for the measures that read it");
+} imaging_edge_source;
 
-typedef struct Edge_fold {
-    uint32_t strongest;
-    uint32_t first;
-} Edge_fold;
-
-typedef struct Edge_response_parameters {
-    uint32_t strongest;
+typedef struct imaging_edge_filters {
+    Convolution window MEANING("Window all the filters share. A smaller filter lies in it with taps of 0 around its own");
+    uint32_t count MEANING("Filters, whose taps together stay within the limit of one convolution");
+    uint32_t strongest MEANING("1 for the strongest answer of the filters, 0 for the root of the sum of their squares");
     float gain;
-} Edge_response_parameters;
+} imaging_edge_filters;
 
 typedef struct Lines_parameters {
     metal_varying_parameters width;
@@ -39,6 +40,7 @@ typedef struct Lines_parameters {
 typedef struct Coherent_lines {
     packed_float4 ink;
     packed_float4 paper;
+    Light_weights light MEANING("Shares of the channels in the light a line stands out by");
     float width MEANING("Width of a line in texels");
     float threshold MEANING("Least difference in light between a line of that width and its surroundings, as a share of white");
     float softness MEANING("Rise in that difference from paper to full ink");
@@ -51,25 +53,15 @@ typedef struct Edge_matte {
     float reach MEANING("Width each way over which the slope is measured, 0 for none");
 } Edge_matte;
 
-static_assert(sizeof(Edge_source_luma_parameters) == 12U && alignof(Edge_source_luma_parameters) == 4U);
-static_assert(sizeof(Edge_fold) == 8U && alignof(Edge_fold) == 4U);
-static_assert(sizeof(Edge_response_parameters) == 8U && alignof(Edge_response_parameters) == 4U);
+static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
+static_assert(sizeof(imaging_edge_filters) == 36U && alignof(imaging_edge_filters) == 4U);
 static_assert(sizeof(Lines_parameters) == 24U && alignof(Lines_parameters) == 8U);
-static_assert(sizeof(Coherent_lines) == 52U && alignof(Coherent_lines) == 4U);
+static_assert(sizeof(Coherent_lines) == 64U && alignof(Coherent_lines) == 4U);
 static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-template <typename Pixel>
-static inline auto edge_folded(const Pixel held, const Pixel response, const uint strongest) -> Pixel {
-    return strongest != 0U ? metal::max(held, metal::abs(response)) : metal::fma(response, response, held);
-}
-
-static inline auto edge_resolved(const float3 folded, const Edge_response_parameters parameters) -> float4 {
-    return float4((parameters.strongest != 0U ? folded : metal::fast::sqrt(folded)) * parameters.gain, 1.0F);
-}
-
 template <typename Read>
 [[gnu::always_inline]] inline auto edge_matted(const Read read, const float2 at, const Edge_matte edge) -> float4 {
     const auto slope = [&]() __attribute__((always_inline)) {

@@ -143,7 +143,7 @@ public enum OpticsEffect: Sendable {
 
         internal func kernel(in size: CGSize) -> Adaptive_sharpen_parameters {
             Adaptive_sharpen_parameters(
-                luminance: .init(Gamut.sRGB.luminanceWeights), amount: Float(min(max(strength, 0), 2)), radius: Float(max(radius, 0) * size.shortSide),
+                light: .init(Gamut.sRGB.luminanceWeights), amount: Float(min(max(strength, 0), 2)), radius: Float(max(radius, 0) * size.shortSide),
                 onset: max(0, contrast?.lowerBound ?? .greatestFiniteMagnitude), ceiling: max(0, contrast?.upperBound ?? .greatestFiniteMagnitude))
         }
 

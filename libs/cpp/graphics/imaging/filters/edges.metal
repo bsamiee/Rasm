@@ -20,52 +20,51 @@ constexpr constant float surround_reach = 2.5F * surround_deviation;
 constexpr constant float line_response_gain = 1.0F / 0.177F;
 constexpr constant float bilinear_variance = 1.0F / 6.0F;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace {
-
-inline auto hexcone_saturation(const float3 rgb) -> float {
-    const float2 range = channel_range(rgb);
-    return safe_div(range.y - range.x, metal::max(metal::abs(range.y), range.y - range.x));
-}
-
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[stitchable]] auto edge_source_hue(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
-    const float value = channel_range(color.rgb).y;
-    const float2 sector = color.r >= value ? float2(color.g - color.b, 0.0F) : color.g >= value ? float2(color.b - color.r, 2.0F) : float2(color.r - color.g, 4.0F);
-    const float phase = (safe_div(sector.x, chroma(color.rgb)) + sector.y) / 3.0F;
-    return float4(float2(metal::cospi(phase), metal::sinpi(phase)) * (hexcone_saturation(color.rgb) / math_tau), 0.0F, color.a);
+// --- [ANSWERS]
+
+[[host_name("imaging_edge_source")]] [[stitchable]] auto edge_source(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
+    const auto source = parameters_of<imaging_edge_source>(step);
+    const float level = measured(source.measure, source.light, color);
+    const auto turned = [&] {
+        const auto strength = source.measure == imaging_measure_hue ? imaging_measure_saturation : imaging_measure_perceived_chroma;
+        const float2 point(metal::cospi(2.0F * level), metal::sinpi(2.0F * level));
+        return float3(measured(strength, source.light, color) / math_tau * point, 0.0F);
+    };
+    return float4(!present(level) ? float3(0.0F) : circular(source.measure) ? turned() : float3(level), color.a);
 }
 
-[[stitchable]] auto edge_source_saturation(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(hexcone_saturation(color.rgb)), color.a); }
+[[host_name("imaging_edge_response")]] [[kernel]] void edge_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    constant imaging_edge_filters& filters [[buffer(0)]],
+    const device float* weights [[buffer(2)]],
+    const uint2 local [[thread_position_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]]) {
+    struct Answers {
+        float3 sum;
+        float3 held;
+    };
 
-[[stitchable]] auto edge_source_value(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(channel_range(color.rgb).y), color.a); }
-
-[[stitchable]] auto edge_source_alpha(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return color.aaaa; }
-
-[[stitchable]] auto edge_source_luma(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(float3(metal::dot(float3(parameters_of<Edge_source_luma_parameters>(step).luminance), color.rgb)), color.a);
-}
-
-[[kernel]] void edge_fold(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> response [[texture(1)]],
-    metal::texture2d<float, metal::access::read> total [[texture(2)]],
-    constant Edge_fold& parameters [[buffer(0)]]) {
+    threadgroup float4 tile[convolution::tile_texels];
     const uint2 position = grid_position();
-    output.write(edge_folded(parameters.first != 0U ? float4(0.0F) : total.read(position), response.read(position), parameters.strongest), position);
+    const uint taps = filters.window.width * filters.window.height;
+    const bool strongest = filters.strongest != 0U;
+    const auto answered = [&](const auto read) {
+        const Answers all = fold(Steps<uint(convolution_tap_limit)>(filters.count * taps), Answers{float3(0.0F), float3(0.0F)}, [&](const uint index, const Answers state) {
+            const uint tap = index % taps;
+            const float3 sum = metal::fma(read(uint2(tap % filters.window.width, tap / filters.window.width)).rgb, float3(weights[index]), state.sum);
+            const auto joined = [&] { return strongest ? metal::max(state.held, metal::abs(sum)) : metal::fma(sum, sum, state.held); };
+            return tap + 1U < taps ? Answers{sum, state.held} : Answers{float3(0.0F), joined()};
+        });
+        return float4((strongest ? all.held : metal::fast::sqrt(all.held)) * filters.gain, 1.0F);
+    };
+    output.write(convolution::windowed(tile, filters.window, input, position, local, size, answered), position);
 }
 
-[[kernel]] void edge_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> total [[texture(1)]],
-    constant Edge_response_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    output.write(edge_resolved(total.read(position).rgb, parameters), position);
-}
+// --- [MARKS]
 
-[[kernel]] void lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_lines")]] [[kernel]] void lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> labels [[texture(1)]],
     metal::texture2d<float, metal::access::read> strength [[texture(2)]],
     metal::texture2d<float, metal::access::read> line [[texture(3)]],
@@ -89,12 +88,13 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
     output.write(source_over(paper, ink), position);
 }
 
-[[kernel]] void edge_matte(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant Edge_matte& edge [[buffer(0)]]) {
+[[host_name("imaging_edge_matte")]] [[kernel]] void edge_matte(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant Edge_matte& edge [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(edge_matted([&](const float2 at) { return source.sample(linear_clamp, at); }, shading::sample_position(position), edge), position);
 }
 
-[[kernel]] void line_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_line_response")]] [[kernel]] void line_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> tensor [[texture(2)]],
     constant Coherent_lines& lines [[buffer(0)]]) {
@@ -109,7 +109,7 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
     const auto weighted = [&](const float distance) {
         const float4 texel = source.sample(linear_clamp, center + distance * float2(-along.y, along.x));
         const float2 weights = metal::exp(-0.5F * distance * distance / variance);
-        return float4(weights * metal::clamp(luminance(texel.rgb), 0.0F, texel.a), weights * texel.a);
+        return float4(weights * metal::clamp(lines.light(texel.rgb), 0.0F, texel.a), weights * texel.a);
     };
     const float4 sum = fold(Steps<line_profile_taps>(metal::ceil(reach / spacing)), weighted(0.0F), [&](const uint tap, const float4 held) {
         const float distance = float(tap + 1U) * spacing;
@@ -119,7 +119,7 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
     output.write(float4(line_response_gain * (light.y - light.x), Orientation::doubled(form), light.y), position);
 }
 
-[[kernel]] void coherent_lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_coherent_lines")]] [[kernel]] void coherent_lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float> response [[texture(2)]],
     constant Coherent_lines& lines [[buffer(0)]]) {

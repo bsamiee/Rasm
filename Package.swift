@@ -396,7 +396,7 @@ let layouts: [Target] = [
             "analysis", "camera", "color", "depth", "film", "masks", "painting", "patterns", "print", "procedural", "relief", "video", "warping", "filters/affine_grid.metal",
             "filters/antialiasing.metal", "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal", "filters/distance_transform.metal",
             "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal",
-            "filters/outlines.metal", "filters/repair.metal", "filters/restoration.metal", "presentation.metal", "relighting.cpp", "relighting.metal"
+            "filters/outlines.metal", "filters/repair.metal", "filters/restoration.metal", "filters/sharpening.metal", "presentation.metal", "relighting.cpp", "relighting.metal"
         ], sources: ["pixel_format.m", "filters/blur.cpp"], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"), .systemLibrary(name: "ReconstructionLayout", path: "libs/cpp/graphics/reconstruction"),

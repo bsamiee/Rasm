@@ -175,7 +175,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         let record = Adaptive_sharpen_parameters()
         func submitted(_ buffers: [Pass.Binding: Pass.Argument], reading input: any MTLTexture) async throws {
             let textures: [Pass.Binding: Pass.Argument] = [.texture(0): .texture(output), .texture(1): .texture(input)]
-            _ = try await renderer.run([Pass("adaptive_sharpen", bindings: textures.merging(buffers) { $1 }, library: .rendering)])
+            _ = try await renderer.run([Pass("imaging_sharpen", bindings: textures.merging(buffers) { $1 }, library: .rendering)])
         }
         await #expect(throws: RenderingError.self, "A buffer its shader reads was missing") { try await submitted([:], reading: input) }
         await #expect(throws: RenderingError.unmet(.argument(.buffer(5)))) { try await submitted([.buffer(0): .value(record), .buffer(5): .value(record)], reading: input) }
