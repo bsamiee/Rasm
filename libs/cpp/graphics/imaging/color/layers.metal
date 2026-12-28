@@ -92,7 +92,7 @@ struct Layer_site {
         const float2 pitch = pixels / lengths;
         const device uchar* const chain = chains + (layer.fields - 1U);
         const metal::float3x2 piece(site.frame[0] * pitch.x, site.frame[1] * pitch.y, site.frame[2]);
-        return selected(chain, laid.site(from.position.xy, pixels), Selection_host{Field_textures{chain_pictures(chain), lengths}, under, piece});
+        return selected(chain, laid.site(from.position.xy, pixels), Selection_host{Field_textures::behind(chain, lengths), under, piece});
     };
     const auto masked = [&]() __attribute__((always_inline)) {
         const float matte = metal::is_null_texture(layer.mask) ? 1.0F : metal::saturate(layer.mask.sample(smooth, from.position.xy / pixels).r);

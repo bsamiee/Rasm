@@ -274,7 +274,7 @@ struct Warp_followed {
         const float scale = 1.0F / metal::min(extent.x, extent.y);
         const auto followed = [&]() __attribute__((always_inline)) {
             const device uchar* const chain = record + offset;
-            const Field_textures textures{reinterpret_cast<const device Texture_picture*>(chain + reinterpret_cast<const device field_chain_header*>(chain)->bytes), extent * scale};
+            const Field_textures textures = Field_textures::behind(chain, extent * scale);
             const Field_site site(Surface_location{float3(at * scale, 0.0F), float3(pixel.x * scale, 0.0F, 0.0F), float3(0.0F, pixel.y * scale, 0.0F)}, time);
             return fields_read(chain, shared_fields(), site, textures, Warp_answers{}, [](const Warp_answers held, const auto read, const Field_sample found) __attribute__((always_inline)) {
                 const device field_follower* const following = read.followers() + read.step().own;

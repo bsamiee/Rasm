@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <limits>
 #include <ranges>
 #include <utility>
@@ -15,7 +14,6 @@
 #include "codecs.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/fields/chain.h"
 #include "graphics/shading/fields/lowering.h"
 
 namespace graphics::imaging {
@@ -24,8 +22,7 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::buffer;
-using scheduling::Handle;
-using scheduling::listed;
+using scheduling::Field_chain;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reads;
@@ -51,19 +48,9 @@ constexpr field_type measurement{
 
 // --- [FIELDS]
 
-auto chain_length(const imaging_codec& clip, std::uint32_t field_chain_header::* length) -> std::uint32_t {
-    return std::ranges::fold_left(listed(static_cast<const field_chain_header*>(clip.fields), 1UZ) | std::views::transform(length), 0U, std::plus{});
-}
-
 auto followed(Plan& plan, const imaging_codec& clip) -> Reads {
-    const auto pictures = chain_length(clip, &field_chain_header::pictures);
-    const auto bound = [&](std::uint32_t number) {
-        return Handle{.record = 2U, .offset = number * sizeof(std::uint64_t), .texture = plan.supplied(imaging_codec_role_followed + number, plane(scheduling_format_any, 0U, 0U))};
-    };
-    return {
-        .records = {Record{clip.stream}, Record{listed(static_cast<const std::byte*>(clip.fields), chain_length(clip, &field_chain_header::bytes))}, Record{std::vector<std::uint64_t>(pictures)}},
-        .handles = std::views::indices(pictures) | std::views::transform(bound) | std::ranges::to<std::vector>()
-    };
+    const auto chain = Field_chain::of(clip.fields);
+    return {.records = {Record{clip.stream}, Record{chain.bytes}}, .handles = chain.handles(plan, imaging_codec_role_followed, 1U)};
 }
 
 // --- [REFUSALS]
@@ -78,7 +65,7 @@ auto accepted(const imaging_codec& clip, const scheduling_request& request) -> s
     };
     return within("width", request.width, 1.0, widest)
         .and_then([&] { return within("height", request.height, 1.0, widest); })
-        .and_then([&] { return within("fields", chain_length(clip, &field_chain_header::pictures), 0.0, most_pictures); })
+        .and_then([&] { return within("fields", Field_chain::of(clip.fields).pictures, 0.0, most_pictures); })
         .and_then([&] { return divided("stream.partition.largest", stream.partition.largest, imaging_codec_limit_block); })
         .and_then([&] { return divided("stream.partition.smallest", stream.partition.smallest, stream.partition.largest); });
 }

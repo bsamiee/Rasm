@@ -195,10 +195,6 @@ struct Selection_host {
     }
 };
 
-static inline auto chain_pictures(const device uchar* const chain) -> const device Texture_picture* {
-    return reinterpret_cast<const device Texture_picture*>(chain + reinterpret_cast<const device field_chain_header*>(chain)->bytes);
-}
-
 template <typename Host>
 [[gnu::always_inline]] static inline auto selected(const device uchar* const chain, const Field_site at, const Host host) -> float {
     const Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), imaging_key> types{};

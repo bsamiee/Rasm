@@ -73,6 +73,11 @@ struct Field_textures {
     const device Texture_picture* pictures;
     float2 size;
 
+    static auto behind(const device void* const chain, const float2 extent) -> Field_textures {
+        const device uchar* const first = static_cast<const device uchar*>(chain);
+        return {reinterpret_cast<const device Texture_picture*>(first + static_cast<const device field_chain_header*>(chain)->bytes), extent};
+    }
+
     auto extent() const -> float2 { return size; }
 
     auto picture(const uint slot) const -> Texture_picture {

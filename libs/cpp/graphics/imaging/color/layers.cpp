@@ -14,7 +14,6 @@
 #include <vector>
 
 #include "graphics/imaging/masks/selection.h"
-#include "graphics/imaging/masks/selection.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
@@ -24,6 +23,7 @@ namespace graphics::imaging {
 
 namespace {
 
+using scheduling::Field_chain;
 using scheduling::Handle;
 using scheduling::listed;
 using scheduling::Plan;
@@ -64,13 +64,13 @@ constexpr Layer_parameters ground_layer{
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Chains {
-    std::vector<Chain> chains;
+    std::vector<Field_chain> chains;
     std::vector<std::uint32_t> starts;
     std::vector<std::byte> bytes{};
 
     explicit Chains(std::span<const void* const> fields)
-        : chains{std::from_range, fields | std::views::transform([](const void* chain) static { return Chain::of(chain); })} {
-        std::ranges::for_each(chains, [this](const Chain& chain) {
+        : chains{std::from_range, fields | std::views::transform([](const void* chain) static { return Field_chain::of(chain); })} {
+        std::ranges::for_each(chains, [this](const Field_chain& chain) {
             constexpr auto alignment = 16UZ;
             starts.push_back(static_cast<std::uint32_t>(bytes.size()));
             bytes.append_range(chain.bytes);
@@ -85,7 +85,7 @@ struct Chains {
 
 auto carried(std::span<const imaging_laid_layer> layers, std::uint32_t pictures, const Chains& chains) -> std::expected<void, scheduling_refusal> {
     constexpr auto roles = 64U;
-    const auto followed = std::ranges::fold_left(chains.chains | std::views::transform(&Chain::pictures), 0U, std::plus{});
+    const auto followed = std::ranges::fold_left(chains.chains | std::views::transform(&Field_chain::pictures), 0U, std::plus{});
     const auto rows = std::ranges::fold_left(std::views::indices(layers.size()), std::expected<void, scheduling_refusal>{}, [&](const auto& held, std::size_t at) {
         const auto row = static_cast<std::uint32_t>(at) + 1U;
         return held.and_then([&] { return within("layers.picture", layers[at].picture, 1.0, pictures, row); }).and_then([&] {

@@ -150,7 +150,7 @@ constexpr std::array touches_members{
     member(field_member_kind_rows, offsetof(field_touches, touches), sizeof(field_touch)),
     member(field_member_kind_basis, offsetof(field_touches, basis))
 };
-constexpr std::array pressing_members{member(field_member_kind_rows, offsetof(field_pressing, corners), sizeof(field_section_corner))};
+constexpr std::array pressing_members{member(field_member_kind_rows, offsetof(field_pressing, corners), sizeof(field_section_corner)), member(field_member_kind_field, offsetof(field_pressing, path))};
 constexpr std::array shape_members{member(field_member_kind_rows, offsetof(field_shape, figures), sizeof(field_figure)), member(field_member_kind_basis, offsetof(field_shape, place.basis))};
 constexpr std::array scatter_members{member(field_member_kind_field, offsetof(field_scatter, clock)), member(field_member_kind_basis, offsetof(field_scatter, place.basis))};
 constexpr std::array stroke_members{member(field_member_kind_made, offsetof(field_stroke, waypoints), sizeof(field_waypoint))};
@@ -587,9 +587,9 @@ struct Lowering {
         bytes.resize(held);
         bytes.append_range(record);
         align(bytes);
-        const auto following = joined(std::ranges::to<std::vector>(own), followers);
-        std::ranges::for_each(std::views::indices(following.size()), [&](std::size_t index) {
-            const Followed& found = following[index];
+        const auto answered = joined(std::ranges::to<std::vector>(own), followers);
+        std::ranges::for_each(std::views::indices(answered.size()), [&](std::size_t index) {
+            const Followed& found = answered[index];
             const field_control& control = found.control;
             const std::size_t row = rows + index * sizeof(field_follower);
             store(bytes,
