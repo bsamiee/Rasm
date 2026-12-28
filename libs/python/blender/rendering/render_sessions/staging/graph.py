@@ -12,16 +12,15 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-from rasm.compositing.operations.coordinates import dimensions, FrameSpace
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr, rgba, vector
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.camera_inputs import CameraFrame
 from rasm.compositing.effects.entries import EXECUTING
 from rasm.compositing.effects.inputs import captured, grouped, inputs_of, interface_input, value, valued
+from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.stacks.staging import StageTarget
+from rasm.datablocks.evaluation.depsgraph import SceneSample
 from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Saved
@@ -31,6 +30,8 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.restoration import temporary
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr, rgba, vector
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import INPUTS
 from rasm.nodes.interfaces.declarations import Interface
@@ -42,11 +43,10 @@ from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.traversal import reachable
 from rasm.render_outputs.files.nodes import FileItem, FileItems
 from rasm.render_sessions.capture.files import exr_format, file_output
-from rasm.render_sessions.capture.results import intermediate
-from rasm.render_sessions.execution.render import reads_render
+from rasm.render_sessions.capture.results import added_slot, intermediate, listed
+from rasm.render_sessions.execution.render import rendered_scenes
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -84,30 +84,18 @@ class StagedScene:
         self.identity, self.scene = identity, scene
         self.config = PyOpenColorIO.GetCurrentConfig()
         self.scope = ExitStack()
-
-        def inputs(owner: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
-            return (
-                tuple(
-                    source
-                    for tree in nested((entry.node_group for entry in owner.compositor_effects if entry.enable_for_render and entry.node_group is not None), muted=False)
-                    for live in tree.nodes
-                    if not live.mute and reads_render(live) and (source := live.scene) is not None
-                )
-                if owner.render.use_compositing
-                else ()
-            )
-
-        self.sources = tuple(reachable((scene,), inputs))
+        self.sources = rendered_scenes(scene)
 
     def isolated(self, scope: ExitStack) -> Outcome[None]:
-        """Copies render-enabled graphs and suppresses authored File Output and Viewer nodes."""
+        """Copies render-enabled graphs, suppresses authored File Output and Viewer nodes, and keeps what the scenes show and hold."""
         entries = tuple(
             (entry, tree) for source in self.sources for entry in source.compositor_effects if entry.enable_for_render and isinstance(tree := entry.node_group, bpy.types.CompositorNodeTree)
         )
 
         def private(scene: bpy.types.Scene) -> None:
-            executing(scope, self.identity, scene)
+            scope.enter_context(listed(EXECUTING[self.identity], scene))
             scope.enter_context(intermediate(self.identity, scene))
+            SceneSample.preserve(scope, scene)
             temporary(scope, scene.render, use_render_cache=False, use_lock_interface=True)
 
         def applied(pairs: tuple[tuple[bpy.types.NodeTree, bpy.types.CompositorNodeTree], ...]) -> Outcome[None]:
@@ -130,7 +118,7 @@ class StagedScene:
             )
 
         seq.iter(private)(self.sources)
-        return accumulated(copied_group(scope, tree).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries)).bind(applied)
+        return added_slot(scope, self.scene).bind(lambda _: accumulated(copied_group(scope, tree).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries))).bind(applied)
 
     def output(self, name: str, raster: Expr, directory: Path, frame: CameraFrame) -> tuple[Expr, ...]:
         """Captures realized input pixels and native coordinate bounds in the same multiview render."""
@@ -253,7 +241,7 @@ class StagedScene:
     def held(self) -> Generator[ExitStack]:
         """Retains execution flags and temporary native data across all contributing scenes."""
         with self.scope as scope:
-            seq.iter(lambda scene: executing(scope, self.identity, scene))(self.sources)
+            seq.iter(lambda scene: scope.enter_context(listed(EXECUTING[self.identity], scene)))(self.sources)
             seq.iter(lambda scene: temporary(scope, scene.render, use_lock_interface=True))(self.sources)
             yield scope
 
@@ -319,17 +307,6 @@ def relinked(tree: bpy.types.NodeTree, outlet: bpy.types.NodeSocket, link: bpy.t
         tree.links.remove(link)
 
     return linked_sockets(tree, outlet, inlet, verify_limits=False).map(replace)
-
-
-def executing(scope: ExitStack, identity: Identity, source: bpy.types.Scene) -> None:
-    """Marks a scene as executing until the scope exits."""
-    active_set, uid = EXECUTING[identity], source.session_uid
-    match uid in active_set:
-        case False:
-            active_set.add(uid)
-            scope.callback(active_set.discard, uid)
-        case True:
-            pass
 
 
 def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]:

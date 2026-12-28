@@ -16,15 +16,19 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-from rasm.compositing.color.origins import flow
 
 from rasm.addons.lifecycle.callbacks import SceneHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.lifecycle.scheduler import Origin
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.resources import Resource
+from rasm.compositing.color.origins import flow
+from rasm.datablocks.errors import HostReason
 from rasm.datablocks.evaluation.depsgraph import SceneSample
+from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.operators import called
+from rasm.datablocks.rna.edits import restored
 from rasm.datablocks.rna.paths import root_in
 from rasm.image_data.color.views import viewed
 from rasm.rasters.color.processors import color_space
@@ -206,6 +210,31 @@ def active_render_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor
             )
 
 
+def added_slot(scope: ExitStack, scene: bpy.types.Scene, name: str = "", /) -> Outcome[Option[bpy.types.RenderSlot]]:
+    """Selects a new render slot until the scope unwinds, so renders inside it replace no picture, Nothing for a scene no editor shows."""
+
+    def opened(image: bpy.types.Image) -> Outcome[Option[bpy.types.RenderSlot]]:
+        slots = image.render_slots
+        scope.callback(setattr, slots, "active_index", slots.active_index)
+
+        def closed(slot: bpy.types.RenderSlot) -> None:
+            slots.active = slot
+            match len(slots):
+                case 1:
+                    slot.clear(None)
+                case _:
+                    restored(called(bpy.ops.image.remove_render_slot, {}, override=Some(bpy.context.temp_override(edit_image=image))))
+
+        def selected(slot: bpy.types.RenderSlot) -> Option[bpy.types.RenderSlot]:
+            slots.active = slot
+            return Some(slot)
+
+        made = catch(slots.new, exception=RuntimeError)(name=name).map_error(partial(Fault.of, HostReason.REFUSED, slots, member=slots.new.__name__))
+        return tracked(scope, closed, made).map(selected)
+
+    return option.of_optional(scene.render_image).filter(lambda _: not scene.is_runtime_data).map(opened).default_value(Ok(NOTHING))
+
+
 @contextmanager
 def _origins(identity: Identity) -> Generator[_Origins]:
     service, intermediates = _Origins(), INTERMEDIATES[identity]
@@ -328,16 +357,21 @@ def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.
 
 
 @contextmanager
-def intermediate(identity: Identity, scene: bpy.types.Scene) -> Generator[None]:
-    """Hides private scene renders from completed-image consumers."""
-    held, key = INTERMEDIATES[identity], scene.session_uid
-    borrowed = key in held
-    held.add(key)
+def listed(scenes: set[int], scene: bpy.types.Scene, /) -> Generator[None]:
+    """Keeps a scene in a set for the scope, leaving one an outer scope already keeps there."""
+    key = scene.session_uid
+    outer = key in scenes
+    scenes.add(key)
     try:
         yield
     finally:
-        if not borrowed:
-            held.discard(key)
+        if not outer:
+            scenes.discard(key)
+
+
+def intermediate(identity: Identity, scene: bpy.types.Scene) -> AbstractContextManager[None]:
+    """Hides private scene renders from completed-image consumers."""
+    return listed(INTERMEDIATES[identity], scene)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
