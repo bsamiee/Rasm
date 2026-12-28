@@ -1,21 +1,23 @@
 # [RUST_BENCHMARK_SUITES]
 
-The Rust harness gives every measurement profile the same case list. [Harness source](../../support/rust/bench/)
+[Rust benchmarks](../../support/rust/bench/) use the same cases for every measurement profile.
 
 [Rust benchmark design](../../../docs/benchmarks/rust.md) · [Comparison options and metric names](../../../docs/benchmarks/gate.md)
 
 ## [01]-[PROFILES]
 
-| Profile | Runner | Metrics |
-| :------ | :----- | :------ |
-| `timing` | Criterion | `wall_ns` |
-| `counters` | Kernel counters | `instructions`, `cycles`, plus `p_cycles`, `p_core_ratio` and `energy_nj` on macOS or `cache_misses` and `branch_misses` on Linux |
-| `instructions` | Gungraun and Callgrind on Linux | `instructions` from Callgrind `Ir` |
+| [INDEX] | [PROFILE]      | [RUNNER]                        | [METRICS]                                      |
+| :-----: | :------------- | :------------------------------ | :--------------------------------------------- |
+|  [01]   | `timing`       | Criterion                       | `wall_ns`                                      |
+|  [02]   | `counters`     | Kernel counters                 | `instructions`, `cycles` and platform counters |
+|  [03]   | `instructions` | Gungraun and Callgrind on Linux | `instructions` from Callgrind `Ir`             |
 
-- The executor reads Criterion's sample JSON and compares the merge-base and working-tree executables locally. Divan reports to the terminal. CodSpeed offers hosted regression verdicts through its service.
-- Gungraun succeeds `iai` and `iai-callgrind`. The executor reads its Callgrind summary JSON from the current run.
-- The macOS driver gets counters from resource usage. `darwin-kperf` depends on Apple's private performance frameworks.
-- DHAT records allocation backtraces. `stats_alloc` reports allocation totals, and `peak_alloc` reports current and peak usage.
+- Platform counters include `p_cycles`, `p_core_ratio` and `energy_nj` on macOS and `cache_misses` and `branch_misses` on Linux
+- Nx compares local merge-base and working-tree executables using Criterion's sample JSON
+- Divan reports to the terminal. CodSpeed hosts regression results
+- Gungraun succeeds `iai` and `iai-callgrind`. The executor reads its Callgrind summary JSON from the current run
+- On macOS the driver reads resource usage counters. `darwin-kperf` depends on Apple's private performance frameworks
+- DHAT records allocation backtraces. `stats_alloc` reports allocation totals, and `peak_alloc` reports current and peak usage
 
 ## [02]-[LAYOUT]
 
@@ -30,42 +32,48 @@ tests/
 └── support/rust/bench/
 ```
 
-- Each `rasm-bench-<suite>` package declares one `[[bench]]` with `harness = false` per profile. Names select the profile, with `timing` as the default for other names.
-- Each profile entry point calls its driver with the same `workloads::cases()`. Group workload modules by capability inside the suite that owns their domain. Mathematics holds dependencies, layouts and networks. Terminal holds console, interactive and process cases.
-- Product cases use Cargo artifact dependencies and set `package.metadata.nx.host` to the owning host in the suite manifest. See the [AI suite's manifest](ai/Cargo.toml).
-- Each case ID takes `<operation>/<regime>/<size>` in lowercase words joined by hyphens, such as `mesh-boolean/coplanar/49152-triangles`. Drivers reject repeated IDs.
+- Each `rasm-bench-<suite>` declares one `[[bench]]` with `harness = false` per profile. Unrecognized names select `timing`
+- Each profile passes `workloads::cases()` to its driver. Group workloads by capability within their suite
+- Mathematics covers dependencies, layouts and networks. Terminal covers console, interactive and process cases
+- Product cases use Cargo artifact dependencies. Set `package.metadata.nx.host` in the [suite manifest](ai/Cargo.toml) to the owning host
+- Give each case a unique `<operation>/<regime>/<size>` ID in lowercase, such as `mesh-boolean/coplanar/49152-triangles`
+- Join words with hyphens. Drivers reject duplicate IDs
 
 ## [03]-[CASES]
 
 `Case` constructors take input points, a label, and functions for fixture preparation, the operation and its output check. Choose the constructor that matches how the operation owns state. [Harness case constructors](../../support/rust/bench/case.rs)
 
-| Constructor | Measured call |
-| :---------- | :------------ |
-| `new` | Borrows a shared input |
-| `mutating` | Mutates a fresh clone |
-| `stateful` | Mutates state retained across calls |
-| `per_call`, `consumed_per_call` | Takes ownership of fresh setup state. The latter also hands the output to the check by value |
-| `warm_per_call` | Combines retained state with fresh per-call setup |
-| `awaited`, `awaited_per_call` | Runs a future on a runtime, with fresh call setup in the latter |
+| [INDEX] | [CONSTRUCTOR]                   | [MEASURED_CALL]                                                                              |
+| :-----: | :------------------------------ | :------------------------------------------------------------------------------------------- |
+|  [01]   | `new`                           | Borrows a shared input                                                                       |
+|  [02]   | `mutating`                      | Mutates a fresh clone                                                                        |
+|  [03]   | `stateful`                      | Mutates state retained across calls                                                          |
+|  [04]   | `per_call`, `consumed_per_call` | Takes ownership of fresh setup state. The latter also hands the output to the check by value |
+|  [05]   | `warm_per_call`                 | Combines retained state with fresh per-call setup                                            |
+|  [06]   | `awaited`, `awaited_per_call`   | Runs a future on a runtime, with fresh call setup in the latter                              |
 
-- The harness establishes an expected digest in preparation and checks the result after measurement. The output check digests result facts or returns `Refused`.
-- `pooled` marks parallel cases. The macOS performance-core ratio remains visible, with the 98% floor applied to single-threaded cases.
-- Seed generated inputs with `ChaCha8Rng`. `StdRng` can change its stream across Rand releases.
-- Allocation counts promised by a path belong in an `allocation` target under `tests/libs/rust`, using `rasm_testing::CountingAlloc`.
+- Setup records an expected digest. After measurement the harness compares the result digest or reports `Refused`
+- `pooled` marks parallel cases. The macOS performance-core ratio remains visible, with the 98% floor applied to single-threaded cases
+- Seed generated inputs with `ChaCha8Rng`. `StdRng` can change its stream across Rand releases
+- Allocation counts promised by a path belong in an `allocation` target under `tests/libs/rust`, using `rasm_testing::CountingAlloc`
 
 ## [04]-[RUNS]
 
-- `@rasm/nx-rust` infers the `bench` target and profile configurations. The default alternates the working tree and its merge base for timing, plus counters on macOS or Callgrind instructions on Linux. Use `-c <profile>` to run a single profile. Each selected target writes `<outputPath>/<project>-<target>.bench.json`.
-- Merge-base benchmarks share the workspace's Cargo build directory, allowing reuse of compatible registry artifacts.
-- `instructions` requires Linux and Valgrind. The executor installs the `gungraun-runner` resolved by each tree's lockfile into a cache keyed by the runner and toolchain.
-- Linux `counters` requires an accessible hardware PMU and `kernel.perf_event_paranoid` at 2 or below for unprivileged measurements.
-- The counter and Callgrind profiles omit work in spawned processes. For `derang` and `muxer`, use `wall_ns` to judge subprocess work. [Nx Rust executor](../../../products/developer/nx/rust/executors/bench/executor.ts)
+- `@rasm/nx-rust` infers the `bench` target and profiles. Use `-c <profile>` to select one
+- Default runs alternate the working tree and merge base for timing, plus macOS counters or Linux Callgrind instructions
+- Each target writes `<outputPath>/<project>-<target>.bench.json`
+- Merge-base benchmarks share the workspace's Cargo build directory, allowing reuse of compatible registry artifacts
+- `instructions` requires Linux and Valgrind. Nx caches each tree’s locked `gungraun-runner` by runner version and toolchain
+- Linux `counters` requires an accessible hardware PMU and `kernel.perf_event_paranoid` at 2 or below for unprivileged measurements
+- Counters and Callgrind omit subprocess work. Choose `wall_ns` for `derang` and `muxer`
+
+[Nx Rust executor](../../../products/developer/nx/rust/executors/bench/executor.ts)
 
 ## [05]-[SUITES]
 
 Each entry names the production change the case catches and the metric that first shows the regression.
 
-### [AI](ai/workloads.rs)
+### [05.1]-[AI](ai/workloads.rs)
 
 - `derang` `breakpoint-edit`: breakpoints answer skips the `rasm_mcp::Report` budget and sends one row per held breakpoint (`wall_ns`)
 - `mcp` `hub-request`: `Instrumentation::finish` builds the operation `Histogram` per request in place of its `LazyLock` (`instructions`)
@@ -74,34 +82,35 @@ Each entry names the production change the case catches and the metric that firs
 - `mcp_muxer` `muxer-relay`: `Relay::forward` admits a call only while `State::calls` is empty, serializing calls per upstream (`wall_ns`)
 - `http` `serve`: `serve` wraps every exact-size body in a stream, dropping the `size_hint` guard (`wall_ns`)
 
-### [Data](data/workloads.rs)
+### [05.2]-[Data](data/workloads.rs)
 
 - `arrow` `parquet-write`: `storage::write` pushes rows into the `ArrayBuilder` one record at a time in place of `extend` per chunk (`instructions`)
 - `arrow` `parquet-scan`: `conformed` casts every column of every batch, dropping the same-type shortcut (`instructions`)
 - `arrow` `parquet-lookup`: `storage::lookup` stops pruning pages by page-index bounds and decodes each page of a kept row group (`instructions`)
 - `arrow` `batch-decode`: `conformed` copies every `LargeList` through `take()`, dropping the `whole()` check (`instructions`)
 
-### [Documents](documents/workloads.rs)
+### [05.3]-[Documents](documents/workloads.rs)
 
-- `pdf` `pdf-author`: `content::glyphs` calls `krilla::Font::new_variable` per `GlyphRun`, skipping the `Drawing::faces` cache (`instructions`)
-- `pdf` `pdf-render`: `proofs::render` creates a `RenderCache` per tile in place of once per page (`instructions`)
-- `pdf` `pdf-paths`: `extraction::paths` reparses `layers::groups` inside the per-page closure (`instructions`)
-- `pdf` `pdf-text`: `extraction::extract` opens the document through `crate::engine` per page (`instructions`)
-- `pdf` `pdf-edit assemble`: `assembly::placed` walks shared fonts and resources again for each page (`instructions`)
-- `pdf` `pdf-edit overlay`: `overlay::repainted` builds the color space map per operator in place of once per content stream (`instructions`)
-- `pdf` `pdf-edit set-fields`: `revised` writes every edited page dictionary, unchanged or not (`instructions`)
-- `typst` `typst-compile`: `World::source` reparses sources on each read, including unchanged includes after an edit to the last section (`instructions`)
-- `typst` `typst-records` measures typed input binding and parallel compilation against one shared project. The cold case clears compiler results between batches (`instructions`).
-- `typst` `typst-export` measures parallel page rendering and publication to a fresh destination (`wall_ns`).
-- `typst` `typst-diagrams` measures Mermaid rendering with repeated diagrams in a compiled document (`instructions`).
-- `workbooks` `workbook-records` measures the cost of copying cells for typed decoding in `reading::records` (`instructions`)
-- `workbooks` `workbook-recalculate` detects extra model imports or a second pass over the worksheet in `xlsx::evaluation::recalculate` (`instructions`)
+- `pdf` `pdf-author` detects when `content::glyphs` rebuilds the same font for every `GlyphRun` (`instructions`)
+- `pdf` `pdf-render` detects when `Painter::draw` creates a fresh `RenderCache` for each page (`instructions`)
+- `pdf` `pdf-paths` detects when `Clip::limit` computes a Boolean intersection for rectangles wholly inside the clip (`instructions`)
+- `pdf` `pdf-text` detects when `extraction::page_results` calls `Document::engine` for each page (`instructions`)
+- `pdf` `pdf-edit assemble` detects when `placement::append` copies the shared Courier font for each selected page (`instructions`)
+- `pdf` `pdf-edit overlay` detects when `overlay::tinted` calls `Document::embedded` on both sources for each sheet (`instructions`)
+- `pdf` `pdf-edit set-fields` detects when `metadata::set_fields` appends a separate incremental update for each page (`instructions`)
+- `typst` `typst-compile` detects when `World::source` reparses unchanged files after an edit to the last section (`instructions`)
+- `typst` `typst-records` detects rebuilding the Typst library per record in parallel batches. Only `cold` clears the compiler cache (`instructions`)
+- `typst` `typst-export` detects duplicate rendering if `Entry::fingerprint` encodes PDF, PNG or SVG output before publication (`wall_ns`)
+- `typst` `typst-diagrams/mermaid` detects when `Compiler::compile` renders each distinct flowchart twice to collect SVG evidence (`instructions`)
+- `workbooks` `workbook-records` detects `reading::records` copying cells before decoding each typed row (`instructions`)
+- `workbooks` `workbook-recalculate` detects `xlsx::evaluation::recalculate` importing the formula model twice for a single worksheet (`instructions`)
 - `workbooks` `workbook-write` detects a second conversion pass over a staged block in `xlsx::block` (`instructions`)
 - `workbooks` `workbook-fill` detects inserting rows one at a time in `xlsx::editing::replace` (`instructions`)
-- `workbooks` `workbook-edit` measures one changed record in two linked workbooks. One workload keeps the group at 16 records as unrelated groups grow. The other assigns all records to the affected group (`instructions`)
-- `workbooks` `workbook-edit/wide/<size>-fields` measures rescanning unchanged values and definitions when an edit propagates through linked workbooks (`instructions`).
+- `workbooks` `workbook-edit/fixed-fanout` detects `Schema::calculate` updating unrelated accounts after one edit in a group of 16 (`instructions`)
+- `workbooks` `workbook-edit/all-related` detects `State::related_rows` sorting all entries before summing them for one account (`instructions`)
+- `workbooks` `workbook-edit/wide` detects `Pending::normalize` rescanning unchanged fields when an entry moves between accounts (`instructions`)
 
-### [Geometry](geometry/workloads.rs)
+### [05.4]-[Geometry](geometry/workloads.rs)
 
 - `form_finding` `relaxation`: `relaxation::equilibrium` drops the kinetic damping reset (`instructions`)
 - `form_finding` `force-density`: `densities::solved` rebuilds the symbolic LU per call (`instructions`)
@@ -133,7 +142,7 @@ Each entry names the production change the case catches and the metric that firs
 - `proximity` `point-cloud`: `points::normals` solves each neighborhood on one thread (`wall_ns`)
 - `proximity` `icp`: plane `register` reruns neighbor search and normals per pair each iteration, skipping its cache (`instructions`)
 
-### [Geospatial](geospatial/workloads.rs)
+### [05.5]-[Geospatial](geospatial/workloads.rs)
 
 - `site` `scale-factors`: `Crs::factors` builds its projections and `Distortion` per grid point (`instructions`)
 - `site` `survey`: `measure` builds `Geodesic::wgs84()` per course (`instructions`)
@@ -148,7 +157,7 @@ Each entry names the production change the case catches and the metric that firs
 - `weather` `typical-year`: `Hours::typical` ranks daily means by linear count in place of `partition_point` (`instructions`)
 - `weather` `grib-sample`: `gridded::read` rebuilds the `SamplingGrid` per message, skipping its cache (`instructions`)
 
-### [Graphics](graphics/workloads.rs)
+### [05.6]-[Graphics](graphics/workloads.rs)
 
 - `drafting` `typeset`: `Typesetter::typeset` builds a parley layout context per call in place of reusing its own (`instructions`)
 - `drafting` `glyph-outline`: `Typesetter::shape` rebuilds the skrifa instance and `ScalerFont` per glyph (`instructions`)
@@ -168,7 +177,7 @@ Each entry names the production change the case catches and the metric that firs
 - `views` `shadows`: `shadows` outlines the viewer frame again when the view is not seamed (`instructions`)
 - `views` `sections`: `sections` runs `regions::boolean` per cap triangle in place of once per body (`instructions`)
 
-### [Interchange](interchange/workloads.rs)
+### [05.7]-[Interchange](interchange/workloads.rs)
 
 - `bcf` `bcf-read`: `read` scans archive names linearly in place of the keyed map (`instructions`)
 - `bcf` `bcf-write`: `write` checks duplicate entries by scanning written pairs (`instructions`)
@@ -184,7 +193,7 @@ Each entry names the production change the case catches and the metric that firs
 - `ifc` `ifcx-instances`: `schemas::record` decodes meshes through a `serde_json::to_value` round trip (`instructions`)
 - `ifc` `alignment-project`: `Alignment::samples` steps at the chord sagitta, multiplying `frame()` calls (`instructions`)
 
-### [Mathematics](mathematics/workloads.rs)
+### [05.8]-[Mathematics](mathematics/workloads.rs)
 
 - `dependencies` `connect`: `connect` copies the acyclic trial graph per inserted edge in place of once per batch (`instructions`)
 - `dependencies` `invalidation`: `propagate` walks downstream again per node in place of reading its visit map (`instructions`)
@@ -233,13 +242,13 @@ Each entry names the production change the case catches and the metric that firs
 - `stats` `bootstrap`: `inference::bootstrap` maps resamples sequentially (`wall_ns`)
 - `stats` `calibration`: `calibration::calibrate` samples chains sequentially (`wall_ns`)
 
-### [Observability](observability/workloads.rs)
+### [05.9]-[Observability](observability/workloads.rs)
 
 - `telemetry` `json-event`: `Located::format_event` clones the resource value per record (`instructions`)
 - `telemetry` `otlp-batch`: `Providers::new` uses the simple exporter in place of the batch exporter (`instructions`)
 - `telemetry` `request-span`: `Call::finish` builds its histogram per call (`instructions`)
 
-### [Terminal](terminal/workloads.rs)
+### [05.10]-[Terminal](terminal/workloads.rs)
 
 - `process` `line-split`: `lines` copies each complete line before calling the reader, bypassing `ByteSlice::lines_with_terminator` (`instructions`)
 - `process` `spawn-reap`: `Group::reap` polls `try_wait` with a sleep in place of awaiting `wait` (`wall_ns`)
