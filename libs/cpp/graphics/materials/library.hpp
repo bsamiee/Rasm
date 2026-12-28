@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Metal/MTLTexture.h>
+#include <Metal/Metal.h>
 #include <objc/NSObjCRuntime.h>
 #include <objc/objc.h>
 
