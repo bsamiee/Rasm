@@ -7,7 +7,6 @@ public import MaterialsLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
-internal import Synchronization
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,19 +45,13 @@ public struct MaterialPreview: View {
             case (.program, _), (.design, _): false
             }
         }
-    }
 
-    private final class Compiled: Sendable {
-        private let latest = Mutex<(design: MaterialDesign, program: MaterialProgram)?>(nil)
-
-        func program(of subject: Subject) async throws(RenderingError) -> MaterialProgram {
-            switch (subject, latest.withLock(\.self)) {
-            case (.program(let program), _): return program
-            case (.design(let design), let known?) where known.design === design: return known.program
-            case (.design(let design), _):
-                let program = try await MaterialProgram(design)
-                latest.withLock { held in held = (design, program) }
-                return program
+        var program: MaterialProgram {
+            get async throws(RenderingError) {
+                switch self {
+                case .program(let program): program
+                case .design(let design): try await design.program
+                }
             }
         }
     }
@@ -77,7 +70,6 @@ public struct MaterialPreview: View {
 
     @Environment(\.displayScale) private var scale
     @State private var viewport = MaterialViewport()
-    @State private var compiled = Compiled()
     @State private var width: Float?
     @State private var held: CameraPose?
     @State private var picture: MaterialViewport.Picture?
@@ -176,7 +168,7 @@ public struct MaterialPreview: View {
     }
 
     private func shape(for request: Request) async throws(RenderingError) -> MaterialScene.Shape {
-        let program = try await compiled.program(of: request.subject)
+        let program = try await request.subject.program
         let meters = request.meters ?? program.width
         width = meters
         return request.form.shape(of: .program(program, extent: SIMD2(repeating: meters)), spanning: meters)

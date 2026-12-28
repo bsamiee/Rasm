@@ -1,17 +1,17 @@
 internal import Effects
 internal import Foundation
-public import Interface
-public import Materials
+internal import Interface
+internal import Materials
 internal import MaterialsLayout
 internal import OrderedCollections
 internal import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct MaterialInspector: View {
+struct MaterialInspector: View {
     @Environment(\.theme) private var theme
     @Binding private var history: History<MaterialDesign>
     @Binding private var variant: String?
@@ -20,12 +20,12 @@ public struct MaterialInspector: View {
     @State private var name = ""
     private let shown: MaterialDesign
 
-    public init(_ history: Binding<History<MaterialDesign>>, in variant: Binding<String?>) {
+    init(_ history: Binding<History<MaterialDesign>>, in variant: Binding<String?>) {
         (_history, _variant) = (history, variant)
         shown = history.wrappedValue.current.shown(in: variant.wrappedValue)
     }
 
-    public var body: some View {
+    var body: some View {
         let editing = MaterialEditing(design: shown, refusal: refusal?.refusal, change: change) { joined = nil }
         Form {
             variants
