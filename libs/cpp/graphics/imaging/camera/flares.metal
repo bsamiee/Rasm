@@ -304,8 +304,8 @@ struct Ghost {
         const Row tall = cylindrical() ? read(uint(Row::count)) : wide;
         const float4 squared = dotted(angle, angle);
         const auto grown = [&](const thread Row& row) {
-            const float4 size = row.lanes[Row::height] + row.lanes[Row::growth] * squared;
-            return metal::copysign(metal::max(metal::abs(size), least), size);
+            const float4 scaled_height = row.lanes[Row::height] + row.lanes[Row::growth] * squared;
+            return metal::copysign(metal::max(metal::abs(scaled_height), least), scaled_height);
         };
         const auto moved = [&](const thread Row& row) { return row.lanes[Row::slope] + row.lanes[Row::distortion] * squared; };
         return {{{wide, tall}}, angle, metal::float2x4(grown(wide), grown(tall)), metal::float2x4(moved(wide), moved(tall))};
@@ -425,9 +425,9 @@ struct Lens_reflections {
             const Pupil_clip whole{metal::float2x4(float4(1.0F), float4(1.0F)), metal::float2x4(0.0F)};
             const Pupil_clip stop = clip_at(Row::stop, entrance);
             const Pupil_clip rim = clip_at(Row::rim, 1.0F);
-            const auto bound_at = [&](const uint lane, const uint place, const float edge) {
-                const auto part = [&](const uint at) { return (1.0F / edge) * metal::float2x4(float4(ghost.rows[0].lanes[lane][at]), float4(ghost.rows[1].lanes[lane][at])); };
-                return Pupil_clip{part(2U * place), part(2U * place + 1U)};
+            const auto bound_at = [&](const uint lane, const uint clip_index, const float edge) {
+                const auto part = [&](const uint component) { return (1.0F / edge) * metal::float2x4(float4(ghost.rows[0].lanes[lane][component]), float4(ghost.rows[1].lanes[lane][component])); };
+                return Pupil_clip{part(2U * clip_index), part(2U * clip_index + 1U)};
             };
             const auto returns = [&](const uint way) {
                 const float4 blades = ghost.rows[way].lanes[Row::blades];
