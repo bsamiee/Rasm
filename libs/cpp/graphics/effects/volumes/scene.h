@@ -82,16 +82,18 @@ typedef struct SUBJECT(light) effect_volume {
     packed_float3 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Extent of the box. 0 takes the box of the density, or the room the flame needs") SUBJECT(form);
     float amount PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Density of an even box, in kg/m3 for smoke, and a factor on a density given") USUAL(0.0F, 4.0F) SUBJECT(form);
     float feather PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which the faces of the box fade") SUBJECT(form);
-    float base PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height up to which the density stays full") SUBJECT(form);
+    float level PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height up to which the density stays full") SUBJECT(form);
     float falloff PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Thinning above that height. The inverse is the rise that divides density by e") USUAL(0.0F, 0.5F) SUBJECT(form);
     float variation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Swing of the density around its mean by the noise") USUAL(0.0F, 2.0F) SUBJECT(variation);
     field_noise noise MEANING("In meters from the first corner of the box") SUBJECT(variation);
     packed_float3 drift SUPPLIED("Way the noise has travelled through the box in meters, as wind carries it") SUBJECT(motion);
     float turnover SUPPLIED("Seconds for which the noise has turned over, at its own evolution") SUBJECT(motion);
-    packed_float3 shear PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Way the noise has travelled further for each meter above the base, which leans and lengthens its strands") SUBJECT(motion);
+    packed_float3 shear PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Way the noise has travelled further for each meter above that level, which leans and lengthens its strands")
+        SUBJECT(motion);
     packed_float3 along PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction its strands run in") SUBJECT(variation);
     float stretch PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Length of a strand over its width, 1 for round billows") USUAL(1.0F, 20.0F) SUBJECT(variation);
-    float calm PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height above the base over which the variation grows from none, as a bank of fog lies even under its wisps. 0 for the same everywhere")
+    float calm PARAMETER(
+        parameter_unit_meter, 0.0F, INFINITY, "Height above that level over which the variation grows from none, as a bank of fog lies even under its wisps. 0 for the same everywhere")
         SUBJECT(variation);
     float sheet PARAMETER(
         parameter_unit_meter, 0.0F, INFINITY, "Thickness of the thin sheets its matter folds into, as smoke from a wick does. A sheet draws a bright line where it turns edge-on. 0 for billows")

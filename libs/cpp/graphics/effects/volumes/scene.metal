@@ -218,7 +218,7 @@ template <typename Through>
     const float3 cells = float3(volume_extent(output));
     const float3 point = Volume_box::of(volume.place, float3(volume.size)).middle(float3(cell), cells);
     const float3 spacing = float3(volume.size) / cells;
-    const float height = metal::max(metal::dot(point, float3(up)) - volume.base, 0.0F);
+    const float height = metal::max(metal::dot(point, float3(up)) - volume.level, 0.0F);
     const float3 carried = point - float3(volume.drift) - float3(volume.shear) * height;
     const float3 along(volume.along);
     const float3 laid = carried - along * (metal::dot(carried, along) * (1.0F - 1.0F / metal::max(volume.stretch, 1.0F)));
