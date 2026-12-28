@@ -349,10 +349,10 @@ static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sa
     return cubic_bspline_taps([&](const float2 at, const float weight) { return image.sample(linear, at) * weight; }, grid, smooth && size > 1U);
 }
 
-static inline auto cubic_bspline_level(const float variance) -> float {
-    constexpr float box = 1.0F / 12.0F;
+static inline auto cubic_bspline_level(const float variance, const float halving = 0.25F) -> float {
     constexpr float spline = 1.0F / 3.0F;
-    return 0.5F * metal::log2(metal::max((variance + box) / (spline + box), 1.0F));
+    const float held = halving / 3.0F;
+    return 0.5F * metal::log2(metal::max((variance + held) / (spline + held), 1.0F));
 }
 
 template <typename Texture, typename Weights = Cubic_bspline>
