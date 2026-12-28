@@ -327,7 +327,7 @@ internal sealed class PipelineArchive(IMTLDevice device, IMTL4Compiler compiler,
 
     public void Dispose() {
         _ = Saved(_compiled);
-        _shipped.Values.AsIterable().Iter(static held => held.Iter(static archive => archive.Dispose()));
+        _shipped.Values.Iter(static held => held.Iter(static archive => archive.Dispose()));
         stored.Iter(static archive => archive.Dispose());
         compiler.Dispose();
         binaries.Dispose();
