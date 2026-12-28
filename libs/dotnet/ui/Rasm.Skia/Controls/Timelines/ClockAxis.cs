@@ -18,9 +18,9 @@ public sealed record ClockAxis(Instant Start, DateTimeZone Zone, Func<Instant, s
             where end > Start
             from range in AxisRange.Validated(0f, (float)(end - Start).TotalSeconds).ToOption()
             from axis in Axis.Time.Validated(range, Start, Zone).ToOption()
-            select Draw(context, axis, end)).IfNone(() => new Text(Clock(Start)) { Role = TypeRole.Note });
+            select (axis, end)).Match<View>(Some: pair => Draw(context, pair.axis, pair.end), None: () => new Text(Clock(Start)) { Role = TypeRole.Note });
 
-    private View Draw(BuildContext context, Axis.Time axis, Instant end) {
+    private Plotted Draw(BuildContext context, Axis.Time axis, Instant end) {
         float width = float.IsFinite(context.Width) ? float.Max(1f, context.Width) : context.Theme.Control;
         float labelWidth = float.Max(context.Measure(Text(Start)).Width, context.Measure(Text(end)).Width);
         float spacing = float.Min(0.5f, (labelWidth + context.Theme.Control) / width);

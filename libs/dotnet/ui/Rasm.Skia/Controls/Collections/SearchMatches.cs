@@ -58,14 +58,14 @@ internal static class SearchMatches {
             => new QuantityFormat(culture).Listed(Percent(match.Score, culture).Cons(match.Facts.Map(fact => string.Join(' ', fact.Text.Cons(fact.Share.Map(share => Percent(share, culture)).ToSeq())))));
 
         internal Option<View> Explained(Search asked, CultureInfo culture, Func<SearchFact, Option<IO<Unit>>> followed)
-            => match.Facts.IsEmpty ? None : Some<View>(new View.Overflowing(PhysicalAxis.Horizontal, match.Facts.Map(fact => Shown(fact, asked, culture, followed(fact))),
+            => match.Facts.IsEmpty ? None : Some<View>(new View.Overflowing(PhysicalAxis.Horizontal, match.Facts.Map<View>(fact => Shown(fact, asked, culture, followed(fact))),
                 hidden => CommandAppearance.Badge($"+{culture.Figure(hidden.Count)}") with { Behavior = Behavior.None with { Help = match.Reasons(asked, culture) } }));
 
         internal Option<View> Reasons(Search asked, CultureInfo culture)
-            => match.Facts.IsEmpty ? None : Some<View>(new View.Flex(PhysicalAxis.Vertical, match.Facts.Map(fact => Shown(fact, asked, culture, None))) { Gap = Gap.Inner });
+            => match.Facts.IsEmpty ? None : Some<View>(new View.Flex(PhysicalAxis.Vertical, match.Facts.Map<View>(fact => Shown(fact, asked, culture, None))) { Gap = Gap.Inner });
     }
 
-    private static View Shown(SearchFact fact, Search asked, CultureInfo culture, Option<IO<Unit>> followed)
+    private static View.Flex Shown(SearchFact fact, Search asked, CultureInfo culture, Option<IO<Unit>> followed)
         => new View.Flex(PhysicalAxis.Horizontal,
             fact.Color.Map(static color => ColorPicker.Patch(color) with {
                 BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Icons = 1f }), new Sizing.Fixed(new StyleLength { Icons = 1f })),

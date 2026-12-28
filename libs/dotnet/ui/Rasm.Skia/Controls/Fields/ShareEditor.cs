@@ -36,14 +36,14 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
                 Label = Value.Name,
                 ShowCaptions = false,
             })).IfNone(Bound.Blank);
-        return new Flex(PhysicalAxis.Vertical, bar.Stretched(PhysicalAxis.Horizontal).Cons(Lists ? Value.Value.Map(held => Listed(held, segments, format)).ToSeq() : [])) {
+        return new Flex(PhysicalAxis.Vertical, bar.Stretched(PhysicalAxis.Horizontal).Cons(Lists ? Value.Value.Map<View>(held => Listed(held, segments, format)).ToSeq() : [])) {
             Gap = Gap.Row,
             Width = Sizing.Fill,
             Accessibility = new() { Role = AccessibilityRole.Group },
         }.Showing(Value);
     }
 
-    private View Listed(Shares held, Seq<TrackSegment> segments, QuantityFormat format) {
+    private Grid Listed(Shares held, Seq<TrackSegment> segments, QuantityFormat format) {
         Seq<Seq<View>> rows = segments.Map((segment, index) => Seq<View>(Typed(held, segment, index)) + Counted(segment) + Seq<View>(Locked(segment, index, format)) + Details(index)).Strict();
         return new Grid(new Tracks(Seq(Sizing.Fill) + toSeq(Enumerable.Repeat(Sizing.Content, rows.Map(static row => row.Count).Max(1) - 1))), rows) {
             Align = UnitPoint.Leading,

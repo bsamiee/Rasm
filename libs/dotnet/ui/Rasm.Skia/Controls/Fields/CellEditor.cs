@@ -77,9 +77,10 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
         => (from grid in Value.Value
             from fit in Fit
             where grid.Rows > 0
-            let drawn = Drawn(grid, fit, context)
-            select Tools && Value.Settable ? new Flex(PhysicalAxis.Vertical, Bar(context.Format.Culture), drawn) { Gap = Gap.Row, Width = Sizing.Fill } : drawn)
-            .IfNone(Bound.Blank).Showing(Value);
+            select (grid, fit)).Map<View>(pair => {
+                Plotted drawn = Drawn(pair.grid, pair.fit, context);
+                return Tools && Value.Settable ? new Flex(PhysicalAxis.Vertical, Bar(context.Format.Culture), drawn) { Gap = Gap.Row, Width = Sizing.Fill } : drawn;
+            }).IfNone(Bound.Blank).Showing(Value);
 
     // --- [TOOLS]
 
@@ -123,11 +124,11 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
     private Toolbar<CellPen<T>> Bar(CultureInfo culture)
         => new(Rows(culture), new Snapshot<CellPen<T>>(Pen.Value.ToSeq(), (_, edit) => Pen.Edited(edit)) { Format = Pen.Format }) { Axis = PhysicalAxis.Horizontal };
 
-    private static Icon Lucide(string outline) => new Icon.Outlined(new Shape.Icon(IconGrid.Lucide, Shape.Outlined.Validated(outline).ThrowIfFail()));
+    private static Icon.Outlined Lucide(string outline) => new Icon.Outlined(new Shape.Icon(IconGrid.Lucide, Shape.Outlined.Validated(outline).ThrowIfFail()));
 
     // --- [CANVAS]
 
-    private View Drawn(CellGrid<T> grid, PlotPlane fit, BuildContext context) {
+    private Plotted Drawn(CellGrid<T> grid, PlotPlane fit, BuildContext context) {
         PlotPlane plane = Navigation.Bind(static navigate => navigate.Plane.Value).IfNone(fit);
         Option<CellPen<T>> pen = Pen.Value.Filter(_ => Value.Settable);
         Option<ImageSource> cells = context.Remembered(new CellColors(grid, Color, Ground, context.Theme.Over(context.Tier, None).Inked(Ink.Strong)), CellColors.Drawn);
