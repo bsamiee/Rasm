@@ -46,6 +46,7 @@ public sealed record Differences<TState>(Seq<Difference<TState>> Rows) where TSt
 
     public Fin<TState> Moved(TState state, double from, double to) {
         Seq<Func<TState, Fin<TState>>> writes = Rows.Choose(row => (row.Divides, From: from >= row.Turn, To: to >= row.Turn) switch {
+            _ when from.Equals(to) => None,
             (true, _, _) => Some(row.Moved(state, to - from)),
             (false, false, true) => Some(row.Moved(state, 1d)),
             (false, true, false) => Some(row.Moved(state, -1d)),

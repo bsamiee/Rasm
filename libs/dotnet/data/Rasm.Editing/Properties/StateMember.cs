@@ -210,7 +210,8 @@ internal sealed record MemberOpening<TOwner>(Key Key, string Name, ITypeShape Sh
             Set = property.Bind(held => Makers.Choose(make => make.Rebuilder<T>(held)).Head
                 || (typeof(TOwner).IsValueType && held is { HasSetter: true, IsSetterPublic: true }
                     ? Some(BuildValueSetter(held))
-                    : None)),
+                    : None)
+                || (typeof(TOwner).IsAbstract ? BuildCopier(held) : None)),
         };
 
         static Func<TOwner, T, Fin<TOwner>> BuildValueSetter(IPropertyShape<TOwner, T> held) {
@@ -220,6 +221,16 @@ internal sealed record MemberOpening<TOwner>(Key Key, string Name, ITypeShape Sh
                 return owner;
             }).Run();
         }
+
+        static Option<Func<TOwner, T, Fin<TOwner>>> BuildCopier(IPropertyShape<TOwner, T> held)
+            => from copy in Optional(typeof(TOwner).GetMethod("<Clone>$")).Map(static method => method.CreateDelegate<Func<TOwner, TOwner>>())
+               from write in (held.MemberInfo is PropertyInfo { SetMethod: { IsPublic: true } setter } ? Some(setter) : None)
+                   .Map(static method => method.CreateDelegate<Action<TOwner, T>>())
+               select new Func<TOwner, T, Fin<TOwner>>((owner, value) => Try.lift(() => {
+                   TOwner copied = copy(owner);
+                   write(copied, value);
+                   return copied;
+               }).Run());
     }
 }
 

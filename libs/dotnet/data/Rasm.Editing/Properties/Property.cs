@@ -261,12 +261,12 @@ public static class Property {
             return new Link<TState, T>(
                 read,
                 from write in Write
-                from set in member.Set || (Shape is StateShape.Cases { HasPayloads: false, Variants.IsEmpty: false } cases
+                from set in (Shape is StateShape.Cases { HasPayloads: false, Variants.IsEmpty: false } cases
                     ? cases.Variants.TraverseM(variant => variant.Shape.FindMember(member.Key)
                             .Filter(static field => field.Settable)).As()
                         .Map<Func<TOwner, T, Fin<TOwner>>>(fields => (owner, value) => cases.Unmarshal(owner).Bind(held => fields.At(held.Index))
                             .ToFin(Fault.Of(EditingReason.Missing, member.Key)).Bind(held => held.Written(owner, value)))
-                    : None)
+                    : None) || member.Set
                 select new Func<TState, T, Fin<TState>>((state, value) => Read(state)
                     .ToFin(Fault.Of(EditingReason.Missing, Key)).Bind(owner => set(owner, value)).Bind(owner => write(state, owner))),
                 member.Shape, Key, rest) {
