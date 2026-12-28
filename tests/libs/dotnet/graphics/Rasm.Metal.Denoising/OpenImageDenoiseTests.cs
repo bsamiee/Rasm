@@ -23,18 +23,23 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
     private static readonly Vector4[] s_normals = PixelSamples.Create(s_extent.Width, s_extent.Height, static sample =>
         sample.X < s_extent.Width / 2 ? new(0f, 0f, 1f, 1f) : new(0.6f, 0f, 0.8f, 1f));
 
-    public static TheoryData<DenoiseFilter<Picture>> Filters { get; } = [
-        new DenoiseFilter<Picture> { Guides = Some((TextureSamples.Pass(s_albedo, s_extent), Some(TextureSamples.Pass(s_normals, s_extent)))), Prefilter = GuidePrefilter.None },
-        new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Balanced),
-        new DenoiseFilter<Picture>(DenoiseKind.Lightmap, DenoiseQuality.Fast),
-        new DenoiseFilter<Picture>(DenoiseKind.DirectionalLightmap, DenoiseQuality.Fast),
-        new DenoiseFilter<Picture>(DenoiseKind.Albedo, DenoiseQuality.Fast),
-        new DenoiseFilter<Picture>(DenoiseKind.Normal, DenoiseQuality.Fast),
-    ];
+    public static TheoryData<DenoiseFilter<Picture>, float> Filters { get; } = new() {
+        {
+            new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.High) {
+                Guides = Some((TextureSamples.Pass(s_albedo, s_extent), Some(TextureSamples.Pass(s_normals, s_extent)))), Prefilter = GuidePrefilter.None,
+            }, 0.01f
+        },
+        { new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast), 0.02f },
+        { new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Balanced), 0.02f },
+        { new DenoiseFilter<Picture>(DenoiseKind.Lightmap, DenoiseQuality.Fast), 0.02f },
+        { new DenoiseFilter<Picture>(DenoiseKind.DirectionalLightmap, DenoiseQuality.Fast), 0.02f },
+        { new DenoiseFilter<Picture>(DenoiseKind.Albedo, DenoiseQuality.Fast), 0.02f },
+        { new DenoiseFilter<Picture>(DenoiseKind.Normal, DenoiseQuality.Fast), 0.02f },
+    };
 
     [Theory]
     [MemberData(nameof(Filters), DisableDiscoveryEnumeration = true)]
-    public async Task APictureIsCleanedAsTheStockReleaseCleansIt(DenoiseFilter<Picture> filter) {
+    public async Task APictureIsCleanedAsTheStockReleaseCleansIt(DenoiseFilter<Picture> filter, float tolerance) {
         Vector4[] samples = PixelSamples.Create(s_extent.Width, s_extent.Height, sample => {
             float noise = ((sample.X * 13 + sample.Y * 7) % 17 - 8) * 0.125f;
             bool left = sample.X < s_extent.Width / 2;
@@ -53,7 +58,7 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(samples, s_extent), filter), s_extent).RunAsync(TestContext.Current.CancellationToken);
 
         Vector4[] texels = [.. actual.View.Span];
-        Expect.Close(expected, [.. texels.Select(Vector.AsVector3)], 0.02f, ImageError);
+        Expect.Close(expected, [.. texels.Select(Vector.AsVector3)], tolerance, ImageError);
     }
 
     [Fact]
@@ -108,7 +113,9 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         Picture normal = TextureSamples.Pass(samples, wrongAlbedo ? extent : transposed);
         DenoiseFilter<Picture> filter = new(DenoiseKind.Beauty, DenoiseQuality.Fast) { Guides = Some((albedo, Some(normal))) };
 
-        await Expect.FailReasonAsync(host.Renderer.Rendered(new Picture.Denoised(color, filter), extent), MetalReason.Invalid);
+        Fault<MetalReason> refused = await Expect.FailReasonAsync(host.Renderer.Rendered(new Picture.Denoised(color, filter), extent), MetalReason.Invalid);
+
+        Assert.Contains(wrongAlbedo ? "albedo" : "normal", $"{refused.Subject}", StringComparison.Ordinal);
     }
 
     private static double ImageError(Vector3[] expected, Vector3[] actual)

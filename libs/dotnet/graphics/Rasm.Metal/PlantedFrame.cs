@@ -26,10 +26,10 @@ public sealed record PlantedFrame(
 
 public static class PlantedFrames {
     extension(GroundPlanting planting) {
-        [Description("Draws the plants into a frame, picture and depth alike. Submit the run once the scene is drawn and before what stands in front of all of it")]
+        [Description("Draws the plants into a frame, picture and depth alike, once the scene is drawn and before what stands in front of all of it. Encode the run into the Metal 3 commands of that frame, or submit it in order with its Metal 4 queue")]
         public KernelRun Into(PlantedFrame frame)
             => new(new KernelPlan(typeof(PlantedFrame).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.effect_ground_cover_plan)),
-                PixelExtent.Validated((int)frame.Picture.Width, (int)frame.Picture.Height).ThrowIfFail(), () => Stated(planting, frame)) {
+                PixelExtent.Validated((int)frame.Picture.Width, (int)frame.Picture.Height).ThrowIfFail(), PlannedRun.Pinned(pins => Stated(planting, frame, pins))) {
                 Reads = Seq(
                     (Role: effect_ground_cover_role.depth, Resource: Some(Lent(frame.Depth))), (effect_ground_cover_role.terrain, planting.Terrain),
                     (effect_ground_cover_role.density, planting.Density), (effect_ground_cover_role.sunlight, planting.Sunlight))
@@ -40,15 +40,11 @@ public static class PlantedFrames {
 
     private static KernelResource Lent(IMTLTexture texture) => new KernelVolume.Held(TextureLease.Lent(texture));
 
-    private static unsafe (nint Address, IDisposable Owner) Stated(GroundPlanting planting, PlantedFrame frame) {
-        PinnedMemory pins = new();
-        return ((nint)pins.Of<effect_ground_cover_scene>(new[] {
-            new effect_ground_cover_scene {
-                time = planting.Time.TotalSeconds, plants = pins.Of<effect_ground_plant>(planting.Plants.Map(static plant => plant.Parameters(working: Gamut.StandardRgb)).ToArray()),
-                plant_count = (uint)planting.Plants.Count, storm = planting.Storm.Parameters(), cover = planting.Cover.Parameters(), snow = planting.Snow.Parameters(working: Gamut.StandardRgb),
-                clip = Atmospheres.Level(frame.Clip), eye = Atmospheres.Upright(frame.Eye), light = Grounds.Lit(planting.Sun, planting.Sky),
-                comparison = (scheduling_comparison)frame.Comparison,
-            },
-        }), pins);
-    }
+    private static unsafe effect_ground_cover_scene Stated(GroundPlanting planting, PlantedFrame frame, PinnedMemory pins)
+        => new() {
+            time = planting.Time.TotalSeconds, plants = pins.Of<effect_ground_plant>(planting.Plants.Map(static plant => plant.Parameters(working: Gamut.StandardRgb)).ToArray()),
+            plant_count = (uint)planting.Plants.Count, storm = planting.Storm.Parameters(), cover = planting.Cover.Parameters(), snow = planting.Snow.Parameters(working: Gamut.StandardRgb),
+            clip = Atmospheres.Level(frame.Clip), eye = Atmospheres.Upright(frame.Eye), light = Grounds.Lit(planting.Sun, planting.Sky),
+            comparison = (scheduling_comparison)frame.Comparison,
+        };
 }

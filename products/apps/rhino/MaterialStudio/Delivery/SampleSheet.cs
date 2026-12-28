@@ -159,7 +159,6 @@ internal static class SampleSheet {
             Help = "A PDF with the material at the print scale over a ruler, three ages, the joint in section, the mix, counts and sources. Print it at actual size.",
         },
         Row.Run<StudioState>("Print Sample Sheet…", static state => MaterialFiles.Formed(state, finish => Chosen(state, finish))) with {
-            Shown = static _ => OperatingSystem.IsMacOS(),
             Help = "The same sheet on the smallest paper of a printer that holds it, at actual size.",
         }) { Name = "Print", Shown = static state => state.Finish.IsSome };
 

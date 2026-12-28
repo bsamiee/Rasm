@@ -134,10 +134,8 @@ internal static unsafe class Impressions {
                 working: Gamut.StandardRgb, scan_texel_size: capture.Size.X / extent.Width, scan_size: capture.Size, scan_key_count: 0u,
                 scan_seed: Seeded(glass.Scan.Seed, capture.Page, nameof(ScannedPicture.Scan)), pins: pins, columns: columns, rows: rows)), extent, None, Imaging_scan_role.picture),
             SheetCapture.Photographed { Camera: var camera } => camera.Projected(extent).Map(lens => Drawn(Job.Of(Stepped(nameof(Planners.imaging_page_photograph_plan),
-                laid + Seq(Slot.Of(Imaging_scan_role.specular, sheet.Specular.ToSeq()), Slot.Of(Imaging_scan_role.transmission, sheet.Transmission.ToSeq()))), _ => new Photographed_page {
-                    photograph = camera.Parameters(size: capture.Size, projection: lens.Parameters(), working: Gamut.StandardRgb),
-                    columns = columns, rows = rows,
-                }), extent, None, Imaging_scan_role.picture)),
+                laid + Seq(Slot.Of(Imaging_scan_role.specular, sheet.Specular.ToSeq()), Slot.Of(Imaging_scan_role.transmission, sheet.Transmission.ToSeq()))),
+                _ => camera.Parameters(size: capture.Size, columns: columns, rows: rows, projection: lens.Parameters(), working: Gamut.StandardRgb)), extent, None, Imaging_scan_role.picture)),
         };
 
         Step Stepped(string planner, Seq<Slot> read) => new(planner, extent, (capture.Capture, capture.Size, capture.Page), read);

@@ -5,7 +5,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
-using Rasm.Metal.Reconstruction;
 using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Frames;
@@ -26,29 +25,11 @@ public readonly union FrameTexture(IMTLTexture, TextureLease) {
         => this is TextureLease lease ? lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)).Map(resources.Keep) : unit;
 }
 
-public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, FrozenDictionary<PlaneRole, FrameTexture> Guides) {
+public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, FrozenDictionary<PlaneRole, FrameTexture> Guides) : FrameOrder {
     public Option<Rectangle> Region { get; init; }
-
-    [Description("A frame goes ahead of other work. State another pace for a render nobody is watching, such as one that goes to a file")]
-    public WorkPace Pace { get; init; } = WorkPace.Frame;
 
     [Description("Whether the textures already hold their pictures. One that does not state its content is then read where that finds work kept from an earlier frame")]
     public bool Settled { get; init; }
-
-    [Description("Metal 4 queue this frame is a part of. It starts once all that was committed there before has ended, and what is committed there after it is submitted waits for it")]
-    public Option<IMTL4CommandQueue> Queue { get; init; }
-
-    [Description("Values other queues or devices reach before the GPU starts this frame. The frames submitted after it on the same GPU wait with it")]
-    public Seq<(IMTLSharedEvent Event, ulong Value)> Waits { get; init; }
-
-    [Description("Values the frame reaches when it ends, also where it fails or is refused, so nobody waits for it in vain")]
-    public Seq<(IMTLSharedEvent Event, ulong Value)> Signals { get; init; }
-
-    [Description("Frames before this one, for steps that gather light or motion over time. Without it those steps start afresh, as they do after a frame that failed or was dropped")]
-    public Option<TemporalHistory> History { get; init; }
-
-    [Description("Whether the frames before show something else, as at a cut")]
-    public bool Reset { get; init; }
 
     internal bool Writable(IMTLDevice device) {
         IMTLTexture target = Write.Texture;
@@ -62,19 +43,6 @@ public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, Frozen
             Some: role => Guides.TryGetValue(role, out FrameTexture guide) ? Some(guide) : None,
             None: () => Some(Read));
 
-    [Description("Turn this frame takes on the queue it is a part of, which reaches 1 once the queue comes to it and 2 once the frame has ended")]
-    private Option<(IMTL4CommandQueue Queue, IMTLSharedEvent Event)> Turn { get; init; }
-
-    internal Fin<FrameTextures> Ordered(IMTLDevice device)
-        => Queue.Traverse(queue => Optional(device.CreateSharedEvent()).ToFin(Fault.Of(MetalReason.Refused, nameof(Queue))).Map(turn => {
-            queue.SignalEvent(turn, 1);
-            return this with { Turn = Some((queue, turn)), Waits = Waits.Add((turn, 1)), Signals = Signals.Add((turn, 2)) };
-        })).As().Map(ordered => ordered.IfNone(this));
-
-    internal Unit Followed() => Turn.Iter(static turn => turn.Queue.WaitForEvent(turn.Event, 2));
-
-    internal Unit Raised() => Signals.Filter(static signal => signal.Event.SignaledValue < signal.Value).Iter(static signal => signal.Event.SignaledValue = signal.Value);
-
-    internal Fin<Unit> Kept(CommandResources resources)
-        => (Seq(Read, Write) + toSeq(Guides.Values)).Traverse(texture => texture.Kept(resources)).As().Map(_ => Turn.Iter(turn => resources.Keep(turn.Event)));
+    internal override Fin<Unit> Kept(CommandResources resources)
+        => (Seq(Read, Write) + toSeq(Guides.Values)).Traverse(texture => texture.Kept(resources)).As().Bind(_ => base.Kept(resources));
 }

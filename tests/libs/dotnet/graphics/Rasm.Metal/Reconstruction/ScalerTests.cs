@@ -92,7 +92,9 @@ public sealed class ScalerTests(TestHost host) {
         Picture turned = Plane(s_low.Transposed, new(0f, 0f, 0f, 1f));
         Picture temporal = new Picture.Reconstructed(Plane(s_low, new(0.5f, 0.25f, 0.75f, 1f)), s_high, wrongDepth ? still with { Depth = turned } : still with { Motion = turned });
 
-        await Expect.FailReasonAsync(TestHost.Renderer.Rendered(temporal, s_high), MetalReason.Invalid);
+        Fault<MetalReason> refused = await Expect.FailReasonAsync(TestHost.Renderer.Rendered(temporal, s_high), MetalReason.Invalid);
+
+        Assert.Contains(wrongDepth ? "depth" : "motion", $"{refused.Subject}", StringComparison.Ordinal);
     }
 
     [Fact]
@@ -109,7 +111,7 @@ public sealed class ScalerTests(TestHost host) {
         PixelFrame accepted = await Rendered(widest).RunAsync(TestContext.Current.CancellationToken);
 
         Expect.Close(teal, accepted.View.Span[widest.Height / 2, widest.Width / 2], 0.03f);
-        await Expect.FailReasonAsync(Rendered(wider), MetalReason.Invalid);
-        await Expect.FailReasonAsync(Rendered(narrower), MetalReason.Invalid);
+        Assert.Contains("output", $"{(await Expect.FailReasonAsync(Rendered(wider), MetalReason.Invalid)).Subject}", StringComparison.Ordinal);
+        Assert.Contains("output", $"{(await Expect.FailReasonAsync(Rendered(narrower), MetalReason.Invalid)).Subject}", StringComparison.Ordinal);
     }
 }
