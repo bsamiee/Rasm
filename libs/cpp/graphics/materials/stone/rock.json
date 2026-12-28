@@ -1509,7 +1509,23 @@
                 "scatter": [0.08, 0.1]
             }
         },
-        "random_ashlar": { "synonyms": ["broken range"], "joints": ["perpend"], "divisions": [{ "name": "blocks", "joint": "perpend", "halvings": 3, "scatter": [0.3, 0.3, 0], "units": [{ "span": [1, 0, 0] }] }] }
+        "random_ashlar": { "synonyms": ["broken range"], "joints": ["perpend"], "divisions": [{ "name": "blocks", "joint": "perpend", "halvings": 3, "scatter": [0.3, 0.3, 0], "units": [{ "span": [1, 0, 0] }] }] },
+        "square_in_square": {
+            "source": "Constructed: a square on its corner within a square, whose four corners are triangles parted at the middles of their sides, three around one, as beside the roundels of San Lorenzo fuori le Mura, CC0, studies/evidence/references/stone-and-tile.md [08]",
+            "kinds": [{ "name": "square" }, { "name": "triangle" }, { "name": "middle_triangle" }],
+            "tiling": {
+                "outlines": [
+                    { "corners": [{ "place": [0.5, 0, 0, 0] }, { "place": [0, 0, 0, 0.5] }, { "place": [-0.5, 0, 0, 0] }, { "place": [0, 0, 0, -0.5] }], "kind": "square" },
+                    { "corners": [{ "place": [0.5, 0, 0, 0] }, { "place": [0.5, 0, 0, 0.25] }, { "place": [0.25, 0, 0, 0.25] }], "kind": "triangle" },
+                    { "corners": [{ "place": [0.5, 0, 0, 0.25] }, { "place": [0.5, 0, 0, 0.5] }, { "place": [0.25, 0, 0, 0.5] }], "kind": "triangle" },
+                    { "corners": [{ "place": [0.25, 0, 0, 0.25] }, { "place": [0.25, 0, 0, 0.5] }, { "place": [0, 0, 0, 0.5] }], "kind": "triangle" },
+                    { "corners": [{ "place": [0.5, 0, 0, 0.25] }, { "place": [0.25, 0, 0, 0.5] }, { "place": [0.25, 0, 0, 0.25] }], "kind": "middle_triangle" }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0, 0, 0, 1],
+                "symmetry": { "turns": 4 }
+            }
+        }
     },
     "material_tolerance": {
         "ashlar": { "shift": [0.0004, 0.0002], "size": [0.0003, 0.0003], "tilt": [0.0015, 0.0015], "turn": 0.0005, "thickness": 0.0008, "wander": 0.0002, "reach": 0.1, "raggedness": 0.5 },
@@ -1582,7 +1598,63 @@
             "seed": 61
         },
         "persepolis_terrace": { "base": "ashlar", "source": "Blocks cut to polygons and joined dry, https://www.iranicaonline.org/articles/persepolis/. Their size is designed", "bond": "jogged", "size": [1.198, 0.828], "joint": [0.002, 0.002], "cut": [12.0, 12.0, 12.0], "seed": 67 },
-        "pasargadae_terrace": { "base": "ashlar", "source": "https://pasargadae.info/en/tourism/182-tall-e-takht-fortification", "size": [2.399, 0.749], "joint": [0.001, 0.001], "cut": [12.0, 12.0, 12.0], "seed": 71, "bond": "uneven" }
+        "pasargadae_terrace": { "base": "ashlar", "source": "https://pasargadae.info/en/tourism/182-tall-e-takht-fortification", "size": [2.399, 0.749], "joint": [0.001, 0.001], "cut": [12.0, 12.0, 12.0], "seed": 71, "bond": "uneven" },
+        "cosmati_floor": {
+            "source": "Joints of 2 to 10 mm, squares of porphyry, green porphyry and yellow marble that take turns, white in the triangles, stones that lean and stand uneven with rounded edges, studies/evidence/references/stone-and-tile.md [08]. Shares and the size of 120 mm are designed",
+            "bond": {
+                "base": "square_in_square",
+                "kinds": {
+                    "square": {
+                        "lots": [
+                            { "name": "porphyry", "share": 2.0 },
+                            { "name": "green_porphyry", "share": 2.0 },
+                            { "name": "yellow", "share": 1.0 }
+                        ]
+                    },
+                    "triangle": { "lots": [{ "name": "white", "share": 1.0 }] },
+                    "middle_triangle": {
+                        "lots": [
+                            { "name": "porphyry", "share": 1.0 },
+                            { "name": "green_porphyry", "share": 1.0 }
+                        ]
+                    }
+                }
+            },
+            "tolerance": { "base": "machined", "tilt": [0.01, 0.01], "turn": 0.015, "thickness": 0.0012 },
+            "edge": "eased",
+            "size": [0.12, 0.12],
+            "joint": [0.006, 0.006],
+            "depth": 0.02,
+            "cut": [1.0, 1.0, 1.0],
+            "turns": 1,
+            "seed": 89
+        },
+        "inlaid_net": {
+            "source": "A net of eight in the sizes of the marble panel from Cairo, public domain, Met 452203, studies/evidence/references/stone-and-tile.md [08]: joints of 0.3 to 0.6 mm, red pieces of 60 to 366 mm2, black of 37 to 200, yellow of 26 to 37. Which stone a piece takes is designed",
+            "bond": {
+                "base": "eight_pointed_stars",
+                "kinds": {
+                    "heart": { "lots": [{ "name": "white", "share": 1.0 }] },
+                    "petal": { "lots": [{ "name": "black", "share": 1.0 }] },
+                    "star": { "lots": [{ "name": "yellow", "share": 1.0 }] },
+                    "hexagon": { "lots": [{ "name": "red", "share": 1.0 }] },
+                    "upright_hexagon": {
+                        "lots": [
+                            { "name": "red", "share": 2.0 },
+                            { "name": "green", "share": 1.0 }
+                        ]
+                    }
+                }
+            },
+            "tolerance": { "shift": [0.0001, 0.0001], "size": [0.0001, 0.0001], "tilt": [0.002, 0.002], "turn": 0.002, "thickness": 0.0001, "wander": 0.0001, "reach": 0.01, "raggedness": 0.6 },
+            "edge": "square",
+            "size": [0.048, 0.048],
+            "joint": [0.00045, 0.00045],
+            "depth": 0.003,
+            "cut": [1.0, 1.0, 1.0],
+            "turns": 1,
+            "seed": 97
+        }
     },
     "chains": {
         "ashlar_wall": {
@@ -1966,6 +2038,67 @@
                     "years": 700.0
                 }
             ]
-        }
+        },
+        "cosmati_floor": {
+            "width": 0.504,
+            "source": "Floors of the Cosmati, studies/evidence/references/stone-and-tile.md [08]. Mortar of crushed brick from deep red-orange to ivory, whose top 2 to 3 mm is gone in places, as on the sanctuary floor of Westminster Abbey, Siddall. Yellow marble is pitted where porphyry beside it is flat. Neighbors stray as in the marble panel from Cairo: red by 0.15 of the logarithm of light, yellow by 0.10. Green takes the stray of red, and the pits and seven and a half centuries of feet are estimates",
+            "synonyms": ["Cosmatesque pavement", "opus alexandrinum", "opus sectile floor", "Westminster pavement"],
+            "stages": [
+                { "stage": "material_units", "base": "cosmati_floor", "name": "laid" },
+                { "stage": "material_rock", "base": "white_marble" },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "porphyry" } }, "with": [{ "stage": "material_granite", "base": "imperial_porphyry", "on": "laid" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "green_porphyry" } }, "with": [{ "stage": "material_granite", "base": "green_porphyry", "on": "laid" }] },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "material_identity", "source": "lot", "named": "yellow" } },
+                    "with": [
+                        {
+                            "stage": "material_rock",
+                            "base": "crema_marfil",
+                            "minerals": { "calcite": { "body": { "color": [0.626, 0.509, 0.341] } }, "impurity": { "body": { "color": [0.407, 0.28, 0.146] } } },
+                            "inclusions": [{ "name": "pits", "bodies": { "grading": { "sieves": [{ "opening": 0.003, "passing": 1.0 }] }, "shape": { "flatness": 0.7, "elongation": 0.9, "roundness": 0.8, "raggedness": 0.1, "fraying": 0.574 }, "volume": 0.012 }, "openness": 1.0, "roughness": 0.7 }],
+                            "on": "laid"
+                        }
+                    ]
+                },
+                {
+                    "stage": "material_shade_variation",
+                    "shades": [
+                        { "name": "red", "lot": "porphyry", "spread": [0.15, 0.15, 0.15] },
+                        { "name": "green", "lot": "green_porphyry", "spread": [0.15, 0.15, 0.15] },
+                        { "name": "yellow", "lot": "yellow", "spread": [0.1, 0.1, 0.1] }
+                    ]
+                },
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.46, 0.2, 0.11] } } }, "joint": { "recess": 0.0015, "splay": 0.0 }, "missing": 0.08, "cavity": 0.0025, "smear": 0.0 },
+                { "stage": "material_abrasion", "base": "trodden", "years": 750.0 }
+            ]
+        },
+        "pietra_dura": {
+            "width": 0.3,
+            "source": "For the pieces of a drawing or a layout. The lot of a piece names its stone: white, red, yellow, green, breccia, agate or shell, black where it names none. Stones, joints of 0.3 to 0.6 mm, colors of red and yellow and the stray between neighbors are those of a marble panel from Cairo and the Farnese table, public domain, studies/evidence/references/stone-and-tile.md [08]",
+            "synonyms": ["commesso", "Florentine mosaic", "parchin kari", "inlaid stone from a drawing"],
+            "stages": [
+                { "stage": "material_units", "name": "laid", "size": [0.0, 0.0] },
+                { "stage": "material_rock", "base": "black_limestone" },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "white" } }, "with": [{ "stage": "material_rock", "base": "white_marble", "on": "laid" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "red" } }, "with": [{ "stage": "material_rock", "base": "white_marble", "minerals": { "calcite": { "body": { "color": [0.104, 0.025, 0.019] } } }, "on": "laid" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "yellow" } }, "with": [{ "stage": "material_rock", "base": "white_marble", "minerals": { "calcite": { "body": { "color": [0.401, 0.148, 0.017] } } }, "on": "laid" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "green" } }, "with": [{ "stage": "material_rock", "base": "verde_guatemala", "on": "laid" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "breccia" } }, "with": [{ "stage": "material_rock", "base": "breccia", "veins": { "paste": { "length": 0.04 } }, "on": "laid" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "agate" } }, "with": [{ "stage": "material_rock", "base": "agate", "thickness": 0.0, "on": "laid" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "shell" } }, "with": [{ "stage": "material_shell", "base": "abalone_lining", "swell": 0.0, "on": "laid" }] },
+                {
+                    "stage": "material_shade_variation",
+                    "shades": [
+                        { "name": "red", "lot": "red", "spread": [0.15, 0.15, 0.15] },
+                        { "name": "black", "lot": "black", "spread": [0.19, 0.19, 0.19] },
+                        { "name": "yellow", "lot": "yellow", "spread": [0.1, 0.1, 0.1] }
+                    ]
+                },
+                { "stage": "material_pointing", "base": "putty", "mortar": { "matrix": { "body": { "color": [0.1, 0.06, 0.035] } } } },
+                { "stage": "material_abrasion", "base": "polished" }
+            ]
+        },
+        "pietra_dura_panel": { "width": 0.3876, "source": "The inlay on the net it is laid in, eight steps wide", "synonyms": ["inlaid marble panel", "hard stone inlay", "marble intarsia"], "stages": [{ "stage": "material_units", "base": "inlaid_net" }, { "chain": "pietra_dura" }] }
     }
 }

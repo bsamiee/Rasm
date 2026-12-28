@@ -230,6 +230,17 @@
             "growth": { "confluent": 1, "seed": 19 },
             "synonyms": ["porfido rosso antico", "lapis porphyrites"]
         },
+        "green_porphyry": {
+            "base": "imperial_porphyry",
+            "source": "Green porphyry of Krokea, Laconia, nine samples counted by Lazzarini, library.tee.gr m2616: groundmass over half and up to 66 % of the rock, plagioclase 30 to 39, chlorite, epidote and calcite for the rest, greenish to whitish plagioclase of millimeters to centimeters and small black pyroxenes. Colors by USGS splib06a: oligoclase with 10 % of actinolite, which stands for chlorite, and actinolite with 40 % of magnetite for the groundmass. The size of a middle crystal is an estimate",
+            "phases": {
+                "pyroxene": { "growth": { "population": { "share": 0.05 } }, "mineral": { "body": { "color": [0.067, 0.068, 0.067] } } },
+                "plagioclase": { "growth": { "habit": { "size": 0.006, "spread": 0.7 }, "population": { "share": 0.35 } }, "mineral": { "body": { "color": [0.551, 0.591, 0.531] }, "core": [0.676, 0.703, 0.651] } },
+                "groundmass": { "growth": { "population": { "share": 0.6 } }, "mineral": { "body": { "color": [0.099, 0.104, 0.097], "free_path": [8e-5, 8e-5, 8e-5] } } }
+            },
+            "growth": { "seed": 61 },
+            "synonyms": ["lapis lacedaemonius", "krokeatis lithos", "serpentino antico"]
+        },
         "quartz_porphyry": {
             "source": "No measured fabric was found, so shares, sizes and colors are estimates",
             "phases": [
