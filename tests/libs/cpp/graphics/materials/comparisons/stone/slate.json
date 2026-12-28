@@ -7,14 +7,20 @@
             {
                 "stage": "material_rock",
                 "base": "slate",
-                "minerals": { "mica": { "body": { "color": [0.045, 0.044, 0.046] } }, "graphite": { "body": { "color": [0.026, 0.028, 0.034] } }, "iron": { "body": { "color": [0.17, 0.09, 0.035] } }, "quartz": { "body": { "color": [0.085, 0.08, 0.075] } } },
+                "minerals": { "mica": { "body": { "color": [0.032, 0.035, 0.041] } }, "graphite": { "body": { "color": [0.014, 0.019, 0.027] } }, "iron": { "body": { "color": [0.17, 0.09, 0.035] } }, "quartz": { "body": { "color": [0.056, 0.059, 0.067] } } },
                 "layering": { "laminae": { "thickness": 0.004 } },
-                "splitting": { "walls": { "amplitude": 0.004502, "wavelength": 1.97 }, "riser": 0.03 },
-                "veins": { "healed": { "spacing": 0.45, "width": 0.00175 } },
+                "splitting": { "walls": { "amplitude": 0.0034, "wavelength": 0.81 }, "riser": 0.54, "raggedness": 0.33 },
+                "veins": { "healed": { "spacing": 0.61, "width": 0.0028, "fractures": { "filling": { "body": { "base": "clouded_calcite", "color": [0.158, 0.102, 0.055] } } } } },
                 "veils": { "size": 0.016, "stretch": 2, "contrast": 0.87, "hurst": 0.52 }
             },
-            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.133, 0.11, 0.079] }, "aged": { "color": [0.068, 0.056, 0.044] } }, "fronts": { "sites": { "spacing": 0.213 } }, "thickness": 0.00037 } },
-            { "stage": "material_growth", "base": "map_lichen", "cover": { "matter": { "fresh": { "color": [0.197, 0.097, 0.043] }, "aged": { "color": [0.072, 0.045, 0.02] } }, "fronts": { "sites": { "spacing": 0.295 }, "seed": 31 }, "thickness": 0.00043 } }
+            {
+                "stage": "material_fractures",
+                "base": "weathering",
+                "network": { "spacing": 0.34, "length": 0.56, "depth": 0.038, "aperture": 0.0054, "segment": 0.13, "share": 0.77, "bend": 0.18, "branches": 2, "turn": 0.53, "attitude": { "strike": 1.51 } },
+                "filling": { "opacity": 0.2 }
+            },
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.34, 0.35, 0.37] }, "aged": { "color": [0.115, 0.119, 0.135] } }, "fronts": { "sites": { "spacing": 0.168 } }, "thickness": 0.00037 } },
+            { "stage": "material_growth", "base": "map_lichen", "cover": { "matter": { "fresh": { "color": [0.197, 0.097, 0.043] }, "aged": { "color": [0.072, 0.045, 0.02] } }, "fronts": { "sites": { "spacing": 0.176 }, "seed": 31 }, "thickness": 0.00043 } }
         ]
     },
     {
@@ -46,19 +52,19 @@
                 "stage": "material_rock",
                 "base": "slate",
                 "minerals": {
-                    "mica": { "body": { "color": [0.203, 0.178, 0.142] } },
+                    "mica": { "body": { "color": [0.243, 0.213, 0.188] } },
                     "graphite": { "body": { "color": [0.19, 0.245, 0.265] }, "beds": { "contrast": 1.4, "coherence": 0 } },
-                    "iron": { "body": { "color": [0.36, 0.191, 0.097] }, "beds": { "contrast": 2.6, "coherence": 0 } },
-                    "quartz": { "body": { "color": [0.46, 0.39, 0.31] } }
+                    "iron": { "body": { "color": [0.399, 0.208, 0.087] }, "beds": { "contrast": 2.6, "coherence": 0 } },
+                    "quartz": { "body": { "color": [0.515, 0.447, 0.37] } }
                 },
                 "strata": { "slate": { "content": [0.27, 0.095, 0.16] } },
                 "mottle": { "size": 0.16, "stretch": 2 },
                 "layering": { "beds": { "thickness": 0.03 } },
-                "splitting": { "walls": { "amplitude": 0.000563 } },
-                "veins": { "healed": { "fractures": { "network": { "aperture": 0 } } } },
-                "veils": { "size": 0.013, "stretch": 1.2, "contrast": 1.16, "hurst": 0.32 }
+                "splitting": { "walls": { "amplitude": 0.00023 }, "riser": 0.65, "raggedness": 0.29 },
+                "veins": { "healed": { "fractures": { "network": { "aperture": 0 } }, "width": 0 } },
+                "veils": { "size": 0.013, "stretch": 1.2, "contrast": 1.39, "hurst": 0.32 }
             },
-            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.13, 0.09, 0.06] } } }, "joint": { "recess": 0.006 } }
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.13, 0.09, 0.06] } } }, "joint": { "recess": 0.0038 } }
         ]
     },
     {
@@ -70,10 +76,10 @@
             {
                 "stage": "material_rock",
                 "base": "slate",
-                "minerals": { "mica": { "body": { "color": [0.081, 0.089, 0.091] } }, "graphite": { "body": { "color": [0.045, 0.056, 0.058] } }, "iron": { "body": { "color": [0.19, 0.15, 0.1] } }, "quartz": { "body": { "color": [0.235, 0.25, 0.235] } } },
-                "splitting": { "walls": { "amplitude": 0.00063 } },
-                "veils": { "size": 0.016, "stretch": 1.4, "contrast": 0.94, "hurst": 0.36 },
-                "veins": { "healed": { "width": 0.0013, "spacing": 0.59 } }
+                "minerals": { "mica": { "body": { "color": [0.085, 0.091, 0.096] } }, "graphite": { "body": { "color": [0.058, 0.063, 0.066] } }, "iron": { "body": { "color": [0.19, 0.15, 0.1] } }, "quartz": { "body": { "color": [0.136, 0.144, 0.147] } } },
+                "splitting": { "walls": { "amplitude": 0.00087, "wavelength": 0.52 }, "riser": 0.58, "raggedness": 0.35 },
+                "veils": { "size": 0.028, "stretch": 3.8, "contrast": 0.47, "hurst": 0.36 },
+                "veins": { "healed": { "width": 0.002, "spacing": 0.81, "fractures": { "filling": { "opacity": 0.55 } } } }
             },
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.36, 0.33, 0.28] } } }, "joint": { "recess": 0.001 } }
         ]
