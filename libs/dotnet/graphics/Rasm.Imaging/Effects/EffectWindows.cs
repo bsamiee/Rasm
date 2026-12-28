@@ -139,7 +139,8 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
 
     [Description("What a step makes of all of the picture, as pictures that are drawn part by part once a window reads them, and then kept for the others")]
     private Option<Func<EffectGraph, UInt128, EffectSweep, Seq<Picture>>> Sweeping(UInt128 name, Atom<HashMap<UInt128, Seq<PixelFrame>>> held) {
-        return Some(Swept);
+        Option<Func<EffectGraph, UInt128, EffectSweep, Seq<Picture>>> sweeps = Some(Swept);
+        return sweeps;
 
         Seq<Picture> Swept(EffectGraph graph, UInt128 key, EffectSweep sweep) {
             UInt128 named = new XxHash128().Integer(name).Integer(key).Integer(sweep.Reduction).GetCurrentHashAsUInt128();
@@ -171,7 +172,7 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
            from frames in pictures.MapM(picture => Renderer.Rendered(Cut(picture.Pass, shown), opened.Pixels with { Extent = size }).Map(frame => frame.As(frame.Content.Encoded(picture.Encoding))))
            select frames;
 
-    private static Picture Cut(Picture pass, Rectangle part) => new Picture.Filtered(pass, new ImageFilter.Crop(part));
+    private static Picture.Filtered Cut(Picture pass, Rectangle part) => new Picture.Filtered(pass, new ImageFilter.Crop(part));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
