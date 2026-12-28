@@ -134,8 +134,8 @@ public sealed partial class LutFormat {
             && parts.Lattice.ForAll(static lattice => (lattice.DomainMinimum, lattice.DomainMaximum) == s_unitDomain)
         let peak = parts.Lattice.Map(static lattice => lattice.Size - 1f).IfNone(1f)
         let length = parts.Curve.Map(static curve => curve.Length).IfNone(2)
-        let width = parts.Lattice.Map(static held => string.Create(CultureInfo.InvariantCulture, $"# {CubeWidth} {held.Size} {held.Size} {held.Size}\n")).IfNone("")
-        select new Section(string.Create(CultureInfo.InvariantCulture, $"# {TruelightCube} Cube v2.0\n# {CurveLength} {length}\n# iDims 3\n# oDims 3\n{width}\n# {InputCurve}\n"),
+        let width = parts.Lattice.Map(static held => string.Create(CultureInfo.InvariantCulture, $"# {CubeWidth} {held.Size} {held.Size} {held.Size}\n"))
+        select new Section(string.Create(CultureInfo.InvariantCulture, $"# {TruelightCube} Cube v2.0\n# {CurveLength} {length}\n# iDims 3\n# oDims 3\n{string.Concat(width.ToSeq())}\n# {InputCurve}\n"),
                 3 * length, 3, at => peak * parts.Curve.Map(curve => curve.Data[at]).IfNone(at / 3))
             .Cons(parts.Lattice.Map(static lattice => Section.Of($"\n# {CubeRows}\n", lattice)).ToSeq()).Add(new Section("\n# end\n", 0, 1, static _ => 0f)), shaped: true);
     public static readonly LutFormat Houdini = Text("houdini", ParseHoudini, RenderHoudini, shaped: true, extension: ".lut");
@@ -443,8 +443,7 @@ public sealed partial class LutFormat {
     // --- [HOUDINI]
 
     private static Fin<ColorTransform> ParseHoudini(Memory<char> text) {
-        int begin = text.Span.IndexOf(TableBegin, StringComparison.OrdinalIgnoreCase);
-        return from found in Fault.Unless(begin >= 0, ImagingReason.Missing, TableBegin)
+        return from begin in Some(text.Span.IndexOf(TableBegin, StringComparison.OrdinalIgnoreCase)).Filter(static at => at >= 0).ToFin(Fault.Of(ImagingReason.Missing, TableBegin))
                from scan in Scan.Of(text[..begin], [Version, "Format", TableType, From, "To", "Black", "White", Length])
                from stated in (
                        scan.Required(TableType, static value => Some(value.ToUpperInvariant())), scan.Stated(From, Interval),
