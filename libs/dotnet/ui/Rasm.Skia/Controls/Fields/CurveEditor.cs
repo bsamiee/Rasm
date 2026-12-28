@@ -27,7 +27,6 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;
     public Func<Response<double>, Func<double, double>> Fit { get; init; } = static response => at => response.At(at).IfNone(double.NaN);
     public Seq<Func<double, double>> References { get; init; }
-    public Option<Samples> Underlay { get; init; }
     public Seq<View> Behind { get; init; }
     public Seq<View> Tools { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }
@@ -53,7 +52,6 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
             View canvas = new Interaction.Drag<Response<double>>(Value, Grips.Curve(along, up).OnLattice().Through(Projected, Unprojected)) {
                 Chosen = Chosen,
             }.Speaking(key => held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)]))).Drawn(Plane, Behind
-                + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = Some<Samples>(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
                 + Distribution.Bind(spread => Spread(spread, along)).ToSeq()
                 + toSeq(PhysicalAxis.Items).Map<View>(static axis => new Mark(new Figure.Grid(axis)) { Style = StyleRole.Grid })
                 + (Along == Up ? Seq<View>(new Mark(new Figure.Path([Projected(Vector2.Zero), Projected(Vector2.One)])) { Style = StyleRole.GridFine }) : [])
