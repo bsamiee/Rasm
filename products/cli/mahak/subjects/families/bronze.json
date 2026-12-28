@@ -1,5 +1,17 @@
 [
-    { "name": "brushed", "title": "Brushed Bronze Metal_13348_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "bronze" }, { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" }, { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_tarnish", "base": "handled" }, { "stage": "material_fingerprints", "base": "carried" }] },
+    {
+        "name": "brushed",
+        "title": "Brushed Bronze Metal_13348_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "bronze" },
+            { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
+            { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
+            { "stage": "material_scratches", "base": "ticks" },
+            { "stage": "material_tarnish", "base": "handled" },
+            { "stage": "material_fingerprints", "base": "carried" }
+        ]
+    },
     {
         "name": "cast",
         "title": "Cast Bronze Metal_13349_Poliigon",
