@@ -47,7 +47,7 @@ static inline auto straight_rows(const float2 point, const float2 heading, const
 }
 
 static inline auto stroke_width(const Stroke_marks marks, const float darkness) -> float {
-    return marks.width * metal::smoothstep(marks.onset, metal::max(marks.full, marks.onset + FLT_EPSILON), darkness);
+    return metal::min(marks.width * metal::smoothstep(marks.onset, metal::max(marks.full, marks.onset + FLT_EPSILON), darkness), 1.0F);
 }
 
 static inline auto stroke_reach(const Stroke_marks marks, const float pitch, const float darkness) -> float {
