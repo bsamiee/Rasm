@@ -211,7 +211,7 @@ struct Wipe_field {
     }
 
     auto guided(const float shape, const float2 uv) const -> float {
-        const float level = metal::saturate(wipe.influence > 0.0F ? metal::mix(shape, pictures.coverage(wipe.guide, metal::saturate(uv)), wipe.influence) : shape);
+        const float level = metal::saturate(wipe.influence > 0.0F ? metal::mix(shape, pictures.guided(float2(wipe.light), metal::saturate(uv)), wipe.influence) : shape);
         const auto repeated = [&] {
             const float last = metal::ceil(wipe.repeats) - 1.0F;
             const float course = level * wipe.repeats;

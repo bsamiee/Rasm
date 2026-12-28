@@ -87,7 +87,7 @@ static inline auto flowed(const effect_transition_flow& flow, const Transition_l
     const auto swirled = [&] {
         const float2 arm = at.from(flow.center);
         const float share = metal::saturate(1.0F - safe_div(metal::length(arm), flow.radius, 1.0F));
-        return flow.center + at.shares(rotation(time * flow.turn * coverage_falloff(share, flow.falloff)) * arm);
+        return flow.center + at.shares(rotation(time * flow.turn * metal::powr(share, flow.falloff)) * arm);
     };
     return (flow.turn != 0.0F ? swirled() : at.uv) + at.shares(travel * time);
 }

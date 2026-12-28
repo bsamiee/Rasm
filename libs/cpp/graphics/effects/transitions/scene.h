@@ -1,6 +1,5 @@
 #pragma once
 
-#include "graphics/effects/coverage.h"
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/camera/exposure.h"
 #include "graphics/shading/color/spaces.h"
@@ -50,9 +49,9 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
     effect_transition_role_second_depth,
     effect_transition_role_guide MEANING("Moment each place changes, in red, where the guide of the wipe reads a picture"),
     effect_transition_role_picture MEANING("The finished picture"),
-    effect_transition_role_arrival MEANING(
-        "Share of the transition at which each place starts to change, how fast that share rises to the right and down in one meter, and the number of the piece the "
-        "place belongs to, 0 for none, for whatever follows the change")
+    effect_transition_role_arrival
+    MEANING("Share of the transition at which each place starts to change, how fast that share rises to the right and down in one meter, and the number of the piece the "
+            "place belongs to, 0 for none, for whatever follows the change")
 } effect_transition_role;
 
 // --- [PICTURES]
@@ -113,7 +112,6 @@ typedef struct effect_transition_camera {
 // --- [CHANGE]
 
 typedef struct effect_transition_wipe {
-    shader_coverage guide MEANING("Any coverage, white changing last");
     simd_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point the wipe grows from, in shares of the frame");
     simd_float2 modes PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Half waves of a standing wave across and down the short side. Above 0 the wipe gathers on its still lines");
     float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading of the first side, and the ray a turn starts from where its center lies inside the frame");
@@ -135,8 +133,10 @@ typedef struct effect_transition_wipe {
     float cell_corners PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Sides of the hole a piece opens by, 0 for a circle");
     float cell_angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading of the first side of that hole");
     float influence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the guide against the outline");
+    packed_float2 light MEANING("Light of the first picture, by its sRGB level, that changes first and last. Equal numbers read the guide picture instead");
     uint32_t hexagonal MEANING("Six-sided pieces in place of squares");
     uint32_t inverted MEANING("Runs the wipe from its end");
+    uint32_t reserved;
 } effect_transition_wipe;
 
 typedef struct effect_transition_front {
@@ -359,12 +359,12 @@ static_assert(sizeof(effect_transition_frame) == 96U && alignof(effect_transitio
 static_assert(sizeof(effect_transition_timing) == 60U && alignof(effect_transition_timing) == 4U);
 static_assert(sizeof(effect_transition_dissolve) == 16U && alignof(effect_transition_dissolve) == 4U);
 static_assert(sizeof(effect_transition_camera) == 128U && alignof(effect_transition_camera) == 16U);
-static_assert(sizeof(effect_transition_wipe) == 160U && alignof(effect_transition_wipe) == 16U);
+static_assert(sizeof(effect_transition_wipe) == 112U && alignof(effect_transition_wipe) == 8U);
 static_assert(sizeof(effect_transition_front) == 64U && alignof(effect_transition_front) == 16U);
 static_assert(sizeof(effect_transition_flow) == 64U && alignof(effect_transition_flow) == 8U);
 static_assert(sizeof(effect_transition_stock) == 64U && alignof(effect_transition_stock) == 16U);
 static_assert(sizeof(effect_transition_light) == 48U && alignof(effect_transition_light) == 16U);
-static_assert(sizeof(effect_transition_scene) == 880U && alignof(effect_transition_scene) == 16U);
+static_assert(sizeof(effect_transition_scene) == 832U && alignof(effect_transition_scene) == 16U);
 static_assert(sizeof(effect_transition_prisms) == 64U && alignof(effect_transition_prisms) == 16U);
 static_assert(sizeof(effect_transition_panels) == 16U && alignof(effect_transition_panels) == 4U);
 static_assert(sizeof(effect_transition_page) == 16U && alignof(effect_transition_page) == 8U);
@@ -375,7 +375,7 @@ static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_trans
 static_assert(sizeof(effect_transition_morph) == 12U && alignof(effect_transition_morph) == 4U);
 static_assert(sizeof(effect_transition_sand) == 40U && alignof(effect_transition_sand) == 8U);
 static_assert(sizeof(effect_transition_shatter) == 72U && alignof(effect_transition_shatter) == 8U);
-static_assert(sizeof(effect_transition) == 976U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 896U);
+static_assert(sizeof(effect_transition) == 928U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 848U);
 
 #undef COSTS
 
@@ -541,7 +541,7 @@ PRESET effect_transition effect_transition_glass_clusters = {
     .scene = {
         .timing = {.seconds = 0.9F},
         .front_count = 2U,
-        .wipe = {.guide = {.shape = {0.18F, 0.09F, 0.75F, 0.0F}, .kind = shader_coverage_kind_clusters}, CENTERED, .corners = 1.0F, .influence = 0.18F},
+        .wipe = {CENTERED, .corners = 1.0F, .cell = 0.18F, .jitter = 1.0F, .growth = 0.18F},
         .fronts = {{.duration = 0.08F, .ahead = 0.01F, .refraction = 0.011F}, {.emission = {0.25F, 0.25F, 0.25F, 0.25F}, .duration = 0.08F, .behind = 0.01F, .refraction = -0.011F}}
     }
 };
@@ -713,9 +713,8 @@ PRESET effect_transition effect_transition_blast = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Farthest a place of the finished picture reads from itself, right and down, in the unit of the extent")
-
-static inline packed_float2 effect_transition_reach(const effect_transition* _Nonnull transition, const packed_float2 extent) {
+MEANING("Farthest a place of the finished picture reads from itself, right and down, in the unit of the extent") static inline packed_float2 effect_transition_reach(
+    const effect_transition* _Nonnull transition, const packed_float2 extent) {
     const effect_transition_scene* const scene = &transition->scene;
     const effect_transition_camera* const camera = &scene->camera;
     const effect_transition_flow* const flow = &scene->flow;
@@ -725,7 +724,7 @@ static inline packed_float2 effect_transition_reach(const effect_transition* _No
     const float refracted =
         __builtin_fabsf(scene->fronts[0].refraction) + __builtin_fabsf(scene->fronts[1].refraction) + __builtin_fabsf(scene->fronts[2].refraction) + __builtin_fabsf(scene->fronts[3].refraction);
     const float stirred = __builtin_fabsf(flow->advance) + flow->turbulence + flow->gradient + flow->gradient_width + flow->sampled + (flow->turn != 0.0F ? 2.0F * flow->radius : 0.0F);
-    const float grouped = scene->wipe.influence > 0.0F && scene->wipe.guide.kind == shader_coverage_kind_light ? 1.5F * scene->wipe.cell : 0.0F;
+    const float grouped = scene->wipe.influence > 0.0F && scene->wipe.light.x != scene->wipe.light.y ? 1.5F * scene->wipe.cell : 0.0F;
     const float around = camera->defocus + camera->mosaic + refracted + stirred + grouped;
     const packed_float2 near = {
         __builtin_fminf(extent.x, unit * (around + __builtin_fabsf(flow->drift.x) + __builtin_fabsf(camera->parallax.x))),
@@ -734,9 +733,8 @@ static inline packed_float2 effect_transition_reach(const effect_transition* _No
     return sheeted || traveling ? extent : near;
 }
 
-MEANING("Widest place of a picture one pixel of the finished picture covers, in pixels of the extent, by which a host makes its mip levels. 1 where nothing shrinks")
-
-static inline float effect_transition_footprint(const effect_transition* _Nonnull transition, const packed_float2 extent) {
+MEANING("Widest place of a picture one pixel of the finished picture covers, in pixels of the extent, by which a host makes its mip levels. 1 where nothing shrinks") static inline float
+effect_transition_footprint(const effect_transition* _Nonnull transition, const packed_float2 extent) {
     const effect_transition_scene* const scene = &transition->scene;
     const effect_transition_camera* const camera = &scene->camera;
     const float progress = scene->timing.progress;
@@ -768,8 +766,7 @@ static inline float effect_transition_footprint(const effect_transition* _Nonnul
     }
 }
 
-MEANING("Passes that carry one picture into the next. Answers the bytes the plan takes, 0 for a transition it cannot carry")
-[[gnu::nothrow]] size_t effect_transition_plan(
+MEANING("Passes that carry one picture into the next. Answers the bytes the plan takes, 0 for a transition it cannot carry") [[gnu::nothrow]] size_t effect_transition_plan(
     const effect_transition* _Nonnull transition, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif

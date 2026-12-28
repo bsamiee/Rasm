@@ -125,20 +125,19 @@ struct Layer_pair {
 
     auto depth(const float2, const bool) const -> float { return 1.0F; }
 
-    auto coverage(const shader_coverage guide, const float2 uv) const -> float {
-        const auto& layer = first.layer;
-        const Site site{float4(0.0F, 0.0F, layer.bounds.zw), uv * layer.bounds.zw, layer.pixel, layer.pixels.encoding, lane.image};
-        const auto packed = [&] { return lane.held() ? coverage_value(guide, lane.level(uv)) : covered(guide, site, [&] { return first.stored(uv); }); };
-        return guides.count != 0U ? coverage_value(guide, guides(uv).x) : packed();
+    auto guided(const float2 light, const float2 uv) const -> float {
+        const auto lit = [&] { return (srgb_encoded(float3(luminance(first(uv)))).x - light.x) / (light.y - light.x); };
+        return metal::saturate(light.x != light.y ? lit() : guides.count != 0U ? guides(uv).x : lane.held() ? lane.level(uv) : 0.0F);
     }
 };
 
-struct Field_picture {
+struct Guide_picture {
     Value_grid grid;
-    Site site;
+    metal::texture2d<half> image;
 
-    auto coverage(const shader_coverage guide, const float2 uv) const -> float {
-        return grid.count != 0U ? coverage_value(guide, grid(uv).x) : covered(guide, with<&Site::position>(site, uv * site.bounds.zw), [] { return half4(0.0H); });
+    auto guided(const float2, const float2 uv) const -> float {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        return grid.count != 0U ? grid(uv).x : float(image.sample(linear, uv).a);
     }
 };
 
@@ -212,17 +211,7 @@ template <typename Geometry>
     return metal::all(position >= bounds.xy && position < bounds.xy + extent) ? shown() : half4(0.0H);
 }
 
-static inline auto field_shown(const device float* const values, const int count, const float2 grid, const float3 frame, const metal::texture2d<half> image) -> Field_picture {
-    return {{values, uint(count), uint2(grid)}, {float4(0.0F, 0.0F, frame.xy), float2(0.0F), frame.z, shading_color_encoding{}, image}};
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-[[stitchable]] half4 effect_transition_guide_view(const float2 position, const device void* const record, const int, const float3 frame, const metal::texture2d<half> image) {
-    const device effect_transition_scene& scene = *static_cast<const device effect_transition_scene*>(record);
-    const shader_coverage guide = with<&shader_coverage::inverted>(shader_coverage(scene.wipe.guide), 0U);
-    return half4(0.0H, 0.0H, 0.0H, half(field_shown(nullptr, 0, float2(0.0F), frame, image).coverage(guide, position / metal::ceil(frame.xy))));
-}
 
 [[stitchable]] half4 effect_prism_delays_view(const float2 position,
     const device void* const record,
@@ -237,7 +226,7 @@ static inline auto field_shown(const device float* const values, const int count
     const device effect_transition_scene& scene = *static_cast<const device effect_transition_scene*>(record);
     const Transition_location at = located(scene, {.uv = float2(0.5F), .extent = frame.xy, .pixel = float2(frame.z)});
     const device effect_transition_prisms& settings = *static_cast<const device effect_transition_prisms*>(prisms);
-    return half4(0.0H, 0.0H, 0.0H, half(prism_delay(scene, settings, at, uint2(position), field_shown(values, count, grid, frame, image))));
+    return half4(0.0H, 0.0H, 0.0H, half(prism_delay(scene, settings, at, uint2(position), Guide_picture{{values, uint(count), uint2(grid)}, image})));
 }
 
 [[stitchable]] half4 effect_transition_flat_view(const float2 position,

@@ -3,7 +3,6 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
-#include "graphics/effects/coverage.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -91,9 +90,9 @@ struct Picture_pair {
 
     auto trust(const float2 uv) const -> float { return metal::is_null_texture(confidence.image) ? 1.0F : confidence.value(uv).r; }
 
-    auto coverage(const shader_coverage mask, const float2 uv) const -> float {
-        const float level = metal::saturate(mask.kind == shader_coverage_kind_light ? light_coverage(mask, first(uv)) : guide.value(guide.placed(uv)).r);
-        return mask.inverted != 0U ? 1.0F - level : level;
+    auto guided(const float2 light, const float2 uv) const -> float {
+        const auto lit = [&] { return (srgb_encoded(float3(luminance(first(uv)))).x - light.x) / (light.y - light.x); };
+        return metal::saturate(light.x != light.y ? lit() : guide.value(guide.placed(uv)).r);
     }
 };
 

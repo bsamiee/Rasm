@@ -4,7 +4,7 @@ public import Foundation
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
-internal import Rendering
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
@@ -60,8 +60,9 @@ public struct TransitionFieldGrid: Equatable, Sendable {
 }
 
 public enum TransitionGuide: Equatable, Sendable {
-    case coverage(Coverage, influence: Float = 0.35)
+    case field(Field, influence: Float = 0.35)
     case sampled(TransitionFieldGrid, influence: Float = 1)
+    case light(first: Float, last: Float, influence: Float = 0.35)
 }
 
 // --- [TRANSITION]
@@ -98,7 +99,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         with { transition in transition.paints = paints.filter { paint in !(paint.place == place) } + [Paint(place: place, color: color)] }
     }
 
-    public var drivers: EffectDriver { guide?.coverage?.drivers ?? [] }
+    public var drivers: EffectDriver { guide?.field?.isMoving == true ? .clock : [] }
     public var authoredColors: Set<Color> { Set<Color>.stated(light?.color).union(paints.map(\.color)) }
     public var duration: TimeInterval? { scene.timing.seconds > 0 ? TimeInterval(scene.timing.seconds) : nil }
 
@@ -122,7 +123,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         record.scene.frame.side = measuresPoints ? Float(stage.extent.min()) : scene.frame.side
         record.scene.frame.mirrored = followsLayoutDirection && context.isRTL ? 1 : scene.frame.mirrored
         (record.scene.light.direction, record.scene.light.color) = (lamp?.direction ?? scene.light.direction, lamp?.color ?? record.scene.light.color)
-        (record.scene.wipe.guide, record.scene.wipe.influence) = (guide?.record(at: context.time) ?? scene.wipe.guide, guide?.influence ?? scene.wipe.influence)
+        (record.scene.wipe.light, record.scene.wipe.influence) = (guide?.levels ?? scene.wipe.light, guide?.influence ?? scene.wipe.influence)
         return record
     }
 }
@@ -147,28 +148,42 @@ extension PictureTransition: Equatable {
     }
 }
 
+extension Field {
+    fileprivate var isMoving: Bool {
+        switch Result(catching: { () throws(FieldRefusal) in try AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).lowered().isMoving }) {
+        case .success(let isMoving): isMoving
+        case .failure: false
+        }
+    }
+}
+
 extension TransitionGuide {
-    internal var coverage: Coverage? {
+    internal var field: Field? {
         switch self {
-        case .coverage(let coverage, _): coverage
-        case .sampled: nil
+        case .field(let field, _): field
+        case .sampled, .light: nil
         }
     }
 
     internal var grid: TransitionFieldGrid? {
         switch self {
-        case .coverage: nil
         case .sampled(let grid, _): grid
+        case .field, .light: nil
+        }
+    }
+
+    fileprivate var levels: SIMD2<Float> {
+        switch self {
+        case .light(let first, let last, _): SIMD2(first, last)
+        case .field, .sampled: .zero
         }
     }
 
     fileprivate var influence: Float {
         switch self {
-        case .coverage(_, let influence), .sampled(_, let influence): influence
+        case .field(_, let influence), .sampled(_, let influence), .light(_, _, let influence): influence
         }
     }
-
-    fileprivate func record(at time: Double) -> shader_coverage { (coverage ?? .whole).record(at: time) }
 }
 
 extension TransitionFieldGrid {
