@@ -158,8 +158,8 @@ auto strokes_workload(const Compute_harness& harness, const benchmark::State& st
 
 auto sort_work(const benchmark::State& state, bool follows) -> Work {
     static constexpr motion_field drift{.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = 1.0F, .moment = 0.0F, .confident = 1U, .fit = picture_fit_stretched};
-    constexpr auto grain = [](std::uint32_t x, std::uint32_t y) static { return (37U * x + 53U * y) % 101U; };
-    constexpr float steps = 128.0F;
+    static constexpr auto grain = [](std::uint32_t x, std::uint32_t y) static { return (37U * x + 53U * y) % 101U; };
+    static constexpr float steps = 128.0F;
     const auto width = extent_of(state).width;
     std::vector<Given> given{{.role = imaging_sort_role_scene, .texel = [](std::uint32_t x, std::uint32_t y) static {
                                   const float light = static_cast<float>(grain(x, y)) / steps;
