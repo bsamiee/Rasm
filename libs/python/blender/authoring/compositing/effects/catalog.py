@@ -218,7 +218,7 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
         """Collection an edit adds to, moves in and removes from."""
 
     @abstractmethod
-    def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser, /) -> PlacedEffect[R]:
+    def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser | bpy.types.CompositorNodeGroup, /) -> PlacedEffect[R]:
         """The effect a slot runs."""
 
     @property
@@ -334,7 +334,12 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
         held = next(iter(self.entries(effect)), None)
         if held is not None:
             return held.change(edit, scope=scope).map(lambda _: held)
-        return effect.seeded(self.scene).bind(edit).bind(lambda record: self.place(Entry(record), scope=scope))
+
+        def placed(record: R) -> Outcome[PlacedEffect[R]]:
+            entry: Entry[R] = Entry(record)
+            return self.place(entry, scope=scope)
+
+        return effect.seeded(self.scene).bind(edit).bind(placed)
 
     def move(self, name: str, toward: Toward | None = None, /) -> Outcome[bool]:
         """Moves an effect one step, or to its place in the processing order, answering whether it sat elsewhere."""
@@ -394,7 +399,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
         return self.holder.compositor_effects
 
     @override
-    def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser, /) -> PlacedEffect[R]:
+    def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser | bpy.types.CompositorNodeGroup, /) -> PlacedEffect[R]:
         return PlacedEffect(effect=effect, scene=self.holder, owner=owner, namespace=self.namespace)
 
     @property

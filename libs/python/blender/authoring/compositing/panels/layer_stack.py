@@ -56,8 +56,6 @@ from rasm.render.delivery.exports import Layering
 # --- [VALUES] ---------------------------------------------------------------------------
 
 UNPICKED: Final = "NONE"
-SOURCES: Final = ("add_adjustment_layer", "add_render_pass_layer", "add_recombined_layer", "add_media", "add_node_layer", "add_nested_stack")
-STACKS: Final = ("new_stack", "duplicate_stack", "switch_stack", "edit_nested_stack", "copy_layer", "copy_all_layers", "clear_layers", "remove_stack")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -220,10 +218,12 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Menus that add a layer, add an effect to the selected layer, and hold the commands beside the list."""
         commands = self.layers.operators
         adding = commands["add_effect_to_layer"]
+        sources = ("add_adjustment_layer", "add_render_pass_layer", "add_recombined_layer", "add_media", "add_node_layer", "add_nested_stack")
+        stacks = ("new_stack", "duplicate_stack", "switch_stack", "edit_nested_stack", "copy_layer", "copy_all_layers", "clear_layers", "remove_stack")
         return (
-            Menu(key="add_layer", description="Add layer to stack", items=tuple(Button(commands[name]) for name in SOURCES)),
+            Menu(key="add_layer", description="Add layer to stack", items=tuple(Button(commands[name]) for name in sources)),
             self.commands.listed("layer_effect_add", adding.description, self.layers.accepted, lambda key: OperatorCall(adding, {"kind": key}), title="Add Effect"),
-            Menu(key=f"{OWNERSHIP.key}_specials", description="Commands of the layer stacks", items=tuple(Button(commands[name]) for name in STACKS)),
+            Menu(key=f"{OWNERSHIP.key}_specials", description="Commands of the layer stacks", items=tuple(Button(commands[name]) for name in stacks)),
         )
 
     def _edits(self, place: StackPlace, edits: tuple[Edit, ...], layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, /, *, active: frozenset[Edit] = frozenset()) -> None:

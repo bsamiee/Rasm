@@ -3,7 +3,6 @@
 from collections.abc import Mapping, Sequence
 from functools import partial
 from itertools import starmap
-from typing import Final
 
 import bpy
 import msgspec
@@ -16,11 +15,6 @@ from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.rasters.arithmetic import smoothstep
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-SEAM: Final = 1.0 / 12.0
-NEAREST: Final = 1.0 / 256.0
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -45,8 +39,8 @@ def ramp(shape: Input[ColorRamp], position: Input[float], /) -> Expr:
     """Returns the color a ramp has at a position, whether the closure of its socket or the stops themselves."""
     match shape:
         case Expr():
-            taken: Mapping[str, Input[float]] = {"Value": 0.0}
-            return Closure(value=shape, arguments=taken, results={"Value": combine_color(0.0, 0.0, 0.0)})({"Value": position})["Value"]
+            asked: Mapping[str, Input[float]] = {"Value": position}
+            return Closure(value=shape, arguments=asked, results={"Value": combine_color(0.0, 0.0, 0.0)})(asked)["Value"]
         case ColorRamp():
             return shape.node(position)
 
@@ -54,10 +48,10 @@ def ramp(shape: Input[ColorRamp], position: Input[float], /) -> Expr:
 def periodic(shape: Input[CurvePoints], turn: Expr, /) -> Expr:
     """Reads a curve over one turn, its two ends led to their mean height so that the turn closes without a step."""
     start, end = curve(shape, 0.0), curve(shape, 1.0)
-    mean = (start + end) * 0.5
+    mean, seam = (start + end) * 0.5, 1.0 / 12.0
 
     def near(distance: Expr) -> Expr:
-        return smoothstep(clamp(1.0 - distance / SEAM))
+        return smoothstep(clamp(1.0 - distance / seam))
 
     return curve(shape, turn) + (mean - start) * near(turn) + (mean - end) * near(math("SUBTRACT", 1.0, turn))
 
@@ -73,12 +67,13 @@ def mark_curves(owner: GroupUser, namespace: str, places: Mapping[Identifier, Se
     Returns:
         Whether any point was added.
     """
+    nearest = 1.0 / 256.0
 
     def marked(rows: Sequence[Sequence[float]], mapping: bpy.types.CurveMapping, held: CurvePoints) -> CurvePoints:
         mapping.initialize()
         handles: tuple[tuple[Handle, ...], ...] = tuple((held.handle,) * len(points) for points in held.maps) if isinstance(held.handle, str) else held.handle
         added = (
-            tuple(((place, mapping.evaluate(native, place)), "AUTO") for place in row if all(abs(place - at) > NEAREST for at, _ in points))
+            tuple(((place, mapping.evaluate(native, place)), "AUTO") for place in row if all(abs(place - at) > nearest for at, _ in points))
             for native, points, row in zip(mapping.curves, held.maps, rows, strict=False)
         )
         grown = tuple(sorted((*zip(points, modes, strict=True), *new)) for points, modes, new in zip(held.maps, handles, added, strict=True))

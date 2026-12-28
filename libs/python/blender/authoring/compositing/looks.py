@@ -73,7 +73,7 @@ class LookFile[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=Tr
 
     look: Look[SceneLook[R]]
     view: SavedView | None = None
-    files: dict[str, bytes] = {}
+    files: Mapping[str, bytes] = {}
 
 
 class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):

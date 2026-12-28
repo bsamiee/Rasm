@@ -326,7 +326,7 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
 
     def check(self) -> Outcome[None]:
         """Checks what the effect needs of its scene."""
-        return Ok(None) if self.effect.check is None else self.effect.check(self)
+        return Ok(None) if self.effect.check is None else typed(PlacedEffect, self.owner, self).bind(self.effect.check)
 
     @override
     def refresh(self, evaluated: bpy.types.Scene | None = None, /) -> Outcome[bool]:
@@ -340,12 +340,13 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
         def keyed(changed: bool) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
             if evaluated is not None:
                 return Ok(changed)
-            tracks = accumulated(part.keyframes(self) for part in self.effect.derives if part.keyframes is not None)
+            tracks = typed(PlacedEffect, self.owner, self).bind(lambda held: accumulated(part.keyframes(held) for part in self.effect.derives if part.keyframes is not None))
             rows = tracks.bind(lambda parts: accumulated(self.input(key).map(lambda held, keys=keys: (held, Animation(path="value", source=keys))) for part in parts for key, keys in part.items()))
             return rows.bind(animate).map(lambda wrote: changed or wrote)
 
-        derived = accumulated(part.of(source) for part in self.effect.derives if part.of is not None)
-        return self.check().bind(lambda _: combined(derived, source.frame())).bind(lambda parts, frame: self.enter({key: value for part in (*parts, frame) for key, value in part.items()})).bind(keyed)
+        derived = typed(PlacedEffect, self.owner, source).bind(lambda held: accumulated(part.of(held) for part in self.effect.derives if part.of is not None))
+        entered = combined(derived, source.frame()).bind
+        return self.check().bind(lambda _: entered(lambda parts, frame: self.enter({key: value for part in (*parts, frame) for key, value in part.items()}))).bind(keyed)
 
     def frame(self) -> Outcome[Mapping[Identifier, Value]]:
         """Values of the hidden camera frame inputs."""
@@ -381,21 +382,21 @@ def group_context(scene: bpy.types.Scene, namespace: str, /) -> Outcome[GroupCon
     )
 
 
-def place_group[R: CompositorRecord, P: PlacedEffect](
+def place_group[R: CompositorRecord](
     effect: CompositorEffect[R],
     entry: Entry[R],
     scene: bpy.types.Scene,
     namespace: str,
-    attach: Callable[[bpy.types.NodeTree, ExitStack], Outcome[P]],
+    attach: Callable[[bpy.types.NodeTree, ExitStack], Outcome[PlacedEffect[R]]],
     /,
     *,
     shape: Callable[[NodeGroup], NodeGroup] = lambda group: group,
     scope: ExitStack | None = None,
-) -> Outcome[P]:
+) -> Outcome[PlacedEffect[R]]:
     """Builds a group for an effect, hands it to `attach` for what runs it, and enters the values of the entry."""
     structure = effect.structure(entry)
 
-    def entered(held: P) -> Outcome[P]:
+    def entered(held: PlacedEffect[R]) -> Outcome[PlacedEffect[R]]:
         kept = held.group.bind(lambda tree: held.codec.write(tree, structure))
         return kept.bind(lambda _: held.enter(effect.values(entry))).bind(lambda _: held.refresh()).map(lambda _: held)
 

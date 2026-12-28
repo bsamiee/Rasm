@@ -54,14 +54,9 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Registers the stacks and looks a scene holds."""
         return (self.editor,)
 
-    @property
-    def catalog(self) -> EffectCatalog:
-        """Effects the scenes take."""
-        return self.editor.commands.catalog
-
     def stored(self, addon: Addon) -> RecordProperty[tuple[Look[SceneLook], tuple[str, int]]]:
         """Names where a scene keeps the finish it last took, in the working space of that time."""
-        look = GenericAlias(Look, (GenericAlias(SceneLook, (self.catalog.form,)),))
+        look = GenericAlias(Look, (GenericAlias(SceneLook, (self.editor.commands.catalog.form,)),))
         return RecordProperty.of(addon.manifest.id, self.key, msgspec.msgpack.Decoder(GenericAlias(tuple, (look, tuple[str, int]))))
 
     # --- [READS]
@@ -102,13 +97,15 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             One outcome per target. A target that refuses its copy leaves the others copied.
         """
 
+        catalog = self.editor.commands.catalog
+
         def onto(held: Held, target: bpy.types.Scene) -> Outcome[EffectCopy]:
             def joined(current: Held, stored: Option[Held]) -> Outcome[EffectCopy]:
                 taken = stored.default_with(lambda: (matching(held[0], current[0]), current[1])) if keep_changes else current
                 (before, _), (theirs, _), (own, _) = taken, held, current
                 shared = ((name, before.effects.get(name, own.effects[name]), entry, own.effects[name]) for name, entry in theirs.effects.items() if name in own.effects)
-                entries = accumulated(joined_entry(self.catalog, prior, entry, mine).map(lambda found, name=name: (name, found)) for name, prior, entry, mine in shared)
-                return combined(entries.map(dict[Name, Entry]), joined_stack(self.catalog, before.stack, theirs.stack, own.stack)).bind(
+                entries = accumulated(joined_entry(catalog, prior, entry, mine).map(lambda found, name=name: (name, found)) for name, prior, entry, mine in shared)
+                return combined(entries.map(dict[Name, Entry]), joined_stack(catalog, before.stack, theirs.stack, own.stack)).bind(
                     lambda effects, stack: self._written(addon, target, taken, held, current, SceneLook(effects=effects, stack=stack))
                 )
 

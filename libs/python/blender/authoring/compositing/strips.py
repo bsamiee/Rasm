@@ -79,7 +79,7 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
         return self.holder.modifiers
 
     @override
-    def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser, /) -> PlacedEffect[R]:
+    def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser | bpy.types.CompositorNodeGroup, /) -> PlacedEffect[R]:
         return StripEffect(effect=effect, scene=self.scene, owner=owner, namespace=self.namespace)
 
     @override
@@ -209,7 +209,7 @@ def add_effect_strip[R: CompositorRecord](
     length: int | None = None,
     name: str | None = None,
     scope: ExitStack | None = None,
-) -> Outcome[StripEffect[R]]:
+) -> Outcome[PlacedEffect[R]]:
     """Adds a compositor strip that is an effect: over a strip, between two, or a picture of its own.
 
     Args:
@@ -229,7 +229,7 @@ def add_effect_strip[R: CompositorRecord](
     """
     scene = present(editor, "scene", owning_id(editor, bpy.types.Scene))
 
-    def added(owner: bpy.types.Scene, effect: CompositorEffect[R]) -> Outcome[StripEffect[R]]:
+    def added(owner: bpy.types.Scene, effect: CompositorEffect[R]) -> Outcome[PlacedEffect[R]]:
         parent = inputs[0].parent_meta() if inputs else None
         strips = parent.strips if isinstance(parent, bpy.types.MetaStrip) else editor.strips
         spans = tuple((strip.left_handle, strip.right_handle) for strip in inputs) or ((owner.frame_start, owner.frame_end + 1),)
@@ -242,7 +242,7 @@ def add_effect_strip[R: CompositorRecord](
         if first >= end:
             return Error(Fault.of(Reason.OUTSIDE, effect.title, (first, end), member="strips that share a frame"))
 
-        def made(index: int, group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[StripEffect[R]]:
+        def made(index: int, group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[PlacedEffect[R]]:
             one, two = (*inputs, None, None)[:2]
             strip = catch(strips.new_effect, exception=RuntimeError)(name or effect.title, "COMPOSITOR", index, first, length=end - first, input1=one, input2=two)
             return (
@@ -275,4 +275,4 @@ def _strip_group(group: NodeGroup, /, *, whole: bool) -> NodeGroup:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["StripCommands", "StripEffect", "StripEffects", "add_effect_strip"]
+__all__ = ["StripCommands", "StripEffects", "add_effect_strip"]

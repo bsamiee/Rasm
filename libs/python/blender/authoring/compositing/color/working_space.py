@@ -29,7 +29,7 @@ from rasm.nodes.settings.curves import ColorRamp
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import interface_sockets
 from rasm.rasters.color.processors import called, space_processor
-from rasm.records.faults import accumulated, combined, completed, converted_value, Outcome
+from rasm.records.faults import accumulated, combined, completed, converted_value, Outcome, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
 
@@ -134,24 +134,24 @@ def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config
         The same record with its colors in the target and their opacity kept, or the fault of a space the configuration lacks.
     """
 
-    def walked[V](cpu: PyOpenColorIO.CPUProcessor, value: V, annotation: object = None) -> Outcome[V]:
+    def walked(cpu: PyOpenColorIO.CPUProcessor, value: object, annotation: object = None) -> Outcome[object]:
         def member(part: Part) -> Outcome[tuple[str, object]]:
             colored = isinstance(part.value, ColorRamp) or (part.socket is not None and part.socket.base is bpy.types.NodeSocketColor)
-            found = Ok(part.value) if keeps_numbers(part) else recolor(cpu, part.value) if colored else walked(cpu, part.value, part.annotation)
+            found: Outcome[object] = Ok(part.value) if keeps_numbers(part) else recolor(cpu, part.value) if colored else walked(cpu, part.value, part.annotation)
             return found.map(lambda turned: (part.name, turned))
 
         rows = accumulated(map(member, parts(value, annotation))).map(dict[str, object])
         match value:
             case Mapping() as held:
-                return accumulated(walked(cpu, inner).map(lambda turned, key=key: (key, turned)) for key, inner in held.items()).map(dict)
+                return accumulated(walked(cpu, inner).map(lambda turned, key=key: (key, turned)) for key, inner in held.items()).map(dict[object, object])
             case msgspec.Struct() as record:
                 return rows.map(lambda changes: msgspec.structs.replace(record, **changes))
-            case tuple() as members:
+            case tuple(members):
                 return rows.map(lambda changes: type(members)(changes.values()) if changes else members)
             case _:
                 return Ok(value)
 
-    return Ok(held) if source == target else space_processor(config, source, target).bind(lambda cpu: walked(cpu, held))
+    return Ok(held) if source == target else space_processor(config, source, target).bind(lambda cpu: walked(cpu, held)).bind(partial(typed, type(held), target))
 
 
 def recolor(cpu: PyOpenColorIO.CPUProcessor, value: object, /) -> Outcome[ColorRamp | tuple[float, ...]]:
@@ -189,7 +189,7 @@ def recolored_keyframes(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor,
     def turned(rows: NDArray[numpy.float64]) -> tuple[tuple[BpyStruct, Animation], ...]:
         colors = numpy.ascontiguousarray(rows[:, :3], dtype=numpy.float32)
         cpu.applyRGB(colors)
-        return tuple((holder, Animation(path=f"value[{channel}]", source=Keyframes(frames=frames, values=colors[:, channel]))) for channel in range(3))
+        return tuple((holder, Animation(path=f"value[{channel}]", source=Keyframes(frames=frames.tolist(), values=colors[:, channel].tolist()))) for channel in range(3))
 
     return sample(holder, "value", frames).map(turned)
 

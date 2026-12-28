@@ -237,26 +237,26 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
 
     # --- [EDITS]
 
-    def edited(self, edit: Callable[[StackLayer[R]], StackLayer[R]], /) -> Self:
+    def edited(self, edit: Callable[[StackLayer[R]], StackLayer], /) -> Self:
         """Returns the stack with every layer edited, those of nested stacks as well."""
 
-        def within(layer: StackLayer[R]) -> StackLayer[R]:
+        def within(layer: StackLayer[R]) -> StackLayer:
             source = layer.source
             return edit(msgspec.structs.replace(layer, source=msgspec.structs.replace(source, stack=source.stack.edited(edit))) if isinstance(source, NestedStack) else layer)
 
         return msgspec.structs.replace(self, _layers=tuple(map(within, self.layers)))
 
-    def changed(self, key: str, edit: Callable[[StackLayer[R]], StackLayer[R]], /) -> Self:
+    def changed(self, key: str, edit: Callable[[StackLayer[R]], StackLayer], /) -> Self:
         """Returns the stack with one layer edited."""
         return msgspec.structs.replace(self, _layers=tuple(edit(layer) if layer.key == key else layer for layer in self.layers))
 
-    def _siblings(self, place: StackPlace, edit: "Callable[[tuple[StackLayer[R] | Entry[R] | BlendMask, ...]], Iterable[StackLayer[R] | Entry[R] | BlendMask]]", /) -> Self:
+    def _siblings(self, place: StackPlace, edit: "Callable[[tuple[StackLayer[R] | Entry[R] | BlendMask, ...]], Iterable[StackLayer | Entry | BlendMask]]", /) -> Self:
         """Edits the layers, effects or masks a place is one of."""
 
         def masked(blend: Blend | None) -> Blend:
             return msgspec.structs.replace(blend or Blend(), masks=tuple(edit((blend or Blend()).masks)))
 
-        def within(layer: StackLayer[R]) -> StackLayer[R]:
+        def within(layer: StackLayer[R]) -> StackLayer:
             match place:
                 case StackPlace(effect=None):
                     return msgspec.structs.replace(layer, blend=masked(layer.blend))
@@ -272,11 +272,11 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         """Returns the keys of the layers, effects or masks a place is one of, in order."""
         return tuple(item.key for item in self._row(place))
 
-    def replaced(self, place: StackPlace, item: StackLayer[R] | Entry[R] | BlendMask, /) -> Self:
+    def replaced(self, place: StackPlace, item: StackLayer | Entry | BlendMask, /) -> Self:
         """Returns the stack with another layer, effect or mask under the key of a place."""
         return self._siblings(place, lambda held: (item if found.key == place.leaf else found for found in held))
 
-    def added(self, place: StackPlace | None, item: StackLayer[R] | Entry[R] | BlendMask, index: int | None = None, /) -> Outcome[Self]:
+    def added(self, place: StackPlace | None, item: StackLayer | Entry | BlendMask, index: int | None = None, /) -> Outcome[Self]:
         """Returns the stack with a layer above that of a place, an effect in the layer of a place, or a mask on the blend of the place.
 
         Without a place a layer comes on top, and without an index an effect or a mask comes last. A key the stack has already goes, and the item gets one of its own.
@@ -285,17 +285,18 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             if not isinstance(item, StackLayer):
                 return Error(Fault.of(Reason.OUTSIDE, type(self), type(item), member="a layer where no place is given"))
             return Ok(msgspec.structs.replace(self, _layers=(*self.layers, self._free(item))))
-        beside = StackPlace(place.layer) if isinstance(item, StackLayer) else StackPlace(place.layer, "") if isinstance(item, Entry) else msgspec.structs.replace(place, mask="")
+        above = place.layer
+        beside = StackPlace(above) if isinstance(item, StackLayer) else StackPlace(above, "") if isinstance(item, Entry) else msgspec.structs.replace(place, mask="")
 
-        def grown(held: tuple[StackLayer[R] | Entry[R] | BlendMask, ...]) -> Iterable[StackLayer[R] | Entry[R] | BlendMask]:
-            after = next((at for at, found in enumerate(held, 1) if found.key == place.layer), len(held)) if isinstance(item, StackLayer) else len(held)
+        def grown(held: tuple[StackLayer[R] | Entry[R] | BlendMask, ...]) -> Iterable[StackLayer | Entry | BlendMask]:
+            after = next((at for at, found in enumerate(held, 1) if found.key == above), len(held)) if isinstance(item, StackLayer) else len(held)
             at = after if index is None else index
             return (*held[:at], self._free(item) if isinstance(item, StackLayer) else item, *held[at:])
 
         return self._held(place).map(lambda _: self._siblings(beside, grown))
 
-    def _free(self, layer: StackLayer[R], /) -> StackLayer[R]:
-        return unkeyed(layer) if layer.key in {held.key for held in self.layers} else layer
+    def _free(self, layer: StackLayer, /) -> StackLayer:
+        return unkeyed(layer) if any(held.key == layer.key for held in self.layers) else layer
 
     def removed(self, place: StackPlace, /) -> Outcome[Self]:
         """Returns the stack without a layer, an effect or a mask."""
@@ -314,14 +315,14 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             return Error(Fault.of(Reason.OUTSIDE, type(self), place, member="an effect"))
         return self._held(place).bind(lambda _: self.removed(place)).bind(lambda rest: rest.added(StackPlace(layer), self.effects[str(place.effect)][1], index))
 
-    def copied(self, place: StackPlace, /, *, source: "LayerStack[R] | None" = None, onto: StackPlace | None = None) -> Outcome[tuple[Self, Mapping[StackPlace, StackPlace]]]:
+    def copied(self, place: StackPlace, /, *, source: "LayerStack | None" = None, onto: StackPlace | None = None) -> Outcome[tuple[Self, Mapping[StackPlace, StackPlace]]]:
         """Returns the stack with a copy of a layer, an effect or a mask, of this stack or of `source`, and the new place of everything the copy holds.
 
         `onto` takes the copy as `added` does. Without it the copy comes right after the original, and a layer of another stack on top.
         """
         origin, beside = self if source is None else source, source is None and onto is None
 
-        def added(item: StackLayer[R] | Entry[R] | BlendMask) -> Outcome[Self]:
+        def added(item: StackLayer | Entry | BlendMask) -> Outcome[Self]:
             return self.added(place, unkeyed(item), self.siblings(place).index(place.leaf) + 1) if beside else self.added(onto, unkeyed(item))
 
         def paired(stack: Self) -> tuple[Self, Mapping[StackPlace, StackPlace]]:
