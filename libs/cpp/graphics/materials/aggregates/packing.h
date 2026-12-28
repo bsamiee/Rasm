@@ -43,7 +43,6 @@ struct Aggregate_sample {
     float3 center MEANING("Its middle from the point met, along the axes of the stock");
     float3 origin MEANING("Step that gives the body a noise of its own");
     float breadth = INFINITY;
-    float loosened;
     uint grade;
     uint element;
 
@@ -107,8 +106,6 @@ typedef struct material_grading {
     };
 
     auto coarsest() const -> float { return sieves.count > 0U ? sieves.first[0].opening : 0.0F; }
-
-    auto finest() const -> float { return coarsest() * metal::exp2(-halvings()); }
 
     auto halvings() const -> float {
         const auto spanned = [&] {
@@ -313,8 +310,6 @@ typedef struct SUBJECT(pattern) material_packing {
 
     template <typename Rich = Even_content, typename... Around>
     auto met(const Surface_location at, const Particle_exposure wash, const Rich rich = {}, const float richest = 1.0F, const Around... around) const -> Packed;
-
-    [[gnu::always_inline]] auto met(const Surface_location at) const -> Packed { return met(at, {.settings = {.cut = grading.coarsest()}}); }
 
     [[gnu::always_inline]] auto pores(const Surface_location at) const -> Packed { return met(at, {.settings = {.cut = grading.coarsest(), .hold = 1.0F}}); }
 
@@ -1287,7 +1282,6 @@ template <typename Rich, typename... Around>
                     .center = site.center,
                     .origin = apart,
                     .breadth = 2.0F * site.breadth,
-                    .loosened = bond.loose,
                     .grade = site.grade,
                     .element = site.depths.w},
             .prominence = crossing_faces ? raised() : Dual<2>()
