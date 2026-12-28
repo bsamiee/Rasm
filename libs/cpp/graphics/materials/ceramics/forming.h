@@ -8,6 +8,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/layouts/units.h"
+#include "graphics/shading/random/distributions.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

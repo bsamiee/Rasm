@@ -1,16 +1,24 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/gathering.h"
 #include "graphics/shading/fields/sample.h"
 #include "graphics/shading/fields/site.h"
 #include "graphics/shading/random/hash.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct material_population {
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between changes in the local population, 0 for independent pieces");
+    float coherence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Correlation of a piece's draw with the population at its position");
+#ifdef __METAL_VERSION__
+    auto rank(const float own, const float2 center, const float2 period, const uint seed) const -> float;
+#endif
+} material_population;
 
 typedef enum material_identity_source : uint32_t {
     material_identity_source_element MEANING("One brick, board, tile or crystal"),
@@ -41,6 +49,10 @@ static_assert(sizeof(material_identity) == 24U);
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto material_population::rank(const float own, const float2 center, const float2 period, const uint seed) const -> float {
+    return gathered_draw(own, center, float2(reach), coherence, period, seed);
+}
 
 inline auto material_identity::key(const thread Surface_state& held) const -> uint {
     switch (source) {

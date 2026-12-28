@@ -79,7 +79,6 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
 #ifdef __METAL_VERSION__
 
 #include "fronts.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
@@ -87,6 +86,8 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"

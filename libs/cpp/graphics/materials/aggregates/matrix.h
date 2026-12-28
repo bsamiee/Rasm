@@ -6,7 +6,6 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/relief.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/gaussian_field.h"

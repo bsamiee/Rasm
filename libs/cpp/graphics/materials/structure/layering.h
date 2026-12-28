@@ -13,7 +13,6 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "relief.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

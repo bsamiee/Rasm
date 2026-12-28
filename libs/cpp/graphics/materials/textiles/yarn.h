@@ -81,7 +81,6 @@ typedef struct material_yarn {
 #ifdef __METAL_VERSION__
 
 #include "cloth.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

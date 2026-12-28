@@ -33,7 +33,6 @@ typedef struct ROLE(join, 0.2F) material_stripping {
 
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"

@@ -38,6 +38,12 @@ static_assert(sizeof(metal_distribution_parameters) == 32U && alignof(metal_dist
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float farthest_deviation = 3.0F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 template <typename Value>
 struct Unevenness {
     Value standard = 0.0F;

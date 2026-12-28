@@ -8,7 +8,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/relief.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

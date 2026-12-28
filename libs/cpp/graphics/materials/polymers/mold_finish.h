@@ -5,9 +5,11 @@
 #include "graphics/shading/parameter.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

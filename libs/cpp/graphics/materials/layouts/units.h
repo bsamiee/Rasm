@@ -7,6 +7,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/loss.h"
 #include "graphics/materials/stated_steps.h"
+#include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/fields/repeats.h"
@@ -14,6 +15,7 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
