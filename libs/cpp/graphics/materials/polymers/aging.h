@@ -8,6 +8,8 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/special_functions.h"
 #endif

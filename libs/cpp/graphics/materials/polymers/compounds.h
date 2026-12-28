@@ -7,9 +7,6 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/gaussian_field.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/properties.h"
 #endif
 
