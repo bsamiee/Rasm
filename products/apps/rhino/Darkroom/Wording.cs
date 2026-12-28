@@ -90,6 +90,8 @@ internal static class Wording {
     public static string Place(LookPlace place, CultureInfo culture)
         => Write(culture, place.Map(included: "Place.Included", document: "Place.Document", library: "Place.Library", studio: "Place.Studio"));
 
+    public static Error Reason(CultureInfo culture, string key) => Error.New(Write(culture, key));
+
     public static string Refusal(Error error, QuantityFormat format, CultureInfo culture)
         => error.FoldM(leaf => leaf switch {
             Fault<ImagingReason> { Reason: var reason, Subject: var subject } when reason == Some(ImagingReason.StageBorder) =>
