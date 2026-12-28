@@ -186,7 +186,7 @@ constexpr auto grid(scheduling_format format, const std::array<std::uint32_t, 3>
 auto accepted(const effect_volume_scene& scene, const scheduling_request& request, const Lit_scene& lit) -> std::expected<void, scheduling_refusal> {
     const auto& view = scene.view;
     const auto given = [&](scheduling::Control_name control, std::uint32_t first, std::uint32_t most, std::uint64_t number, std::uint32_t row) {
-        const bool held = number == 0U || (number <= most && includes(request.held, first + number - 1U));
+        const bool held = number == 0U || (number <= most && includes(request.held, first + static_cast<std::uint32_t>(number) - 1U));
         return within(control, number, 0.0, held ? number : 0U, row);
     };
     const auto shown = [&](scheduling::Control_name control, const metal_filtered_texture& picture, std::uint32_t row) {
