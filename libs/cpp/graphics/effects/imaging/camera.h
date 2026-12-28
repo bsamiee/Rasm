@@ -70,7 +70,7 @@ template <typename Layer, typename Read, typename Element>
     const auto radius_at = [&](const float2 place) __attribute__((always_inline)) {
         const float2 inside = site.within(place);
         const float blur = measured ? lens_blur(lens, elements(inside).depth, (inside - site.bounds.xy) / site.extent()) : lens.radius;
-        return mask(inside) * metal::clamp(blur, -lens.limit, lens.limit) * site.extent().y;
+        return metal::isfinite(blur) ? mask(inside) * metal::clamp(blur, -lens.limit, lens.limit) * site.extent().y : 0.0F;
     };
     return site.shown(defocused(lens, site.position, site.bounds, site.pixel, site.reads, site.draw(), !measured && !mask.varies, at.clamped_linear(), radius_at));
 }

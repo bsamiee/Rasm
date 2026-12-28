@@ -28,6 +28,8 @@ extension Lens_pupil: @retroactive Equatable {
 
 // --- [FOCUS]
 
+extension Lens_focus: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+
 extension Lens_focus: @retroactive Animatable {
     public var animatableData: AnimatableValues<Float, Float, Float, Float, Float, Float, Float> {
         get { AnimatableValues(log2(focal_length), log2(f_number), sensor_height, 1 / distance, tilt.x, tilt.y, curvature) }

@@ -81,10 +81,10 @@ template <typename Tap>
     const float3 direct = exposed(center);
     const auto starred = [&] {
         const float3 gained = fold(Steps<uint(imaging_diffraction_ray_limit)>(view.rays), float3(0.0F), [&](const uint ray, const float3 total) {
-            const float2 way = profile[view.taps + ray].xy;
+            const float4 way = profile[view.taps + ray];
             return fold(Steps<uint(imaging_diffraction_tap_limit)>(view.taps), total, [&](const uint step, const float3 sum) {
                 const float4 energy = profile[step];
-                return metal::fma(exposed(tap(position + energy.w * way)) - direct, energy.rgb, sum);
+                return metal::fma(exposed(tap(position + energy.w * way.xy)) - direct, way.z * energy.rgb, sum);
             });
         });
         return float4(center.a > 0.0F ? center.rgb + gained : float3(0.0F), center.a);
