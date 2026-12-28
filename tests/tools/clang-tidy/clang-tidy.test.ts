@@ -161,7 +161,8 @@ extern "C" std::uint32_t wire_read(int input);
     {
         rule: 'nullable-pointer',
         unit: 'borrow.cpp',
-        source: `#include <cstddef>
+        source: `#include <concepts>
+#include <cstddef>
 #include <functional>
 #include <optional>
 #include <span>
@@ -172,6 +173,14 @@ auto borrow(int* value) -> std::optional<std::reference_wrapper<int>>;
 auto view(int* buffer, std::size_t count) -> std::span<int>;
 auto misplaced(std::size_t count, int* buffer) -> std::span<int>; // diagnostic
 extern "C" auto open(int* input) -> int*;
+extern "C" { struct wire_refusal; }
+namespace reports { struct Refusal; }
+auto answered(std::invocable auto work, void* storage, std::size_t size, wire_refusal* refusal) noexcept -> std::size_t;
+template <std::invocable Work> auto reported(void** error, Work&& work) noexcept -> int;
+auto throwing(std::invocable auto work, void* storage) -> int; // diagnostic
+auto told(std::invocable auto work, reports::Refusal* refusal) noexcept -> int; // diagnostic
+template <typename Item> auto placed(Item* place, Item value) noexcept -> void; // diagnostic
+auto written(void* storage, std::size_t size) noexcept -> std::size_t; // diagnostic
 `,
     },
     {

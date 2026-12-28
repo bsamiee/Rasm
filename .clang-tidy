@@ -353,7 +353,7 @@ CustomChecks:
           let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           match functionDecl(unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(isExternC()), unless(hasTrailingReturn()), unless(cxxConstructorDecl()), unless(cxxDestructorDecl()), unless(returns(autoType())), unless(cxxConversionDecl()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(isTemplateInstantiation()), unless(c)).bind("function")
       Diagnostic: [{ BindName: function, Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`' }]
-    # Pointer parameters express C spans, nullable borrows, deleters, callback signatures and bridged references. Host interfaces also prescribe pointer results for address returns, released owners and callbacks
+    # Pointer parameters express C spans, nullable borrows, deleters, callback signatures and bridged references. A nonthrowing template that runs an operation is the body of C functions and takes the pointers to C types they were given. Host interfaces also prescribe pointer results for address returns, released owners and callbacks
     - Name: nullable-pointer
       Query: |-
           let pointer qualType(hasCanonicalType(pointerType(unless(pointee(hasDeclaration(recordDecl(anyOf(hasAttr("attr::ObjCBridge"), hasAttr("attr::ObjCBridgeMutable")))))))), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
@@ -364,7 +364,10 @@ CustomChecks:
           let borrow namedDecl(hasAnyName("::std::optional", "::std::expected"))
           let lent anyOf(refersToType(referenceType()), refersToType(hasDeclaration(namedDecl(hasAnyName("::std::reference_wrapper", "::std::span")))))
           let lifted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(anyOf(returns(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(borrow, hasTemplateArgument(0, lent))))), returns(templateSpecializationType(hasDeclaration(borrow), hasTemplateArgument(0, lent)))))))
-          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(hasAncestor(parmVarDecl())), unless(counted), unless(lifted)).bind("parameter")
+          let operation qualType(anyOf(hasCanonicalType(templateTypeParmType()), references(qualType(hasCanonicalType(templateTypeParmType())))))
+          let interface qualType(hasCanonicalType(pointerType(pointee(qualType(anyOf(qualType(builtinType()), qualType(pointerType()), hasDeclaration(namedDecl(matchesName("^::[^:]+$"), unless(isExpansionInSystemHeader())))))))))
+          let handed parmVarDecl(hasType(interface), hasDeclContext(functionDecl(hasParent(functionTemplateDecl()), isNoThrow(), hasAnyParameter(hasType(operation)))))
+          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(hasAncestor(parmVarDecl())), unless(counted), unless(lifted), unless(handed)).bind("parameter")
           let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
           let parameter ignoringParenImpCasts(declRefExpr(to(parmVarDecl(hasType(referenceType())))))
           let owned ignoringParenImpCasts(expr(anyOf(unaryOperator(hasOperatorName("&"), hasUnaryOperand(parameter)), callExpr(callee(functionDecl(hasName("::std::addressof"))), hasArgument(0, parameter)), cxxMemberCallExpr(callee(cxxMethodDecl(hasName("release"), ofClass(hasName("::std::unique_ptr"))))))))
