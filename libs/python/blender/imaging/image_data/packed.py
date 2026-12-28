@@ -31,7 +31,7 @@ from rasm.records.structs import Case
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class PackedImage(Case, dict=True, forbid_unknown_fields=True):
+class PackedImage(Case, frozen=True, dict=True, forbid_unknown_fields=True):
     """A picture a blend file holds itself, as the file another one packs. `block` names it where it comes from."""
 
     id_type: ClassVar[str] = bpy.types.Image.__name__

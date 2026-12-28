@@ -43,7 +43,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import display_view
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.keys import GroupUser, KeyedTree, runtime_properties
-from rasm.rasters.color import processors
+from rasm.rasters.color.processors import ocio_call
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document
@@ -247,7 +247,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Layering(key=OWNERSHIP.key, document=self._document)
 
     def _document(self, addon: Addon, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
-        config = processors.called(PyOpenColorIO.GetCurrentConfig, frame.path)
+        config = ocio_call(PyOpenColorIO.GetCurrentConfig, frame.path)
         return combined(self.stacks(addon, scene).find(), self.view(addon, scene), config).bind(
             lambda stack, view, held: documents.document(stack, held, view.default_with(lambda: display_view(scene)), frame, depth)
         )

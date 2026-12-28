@@ -67,17 +67,18 @@ class LastLook(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
     def arranged(self, effects: SceneEffects, scope: ExitStack, /) -> Outcome[bool]:
         """Puts each effect right ahead of the first one it stands in for, so that whatever reads the first of its kind reads the one that runs."""
-        scene, catalog, placed = effects.scene, effects.catalog, {held.owner.name: held for held in effects.entries()}
+        scene, order = effects.scene, effects.scene.compositor_effects
+        ranks = {held.owner.name: effects.catalog.rank(held.effect) for held in effects.entries()}
 
         def moved(name: Name) -> Outcome[bool]:
-            order, owner, rank = scene.compositor_effects, placed[name].owner, catalog.rank(placed[name].effect)
-            index, target = order.find(name), min((order.find(other) for other in self.aside if other in placed and catalog.rank(placed[other].effect) == rank), default=len(order))
+            index, target = order.find(name), min((order.find(other) for other in self.aside if other in ranks and ranks[other] == ranks[name]), default=len(order))
             if index <= target:
                 return Ok(False)
+            owner = order[index]
             scope.callback(move_effect, scene, owner, index)
             return move_effect(scene, owner, target)
 
-        return completed(moved(name) for name in self.brought if name in placed).map(any)
+        return completed(moved(name) for name in self.brought if name in ranks).map(any)
 
 
 @final
@@ -170,12 +171,10 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
                     lambda paths: Ok(False) if paths else held.read().map(lambda found: any(stored(Entry(record)) == stored(Entry(found.record)) for record in alike))
                 )
 
-            def ran(owner: bpy.types.SceneCompositorEffect) -> frozenset[Enabled]:
-                return Enabled.read(owner) or last.aside.get(owner.name, frozenset())
-
             def seated(found: tuple[bool, ...]) -> tuple[LastLook, Self]:
                 names = self.seats(effects, last, reserved=reserved)
-                trace = LastLook(brought=names, aside={held.owner.name: ran(held.owner) for held, aside in zip(own, found, strict=True) if aside})
+                resting = (held.owner.name for held, aside in zip(own, found, strict=True) if aside)
+                trace = LastLook(brought=names, aside={name: Enabled.read(effects.scene.compositor_effects[name]) or last.aside.get(name, frozenset()) for name in resting})
                 return last, msgspec.structs.replace(self, effects=dict(zip(names, self.effects.values(), strict=True)), last=trace)
 
             return accumulated(map(stood_for, own)).map(seated)

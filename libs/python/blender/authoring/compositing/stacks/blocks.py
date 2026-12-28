@@ -31,7 +31,7 @@ _ORIGIN: Final = "packed_from"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class PackedBlock(Case, dict=True, forbid_unknown_fields=True):
+class PackedBlock(Case, frozen=True, dict=True, forbid_unknown_fields=True):
     """A data-block whole, its keyframes and all it refers to with it, as a blend file that holds nothing else.
 
     `content` is absent where Blender cannot tell all it holds, as for a mask with keyed shapes. `origin` identifies the original even after edits. A movie stays where it lies.

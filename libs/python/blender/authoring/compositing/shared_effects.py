@@ -147,7 +147,7 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             for name, value in own.items()
             if name not in theirs.effects and name not in protected and value == before.effects.get(name) and (name not in before.last.brought or name in mine.last.brought)
         )
-        back = {name: flags for name, flags in mine.last.aside.items() if name in own and name not in recipe and name not in leaving and not own[name].enables}
+        back = {name: flags for name, flags in mine.last.aside.items() if name in own and name not in recipe and name not in leaving and own[name].enables == frozenset()}
         flags = {**back, **{name: frozenset[Enabled]() for name in came.aside if name in own and name not in recipe}}
         switches = {name: msgspec.structs.replace(entry, enables=flags[name]) for name, entry in own.items() if name in flags and shown == picked and flags[name] != entry.enables}
         rewritten = any(value != own.get(name) for name, value in recipe.items()) or tuple(filter(own.__contains__, recipe)) != tuple(filter(recipe.__contains__, own))
