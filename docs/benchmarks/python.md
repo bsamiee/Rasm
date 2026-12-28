@@ -21,7 +21,7 @@ tests/
 ├── benchmarks/python/
 │   ├── <category>/<package>/  # rasm-bench-<package>, library interpreter
 │   └── blender/               # Blender uv root and interpreter
-│       ├── libraries/<package>/  # rasm-bench-blender-libraries, headless
+│       ├── <category>/<package>/  # rasm-bench-<package>, headless
 │       ├── extension/         # rasm-bench-extension, inside Blender
 │       └── <product>/         # rasm-bench-<product>, inside Blender
 └── support/python/
@@ -29,8 +29,7 @@ tests/
     └── blender_host/          # rasm.blender_host: benchmarks.py, scenes.py, cycles_log.py
 ```
 
-- Projects are uv members without `[build-system]`, and Blender projects take a `suites` row in `.config/nx.json`
-- Folders nest one level below a domain folder, as test tasks ignore no deeper benchmark path
+- Projects are uv members without `[build-system]`, and projects running inside Blender take a `suites` row in `.config/nx.json`
 - Files take `bench_<library>_<module>.py`, and functions `test_<subject>_<operation>`
 - Parameter ids take `<axis>=<value>` (`owners=10000`), and both builds of a comparison match cases by pytest node id
 
@@ -93,7 +92,7 @@ Each row names the production change that turns its cases red and the metric tha
 
 ### [05.1]-[BLENDER]
 
-The library suite measures operations that can run outside Blender. Each package owns its cases under `libraries/`. Fixture setup, reference calculations and output inspection stay outside the timed operation.
+Suites of single packages measure operations that can run outside Blender. Fixture setup, reference calculations and output inspection stay outside the timed operation.
 
 | [INDEX] | [MODULE]                    | [REGRESSION THE CASE EXPOSES]                                                                        |
 | :-----: | :-------------------------- | :--------------------------------------------------------------------------------------------------- |
