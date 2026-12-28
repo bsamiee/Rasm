@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Numerics;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
