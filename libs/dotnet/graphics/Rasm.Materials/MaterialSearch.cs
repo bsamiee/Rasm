@@ -11,19 +11,10 @@ namespace Rasm.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum MaterialFact {
-    [Description("Title, synonym or term of the material")] Name,
-    [Description("Preset a part of it stands on, as a bond, or the name of an entry")] Look,
-    [Description("Wear or finish laid over it to answer the word, as rain on slate")] Layer,
-    [Description("Title of a control or part it has")] Control,
-    [Description("Where its values come from")] Source,
-    [Description("Sentence that explains a control")] Meaning,
-}
-
 [Description("Why a material was found")]
 public closed record MaterialClue {
     public sealed record Told(
-        MaterialFact Fact, [property: Description("As a person reads it")] string Text,
+        MaterialAnswerKind Kind, [property: Description("As a person reads it")] string Text,
         [property: Description("Where it stands in the design of the match, empty for the match as a whole")] string Place) : MaterialClue;
 
     [Description("How close it is to the picture or palette asked for, or to a color that words name")]
@@ -125,7 +116,7 @@ public sealed partial record MaterialSearch {
 
         Option<MaterialAnswer> Seen(int material, int word)
             => colors.Find(word).Match(
-                Some: near => Better(near.Find(material), laid[material][word].Filter(static answer => answer.Clue is not MaterialClue.Told { Fact: MaterialFact.Layer })),
+                Some: near => Better(near.Find(material), laid[material][word].Filter(static answer => answer.Clue is not MaterialClue.Told { Kind: MaterialAnswerKind.Layer })),
                 None: () => bare[material][word]);
 
         Seq<int> Missed(ListedMaterial material, MaterialReading reading)
@@ -252,17 +243,10 @@ public sealed unsafe class MaterialCatalog : IDisposable {
 
     private static MaterialReading Read(material_search_match match, int words) {
         Seq<material_answer> answers = toSeq(new ReadOnlySpan<material_answer>(match.answers, words).ToArray());
-        return new(answers.Exists(static answer => answer.kind is material_answer_kind.layer) ? Some(MaterialLibrary.Text(match.text)) : None, answers.Map(Answer).Strict());
+        return new(answers.Exists(static answer => answer.kind is MaterialAnswerKind.Layer) ? Some(MaterialLibrary.Text(match.text)) : None, answers.Map(Answer).Strict());
     }
 
     private static Option<MaterialAnswer> Answer(material_answer answer)
-        => (answer.kind switch {
-            material_answer_kind.none => Option<MaterialFact>.None,
-            material_answer_kind.name => MaterialFact.Name,
-            material_answer_kind.look => MaterialFact.Look,
-            material_answer_kind.layer => MaterialFact.Layer,
-            material_answer_kind.control => MaterialFact.Control,
-            material_answer_kind.source => MaterialFact.Source,
-            material_answer_kind.meaning => MaterialFact.Meaning,
-        }).Map(fact => new MaterialAnswer(new MaterialClue.Told(fact, MaterialLibrary.Text(answer.text), MaterialLibrary.Text(answer.place)), answer.worth));
+        => answer.kind is MaterialAnswerKind.None ? None
+            : Some(new MaterialAnswer(new MaterialClue.Told(answer.kind, MaterialLibrary.Text(answer.text), MaterialLibrary.Text(answer.place)), answer.worth));
 }
