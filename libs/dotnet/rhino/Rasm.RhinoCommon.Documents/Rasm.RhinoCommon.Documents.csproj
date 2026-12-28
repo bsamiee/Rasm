@@ -5,6 +5,7 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Rhino documents, files, sessions, and edits as typed effects</Description>
+        <InterfaceLibrary>rasm-rhino</InterfaceLibrary>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -36,7 +37,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <NativeLibrary Include="$(InterfaceLibrary)" />
         <BindingHeader Include="$(NativeSources)document/*.h;$(NativeSources)events/*.h;$(NativeSources)session/interface.h;$(NativeSources)session/library.h"
             MethodClassName="DocumentNative" />
         <BindingHeader Include="$(NativeSources)values/*.h" MethodClassName="NativeValues" Access="Public" LibraryPath="" />

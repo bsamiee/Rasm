@@ -6,7 +6,6 @@
         <Version>0.1.0</Version>
         <Description>Procedural materials formed on Metal from composable stages, baked to textures or sampled at points</Description>
         <InterfaceLibrary>rasm-material-shaders</InterfaceLibrary>
-        <SupportedPlatforms>macOS</SupportedPlatforms>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

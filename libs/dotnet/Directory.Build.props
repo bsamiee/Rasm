@@ -16,12 +16,16 @@
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Native Interface">
-        <BindingHeader IncludeDirectory="$(NativeIncludeRoot)" />
+        <BindingHeader Access="Public" IncludeDirectory="$(NativeIncludeRoot)" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Messages">
         <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Native Interface" Condition="'$(InterfaceLibrary)' != ''">
+        <NativeLibrary Include="$(InterfaceLibrary)" />
     </ItemGroup>
 </Project>

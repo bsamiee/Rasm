@@ -6,7 +6,6 @@
         <Version>0.1.0</Version>
         <Description>Simulate fluids, fire, smoke, waves and particles in physical units on a Metal GPU and draw them as textures</Description>
         <InterfaceLibrary>rasm-simulation</InterfaceLibrary>
-        <SupportedPlatforms>macOS</SupportedPlatforms>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
