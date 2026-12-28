@@ -82,11 +82,14 @@ struct Dried_rim {
     float width;
     float inset;
 
-    auto operator()(const float inside, const float texel) const -> float {
-        const float edge = 0.125F * width;
-        const float2 rise(metal::min(inset - edge, 0.0F), metal::max(inset, edge));
-        const float resolved = width / texel * -expm1(-texel / width);
-        return shape_coverage(0.5F * (rise.x + rise.y) - inside, metal::max(rise.y - rise.x, texel)) * metal::exp(-metal::max(inside - inset, 0.0F) / width) * resolved;
+    auto operator()(const float inside, const float texel) const -> float { return (gathered(inside + 0.5F * texel) - gathered(inside - 0.5F * texel)) / texel; }
+
+private:
+    auto gathered(const float inside) const -> float {
+        const float start = metal::min(inset - 0.125F * width, 0.0F);
+        const float rise = inset - start;
+        const float risen = metal::clamp(inside - start, 0.0F, rise);
+        return 0.5F * risen * risen / rise - width * expm1(-metal::max(inside - inset, 0.0F) / width);
     }
 };
 
