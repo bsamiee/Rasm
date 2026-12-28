@@ -128,7 +128,7 @@ struct Terrazzo_floor {
     const uint pointing = slabs && !divided ? row_where(mixes, [&](const uint at) { return at > paving && mixes.first[at].fits(own); }) : mixes.count;
 
     const auto parted = [](const Surface_state bed) { return bed.with<&Surface_state::pieces>(bed.pieces.parted(bed.unit.piece(bed.edge))); };
-    const auto jointed = [&](const Surface_state piece) { return material_joint{}.bedded(piece).with<&Surface_state::period>(held.period); };
+    const auto jointed = [&](const Surface_state piece) { return material_joint{}.bedded(piece); };
     const auto dated = [&](const uint mix, const Dual<2> edge, const Surface_state face) {
         const float age = mix < mixes.count ? mixes.first[mix].age : 0.0F;
         return face.with<&Surface_state::edge, &Surface_state::age>(edge, age > 0.0F ? metal::min(age, held.age) : held.age);

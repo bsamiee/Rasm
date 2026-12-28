@@ -118,9 +118,9 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
 [[gnu::always_inline]] inline auto material_joint_filler::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     const auto filled = [&] {
         const Surface_state bed = section.bedded(held);
-        const Surface_state filling = second.raised(bed.height)
-                                          .with<&Surface_state::period, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::corner, &Surface_state::unit>(
-                                              held.period, bed.edge, held.bed, held.gap, held.corner, bed.unit);
+        const Surface_state filling =
+            second.raised(bed.height)
+                .with<&Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::corner, &Surface_state::unit>(bed.edge, held.bed, held.gap, held.corner, bed.unit);
         return partly_pointed(held, pointed(held, filling), area * filling_left(held, section.recess));
     };
     const bool stated = joint == 0U || joint == held.unit.joint;

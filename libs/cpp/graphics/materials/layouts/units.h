@@ -376,8 +376,8 @@ private:
         Unit_distortion distortion;
         float rise;
         float depth = INFINITY;
-        float behind = 0.0F MEANING("Depth of what a cut left of it behind the face in view");
-        float3 sides = 0.0F MEANING("Length, height and depth it was made with, 0 for an outline, whose face is its laid one");
+        float behind MEANING("Depth of what a cut left of it behind the face in view") = 0.0F;
+        float3 sides MEANING("Length, height and depth it was made with, 0 for an outline, whose face is its laid one") = 0.0F;
         float course MEANING("Height from its bed to the bed above");
         float turn = 0.0F;
         float mirrored = 1.0F;
@@ -385,8 +385,8 @@ private:
         uint quarters = 0U;
         uint side = 0U;
         uint sawn = 0U;
-        uint turned = 0U MEANING("End of its course where it belongs to the wall that meets this one, 1 the first and 2 the last");
-        bool quoin = false MEANING("Laid at a corner, where both walls find it in its own frame alone");
+        uint turned MEANING("End of its course where it belongs to the wall that meets this one, 1 the first and 2 the last") = 0U;
+        bool quoin MEANING("Laid at a corner, where both walls find it in its own frame alone") = false;
     };
 
     struct Unit_pair {
@@ -985,10 +985,6 @@ MEANING("Whether the gap beside a unit runs through the wall, so that no mortar 
     return held.unit.opening.value + held.edge.value <= 0.0F;
 }
 
-MEANING("Repeat of the wall, which the layout keeps with its units and gives no later step") static inline auto wall_period(const thread Surface_state& held) -> Pattern_period {
-    return Pattern_period(float2(held.unit.period), held.period.stretch);
-}
-
 [[gnu::always_inline]] static inline auto site_in_view(const Surface_state held) -> Surface_location {
     const Dual<2> worn = held.surroundings.worn;
     return worn.value > 0.0F ? sunk(held.site, worn) : held.site;
@@ -1007,7 +1003,7 @@ template <typename Distort>
         const Unit_identity own = held.unit.own;
         const auto batched = [&] {
             const float2 place = float3(held.unit.center).xy / pitch() - 0.5F;
-            const Unit_draw drawn = batch(lots, own.element, named(held.object.object, held.object.instance), place, float2(held.unit.period));
+            const Unit_draw drawn = batch(lots, own.element, named(held.object.object, held.object.instance), place, held.period.length);
             const Unit_identity taken = with<&Unit_identity::lot, &Unit_identity::standing>(own, drawn.lot, drawn.standing);
             return held.with<&Surface_state::unit, &Surface_state::lot>(with<&Surface_unit::own>(held.unit, taken), drawn.lot);
         };
@@ -1130,7 +1126,6 @@ template <typename Distort>
         const Chipped chip = chips.lost(pair.first.corner.distance(), unit_coverage(outline), unit.stock, own.own.element);
         return broken_off(held.with<&Surface_state::surface,
                                   &Surface_state::stock,
-                                  &Surface_state::period,
                                   &Surface_state::edge,
                                   &Surface_state::bed,
                                   &Surface_state::gap,
@@ -1142,7 +1137,6 @@ template <typename Distort>
                                   &Surface_state::corner,
                                   &Surface_state::unit>(with<&metal_surface_properties::thickness>(held.surface, thickness),
                                   unit.stock,
-                                  Pattern_period(float2(0.0F), held.period.stretch),
                                   outline,
                                   held.height + rise,
                                   gap,

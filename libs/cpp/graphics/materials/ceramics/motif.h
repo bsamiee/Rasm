@@ -106,7 +106,7 @@ struct Tile_frame {
     [[gnu::always_inline]] auto on_tile(const Surface_state held) const -> Surface_location { return placed(held.unit.within, turned, float3(middle, 0.0F)); }
 
     [[gnu::always_inline]] auto on_panel(const Surface_state held) const -> Surface_location {
-        const float2 step = copy_steps(wall_period(held), float2(panel.repeat));
+        const float2 step = copy_steps(held.period, float2(panel.repeat));
         const float2 copy = step * metal::rint(safe_div(center.xy + laid * held.unit.within.point.xy - float2(panel.middle), step));
         return placed(held.unit.within, laid, center - float3(float2(panel.middle) + copy, 0.0F));
     }

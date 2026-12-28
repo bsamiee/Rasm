@@ -171,7 +171,7 @@ struct Fixing_rows {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_fixings::on(const Surface_location at, const Pattern_period period, const Surface_object object, const float2 change) const -> Fixing_rows {
-    const Repeating_lattice lattice = repeating(steps(change), period);
+    const Repeating_lattice lattice = repeating(steps(change), period.on(at));
     const metal::float2x2 axes = metal::transpose(lattice.stated);
     return {
         .place = {{{plane_axis(at, axes[0]), plane_axis(at, axes[1])}}},
@@ -199,17 +199,16 @@ struct Fixing_rows {
     const auto behind = [&]() -> Supports {
         const float2 step(held.unit.course);
         const float2 along = float3(held.unit.along).xy;
-        const float2 period(held.unit.period);
         const float rise = metal::length(step);
         const float facing = safe_div(wedge(along, step), rise);
         const bool level = metal::abs(facing) > M_SQRT1_2_F;
         const float2 heading = level ? float2(step.y, -step.x) * (metal::sign(facing) / rise) : along;
-        const Repeating_lattice lines = repeating(metal::float2x2(float2(spacing.x, 0.0F), float2(0.0F)), Pattern_period(period, held.period.stretch), metal::precise::atan2(heading.y, heading.x));
+        const Repeating_lattice lines = repeating(metal::float2x2(float2(spacing.x, 0.0F), float2(0.0F)), held.period, metal::precise::atan2(heading.y, heading.x));
         const float stretch = 1.0F / (lines.stated * heading).x;
         return {
             float2(stretch, 1.0F),
             -stretch * (lines.stated * float3(held.unit.center).xy).x,
-            int2(lines.columns(), int(metal::rint(safe_div(metal::dot(metal::abs(step), period), rise * rise)))),
+            int2(lines.columns(), int(metal::rint(safe_div(metal::dot(metal::abs(step), held.period.length), rise * rise)))),
             level ? metal::copysign(rise, facing) : 0.0F
         };
     };
