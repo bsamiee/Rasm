@@ -19,13 +19,13 @@ from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import use_cycles
 from rasm.datablocks.rna.structs import property_at
 from rasm.datablocks.rna.writes import write
-from rasm.materials.forming.chains import insert_node, remove_node, surface_nodes
 from rasm.materials.forming.menus import ProcessMenu
-from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, update_processes, vary_by_object
+from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
 from rasm.materials.forming.processes import Layer, Length, Process, Stock, SurfaceState
 from rasm.materials.forming.recipes import RECIPES
 from rasm.materials.forming.shading import surface_properties
 from rasm.nodes.expressions.values import Expr
+from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.links import socket_at
 from rasm.testing.outcomes import settled
 
@@ -87,9 +87,14 @@ def neighbors(lit_wall: bpy.types.Object, camera_scene: bpy.types.Scene) -> Call
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def chain(material: bpy.types.Material) -> tuple[bpy.types.Node, ...]:
+    """Read the nodes the surface of a material passes through, first to last."""
+    return SURFACE_CHAIN.nodes(settled(tree_of(material)))
+
+
 def titles(material: bpy.types.Material) -> list[str]:
     """Read what the nodes of a chain are called, first to last."""
-    return [node.label or getattr(node, "node_tree", node).name for node in settled(surface_nodes(material))]
+    return [node.label or getattr(node, "node_tree", node).name for node in chain(material)]
 
 
 def render(tone: float, depth: float = 0.003) -> Process:
@@ -155,14 +160,14 @@ def test_a_chain_stays_whole_as_nodes_move_leave_and_come_in(lit_wall: bpy.types
     assert isinstance(group, bpy.types.ShaderNodeGroup)
     group.node_tree = own
 
-    settled(insert_node(pointing, before=firing))
-    settled(insert_node(group, after=forming, before=pointing))
-    settled(remove_node(spots))
+    settled(SURFACE_CHAIN.insert(pointing, before=firing))
+    settled(SURFACE_CHAIN.insert(group, after=forming, before=pointing))
+    settled(SURFACE_CHAIN.remove(spots))
     assert titles(material) == ["Stock", "Units", "Matrix", "Forming", "Own", "Pointing", "Firing", "Breaks"]
 
     (reading,) = settled(place_processes(material, (surface_properties,), after=firing))
     tree.links.new(settled(socket_at(reading.outputs, "Hardness")), settled(control_socket(breaks, "share")))
-    assert insert_node(firing, after=breaks).is_error()
+    assert SURFACE_CHAIN.insert(firing, after=breaks).is_error()
     assert titles(material) == ["Stock", "Units", "Matrix", "Forming", "Own", "Pointing", "Firing", "Breaks"]
 
 
@@ -172,7 +177,7 @@ def test_a_saved_material_keeps_its_processes_until_it_is_updated(
     """Place the next release of a process on another material, and leave the first as it was until its own update, which keeps values and links."""
     after = render(0.1)
     material, _, _ = neighbors((render(0.6, 0.004),))
-    _, node = settled(surface_nodes(material))
+    _, node = chain(material)
     assert isinstance(node, bpy.types.ShaderNodeGroup)
     held, tree = node.node_tree, material.node_tree
     assert tree is not None
@@ -195,7 +200,7 @@ def test_objects_that_share_a_material_differ_by_values_of_their_own(
 ) -> None:
     """Darken one of two walls through a custom property, the other keeping what the material states for both."""
     material, _, dark = neighbors((Stock(color=(0.8, 0.8, 0.8, 1.0)),))
-    (stock,) = settled(surface_nodes(material))
+    (stock,) = chain(material)
     settled(vary_by_object(settled(control_socket(stock, "color")), {dark: (0.02, 0.02, 0.02, 1.0)}))
     use_cycles(scene, resolution=(64, 40), film_transparent=False)
     picture = tmp_path / "walls.png"
