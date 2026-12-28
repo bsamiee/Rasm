@@ -1039,7 +1039,7 @@ struct Writer {
                 const auto names = around.value_or(std::vector<std::string>{});
                 const auto found = std::ranges::find(names, held.name);
                 unlisted.insert(unlisted.end(), around ? 0U : 1U, &held);
-                return !around              ? std::expected<std::uint32_t, Refusal>{0U}
+                return !around                ? std::expected<std::uint32_t, Refusal>{0U}
                        : found != names.end() ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(found - names.begin() + 1)}
                                               : refused(material_refusal_unknown, place, std::format("is {}, no entry of {}. {}", quoted(held.name), parameter.part, offered(held.name, names)));
             };
@@ -1560,8 +1560,8 @@ auto Importer::step(const material_node& node, const std::string& place) const -
                     const auto number = static_cast<std::uint32_t>(one.lanes[0]);
                     const auto listed = [&] { return entry_at(is_list(parameter) ? indexed(at, index) : at).transform([&](const material_entry& held) { return text(held.name); }); };
                     one.name = parameter.kind == material_parameter_kind_surface && number > 0U && surface ? surface(number)
-                               : parameter.kind == material_parameter_kind_entry && number == 0U            ? listed().value_or(std::string{})
-                                                                                                            : std::string{};
+                               : parameter.kind == material_parameter_kind_entry && number == 0U           ? listed().value_or(std::string{})
+                                                                                                           : std::string{};
                     one.lanes[0] = one.name.empty() ? one.lanes[0] : 0.0;
                     return one;
                 }) | std::ranges::to<std::vector>());
@@ -1712,9 +1712,8 @@ auto node_of(const Catalog& catalog, const Record& record, const std::string& pl
             const auto* const controls = std::get_if<std::vector<Control>>(&own.value.get().held);
             return std::views::indices(controls != nullptr ? controls->size() : 0UZ)
                    | std::views::filter([&, controls](std::size_t index) { return std::ranges::contains(laid.unlisted, &(*controls)[index]); })
-                   | std::views::transform([&, controls](std::size_t index) {
-                         return Entry{.place = is_list(own.parameter) ? indexed(own.seat.place, index) : own.seat.place, .name = (*controls)[index].name};
-                     })
+                   | std::views::transform(
+                       [&, controls](std::size_t index) { return Entry{.place = is_list(own.parameter) ? indexed(own.seat.place, index) : own.seat.place, .name = (*controls)[index].name}; })
                    | std::ranges::to<std::vector>();
         };
         entries.append_range((laid.unlisted.empty() ? std::vector<Placed_value<const Record>>{} : values_in(record)) | std::views::transform(apart) | std::views::join);
