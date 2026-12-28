@@ -201,7 +201,6 @@ auto specimens() {
                 @{
                     @"stage" : @"material_panel",
                     @"base" : @"oak_veneered",
-                    @"sanding" : @{@"depth" : @0.0004, @"unevenness" : @{@"amplitude" : @0.0002, @"wavelength" : @0.003, @"finest" : @0.001, @"hurst" : @0.9}, @"edge" : @0.0005, @"reach" : @0.003},
                     @"damp" : @{@"reach" : @0.004, @"swelling" : @0.12, @"parting" : @2, @"blister" : @0.001}
                 },
                 0x1p-12F,

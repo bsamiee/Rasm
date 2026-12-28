@@ -834,6 +834,39 @@
                 { "stage": "material_greying", "base": "seasoned" }
             ]
         },
+        "birch_sanded_through": {
+            "synonyms": ["oversanded plywood"],
+            "source": "Sanded once too often: the crossed ply and its dark glue show where the plies rise and along the edge, where the sander tips over",
+            "width": 0.5,
+            "fields": { "edge": { "stage": "material_reading", "property": "edge_distance" } },
+            "stages": [
+                { "stage": "material_panel", "base": "birch", "layup": { "waves": { "amplitude": 0.00016, "wavelength": 0.16, "finest": 0.05 } } },
+                {
+                    "stage": "material_abrasion",
+                    "base": "orbital_sanded",
+                    "passes": [{ "base": "orbital_sander", "tool": { "removal": 0.00095, "reference": 0.0 } }],
+                    "load": {
+                        "field": "edge",
+                        "knots": [
+                            [-0.036, 1.0],
+                            [-0.012, 1.35],
+                            [0.0, 1.95]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        },
+        "leaking_shelf": {
+            "synonyms": ["swollen veneered chipboard", "water-damaged shelf"],
+            "source": "Walnut veneer on particle board that stood in a leak. 13 % is the limit of EN 312 for P3 after a day in water",
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "slabs" },
+                { "stage": "material_panel", "base": "veneered_chipboard", "damp": { "reach": 0.018, "swelling": 0.13, "parting": 1.8, "blister": 0.0008, "places": { "share": 0.12, "size": 0.3, "finest": 0.1, "hurst": 0.9, "border": 0.03, "seed": 22 } } },
+                { "stage": "material_oiling", "base": "hardwax" }
+            ]
+        },
         "wire_brushed_charred_cedar": {
             "synonyms": ["brushed shou sugi ban"],
             "source": "Charred, then brushed. Char 2.3 mm after 30 min of contact: PMC9182028",
