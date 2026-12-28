@@ -420,7 +420,8 @@ static inline auto patches(const Surface_location at, const float3 pitch, const 
 
 static inline auto widest_margin(const material_fracture_filling& filling) -> float { return filling.margin_width * metal::exp(filling.margin_spread); }
 
-static inline auto framed(const material_fractures& cracks, const Fracture_ground ground, const float depth = 0.0F, const float footprint = 0.0F, const Dual<2> scale = 1.0F) -> Fracture_frame {
+[[gnu::always_inline]] static inline auto framed(const material_fractures& cracks, const Fracture_ground ground, const float depth = 0.0F, const float footprint = 0.0F, const Dual<2> scale = 1.0F)
+    -> Fracture_frame {
     const Surface_location stock = ground.stock;
     const auto& set = cracks.network;
 
@@ -498,7 +499,7 @@ static inline auto openness(const Fracture_frame& frame, const uint name, const 
     return formed.value * frame.gathered.value > 0.0F ? openness(frame, name) * formed * frame.gathered : Dual<2>();
 }
 
-static inline auto approached(const Fracture_frame& frame, const float distance, const float3 gradient, const Fracture_approach near) -> Fracture_approach {
+[[gnu::always_inline]] static inline auto approached(const Fracture_frame& frame, const float distance, const float3 gradient, const Fracture_approach near) -> Fracture_approach {
     const float3 climb = gradient * frame.rate;
     const float scale = safe_div(1.0F, metal::length(climb));
     return with<&Fracture_approach::wall, &Fracture_approach::scale>(near, Fracture_level{distance * scale, climb * scale}, scale);
@@ -510,8 +511,8 @@ inline auto Fracture_approach::left(const Surface_location at) const -> Dual<2> 
 }
 
 template <typename Resolved>
-static inline auto opened(const material_fractures& cracks, const Fracture_frame& frame, const Fracture_approach near, const Resolved resolved, const float radius, const Fractured& held)
-    -> Fractured {
+[[gnu::always_inline]] static inline auto opened(
+    const material_fractures& cracks, const Fracture_frame& frame, const Fracture_approach near, const Resolved resolved, const float radius, const Fractured& held) -> Fractured {
     const auto& set = cracks.network;
     const float distance = near.wall.distance;
     const float whole = set.depth(near.extent);
@@ -573,7 +574,7 @@ static inline auto stepped_aside(const float, const float2 jog) -> float { retur
 static inline auto stepped_aside(const Dual<2>& along, const float2 jog) -> Dual<2> { return along.mapped(jog.x, jog.y); }
 
 template <typename State, typename Step>
-static inline auto sheets(const material_fracture_network& set, const Fracture_frame& frame, const uint generation, const State state, const Step step) -> State {
+[[gnu::always_inline]] static inline auto sheets(const material_fracture_network& set, const Fracture_frame& frame, const uint generation, const State state, const Step step) -> State {
     enum Draw : int { shift, pose_of_patch, offset_of_segment = 3, first_fork };
 
     constexpr uint first_sheet = 8U;
@@ -690,7 +691,7 @@ static inline auto sheets(const material_fracture_network& set, const Fracture_f
 // --- [FRAGMENTATION]
 
 template <typename State, typename Step>
-static inline auto network(const material_fracture_network& set, const Fracture_frame& frame, const State state, const Step step) -> Divided<State> {
+[[gnu::always_inline]] static inline auto network(const material_fracture_network& set, const Fracture_frame& frame, const State state, const Step step) -> Divided<State> {
     enum Draw : int { row_offset = 1, level_offset, first_face };
 
     constexpr uint cuts = 6U;
@@ -870,14 +871,14 @@ static inline auto network(const material_fracture_network& set, const Fracture_
 }
 
 template <typename State, typename Step>
-static inline auto fractures(const material_fracture_network& set, const Fracture_frame& frame, const State initial, const Step step) -> Divided<State> {
+[[gnu::always_inline]] static inline auto fractures(const material_fracture_network& set, const Fracture_frame& frame, const State initial, const Step step) -> Divided<State> {
     const auto broken = network(set, frame, initial, [&](const Fracture_approach near, const auto resolved, const State& current) { return step(near, resolved, set.rounding * near.span, current); });
     const auto crossed = [&](const Fracture_approach near, const auto resolved, const State& current) { return step(near, resolved, 0.0F, current); };
     const State whole = fold(Steps<material_fracture_sheets>(set.sheets), broken.state, [&](const uint generation, const State& current) { return sheets(set, frame, generation, current, crossed); });
     return {broken.piece, whole, broken.shut};
 }
 
-static inline auto displaced(const material_fractures& cracks, const Fracture_frame& frame, const Piece& piece, const Fractured& found) -> Fractured {
+[[gnu::always_inline]] static inline auto displaced(const material_fractures& cracks, const Fracture_frame& frame, const Piece& piece, const Fractured& found) -> Fractured {
     const auto& set = cracks.network;
     constexpr uint spins = 7U;
     constexpr uint settles = 9U;
@@ -923,7 +924,7 @@ static inline auto displaced(const material_fractures& cracks, const Fracture_fr
         set.divides() && cracks.motion.rotation > 0.0F ? spun() : found, piece.identity, set.divides() && !piece.whole && remaining > 0U ? finer() : 0.0F, center, loose ? rested() : Dual<2>());
 }
 
-static inline auto fractures(const material_fractures& set, const Fracture_ground ground, const Dual<2> scale = 1.0F, const float depth = 0.0F) -> Fractured {
+[[gnu::always_inline]] static inline auto fractures(const material_fractures& set, const Fracture_ground ground, const Dual<2> scale = 1.0F, const float depth = 0.0F) -> Fractured {
     const Fracture_frame frame = framed(set, ground, depth, 0.0F, scale);
     const Fractured whole{.edge = INFINITY, .stock = ground.stock, .gathering = frame.gathering, .gap = frame.gap};
     const auto split = fractures(set.network, frame, whole, [&](const Fracture_approach near, const auto resolved, const float radius, const Fractured& current) {
@@ -966,7 +967,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     return found.unseen.value > 0.0F ? unresolved(seen) : seen;
 }
 
-static inline auto filled(const material_fractures& set, const Fractured& found, const Dual<2> scale = 1.0F) -> Filled {
+[[gnu::always_inline]] static inline auto filled(const material_fractures& set, const Fractured& found, const Dual<2> scale = 1.0F) -> Filled {
     constexpr uint laminae = 5U;
     constexpr float thinning = 1.0F / 24.0F;
     constexpr float grouping = 4.0F;
@@ -1029,7 +1030,7 @@ static inline auto filled(const material_fractures& set, const Fractured& found,
     };
 }
 
-static inline auto mineralized(const Surface_state& host, const Filled& vein, const uint2 kinds) -> Surface_state {
+[[gnu::always_inline]] static inline auto mineralized(const Surface_state& host, const Filled& vein, const uint2 kinds) -> Surface_state {
     const auto kept = [&](const float4 color) { return float4(color.rgb * vein.kept, color.a); };
     const auto walls = with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(host.surface, kept(host.surface.base), kept(host.surface.subsurface));
     const auto altered = host.with<&Surface_state::surface>(walls);
@@ -1040,23 +1041,23 @@ static inline auto mineralized(const Surface_state& host, const Filled& vein, co
     return (vein.body.stated() ? laid() : altered).with<&Surface_state::local_visibility>(host.local_visibility * vein.light).raised(vein.rise);
 }
 
-inline auto material_fractures::parted(const Surface_state held, const Fractured& found) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_fractures::parted(const Surface_state held, const Fractured& found) const -> Surface_state {
     const bool loose = network.divides() && !filling.healed();
     return held.with<&Surface_state::stock, &Surface_state::pieces>(found.stock, loose ? held.pieces.parted(found.piece, wall()) : held.pieces);
 }
 
 template <typename Older>
-static inline auto fractured(const material_fractures& set, const Fractured& found, const Surface_state& held, const Older older, const Dual<2> scale = 1.0F) -> Surface_state {
+[[gnu::always_inline]] static inline auto fractured(const material_fractures& set, const Fractured& found, const Surface_state& held, const Older older, const Dual<2> scale = 1.0F) -> Surface_state {
     const Surface_state host = older(set.parted(held, found));
     return mineralized(host.with<&Surface_state::stock>(held.stock), filled(set, found, scale), uint2(1U, 2U));
 }
 
 template <typename Older>
-static inline auto fractured(const material_fractures& set, const Surface_state& held, const Older older, const Dual<2> scale = 1.0F) -> Surface_state {
+[[gnu::always_inline]] static inline auto fractured(const material_fractures& set, const Surface_state& held, const Older older, const Dual<2> scale = 1.0F) -> Surface_state {
     return fractured(set, fractures(set, held, scale), held, older, scale);
 }
 
-inline auto material_fractures::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_fractures::operator()(const Surface_state held) const -> Surface_state {
     return fractured(*this, held, [](const Surface_state older) { return older; });
 }
 
