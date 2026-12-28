@@ -3,55 +3,8 @@
         "name": "ambientcg-grate-002",
         "reference": "Grate 002_ambientCG#scan",
         "width": 0.5,
-        "source": "Width estimated from a cast drain with bars on 50 mm centers",
-        "missing": "The openings show through the bars, but a surface cannot show the drain walls below them",
-        "fields": {
-            "frame": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "first": [0.214, 0.136, 0, 0] } }], "place": { "origin": [0.25, 0.25, 0] } },
-            "slots": { "stage": "field_stroke", "waypoints": "M.11 .151V.349M.16 .144V.356M.21 .144V.356M.26 .144V.356M.31 .144V.356M.36 .144V.356M.41 .151V.349", "width": 1, "reach": 0.025, "period": [0.5, 0.5] }
-        },
-        "formed": [
-            { "stage": "material_alloy", "base": "iron" },
-            { "chain": "sand_cast_skin" },
-            { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 15 },
-            {
-                "stage": "material_displacement",
-                "height": {
-                    "field": "frame",
-                    "knots": [
-                        [-0.005, 0.01],
-                        [0.005, -0.002]
-                    ],
-                    "blend": "linear"
-                }
-            },
-            {
-                "stage": "material_displacement",
-                "height": {
-                    "field": "slots",
-                    "knots": [
-                        [0.014, -0.023],
-                        [0.018, 0]
-                    ],
-                    "blend": "linear"
-                }
-            },
-            {
-                "stage": "material_adjustment",
-                "property": "geometry_opacity",
-                "operation": "over",
-                "value": [0, 0, 0, 0],
-                "share": {
-                    "field": "slots",
-                    "knots": [
-                        [0.012, 1],
-                        [0.013, 0]
-                    ],
-                    "blend": "linear"
-                }
-            },
-            { "stage": "material_abrasion", "base": "handled" }
-        ]
+        "source": "The casting stands over a damp concrete channel. Its slot pitch and depth are set in cast_drain.",
+        "formed": [{ "chain": "cast_drain" }]
     },
     {
         "name": "corrugated-rust",
@@ -151,32 +104,11 @@
         "name": "peeling-metal-sheet",
         "reference": "Peeling Painted Metal Sheet, White And Rust_11110_Poliigon",
         "width": 2.5,
-        "missing": "A flake can curl up at its edge, but the height map cannot show its underside over the paint below",
+        "source": "A heavy chalked enamel and its red primer roll back together over the remaining paint, with the film section and loss set in curled_enamel.",
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
-            {
-                "stage": "material_protective_paint",
-                "base": "weathered_steel",
-                "paint": {
-                    "coats": {
-                        "color": {
-                            "film": { "roughness": 0.6, "thickness": 0.00025 },
-                            "pigments": {
-                                "colorants": [
-                                    { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.15 },
-                                    { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.03 }
-                                ]
-                            },
-                            "cracks": { "spacing": 2.4, "loss": 0.012, "curl": 1.0, "loosened": 40.0 },
-                            "loss": { "crazing": 0.0 }
-                        }
-                    },
-                    "loss": { "fronts": { "sites": { "spacing": 0.4, "delay": 10, "speed": 0.02 } }, "crazing": 0.0 },
-                    "undercoat": 0.75
-                },
-                "leaks": { "thickness": 0 }
-            }
+            { "stage": "material_protective_paint", "base": "curled_enamel" }
         ]
     },
     {
