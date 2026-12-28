@@ -64,10 +64,9 @@ extension VectorDeposit.Stroke {
     fileprivate func pressed() throws(RenderingError) -> any MTLTexture {
         let channels = MTLTextureSwizzleChannels(red: .red, green: .one, blue: .zero, alpha: .zero)
         let isCoverageAlone = [.r8Unorm, .r16Unorm, .r16Float, .r32Float].contains(coverage.pixelFormat)
-        switch (isCoverageAlone, coverage.makeTextureView(pixelFormat: coverage.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1, swizzle: channels)) {
-        case (false, _): return coverage
-        case (true, let view?): return view
-        case (true, nil): throw .unavailable(.texture(width: coverage.width, height: coverage.height))
+        switch isCoverageAlone ? coverage.makeTextureView(pixelFormat: coverage.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1, swizzle: channels) : coverage {
+        case let picture?: return picture
+        case nil: throw .unavailable(.texture(width: coverage.width, height: coverage.height))
         }
     }
 }
