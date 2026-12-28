@@ -58,7 +58,7 @@ typedef struct effect_layer_relief {
 } effect_layer_relief;
 
 typedef struct effect_layer_face {
-    field_pressing pressing MEANING("Ribs, dishes and blocks, in points from the corner of the layer");
+    field_pressing pressing MEANING("Ribs, flutes and blocks, in points from the corner of the layer. The offset of drawn corners counts from the first row after the record");
     effect_layer_swell swell MEANING("Folds and waves");
     effect_layer_brushing brushing MEANING("Grooves of a brush, or grain");
     effect_layer_relief relief MEANING("Height that follows a picture");
@@ -67,7 +67,7 @@ typedef struct effect_layer_face {
 static_assert(sizeof(effect_layer_swell) == 52U && alignof(effect_layer_swell) == 4U);
 static_assert(sizeof(effect_layer_brushing) == 44U && alignof(effect_layer_brushing) == 4U);
 static_assert(sizeof(effect_layer_relief) == 12U && alignof(effect_layer_relief) == 4U);
-static_assert(sizeof(effect_layer_face) == 156U && alignof(effect_layer_face) == 4U);
+static_assert(sizeof(effect_layer_face) == 168U && alignof(effect_layer_face) == 8U);
 
 // --- [OUTLINES]
 
@@ -187,21 +187,17 @@ struct Layer_form {
 
 [[gnu::always_inline]] static inline auto turned_axes(const Place<2, 2, true>& at, const float angle) -> Place<2, 2, true> { return at.moved(at.at.template turned<2>(bearing(-angle))); }
 
-template <typename Shape>
-[[gnu::always_inline]] static inline auto repeated(const Profile<Shape> profile, const Place<2, 2, true>& at, const Dual<2> turns) -> Dual<2> {
-    return at.averaged(profile, turns - metal::floor(turns.value));
-}
-
 static inline auto rounded(const Dual<2> height, const float roundness) -> Dual<2> { return roundness == 1.0F ? height : powr(max(height, 0.0F), roundness); }
 
 // --- [FIGURES]
 
-static inline auto raised(const field_pressing pressing, const Place<2, 2, true>& at) -> Dual<2> {
+static inline auto raised(const field_pressing pressing, const Place<2, 2, true>& at, const device uchar* const rows) -> Dual<2> {
     const auto pressed = [&] {
         const auto axes = turned_axes(at, pressing.turn).at;
         const float2 origin = float2(pressing.origin) * rotation(pressing.turn);
         const auto stepped = [&](const int axis) { return (axes[axis] - origin[axis]).pulled_back(at.pixel); };
-        return pressing(stepped(0), stepped(1)).pulled_back(metal::float2x2(1.0F / at.pixel[0].x));
+        const device auto* const drawn = reinterpret_cast<const device field_section_corner*>(rows + pressing.corners.offset);
+        return pressing(stepped(0), stepped(1), drawn).pulled_back(metal::float2x2(1.0F / at.pixel[0].x));
     };
     return pressing.pitch.x > 0.0F && pressing.depth != 0.0F ? pressed() : Dual<2>();
 }
@@ -212,14 +208,14 @@ static inline auto raised(const effect_layer_swell swell, const Place<2, 2, true
         return bend.reach > 0.0F && bend.depth != 0.0F ? noise() : Dual<2>();
     };
     const auto folded = [&] {
-        const Profile<Sine_shape> wave{};
+        const Repeated<Profile<Sine_shape>> wave{};
         const auto axes = turned_axes(at, swell.angle).at;
         const Dual<2> across = axes[0] * (1.0F / swell.pitch.x) + swell.phase.x + bent(swell.wide, 0U) + bent(swell.narrow, 1U);
         const auto crossed = [&] {
             const Dual<2> along = axes[1] * (1.0F / swell.pitch.y) + swell.phase.y;
-            return 0.5F * (repeated(wave, at, across + along) + repeated(wave, at, across - along));
+            return 0.5F * (at.averaged(wave, across + along) + at.averaged(wave, across - along));
         };
-        return (swell.pitch.y > 0.0F ? crossed() : repeated(wave, at, across)) * swell.depth;
+        return (swell.pitch.y > 0.0F ? crossed() : at.averaged(wave, across)) * swell.depth;
     };
     return swell.pitch.x > 0.0F && swell.depth != 0.0F ? folded() : Dual<2>();
 }
@@ -241,8 +237,8 @@ template <typename Read>
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto raised(const effect_layer_face face, const Place<2, 2, true>& at, const Read read) -> Dual<2> {
-    return raised(face.pressing, at) + raised(face.swell, at) + raised(face.brushing, at) + raised(face.relief, at, read);
+[[gnu::always_inline]] static inline auto raised(const effect_layer_face face, const Place<2, 2, true>& at, const Read read, const device uchar* const rows) -> Dual<2> {
+    return raised(face.pressing, at, rows) + raised(face.swell, at) + raised(face.brushing, at) + raised(face.relief, at, read);
 }
 
 // --- [EDGES]
@@ -275,8 +271,9 @@ template <typename Read>
     const float corner,
     const float2 extent,
     const Place<2, 2, true>& at,
-    const Read read) -> Layer_form {
-    return {thickness + beveled(outline, contour, corner, at) + domed(outline, extent, at) + raised(front, at, read), raised(back, at, read)};
+    const Read read,
+    const device uchar* const rows) -> Layer_form {
+    return {thickness + beveled(outline, contour, corner, at) + domed(outline, extent, at) + raised(front, at, read, rows), raised(back, at, read, rows)};
 }
 
 #endif

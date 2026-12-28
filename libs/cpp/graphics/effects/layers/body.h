@@ -65,13 +65,13 @@ typedef struct effect_layer_body {
     uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
     uint32_t styles PARAMETER(parameter_unit_one, 0U, effect_layer_most_styles, "effect_layer_style rows after the regions, drawn in order from the bottom up");
     uint32_t lines MEANING("effect_layer_line rows after the styles, before the lamps. The knots of the styles follow the lamps");
-    uint32_t reserved;
+    uint32_t reserved[2];
 } effect_layer_body;
 
 static_assert(sizeof(effect_layer_light) == 80U && alignof(effect_layer_light) == 4U);
 static_assert(sizeof(effect_layer_backing) == 36U && alignof(effect_layer_backing) == 4U);
-static_assert(sizeof(effect_layer_body) == 832U && alignof(effect_layer_body) == 16U);
-static_assert(__builtin_offsetof(effect_layer_body, light) == 356U && __builtin_offsetof(effect_layer_body, front) == 492U && __builtin_offsetof(effect_layer_body, glints) == 804U);
+static_assert(sizeof(effect_layer_body) == 864U && alignof(effect_layer_body) == 16U);
+static_assert(__builtin_offsetof(effect_layer_body, light) == 356U && __builtin_offsetof(effect_layer_body, front) == 496U && __builtin_offsetof(effect_layer_body, glints) == 832U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -351,7 +351,7 @@ template <typename Layer>
         const auto made = [&]() __attribute__((always_inline)) -> Lit_layer {
             const effect_layer_backing backing = body.backing;
             const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
-            const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, site.extent(), layer_place(point, site.pixel), read);
+            const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, site.extent(), layer_place(point, site.pixel), read, site.payload);
             const Layer_form form{flattened(raised.front, plain), flattened(raised.back, plain)};
             const auto eased = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(backing, plain * backing.distance, metal::sqrt(plain) * backing.roughness);
             return lit_body(body, eased, rows.lamps, form, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);

@@ -70,7 +70,7 @@ public enum LayerOutline: Equatable, Sendable {
         let record = effect_layer_body(
             material: drawn.material.surface, backing: drawn.backing.record, light: light, outline: drawn.profile.record(source: edge.source, flow: edge.flow, in: size, following: context),
             front: drawn.front, back: drawn.back, glints: drawn.material.glints, content: drawn.content, regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count),
-            lines: UInt32(laid.lines.count), reserved: 0)
+            lines: UInt32(laid.lines.count), reserved: (0, 0))
         return Lowered(
             record: record, rows: Data(elements: edge.regions) + Data(elements: laid.styles) + Data(elements: laid.lines) + Data(elements: lamps) + Data(elements: laid.knots), colors: laid.colors,
             image: edge.image, reach: max(surface == nil ? 0 : record.reach, laid.reach))
