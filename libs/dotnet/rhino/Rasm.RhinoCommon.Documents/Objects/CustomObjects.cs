@@ -115,9 +115,9 @@ public sealed class CustomObjectDefinition<T>(
         };
 
     private HostEvent<Func<HashMap<Guid, T>, IO<HashMap<Guid, T>>>> IndexUpdates(RhinoDoc doc) {
-        HostEvent<RhinoObjectEventArgs> lifecycle = Seq(DocumentEvents.ObjectAdded, DocumentEvents.ObjectDeleted,
+        HostEvent<ObjectTableChange> lifecycle = Seq(DocumentEvents.ObjectAdded, DocumentEvents.ObjectDeleted,
             DocumentEvents.ObjectUndeleted, DocumentEvents.ObjectPurged)
-            .Fold(HostEvent.Empty<RhinoObjectEventArgs>(), (events, change) => events + change.In(doc));
+            .Fold(HostEvent.Empty<ObjectTableChange>(), (events, change) => events + change.In(doc));
         HostEvent<Seq<Guid>> changed = lifecycle.Choose(args => Some(Affected(args.TheObject).Add(args.ObjectId)))
             + DocumentEvents.ObjectReplacing.In(doc).Choose(args => Some(Affected(args.OldRhinoObject) + Affected(args.NewRhinoObject)))
             + DocumentEvents.ObjectReplaced.In(doc).Choose(static args => Some(Seq(args.Deleted.Id, args.Added.Id)))

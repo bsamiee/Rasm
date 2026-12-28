@@ -174,7 +174,7 @@ public sealed class EditTransaction {
 
     private bool Within(DocumentWrites writes) => _writes == Some(writes) || _outer.Exists(outer => outer.Within(writes));
 
-    private static Option<(Guid ObjectId, Option<uint> Left, Option<RhinoObject> Prior, Option<ObjectAttributes> Attributes)> Appeared(RhinoObjectEventArgs args)
+    private static Option<(Guid ObjectId, Option<uint> Left, Option<RhinoObject> Prior, Option<ObjectAttributes> Attributes)> Appeared(ObjectTableChange args)
         => Optional(args.TheObject).Filter(static made => !made.IsInstanceDefinitionGeometry)
             .Map(made => (args.ObjectId, Left: Some(made.RuntimeSerialNumber), Prior: Option<RhinoObject>.None, Attributes: Option<ObjectAttributes>.None));
 

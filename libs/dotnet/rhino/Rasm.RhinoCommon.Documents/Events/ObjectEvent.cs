@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
@@ -36,21 +35,14 @@ public closed record ObjectEvent {
 
     public sealed record DecalChanged(RhinoObject Owner, Option<uint> Crc, Option<uint> Previous) : ObjectEvent;
 
-    private static readonly HostEvent<ObjectEvent> s_replaced = new(nameof(Replaced), deliver => Scopes.Attached(
-        from pending in IO.lift(static () => new ConcurrentDictionary<(uint Document, uint Serial), Replaced>())
-        from before in DocumentEvents.ObjectReplacing.WithHeadless().Choose(static args =>
+    private static readonly HostEvent<ObjectEvent> s_replaced = new(nameof(Replaced), static deliver => DocumentEvents.Paired(
+        DocumentEvents.ObjectReplacing.WithHeadless().Choose(static args =>
             from deleted in Optional(args.OldRhinoObject)
             from added in Optional(args.NewRhinoObject)
-            select new Replaced(args.DocumentSerialNumber, ObjectRevision.Of(deleted), ObjectRevision.Of(added)))
-            .Subscribe(raised => pending[(raised.DocumentSerial, raised.Added.RuntimeSerialNumber)] = raised)
-        from after in (DocumentEvents.ObjectAdded.WithHeadless() + DocumentEvents.ObjectUndeleted.WithHeadless())
-            .Choose(args => from added in Optional(args.TheObject)
-                            from serial in Conversions.Serial(added.Document)
-                            from replaced in pending.TryRemove((serial, added.RuntimeSerialNumber), out Replaced? matched) ? Some<ObjectEvent>(matched) : None
-                            select replaced)
-            .Subscribe(deliver)
-        from idle in MainLoop.Idle.Choose(_ => Conversions.Present(!pending.IsEmpty, unit)).Subscribe(_ => pending.Clear())
-        select unit));
+            select (Key: (args.DocumentSerialNumber, added.RuntimeSerialNumber), Value: new Replaced(args.DocumentSerialNumber, ObjectRevision.Of(deleted), ObjectRevision.Of(added)))),
+        (DocumentEvents.ObjectAdded.WithHeadless() + DocumentEvents.ObjectUndeleted.WithHeadless())
+            .Choose(static change => change.Document.Map(serial => (serial, change.Revision.RuntimeSerialNumber))),
+        static replaced => Some(replaced.DocumentSerial), nameof(Replaced)).Subscribe(deliver));
 
     public static EventFamily<ObjectEvent> Events { get; } = new(nameof(ObjectEvent),
         static change => change switch {

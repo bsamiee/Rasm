@@ -23,6 +23,15 @@ public sealed record TransformedObjects(
     }
 }
 
+public sealed record ObjectTableChange(Option<uint> Document, ObjectRevision Revision, RhinoObject? TheObject) {
+    public Guid ObjectId => Revision.Id;
+
+    internal static ObjectTableChange Of(RhinoObjectEventArgs args) {
+        RhinoObject? found = args.TheObject;
+        return new(Conversions.Serial(found?.Document), new ObjectRevision(args.ObjectId, found?.RuntimeSerialNumber ?? 0u), found);
+    }
+}
+
 public sealed record ContentTableChange(RenderContentKind Kind, RhinoDoc.RenderContentTableEventArgs Change);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -141,17 +150,13 @@ public static class DocumentEvents {
 
     // --- [OBJECTS]
 
-    public static WatchedEvent<RhinoObjectEventArgs> ObjectAdded { get; } = Watched(
-        static watcher => HostEvent.Of<RhinoObjectEventArgs>(h => watcher.AddRhinoObject += h, h => watcher.AddRhinoObject -= h), ObjectSerial);
+    public static WatchedEvent<ObjectTableChange> ObjectAdded { get; } = Objects(static (watcher, h) => watcher.AddRhinoObject += h, static (watcher, h) => watcher.AddRhinoObject -= h);
 
-    public static WatchedEvent<RhinoObjectEventArgs> ObjectDeleted { get; } = Watched(
-        static watcher => HostEvent.Of<RhinoObjectEventArgs>(h => watcher.DeleteRhinoObject += h, h => watcher.DeleteRhinoObject -= h), ObjectSerial);
+    public static WatchedEvent<ObjectTableChange> ObjectDeleted { get; } = Objects(static (watcher, h) => watcher.DeleteRhinoObject += h, static (watcher, h) => watcher.DeleteRhinoObject -= h);
 
-    public static WatchedEvent<RhinoObjectEventArgs> ObjectUndeleted { get; } = Watched(
-        static watcher => HostEvent.Of<RhinoObjectEventArgs>(h => watcher.UndeleteRhinoObject += h, h => watcher.UndeleteRhinoObject -= h), ObjectSerial);
+    public static WatchedEvent<ObjectTableChange> ObjectUndeleted { get; } = Objects(static (watcher, h) => watcher.UndeleteRhinoObject += h, static (watcher, h) => watcher.UndeleteRhinoObject -= h);
 
-    public static WatchedEvent<RhinoObjectEventArgs> ObjectPurged { get; } = Watched(
-        static watcher => HostEvent.Of<RhinoObjectEventArgs>(h => watcher.PurgeRhinoObject += h, h => watcher.PurgeRhinoObject -= h), ObjectSerial);
+    public static WatchedEvent<ObjectTableChange> ObjectPurged { get; } = Objects(static (watcher, h) => watcher.PurgeRhinoObject += h, static (watcher, h) => watcher.PurgeRhinoObject -= h);
 
     public static WatchedEvent<RhinoReplaceObjectEventArgs> ObjectReplacing { get; } = Watched(
         static watcher => HostEvent.Of<RhinoReplaceObjectEventArgs>(h => watcher.ReplaceRhinoObject += h, h => watcher.ReplaceRhinoObject -= h),
@@ -173,17 +178,12 @@ public static class DocumentEvents {
         HostEvent.Of<RhinoTransformObjectsEventArgs>(static h => RhinoDoc.BeforeTransformObjects += h, static h => RhinoDoc.BeforeTransformObjects -= h).Documented(static args =>
             (Conversions.Rows(args.Objects) + Conversions.Rows(args.GripOwners)).Choose(static item => Conversions.Serial(item.Document)).Head);
 
-    public static DocumentEvent<TransformedObjects> ObjectsTransformed { get; } = new(nameof(ObjectsTransformed),
-        static deliver => Scopes.Attached(IO.lift(static () => new ConcurrentDictionary<uint, TransformedObjects>())
-            .Bind(pending => ObjectsTransforming.Subscribe(args => pending[args.TransformEventId] = TransformedObjects.Of(args))
-                >> HostEvent.Of<RhinoAfterTransformObjectsEventArgs>(static h => RhinoDoc.AfterTransformObjects += h, static h => RhinoDoc.AfterTransformObjects -= h)
-                    .Choose(after => pending.TryRemove(after.TransformEventId, out TransformedObjects? moved) ? Some(moved) : Option<TransformedObjects>.None)
-                    .Subscribe(deliver)
-                >> (Closing.WithHeadless().Marks() + UndoRedone.Marks()).Subscribe(serial => EvictTransforms(pending, serial)))),
-        static moved => moved.Document);
-
-    private static void EvictTransforms(ConcurrentDictionary<uint, TransformedObjects> pending, uint serial)
-        => toSeq(pending).Filter(entry => entry.Value.Document == Some(serial)).Iter(entry => ignore(pending.TryRemove(entry)));
+    public static DocumentEvent<TransformedObjects> ObjectsTransformed { get; } = Paired(
+            ObjectsTransforming.Choose(static args => Some((args.TransformEventId, TransformedObjects.Of(args)))),
+            HostEvent.Of<RhinoAfterTransformObjectsEventArgs>(static h => RhinoDoc.AfterTransformObjects += h, static h => RhinoDoc.AfterTransformObjects -= h)
+                .Choose(static after => Some(after.TransformEventId)),
+            static moved => moved.Document, nameof(ObjectsTransformed))
+        .Documented(static moved => moved.Document);
 
     public static DocumentEvent<RhinoModifyObjectAttributesEventArgs> AttributesChanged { get; } = Raised<RhinoModifyObjectAttributesEventArgs>(
         static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h, static args => Conversions.Present(args.DocumentSerialNumber));
@@ -259,5 +259,19 @@ public static class DocumentEvents {
 
     private static Option<uint> DocumentSerial(DocumentEventArgs args) => Conversions.Present(args.DocumentSerialNumber);
 
-    private static Option<uint> ObjectSerial(RhinoObjectEventArgs args) => Conversions.Serial(args.TheObject?.Document);
+    private static WatchedEvent<ObjectTableChange> Objects(
+        Action<EventWatcher, EventHandler<RhinoObjectEventArgs>> add, Action<EventWatcher, EventHandler<RhinoObjectEventArgs>> remove, [CallerMemberName] string label = "")
+        => Watched(watcher => HostEvent.Of<RhinoObjectEventArgs>(h => add(watcher, h), h => remove(watcher, h)).Choose(static args => Some(ObjectTableChange.Of(args))),
+            static change => change.Document, label);
+
+    internal static HostEvent<TValue> Paired<TKey, TValue>(
+        HostEvent<(TKey Key, TValue Value)> opening, HostEvent<TKey> finished, Func<TValue, Option<uint>> document, string label) where TKey : notnull
+        => new(label, deliver => Scopes.Attached(
+            from pending in IO.lift(static () => new ConcurrentDictionary<TKey, (TValue Value, bool OnMainThread)>())
+            let forget = fun((Func<(TValue Value, bool OnMainThread), bool> ended) => toSeq(pending).Filter(entry => ended(entry.Value)).Iter(entry => ignore(pending.TryRemove(entry))))
+            from opened in opening.Subscribe(raised => pending[raised.Key] = (raised.Value, RhinoApp.IsOnMainThread))
+            from settled in finished.Choose(key => pending.TryRemove(key, out (TValue Value, bool OnMainThread) held) ? Some(held.Value) : Option<TValue>.None).Subscribe(deliver)
+            from idle in MainLoop.Idle.Choose(_ => Conversions.Present(!pending.IsEmpty, unit)).Subscribe(_ => forget(static held => held.OnMainThread))
+            from closed in Closing.WithHeadless().Marks().Subscribe(serial => forget(held => document(held.Value) == Some(serial)))
+            select unit));
 }
