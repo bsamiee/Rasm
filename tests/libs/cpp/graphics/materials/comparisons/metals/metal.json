@@ -40,28 +40,29 @@
         "reference": "Chainmail 004_ambientCG#procedural",
         "width": 0.063,
         "formed": [
-            {
-                "stage": "material_mail",
-                "base": "flat_riveted",
-                "cell": [0.00835, 0.00563],
-                "links": { "ring": { "lean": 0.044, "radius": 0.00347, "wire": { "width": 0.00094, "thickness": 0.000187, "rounding": 0.31, "crown": 0.079 }, "join": { "rivet": 0.000248, "step": 0.16 } } },
-                "slack": 0.017,
-                "turned": 0.135,
-                "answer": [0.5, 0.5]
-            },
+            { "stage": "material_mail", "base": "flat_riveted", "cell": [0.0081, 0.00545], "links": { "ring": { "lean": 0.066, "wire": { "width": 0.00123, "thickness": 0.000158, "rounding": 0.56 }, "join": { "rivet": 0.000158, "step": 0.21 } } }, "slack": 0.009 },
             { "stage": "material_alloy", "base": "chromium" },
-            { "chain": "scuffed_finish" },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.103, 0.115, 0.129] } }, "thickness": 0.387, "spread": 0.29, "size": 0.00097, "stretch": 1.7, "direction": 1.3, "streak": 0.00013, "hurst": 0.14, "streaking": 0.265 },
+            { "stage": "material_metal_finish", "base": "hand_rub", "roughness": 0.39 },
             {
-                "stage": "material_corrosion",
-                "base": "flash_rust",
-                "age": 0.014,
-                "system": {
-                    "attack": { "sites": { "delay": 0.29, "speed": 0.013, "speed_spread": 0.45, "raggedness": 0.25, "sizes": { "least": 0.00002344, "most": 0.003, "exponent": 1.235, "reach": 0.007, "contrast": 0.36, "bare": 0.2 } }, "drift": [0, 0.0007] },
-                    "bleed": 0.0002,
-                    "outer": { "lepidocrocite": { "matter": { "fresh": { "color": [0.145, 0.038, 0.016] } } } },
-                    "general": 0
-                }
+                "stage": "material_tarnish",
+                "matter": { "base": "magnetite", "fresh": { "color": [0.069, 0.074, 0.08] } },
+                "thickness": {
+                    "field": { "stage": "material_reading", "property": "height" },
+                    "knots": [
+                        [-0.00017, 3.7],
+                        [0.00005, 1.7],
+                        [0.00027, 0.36]
+                    ],
+                    "blend": "smooth"
+                },
+                "spread": 0.18,
+                "size": 0.00097,
+                "stretch": 1.7,
+                "direction": 1.3,
+                "streak": 0.00013,
+                "hurst": 0.14,
+                "streaking": 0.12,
+                "rubbed": 0.00059
             }
         ]
     },

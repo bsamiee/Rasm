@@ -7,8 +7,8 @@
         "formed": [
             { "stage": "material_alloy", "base": "aluminum" },
             { "stage": "material_metal_finish", "base": "bead_blast", "name": "beads" },
-            { "stage": "material_foaming", "base": "closed_cell_metal", "size": 0.00244, "depth": 0.435, "wall": 0.125, "openings": [{ "base": "gas_pores", "size": 0.00036, "share": 0.13, "depth": 0.28 }], "easing": 1.16, "spread": 0.45, "sizes": 0.93, "nested": 1, "corner": 0.39 },
-            { "stage": "material_tarnish", "matter": { "fresh": { "color": [0.19, 0.192, 0.194], "roughness": 0.58 }, "scattering": 300000, "ior": 1.65 }, "thickness": 0.31, "size": 0.0024, "spread": 0.14, "rubbed": 0.00042 }
+            { "stage": "material_foaming", "base": "closed_cell_metal", "size": 0.00248, "depth": 0.465, "wall": 0.108, "openings": [{ "base": "gas_pores", "size": 0.00036, "share": 0.13, "depth": 0.28 }], "easing": 0.89, "spread": 0.45, "sizes": 0.93, "nested": 1, "corner": 0.33, "glow": 4.4, "ratio": 0.35 },
+            { "stage": "material_tarnish", "matter": { "fresh": { "color": [0.061, 0.065, 0.068], "roughness": 0.58 }, "scattering": 300000, "ior": 1.65 }, "thickness": 0.51, "size": 0.0024, "spread": 0.19, "rubbed": 0.00049, "polish": 0.44 }
         ]
     },
     {
@@ -30,8 +30,8 @@
         "source": "Width estimated in the reference study",
         "formed": [
             { "stage": "material_alloy", "base": "aluminum" },
-            { "stage": "material_metal_finish", "base": "caustic", "roughness": 0.43, "mottle": 0.17, "mottle_size": 0.064, "waves": [{ "amplitude": 0.000162, "wavelength": 0.084, "stretch": 1.41 }] },
-            { "stage": "material_tarnish", "matter": { "fresh": { "color": [0.192, 0.189, 0.18], "roughness": 0.46 }, "scattering": 300000, "ior": 1.65 }, "thickness": 0.92, "size": 0.067, "spread": 0.083, "rubbed": 0.00009, "stretch": 1.62, "direction": -0.58, "streak": 0.00062, "hurst": 0.22, "streaking": 0.131 },
+            { "stage": "material_metal_finish", "base": "caustic", "roughness": 0.43, "mottle": 0.17, "mottle_size": 0.031, "waves": [{ "amplitude": 0.000162, "wavelength": 0.084, "stretch": 1 }] },
+            { "stage": "material_tarnish", "matter": { "fresh": { "color": [0.192, 0.189, 0.18], "roughness": 0.46 }, "scattering": 300000, "ior": 1.65 }, "thickness": 0.92, "size": 0.034, "spread": 0.142, "rubbed": 0.00009, "streak": 0.00028, "hurst": 0.12, "streaking": 0.132 },
             { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.003, "width": 0.000016 } }
         ]
     },
