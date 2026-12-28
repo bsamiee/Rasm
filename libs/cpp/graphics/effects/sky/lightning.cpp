@@ -311,7 +311,9 @@ auto planned(const effect_lightning& lightning, const scheduling_request& reques
         const auto content = plan.picture(scheduling_format_any);
         const auto scene = plan.supplied(effect_lightning_role_scene, content);
         const auto depth = plan.supplied(effect_lightning_role_depth, content);
-        plan.output({.function = "effect_lightning", .weight = 4.0F}, as_role(effect_lightning_role_picture, content), {.resources = {scene, depth}, .records = {block_of(seen)}});
+        plan.output({.function = "effect_lightning", .weight = 4.0F},
+            as_role(effect_lightning_role_picture, content),
+            {.resources = {scene, depth}, .records = {block_of(seen)}, .reach = {scheduling::Reach{}}});
         return plan;
     });
 }

@@ -29,7 +29,7 @@ typedef struct SUBJECT(light) effect_sky_fog {
 #else
     const void* _Nullable fields
         MEANING("Chain of what the extinction follows, as field_graph_lower writes it for this record, so fog lies in banks, clearings and billows. Its places are meters from the origin of the fog, "
-                "y up, and shares of the picture for a field of the frame. Null for even fog");
+                "y up, and shares of the picture drawn, whole or a piece, for a field of the frame. Null for even fog");
 #endif
     packed_float3 travel MEANING("Meters from the ground under the eye to the origin of the fog, which wind and a moving camera change");
     packed_float3 toward MEANING("Unit direction toward the light it glows around, y up");

@@ -18,6 +18,7 @@
 #include "graphics/shading/textures.h"
 #include "graphics/shading/weather.h"
 #else
+#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <span>
@@ -1138,6 +1139,8 @@ struct Cloud_sky {
     float time;
     effect_sky_medium medium;
     effect_sky_sight sight;
+
+    auto spacing() const -> std::uint16_t { return clouds.share > 0.0F ? static_cast<std::uint16_t>(std::ceil(1.0F / clouds.share)) : std::uint16_t{1}; }
 
     auto decks() const -> std::span<const effect_cloud_deck> { return data::outcomes::borrowed(clouds.decks, clouds.count); }
 };

@@ -23,6 +23,7 @@ namespace graphics::effects {
 
 namespace {
 
+using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::memory;
@@ -31,6 +32,7 @@ using scheduling::plane;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::standing_whole;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -208,7 +210,7 @@ auto shattered(Plan& plan, const Breakage& breakage, scheduling_pass pass, Reads
     const auto poses = buffer(std::uint64_t{grid.count} * sizeof(effect_transition_shard_pose));
     const std::vector records{Record{still}, Record{settings}, Record{grid}};
     const auto fallen = [&](Plan& made) {
-        const auto density = settings.sites > 0U ? made.supplied(effect_transition_role_density) : Resource::none;
+        const auto density = settings.sites > 0U ? made.supplied(effect_transition_role_density, standing_whole(any_size(made.picture(scheduling_format_any)))) : Resource::none;
         const auto counts = made.run(
             {.function = "effect_shatter_counts", .grid = {grid.pieces, 1U, 1U}, .cut = scheduling_axis_flags_x}, scheduling::counts(grid.pieces), {.resources = {density}, .records = records});
         const auto sums = scheduling::summed(made, counts, grid.pieces);
@@ -250,7 +252,7 @@ auto delays(Plan& plan, const effect_transition& transition, const scheduling_re
     const auto prisms = turned(transition, request);
     const auto counted = [](float count) static { return static_cast<std::uint32_t>(std::clamp(count, 1.0F, static_cast<float>(effect_transition_limit_prisms))); };
     const auto waited = timing.stagger > 0.0F && timing.progress > 0.0F && timing.progress < 1.0F;
-    return {waited ? plan.run({.function = "effect_prism_delays"}, plane(scheduling_format_r32_float, counted(prisms.count.x), counted(prisms.count.y)), reads) : Resource::none};
+    return {waited ? plan.run({.function = "effect_prism_delays"}, standing_whole(plane(scheduling_format_r32_float, counted(prisms.count.x), counted(prisms.count.y))), reads) : Resource::none};
 }
 
 auto grouped(const scheduling_request& request, std::uint32_t taps) -> scheduling_pass {
@@ -269,7 +271,7 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
         const auto image = plan.picture(scheduling_format_any);
         Reads reads{
             .resources = std::views::iota(std::uint32_t{effect_transition_role_first}, std::uint32_t{effect_transition_role_shards}) | std::views::transform([&](std::uint32_t role) {
-                return plan.supplied(role, image);
+                return plan.supplied(role, standing_whole(any_size(image)));
             }) | std::ranges::to<std::vector>(),
             .records = drawn.records
         };

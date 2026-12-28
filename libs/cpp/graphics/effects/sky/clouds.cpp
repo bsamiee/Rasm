@@ -36,17 +36,21 @@ namespace graphics::effects {
 
 namespace {
 
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::entry_within_limits;
 using scheduling::every;
+using scheduling::everywhere;
 using scheduling::forgetting;
 using scheduling::Handle;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::standing_whole;
 using scheduling::until_faded;
 using scheduling::within;
 using scheduling::within_limits;
@@ -344,13 +348,13 @@ auto lamps_of(const Cloud_sky& sky) -> std::vector<metal_light> {
 // --- [TEXTURES]
 
 auto textured(Plan& plan, const Cloud_roles& roles, std::uint32_t number, scheduling_resource_kind kind) -> Resource {
-    return number != 0U ? plan.supplied(roles.textures + number - 1U, {.kind = kind, .format = scheduling_format_any}) : Resource::none;
+    return number != 0U ? plan.supplied(roles.textures + number - 1U, standing_whole({.kind = kind, .format = scheduling_format_any})) : Resource::none;
 }
 
 auto places_of(Plan& plan, const Cloud_sky& sky, const Cloud_roles& roles, std::size_t index, Cloud_row row) -> Resource {
     const auto drawn = [&](const effect_cloud_following& held) {
         const auto role = roles.places + static_cast<std::uint32_t>(index);
-        const auto ground = plane(scheduling_format_rgba32_float, 2U * held.cells, held.cells);
+        const auto ground = standing_whole(plane(scheduling_format_rgba32_float, 2U * held.cells, held.cells));
         row.travel = {};
         row.carried = {};
         row.shaded = {};
@@ -393,7 +397,7 @@ auto textures_of(Plan& plan, const Cloud_sky& sky, const Cloud_roles& roles, std
 auto droplets_of(Plan& plan, float diameter, float spread, float source, std::uint32_t role) -> Resource {
     constexpr auto angles = 2048U;
     constexpr auto widest = 2.5e-3F;
-    const auto table = plane(scheduling_format_rgba32_float, angles, 2U);
+    const auto table = standing_whole(plane(scheduling_format_rgba32_float, angles, 2U));
     return plan.prepared(role, table, [&](Plan& made) {
         const effect_halo_droplets water{.diameter = std::min(diameter, widest), .spread = spread, .sizes = 16U, .index = {1.3323F, 1.3344F, 1.3384F}};
         const auto raw = made.run({.function = "effect_droplet_scattering"}, plane(scheduling_format_rgba32_float, angles, 1U), {.records = {Record{water}}});
@@ -404,7 +408,7 @@ auto droplets_of(Plan& plan, float diameter, float spread, float source, std::ui
 auto crystals_of(Plan& plan, const effect_cloud_deck& deck, const effect_sky_source& body, std::uint32_t rays, std::uint32_t role) -> Resource {
     constexpr auto cells = 1024U;
     constexpr auto across = 4096U;
-    const auto map = plane(scheduling_format_rgba32_float, cells, cells);
+    const auto map = standing_whole(plane(scheduling_format_rgba32_float, cells, cells));
     return plan.prepared(role, map, [&](Plan& made) {
         const auto& matter = deck.matter;
         constexpr auto tumbling = std::numbers::pi_v<float>;
@@ -483,8 +487,13 @@ auto drawn(Plan& plan, const Cloud_sky& sky, const Cloud_roles& roles, const Clo
     const auto across = [&](std::uint32_t side) { return std::max(static_cast<std::uint32_t>(std::ceil(static_cast<float>(side) * sky.clouds.share)), 1U); };
     const auto width = across(request.width);
     const auto height = across(request.height);
-    const auto light = plane(scheduling_format_rgba16_float, width, height);
-    const auto spread = plane(scheduling_format_rgba32_float, width, height);
+    const auto drawn_at = [&](scheduling_format format) {
+        auto content = plane(format, width, height);
+        content.step = sky.spacing();
+        return content;
+    };
+    const auto light = drawn_at(scheduling_format_rgba16_float);
+    const auto spread = drawn_at(scheduling_format_rgba32_float);
     const auto rows = rows_of(sky);
     const auto march = march_of(sky, rows);
     const auto source = sky.sight.count > 0U ? std::span{sky.sight.bodies}.front() : effect_sky_source{};
@@ -509,7 +518,8 @@ auto drawn(Plan& plan, const Cloud_sky& sky, const Cloud_roles& roles, const Clo
     const scheduling::Reads reads{
         .resources = read,
         .records = {listed_rows(rows), Record{march}, Record{sky.medium}, Record{sky.sight}, frames, listed(lamps_of(sky), metal_light{})},
-        .handles = textures_of(plan, sky, roles, rows, 0U)
+        .handles = textures_of(plan, sky, roles, rows, 0U),
+        .reach = {Reach{}, Reach{}, around(sky.spacing())}
     };
     const auto pass = [&](const char* function, float weight) { return scheduling_pass{.function = function, .grid = {width, height, 1U}, .cut = scheduling_axis_flags_all, .weight = weight}; };
     const auto layer = pass("effect_cloud_layer", static_cast<float>(march.samples * (march.near_steps + 3U) * (march.lamps + 1U)));
@@ -535,7 +545,7 @@ auto drawn(Plan& plan, const Cloud_sky& sky, const Cloud_roles& roles, const Clo
         };
         plan.update(layer, std::array{current, moments}, reads, scheduling_access_written);
         plan.update({.function = "effect_cloud_kept", .grid = {1U, 1U, 1U}}, kept, {.records = {frames}}, scheduling_access_written);
-        std::ranges::for_each(std::views::repeat(scheduling::Reads{.resources = joined, .records = {Record{settings}, frames}}, started ? 1 : 0),
+        std::ranges::for_each(std::views::repeat(scheduling::Reads{.resources = joined, .records = {Record{settings}, frames}, .reach = {Reach{}, everywhere, Reach{}, everywhere}}, started ? 1 : 0),
             [&](const scheduling::Reads& held) { plan.update(pass("effect_cloud_history", 9.0F), picture, held, scheduling_access_written); });
         return picture;
     };
