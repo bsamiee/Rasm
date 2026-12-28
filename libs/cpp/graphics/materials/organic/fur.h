@@ -64,13 +64,11 @@ struct Coat_frame {
     metal::float2x2 sides MEANING("Sides of a tile along the body and across it, 0 where the body widens or bends");
 
     [[gnu::always_inline]] static auto of(const material_anatomy anatomy, const Surface_location at, const uint seed) -> Coat_frame {
-        return by_reference([&]() __attribute__((always_inline)) -> Coat_frame {
-            constexpr float finest = 0x1p-20F;
-            const float step = metal::max(at.footprint(), finest);
-            const Skin_place skin = anatomy.mapped(Surface_location{.point = at.point, .dx = float3(step, 0.0F, 0.0F), .dy = float3(0.0F, step, 0.0F), .sides = at.sides}, seed);
-            const auto metric = [&](const Dual<2> field) __attribute__((always_inline)) { return field.pulled_back(metal::float2x2(1.0F / step)); };
-            return {at.point.xy, metric(skin.along), metric(skin.across), metric(skin.belly), metric(skin.neck), skin.at.tile()};
-        });
+        constexpr float finest = 0x1p-20F;
+        const float step = metal::max(at.footprint(), finest);
+        const Skin_place skin = anatomy.mapped(Surface_location{.point = at.point, .dx = float3(step, 0.0F, 0.0F), .dy = float3(0.0F, step, 0.0F), .sides = at.sides}, seed);
+        const auto metric = [&](const Dual<2> field) __attribute__((always_inline)) { return field.pulled_back(metal::float2x2(1.0F / step)); };
+        return {at.point.xy, metric(skin.along), metric(skin.across), metric(skin.belly), metric(skin.neck), skin.at.tile()};
     }
 
     static auto level(const Dual<2> field, const float2 step) -> float { return field.value + metal::dot(step, field.slope + 0.5F * (field.curvature * step)); }

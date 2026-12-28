@@ -239,19 +239,17 @@ struct Rock_body {
 
     template <typename Hosted>
     [[gnu::always_inline]] static auto of(const material_inclusion& kind, const Strata_point at, const float crowding, const uint field, const Hosted hosted) -> Rock_body {
-        return by_reference([&]() __attribute__((always_inline)) -> Rock_body {
-            constexpr float fullest = 0.85F;
-            const float volume = metal::min(kind.bodies.volume * crowding, fullest * kind.bodies.shape.solidity());
-            const Packed packed = kind.met(kind.lying(at), volume, field);
-            const Aggregate_sample found = packed.front;
-            const bool seen = found.breadth < INFINITY;
-            const float left = metal::min(hosted(kind.middle(at, seen ? found.center : float3(0.0F))) * kind.bodies.volume / volume, 1.0F);
-            const float kept = seen ? float(unit_draws(found.element, field).x < left) : left;
-            const Dual<2> covered = (found.share + found.vacancy) * kept;
-            const Dual<2> hollow = kind.lining > 0.0F ? max(covered - found.lining(-kind.lining) * kept, 0.0F) : covered;
-            const Dual<2> fine = packed.fines * left * (1.0F - covered);
-            return {covered + fine, hollow + fine, found.relief * -kept, fine.value, found.edge, found.breadth};
-        });
+        constexpr float fullest = 0.85F;
+        const float volume = metal::min(kind.bodies.volume * crowding, fullest * kind.bodies.shape.solidity());
+        const Packed packed = kind.met(kind.lying(at), volume, field);
+        const Aggregate_sample found = packed.front;
+        const bool seen = found.breadth < INFINITY;
+        const float left = metal::min(hosted(kind.middle(at, seen ? found.center : float3(0.0F))) * kind.bodies.volume / volume, 1.0F);
+        const float kept = seen ? float(unit_draws(found.element, field).x < left) : left;
+        const Dual<2> covered = (found.share + found.vacancy) * kept;
+        const Dual<2> hollow = kind.lining > 0.0F ? max(covered - found.lining(-kind.lining) * kept, 0.0F) : covered;
+        const Dual<2> fine = packed.fines * left * (1.0F - covered);
+        return {covered + fine, hollow + fine, found.relief * -kept, fine.value, found.edge, found.breadth};
     }
 };
 
@@ -285,22 +283,20 @@ struct Rock_texture {
     float breadth MEANING("Its width in meters") = INFINITY;
 
     [[gnu::always_inline]] static auto of(const Mineral_fraction a, const Mineral_fraction b, const Mineral_fraction c, const float4 levels) -> Rock_texture {
-        return by_reference([&]() __attribute__((always_inline)) -> Rock_texture {
-            const Dual<2> total = a.share + b.share + c.share;
-            const Dual<2> volume = max(1.0F, total);
-            const float3 found(a.share.value, b.share.value, c.share.value);
-            const float3 steps = levels.yzw - levels.x;
-            return {
-                .parts = float4(metal::max(0.0F, 1.0F - total.value), found / volume.value),
-                .segregation = safe_div(metal::dot(found, float3(a.segregation, b.segregation, c.segregation)), total.value),
-                .levels = levels,
-                .rise = levels.x + (a.share * steps.x + b.share * steps.y + c.share * steps.z) / volume,
-                .depth = 0.0F,
-                .pores = 0.0F,
-                .wall_power = 0.0F,
-                .obscured = 0.0F
-            };
-        });
+        const Dual<2> total = a.share + b.share + c.share;
+        const Dual<2> volume = max(1.0F, total);
+        const float3 found(a.share.value, b.share.value, c.share.value);
+        const float3 steps = levels.yzw - levels.x;
+        return {
+            .parts = float4(metal::max(0.0F, 1.0F - total.value), found / volume.value),
+            .segregation = safe_div(metal::dot(found, float3(a.segregation, b.segregation, c.segregation)), total.value),
+            .levels = levels,
+            .rise = levels.x + (a.share * steps.x + b.share * steps.y + c.share * steps.z) / volume,
+            .depth = 0.0F,
+            .pores = 0.0F,
+            .wall_power = 0.0F,
+            .obscured = 0.0F
+        };
     }
 
     [[gnu::always_inline]] auto taken(const uint named, const Dual<2> share) const -> Rock_texture {
@@ -315,32 +311,28 @@ struct Rock_texture {
     auto dominant() const -> uint { return uint(highest_lane(parts)); }
 
     [[gnu::always_inline]] auto crystallized(const Grain_sample lump, const float purity) const -> Rock_texture {
-        return by_reference([&]() __attribute__((always_inline)) -> Rock_texture {
-            const float3 upper(parts.y, parts.y + parts.z, parts.y + parts.z + parts.w);
-            const auto selected = [&](const float draw) { return metal::select(float4(0.0F), float4(1.0F), draw >= float4(upper.z, 0.0F, upper.xy) && draw < float4(INFINITY, upper)); };
-            const float4 offset = (levels - rise.value) * purity;
-            const auto height = [&](const float4 draw) __attribute__((always_inline)) { return purity * (metal::dot(selected(draw.x), levels) - rise.without_unresolved_variance()); };
-            const Dual<2> relief = lump.relief(metal::dot(parts, offset * offset), height);
-            const float4 found = metal::mix(selected(lump.own.x), selected(lump.other.x), lump.beyond.value);
-            return with<&Rock_texture::parts, &Rock_texture::rise>(*this, metal::mix(parts, found, purity * lump.seen), rise + relief);
-        });
+        const float3 upper(parts.y, parts.y + parts.z, parts.y + parts.z + parts.w);
+        const auto selected = [&](const float draw) { return metal::select(float4(0.0F), float4(1.0F), draw >= float4(upper.z, 0.0F, upper.xy) && draw < float4(INFINITY, upper)); };
+        const float4 offset = (levels - rise.value) * purity;
+        const auto height = [&](const float4 draw) __attribute__((always_inline)) { return purity * (metal::dot(selected(draw.x), levels) - rise.without_unresolved_variance()); };
+        const Dual<2> relief = lump.relief(metal::dot(parts, offset * offset), height);
+        const float4 found = metal::mix(selected(lump.own.x), selected(lump.other.x), lump.beyond.value);
+        return with<&Rock_texture::parts, &Rock_texture::rise>(*this, metal::mix(parts, found, purity * lump.seen), rise + relief);
     }
 
     [[gnu::always_inline]] auto holding(const material_inclusion& kind, const Rock_body body) const -> Rock_texture {
-        return by_reference([&]() __attribute__((always_inline)) -> Rock_texture {
-            const float flatness = kind.bodies.shape.flatness * kind.bodies.shape.flatness;
-            const Dual<2> solid = body.area * (kind.concentration * (1.0F - kind.openness));
-            const bool shown = solid.value > 0.5F && body.breadth < INFINITY;
-            return with<&Rock_texture::fine, &Rock_texture::edge, &Rock_texture::breadth, &Rock_texture::depth, &Rock_texture::pores, &Rock_texture::wall_power, &Rock_texture::obscured>(
-                taken(kind.mineral, body.area * kind.concentration),
-                fine * (1.0F - solid),
-                shown ? body.edge : edge,
-                shown ? body.breadth : breadth,
-                depth * (1.0F - body.area * (1.0F - kind.openness)) + body.sunk * kind.openness,
-                pores * (1.0F - body.area) + body.opened * kind.openness,
-                metal::mix(wall_power, kind.openness * roughness_variance(kind.roughness), body.area.value),
-                obscured * (1.0F - body.area.value) + body.fines * kind.openness * flatness / (1.0F + flatness));
-        });
+        const float flatness = kind.bodies.shape.flatness * kind.bodies.shape.flatness;
+        const Dual<2> solid = body.area * (kind.concentration * (1.0F - kind.openness));
+        const bool shown = solid.value > 0.5F && body.breadth < INFINITY;
+        return with<&Rock_texture::fine, &Rock_texture::edge, &Rock_texture::breadth, &Rock_texture::depth, &Rock_texture::pores, &Rock_texture::wall_power, &Rock_texture::obscured>(
+            taken(kind.mineral, body.area * kind.concentration),
+            fine * (1.0F - solid),
+            shown ? body.edge : edge,
+            shown ? body.breadth : breadth,
+            depth * (1.0F - body.area * (1.0F - kind.openness)) + body.sunk * kind.openness,
+            pores * (1.0F - body.area) + body.opened * kind.openness,
+            metal::mix(wall_power, kind.openness * roughness_variance(kind.roughness), body.area.value),
+            obscured * (1.0F - body.area.value) + body.fines * kind.openness * flatness / (1.0F + flatness));
     }
 };
 

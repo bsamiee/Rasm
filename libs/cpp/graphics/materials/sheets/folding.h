@@ -202,69 +202,64 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
 // --- [FOLDING]
 
 [[gnu::always_inline]] inline auto material_folding::laid(const Surface_state held) const -> Folded_sheet {
-    return by_reference([&]() __attribute__((always_inline)) -> Folded_sheet {
-        constexpr float flattest = 0x1p-10F;
-        constexpr float farthest = 4.0F;
-        const Surface_location at = held.stock;
-        const float left = metal::max(1.0F - opening, flattest);
-        const bool stated = held.surface.thin_wall > 0.0F && held.surface.thickness > 0.0F;
-        const auto sheet = with<&shading_sheet_stiffness::thickness>(stiffness, stated ? held.surface.thickness : stiffness.thickness);
+    constexpr float flattest = 0x1p-10F;
+    constexpr float farthest = 4.0F;
+    const Surface_location at = held.stock;
+    const float left = metal::max(1.0F - opening, flattest);
+    const bool stated = held.surface.thin_wall > 0.0F && held.surface.thickness > 0.0F;
+    const auto sheet = with<&shading_sheet_stiffness::thickness>(stiffness, stated ? held.surface.thickness : stiffness.thickness);
 
-        const Creased_sheet flat = Creased_sheet::laid(metal::transpose(rotation(direction)) * (in_plane(at) - float2(center)));
-        const Creased_sheet folded = fold(Steps<field_rows_limit>(folds.count), flat, [&](const uint index, const thread Creased_sheet& before) __attribute__((always_inline)) {
-            const shading_sheet_crease line = folds.first[index];
-            return creased(
-                before, with<&shading_sheet_crease::angle>(line, line.angle * memory * left), sheet, wander > 0.0F ? undulation(at, wander_length, branch(seed, index)) * wander : Dual<2>());
-        });
-        const Creased_sheet found = crushed(folded, with<&shading_sheet_crushing::slope>(crushing, crushing.slope * left), sheet, held.period.on(at));
-        const Nearest_crease near = found.nearest;
-
-        const float distance = metal::abs(near.away.value);
-        const float pixel = at.footprint();
-        const auto nearing = [&](const float reach) __attribute__((always_inline)) { return exp(squared(near.away * (1.0F / reach)) * -0.5F); };
-        const auto accompanied = [&]() __attribute__((always_inline)) {
-            const auto own = with<&material_strands::seed>(companions, branch(companions.seed, near.name));
-            const auto beside = [&](const int way) { return own.relief(Strand_guide{near.run[way], near.away, false}); };
-            const Dual<2> lines = beside(0) * (1.0F - near.turned) + (near.turned > 0.0F ? beside(1) * near.turned : Dual<2>());
-            return lines * nearing(companion_reach) * (companion_gap > 0.0F ? 1.0F - nearing(companion_gap) : Dual<2>(1.0F)) * near.sharpness;
-        };
-        const auto kinked = [&] {
-            constexpr float broad = 2.0F;
-            constexpr float glinting = 0.088F;
-            const float narrowest = metal::length(float2(broad * kink, pixel));
-            const float seen = broad * kink / narrowest;
-            const float kept = opening * near.sharpness;
-            const Dual<2> crest = nearing(narrowest);
-            return crest * (kink * seen * kept) + hidden(near.away, glinting * seen * kept * kept * crest.value, seen);
-        };
-        const Dual<2> lined = companions.density > 0.0F && distance < farthest * companion_reach ? accompanied() : Dual<2>();
-        const Dual<2> fallen = creases.density > 0.0F ? creases.relief(straight_guide(at, direction, held.period)) : Dual<2>();
-        const float caliper = 0.5F * sheet.thickness;
-        const Dual<2> pressed = pressing > 0.0F && distance < farthest * sheet.crossing ? max(min(held.height, caliper), -caliper) * nearing(sheet.crossing) * pressing : Dual<2>();
-        const Dual<2> rim = kink > 0.0F && distance < farthest * metal::max(kink, pixel) ? kinked() : Dual<2>();
-
-        const Split_opening torn = split.opened(folds.count > 0U ? folded : found, at, held.edge, branch(seed, ~0U));
-        const auto sound = [](const Dual<2> lines, const float deepest, const float wear) __attribute__((always_inline)) { return 1.0F - wear * metal::saturate(safe_div(lines.value, deepest)); };
-        const float whole =
-            (1.0F - found.strain) * sound(fallen, creases.depth, crease_wear) * sound(lined, companions.depth, companion_wear) * (1.0F - crossing_wear * found.crossing) * (1.0F - torn.bared);
-        const float spread = metal::length(float2(face.spread, pixel));
-        const float loosened = near.sharpness * near.wear * face.spread / spread * metal::exp(-distance / spread);
-        return {found.height + (lined + fallen) * left - pressed + rim, torn, found.drawn, 1.0F - whole, metal::max(1.0F - whole, loosened), {near.away, near.tilt, sheet.relaxation}};
+    const Creased_sheet flat = Creased_sheet::laid(metal::transpose(rotation(direction)) * (in_plane(at) - float2(center)));
+    const Creased_sheet folded = fold(Steps<field_rows_limit>(folds.count), flat, [&](const uint index, const thread Creased_sheet& before) __attribute__((always_inline)) {
+        const shading_sheet_crease line = folds.first[index];
+        return creased(before, with<&shading_sheet_crease::angle>(line, line.angle * memory * left), sheet, wander > 0.0F ? undulation(at, wander_length, branch(seed, index)) * wander : Dual<2>());
     });
+    const Creased_sheet found = crushed(folded, with<&shading_sheet_crushing::slope>(crushing, crushing.slope * left), sheet, held.period.on(at));
+    const Nearest_crease near = found.nearest;
+
+    const float distance = metal::abs(near.away.value);
+    const float pixel = at.footprint();
+    const auto nearing = [&](const float reach) __attribute__((always_inline)) { return exp(squared(near.away * (1.0F / reach)) * -0.5F); };
+    const auto accompanied = [&]() __attribute__((always_inline)) {
+        const auto own = with<&material_strands::seed>(companions, branch(companions.seed, near.name));
+        const auto beside = [&](const int way) { return own.relief(Strand_guide{near.run[way], near.away, false}); };
+        const Dual<2> lines = beside(0) * (1.0F - near.turned) + (near.turned > 0.0F ? beside(1) * near.turned : Dual<2>());
+        return lines * nearing(companion_reach) * (companion_gap > 0.0F ? 1.0F - nearing(companion_gap) : Dual<2>(1.0F)) * near.sharpness;
+    };
+    const auto kinked = [&] {
+        constexpr float broad = 2.0F;
+        constexpr float glinting = 0.088F;
+        const float narrowest = metal::length(float2(broad * kink, pixel));
+        const float seen = broad * kink / narrowest;
+        const float kept = opening * near.sharpness;
+        const Dual<2> crest = nearing(narrowest);
+        return crest * (kink * seen * kept) + hidden(near.away, glinting * seen * kept * kept * crest.value, seen);
+    };
+    const Dual<2> lined = companions.density > 0.0F && distance < farthest * companion_reach ? accompanied() : Dual<2>();
+    const Dual<2> fallen = creases.density > 0.0F ? creases.relief(straight_guide(at, direction, held.period)) : Dual<2>();
+    const float caliper = 0.5F * sheet.thickness;
+    const Dual<2> pressed = pressing > 0.0F && distance < farthest * sheet.crossing ? max(min(held.height, caliper), -caliper) * nearing(sheet.crossing) * pressing : Dual<2>();
+    const Dual<2> rim = kink > 0.0F && distance < farthest * metal::max(kink, pixel) ? kinked() : Dual<2>();
+
+    const Split_opening torn = split.opened(folds.count > 0U ? folded : found, at, held.edge, branch(seed, ~0U));
+    const auto sound = [](const Dual<2> lines, const float deepest, const float wear) __attribute__((always_inline)) { return 1.0F - wear * metal::saturate(safe_div(lines.value, deepest)); };
+    const float whole =
+        (1.0F - found.strain) * sound(fallen, creases.depth, crease_wear) * sound(lined, companions.depth, companion_wear) * (1.0F - crossing_wear * found.crossing) * (1.0F - torn.bared);
+    const float spread = metal::length(float2(face.spread, pixel));
+    const float loosened = near.sharpness * near.wear * face.spread / spread * metal::exp(-distance / spread);
+    return {found.height + (lined + fallen) * left - pressed + rim, torn, found.drawn, 1.0F - whole, metal::max(1.0F - whole, loosened), {near.away, near.tilt, sheet.relaxation}};
 }
 
 [[gnu::always_inline]] inline auto material_folding::over(const Surface_state held, const Folded_sheet folded) const -> Surface_state {
-    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
-        const Surface_state broken = face(held, folded.worn, folded.loosened, branch(seed, ~1U));
-        return broken
-            .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::displacement, &Surface_state::bed, &Surface_state::fold>(
-                with<&shading_surface_properties::opacity>(broken.surface, broken.surface.opacity * (1.0F - folded.torn.share)),
-                max(held.edge, -folded.torn.outside),
-                held.displacement - folded.drawn,
-                held.bed + folded.rise,
-                held.fold.nearer(folded.crease))
-            .raised(folded.rise);
-    });
+    const Surface_state broken = face(held, folded.worn, folded.loosened, branch(seed, ~1U));
+    return broken
+        .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::displacement, &Surface_state::bed, &Surface_state::fold>(
+            with<&shading_surface_properties::opacity>(broken.surface, broken.surface.opacity * (1.0F - folded.torn.share)),
+            max(held.edge, -folded.torn.outside),
+            held.displacement - folded.drawn,
+            held.bed + folded.rise,
+            held.fold.nearer(folded.crease))
+        .raised(folded.rise);
 }
 
 [[gnu::always_inline]] inline auto material_folding::operator()(const Surface_state held) const -> Surface_state { return over(held, laid(held)); }

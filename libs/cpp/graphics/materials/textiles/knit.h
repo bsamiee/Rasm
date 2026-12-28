@@ -194,17 +194,15 @@ struct Knit_lattice {
     uint4 folding MEANING("Wales purled on every course, a bit each for the first 128");
 
     [[gnu::always_inline]] static auto of(const material_knit knit, const Pattern_period period) -> Knit_lattice {
-        return by_reference([&]() __attribute__((always_inline)) -> Knit_lattice {
-            const float2 repeat = knit.chart_repeat();
-            const Repeating_lattice tile = repeating(knit.spacings()[0], period);
-            const uint wales = knit.chart.extent().x;
-            const Steps<material_chart_wales> squares(knit.drawn_in > 0.0F ? knit.chart.squares.count : 0U);
-            const uint4 purled = fold(squares, uint4(squares.count > 0U ? ~0U : 0U), [&](const uint square, const uint4 held) __attribute__((always_inline)) {
-                const uint wale = square % wales;
-                return knit.chart[square].purled == 0U ? metal::select(held, held & ~(1U << (wale % 32U)), uint4(wale / 32U) == uint4(0U, 1U, 2U, 3U)) : held;
-            });
-            return {knit, tile, repeat, Pattern_period(float2(0.0F, repeat.y * float(metal::abs(tile.steps[1].y))), period.stretch), purled};
+        const float2 repeat = knit.chart_repeat();
+        const Repeating_lattice tile = repeating(knit.spacings()[0], period);
+        const uint wales = knit.chart.extent().x;
+        const Steps<material_chart_wales> squares(knit.drawn_in > 0.0F ? knit.chart.squares.count : 0U);
+        const uint4 purled = fold(squares, uint4(squares.count > 0U ? ~0U : 0U), [&](const uint square, const uint4 held) __attribute__((always_inline)) {
+            const uint wale = square % wales;
+            return knit.chart[square].purled == 0U ? metal::select(held, held & ~(1U << (wale % 32U)), uint4(wale / 32U) == uint4(0U, 1U, 2U, 3U)) : held;
         });
+        return {knit, tile, repeat, Pattern_period(float2(0.0F, repeat.y * float(metal::abs(tile.steps[1].y))), period.stretch), purled};
     }
 
     auto wales() const -> int { return tile.steps[0].y == 0 ? metal::abs(tile.steps[0].x) * int(repeat.x) : 0; }
@@ -366,32 +364,28 @@ struct Knit_lattice {
     }
 
     [[gnu::always_inline]] auto ground(const Dual_vector<2, 2> at) const -> Knit_coordinates {
-        return by_reference([&]() __attribute__((always_inline)) -> Knit_coordinates {
-            const float2 wales = fold(Steps<field_rows_limit>(knit.cables.count), float2(-INFINITY, INFINITY), [&](const uint index, const float2 held) {
-                const material_cable cable = knit.cables.first[index];
-                const float strays = strayed(cable, at[1].value).value;
-                const float center = strays + home(cable, at[0].value - strays);
-                const float2 beside = center + repeat.x * (at[0].value < center ? float2(-1.0F, 0.0F) : float2(0.0F, 1.0F)) + float(cable.wales) * float2(1.0F, -1.0F);
-                return float2(metal::max(held.x, beside.x), metal::min(held.y, beside.y));
-            });
-            return {knit.opening > 0.0F ? opened(at) : at, 0.0F, wales};
+        const float2 wales = fold(Steps<field_rows_limit>(knit.cables.count), float2(-INFINITY, INFINITY), [&](const uint index, const float2 held) {
+            const material_cable cable = knit.cables.first[index];
+            const float strays = strayed(cable, at[1].value).value;
+            const float center = strays + home(cable, at[0].value - strays);
+            const float2 beside = center + repeat.x * (at[0].value < center ? float2(-1.0F, 0.0F) : float2(0.0F, 1.0F)) + float(cable.wales) * float2(1.0F, -1.0F);
+            return float2(metal::max(held.x, beside.x), metal::min(held.y, beside.y));
         });
+        return {knit.opening > 0.0F ? opened(at) : at, 0.0F, wales};
     }
 
     [[gnu::always_inline]] auto strand(const Dual_vector<2, 2> at, const uint number) const -> Knit_coordinates {
-        return by_reference([&]() __attribute__((always_inline)) -> Knit_coordinates {
-            const material_cable cable = knit.cables.first[number / 2U];
-            const float width = float(cable.wales);
-            const float side = number % 2U == 0U ? 1.0F : -1.0F;
-            const Dual<2> along = at[0] - strayed(cable, at[1]);
-            const float center = home(cable, along.value);
-            const auto turn = turned(cable, at[1]);
-            const Dual<2> across = gathering(turn[0]) * (along - center) - (0.5F * width * side) * turn[0];
-            const Dual<2> bank = min(max(2.0F * across / width, -1.0F), 1.0F);
-            const float raised = knit.reverse != 0U ? -side * cable.lift : side * cable.lift;
-            const float own = center + 0.5F * width * side;
-            return {{{{own + across, at[1]}}}, knit.yarn.diameter * (raised * turn[1] + 1.0F - squared(squared(bank))), own + 0.5F * width * float2(-1.0F, 1.0F)};
-        });
+        const material_cable cable = knit.cables.first[number / 2U];
+        const float width = float(cable.wales);
+        const float side = number % 2U == 0U ? 1.0F : -1.0F;
+        const Dual<2> along = at[0] - strayed(cable, at[1]);
+        const float center = home(cable, along.value);
+        const auto turn = turned(cable, at[1]);
+        const Dual<2> across = gathering(turn[0]) * (along - center) - (0.5F * width * side) * turn[0];
+        const Dual<2> bank = min(max(2.0F * across / width, -1.0F), 1.0F);
+        const float raised = knit.reverse != 0U ? -side * cable.lift : side * cable.lift;
+        const float own = center + 0.5F * width * side;
+        return {{{{own + across, at[1]}}}, knit.yarn.diameter * (raised * turn[1] + 1.0F - squared(squared(bank))), own + 0.5F * width * float2(-1.0F, 1.0F)};
     }
 };
 

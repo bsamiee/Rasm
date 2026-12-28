@@ -82,26 +82,24 @@ struct Drawn_unit {
     Dual<2> lift;
 
     [[gnu::always_inline]] static auto of(const material_set_unit unit, const imaging_region_stock cut, const Surface_location place, const float2 copy) -> Drawn_unit {
-        return by_reference([&]() __attribute__((always_inline)) -> Drawn_unit {
-            const float2 along = metal::any(float2(unit.along) != 0.0F) ? float2(unit.along) : float2(1.0F, 0.0F);
-            const float4 draws = normal_draws(int4(int(unit.element), 0, 0, 0), cut.seed);
-            const float3 leant = normal_draws(int4(int(unit.element), 1, 0, 0), cut.seed).xyz;
-            const Surface_location beside = (place * wall_axes).shifted(float3(copy - float2(unit.middle), 0.0F));
-            const Surface_location within = turned_by(metal::transpose(rotation(along)), beside);
-            const Surface_location raw = turned_by(rotation(cut.turn * draws.w), within) * wall_axes;
-            const float3 size(float2(unit.size), unit.depth);
-            return {
-                {.own = {.element = unit.element, .place = unit.element, .kind = unit.kind, .lot = unit.lot, .standing = 0.5F + unit.standing},
-                    .within = within,
-                    .half_extent = metal::select(float3(INFINITY), 0.5F * size, size > 0.0F),
-                    .center = float3(float2(unit.middle), 0.0F),
-                    .along = float3(along, 0.0F),
-                    .address = int3(unit.address[0], unit.address[1], unit.address[2]),
-                    .projection = unit.projection},
-                raw.shifted(draws.xyz * float3(cut.spread)),
-                plane_axis(beside, cut.tilt * leant.xy) + (cut.rise * leant.z + unit.projection)
-            };
-        });
+        const float2 along = metal::any(float2(unit.along) != 0.0F) ? float2(unit.along) : float2(1.0F, 0.0F);
+        const float4 draws = normal_draws(int4(int(unit.element), 0, 0, 0), cut.seed);
+        const float3 leant = normal_draws(int4(int(unit.element), 1, 0, 0), cut.seed).xyz;
+        const Surface_location beside = (place * wall_axes).shifted(float3(copy - float2(unit.middle), 0.0F));
+        const Surface_location within = turned_by(metal::transpose(rotation(along)), beside);
+        const Surface_location raw = turned_by(rotation(cut.turn * draws.w), within) * wall_axes;
+        const float3 size(float2(unit.size), unit.depth);
+        return {
+            {.own = {.element = unit.element, .place = unit.element, .kind = unit.kind, .lot = unit.lot, .standing = 0.5F + unit.standing},
+                .within = within,
+                .half_extent = metal::select(float3(INFINITY), 0.5F * size, size > 0.0F),
+                .center = float3(float2(unit.middle), 0.0F),
+                .along = float3(along, 0.0F),
+                .address = int3(unit.address[0], unit.address[1], unit.address[2]),
+                .projection = unit.projection},
+            raw.shifted(draws.xyz * float3(cut.spread)),
+            plane_axis(beside, cut.tilt * leant.xy) + (cut.rise * leant.z + unit.projection)
+        };
     }
 };
 
