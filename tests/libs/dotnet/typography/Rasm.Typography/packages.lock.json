@@ -169,6 +169,19 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
+      "rasm.geometry": {
+        "type": "Project",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "HyperJet": "[0.4.0, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "MathNet.Numerics": "[6.0.0-beta2, )",
+          "NetTopologySuite": "[2.6.0, )",
+          "PolyType": "[2.0.0-rc.4, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+        }
+      },
       "rasm.testing": {
         "type": "Project",
         "dependencies": {
@@ -196,6 +209,7 @@
           "ICU4N": "[60.1.0-alpha.440, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
           "Meziantou.Framework.Unicode": "[2.0.19, )",
+          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Singulink.Collections.Weak": "[3.0.3, )",
           "SkiaSharp": "[4.159.0, )",
@@ -244,6 +258,12 @@
         "resolved": "15.0.0.100",
         "contentHash": "0\u002BbRoRf/lOApdxtABhwjSX\u002B8PP\u002BNxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
       },
+      "HyperJet": {
+        "type": "CentralTransitive",
+        "requested": "[0.4.0, )",
+        "resolved": "0.4.0",
+        "contentHash": "Heyno6KBBlu97FY2TtzcTWHu9jZiFk8Ww20dOy5BA\u002BpgfWLpSfNhDs8CY1r\u002BN484V/Wi0zXoQcQmPi\u002BJs0h3DQ=="
+      },
       "ICU4N": {
         "type": "CentralTransitive",
         "requested": "[60.1.0-alpha.440, )",
@@ -254,6 +274,12 @@
           "J2N": "[2.1.0, 3.0.0)",
           "Microsoft.Extensions.Caching.Memory": "6.0.2"
         }
+      },
+      "MathNet.Numerics": {
+        "type": "CentralTransitive",
+        "requested": "[6.0.0-beta2, )",
+        "resolved": "6.0.0-beta2",
+        "contentHash": "ew55vr5MqCEokG0jRsndoRSPNxdDvSgGwhWyxEFhzc8EuGn3TNtSGKRppCcpHnwXtjFiUvFBN\u002BBBo75yrdKOrQ=="
       },
       "Meziantou.Framework.Unicode": {
         "type": "CentralTransitive",
@@ -381,6 +407,18 @@
         "dependencies": {
           "Microsoft.Testing.Platform": "[2.5.3, 3.0.0)"
         }
+      },
+      "NetTopologySuite": {
+        "type": "CentralTransitive",
+        "requested": "[2.6.0, )",
+        "resolved": "2.6.0",
+        "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
+      },
+      "PolyType": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.0-rc.4, )",
+        "resolved": "2.0.0-rc.4",
+        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI\u002ByOHDCianZBBewVZ3tDhZQ=="
       },
       "QuikGraph": {
         "type": "CentralTransitive",

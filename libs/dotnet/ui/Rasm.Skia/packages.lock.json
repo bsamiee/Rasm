@@ -80,15 +80,6 @@
         "resolved": "18.13.4",
         "contentHash": "R/EkzNp9FRxDC5m81PVtytvlXgy04CKEv6YL4gvcooK1/UcfFfMyN6dec27O4kcmRc7dhooZZ2jkRsE2Ajv9uw=="
       },
-      "Microsoft.VisualStudio.Threading.Only": {
-        "type": "Direct",
-        "requested": "[18.13.4, )",
-        "resolved": "18.13.4",
-        "contentHash": "2SKrtrRZ45LeztBA2xmIJ7IVo3/vz7ULDjKniCMv0O\u002BSVyNdpGJMapOD8BtHDEPQTyqx8kGmT5cDmk4SANQ2yg==",
-        "dependencies": {
-          "Microsoft.VisualStudio.Validation": "17.13.22"
-        }
-      },
       "Microsoft.Win32.SystemEvents": {
         "type": "Direct",
         "requested": "[10.0.16, )",
@@ -351,6 +342,19 @@
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
       },
+      "rasm.geometry": {
+        "type": "Project",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "HyperJet": "[0.4.0, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "MathNet.Numerics": "[6.0.0-beta2, )",
+          "NetTopologySuite": "[2.6.0, )",
+          "PolyType": "[2.0.0-rc.4, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+        }
+      },
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
@@ -368,6 +372,7 @@
           "ICU4N": "[60.1.0-alpha.440, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
           "Meziantou.Framework.Unicode": "[2.0.19, )",
+          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Singulink.Collections.Weak": "[3.0.3, )",
           "SkiaSharp": "[4.159.0, )",
@@ -403,6 +408,12 @@
         "requested": "[15.0.0.100, )",
         "resolved": "15.0.0.100",
         "contentHash": "0\u002BbRoRf/lOApdxtABhwjSX\u002B8PP\u002BNxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
+      },
+      "HyperJet": {
+        "type": "CentralTransitive",
+        "requested": "[0.4.0, )",
+        "resolved": "0.4.0",
+        "contentHash": "Heyno6KBBlu97FY2TtzcTWHu9jZiFk8Ww20dOy5BA\u002BpgfWLpSfNhDs8CY1r\u002BN484V/Wi0zXoQcQmPi\u002BJs0h3DQ=="
       },
       "ICU4N": {
         "type": "CentralTransitive",
@@ -507,12 +518,6 @@
           "Microsoft.Extensions.ObjectPool": "10.0.16",
           "Microsoft.Extensions.Options": "10.0.16"
         }
-      },
-      "Microsoft.VisualStudio.Validation": {
-        "type": "CentralTransitive",
-        "requested": "[18.7.19, )",
-        "resolved": "18.7.19",
-        "contentHash": "ZaICLLwt3batBvLfAkoko8/7GHQz8AiZfArOkAWPzmK7F3KcWhiycfgt8/61KYgRp1DlMuu8O\u002Bgjj7JhPwqK/A=="
       },
       "NCalc.Core": {
         "type": "CentralTransitive",

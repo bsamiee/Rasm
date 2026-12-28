@@ -278,17 +278,13 @@
       "rasm.skia": {
         "type": "Project",
         "dependencies": {
-          "AngleSharp": "[1.11.4-beta.1105, )",
           "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "DiffPlex": "[1.9.0, )",
           "GraphShape": "[1.2.1, )",
           "IconPacks.Lucide": "[1.0.9768.17-build, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
-          "Markdig": "[1.8.0, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
-          "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "Microsoft.Win32.SystemEvents": "[10.0.16, )",
           "NetTopologySuite": "[2.6.0, )",
           "NodaTime": "[3.3.7, )",
@@ -357,6 +353,7 @@
           "ICU4N": "[60.1.0-alpha.440, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
           "Meziantou.Framework.Unicode": "[2.0.19, )",
+          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Singulink.Collections.Weak": "[3.0.3, )",
           "SkiaSharp": "[4.159.0, )",
@@ -364,12 +361,6 @@
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
           "SuperLinq": "[6.5.0, )"
         }
-      },
-      "AngleSharp": {
-        "type": "CentralTransitive",
-        "requested": "[1.11.4-beta.1105, )",
-        "resolved": "1.11.4-beta.1105",
-        "contentHash": "wqvfNQmxHDBEQvZBU91FJUDEdWfI7blPnIIgfMmTJkwtODEJ2ZIen2tG2FQ036uPRhNwnqOWTrKH\u002BgMfNBUy0Q=="
       },
       "BitFaster.Caching": {
         "type": "CentralTransitive",
@@ -382,12 +373,6 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
-      },
-      "DiffPlex": {
-        "type": "CentralTransitive",
-        "requested": "[1.9.0, )",
-        "resolved": "1.9.0",
-        "contentHash": "Z4IDEH6iOb6d\u002BY2QUjsbq1Fp5I/kwZzNdr/evBTbCGq\u002BShAjE4baLm7lX1tfjV2p34QI3V9kctCQziFuuKqeCA=="
       },
       "GraphShape": {
         "type": "CentralTransitive",
@@ -476,12 +461,6 @@
         "dependencies": {
           "linq2db.Analyzers": "6.6.0"
         }
-      },
-      "Markdig": {
-        "type": "CentralTransitive",
-        "requested": "[1.8.0, )",
-        "resolved": "1.8.0",
-        "contentHash": "FSbvOVANd1gIM1kPUaMnAQra4kxmvy/OVj3tS7ZpijDH5rk8Hs253y7aMpmQwGy8myOXM/a6VMcACu45hzP/OQ=="
       },
       "MessageFormat": {
         "type": "CentralTransitive",
