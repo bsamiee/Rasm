@@ -90,8 +90,17 @@
             "compression": 0.3
         },
         "six_floss": { "source": "All six strands of floss, 0.58 mm by their weight", "base": "floss", "strand": { "color": [0.7, 0.52, 0.12], "diameter": 0.00058, "plies": 6, "ply_twist": -60.0 }, "compression": 0.1 },
-        "crewel_wool": { "source": "An estimate", "strand": { "fiber": "wool", "color": [0.04, 0.11, 0.13], "diameter": 0.0007, "plies": 2, "ply_press": 0.4, "ply_twist": -130.0, "twist": 200.0, "unevenness": 0.08, "reach": 0.015, "drift": 5.3, "looseness": 0.25, "shade": 0.05, "wander": 0.04 }, "compression": 0.15 },
-        "seam_thread": { "source": "An estimate", "strand": { "fiber": "polyester", "color": [0.02, 0.018, 0.016], "diameter": 0.00055, "plies": 3, "ply_press": 0.35, "ply_twist": -260.0, "twist": 400.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02 }, "compression": 0.2 },
+        "crewel_wool": {
+            "source": "180 m to 25 g is 139 tex, which is 0.55 mm at the volume of worsted. The twist is an estimate",
+            "strand": { "fiber": "wool", "color": [0.04, 0.11, 0.13], "diameter": 0.00055, "plies": 2, "ply_press": 0.4, "ply_twist": -165.0, "twist": 255.0, "unevenness": 0.08, "reach": 0.015, "drift": 5.3, "looseness": 0.25, "shade": 0.05, "wander": 0.04 },
+            "compression": 0.15
+        },
+        "seam_thread": {
+            "source": "Bonded thread of size 69, 0.29 mm in the chart of Toledo Industrial Sewing. Over the 236 turns a meter V-T-295 asks at 70 tex, from a summary",
+            "strand": { "fiber": "polyester", "color": [0.02, 0.018, 0.016], "diameter": 0.00029, "plies": 3, "ply_press": 0.35, "ply_twist": -260.0, "twist": 400.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02 },
+            "compression": 0.2
+        },
+        "couching_silk": { "source": "Flat silk without twist, 0.26 to 0.41 mm broad where it ties gold on clevelandart.org/art/1950.533, CC0", "base": "silk_thread", "strand": { "color": [0.55, 0.44, 0.28], "diameter": 0.0002, "plies": 1, "twist": 0.0 }, "compression": 0.64 },
         "gold_skin": { "source": "0.222 mm, measured on an embroidery of the 1100s, clevelandart.org/art/1950.533. Its fibers are an estimate", "base": "gold_passing", "strand": { "color": [0.72, 0.44, 0.2], "diameter": 0.00022 }, "turn": 0.0019 }
     },
     "material_course": {
@@ -114,18 +123,18 @@
         "paracord": { "lines": { "pitch": [0.0041, 0.0] }, "cords": [{ "name": "cord", "base": "paracord" }], "layers": 2, "sinking": 0.1, "seed": 6 },
         "tracer_paracord": { "base": "paracord", "cords": { "cord": { "base": "tracer_paracord" } } },
         "danish_cord": { "lines": { "pitch": [0.00305, 0.0] }, "cords": [{ "name": "cord", "base": "danish_cord" }], "layers": 2, "seed": 2 },
-        "rush_seat": { "source": "Cords side by side over the front rail. The pitch is an estimate", "lines": { "pitch": [0.0054, 0.0], "direction": [1.5708, 0.0] }, "cords": [{ "name": "rush", "base": "rush_cord" }], "layers": 2, "sinking": 0.15, "seed": 9 },
+        "rush_seat": { "source": "Cords side by side over the front rail, 26 in 100 mm on the chair Rijksmuseum BK-1982-39-A, public domain", "lines": { "pitch": [0.0039, 0.0], "direction": [1.5708, 0.0] }, "cords": [{ "name": "rush", "base": "rush_cord" }], "layers": 2, "sinking": 0.15, "seed": 9 },
         "worn_rush_seat": {
             "source": "The same seat rubbed through where the front rail carries it, one cord mended with a paler one. The wear is an estimate",
             "base": "rush_seat",
             "cords": { "[1]": { "name": "mend", "base": "rush_cord", "strand": { "color": [0.6, 0.5, 0.28], "melange": { "green": { "share": 0.05 } } } } },
-            "stretches": [{ "at": [0.0621, 0.05], "length": 0.16, "cord": "mend" }],
+            "stretches": [{ "at": [0.06045, 0.05], "length": 0.16, "cord": "mend" }],
             "wear": {
                 "depth": {
                     "field": { "stage": "field_ramp", "end": [0.0, 0.1, 0.0] },
                     "knots": [
-                        [0.0, 0.0032],
-                        [0.3, 0.0014],
+                        [0.0, 0.0023],
+                        [0.3, 0.001],
                         [1.0, 0.0]
                     ]
                 },
@@ -188,8 +197,19 @@
             "seed": 4
         },
         "cross_stitch": { "source": "14 stitches to the inch", "lines": { "pitch": [0.001814, 0.0], "stitch": 0.001814 }, "cords": ["floss"], "stitch": "cross", "width": 0.001814, "sinking": 0.0001, "pull": 5e-5, "unevenness": 0.02, "seed": 5 },
-        "chain_scroll": { "source": "Every size is an estimate", "lines": { "path": "scroll", "stitch": 0.0028 }, "cords": ["crewel_wool"], "stitch": "chain", "width": 0.0019, "sinking": 0.0002, "gather": 0.0015, "pull": 8e-5, "unevenness": 0.04, "seed": 6 },
-        "stem_scroll": { "base": "chain_scroll", "lines": { "stitch": 0.003 }, "stitch": "stem", "width": 0.0011, "seed": 7 },
+        "chain_scroll": {
+            "source": "Stitches of five threads, a little under the 5.7 of a chain stitch in linen, since the volutes are tight. Every size but the wool is an estimate",
+            "lines": { "path": "scroll", "stitch": 0.0028 },
+            "cords": ["crewel_wool"],
+            "stitch": "chain",
+            "width": 0.0015,
+            "sinking": 0.00016,
+            "gather": 0.0015,
+            "pull": 8e-5,
+            "unevenness": 0.04,
+            "seed": 6
+        },
+        "stem_scroll": { "base": "chain_scroll", "lines": { "stitch": 0.003 }, "stitch": "stem", "width": 0.00086, "seed": 7 },
         "satin_leaves": {
             "source": "Threads 0.4 mm apart, stitchtoolbox.com. The column draws its cloth in by 0.25 mm, stitchfile.app",
             "lines": { "path": "leaf", "stitch": 0.0004 },
@@ -218,16 +238,33 @@
         "french_knots": { "source": "Wound twice. The spacing is an estimate", "lines": { "pitch": [0.0032, 0.0], "stagger": [0.5, 0.0], "stitch": 0.0037 }, "cords": ["six_floss"], "stitch": "french_knot", "width": 0.0037, "sinking": 0.0002, "gather": 0.0012, "unevenness": 0.05, "seed": 11 },
         "blanket_edge": { "base": "sashiko_waves", "lines": { "path": "square", "stitch": 0.0045 }, "stitch": "blanket", "width": 0.006, "pull": 0.0002, "seed": 12 },
         "gold_ties": {
-            "source": "Ties of silk over material_laid_work/passing_scroll. Their thread and spacing are estimates",
-            "lines": { "path": "scroll", "stitch": 0.0032 },
-            "cords": [{ "base": "machine_thread", "strand": { "color": [0.6, 0.36, 0.1], "diameter": 0.00014 }, "compression": 0.2 }],
+            "source": "Ties of silk over material_laid_work/passing_scroll, one every 3.7 to 4.1 mm on clevelandart.org/art/1950.533, CC0. There a tie reaches 1.15 times as far as the gold is wide",
+            "lines": { "path": "scroll", "stitch": 0.0039 },
+            "cords": ["couching_silk"],
             "stitch": "satin",
-            "width": 0.0014,
+            "width": 0.001,
             "sinking": 0.0001,
             "seed": 8
         },
-        "diamond": { "source": "Every size is an estimate", "lines": { "pitch": [0.036, 0.036], "direction": [0.96, -0.96], "stitch": 0.0036 }, "cords": ["seam_thread"], "stitch": "lockstitch", "wadding": { "loft": 0.0042, "fullness": 2.4 }, "pucker": 0.00012, "gather": 0.0025, "seed": 3 },
-        "channel": { "base": "diamond", "lines": { "pitch": [0.045, 0.0], "direction": [1.5708, 0.0], "stitch": 0.004 }, "cords": [{ "base": "seam_thread", "strand": { "color": [0.55, 0.42, 0.26], "diameter": 0.0007 } }], "wadding": { "loft": 0.006, "fullness": 2.8 }, "pucker": 0.00015, "gather": 0.003 },
+        "diamond": {
+            "source": "Stitches as long as the longest of hand quilting on four Smithsonian quilts, 7 to 9 to the inch. Wadding between cotton of 1.6 to 3.2 mm and wool of 8.5 mm. Both from summaries, the lozenge is an estimate",
+            "lines": { "pitch": [0.036, 0.036], "direction": [0.96, -0.96], "stitch": 0.0036 },
+            "cords": ["seam_thread"],
+            "stitch": "lockstitch",
+            "wadding": { "loft": 0.0042, "fullness": 2.4 },
+            "pucker": 0.00012,
+            "gather": 0.0025,
+            "seed": 3
+        },
+        "channel": {
+            "source": "Topstitched in bonded thread of size 207, 0.51 mm. Channel and wadding are estimates",
+            "base": "diamond",
+            "lines": { "pitch": [0.045, 0.0], "direction": [1.5708, 0.0], "stitch": 0.004 },
+            "cords": [{ "base": "seam_thread", "strand": { "color": [0.55, 0.42, 0.26], "diameter": 0.00051, "ply_twist": -160.0, "twist": 245.0 } }],
+            "wadding": { "loft": 0.006, "fullness": 2.8 },
+            "pucker": 0.00015,
+            "gather": 0.003
+        },
         "kantha": {
             "source": "Rows 3 to 5 mm apart and stitches of 2 to 6 mm, from summaries that disagree. The wadding is an estimate",
             "lines": { "pitch": [0.004, 0.0], "stagger": [0.37, 0.0], "stitch": 0.005 },
@@ -253,7 +290,7 @@
         "brick_ties": {
             "source": "One tie of flat silk over two threads every 3.7 to 4.1 mm, those of neighboring pairs in between, on the same embroidery",
             "lines": { "pitch": [0.000444, 0.0], "stagger": [0.5, 0.0], "stitch": 0.0039 },
-            "cords": [{ "base": "silk_thread", "strand": { "color": [0.55, 0.44, 0.28], "diameter": 0.0002, "plies": 1, "twist": 0.0 }, "compression": 0.7 }],
+            "cords": ["couching_silk"],
             "stitch": "satin",
             "width": 0.00044,
             "unevenness": 0.02,
