@@ -413,8 +413,9 @@ MEANING("Steps the cuts, lanes or spots of a tool come round at. A set of cuts a
         return {side, float2(-side.x, side.y), lay.direction};
     };
     const auto single = [&](const float step) -> Pattern_steps { return {float2(step, 0.0F), float2(0.0F), lay.direction + M_PI_2_F}; };
+    const auto stroked = [&]() -> Pattern_steps { return {float2(cut.stroke, 0.0F), float2(0.0F, cut.feed), lay.direction}; };
     const auto arced = [&]() -> Pattern_steps { return set > 0.0F ? Pattern_steps{float2(set, 0.0F), float2(0.0F, lane), lay.direction} : single(lane); };
-    const auto ruled = [&]() -> Pattern_steps { return set * cut.crossing > 0.0F ? crossed() : single(set); };
+    const auto ruled = [&]() -> Pattern_steps { return set * cut.crossing > 0.0F ? crossed() : set * cut.stroke > 0.0F ? stroked() : single(set); };
     return lay.spot > 0.0F ? Pattern_steps{float2(lay.pitch, 0.0F), float2(0.0F, lay.pitch), 0.0F} : lay.sweep > 0.0F ? arced() : ruled();
 }
 
@@ -535,7 +536,8 @@ drawn_path(const Drawn_way way, const material_cut cut, const float deepest, con
         const metal::float2x2 axes = metal::transpose(frame.stated);
         const metal::float2x2 ahead = steps.angle == lay.direction ? axes : metal::float2x2(-axes[1], axes[0]);
         const Strand_guide feed = Strand_guide{plane_axis(at, ahead[0]), plane_axis(at, ahead[1]), false}.closing(period, ahead);
-        const int2 cuts = int(metal::max(cut.teeth, 1U)) * (steps.up.x < 0.0F ? count : count.xx);
+        const bool stroked = lay.sweep <= 0.0F && steps.up.x == 0.0F && steps.up.y > 0.0F;
+        const int2 cuts = stroked ? count.yy : int(metal::max(cut.teeth, 1U)) * (steps.up.x < 0.0F ? count : count.xx);
         const auto laned = [&]() -> Tool_path {
             const float lane = lay.pitch > 0.0F ? metal::floor(feed.across.value / lay.pitch) : 0.0F;
             const uint key = branch(field, as_type<uint>(wrapped_index(int(lane), cut.feed > 0.0F ? count.y : count.x)));
@@ -589,7 +591,11 @@ static inline auto cut_section(const material_cut cut) {
     const auto guide_of = [&](const uint set) -> Strand_guide {
         const auto turned = rotation(float(sets - 1U) * (float(set) - 0.5F) * cut.crossing);
         const Strand_guide lead = path.guide;
-        return set < sets ? Strand_guide{lead.along * turned[0].x + lead.across * turned[0].y, lead.along * turned[1].x + lead.across * turned[1].y, lead.closed} : path.trailing;
+        const auto own = [&] {
+            return with<&Strand_guide::along, &Strand_guide::across, &Strand_guide::tile>(
+                lead, lead.along * turned[0].x + lead.across * turned[0].y, lead.along * turned[1].x + lead.across * turned[1].y, metal::transpose(turned) * lead.tile);
+        };
+        return set < sets ? own() : path.trailing;
     };
     const bool stroking = cut.stroke > 0.0F && !path.guide.closed;
     const uint runs = stroking ? 2U : 1U;
@@ -608,7 +614,9 @@ static inline auto cut_section(const material_cut cut) {
         const auto stroked = [&] {
             const Dual<2> run = guide.along / cut.stroke + unit_draws(own, set, path.key, 1U).x;
             const float nearest = metal::floor(run.value - 0.5F) + float(index % runs);
-            const float4 draw = unit_draws(own, as_type<uint>(int(nearest)), path.key, 2U + set);
+            const auto returned = [&] { return guide.fitted(metal::float2x2(float2(cut.stroke, 0.0F), float2(0.0F, cut.feed))).wrapped(int2(int(nearest), int(line))); };
+            const int2 stroke = sets == 1U && metal::any(guide.repeats()) ? returned() : int2(int(nearest), whole);
+            const float4 draw = unit_draws(as_type<uint>(stroke.y), as_type<uint>(stroke.x), path.key, 2U + set);
             const Dual<2> place = 2.0F * (run - nearest) - 1.0F;
             const float2 stray = cut.stray * cut.feed * (2.0F * draw.xy - 1.0F);
             return cut.edge(side + place * stray.y + stray.x) + squared(place) * cut.lift + cut.runout * draw.z;
