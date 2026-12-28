@@ -23,7 +23,7 @@ internal struct EffectCase: Sendable {
         prepare = { surfaces throws(RenderingError) in
             let effect = try make(surfaces)
             return Drawing { source, surfaces, context, session, graph throws(RenderingError) in
-                try effect.encode(source: source, destination: surfaces.output, context: context, budget: .full, session: session, into: &graph)
+                try effect.encode(EffectTextures(source: source, destination: surfaces.output, session: session), in: EffectFrame(covering: surfaces.output, context: context), into: &graph)
             }
         }
     }
@@ -40,7 +40,8 @@ internal struct EffectCase: Sendable {
         prepare = { surfaces throws(RenderingError) in
             let read = try image(surfaces)
             return Drawing { source, surfaces, context, session, graph throws(RenderingError) in
-                try effect.encode(source: source, image: read, destination: surfaces.output, context: context, budget: .full, session: session, into: &graph)
+                try effect.encode(
+                    EffectTextures(source: source, picture: read, destination: surfaces.output, session: session), in: EffectFrame(covering: surfaces.output, context: context), into: &graph)
             }
         }
     }

@@ -1,40 +1,27 @@
 internal import CoreGraphics
 internal import Effects
+internal import EffectsLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let progress: [CGFloat] = [0.35, 0.65]
-private let arrival: [ClosedRange<Float>] = [0.02...0.65, 0.35...0.98]
-
-private struct TransitionCase: Sendable {
-    let transition: any PairedTransition
-    let tags: [String: String]
-
-    init(_ transition: any PairedTransition, _ tags: [String: String] = [:]) { (self.transition, self.tags) = (transition, tags) }
-}
+private let progress: [Double] = [0.4, 0.6]
+private let arrival: [ClosedRange<Float>] = [0.02...0.7, 0.3...0.98]
 
 private func region(_ origin: CGFloat, _ share: CGFloat) -> CGRect {
     let (width, height) = (CGFloat(Resolution.fullHD.width), CGFloat(Resolution.fullHD.height))
     return CGRect(x: origin * width, y: origin * height, width: share * width, height: share * height)
 }
 
-private let transitions = [
-    TransitionCase(ImageTransition.LiquidWipe()), TransitionCase(ImageTransition.Genie()), TransitionCase(ImageTransition.Crosswarp()), TransitionCase(ImageTransition.Swirl()),
-    TransitionCase(ImageTransition.Pixelate()), TransitionCase(ImageTransition.RadialSweep()), TransitionCase(ImageTransition.WindDissolve()), TransitionCase(ImageTransition.GeometricGrid()),
-    TransitionCase(ImageTransition.FluidDust()), TransitionCase(ImageTransition.LinearCrossfade(highlightWeight: 0.3)), TransitionCase(ImageTransition.MapWipe(map: .noise(), softness: 0.08)),
-    TransitionCase(ImageTransition.ContainerMorph(from: region(0.1, 0.4), to: region(0.35, 0.55))), TransitionCase(ImageTransition.DisplaceCrossfade()), TransitionCase(ImageTransition.PageCurl()),
-    TransitionCase(ImageTransition.PanelFold()), TransitionCase(ImageTransition.CrossZoom(taps: 8), ["taps": "8"]), TransitionCase(ImageTransition.CrossZoom(taps: 32), ["taps": "32"]),
-    TransitionCase(ImageTransition.WhipPan(taps: 8), ["taps": "8"]), TransitionCase(ImageTransition.WhipPan(taps: 32), ["taps": "32"]),
-    TransitionCase(ImageTransition.TileFlip(columns: 8), ["columns": "8"]), TransitionCase(ImageTransition.TileFlip(columns: 24), ["columns": "24"])
+private let flats: KeyValuePairs<String, PictureTransition<FlatGeometry>> = [
+    "crossfade": .crossfade, "clockWipe": .clockWipe, "meniscus": .meniscus, "wind": .wind, "squeeze": .squeeze, "closingGrid": .closingGrid, "risingDust": .risingDust, "displacement": .displacement,
+    "swirl": .swirl, "pixelate": .pixelate
 ]
 
-private func crossing(
-    _ surfaces: SharedSurfaces, _ draw: @escaping @Sendable (_ from: any MTLTexture, _ progress: CGFloat, _ to: any MTLTexture, _ graph: inout PassGraph) throws(RenderingError) -> Void
-) -> Workload<Void> {
+private func crossing(_ transition: some RenderedTransition, on surfaces: SharedSurfaces, reading maps: TransitionMaps) -> Workload<Void> {
     Workload(into: surfaces.output) { step, graph throws(RenderingError) in
-        try draw(surfaces.natural[0], progress[cycling: step], surfaces.natural[1], &graph)
+        try transition.encode(from: surfaces.natural[0], progress: progress[cycling: step], into: surfaces.output, graph: &graph, to: surfaces.natural[1], reading: maps)
     } answer: { step, picture in
         let (from, to) = (try Picture(surfaces.natural[0]).warmth, try Picture(surfaces.natural[1]).warmth)
         return [
@@ -43,43 +30,55 @@ private func crossing(
     }
 }
 
-private func rendered(_ transition: some RenderedTransition, on surfaces: SharedSurfaces) -> Workload<Void> {
-    crossing(surfaces) { from, progress, to, graph throws(RenderingError) in try transition.encode(from: from, progress: progress, into: surfaces.output, graph: &graph, to: to) }
+private func register(
+    _ transition: some RenderedTransition, as name: String = "PictureTransition.encode", _ tags: [String: String],
+    reading maps: @escaping @Sendable (Resolution, any MTLDevice) throws(RenderingError) -> TransitionMaps = { _, _ in TransitionMaps() }
+) {
+    registerMetalWorkload(name, tags: tags) { resolution async throws(RenderingError) in
+        let surfaces = try sharedSurfaces(resolution)
+        return crossing(transition, on: surfaces, reading: try maps(resolution, surfaces.device))
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerTransitions() {
-    transitions.forEach { row in
-        registerMetalWorkload(encodeName(type(of: row.transition)), tags: row.tags) { resolution async throws(RenderingError) in
-            let surfaces = try sharedSurfaces(resolution)
-            return crossing(surfaces) { from, progress, to, graph throws(RenderingError) in try row.transition.encode(from: from, progress: progress, into: surfaces.output, graph: &graph, to: to) }
-        }
+    flats.forEach { preset, transition in register(transition, ["preset": preset]) }
+
+    [UInt32(8), 32].forEach { taps in
+        let presets: KeyValuePairs<String, PictureTransition<FlatGeometry>> = ["zoom": .zoom, "whip": .whip]
+        presets.forEach { preset, transition in register(transition.with { moving in moving.scene.frame.taps = taps }, ["preset": preset, "taps": "\(taps)"]) }
     }
 
-    [CGFloat(16), 40].forEach { radius in
-        registerMetalWorkload("RenderedImageTransition.BokehDissolve.encode", tags: ["radius": "\(Int(radius))"]) { resolution async throws(RenderingError) in
-            rendered(RenderedImageTransition.BokehDissolve(radius: radius), on: try sharedSurfaces(resolution))
-        }
+    [Float(16), 40].forEach { radius in
+        let defocus = PictureTransition<FlatGeometry>.defocus.with { lens in lens.scene.camera.defocus = radius / Float(Resolution.fullHD.height) }
+        register(defocus, ["preset": "defocus", "radius": "\(Int(radius))"])
     }
 
-    registerMetalWorkload("RenderedImageTransition.FlowMorph.encode") { resolution async throws(RenderingError) in
-        let surfaces = try sharedSurfaces(resolution)
-        let motion = try resolution.textures(on: surfaces.device, motionTexture)
-        let confidence = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-        return rendered(RenderedImageTransition.FlowMorph(forward: motion[0], backward: motion[1], confidence: confidence), on: surfaces)
+    [Float(8), 24].forEach { columns in
+        let cards = PictureTransition<effect_transition_prisms>.cards.with { cards in cards.geometry.count = SIMD2(columns, 0) }
+        register(cards, ["preset": "cards", "columns": "\(Int(columns))"])
     }
 
-    registerMetalWorkload("RenderedImageTransition.DepthPush.encode", tags: ["steps": "8"]) { resolution async throws(RenderingError) in
-        let surfaces = try sharedSurfaces(resolution)
-        let depths = try resolution.textures(on: surfaces.device, depthFloatTexture)
-        return rendered(RenderedImageTransition.DepthPush(from: depths[0], to: depths[1], steps: 8), on: surfaces)
+    register(PictureTransition<effect_transition_panels>.foldingScreen, ["preset": "foldingScreen"])
+    register(PictureTransition<effect_transition_page>.pagePeel, ["preset": "pagePeel"])
+    register(GenieTransition(target: region(0.46, 0.08)), as: "GenieTransition.encode", [:])
+    register(ContainerTransition(from: region(0.1, 0.4), to: region(0.35, 0.55)), as: "ContainerTransition.encode", [:])
+
+    register(PictureTransition<effect_transition_morph>.motionMorph, ["preset": "motionMorph"]) { resolution, device throws(RenderingError) in
+        let motion = try resolution.textures(on: device, motionTexture)
+        return TransitionMaps(motion: motion[0], returning: motion[1], confidence: try scalarR16Texture(device: device, width: resolution.width, height: resolution.height, frame: 0))
+    }
+
+    register(PictureTransition<FlatGeometry>.depth.with { push in push.scene.camera.steps = 8 }, ["preset": "depth", "steps": "8"]) { resolution, device throws(RenderingError) in
+        let depths = try resolution.textures(on: device, depthFloatTexture)
+        return TransitionMaps(sourceDepth: depths[0], destinationDepth: depths[1])
     }
 
     [32, 192].forEach { count in
         registerMetalWorkload("ShardTransition.encode", tags: ["shards": "\(count)"]) { resolution async throws(RenderingError) in
             let surfaces = try sharedSurfaces(resolution)
-            return rendered(try await ShardTransition(count: count, seed: 7).prepare(on: surfaces.device), on: surfaces)
+            return crossing(try await ShardTransition(count: count, seed: 7).prepare(on: surfaces.device), on: surfaces, reading: TransitionMaps())
         }
     }
 }

@@ -19,7 +19,7 @@ internal import Testing
         let effect = ColorGradeEffect.Blend(color: .black, opacity: 1).limited(least: 0.25)
         let coverage = Coverage.Raster(mask, pixelExtent: CGRect(x: 1, y: 0, width: 2, height: 1), channel: .green)
         _ = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
-            try effect.encode(source: source, image: nil, coverage: coverage, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+            try effect.encode(EffectTextures(source: source, mask: coverage, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output), into: &graph)
         }.completion()
         let expected = Raster(width: 2, height: 1, values: [SIMD4<Float>(0.75, 0.75, 0.75, 1), SIMD4(0, 0, 0, 1)])
         expectNoDifference(try output.raster(.rgba32).snapped(to: expected, within: 0.002), expected)
