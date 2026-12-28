@@ -280,7 +280,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
                 from graded in IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, frame)))
                 from print in IO.lift(graded.Print)
                 from saved in prints.FoldM(state, (progress, file) => Write(progress, file.Destination, IO.lift(plan.Grade(file).Bind(grade =>
-                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.PrintDensity, file.PrintUnit)))))
+                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.Resolution)))))
                 select saved).Bracket()
                | @catch(Recoverable, error => Failed(state, prints.Map(static file => file.Destination), error));
 

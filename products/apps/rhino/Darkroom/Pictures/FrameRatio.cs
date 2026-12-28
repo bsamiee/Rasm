@@ -28,7 +28,7 @@ internal closed record FrameRatio {
             }
         }
 
-        public RenderSize.Fixed RenderSize => new(Pixels) { Print = Some((Dpi, PrintUnit)) };
+        public RenderSize.Fixed RenderSize => new(Pixels) { Print = Some(new PrintResolution(Dpi, PrintUnit)) };
 
         internal Option<Factor> SheetAspect {
             get {

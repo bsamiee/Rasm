@@ -72,22 +72,33 @@ public closed record RenderView {
         }).OnMainThread;
 }
 
+public sealed record PrintResolution(double PerInch, UnitSystem Unit) {
+    public static PrintResolution Of(RenderSettings settings) => new(settings.ImageDpi, settings.ImageUnitSystem);
+
+    public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Paper(Size pixels)
+        => (PerInch, Unit) switch {
+            ( > 0d and < double.PositiveInfinity, not (UnitSystem.None or UnitSystem.Unset or UnitSystem.CustomUnits))
+                => Some((UnitsNet.Length.FromInches(pixels.Width / PerInch), UnitsNet.Length.FromInches(pixels.Height / PerInch))),
+            _ => None,
+        };
+}
+
 public closed record RenderSize {
     public sealed record Viewport : RenderSize;
     public sealed record Fixed(Size Pixels) : RenderSize {
-        public Option<(double Density, UnitSystem Unit)> Print { get; init; }
+        public Option<PrintResolution> Print { get; init; }
     }
 
     public static RenderSize Of(RenderSettings settings)
         => settings.UseViewportSize
             ? new Viewport()
-            : new Fixed(settings.ImageSize) { Print = Some((settings.ImageDpi, settings.ImageUnitSystem)) };
+            : new Fixed(settings.ImageSize) { Print = Some(PrintResolution.Of(settings)) };
 
     public Step<RenderSettings> Chosen
         => Step.Write<RenderSettings>(settings => IO.lift(() => this switch {
             Viewport => ignore(settings.UseViewportSize = true),
             Fixed { Pixels: var pixels, Print: var print } => ignore((settings.UseViewportSize, settings.ImageSize, settings.ImageDpi, settings.ImageUnitSystem) = (
-                false, pixels, print.Map(static held => held.Density).IfNone(settings.ImageDpi), print.Map(static held => held.Unit).IfNone(settings.ImageUnitSystem))),
+                false, pixels, print.Map(static held => held.PerInch).IfNone(settings.ImageDpi), print.Map(static held => held.Unit).IfNone(settings.ImageUnitSystem))),
         }));
 
     public static Seq<RenderSize> Offered(IEnumerable<Size> presets) => [new Viewport(), .. toSeq(presets).Map<RenderSize>(static size => new Fixed(size))];

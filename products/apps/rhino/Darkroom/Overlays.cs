@@ -31,7 +31,6 @@ using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Render;
-using Rhino.UI;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -250,16 +249,7 @@ internal static class Overlays {
                     RenderSize.Fixed { Pixels: var fixedSize } => fixedSize,
                     RenderSize.Viewport => entry.Region.Of(view, safe).Map(static area => area.Size).IfFail(view),
                 };
-                (double density, UnitSystem unit) = entry.Size is RenderSize.Fixed fixedPrint
-                    ? fixedPrint.Print.IfNone((settings.ImageDpi, settings.ImageUnitSystem))
-                    : (settings.ImageDpi, settings.ImageUnitSystem);
-                double scale = unit is UnitSystem.None or UnitSystem.Unset or UnitSystem.CustomUnits ? 0d : RhinoMath.UnitScale(UnitSystem.Inches, unit);
-                return density is > 0d and < double.PositiveInfinity && scale is > 0d and < double.PositiveInfinity
-                    ? Wording.Write(culture, "Frame.PrintTag", ("w", pixels.Width), ("h", pixels.Height),
-                        ("printW", (pixels.Width * scale / density).ToString("0.0##", culture)),
-                        ("printH", (pixels.Height * scale / density).ToString("0.0##", culture)),
-                        ("unit", Localization.UnitSystemName(unit, capitalize: false, singular: true, abbreviate: true)), ("dpi", density))
-                    : Wording.Write(culture, "Frame.Pixels", ("w", pixels.Width), ("h", pixels.Height));
+                return Wording.PrintSize(pixels, Some(entry.Print.IfNone(() => PrintResolution.Of(settings))), culture);
             }),
             { Plain: true } => Some(Wording.Write(culture, "Picture.AsRhinoMadeIt")),
             _ when workspace.StoppedBanner => workspace.Picture.Stopped.Map(stopped => Wording.Write(culture,

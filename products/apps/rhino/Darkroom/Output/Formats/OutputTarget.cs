@@ -278,26 +278,31 @@ internal closed record OutputTarget {
 
     // --- [PUBLICATION]
 
-    public Fin<StagedFile> Staged(FramePrint print, EffectChain stack, Seq<NamePart> parts = default, Option<double> density = default)
-        => Encoder(print, stack, density, None).Map(encoded => (encoded with { Parts = parts }).Staged(print.Frame));
+    public Fin<StagedFile> Staged(FramePrint print, EffectChain stack, Seq<NamePart> parts = default, Option<PrintResolution> resolution = default)
+        => Encoder(print, stack, resolution).Map(encoded => (encoded with { Parts = parts }).Staged(print.Frame));
 
-    internal Fin<BlobSource> Source(FramePrint print, EffectChain stack, Option<double> density, UnitSystem printUnit)
-        => Encoder(print, stack, density, Some(printUnit)).Map<BlobSource>(encoded => new BlobSource.Writer(stream => encoded.Encode(print.Frame, stream)));
+    internal Fin<BlobSource> Source(FramePrint print, EffectChain stack, PrintResolution resolution)
+        => Encoder(print, stack, Some(resolution)).Map<BlobSource>(encoded => new BlobSource.Writer(stream => encoded.Encode(print.Frame, stream)));
 
-    private Fin<FrameSave.Encoded> Encoder(FramePrint print, EffectChain stack, Option<double> density, Option<UnitSystem> printUnit)
+    private Fin<FrameSave.Encoded> Encoder(FramePrint print, EffectChain stack, Option<PrintResolution> stated)
         => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), FinishingReason.ColorDepth, BitDepth)
            from extension in Extension
            from camera in print.Window.Map(print.Camera.Cropped).IfNone(() => print.Camera)
-           select new FrameSave.Encoded(extension, (_, stream) => Metadata(print.Document, Some(camera), density, printUnit)
-               .Bind(metadata => Write(print, stack, metadata, stream)));
+           select new FrameSave.Encoded(extension, (_, stream) =>
+               from resolution in stated.Match(Some: IO.pure, None: () => Resolution(print.Document))
+               from metadata in Metadata(print.Document, Some(camera), Some(resolution))
+               from written in Write(print, stack, resolution.Paper(print.Camera.Pixels).Map(static paper => paper.Width), metadata, stream)
+               select written);
 
-    private IO<Unit> Write(FramePrint print, EffectChain stack, FileMetadata metadata, Stream stream) {
+    private static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
+
+    private IO<Unit> Write(FramePrint print, EffectChain stack, Option<UnitsNet.Length> width, FileMetadata metadata, Stream stream) {
         IO<Unit> Encode(ImageFile file) => file.Write(metadata, stream);
-        IO<Unit> Picture(Func<PixelFrame, IO<Unit>> encode) => Rendered(print, stack).Bind(encode);
+        IO<Unit> Picture(Func<PixelFrame, IO<Unit>> encode) => Rendered(print, stack, width).Bind(encode);
         IO<Unit> Rasterized(RasterCodec codec) => Picture(pixels => Encode(new ImageFile.Raster(pixels, AlphaChannel == Some(value: true), codec)));
         return this switch {
-            Exr exr => ExrDocument(print, stack, exr).Bind(Encode),
-            Layered layered => TiffDocument(print, stack, layered).Bind(Encode),
+            Exr exr => ExrDocument(print, stack, width, exr).Bind(Encode),
+            Layered layered => TiffDocument(print, stack, width, layered).Bind(Encode),
             Png png => Rasterized(new RasterCodec.Png(Wide: png.Depth == OutputDepth.UInt16)),
             Jpeg jpeg => IO.lift(RasterCodec.Jpeg.Validated(jpeg.Quality, JpegColor.Ratio420)).Bind(Rasterized),
             Bmp => Rasterized(new RasterCodec.Bmp()),
@@ -311,23 +316,20 @@ internal closed record OutputTarget {
         };
     }
 
-    internal static IO<FileMetadata> Metadata(RhinoDoc doc, Option<CameraView> camera = default, Option<double> density = default,
-        Option<UnitSystem> printUnit = default)
+    internal static IO<FileMetadata> Metadata(RhinoDoc doc, Option<CameraView> camera = default, Option<PrintResolution> stated = default)
         => from plugIn in IO.lift(static () => Session.PlugIn)
            from product in IO.lift(static () => Session.Product)
-           from settings in (from dots in density from units in printUnit select (Density: dots, Unit: units)).Map(IO.pure)
-               .IfNone(() => RenderSettingsSource.Read(doc, source => IO.lift(() => (Density: density.IfNone(source.ImageDpi),
-                   Unit: printUnit.IfNone(source.ImageUnitSystem)))))
+           from resolution in stated.Match(Some: IO.pure, None: () => Resolution(doc))
            from created in IO.lift(static () => DarkroomPlugIn.Clock.GetLocalNow())
            from encoded in IO.lift(camera.Traverse(static view => s_camera.Encode(view)
                .Map(static stored => Encoding.UTF8.GetString(stored.Bytes.Span))).As())
            let fields = toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), product.ToString("D", CultureInfo.InvariantCulture)),
-               (nameof(Rhino.Render.RenderSettings.ImageUnitSystem), settings.Unit.ToString())))
-           select new FileMetadata(plugIn.Name, created, settings.Density, encoded.Fold(fields, static (held, view) => held.Add(nameof(CameraView), view)));
+               (nameof(Rhino.Render.RenderSettings.ImageUnitSystem), resolution.Unit.ToString())))
+           select new FileMetadata(plugIn.Name, created, resolution.PerInch, encoded.Fold(fields, static (held, view) => held.Add(nameof(CameraView), view)));
 
     // --- [RENDERING]
 
-    private IO<PixelFrame> Rendered(FramePrint print, EffectChain stack) {
+    private IO<PixelFrame> Rendered(FramePrint print, EffectChain stack, Option<UnitsNet.Length> width) {
         EffectChain grade = UsesGrade ? stack : EffectChain.Empty;
         Option<DisplayDevice> display = this switch {
             GainMap => Some(DisplayDevice.Rec2100PqHdr),
@@ -336,7 +338,7 @@ internal closed record OutputTarget {
             Png or Tiff or Exr or Dng or Layered or Jpeg or Bmp => None,
         };
         bool formed = BitDepth.Levels.IsSome;
-        return from prepared in Prepared(print, formed ? grade : grade.Through(EffectStage.SceneLight), BitDepth, display)
+        return from prepared in Prepared(print, formed ? grade : grade.Through(EffectStage.SceneLight), width, BitDepth, display)
                let graph = prepared.Graph
                from pass in IO.lift(formed ? Formed(graph.Root, graph.Context, grade.Formation) : (graph.Root, graph.Context.Encoding))
                let encoding = display.Map(static held => held.Encoding).IfNone(pass.Encoding)
@@ -344,12 +346,14 @@ internal closed record OutputTarget {
                select pixels;
     }
 
-    private static IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(FramePrint print, EffectChain stack, OutputDepth depth, Option<DisplayDevice> display = default)
+    private static IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(FramePrint print, EffectChain stack, Option<UnitsNet.Length> width, OutputDepth depth,
+        Option<DisplayDevice> display = default)
         => GradeEffect.Definition.Run(Some(print.Document), stack)
             .Bind(run => (run with {
                 Time = print.Time,
                 Camera = print.Camera,
                 PreviousCamera = print.PreviousCamera,
+                PrintWidth = width,
                 Depth = depth,
                 Display = display.IfNone(run.Display)
             }).Prepared(print.Frame));
@@ -374,13 +378,13 @@ internal closed record OutputTarget {
 
     // --- [LAYER_PICTURES]
 
-    internal IO<PixelFrame> Proof(FramePrint print, EffectChain stack, LayerKey key, Option<DifferenceGain> difference = default) {
+    internal IO<PixelFrame> Proof(FramePrint print, EffectChain stack, Option<UnitsNet.Length> width, LayerKey key, Option<DifferenceGain> difference = default) {
         return (this, key) switch {
-            (Exr exr, LayerKey.Beauty or LayerKey.Raw) => Prepared(print, stack.Through(EffectStage.SceneLight), exr.Depth)
+            (Exr exr, LayerKey.Beauty or LayerKey.Raw) => Prepared(print, stack.Through(EffectStage.SceneLight), width, exr.Depth)
                 .Bind(prepared => ExrPicture(print.Window, prepared.Pixels, prepared.Graph, key)),
             (Layered layered, LayerKey.Effect effect) when difference.IsSome =>
                 from gain in IO.lift(difference.ToFin(Fault.Of(FinishingReason.Missing, effect)))
-                from prepared in Prepared(print, stack, layered.Depth)
+                from prepared in Prepared(print, stack, width, layered.Depth)
                 from current in IO.lift(prepared.Graph.Until(effect.Id))
                 from previous in IO.lift(current.Without(effect.Id))
                 from before in IO.lift(Formed(previous.Root, previous.Context, stack.Formation))
@@ -391,7 +395,7 @@ internal closed record OutputTarget {
                 from pixels in Raster(print.Window, prepared.Pixels, pass, ColorEncoding.Srgb)
                 select pixels,
             (Layered layered, LayerKey.Raw or LayerKey.Effect or LayerKey.Stage) =>
-                from prepared in Prepared(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, layered.Depth)
+                from prepared in Prepared(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, width, layered.Depth)
                 let graph = prepared.Graph
                 let formed = layered.Depth.Levels.IsSome
                 let encoding = TiffEncoding(layered, stack.Formation, graph.Start.Display, graph.Start.Encoding)
@@ -399,7 +403,7 @@ internal closed record OutputTarget {
                 from pixels in TiffPicture(print, stack.Formation, prepared.Pixels, row, formed, encoding)
                 select pixels,
             (_, LayerKey.Matte or LayerKey.InverseDepth or LayerKey.Position or LayerKey.Channel) => GuideProof(),
-            _ => Rendered(print, stack),
+            _ => Rendered(print, stack, width),
         };
 
         IO<PixelFrame> GuideProof()
@@ -415,8 +419,8 @@ internal closed record OutputTarget {
                select shown;
     }
 
-    private static IO<Rasm.Imaging.Files.ImageFile> ExrDocument(FramePrint print, EffectChain stack, Exr exr)
-        => from prepared in Prepared(print, stack.Through(EffectStage.SceneLight), exr.Depth)
+    private static IO<Rasm.Imaging.Files.ImageFile> ExrDocument(FramePrint print, EffectChain stack, Option<UnitsNet.Length> width, Exr exr)
+        => from prepared in Prepared(print, stack.Through(EffectStage.SceneLight), width, exr.Depth)
            let graph = prepared.Graph
            let naming = exr.Reader.IfNone(LayerReader.Blender).Naming
            from pictures in exr.IncludedLayers(stack, Some(Seq<RenderChannel>())).MapM(key => ExrPicture(print.Window, prepared.Pixels, graph, key)
@@ -431,8 +435,8 @@ internal closed record OutputTarget {
         => Raster(window, pixels, key is LayerKey.Raw ? new Picture.Frame() : graph.Root.Converted(graph.Context.Encoding, graph.Start.Encoding),
             graph.Start.Encoding);
 
-    private static IO<Rasm.Imaging.Files.ImageFile> TiffDocument(FramePrint print, EffectChain stack, Layered layered)
-        => from prepared in Prepared(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, layered.Depth)
+    private static IO<Rasm.Imaging.Files.ImageFile> TiffDocument(FramePrint print, EffectChain stack, Option<UnitsNet.Length> width, Layered layered)
+        => from prepared in Prepared(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, width, layered.Depth)
            let graph = prepared.Graph
            let display = layered.Depth.Levels.IsSome
            let formation = stack.Formation

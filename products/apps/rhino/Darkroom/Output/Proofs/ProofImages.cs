@@ -46,7 +46,7 @@ internal static class ProofImages {
             detail.IsSome ? KeptSize.Print : KeptSize.Picture, frame => IO.lift(frame.Print).Bind(output => Mapped(print.Output.Proof(output with {
                 Time = output.Time || print.LegacyTime,
                 Window = detail.Map(place => Around(output.Window.IfNone(new Rectangle(Point.Empty, output.Camera.Pixels)), place.At, size, place.Scale)) || output.Window,
-            }, stack, layer, difference), size, difference.IsSome ? None : Mapping(print.Output, layer), exposure))));
+            }, stack, print.PaperWidth, layer, difference), size, difference.IsSome ? None : Mapping(print.Output, layer), exposure))));
 
     private static Rectangle Around(Rectangle sheet, UnitPoint at, SKSizeI shown, double scale) {
         (int left, int width) = Part(sheet.Width, at.Vector.X, shown.Width);

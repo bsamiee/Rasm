@@ -12,6 +12,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
@@ -137,6 +138,15 @@ internal static class Wording {
     public static string FormatSpan(NodaTime.Duration span, CultureInfo culture)
         => span < NodaTime.Duration.FromMinutes(1) ? Write(culture, "Span.UnderMinute")
             : span.ToTimeSpan().Humanize(precision: 2, culture: culture, maxUnit: TimeUnit.Hour, minUnit: TimeUnit.Minute);
+
+    public static string PrintSize(System.Drawing.Size pixels, Option<PrintResolution> print, CultureInfo culture)
+        => (from resolution in print
+            from paper in resolution.Paper(pixels)
+            let scale = RhinoMath.UnitScale(UnitSystem.Inches, resolution.Unit)
+            select Write(culture, "Frame.PrintTag", ("w", pixels.Width), ("h", pixels.Height),
+                ("printW", (paper.Width.Inches.ToDouble() * scale).ToString("0.0##", culture)), ("printH", (paper.Height.Inches.ToDouble() * scale).ToString("0.0##", culture)),
+                ("unit", Rhino.UI.Localization.UnitSystemName(resolution.Unit, capitalize: false, singular: true, abbreviate: true)), ("dpi", resolution.PerInch)))
+            .IfNone(() => Write(culture, "Frame.Pixels", ("w", pixels.Width), ("h", pixels.Height)));
 
     public static string FormatBytes(long bytes, CultureInfo culture) => bytes.Bytes().Humanize(culture);
 

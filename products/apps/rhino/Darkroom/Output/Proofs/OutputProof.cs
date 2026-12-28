@@ -9,6 +9,7 @@ using Rasm.Imaging.Tone;
 using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing.Values;
@@ -80,7 +81,7 @@ internal closed record OutputProof(FilePath Path) {
         internal Option<PixelExtent> Extent => Plane.Bind(static plane => plane.DisplayExtent);
         internal bool Deep => Plane.Exists(static plane => plane.Deep);
     }
-    internal sealed record Inspection(FileStamp Stamp, Option<CameraView> Camera, Option<double> Density, UnitSystem PrintUnit, Seq<Sheet> Sheets) {
+    internal sealed record Inspection(FileStamp Stamp, Option<CameraView> Camera, Option<PrintResolution> Resolution, Seq<Sheet> Sheets) {
         internal Option<PixelExtent> Extent => Sheets.Choose(static sheet => sheet.Extent).Distinct().Strict() is [var only] ? Some(only) : None;
     }
 
@@ -183,7 +184,7 @@ internal closed record OutputProof(FilePath Path) {
                Enum.TryParse(text, out UnitSystem held) ? Some(held) : None)
            from sheets in ProofImages.Read(path, metadata.Fields.ContainsKey(nameof(OutputExport.StMap)), culture)
            from stable in stamp.Check(path)
-           select new Inspection(stamp, camera, metadata.Density, units.IfNone(UnitSystem.Inches),
+           select new Inspection(stamp, camera, metadata.Density.Map(density => new PrintResolution(density, units.IfNone(UnitSystem.Inches))),
                sheets.Map(sheet => sheet with {
                    Image = stamp.Held(path, sheet.Image),
                    Components = sheet.Components.Map(component => (component.Name, stamp.Held(path, component.Image))).Strict(),

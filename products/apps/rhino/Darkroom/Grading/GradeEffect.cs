@@ -32,7 +32,8 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
             commit => Commits.Commit(doc, commit.Name,
                 from prior in Read(doc)
                 from next in IO.lift(commit.Change(prior))
-                from written in prior.Edited(doc, next)
+                from stored in EffectList.Stored<GradeEffect, EffectChain>(doc)
+                from written in Written(doc, stored == Some(next.Stack), prior.ActiveLook == next.ActiveLook, next)
                 select written, redraw, echo: true).Map(unit));
 
     internal static IO<DocumentGrade> Read(RenderSettingsSource target)
@@ -45,8 +46,8 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
 
     internal IO<Unit> Write(RhinoDoc doc) => StackEffect.Write<GradeEffect>(doc, Stack, Selected(ActiveLook));
 
-    private IO<Unit> Edited(RhinoDoc doc, DocumentGrade next)
-        => (Stack == next.Stack, ActiveLook == next.ActiveLook) switch {
+    private static IO<Unit> Written(RhinoDoc doc, bool sameStack, bool sameLook, DocumentGrade next)
+        => (sameStack, sameLook) switch {
             (true, true) => unitIO,
             (true, false) => RenderSettingsSource.Edit(doc, Selected(next.ActiveLook)),
             (false, true) => StackEffect.Write<GradeEffect>(doc, next.Stack),

@@ -21,7 +21,6 @@ using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using Rasm.Skia;
 using Rasm.Storage.Files;
-using Rhino.UI;
 using Rhino;
 using SkiaSharp;
 
@@ -74,7 +73,7 @@ internal static class ProofRows {
 
         return workspace.Delivery.Plan.Map(plan => (Plan: plan, Prints: proof.Prints(plan))).Filter(static shown => !shown.Prints.IsEmpty).Match(
             Some: shown => {
-                double finest = shown.Prints.Choose(static print => print.PrintDensity).Max(0d);
+                double finest = shown.Prints.Map(static print => print.Resolution.PerInch).Max(0d);
                 return Seq<Row<Workspace>>(
                     Row.Show<Workspace>(nameof(OutputProof.Beside), _ => new View.Flex(PhysicalAxis.Vertical, [
                         new View.Text(Wording.Write(culture, "Files.Proof.Compared", ("count", shown.Prints.Count))) {
@@ -91,7 +90,7 @@ internal static class ProofRows {
                             PanelLayout.Button(Word("Pill.Done"), Some(OutputProof.Close(doc)))) { Gap = Gap.Inner },
                     ]) { Gap = Gap.Inner }),
                     Row.Show<Workspace>(nameof(OutputProof.Beside.Files), _ => new View.Flex(PhysicalAxis.Horizontal,
-                        shown.Prints.Map(print => Compared(shown.Plan, print, print.PrintDensity.Map(density => finest / density).IfNone(1d)))) {
+                        shown.Prints.Map(print => Compared(shown.Plan, print, print.Resolution.PerInch is > 0d and var own ? finest / own : 1d))) {
                         Gap = Gap.Group,
                     }.Grown()));
             },
@@ -241,7 +240,7 @@ internal static class ProofRows {
         => proof.Result.Match(
             Succ: file => Header(workspace, proof.Path, Located(workspace, proof), culture, string.Join(" · ", [
                 Wording.Write(culture, "Files.FromFolder", ("folder", proof.Path.Folder.To())),
-                .. OpenedExtent(workspace, proof, file).Map(size => PrintDescription(size.Width, size.Height, file.Density, file.PrintUnit, culture)).ToSeq(),
+                .. OpenedExtent(workspace, proof, file).Map(size => Wording.PrintSize(new(size.Width, size.Height), file.Resolution, culture)).ToSeq(),
             ]), file.Camera.Map<View>(camera => PanelLayout.Button(Wording.Write(culture, "Files.RestoreCamera"),
                 CameraNavigation.Start(workspace.Document, "Files.RestoreCamera", ViewRows.Stand(workspace.Document, camera)))), opened: true)
                 .Cons(OpenedLayers(workspace, proof, file, culture)),
@@ -341,14 +340,5 @@ internal static class ProofRows {
                 stops => Wording.Write(culture, "Files.Proof.Stops", ("stops", stops.ToString("+0;-0;0", culture))), apply)] : [];
 
     internal static Option<string> PrintDescription(PlannedFile.Print print, CultureInfo culture)
-        => print.Extent.Map(size => PrintDescription(size.Width, size.Height, print.PrintDensity, print.PrintUnit, culture));
-
-    private static string PrintDescription(int width, int height, Option<double> density, UnitSystem unit, CultureInfo culture) {
-        double scale = unit is UnitSystem.None or UnitSystem.Unset or UnitSystem.CustomUnits ? 0d : RhinoMath.UnitScale(UnitSystem.Inches, unit);
-        return density.Filter(static dpi => dpi is > 0d and < double.PositiveInfinity).Filter(_ => scale is > 0d and < double.PositiveInfinity)
-            .Map(dpi => Wording.Write(culture, "Frame.PrintTag", ("w", width), ("h", height),
-                ("printW", (width * scale / dpi).ToString("0.0##", culture)), ("printH", (height * scale / dpi).ToString("0.0##", culture)),
-                ("unit", Localization.UnitSystemName(unit, capitalize: false, singular: true, abbreviate: true)), ("dpi", dpi)))
-            .IfNone(() => Wording.Write(culture, "Frame.Pixels", ("w", width), ("h", height)));
-    }
+        => print.Extent.Map(size => Wording.PrintSize(new(size.Width, size.Height), Some(print.Resolution), culture));
 }

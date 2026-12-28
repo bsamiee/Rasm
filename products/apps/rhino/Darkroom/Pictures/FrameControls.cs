@@ -21,11 +21,11 @@ internal static class FrameControls {
         Seq<FrameRatio> ratios = [new FrameRatio.Whole(), new FrameRatio.Crop(), FrameRatio.ThreeTwo, FrameRatio.SixteenNine, FrameRatio.TwoOne, FrameRatio.Square];
         string safe = Wording.Write(culture, "Frame.Safe");
         RenderSize chosen = workspace.Now.Size;
-        Option<(double Density, UnitSystem Unit)> print = chosen is RenderSize.Fixed fixedSize ? fixedSize.Print : None;
+        Option<PrintResolution> print = workspace.Now.Print;
         bool metric = FrameRatio.RegionOf(culture).IsMetric;
         Seq<FrameRatio.Paper> papers = toSeq(SheetSize.Standard.Items.OrderBy(paper => paper.Convention == DraftingConvention.Iso != metric))
             .Bind(paper => toSeq(SheetOrientation.Items).Map(orientation => print.Match(
-                Some: held => new FrameRatio.Paper(paper, orientation, held.Density),
+                Some: held => new FrameRatio.Paper(paper, orientation, held.PerInch),
                 None: () => new FrameRatio.Paper(paper, orientation))));
         string Name(FrameRatio ratio)
             => ratio switch {
@@ -46,7 +46,7 @@ internal static class FrameControls {
         IO<Unit> Choose(Workspace held, FrameRatio ratio)
             => (ratio, held.Now.Size) switch {
                 (FrameRatio.Paper paper, RenderSize.Fixed current) when current.Print.IsSome
-                    => Sized(held, paper.RenderSize with { Print = current.Print.Map(value => (paper.Dpi, value.Unit)) }, culture),
+                    => Sized(held, paper.RenderSize with { Print = current.Print.Map(value => value with { PerInch = paper.Dpi }) }, culture),
                 (FrameRatio.Paper paper, _) => Sized(held, paper.RenderSize, culture),
                 (FrameRatio.Crop, _) => unitIO,
                 (_, RenderSize.Fixed current) => Sized(held, current with { Pixels = FrameRatio.Extent(current.Pixels.Width, ratio.AspectAt(view)) }, culture),
@@ -75,20 +75,20 @@ internal static class FrameControls {
                 Emphasis = chosen is RenderSize.Viewport ? Emphasis.Primary : Emphasis.Standard,
             }) + sizes, state),
             .. chosen is RenderSize.Fixed fixedOutput ? Seq<Row<Workspace>>(Row.Run<Workspace>(
-                print.Map(held => Wording.Write(culture, "Frame.DensityValue", ("density", held.Density)))
+                print.Map(held => Wording.Write(culture, "Frame.DensityValue", ("density", held.PerInch)))
                     .IfNone(() => Wording.Write(culture, "Frame.Density")), held =>
-                from defaults in RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => (settings.ImageDpi, settings.ImageUnitSystem)))
+                from defaults in RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => PrintResolution.Of(settings)))
                 let density = print.IfNone(defaults)
                 from changed in new ValueDialog<double>(LocalText.Of(Wording.Write(culture, "Frame.Density")),
-                    new ValueKind<double>.Number(Scale.Free.Above(1d))) { Initial = Some(density.Density) }.Ask(Some(held.Document))
+                    new ValueKind<double>.Number(Scale.Free.Above(1d))) { Initial = Some(density.PerInch) }.Ask(Some(held.Document))
                 from sized in frame.Ratio is FrameRatio.Paper paper ? Choose(held, paper with { Dpi = changed })
-                    : Sized(held, fixedOutput with { Print = Some((changed, density.Unit)) }, culture)
+                    : Sized(held, fixedOutput with { Print = Some(density with { PerInch = changed }) }, culture)
                 select unit),
                 Overlays.MenuFor(new Key.Named(nameof(UnitSystem)), print.Map(value => UnitName(value.Unit)).IfNone(() => Wording.Write(culture, "Frame.PrintUnits")),
                     Seq(UnitSystem.Inches, UnitSystem.Centimeters).Map<Row<Workspace>>(unit =>
                         Row.Run<Workspace>(UnitName(unit), held =>
-                            RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => settings.ImageDpi))
-                                .Bind(defaults => Sized(held, fixedOutput with { Print = Some((print.Map(static value => value.Density).IfNone(defaults), unit)) }, culture))) with {
+                            RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => PrintResolution.Of(settings)))
+                                .Bind(defaults => Sized(held, fixedOutput with { Print = Some(print.IfNone(defaults) with { Unit = unit }) }, culture))) with {
                             Emphasis = print.Exists(value => value.Unit == unit) ? Emphasis.Primary : Emphasis.Standard,
                         }), state)) : [],
             Row.Change<Workspace>(safe, held => held.Tooled(Some<PictureTool>(frame with { SafeFrames = !frame.SafeFrames }))) with {

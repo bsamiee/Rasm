@@ -51,8 +51,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
     public bool Active { get; init; } = true;
     public RenderSize Size { get; init; } = new RenderSize.Viewport();
     [JsonIgnore]
-    public Option<double> PrintDensity => Size is RenderSize.Fixed fixedSize
-        ? fixedSize.Print.Map(static print => print.Density).Filter(static density => density is > 0d and < double.PositiveInfinity) : None;
+    public Option<PrintResolution> Print => Size is RenderSize.Fixed { Print: var print } ? print : None;
     public RenderRegion Region { get; init; } = new RenderRegion.Full();
     public double Overscan { get; init; }
     public Option<Clay> Clay { get; init; }

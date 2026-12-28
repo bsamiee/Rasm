@@ -86,7 +86,9 @@ public sealed class OutputTests(Fixtures fixtures) {
         FilePath earlier = FilePath.From(await fixtures.PathAsync(Path.GetFileName(lens.To()))).ThrowIfFail();
         OutputCapture capture = OutputCapture.Default with { Targets = [new OutputTarget.Exr(OutputDepth.Float32)] };
         DeliveryPlan plan = new([
-            new PlannedFile.Print(new KeptGeneration(Guid.NewGuid(), SequenceNumber.MinValue, 1L, DateTime.UnixEpoch), capture.Targets[0], print, 2048),
+            new PlannedFile.Print(new KeptGeneration(Guid.NewGuid(), SequenceNumber.MinValue, 1L, DateTime.UnixEpoch), capture.Targets[0], print, 2048) {
+                Resolution = new(300d, UnitSystem.Millimeters),
+            },
             new PlannedFile.Auxiliary(new OutputExport.StMap(), lens, 1024),
         ], 8192, print.Folder) {
             Key = Guid.NewGuid(),

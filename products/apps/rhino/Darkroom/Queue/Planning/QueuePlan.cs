@@ -105,7 +105,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
         Option<DocumentStamp> stamp = Optional(retention).Map(static held => held.Stamp);
         IO<Unit> Record(KeptGeneration kept) => retention?.Record(kept) ?? unitIO;
         IO<Seq<StagedFile>> Files(FramePrint print)
-            => IO.lift(parts.Traverse(part => part.Target.Staged(print, stack, part.Parts, entry.PrintDensity)).As());
+            => IO.lift(parts.Traverse(part => part.Target.Staged(print, stack, part.Parts, entry.Print)).As());
         IO<Option<Guid>> Attempt(Retention held, RenderMoment moment, Option<CameraView> opening)
             => IO.lift((moment.Camera || opening).Traverse(camera => held.Attempt(entry.Id, frozen, camera)).As());
         IO<Option<Seq<StagedFile>>> RecoveredFiles(Retention held, RenderMoment moment, Option<CameraView> opening)
@@ -116,7 +116,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
                        (from frame in use(KeptFrames.Find(doc, generation, KeptSize.Print)
                            .Bind(found => IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, generation)))))
                         from print in IO.lift(frame.Print)
-                        from staged in IO.lift(part.Target.Staged(print, stack, part.Parts, entry.PrintDensity))
+                        from staged in IO.lift(part.Target.Staged(print, stack, part.Parts, entry.Print))
                         from written in staged.Write(path)
                         select written).Bracket())).Strict())).As()
                select recovered;
