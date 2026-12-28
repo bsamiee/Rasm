@@ -43,7 +43,7 @@
                 "reach": 0.022,
                 "tooling": 0.22
             },
-            { "stage": "material_paint", "base": "limewash", "coats": { "primer": { "pigments": { "colorants": [{ "name": "lime", "share": 0.4 }] } }, "color": { "pigments": { "colorants": [{ "name": "lime", "share": 0.4 }] } } } }
+            { "stage": "material_paint", "base": "worn_limewash" }
         ]
     },
     {
@@ -112,11 +112,11 @@
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.832, 0.306], "joint": [0.004, 0.006], "depth": 0.012, "cell": "running", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "sandstone",
-                "quarry": [2.0, 2.1, 1.0],
                 "minerals": { "quartz": { "body": { "color": [0.557, 0.488, 0.42] } }, "iron": { "body": { "color": [0.265, 0.233, 0.2] } }, "clay": { "body": { "color": [0.318, 0.279, 0.24] } }, "feldspar": { "body": { "color": [0.795, 0.698, 0.6] } } },
-                "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
+                "strata": { "sand": { "content": [0.24, 0.07, 0.18] } },
+                "slabs": { "place": [2.0, 2.1, 1.0] }
             },
             { "stage": "material_dressing", "base": "pointed", "blows": [{ "share": 2.0, "size": 0.018, "least": 0.6, "depth": 0.28, "spread": 0.6, "easing": 0.8, "stretch": 1.85, "turn": 0.35, "ridge": 0.0002, "seed": 7 }], "lay": 0.5, "reference": 0.0, "bruising": 0.4 },
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.2, 0.18, 0.15] } } }, "joint": { "recess": 0.008 } }

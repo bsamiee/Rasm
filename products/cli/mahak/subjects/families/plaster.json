@@ -42,7 +42,7 @@
         "reference": "Cracked Concrete Wall_Poly Haven",
         "formed": [
             { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.571, 0.495, 0.39] } } } } } },
-            { "stage": "material_paint", "base": "peeling_plaster", "coats": { "color": { "film": { "thickness": 0.0018 } } } },
+            { "stage": "material_paint", "base": "flaking_limewash" },
             { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.2, "length": 0.3, "aperture": 0.0015, "share": 0.5 } }
         ]
     },
