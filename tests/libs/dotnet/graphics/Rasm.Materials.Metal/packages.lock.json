@@ -292,7 +292,6 @@
           "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
           "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
-          "NodaTime": "[3.3.7, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
           "Rasm.Geometry": "[0.1.0, )",

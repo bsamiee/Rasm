@@ -1,18 +1,14 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
-using Rasm.Metal.Commands;
-using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
-namespace Rasm.Materials.Metal;
+namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,41 +19,36 @@ internal readonly record struct PictureKey(string Path, bool Color, DateTime Wri
     };
 }
 
-internal sealed class MaterialPictures(Seq<PictureKey> order, HashMap<PictureKey, TextureLease> leases) : IDisposable {
-    internal ImmutableArray<nint> Handles { get; } = [.. order.Map(key => (nint)leases[key].Texture.Handle)];
+internal sealed class MaterialPictures(Seq<PictureKey> order, HashMap<PictureKey, SurfaceTexture> textures) : IDisposable {
+    [Description("One for each picture of the design, in its order")]
+    internal Seq<SurfaceTexture> Textures => order.Map(key => textures[key]);
 
-    internal static IO<MaterialPictures> Of(MaterialDesign design, TexturePool textures, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<MaterialPictures> known)
+    internal static IO<MaterialPictures> Of(MaterialDesign design, MaterialLibrary library, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<MaterialPictures> known)
         => (from shown in IO.lift(() => design.Images.Map(static image => (Key: PictureKey.Of(image), Image: image)).Strict())
-            from leases in shown.DistinctBy(static row => row.Key).MapM(row => use(known.Choose(held => held.Lease(row.Key)).Head.Match(
+            from textures in shown.DistinctBy(static row => row.Key).MapM(row => use(known.Choose(held => held.Texture(row.Key)).Head.Match(
                 Some: IO.pure,
-                None: () => row.Image.Picture.Match(Some: IO.pure, None: () => opened(row.Image)).Bind(frame => IO.lift(() => Filled(textures, frame, row.Image.Color)))))
-                .Map(lease => (row.Key, lease)))
-            select new MaterialPictures(shown.Map(static row => row.Key).Strict(), toHashMap(leases))).BracketFail();
-
-    private static Fin<TextureLease> Filled(TexturePool textures, PixelFrame frame, bool color) {
-        PixelFrame read = color || frame.Content is PixelContent.Values ? frame : frame.As(new PixelContent.Values());
-        return textures.Leased(read, read.Content.Encoding.Map(static _ => ColorEncoding.LinearSrgb));
-    }
+                None: () => row.Image.Picture.Match(Some: IO.pure, None: () => opened(row.Image)).Bind(frame =>
+                    library.Texture(row.Image.Color || frame.Content is PixelContent.Values ? frame : frame.As(new PixelContent.Values())))))
+                .Map(texture => (row.Key, texture)))
+            select new MaterialPictures(shown.Map(static row => row.Key).Strict(), toHashMap(textures))).BracketFail();
 
     internal bool Shows(MaterialDesign design) => design.Images.Map(PictureKey.Of) == order;
 
-    private Option<TextureLease> Lease(PictureKey key) => leases.Find(key).Bind(static lease => lease.Retain());
+    private Option<SurfaceTexture> Texture(PictureKey key) => textures.Find(key).Bind(static texture => texture.Retain());
 
-    internal Unit UsedBy(GpuCommands commands) => leases.Values.AsIterable().Iter(lease => ignore(lease.UsedBy(commands)));
+    internal Unit Detached() => textures.Values.AsIterable().Iter(static texture => ignore(texture.Detached()));
 
-    internal Unit Detached() => leases.Values.AsIterable().Iter(static lease => ignore(lease.Detached()));
-
-    public void Dispose() => ignore(leases.Values.AsIterable().Iter(static lease => lease.Dispose()));
+    public void Dispose() => ignore(textures.Values.AsIterable().Iter(static texture => texture.Dispose()));
 }
 
-[Description("A design compiled for one device. Any number of domains are formed from it, at once if asked")]
+[Description("A design compiled for one library. Any number of domains are formed from it, at once if asked")]
 public sealed unsafe class MaterialProgram : IDisposable {
     internal delegate material_status ProgramCall(material_program* program, material_error** error);
 
     private readonly Func<MaterialImage, IO<PixelFrame>> _opened;
 
     internal NativeResource Native { get; }
-    internal MetalMaterials Library { get; }
+    internal MaterialLibrary Library { get; }
     internal MaterialPictures Pictures { get; }
 
     public MaterialDesign Design { get; }
@@ -65,10 +56,10 @@ public sealed unsafe class MaterialProgram : IDisposable {
     [Description("Width at which the material shows itself")]
     public UnitsNet.Length Width { get; }
 
-    private MaterialProgram(nint program, MetalMaterials library, MaterialDesign design, MaterialPictures pictures, Func<MaterialImage, IO<PixelFrame>> opened) {
+    private MaterialProgram(nint program, MaterialLibrary library, MaterialDesign design, MaterialPictures pictures, Func<MaterialImage, IO<PixelFrame>> opened) {
         (Library, Design, Pictures, _opened) = (library, design, pictures, opened);
         Native = new NativeResource(program, address => {
-            MetalMaterials.Interface->program_destroy((material_program*)address);
+            library.Table->program_destroy((material_program*)address);
             pictures.Dispose();
         }, library.Native);
         Width = UnitsNet.Length.FromMeters(Usual.placement.texel);
@@ -78,15 +69,15 @@ public sealed unsafe class MaterialProgram : IDisposable {
 
     // --- [COMPILATION]
 
-    internal static IO<MaterialProgram> Compiled(MetalMaterials library, MaterialDesign design, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<MaterialPictures> known)
+    internal static IO<MaterialProgram> Compiled(MaterialLibrary library, MaterialDesign design, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<MaterialPictures> known)
         => (from own in IO.lift(design.Under(library))
             from held in IO.lift(own.Bound)
-            from renderer in library.Renderer
-            from pictures in use(MaterialPictures.Of(own, renderer.Textures, opened, known))
+            from pictures in use(MaterialPictures.Of(own, library, opened, known))
             from program in MaterialLibrary.Apart(_ => held.Retained(() => library.Created((_, error) => {
+                using PinnedMemory pins = new();
+                nint[] textures = [.. pictures.Textures.Map(texture => (nint)library.Address(texture, pins))];
                 material_program* made = null;
-                fixed (nint* textures = pictures.Handles.AsSpan())
-                    return (MetalMaterials.Interface->design_compile(held.Native, (void**)textures, (nuint)pictures.Handles.Length, null, &made, error), (nint)made);
+                return (library.Table->design_compile(held.Native, (void**)pins.Of<nint>(textures), (nuint)textures.Length, null, &made, error), (nint)made);
             }, own.Steps.Map(static step => step.Place), made => new MaterialProgram(made, library, own, pictures, opened))))
             select program).BracketFail();
 
@@ -105,7 +96,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
     internal material_domain Usual => Domain(UnitsNet.Length.Zero, PixelExtent.Validated(1, 1).ThrowIfFail());
 
     internal material_domain Domain(UnitsNet.Length width, PixelExtent extent)
-        => Native.Retained(address => MetalMaterials.Interface->program_domain_read((material_program*)address, (float)width.Meters, (uint)extent.Width, (uint)extent.Height));
+        => Native.Retained(address => Library.Table->program_domain_read((material_program*)address, (float)width.Meters, (uint)extent.Width, (uint)extent.Height));
 
     [Description("Plans a domain and forms nothing yet. Memory is a share of what is free, a quarter where it is 0")]
     public IO<MaterialRaster> Raster(MaterialDomain domain, float memory = 0f, WorkPace? pace = null) => MaterialRaster.Of(this, domain, memory, pace ?? WorkPace.Shared);
@@ -131,12 +122,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
             return Called((program, error) => {
                 fixed (Vector3* points = metersInMaterial.Span)
                 fixed (Vector4* sampled = values)
-                    return MetalMaterials.Interface->program_sample(program, points, (nuint)values.Length, (float)footprint.Meters, property, sampled, error);
+                    return Library.Table->program_sample(program, points, (nuint)values.Length, (float)footprint.Meters, property, sampled, error);
             }, property).Map(_ => ImmutableCollectionsMarshal.AsImmutableArray(values));
         });
-
-    // --- [TEXTURES]
-
-    internal static TextureShape Shape(PixelExtent extent, int lanes)
-        => new(extent, lanes switch { 1 => MTLPixelFormat.R32Float, 2 => MTLPixelFormat.RG32Float, _ => MTLPixelFormat.RGBA32Float }, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite);
 }

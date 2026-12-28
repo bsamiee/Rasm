@@ -7,6 +7,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
@@ -89,7 +90,7 @@ public sealed class MaterialPainter : ISurfacePainter {
         => appearance is MaterialFinish finish
             ? (from design in DesignMaterial.Resolve(finish.Design, _document)
                from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
-               from stated in Stated(prior => Some(new Subject(design, MaterialForming.Repeat(finish, extent), finish.Projected(finish.Formed), surfaces) { Translucent = prior.Exists(static held => held.Translucent) }))
+               from stated in Stated(prior => Some(new Subject(design, DesignMaps.Repeat(finish, extent), finish.Projected(finish.Formed), surfaces) { Translucent = prior.Exists(static held => held.Translucent) }))
                select surfaces.Rows.Filter(static row => !IsDrawn(row)).Strict())
             : Clear.Map(_ => surfaces.Rows);
 
@@ -236,7 +237,7 @@ public sealed class MaterialPainter : ISurfacePainter {
            from places in Leased(textures, extent, MTLPixelFormat.RGBA32Float)
            from steps in Leased(textures, extent, MTLPixelFormat.RGBA16Float)
            from read in snapshot.Read((pixels.Location, spacing, places.Texture, steps.Texture))
-           select new Sample(pixels, extent, spacing, new MaterialPoints(places.Texture, steps.Texture) { Spacing = spacing, Contents = (snapshot.Generation << 3) | (uint)spacing });
+           select new Sample(pixels, extent, spacing, new MaterialPoints(new MetalTexture(places), new MetalTexture(steps)) { Spacing = spacing, Contents = (snapshot.Generation << 3) | (uint)spacing });
 
     private static IO<TextureLease> Leased(TexturePool textures, PixelExtent extent, MTLPixelFormat format)
         => use(IO.lift(() => textures.Leased(new TextureShape(extent, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite))));
@@ -251,7 +252,7 @@ public sealed class MaterialPainter : ISurfacePainter {
         => from lanes in _varying.ValueIO
            from targets in toSeq(lanes.Chunk(Lanes)).Strict().MapM(four => Leased(former.Textures, sample.Extent, MTLPixelFormat.RGBA16Float).Map(lease => (Lanes: toSeq(four).Strict(), Lease: lease)))
            from started in IO.lift(_clock.GetTimestamp)
-           from view in former.Sampler.Write(sample.Points, targets.Map(static target => new MaterialPlane(target.Lease.Texture, target.Lanes)).Strict())
+           from view in former.Sampler.Write(sample.Points, targets.Map(static target => new MaterialPlane(new MetalTexture(target.Lease), target.Lanes)).Strict())
            from rated in _secondsPerPoint.SwapIO(_ => Some(_clock.GetElapsedTime(started).TotalSeconds / ((double)sample.Extent.Width * sample.Extent.Height)))
            let varying = s_lit.Filter(lane => Varies(view.Measure, lane)).Take(MostMaps * Lanes).ToFrozenSet()
            from maps in IO.lift(() => targets.Filter(target => target.Lanes.Exists(varying.Contains)).Take(MostMaps)

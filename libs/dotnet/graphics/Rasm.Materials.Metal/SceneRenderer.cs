@@ -13,6 +13,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
 using Rasm.Materials.Interchange;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
