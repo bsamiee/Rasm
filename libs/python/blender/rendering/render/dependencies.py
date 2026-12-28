@@ -373,7 +373,7 @@ def _image(image: bpy.types.Image, /) -> Outcome[_Content]:
 # --- [NUMBERS]
 
 
-def _numbers[T: BpyStruct](items: bpy.types.bpy_prop_collection[T], *names: str) -> Iterator[Numbers]:
+def _numbers[T: BpyStruct](items: "bpy.types.bpy_prop_collection[T]", *names: str) -> Iterator[Numbers]:
     """Copies each numeric member of every item at once, those of the names alone when given, without what an editor selects or hides."""
     for prop in items[0].bl_rna.properties if len(items) else ():
         if type(prop) in DTYPES and (prop.identifier in names if names else not prop.identifier.startswith(("hide", "select"))):
