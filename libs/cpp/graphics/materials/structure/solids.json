@@ -109,6 +109,7 @@
         },
         "crackle_glass": { "matrix": "green_glass", "inclusions": ["drawn_seeds", "stones"], "clefts": ["quenched"], "faces": ["cast", "wavy"], "cords": { "height": 0.0001, "width": 0.012 }, "thickness": 0.022 },
         "jade": {
+            "synonyms": ["nephrite", "jadeite"],
             "matrix": { "absorption": [48.0, 14.0, 34.0], "scattering": [420.0, 480.0, 540.0], "ior": 1.62 },
             "zoning": {
                 "layers": {
@@ -133,6 +134,7 @@
             "thickness": 0.014
         },
         "alabaster": {
+            "synonyms": ["gypsum alabaster"],
             "matrix": { "absorption": [0.16, 0.34, 1.36], "scattering": [260.0, 290.0, 330.0], "ior": 1.523 },
             "zoning": {
                 "layers": {
@@ -182,6 +184,6 @@
             "faces": [{ "base": "buffed" }, { "base": "buffed" }],
             "thickness": 0.018
         },
-        "fluted_onyx": { "base": "onyx", "faces": [{ "base": "fluted", "roughness": 0.16 }, "sandblasted"] }
+        "fluted_onyx": { "synonyms": ["ribbed onyx", "onyx marble"], "base": "onyx", "faces": [{ "base": "fluted", "roughness": 0.16 }, "sandblasted"] }
     }
 }

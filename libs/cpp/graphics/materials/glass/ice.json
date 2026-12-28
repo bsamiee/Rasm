@@ -70,6 +70,7 @@
             "thickness": 0.8
         },
         "clear_ice": {
+            "synonyms": ["clear ice block", "sculpture ice"],
             "matrix": "ice",
             "zoning": { "second": "white_ice", "share": 0.012, "skin": 0.05, "onset": 0.04, "clouding": 1.2, "cloud": 0.05, "stretch": -0.6, "hurst": 0.6 },
             "inclusions": [{ "content": 0.002, "diameter": 0.0022, "spread": 1.2, "shallowest": 0.2, "deepest": 0.9, "clustering": 1.8, "cluster": 0.05 }],
@@ -128,6 +129,7 @@
         },
         "snow_ice": { "matrix": "ice", "zoning": { "second": "white_ice", "share": 0.05, "clouding": 1.4, "cloud": 0.05, "stretch": 4.0, "hurst": 0.6 }, "faces": [{ "swell": { "height": 0.0012, "width": 0.06 }, "roughness": 0.09 }, { "swell": { "height": 0.002, "width": 0.2 } }], "thickness": 0.3 },
         "glacier_ice": {
+            "synonyms": ["blue ice"],
             "matrix": "ice",
             "zoning": {
                 "layers": {

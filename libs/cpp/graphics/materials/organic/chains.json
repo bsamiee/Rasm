@@ -1,260 +1,577 @@
 {
     "chains": {
-        "beeswax": { "synonyms": ["honeycomb wax"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "beeswax" }] },
-        "paraffin_wax": { "synonyms": ["candle wax"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "paraffin" }] },
-        "soap": { "synonyms": ["bar soap"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "soap" }] },
-        "jade": { "synonyms": ["nephrite", "jadeite"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "jade" }] },
-        "alabaster": { "synonyms": ["gypsum alabaster"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "alabaster" }] },
-        "fluted_onyx": { "synonyms": ["ribbed onyx", "onyx marble"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "fluted_onyx" }] },
-        "amber": { "synonyms": ["clear amber", "fossil resin"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "amber" }] },
-        "milky_amber": { "synonyms": ["bastard amber", "butterscotch amber"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "amber_milky" }] },
-        "bone": { "synonyms": ["polished bone"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "bone" }] },
-        "horn": { "synonyms": ["buffalo horn"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "horn" }] },
-        "honey": { "synonyms": ["liquid honey"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "honey" }] },
-        "set_honey": { "synonyms": ["creamed honey", "crystallized honey"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "honey_set" }] },
-        "cast_resin": { "synonyms": ["casting resin"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "resin" }] },
-        "apple_flesh": { "synonyms": ["cut apple"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "apple_flesh" }] },
-        "potato_flesh": { "synonyms": ["cut potato"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "potato_flesh" }] },
         "abalone_shell": {
-            "synonyms": ["mother of pearl", "paua"],
+            "synonyms": [
+                "mother of pearl",
+                "paua"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_solid", "base": "mother_of_pearl" },
-                { "stage": "material_nacre", "base": "abalone" }
+                {
+                    "stage": "material_solid",
+                    "base": "mother_of_pearl"
+                },
+                {
+                    "stage": "material_nacre",
+                    "base": "abalone"
+                }
             ]
         },
         "black_lip_shell": {
-            "synonyms": ["black mother of pearl"],
+            "synonyms": [
+                "black mother of pearl"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_solid", "base": "mother_of_pearl" },
-                { "stage": "material_nacre", "base": "black_lip" }
+                {
+                    "stage": "material_solid",
+                    "base": "mother_of_pearl"
+                },
+                {
+                    "stage": "material_nacre",
+                    "base": "black_lip"
+                }
             ]
         },
         "winged_oyster_shell": {
-            "synonyms": ["mabe shell"],
+            "synonyms": [
+                "mabe shell"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_solid", "base": "mother_of_pearl" },
-                { "stage": "material_nacre", "base": "winged_oyster" }
+                {
+                    "stage": "material_solid",
+                    "base": "mother_of_pearl"
+                },
+                {
+                    "stage": "material_nacre",
+                    "base": "winged_oyster"
+                }
             ]
         },
         "akoya_pearl": {
-            "synonyms": ["white pearl"],
+            "synonyms": [
+                "white pearl"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_solid", "base": "pearl" },
-                { "stage": "material_nacre", "base": "akoya" }
+                {
+                    "stage": "material_solid",
+                    "base": "pearl"
+                },
+                {
+                    "stage": "material_nacre",
+                    "base": "akoya"
+                }
             ]
         },
         "winter_akoya_pearl": {
-            "synonyms": ["winter harvest pearl"],
+            "synonyms": [
+                "winter harvest pearl"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_solid", "base": "pearl" },
-                { "stage": "material_nacre", "base": "akoya_winter" }
+                {
+                    "stage": "material_solid",
+                    "base": "pearl"
+                },
+                {
+                    "stage": "material_nacre",
+                    "base": "akoya_winter"
+                }
             ]
         },
         "tahitian_pearl": {
-            "synonyms": ["black pearl"],
+            "synonyms": [
+                "black pearl"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_solid", "base": "pearl_dark" },
-                { "stage": "material_nacre", "base": "tahitian" }
+                {
+                    "stage": "material_solid",
+                    "base": "pearl_dark"
+                },
+                {
+                    "stage": "material_nacre",
+                    "base": "tahitian"
+                }
             ]
         },
         "aniline_leather": {
-            "synonyms": ["full-grain aniline"],
+            "synonyms": [
+                "full-grain aniline"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "calf" },
-                { "stage": "material_dye", "base": "cognac" },
-                { "stage": "material_currying", "base": "fatliquor" }
+                {
+                    "stage": "material_hide",
+                    "base": "calf"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "cognac"
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "fatliquor"
+                }
             ]
         },
         "vegetable_tanned_leather": {
-            "synonyms": ["veg tan", "saddle leather"],
+            "synonyms": [
+                "veg tan",
+                "saddle leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "bull_shoulder" },
-                { "stage": "material_currying", "base": "fatliquor" },
-                { "stage": "material_leather_wear", "base": "rained" }
+                {
+                    "stage": "material_hide",
+                    "base": "bull_shoulder"
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "fatliquor"
+                },
+                {
+                    "stage": "material_leather_wear",
+                    "base": "rained"
+                }
             ]
         },
         "waxed_leather": {
-            "synonyms": ["wax pull-up"],
+            "synonyms": [
+                "wax pull-up"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "calf" },
-                { "stage": "material_dye", "base": "walnut" },
-                { "stage": "material_currying", "base": "wax" },
-                { "stage": "material_leather_wear", "rubbing": 0.35 }
+                {
+                    "stage": "material_hide",
+                    "base": "calf"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "walnut"
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "wax"
+                },
+                {
+                    "stage": "material_leather_wear",
+                    "rubbing": 0.35
+                }
             ]
         },
         "shell_cordovan": {
-            "synonyms": ["horsehide", "cordovan"],
+            "synonyms": [
+                "horsehide",
+                "cordovan"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "shell_cordovan" },
-                { "stage": "material_dye", "color": [0.06, 0.012, 0.008], "depth": 1.4, "absorption": 0.2, "mottling": 0.12, "reach": 0.04, "seed": 7 },
-                { "stage": "material_currying", "base": "wax", "load": 0.55, "pull": 0.35, "burnish": 0.85 }
+                {
+                    "stage": "material_hide",
+                    "base": "shell_cordovan"
+                },
+                {
+                    "stage": "material_dye",
+                    "color": [
+                        0.06,
+                        0.012,
+                        0.008
+                    ],
+                    "depth": 1.4,
+                    "absorption": 0.2,
+                    "mottling": 0.12,
+                    "reach": 0.04,
+                    "seed": 7
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "wax",
+                    "load": 0.55,
+                    "pull": 0.35,
+                    "burnish": 0.85
+                }
             ]
         },
         "glazed_goatskin": {
-            "synonyms": ["glace kid"],
+            "synonyms": [
+                "glace kid"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "goat" },
-                { "stage": "material_dye", "color": [0.18, 0.015, 0.012], "depth": 1.2, "absorption": 0.4, "mottling": 0.1, "reach": 0.03, "seed": 8 },
-                { "stage": "material_currying", "base": "fatliquor", "burnish": 0.85 }
+                {
+                    "stage": "material_hide",
+                    "base": "goat"
+                },
+                {
+                    "stage": "material_dye",
+                    "color": [
+                        0.18,
+                        0.015,
+                        0.012
+                    ],
+                    "depth": 1.2,
+                    "absorption": 0.4,
+                    "mottling": 0.1,
+                    "reach": 0.03,
+                    "seed": 8
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "fatliquor",
+                    "burnish": 0.85
+                }
             ]
         },
         "pigskin": {
-            "synonyms": ["peccary look"],
+            "synonyms": [
+                "peccary look"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "pig" },
-                { "stage": "material_dye", "base": "cognac" },
-                { "stage": "material_currying", "base": "fatliquor" }
+                {
+                    "stage": "material_hide",
+                    "base": "pig"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "cognac"
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "fatliquor"
+                }
             ]
         },
         "ostrich_leather": {
-            "synonyms": ["quill leather"],
+            "synonyms": [
+                "quill leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "ostrich" },
-                { "stage": "material_dye", "base": "cognac" },
-                { "stage": "material_currying", "base": "fatliquor" }
+                {
+                    "stage": "material_hide",
+                    "base": "ostrich"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "cognac"
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "fatliquor"
+                }
             ]
         },
         "suede": {
-            "synonyms": ["split leather", "roughout"],
+            "synonyms": [
+                "split leather",
+                "roughout"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "suede" },
-                { "stage": "material_dye", "base": "walnut" }
+                {
+                    "stage": "material_hide",
+                    "base": "suede"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "walnut"
+                }
             ]
         },
         "nubuck": {
-            "synonyms": ["buffed grain leather"],
+            "synonyms": [
+                "buffed grain leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "nubuck" },
-                { "stage": "material_dye", "base": "cognac" }
+                {
+                    "stage": "material_hide",
+                    "base": "nubuck"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "cognac"
+                }
             ]
         },
         "pigmented_leather": {
-            "synonyms": ["corrected grain leather", "semi-aniline"],
+            "synonyms": [
+                "corrected grain leather",
+                "semi-aniline"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "cow", "drum": { "depth": 0.0 }, "milling": 0.0 },
-                { "stage": "material_dye", "base": "logwood" },
-                { "stage": "material_coating", "film": "pigment", "seed": 1 }
+                {
+                    "stage": "material_hide",
+                    "base": "cow",
+                    "drum": {
+                        "depth": 0.0
+                    },
+                    "milling": 0.0
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "logwood"
+                },
+                {
+                    "stage": "material_coating",
+                    "film": "pigment",
+                    "seed": 1
+                }
             ]
         },
         "patent_leather": {
-            "synonyms": ["lacquered leather"],
+            "synonyms": [
+                "lacquered leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "calf" },
-                { "stage": "material_dye", "base": "logwood" },
-                { "stage": "material_coating", "film": "patent", "seed": 2 }
+                {
+                    "stage": "material_hide",
+                    "base": "calf"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "logwood"
+                },
+                {
+                    "stage": "material_coating",
+                    "film": "patent",
+                    "seed": 2
+                }
             ]
         },
         "saffiano_leather": {
-            "synonyms": ["cross-hatch grain leather"],
+            "synonyms": [
+                "cross-hatch grain leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "calf" },
-                { "stage": "material_dye", "base": "logwood" },
-                { "stage": "material_embossing", "base": "saffiano" },
-                { "stage": "material_coating", "film": "pigment", "seed": 3 }
+                {
+                    "stage": "material_hide",
+                    "base": "calf"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "logwood"
+                },
+                {
+                    "stage": "material_embossing",
+                    "base": "saffiano"
+                },
+                {
+                    "stage": "material_coating",
+                    "film": "pigment",
+                    "seed": 3
+                }
             ]
         },
         "mock_crocodile_leather": {
-            "synonyms": ["croc-embossed leather"],
+            "synonyms": [
+                "croc-embossed leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "calf" },
-                { "stage": "material_dye", "base": "cognac" },
-                { "stage": "material_embossing", "base": "crocodile" },
-                { "stage": "material_coating", "film": "patent", "seed": 6 }
+                {
+                    "stage": "material_hide",
+                    "base": "calf"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "cognac"
+                },
+                {
+                    "stage": "material_embossing",
+                    "base": "crocodile"
+                },
+                {
+                    "stage": "material_coating",
+                    "film": "patent",
+                    "seed": 6
+                }
             ]
         },
         "tooled_leather": {
-            "synonyms": ["blind-tooled leather", "carved leather"],
+            "synonyms": [
+                "blind-tooled leather",
+                "carved leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "bull_shoulder" },
-                { "stage": "material_currying", "base": "fatliquor" },
-                { "stage": "material_embossing", "base": "blind_tooled" }
+                {
+                    "stage": "material_hide",
+                    "base": "bull_shoulder"
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "fatliquor"
+                },
+                {
+                    "stage": "material_embossing",
+                    "base": "blind_tooled"
+                }
             ]
         },
         "crushed_lambskin": {
-            "synonyms": ["wrinkled lamb leather"],
+            "synonyms": [
+                "wrinkled lamb leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "crushed_lamb" },
-                { "stage": "material_dye", "base": "walnut" },
-                { "stage": "material_currying", "base": "wax" },
-                { "stage": "material_leather_wear", "rubbing": 0.35 }
+                {
+                    "stage": "material_hide",
+                    "base": "crushed_lamb"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "walnut"
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "wax"
+                },
+                {
+                    "stage": "material_leather_wear",
+                    "rubbing": 0.35
+                }
             ]
         },
         "driving_glove_leather": {
-            "synonyms": ["punched glove leather"],
+            "synonyms": [
+                "punched glove leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "goat" },
-                { "stage": "material_dye", "base": "cognac" },
-                { "stage": "material_currying", "base": "fatliquor" },
-                { "stage": "material_perforation", "base": "glove" }
+                {
+                    "stage": "material_hide",
+                    "base": "goat"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "cognac"
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "fatliquor"
+                },
+                {
+                    "stage": "material_perforation",
+                    "base": "glove"
+                }
             ]
         },
         "perforated_leather": {
-            "synonyms": ["car seat leather"],
+            "synonyms": [
+                "car seat leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "calf" },
-                { "stage": "material_dye", "base": "logwood" },
-                { "stage": "material_embossing", "base": "haircell" },
-                { "stage": "material_coating", "film": "pigment", "seed": 4 },
-                { "stage": "material_perforation", "base": "car_seat" }
+                {
+                    "stage": "material_hide",
+                    "base": "calf"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "logwood"
+                },
+                {
+                    "stage": "material_embossing",
+                    "base": "haircell"
+                },
+                {
+                    "stage": "material_coating",
+                    "film": "pigment",
+                    "seed": 4
+                },
+                {
+                    "stage": "material_perforation",
+                    "base": "car_seat"
+                }
             ]
         },
         "quilted_leather": {
-            "synonyms": ["diamond-quilted leather"],
+            "synonyms": [
+                "diamond-quilted leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "lamb" },
-                { "stage": "material_dye", "base": "logwood" },
-                { "stage": "material_currying", "base": "fatliquor" },
-                { "stage": "material_quilting", "base": "diamond" }
+                {
+                    "stage": "material_hide",
+                    "base": "lamb"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "logwood"
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "fatliquor"
+                },
+                {
+                    "stage": "material_quilting",
+                    "base": "diamond"
+                }
             ]
         },
         "distressed_leather": {
-            "synonyms": ["worn leather", "vintage leather"],
+            "synonyms": [
+                "worn leather",
+                "vintage leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "calf" },
-                { "stage": "material_dye", "base": "cognac" },
-                { "stage": "material_currying", "base": "oil" },
-                { "stage": "material_leather_wear", "base": "strap" }
+                {
+                    "stage": "material_hide",
+                    "base": "calf"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "cognac"
+                },
+                {
+                    "stage": "material_currying",
+                    "base": "oil"
+                },
+                {
+                    "stage": "material_leather_wear",
+                    "base": "strap"
+                }
             ]
         },
         "cracked_leather": {
-            "synonyms": ["dried-out leather"],
+            "synonyms": [
+                "dried-out leather"
+            ],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "calf" },
-                { "stage": "material_dye", "base": "cognac" },
+                {
+                    "stage": "material_hide",
+                    "base": "calf"
+                },
+                {
+                    "stage": "material_dye",
+                    "base": "cognac"
+                },
                 {
                     "stage": "material_coating",
                     "film": {
                         "colorants": [
-                            { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.2 },
-                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.02 }
+                            {
+                                "name": "iron_oxide_red",
+                                "pigment": "pigment_iron_oxide_red",
+                                "share": 0.2
+                            },
+                            {
+                                "name": "ivory_black",
+                                "pigment": "pigment_ivory_black",
+                                "share": 0.02
+                            }
                         ],
-                        "thickness": 6e-5,
+                        "thickness": 6e-05,
                         "leveling": 0.0003,
                         "cling": 0.35,
                         "unevenness": 0.15,
@@ -263,10 +580,50 @@
                         "ior": 1.5
                     },
                     "cracks": {
-                        "network": { "walls": "grain", "across": 0.02, "along": 0.035, "turn": 0.5, "spread": 0.7, "bend": 0.3, "share": 0.9, "aperture": 0.00035, "aperture_spread": 0.6, "scaling": 0.8, "bias": 0.4, "zone": 0.05, "zoning": 1.2, "division": 0.85, "seed": 21, "finest": 0.0017 },
-                        "motion": { "curl": 6e-5, "curl_reach": 0.0008 }
+                        "network": {
+                            "walls": "grain",
+                            "across": 0.02,
+                            "along": 0.035,
+                            "turn": 0.5,
+                            "spread": 0.7,
+                            "bend": 0.3,
+                            "share": 0.9,
+                            "aperture": 0.00035,
+                            "aperture_spread": 0.6,
+                            "scaling": 0.8,
+                            "bias": 0.4,
+                            "zone": 0.05,
+                            "zoning": 1.2,
+                            "division": 0.85,
+                            "seed": 21,
+                            "finest": 0.0017
+                        },
+                        "motion": {
+                            "curl": 6e-05,
+                            "curl_reach": 0.0008
+                        }
                     },
-                    "loss": { "fronts": { "preference": { "reach": 0.002, "clustering": 1.4, "cluster": 0.05 }, "sites": { "spacing": 0.02, "delay": 5.0, "speed": 0.0015, "speed_spread": 1.5, "raggedness": 0.5 }, "grain": 0.01, "seed": 22 }, "dose": 1.2, "breakage": 0.8, "scatter": 0.0015 },
+                    "loss": {
+                        "fronts": {
+                            "preference": {
+                                "reach": 0.002,
+                                "clustering": 1.4,
+                                "cluster": 0.05
+                            },
+                            "sites": {
+                                "spacing": 0.02,
+                                "delay": 5.0,
+                                "speed": 0.0015,
+                                "speed_spread": 1.5,
+                                "raggedness": 0.5
+                            },
+                            "grain": 0.01,
+                            "seed": 22
+                        },
+                        "dose": 1.2,
+                        "breakage": 0.8,
+                        "scatter": 0.0015
+                    },
                     "seed": 5
                 }
             ]
