@@ -70,9 +70,8 @@ extension StreakLayer {
         let noise = try page.session.resources(of: Self.self, for: seed, in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: side, height: side, pixelFormat: .r8Unorm, label: "Chart.Noise")
         }
-        try graph.prepare(noise, onSubmission: {}) { graph throws(RenderingError) in
-            try graph.encode(EffectLibrary.pass("chart_flow_noise", textures: [noise], buffers: [.value(seed)], grid: .threads(MTLSize(width: side, height: side, depth: 1))), label: "Chart.Noise")
-        }
+        let grain = EffectLibrary.pass("chart_flow_noise", textures: [noise], buffers: [.value(seed)], grid: .threads(MTLSize(width: side, height: side, depth: 1)))
+        try graph.prepare(noise, onSubmission: {}, { graph throws(RenderingError) in try graph.encode(grain, label: "Chart.Noise") })
         let vectors = try graph.effectTexture(like: field.vectors, format: .rgba16Float, label: "Chart.Field")
         let streaks = try graph.effectTexture(like: page.target, format: .rgba16Float, label: "Chart.Streaks")
         let picture = try graph.effectTexture(like: page.target, format: .rgba16Float, label: "Chart.Picture")

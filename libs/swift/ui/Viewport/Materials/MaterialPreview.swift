@@ -18,14 +18,19 @@ public struct MaterialPreview: View {
         case cube
 
         fileprivate func shape(of surface: MaterialSurface, spanning meters: Float) -> MaterialScene.Shape {
+            var shape: MaterialScene.Shape
             switch self {
             case .tile:
-                var shape = MaterialScene.Shape(surface, as: .plane)
+                shape = MaterialScene.Shape(surface, as: .plane)
                 shape.thickness = 0.06 * meters
-                return shape
-            case .sphere: return MaterialScene.Shape(surface, as: .sphere)
-            case .cube: return MaterialScene.Shape(surface, as: .cube)
+            case .sphere:
+                shape = MaterialScene.Shape(surface, as: .sphere)
+                shape.size = SIMD2(repeating: .pi * meters)
+            case .cube:
+                shape = MaterialScene.Shape(surface, as: .cube)
+                shape.size = SIMD2(3, 2) * meters
             }
+            return shape
         }
     }
 

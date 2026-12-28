@@ -44,6 +44,10 @@ public sealed record MarkPaper(MarkProjection Projection) {
 [Description("Parallel lines, dashes, dots or strokes, with lengths in units of their pattern and widths as shares of their spacing")]
 public sealed record HatchLines(UnitsNet.Angle Angle, [property: Range(0f, 1.414214f)] float Width) {
     public Vector2 Origin { get; init; }
+
+    [Description("Numbers of the line and of the repeat at the origin, so a pattern started again nearer keeps its strays")]
+    public (int Line, int Repeat) First { get; init; }
+
     public float Spacing { get; init; } = 1f;
 
     [Description("Way along the line by which each next one begins later")]
