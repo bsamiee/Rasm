@@ -580,6 +580,7 @@ internal sealed class VectorRows {
 
     private Fin<uint> Ramped(VectorPaint.Gradient gradient) {
         ColorRamp ramp = gradient.Ramp;
+        Seq<RampStop> authored = gradient.Midpoints.IsEmpty ? [] : ramp.Stops;
         (ColourSpace space, shading_color_mixing mixed) = (ramp is ColorRamp.Smooth smooth ? Mixed(smooth.Space).Map(found => (smooth.Space, found)) : None)
             .IfNone((ColourSpace.Oklab, shading_color_mixing.oklab));
         (Matrix3x2 frame, vector_paint paint) = gradient switch {
@@ -592,17 +593,36 @@ internal sealed class VectorRows {
         };
         return ramp.Dense(space).Filter(static stops => !stops.IsEmpty).ToFin(Fault.Of(ImagingReason.NoSamples, ramp)).Map(stops => {
             uint first = (uint)_stops.Count;
-            _stops.AddRange((Beyond(ramp.Under, Fraction.MinValue) + stops + Beyond(ramp.Over, Fraction.MaxValue)).Map(stop => new vector_stop { position = stop.At, color = Straight(stop.Color) }));
+            _stops.AddRange(Beyond(ramp.Under, Fraction.MinValue));
+            _stops.AddRange(gradient.Midpoints.IsEmpty ? stops.Map(Stop) : stops.Zip(stops.Tail.Add(stops[^1]), PlacedStop));
+            _stops.AddRange(Beyond(ramp.Over, Fraction.MaxValue));
             return Placed(gradient, frame, paint with {
                 first = first,
                 count = (uint)_stops.Count - first,
                 across = gradient.Wrap,
                 down = gradient.Wrap,
+                smoothness = gradient.Smoothness,
                 mixing = mixed,
             }, stops[^1].Color);
         });
 
-        Seq<(Fraction At, Unicolour Color)> Beyond(Option<Unicolour> color, Fraction at) => color.Filter(_ => gradient.Wrap == WrapMode.Clamp).Map(held => (At: at, Color: held)).ToSeq();
+        vector_stop Stop((Fraction At, Unicolour Color) stop) => new() { position = stop.At, color = Straight(stop.Color) };
+
+        Seq<vector_stop> Beyond(Option<Unicolour> color, Fraction at) => color.Filter(_ => gradient.Wrap == WrapMode.Clamp).Map(held => Stop((at, held))).ToSeq();
+
+        vector_stop PlacedStop((Fraction At, Unicolour Color) stop, (Fraction At, Unicolour Color) next)
+            => (from span in authored.Zip(authored.Tail).Find(pair => pair.First.At <= stop.At && stop.At < pair.Second.At)
+                from midpoint in gradient.Midpoints.Find(span.First.At).Filter(static share => share > Fraction.MinValue)
+                let start = (double)span.First.At
+                let length = span.Second.At - start
+                let exponent = -double.Log2(midpoint)
+                let low = double.Pow((stop.At - start) / length, exponent)
+                let high = double.Pow((next.At - start) / length, exponent)
+                let half = double.Pow((((double)stop.At + next.At) * 0.5d - start) / length, exponent)
+                select Stop(stop) with {
+                    position = stop.At == span.First.At ? stop.At : (float)(start + length * low),
+                    midpoint = stop.At == span.First.At && next.At == span.Second.At ? midpoint : high > low ? (float)((half - low) / (high - low)) : 0f,
+                }).IfNone(() => Stop(stop));
 
         static Matrix3x2 Framed(Complex origin, Complex axis)
             => new((float)axis.Real, (float)axis.Imaginary, -(float)axis.Imaginary, (float)axis.Real, (float)origin.Real, (float)origin.Imaginary);

@@ -42,6 +42,9 @@ public closed record VectorPaint {
     public sealed record Solid(Unicolour Color) : VectorPaint;
 
     public closed record Gradient(ColorRamp Ramp) : VectorPaint {
+        [Description("Share of the way to the next stop where both colors meet equally, by the position of the starting stop. Zero leaves the midpoint centered")]
+        public HashMap<Fraction, Fraction> Midpoints { get; init; }
+        [Description("Straight between stops at zero, with continuous slopes through them at one")] public Fraction Smoothness { get; init; }
         [Description("Color before the start of the ramp and after its end")] public WrapMode Wrap { get; init; } = WrapMode.Clamp;
     }
 
