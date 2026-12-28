@@ -12,6 +12,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.PlugIns.Commands;

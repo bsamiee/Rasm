@@ -10,6 +10,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Panels;
@@ -200,7 +201,7 @@ internal static class EffectRows {
                         : caption;
                 }));
             },
-        }.Styled(arrangement: new Arrangement.List() {
+        }.Styled(arrangement: new Arrangement.List {
             ExpandSelection = true,
             RowHeight = Sizing.Content with { Min = new StyleLength { Controls = 1.5f } },
         });
