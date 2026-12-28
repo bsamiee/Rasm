@@ -41,6 +41,27 @@ public sealed partial class PlantStatus {
         ], repeat: 2d);
 }
 
+[Description("A specimen or nursery stock. Crown and stem are diameters. The clear stem runs from the ground to the underside of the crown")]
+public sealed record Plant(string Kind, PlantSymbol Symbol, PlantStatus Status, UnitsNet.Length Height, UnitsNet.Length Crown, UnitsNet.Length Stem, UnitsNet.Length ClearStem) {
+    public Fin<DrawingMarks> Plan(StyleMetrics style)
+        => Symbol.Marks(Crown, Status, style, Stem).Map(marks => marks with { Key = [Key(style)] });
+
+    public Fin<DrawingMarks> Elevation(StyleMetrics style) {
+        UnitsNet.Length width = style.Scale.ToPaper(Crown) / 2;
+        UnitsNet.Length top = style.Scale.ToPaper(Height);
+        UnitsNet.Length baseHeight = style.Scale.ToPaper(ClearStem);
+        UnitsNet.Length half = style.Scale.ToPaper(Stem) / 2;
+        Seq<(UnitsNet.Length X, UnitsNet.Length Y)> stem = [(-half, UnitsNet.Length.Zero), (-half, baseHeight), (half, baseHeight), (half, UnitsNet.Length.Zero)];
+        return Fault.Unless(SheetBounds.Positive(Height) && SheetBounds.Positive(Crown) && SheetBounds.Positive(Stem) && ClearStem >= UnitsNet.Length.Zero && ClearStem < Height,
+                DraftingReason.Range, this)
+            .Map(_ => new DrawingMarks(Symbol.Form(style).Rims.Map(line => (Status.Stroke(style, Status.Crown), line.Map(at =>
+                    (width * at.X, baseHeight + (top - baseHeight) * ((at.Y + 1d) / 2d))).Strict()))
+                + (baseHeight > UnitsNet.Length.Zero ? Seq((Status.Stroke(style, Status.Stem), stem)) : []), Key: [Key(style)]));
+    }
+
+    private (string Name, DrawingMarks Sample) Key(StyleMetrics style) => ($"{Kind}, {Status.Name}", Symbol.Key(Status, style).Sample);
+}
+
 public sealed record PlantSymbol {
     private PlantSymbol(
         string name, Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> forms,
@@ -125,9 +146,12 @@ public sealed record PlantSymbol {
     public (string Name, DrawingMarks Sample) Key(PlantStatus status, StyleMetrics style)
         => ($"{Name}, {status.Name}", Drawn(style.Swatch.Height, None, status, style).Moved(style.Swatch.Center.X, style.Swatch.Center.Y));
 
+    internal (Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill) Form(StyleMetrics style)
+        => Forms.Filter(row => row.Above.ForAll(limit => style.Scale > limit)).Last.IfNone(Forms[0]);
+
     private DrawingMarks Drawn(UnitsNet.Length crown, Option<UnitsNet.Length> trunk, PlantStatus status, StyleMetrics style) {
         (_, Seq<Seq<(double X, double Y)>> rims, Seq<Seq<(double X, double Y)>> limbs, Option<HatchFill> tint) =
-            Forms.Filter(row => row.Above.ForAll(limit => style.Scale > limit)).Last.IfNone(Forms[0]);
+            Form(style);
         (StrokeStyle rim, StrokeStyle limb, StrokeStyle stem) = (status.Stroke(style, status.Crown), status.Stroke(style, LineWeight.Narrow), status.Stroke(style, status.Stem));
         UnitsNet.Length across = trunk.Filter(_ => StemMeasured && !status.Crossed).IfNone(crown * StemShare);
         bool solid = StemSolid || (!status.Crossed && across < stem.Width.MinimumGap + stem.Width.Width);

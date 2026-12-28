@@ -169,6 +169,10 @@ public static class Populations {
     }
 
     extension(MetalRenderer renderer) {
+        public Rasm.Geometry.PointDistribution Sites(PointPopulation population)
+            => (side, center, clearance, contact) => renderer.Elements(population, side, center, clearance, contact).Map(elements =>
+                toSeq(Enumerable.Range(0, elements.Length)).Map(index => elements.Span[index]).Map(static element => (element.Site, element.Radius, element.Draws)).Strict());
+
         public IO<ReadOnlyMemory<PopulationElement>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f) {
             int tiles = int.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
             return from valid in IO.lift(Fault.Unless(
