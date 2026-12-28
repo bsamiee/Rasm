@@ -89,7 +89,8 @@ static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32
     graphics_session_run(graphics_session* session, const graphics_operation* operations, size_t count, const graphics_submission* _Nullable submission, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Writes the operations into the commands of the caller, after what they hold. It never waits for a run on another thread. retained receives one object to release once the "
-                         "last buffer has ended, after a failure too, or null for Metal 3 command buffers, which release it themselves. unsupported answers work that fits no buffer") scheduling_status
+                         "last buffer has ended, after a failure too, or null for Metal 3 command buffers, which release it themselves. unsupported answers work that fits no buffer, and leaves it as "
+                         "it was. After any other failure the buffer can hold a part of the work and is not to be committed") scheduling_status
     graphics_session_record(
         graphics_session* session, const graphics_operation* operations, size_t count, scheduling_commands* commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error);
 

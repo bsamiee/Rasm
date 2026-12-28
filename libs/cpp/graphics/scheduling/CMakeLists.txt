@@ -17,6 +17,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
         STATIC
         clock.mm
         encoding.mm
+        operations.mm
         pipelines.mm
         queue.mm
         schedule.mm
@@ -24,7 +25,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     )
     target_sources(
         ${PROJECT_NAME}
-        PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES pipelines.hpp queue.hpp schedule.hpp transients.hpp
+        PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES operations.hpp pipelines.hpp queue.hpp schedule.hpp transients.hpp
         PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES encoding.hpp
     )
     target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}-abi ${package_dependencies})
