@@ -138,6 +138,8 @@ auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino
 
 auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
+auto reset_pipelines(std::optional<const CRhinoDoc&> spared = std::nullopt) -> void;
+
 auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error>;
 
 }

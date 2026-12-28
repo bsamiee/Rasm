@@ -38,9 +38,9 @@ public sealed record ViewportEffects {
 }
 
 public enum ViewportDynamicRange {
-    Standard = rhino_mode_dynamic_range.standard,
-    Float16 = rhino_mode_dynamic_range.float16,
-    Float32 = rhino_mode_dynamic_range.float32,
+    Standard,
+    Float16,
+    Float32,
 }
 
 public sealed record ViewportRendering {
@@ -74,12 +74,24 @@ public sealed record ViewportContours {
             Point = effect.Point, Direction = effect.Direction,
         };
 
-    internal static ViewportContours Read(rhino_mode_iso effect, Seq<Color> bands)
+    internal static ViewportContours Read(rhino_mode_iso effect)
         => new() {
-            Enabled = true, Mode = (IsoDrawMode)effect.mode, Frequency = effect.frequency, Bands = bands.Take(effect.used_band_count).Strict(), GapColor = Native.Argb(effect.gap_color),
-            GapSize = effect.gap_size, DiscardGap = Some<bool>(effect.discard_gap), Falloff = effect.falloff, RotationRadians = effect.rotation_radians,
-            Point = effect.point, Direction = effect.direction,
+            Enabled = true, Mode = (IsoDrawMode)effect.mode, Frequency = effect.frequency, Bands = toSeq(effect.bands[..effect.used_band_count].ToArray()).Map(Native.Argb).Strict(),
+            GapColor = Native.Argb(effect.gap_color), GapSize = effect.gap_size, DiscardGap = Some<bool>(effect.discard_gap), Falloff = effect.falloff,
+            RotationRadians = effect.rotation_radians, Point = effect.point, Direction = effect.direction,
         };
+
+    internal rhino_mode_iso Lowered() {
+        ReadOnlySpan<rhino_color> colors = [.. Bands.IfNone([]).Map(Native.Argb)];
+        rhino_mode_iso effect = new() {
+            mode = (int)Mode.IfNone(default(IsoDrawMode)), frequency = Frequency.IfNone(0), used_band_count = colors.Length, gap_color = Native.Argb(GapColor.IfNone(Color.Empty)),
+            gap_size = GapSize.IfNone(0d), discard_gap = DiscardGap.IfNone(noneValue: false), falloff = Falloff.IfNone(0d),
+            rotation_radians = RotationRadians.IfNone(0d), point = Point.IfNone(Point3d.Origin), direction = Direction.IfNone(Vector3d.ZAxis),
+        };
+        Span<rhino_color> bands = effect.bands;
+        colors[..int.Min(colors.Length, bands.Length)].CopyTo(bands);
+        return effect;
+    }
 
     internal ViewportContours Implied() => this with { Enabled = Enabled || Conversions.Present(this != new ViewportContours(), value: true) };
 }
