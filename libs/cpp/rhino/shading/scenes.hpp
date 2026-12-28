@@ -28,7 +28,7 @@ namespace rhino::shading {
 
 struct Mapping {
     ON_TextureMapping stated;
-    ON__UINT32 content;
+    ON__UINT32 content{};
 };
 
 struct Surface {
@@ -36,8 +36,8 @@ struct Surface {
     std::vector<ON_UUID> path;
     std::vector<ON_COMPONENT_INDEX> faces;
     std::shared_ptr<const Mapping> mapping;
-    std::uint32_t slot;
-    bool translucent;
+    std::uint32_t slot{};
+    bool translucent{};
 
     static auto of(std::span<const rhino_shaded_surface> stated) -> std::expected<std::vector<Surface>, values::Rhino_error>;
 
@@ -84,7 +84,7 @@ public:
     struct Entry {
         struct Mapped {
             id<MTLBuffer> _Nonnull coordinates;
-            std::uint64_t read;
+            std::uint64_t read{};
         };
 
         std::shared_ptr<const Mesh> mesh{};
@@ -114,7 +114,7 @@ struct Scene {
     struct Source {
         std::shared_ptr<const std::vector<Surface>> surfaces;
         ankerl::unordered_dense::map<ON_UUID, ON_Xform, ON_UuidHasher> motions;
-        std::uint64_t changes;
+        std::uint64_t changes{};
         id<MTLDevice> _Nonnull device;
 
         auto operator==(const Source&) const -> bool = default;
@@ -128,14 +128,14 @@ struct Scene {
 
     struct Instance {
         ON_3dPoint middle;
-        double radius;
-        std::uint64_t identity;
-        std::uint32_t part;
-        std::uint32_t surface;
+        double radius{};
+        std::uint64_t identity{};
+        std::uint32_t part{};
+        std::uint32_t surface{};
     };
 
     Source source;
-    double meters;
+    double meters{};
     std::map<std::uint32_t, Slot> slots{};
     std::vector<Part> parts{};
     std::vector<Instance> instances{};
@@ -170,7 +170,7 @@ struct View {
     viewport::Pass::Format format;
     ON_UUID viewport_id;
     ON_2iSize size;
-    int stereo_eye;
+    int stereo_eye{};
     std::uint64_t generation{};
 
     static auto of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, std::shared_ptr<const Scene> scene, std::optional<const View&> before)
