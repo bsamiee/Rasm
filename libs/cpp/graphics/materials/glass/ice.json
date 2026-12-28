@@ -3,7 +3,7 @@
     "material_solid": {
         "black_ice": {
             "matrix": "ice",
-            "zoning": { "second": "white_ice", "share": 0.009, "skin": 0.1, "onset": 0.2, "clouding": 1.2, "cloud": 0.2, "stretch": -0.6, "hurst": 0.6 },
+            "zoning": { "second": "white_ice", "share": 0.009, "skin": 0.1, "onset": 0.2, "content": { "clouds": { "size": 0.2, "stretch": 0.4, "contrast": 1.2, "persistence": 0.66 } } },
             "inclusions": [{ "content": 0.00084, "diameter": 0.006, "spread": 1.5, "shallowest": 0.03, "deepest": 0.4, "clustering": 2.2, "cluster": 0.15 }],
             "clefts": [
                 {
@@ -72,7 +72,7 @@
         "clear_ice": {
             "synonyms": ["clear ice block", "sculpture ice"],
             "matrix": "ice",
-            "zoning": { "second": "white_ice", "share": 0.012, "skin": 0.05, "onset": 0.04, "clouding": 1.2, "cloud": 0.05, "stretch": -0.6, "hurst": 0.6 },
+            "zoning": { "second": "white_ice", "share": 0.012, "skin": 0.05, "onset": 0.04, "content": { "clouds": { "size": 0.05, "stretch": 0.4, "contrast": 1.2, "persistence": 0.66 } } },
             "inclusions": [{ "content": 0.002, "diameter": 0.0022, "spread": 1.2, "shallowest": 0.2, "deepest": 0.9, "clustering": 1.8, "cluster": 0.05 }],
             "clefts": [
                 {
@@ -92,7 +92,7 @@
         },
         "cloudy_ice": {
             "matrix": "ice",
-            "zoning": { "second": "white_ice", "share": 1.0, "skin": 0.0065, "onset": 0.0016, "closing": 0.5, "clouding": 1.6, "cloud": 0.012, "stretch": -0.6, "hurst": 0.6 },
+            "zoning": { "second": "white_ice", "share": 1.0, "skin": 0.0065, "onset": 0.0016, "closing": 0.5, "content": { "clouds": { "size": 0.012, "stretch": 0.4, "contrast": 1.6, "persistence": 0.66 } } },
             "inclusions": [{ "content": 0.006, "diameter": 0.0009, "spread": 0.8, "shallowest": 0.3, "deepest": 0.7, "clustering": 2.2, "cluster": 0.012, "seed": 1 }],
             "clefts": [
                 {
@@ -127,7 +127,12 @@
             "faces": [{ "swell": { "height": 0.0008, "width": 0.05 }, "roughness": 0.04 }, { "swell": { "height": 0.0008, "width": 0.05 } }],
             "thickness": 0.039
         },
-        "snow_ice": { "matrix": "ice", "zoning": { "second": "white_ice", "share": 0.05, "clouding": 1.4, "cloud": 0.05, "stretch": 4.0, "hurst": 0.6 }, "faces": [{ "swell": { "height": 0.0012, "width": 0.06 }, "roughness": 0.09 }, { "swell": { "height": 0.002, "width": 0.2 } }], "thickness": 0.3 },
+        "snow_ice": {
+            "matrix": "ice",
+            "zoning": { "second": "white_ice", "share": 0.05, "content": { "clouds": { "size": 0.05, "stretch": 5.0, "contrast": 1.4, "persistence": 0.66 } } },
+            "faces": [{ "swell": { "height": 0.0012, "width": 0.06 }, "roughness": 0.09 }, { "swell": { "height": 0.002, "width": 0.2 } }],
+            "thickness": 0.3
+        },
         "glacier_ice": {
             "synonyms": ["blue ice"],
             "matrix": "ice",
@@ -138,13 +143,9 @@
                     "inclination": 1.35,
                     "azimuth": 1.1
                 },
-                "grading": { "contrast": 1.6, "coherence": 0.35 },
+                "content": { "grading": { "contrast": 1.6, "coherence": 0.35 }, "clouds": { "size": 0.075, "stretch": 2.0, "contrast": 0.8, "persistence": 0.66 } },
                 "second": "white_ice",
-                "share": 0.065,
-                "clouding": 0.8,
-                "cloud": 0.075,
-                "stretch": 1.0,
-                "hurst": 0.6
+                "share": 0.065
             },
             "inclusions": [{ "content": 0.0011, "diameter": 0.0018, "spread": 1.0, "elongation": 1.0, "direction": 1.1, "disorder": 0.2, "deepest": 0.04, "clustering": 2.0, "cluster": 0.1 }],
             "clefts": [
@@ -183,7 +184,7 @@
         },
         "frazil_ice": {
             "matrix": "ice",
-            "zoning": { "second": "white_ice", "share": 0.16, "clouding": 1.1, "cloud": 0.03, "stretch": 0.4, "hurst": 0.4 },
+            "zoning": { "second": "white_ice", "share": 0.16, "content": { "clouds": { "size": 0.03, "stretch": 1.4, "contrast": 1.1, "persistence": 0.758 } } },
             "inclusions": [
                 { "content": 0.0529, "diameter": 0.0011, "spread": 1.4, "elongation": 0.4, "disorder": 3.1416, "shallowest": 0.02, "deepest": 0.5, "clustering": 1.0, "cluster": 0.05, "seed": 10 },
                 { "base": "stones", "color": [0.2, 0.16, 0.11], "content": 0.0006, "diameter": 0.0006, "spread": 1.4, "shallowest": 0.02, "deepest": 0.4, "clustering": 2.6, "cluster": 0.12 }
@@ -191,8 +192,13 @@
             "faces": [{ "swell": { "height": 0.004, "width": 0.14 }, "roughness": 0.22 }, { "swell": { "height": 0.006, "width": 0.2 } }],
             "thickness": 0.35
         },
-        "rink_ice": { "matrix": "ice", "zoning": { "second": "white_ice", "share": 0.02, "clouding": 0.8, "cloud": 0.04, "stretch": 3.0, "hurst": 0.6 }, "faces": [{ "swell": { "height": 0.0002, "width": 0.25 }, "roughness": 0.07 }, {}], "thickness": 0.032 },
-        "thawing_ice": { "matrix": "ice", "zoning": { "second": "white_ice", "share": 0.12, "clouding": 0.9, "cloud": 0.06, "stretch": -0.7, "hurst": 0.6 }, "faces": [{ "swell": { "height": 0.003, "width": 0.18 }, "roughness": 0.16 }, { "swell": { "height": 0.004, "width": 0.2 } }], "thickness": 0.25 }
+        "rink_ice": { "matrix": "ice", "zoning": { "second": "white_ice", "share": 0.02, "content": { "clouds": { "size": 0.04, "stretch": 4.0, "contrast": 0.8, "persistence": 0.66 } } }, "faces": [{ "swell": { "height": 0.0002, "width": 0.25 }, "roughness": 0.07 }, {}], "thickness": 0.032 },
+        "thawing_ice": {
+            "matrix": "ice",
+            "zoning": { "second": "white_ice", "share": 0.12, "content": { "clouds": { "size": 0.06, "stretch": 0.3, "contrast": 0.9, "persistence": 0.66 } } },
+            "faces": [{ "swell": { "height": 0.003, "width": 0.18 }, "roughness": 0.16 }, { "swell": { "height": 0.004, "width": 0.2 } }],
+            "thickness": 0.25
+        }
     },
     "material_clefts": {
         "refrozen": {
