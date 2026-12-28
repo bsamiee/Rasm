@@ -203,7 +203,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 
         def placed(held: bpy.types.SceneCompositorEffect, entry: Valued[Entry]) -> Outcome[None]:
             scope.callback(lambda name: identity.telemetry.faulted(self.rows.removed(identity, target, name)), held.name)
-            return entry.rebased("").map(lambda values: restored(identity, held, values).map(lambda _: None)).default_value(Ok(None))
+            return Enabled.applied(held, frozenset(Enabled)).bind(lambda _: entry.rebased("").map(lambda values: restored(identity, held, values).map(lambda _: None)).default_value(Ok(None)))
 
         def stacked(stack: Valued[LayerStack]) -> Outcome[None]:
             return (

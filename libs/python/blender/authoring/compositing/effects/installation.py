@@ -15,7 +15,7 @@ import PyOpenColorIO
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
 from rasm.compositing.effects.camera_inputs import FRAMING
-from rasm.compositing.effects.entries import added_entry, marked
+from rasm.compositing.effects.entries import added_entry, Enabled, marked
 from rasm.compositing.effects.graph_inputs import declared_inputs, PreviewFrame
 from rasm.compositing.effects.graphs import effect_graph
 from rasm.compositing.effects.holds import Holds
@@ -69,7 +69,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     """Offers a record class as an editable compositor effect.
 
     The record states the group: its sockets, panels, ranges and defaults. What is declared here is
-    how the effect mixes, what a search finds it by, and what it asks of the scene.
+    how the effect mixes, what a search finds it by, which evaluations a new entry runs in, and
+    what it asks of the scene.
     """
 
     prerequisites: ClassVar[tuple[Declaration, ...]] = FrameSize.prerequisites
@@ -78,6 +79,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     mix: Mix = Mix.INPUT
     pointwise: bool = False
     scale: EffectScale = EffectScale.BROAD
+    enables: frozenset[Enabled] = frozenset(Enabled)
     synonyms: tuple[str, ...] = ()
     main: Key | tuple[object, ...] | None = None
     usual: tuple[float, float] | None = None
@@ -238,7 +240,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             return retained(
                 self
                 .made(rollback, identity, scene, record, preview=preview, rasters=rasters)
-                .bind(lambda built: added_entry(rollback, scene, built[0], name=Some(name.default_value(self.title)), at=at))
+                .bind(lambda built: added_entry(rollback, scene, built[0], name=Some(name.default_value(self.title)), at=at, enables=self.enables))
                 .bind(lambda entry: entered(identity, entry, self.values(record.record)).bind(lambda _: self.derive(identity, scene, entry)).map(lambda _: entry)),
                 rollback,
                 scope,
