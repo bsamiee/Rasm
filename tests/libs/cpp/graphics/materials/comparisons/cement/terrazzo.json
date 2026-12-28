@@ -6,47 +6,37 @@
         "formed": [
             {
                 "stage": "material_terrazzo",
-                "base": "venetian",
+                "base": "terrazzo_tile",
                 "mixes": {
                     "floor": {
                         "matrix": { "body": { "color": [0.47, 0.41, 0.335] } },
                         "chips": {
                             "packing": {
-                                "volume": 0.3,
+                                "volume": 0.58,
                                 "grading": {
                                     "sieves": [
-                                        { "opening": 0.03, "passing": 1 },
-                                        { "opening": 0.016, "passing": 0.5 },
-                                        { "opening": 0.007, "passing": 0.15 },
-                                        { "opening": 0.003, "passing": 0.05 },
-                                        { "opening": 0.0015, "passing": 0.0 }
+                                        { "opening": 0.0435, "passing": 1 },
+                                        { "opening": 0.0232, "passing": 0.5 },
+                                        { "opening": 0.01015, "passing": 0.15 },
+                                        { "opening": 0.00435, "passing": 0.05 },
+                                        { "opening": 0.002175, "passing": 0.0 }
                                     ]
                                 }
                             },
                             "parts": [
-                                {
-                                    "kind": { "base": "siena", "body": { "color": [0.36, 0.23, 0.12], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.54, 0.345, 0.18], "roughness": 0.05, "ior": 1.55 }, "variety": 0.15, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
-                                    "share": 0.35,
-                                    "fining": 0
-                                },
-                                {
-                                    "kind": { "base": "botticino", "body": { "color": [0.5, 0.44, 0.36], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.75, 0.66, 0.54], "roughness": 0.05, "ior": 1.55 }, "variety": 0.15, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
-                                    "share": 0.4,
-                                    "fining": 0.2
-                                },
-                                {
-                                    "kind": { "base": "breccia", "body": { "color": [0.3, 0.27, 0.23], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.45, 0.405, 0.345], "roughness": 0.05, "ior": 1.55 }, "variety": 0.15, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
-                                    "share": 0.25,
-                                    "fining": 0
-                                }
+                                { "kind": "botticino", "share": 0.46 },
+                                { "kind": "breccia", "share": 0.21 },
+                                { "kind": "verona", "share": 0.12 },
+                                { "kind": "bardiglio", "share": 0.15 },
+                                { "kind": "basalt", "share": 0.06 }
                             ]
                         }
                     }
                 },
-                "panels": { "size": [0, 0], "joint": [0, 0] }
+                "panels": { "size": [0.356, 0.356], "joint": [0.001, 0.001] }
             },
-            { "chain": "venetian_ground_and_grouted" },
-            { "stage": "material_abrasion", "base": "terrazzo_polished" }
+            { "stage": "material_abrasion", "base": "terrazzo_polished" },
+            { "stage": "material_pointing", "base": "grey_grout" }
         ]
     },
     {
@@ -56,7 +46,7 @@
         "formed": [
             {
                 "stage": "material_terrazzo",
-                "base": "rosso_verona",
+                "base": "terrazzo_tile",
                 "mixes": {
                     "floor": {
                         "matrix": { "body": { "color": [0.42, 0.36, 0.3], "roughness": 0.7 } },
@@ -89,10 +79,8 @@
                         }
                     }
                 },
-                "panels": { "size": [0.592, 0.392], "joint": [0.008, 0.008], "bond": "running" },
-                "strips": []
+                "panels": { "size": [0.615, 0.406], "joint": [0.01, 0.011], "bond": "stack" }
             },
-            { "chain": "terrazzo_ground_and_grouted" },
             { "stage": "material_abrasion", "base": "terrazzo_honed" },
             { "stage": "material_pointing", "base": "grey_grout", "mortar": { "matrix": { "body": { "color": [0.4, 0.345, 0.29], "roughness": 0.85 } } } }
         ]
@@ -111,10 +99,10 @@
                         "chips": {
                             "packing": {
                                 "volume": 0.8,
-                                "shape": "weathered",
+                                "shape": "crushed",
                                 "grading": {
                                     "sieves": [
-                                        { "opening": 0.075, "passing": 1 },
+                                        { "opening": 0.12, "passing": 1 },
                                         { "opening": 0.035, "passing": 0.62 },
                                         { "opening": 0.013, "passing": 0.32 },
                                         { "opening": 0.005, "passing": 0.12 },
@@ -124,23 +112,23 @@
                             },
                             "parts": [
                                 {
-                                    "kind": { "base": "bardiglio", "body": { "color": [0.07, 0.082, 0.105], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.1, 0.12, 0.15], "roughness": 0.05, "ior": 1.55 }, "variety": 0.35, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
-                                    "share": 0.45,
+                                    "kind": { "base": "bardiglio", "body": { "color": [0.05, 0.054, 0.068], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.1, 0.12, 0.15], "roughness": 0.05, "ior": 1.55 }, "variety": 0.35, "clouding": 0.3, "veining": 0.06, "pitch": 0.006, "stretch": 1.6 },
+                                    "share": 0.58,
                                     "fining": 0
                                 },
                                 {
                                     "kind": { "base": "granite", "body": { "color": [0.2, 0.19, 0.19], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.3, 0.285, 0.285], "roughness": 0.05, "ior": 1.55 }, "variety": 0.3, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
-                                    "share": 0.25,
+                                    "share": 0.22,
                                     "fining": 0
                                 },
                                 {
                                     "kind": { "base": "botticino", "body": { "color": [0.42, 0.33, 0.26], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.63, 0.495, 0.39], "roughness": 0.05, "ior": 1.55 }, "variety": 0.2, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
-                                    "share": 0.2,
+                                    "share": 0.14,
                                     "fining": 0.1
                                 },
                                 {
                                     "kind": { "base": "siena", "body": { "color": [0.3, 0.19, 0.1], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.45, 0.285, 0.15], "roughness": 0.05, "ior": 1.55 }, "variety": 0.15, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
-                                    "share": 0.1,
+                                    "share": 0.06,
                                     "fining": 0.2
                                 }
                             ]
@@ -164,10 +152,10 @@
                 "base": "resin",
                 "mixes": {
                     "floor": {
-                        "matrix": { "body": { "color": [0.026, 0.026, 0.025] } },
+                        "matrix": { "body": { "color": [0.018, 0.018, 0.018] }, "mottle": 0.24, "patch": 0.022 },
                         "chips": {
                             "packing": {
-                                "volume": 0.2,
+                                "volume": 0.33,
                                 "grading": {
                                     "sieves": [
                                         { "opening": 0.02, "passing": 1 },
@@ -176,21 +164,19 @@
                                         { "opening": 0.0025, "passing": 0.05 },
                                         { "opening": 0.0012, "passing": 0.0 }
                                     ]
-                                }
+                                },
+                                "shape": "weathered"
                             },
                             "parts": [
-                                {
-                                    "kind": { "base": "granite", "body": { "color": [0.3, 0.31, 0.31], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.16, 0.165, 0.165], "roughness": 0.05, "ior": 1.55 }, "variety": 0.35, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
-                                    "share": 1.0,
-                                    "fining": 0
-                                }
+                                { "kind": { "base": "granite", "body": { "color": [0.18, 0.18, 0.18] }, "variety": 0.62 }, "share": 0.63 },
+                                { "kind": "basalt", "share": 0.37 }
                             ]
-                        }
+                        },
+                        "exposure": { "cut": 0.02 }
                     }
                 },
                 "panels": { "size": [0, 0], "joint": [0, 0] }
             },
-            { "chain": "resin_ground_and_grouted" },
             { "stage": "material_abrasion", "base": "terrazzo_polished" }
         ]
     },
@@ -201,37 +187,36 @@
         "formed": [
             {
                 "stage": "material_terrazzo",
-                "base": "resin",
+                "base": "terrazzo_tile",
                 "mixes": {
                     "floor": {
-                        "matrix": { "body": { "color": [0.02, 0.02, 0.02] } },
+                        "matrix": { "body": { "color": [0.02, 0.02, 0.02] }, "mottle": 0.045, "patch": 0.19 },
                         "chips": {
                             "packing": {
-                                "volume": 0.05,
+                                "volume": 0.135,
                                 "grading": {
                                     "sieves": [
-                                        { "opening": 0.05, "passing": 1 },
-                                        { "opening": 0.03, "passing": 0.3 },
-                                        { "opening": 0.014, "passing": 0.05 },
-                                        { "opening": 0.007, "passing": 0.02 },
-                                        { "opening": 0.0035, "passing": 0.0 }
+                                        { "opening": 0.105, "passing": 1 },
+                                        { "opening": 0.063, "passing": 0.3 },
+                                        { "opening": 0.0294, "passing": 0.05 },
+                                        { "opening": 0.0147, "passing": 0.02 },
+                                        { "opening": 0.00735, "passing": 0.0 }
                                     ]
                                 }
                             },
                             "parts": [
                                 {
-                                    "kind": { "base": "marquina", "body": { "color": [0.022, 0.022, 0.023], "roughness": 0.03, "ior": 1.55 }, "figure": { "color": [0.5, 0.49, 0.47], "roughness": 0.03, "ior": 1.55 }, "variety": 0.3, "clouding": 0.04, "veining": 0.09, "pitch": 0.02, "stretch": 3.0 },
+                                    "kind": { "base": "marquina", "body": { "color": [0.009, 0.009, 0.01], "roughness": 0.03, "ior": 1.55 }, "figure": { "color": [0.5, 0.49, 0.47], "roughness": 0.03, "ior": 1.55 }, "variety": 0.3, "clouding": 0.04, "veining": 0.18, "pitch": 0.02, "stretch": 3.0 },
                                     "share": 1.0,
                                     "fining": 0
                                 }
                             ]
-                        }
+                        },
+                        "exposure": { "cut": 0.09 }
                     }
                 },
-                "panels": { "size": [0.621, 0.621], "joint": [0.004, 0.004], "bond": "stack" },
-                "strips": []
+                "panels": { "size": [0.621, 0.621], "joint": [0.004, 0.004], "bond": "stack" }
             },
-            { "chain": "resin_ground_and_grouted" },
             { "stage": "material_abrasion", "base": "terrazzo_polished" },
             { "stage": "material_pointing", "base": "grey_grout" }
         ]
@@ -243,7 +228,7 @@
         "formed": [
             {
                 "stage": "material_terrazzo",
-                "base": "rosso_verona",
+                "base": "terrazzo_tile",
                 "mixes": {
                     "floor": {
                         "matrix": { "body": { "color": [0.22, 0.125, 0.075], "roughness": 0.7 } },
@@ -279,10 +264,8 @@
                         }
                     }
                 },
-                "panels": { "size": [0.3285, 0.3285], "joint": [0.0015, 0.0015], "bond": "stack" },
-                "strips": []
+                "panels": { "size": [0.2485, 0.2485], "joint": [0.0015, 0.0015], "bond": "stack" }
             },
-            { "chain": "terrazzo_ground_and_grouted" },
             { "stage": "material_abrasion", "base": "terrazzo_honed" },
             { "stage": "material_pointing", "base": "grey_grout", "mortar": { "matrix": { "body": { "color": [0.09, 0.05, 0.03] } } } }
         ]
@@ -290,10 +273,15 @@
     {
         "name": "ambientcg-terrazzo-005",
         "reference": "Terrazzo 005_ambientCG#procedural",
-        "width": 1,
+        "width": 0.46,
         "source": "Width estimated from the marble chips in the cement mix",
         "formed": [
-            { "stage": "material_terrazzo", "base": "standard", "panels": { "size": [0, 0], "joint": [0, 0] }, "mixes": { "floor": { "matrix": { "body": { "color": [0.76, 0.71, 0.66] } }, "chips": { "packing": { "volume": 0.41 }, "parts": { "marquina": { "share": 0.54 }, "botticino": { "share": 0.21 } } } } } },
+            {
+                "stage": "material_terrazzo",
+                "base": "standard",
+                "panels": { "size": [0, 0], "joint": [0, 0] },
+                "mixes": { "floor": { "matrix": { "body": { "color": [0.76, 0.71, 0.66] } }, "chips": { "packing": { "volume": 0.25 }, "parts": { "marquina": { "share": 0.54 }, "botticino": { "share": 0.12 }, "bardiglio": { "share": 0.34 } } } } }
+            },
             { "chain": "terrazzo_ground_and_grouted" },
             { "stage": "material_abrasion", "base": "terrazzo_honed" }
         ]
