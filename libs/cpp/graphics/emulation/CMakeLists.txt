@@ -1,4 +1,4 @@
-project(rasm-emulation VERSION 0.1.0 DESCRIPTION "Metal shaders compiled as C++ and run on a processor" LANGUAGES C CXX)
+project(rasm-emulation VERSION 0.1.0 DESCRIPTION "Metal shaders compiled as C++ and run on a processor")
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -7,7 +7,6 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/lower.cmake")
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(${PROJECT_NAME} STATIC rows.cpp)
-target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_26)
 target_sources(
     ${PROJECT_NAME}
     PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES rows.h surface.h

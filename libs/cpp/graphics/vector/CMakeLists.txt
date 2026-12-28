@@ -1,13 +1,8 @@
-project(rasm-vector VERSION 0.1.0 DESCRIPTION "Fill, stroke, paint, contour and tile vector outlines on the GPU through Metal functions or a C23 interface" LANGUAGES C CXX OBJCXX)
-
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-set(package_dependencies rasm-scheduling rasm-shading)
+project(rasm-vector VERSION 0.1.0 DESCRIPTION "Fill, stroke, paint, contour and tile vector outlines on the GPU through Metal functions or a C23 interface")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} STATIC nearest.cpp paths.cpp windows.cpp)
-set_property(TARGET ${PROJECT_NAME} PROPERTY CXX_VISIBILITY_PRESET default)
+add_library(${PROJECT_NAME} STATIC drawings.cpp nearest.cpp paths.cpp windows.cpp)
 target_interface(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading)
 if(TARGET rasm-scheduling)

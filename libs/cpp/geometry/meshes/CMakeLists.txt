@@ -1,4 +1,4 @@
-project(rasm-meshes VERSION 0.1.0 DESCRIPTION "Curvature, shelter, thickness, edges, contact and drainage measured on triangle meshes" LANGUAGES C CXX)
+project(rasm-meshes VERSION 0.1.0 DESCRIPTION "Curvature, shelter, thickness, edges, contact and drainage measured on triangle meshes")
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -19,7 +19,6 @@ add_library(
     openness.cpp
     scene.cpp
 )
-target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_26)
 target_compile_options(${PROJECT_NAME} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>")
 target_interface(${PROJECT_NAME})
 target_exports(${PROJECT_NAME} mesh_)
