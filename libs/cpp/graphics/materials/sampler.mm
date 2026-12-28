@@ -535,11 +535,11 @@ auto material_sampler::reading_tasks(const Points& stated) -> std::vector<Formin
     };
     const auto noted = [=, this] {
         const auto numbers = [](id<MTLBuffer> buffer) static { return viewed(static_cast<const std::uint32_t*>(buffer.contents), buffer.length / sizeof(std::uint32_t)); };
-        const auto stated = static_cast<std::uint32_t>(entries_.size());
-        const auto runs = std::views::enumerate(numbers(counts->front()) | std::views::take(closing_runs * stated));
+        const auto named = static_cast<std::uint32_t>(entries_.size());
+        const auto runs = std::views::enumerate(numbers(counts->front()) | std::views::take(closing_runs * named));
         seen_.runs = std::ranges::fold_left(runs, std::vector<Run>{}, [=](std::vector<Run> held, const auto& entry) {
             const auto index = static_cast<std::uint32_t>(std::get<0>(entry));
-            held.push_back({.object = index % stated, .closing = index / stated, .first = held.empty() ? 0U : held.back().end(), .count = std::get<1>(entry)});
+            held.push_back({.object = index % named, .closing = index / named, .first = held.empty() ? 0U : held.back().end(), .count = std::get<1>(entry)});
             return held;
         });
         auto keys = numbers(counts->back()) | std::views::filter([](std::uint32_t key) static { return key != 0U; }) | std::ranges::to<std::vector>();
