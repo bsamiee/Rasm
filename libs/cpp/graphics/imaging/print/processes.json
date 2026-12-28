@@ -100,6 +100,16 @@
             "process": { "separation": { "ink_limit": 4.0, "absolute": 1.0 }, "stock": "black_card" },
             "plates": [{ "name": "white", "ink": "opaque_white", "screen": { "base": "screen_print", "angle": 1.178097 }, "press": "screen_print", "growth": -0.00025 }, { "name": "yellow" }, { "name": "red" }, { "name": "blue" }]
         },
+        "silkscreen_poster": {
+            "source": "Edges by the thin stencil of the mesh of that name. The rest estimated",
+            "process": { "separation": { "base": "uncorrected", "ink_limit": 3.0 }, "stock": "card" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [
+                { "name": "red", "ink": "pyrrole_red", "screen": { "tool": 0.0001, "mesh": "thin_stencil" }, "press": "screen_print" },
+                { "name": "black", "ink": "carbon_black", "screen": { "tool": 0.0001, "mesh": "thin_stencil" }, "press": "screen_print", "neutral": 1.0 }
+            ]
+        },
         "flexography": { "source": "Estimated", "process": { "separation": "uncorrected", "stock": "coated" }, "sheet": "flat", "light": "window", "plates": [{ "name": "red", "ink": "pyrrole_red", "screen": { "tool": 6e-5 }, "press": "flexography" }] },
         "letterpress": {
             "source": "Estimated",
@@ -127,6 +137,7 @@
         "photogravure": { "base": "engraving", "process": { "separation": "uncorrected" }, "plates": [{ "name": "black", "ink": "bone_black", "screen": "photogravure", "press": "photogravure" }] },
         "crayon_lithograph": { "source": "Estimated", "process": { "separation": "uncorrected", "stock": "plate_paper" }, "sheet": "flat", "light": "window", "plates": [{ "name": "black", "ink": "offset_black", "screen": "crayon", "press": "crayon_lithograph", "neutral": 1.0 }] },
         "spattered_lithograph": { "source": "Rounding of its brush estimated", "process": { "separation": "uncorrected", "stock": "plate_paper" }, "sheet": "flat", "light": "window", "plates": [{ "name": "black", "ink": "offset_black", "screen": { "tool": 0.00015 }, "press": "spattered_lithograph", "neutral": 1.0 }] },
+        "spattered_tones": { "title": "Lithograph in spattered tones", "source": "The screen of that kind on the stone of a crayon lithograph", "base": "crayon_lithograph", "plates": [{ "name": "black", "screen": "spatter" }] },
         "linocut": {
             "source": "Estimated",
             "process": { "separation": { "base": "uncorrected", "ink_limit": 3.0 }, "stock": "laid" },

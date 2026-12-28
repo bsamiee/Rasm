@@ -153,6 +153,23 @@ typedef struct SUBJECT(variation) Screen_grain {
     uint32_t seed SEED("Set of grains");
 } Screen_grain;
 
+typedef struct SUBJECT(variation) Screen_drops {
+    float size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Median diameter of a drop, 0 for a screen of marks or grain. The tone says how many fall, and a darker one adds drops and moves none")
+        USUAL(0.0F, 5.0e-4F);
+    float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of size");
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of a drop's outline as a share of its radius") USUAL(0.0F, 0.3F);
+    float clear PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the area left clear between bursts of drops, 0 spreads them evenly");
+    float burst PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Size of a burst") USUAL(1.0e-3F, 0.03F);
+    uint32_t seed SEED("Draw of the drops");
+} Screen_drops;
+
+typedef struct SUBJECT(variation) Screen_mesh {
+    float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance between the threads a thin stencil steps along, 0 for a stencil that bridges them") USUAL(0.0F, 1.0e-3F);
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the threads its edges step across") USUAL(-3.1415927F, 3.1415927F);
+    float facing PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Way out of a shape on the side that steps, the one the light undercut") USUAL(-3.1415927F, 3.1415927F);
+    float both PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that step the other side takes too");
+} Screen_mesh;
+
 // --- [ROWS]
 
 typedef enum __attribute__((enum_extensibility(closed))) Screen_layout : uint32_t {
@@ -174,7 +191,7 @@ typedef struct SUBJECT(variation) Screen_wander {
 } Screen_wander;
 
 typedef struct SUBJECT(pattern) Print_screen {
-    float ruling PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand") USUAL(30.0F, 200.0F);
+    float ruling PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand. For drops an inch over the size that carries most of their ink") USUAL(30.0F, 200.0F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows of marks, from the form where they follow it") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift of the screen in marks") USUAL(-0.5F, 0.5F);
     Screen_layout layout MEANING("Straight rows, rings around the center, rays from it, or rows along the form");
@@ -190,6 +207,8 @@ typedef struct SUBJECT(pattern) Print_screen {
     Screen_mark mark;
     Screen_sequence sequence;
     Screen_grain grain;
+    Screen_drops drops;
+    Screen_mesh mesh MEANING("Threads of a stencil, which cut its edges into teeth");
     uint32_t field PARAMETER(parameter_unit_one, 0.0F, 7.0F, "Solved field the rows follow. Plates with one number share its rows, their beginnings and their ends");
     int32_t run PARAMETER(
         parameter_unit_one, -16, 16, "Whole marks of that field one mark of this plate runs over, which with the rows it rises gives an exact rational angle. 0 and 0 for the field's own marks");
@@ -227,8 +246,9 @@ typedef struct SUBJECT(pattern) Print_raster {
     metal_grid_origin origin SUPPLIED("Dot of the whole print at the first one of the raster handed in, which covers what a view shows");
 } Print_raster;
 
-static_assert(sizeof(Screen_mark) == 52U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 44U);
-static_assert(sizeof(Print_screen) == 212U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 148U);
+static_assert(
+    sizeof(Screen_mark) == 52U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 44U && sizeof(Screen_drops) == 24U && sizeof(Screen_mesh) == 16U);
+static_assert(sizeof(Print_screen) == 252U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 148U);
 static_assert(sizeof(Print_raster) == 52U && alignof(Print_raster) == 4U);
 static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 40U);
 

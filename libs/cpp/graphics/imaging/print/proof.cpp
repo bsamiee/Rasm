@@ -287,9 +287,11 @@ auto handled(const Shop& shop) -> std::expected<void, scheduling_refusal> {
         .and_then(drawn);
 }
 
+auto tiled(const Print_plate& plate) -> bool { return plate.screen.ruling > 0.0F && !(plate.screen.drops.size > 0.0F); }
+
 auto printable(std::span<const Print_plate> plates, float side) -> std::expected<void, scheduling_refusal> {
     return each_row(plates, [side](const Print_plate& plate, std::uint32_t row) {
-        return within("plates.screen.lattice.columns", plate.screen.lattice.columns, plate.screen.ruling > 0.0F ? 1.0 : 0.0, double{screen_tile_side}, row)
+        return within("plates.screen.lattice.columns", plate.screen.lattice.columns, tiled(plate) ? 1.0 : 0.0, double{screen_tile_side}, row)
             .and_then([&] {
                 const auto rows = screen_stripes(plate.screen, 1.0F, 0U);
                 const float solved = side / rows.spacing * imaging_stripes_texels(imaging_stripes_crowded(rows));
@@ -389,7 +391,7 @@ auto threshold_tiles(Plan& plan, const Shop& shop) -> Resource {
     return plan.prepared(imaging_print_role_thresholds, content, [&](Plan& made) {
         const auto thresholds = made.result(imaging_print_role_thresholds, content);
         const auto mark = made.supplied(imaging_print_role_mark, plane(scheduling_format_any, 1U, 1U));
-        const auto screened = [&](std::uint32_t index) { return index == 0U || shop.plates[index].screen.ruling > 0.0F; };
+        const auto screened = [&](std::uint32_t index) { return index == 0U || tiled(shop.plates[index]); };
         std::ranges::for_each(std::views::indices(shop.proof.process.count) | std::views::filter(screened), [&](std::uint32_t index) { screen_tile(made, shop, index, thresholds, mark); });
         return thresholds;
     });

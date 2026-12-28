@@ -16,6 +16,7 @@
         "mezzotint_even": { "source": "The same grain without a row, as on Frank Short's plate, Cleveland Museum of Art 2014.244, which fits a rocker passed more often", "base": "mezzotint", "grain": "clumped" },
         "aquatint": { "source": "Grains of 80 um, within a fifth, fitted to Cleveland Museum of Art 1998.369 and 2008.456", "base": "mezzotint_even", "ruling": 92 },
         "crayon": { "source": "Grains of 86 um, fitted to Cleveland Museum of Art 2024.57 and 1964.27", "base": "mezzotint_even", "ruling": 86.0 },
+        "spatter": { "title": "Spatter", "source": "Drops of the lithograph below, Cleveland Museum of Art 2023.145, flicked over a stone until they make the tone. Most of their ink lies in drops of 176 um, which the ruling states", "synonyms": ["splatter", "flicked ink"], "ruling": 144.7, "drops": "flicked_brush" },
         "photogravure": { "source": "Ruling gives the grain the length of edge its fitted size has", "ruling": 277.0, "lattice": { "columns": 44, "aspect": 1.0 }, "grain": "resin_dust" },
         "engraving": { "source": "Estimated", "ruling": 60, "angle": 0.4363323, "least_dot": 0.04, "relief": 0.0022, "tool": 0.0006, "lattice": "square", "mark": "line" },
         "dots_along_form": { "source": "Estimated", "base": "newsprint", "ruling": 65, "layout": "form" },
@@ -55,6 +56,8 @@
         },
         "resin_dust": { "source": "Fitted to the spectra of five patches of Cleveland Museum of Art 1989.405 and 2025.17: grains of 22 to 27 um, at the limit of scans of 21 um a pixel", "dot": 1.6, "spacing": 2.7, "elongation": 1.0, "rounds": 1, "seed": 7 }
     },
+    "Screen_drops": { "flicked_brush": { "title": "Flicked from a brush", "source": "Counted on 527 mm2 of Cleveland Museum of Art 2023.145 against our own drops, drawn and counted alike. Outlines estimated", "size": 3e-5, "size_spread": 0.94, "roughness": 0.2, "clear": 0.08, "burst": 0.006 } },
+    "Screen_mesh": { "thin_stencil": { "title": "Thin stencil", "source": "Teeth 0.6 mm apart on one side of a leaning line, the other side and the upright lines clean, on a silkscreen of the Library of Congress, 38345, no known restrictions", "synonyms": ["sawtooth"], "pitch": 6e-4, "angle": 1.5707964 } },
     "Print_raster": {
         "risograph": { "source": "300 dots an inch, the resolution of the older duplicators. Dot and spread estimated", "resolution": [300.0, 300.0], "dot": 0.0001, "roundness": 1.0, "coalescence": 2e-5, "seed": 3 },
         "thermal": { "source": "Heads of 8 dots a millimeter. Dot, edges and dead elements estimated", "resolution": [203.0, 203.0], "dot": 0.000125, "roundness": 0.35, "coalescence": 1e-5, "dropout": 0.004, "seed": 4 },

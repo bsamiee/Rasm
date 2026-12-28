@@ -482,7 +482,19 @@ static inline auto exposed_edge(const device Print_plate& plate,
     const Screen_bend bend,
     const float compensation) -> float {
     const Print_screen screen = plate.screen;
-    const auto laid = [&](const float2 at) { return plate.press.area(tone(at)); };
+    const auto cut = [&](const float2 at) {
+        const Screen_mesh mesh = screen.mesh;
+        const auto stepped = [&] {
+            const float2 thread = bearing(mesh.angle);
+            const float along = metal::dot(at, thread) / mesh.pitch;
+            const float2 beside = 0.5F * mesh.pitch * bearing(mesh.facing);
+            const float own = tone(at);
+            const bool facing = tone(at + beside) < tone(at - beside);
+            return metal::mix(own, tone(at + (metal::floor(along) + 0.5F - along) * mesh.pitch * thread), facing ? 1.0F : mesh.both);
+        };
+        return mesh.pitch > 0.0F ? stepped() : tone(at);
+    };
+    const auto laid = [&](const float2 at) { return plate.press.area(cut(at)); };
     const auto rounded = [&](const float radius) {
         constexpr uint taps = 32U;
         const float4 sums = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
@@ -498,15 +510,27 @@ static inline auto exposed_edge(const device Print_plate& plate,
     const auto order = [&](const Screen_place place, const Screen_names names) {
         return uneven && names.followed() && names.parted() ? named_order(thresholds, index, screen, place.cell, {screen.mark, mark}, names) : tile_order(thresholds, index, screen, place);
     };
-    const float edge =
-        screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows, bend.numbers, bend.swell}, compensation * plate.press.spread);
+    const auto screened = [&] {
+        return screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows, bend.numbers, bend.swell}, compensation * plate.press.spread);
+    };
+    const auto spattered = [&] {
+        constexpr float solid = 0.995F;
+        const Screen_drops drops = screen.drops;
+        const float resolved = screen_resolved(screen.ruling / meters_per_inch * texel);
+        const auto nearest = [&] {
+            const uint own = branch(field, drops.seed);
+            return held.level < solid ? thrown({drops.size, drops.size_spread}, {drops.clear, drops.burst}, drops.roughness, point, texel, own, laid) / texel : -depth_of_solid;
+        };
+        const float mean = 0.5F - held.level;
+        return resolved > 0.0F ? metal::mix(mean, nearest(), resolved) : mean;
+    };
     const float reach = plate.press.reach();
     const auto deeper = [&] {
         const float level = rounded(reach).level;
         const float share = level > 0.999F ? depth_of_solid : 1.0F - metal::sqrt(metal::saturate(2.0F - 2.0F * level));
         return -metal::max(share * reach / texel, metal::max(screen.tool / texel, 0.5F));
     };
-    return screen.ruling == 0.0F && held.level > 0.999F && reach > metal::max(screen.tool, 0.5F * texel) ? deeper() : edge;
+    return screen.ruling == 0.0F && held.level > 0.999F && reach > metal::max(screen.tool, 0.5F * texel) ? deeper() : screen.drops.size > 0.0F ? spattered() : screened();
 }
 
 // --- [HALFTONE]

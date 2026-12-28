@@ -183,6 +183,38 @@ static inline auto marked(const thread Scattered_marks& marks, const float size,
     return traced().scaled(1.0F - marks.variation * draw.w);
 }
 
+MEANING("Distance outside the nearest of the drops that make a tone, below 0 inside one. The tone at its middle says whether a drop is there") template <typename Tone>
+[[gnu::always_inline]] static inline auto thrown(const Mark_law law, const Mark_bursts bursts, const float roughness, const float2 point, const float texel, const uint field, const Tone tone)
+    -> float {
+    constexpr uint most_steps = 4096U;
+    constexpr uint crowd = 64U;
+    constexpr float frayed = 2.5F;
+    constexpr float densest = 5.0F;
+    constexpr float crowded = 16.0F;
+    const float reach = 0.5F * law.longest() * (1.0F + frayed * roughness);
+    const float filled = M_PI_4_F * law.mean(2.0F) * (1.0F + roughness * roughness);
+    const float2 cell(metal::sqrt(crowded * filled / (densest * bursts.strongest())));
+    const auto search = Poisson_points<2>::around(lattice_at(point / cell), cell, reach + texel, crowded, crowd, field);
+    return fold(Steps<most_steps>(search.count()), reach, [&](const uint step, const float held) {
+        const Poisson_point<2> drop = search(step);
+        const auto met = [&] {
+            const uint4 words = pcg(uint4(drop.words.w, 0U, 0U, 1U));
+            const float radius = 0.5F * law.sized(unit_draws(words).x);
+            const float away = metal::length(drop.apart);
+            const float ragged = roughness > 0.0F && away < radius * (1.0F + frayed * roughness) + texel
+                                     ? roughness * roughened(safe_div(drop.apart, float2(away), float2(1.0F, 0.0F)) * radius, 0.8F * radius, texel, words.w)
+                                     : 0.0F;
+            return away - radius * metal::max(1.0F + ragged, 0.1F);
+        };
+        const auto wanted = [&] {
+            const float density = metal::min(-log1p(-metal::min(tone(point - drop.apart), 1.0F - FLT_EPSILON)), densest) / filled;
+            return search.wanted(density * bursts(search.site(drop), branch(field, 1U)));
+        };
+        const float edge = search.near(drop) ? met() : held;
+        return edge < held && drop.rank() < wanted() ? edge : held;
+    });
+}
+
 static inline auto scattered(const Scattered_marks marks, const float2 point, const float texel, const uint field, const Dried_rim rim = {0.0F, 0.0F}) -> Mark_cover {
     constexpr uint most_steps = 1024U;
     constexpr uint crowd = 64U;
