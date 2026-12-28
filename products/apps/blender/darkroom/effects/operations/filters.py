@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 import bpy
 import msgspec
 
-from rasm.compositing.operations.coordinates import dimensions, PixelGrid, shorter, uv_mapped
+from rasm.compositing.operations.coordinates import dimensions, FrameSpace, PixelGrid, shorter, uv_mapped
 from rasm.compositing.operations.filters import convolve_psf, glare
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.regions import repeat_zone
@@ -44,6 +44,15 @@ def neighbor(grid: PixelGrid, image: Expr, step: tuple[int, int], /) -> Expr:
 def antialiased(image: Expr, /) -> Expr:
     """Smooths the stairs of hard edges in a mask or a picture."""
     return Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", image),), socket="Image", socket_type=widest(image))
+
+
+def gradient(height: Expr, frame: FrameSpace, span: Input[float], /) -> Expr:
+    """Slope of a height image across and up, per greater frame side, measured over a span each way."""
+
+    def read(point: Expr) -> Expr:
+        return uv_mapped(height, frame.sampled(point / frame.extent), extension=("Extend", "Extend"), socket_type=bpy.types.NodeSocketFloat)
+
+    return vector("SCALE", xyz(*(read(frame.point + shift) - read(frame.point - shift) for shift in (xyz(span), xyz(0.0, span)))), math("DIVIDE", 0.5, span))
 
 
 # --- [STATISTICS]
@@ -133,4 +142,4 @@ def iris_convolved(image: Term, bokeh: Expr, radius: Input[float]) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Highlights", "antialiased", "bloomed", "bokeh_blurred", "iris_convolved", "neighbor", "percentile", "statistic", "streaked"]
+__all__ = ["Highlights", "antialiased", "bloomed", "bokeh_blurred", "gradient", "iris_convolved", "neighbor", "percentile", "statistic", "streaked"]

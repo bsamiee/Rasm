@@ -35,11 +35,12 @@ from .effects.grade.sensor_noise import sensor_noise
 from .effects.grade.tonal_zones import tonal_zones
 from .effects.grade.white_balance import white_balance
 from .effects.optics.detail import denoise, filtering, sharpen
-from .effects.optics.displacement import displacement
+from .effects.optics.displacement import bulge, displacement_map, turbulent_displace, twirl, wave_warp
 from .effects.optics.flares import lens_flare, light_rays
 from .effects.optics.fog import fog
 from .effects.optics.fractal_noise import fractal_noise
 from .effects.optics.glare import aperture_diffraction, bloom, ghosts, glare, streaks
+from .effects.optics.glass import glass, raindrops
 from .effects.optics.halation import halation
 from .effects.optics.lens import chromatic_aberration, defocus, lens_distortion, vignette
 from .effects.optics.light_leak import light_leak
@@ -66,7 +67,13 @@ effect_chain: Final = EffectChain(
                 lightning,
                 light_rays,
                 lens_flare,
-                displacement,
+                bulge,
+                twirl,
+                wave_warp,
+                turbulent_displace,
+                displacement_map,
+                glass,
+                raindrops,
                 transform,
                 kaleidoscope,
                 tile,

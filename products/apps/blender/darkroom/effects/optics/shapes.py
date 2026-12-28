@@ -32,7 +32,6 @@ from rasm.compositing.operations.shapes import (
     line,
     linear,
     polygon,
-    profiled,
     radial,
     rectangular,
     stroke,
@@ -54,6 +53,7 @@ from rasm.records.fields import NonNegative, Unit
 from ..operations.emission import OptionalEmission, SpectrumKind
 from ..operations.nodes import color_ramp, menu_switch, PanelToggle
 from ..operations.textures import TextureBasis
+from ..operations.waves import Oscillation
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -316,28 +316,15 @@ class RectangularCourse(Course, frozen=True, kw_only=True):
         return rectangular(self.local(frame), self.width, self.height)
 
 
-class Profile(Enum):
-    """Rise and fall within one wave."""
-
-    SINE = auto()
-    SAW = auto()
-    TRIANGLE = auto()
-
-
-class Waves(msgspec.Struct, frozen=True, kw_only=True):
+class Waves(Oscillation, frozen=True, kw_only=True):
     """Colors running back and forth along the gradient, in motion if the clock runs."""
 
     use: PanelToggle = False
-    profile: Annotated[Input[Profile], msgspec.Meta(description="Rise and fall within one wave")] = Profile.SINE
-    steps: Annotated[Input[int], msgspec.Meta(ge=0, description="Hard steps each wave is cut into, smooth at 0")] = 0
-    phase: Annotated[Input[float], msgspec.Meta(description="Shift along the wave, one wave per turn", extra={"unit": "rad"})] = 0.0
-    clock: Clock = Clock(speed=0.0)
 
     def along(self, parameter: Expr) -> Expr:
-        """The parameter itself, or its place on the wave."""
-        controls = msgspec.structs.asdict(self)
-        (waved,) = profiled(lambda socket: controls[socket.key], (parameter + (math("DIVIDE", self.phase, tau) - self.clock.time()),))
-        return switched(self.use, parameter, waved)
+        """The parameter itself, or its height on the wave."""
+        (level,) = self.levels(parameter)
+        return switched(self.use, parameter, level)
 
 
 class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):

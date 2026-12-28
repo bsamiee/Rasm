@@ -1,9 +1,7 @@
-"""Displacement fields composed into one warp in the compositor and sampled with anisotropic filtering: twirl, waves, turbulence, sphere, luminance, bubbles, image maps, glass, and raindrops, heights blurred and differentiated one pixel each way."""
+"""Warps that move a picture about itself: twirls, ripples, turbulence, bulges, and offsets read from an image."""
 
-from enum import auto, Enum
-from functools import partial, reduce
+from enum import auto
 from math import pi, tau
-from operator import add
 from pathlib import Path
 from typing import Annotated, Final, override
 
@@ -12,330 +10,253 @@ from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import path_key
+from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.operations.coordinates import Border, dimensions, extended, FrameSpace, uv_mapped
+from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, origin, SEED
-from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
-from rasm.compositing.operations.shapes import PROFILE, profiled
+from rasm.compositing.operations.motion import Clock, hashed
+from rasm.compositing.operations.procedural import Perlin
 from rasm.compositing.panels.fields import FilePath
+from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.controls.images import Loaded
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, math, mixed, positive, rotated, Scalar, vector, xyz
+from rasm.nodes.expressions.terms import Expr, Input, math, positive, rotated, vector, xyz
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.stock import StockInput
+from rasm.nodes.interfaces.ports import Fixed
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.color.processors import GRAY
-from rasm.rasters.sampling.integration import placement, Population
-from rasm.rasters.sampling.noise import stream
-from rasm.records.faults import combined, Outcome
+from rasm.rasters.sampling.noise import Seed, stream
+from rasm.records.faults import Outcome
+from rasm.records.fields import NonNegative, Unit
 
 from ..grade.exposure import LATER, later
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Point the field centers on in frame fractions", default_value=(0.5, 0.5))
-TURN: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="Counterclockwise turn at center", default_value=6.1)
-REACH: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Distance where the turn reaches zero over greater frame side", min_value=0.0, default_value=0.5)
-FALLOFF: Final = Socket(key="falloff", kind=bpy.types.NodeSocketFloat, description="Radial falloff power", min_value=0.0, default_value=1.0)
-ARMS: Final = Socket(key="arms", kind=bpy.types.NodeSocketInt, description="Angular turn lobes, uniform at zero", min_value=0)
-ARM_OFFSET: Final = Socket(key="arm_offset", kind=bpy.types.NodeSocketFloatAngle, description="Angular lobe turn")
-AMPLITUDE: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Farthest offset over greater frame side", min_value=0.0, default_value=0.02)
-WAVELENGTH: Final = Socket(key="wavelength", kind=bpy.types.NodeSocketFloat, description="Distance between crests over greater frame side", min_value=0.0, default_value=tau / (20.0 * 2.0**0.5))
-DIRECTION: Final = Socket(key="direction", kind=bpy.types.NodeSocketFloatAngle, description="Wave travel direction")
-PHASE: Final = Socket(key="phase", kind=bpy.types.NodeSocketFloatAngle, description="Wave phase offset")
-WAVELENGTH_VARIATION: Final = Socket(key="wavelength", kind=bpy.types.NodeSocketFloat, description="Share each wavelength shrinks below maximum", min_value=0.0, max_value=0.999)
-AMPLITUDE_VARIATION: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloatFactor, description="Share each amplitude shrinks below maximum")
-SPREAD: Final = Socket(key="spread", kind=bpy.types.NodeSocketFloatAngle, description="Angular span of wave directions")
-AXES: Final = Socket(key="axes", kind=bpy.types.NodeSocketVector2D, description="Signed displacement multiplier per axis", default_value=(1.0, 1.0))
-FRONT_REACH: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Circular front reach over greater frame side", min_value=0.0, default_value=0.5)
-BULGE: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Sphere radius over greater frame side", min_value=0.0, default_value=0.15)
-AMOUNT: Final = Socket(key="amount", kind=bpy.types.NodeSocketFloat, description="Bulge above zero, pinch below zero", min_value=-1.0, max_value=1.0, default_value=0.1)
-SHARES: Final = Socket(key="axes", kind=bpy.types.NodeSocketVector2D, description="Bulge share per axis", min_value=0.0, max_value=1.0, default_value=(1.0, 1.0))
-INTERPOLATION: Final = Socket(key="interpolation", kind=StockInput(node=bpy.types.CompositorNodeMapUV, input="Interpolation"), default_value="Anisotropic")
-WAVE_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.7968))
-VARIATION: Final = InterfacePanel.of("variation", Interface(inputs=(WAVELENGTH_VARIATION, AMPLITUDE_VARIATION)), description="Random shrink of each superposed crest below the maximum")
-TURBULENCE_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.4992))
-TWIRL: Final = InterfacePanel.of("twirl", Interface(inputs=(CENTER, REACH, TURN, FALLOFF, ARMS, ARM_OFFSET)), description="Turn about a center with a smooth falloff", toggle=Some(False))
-SPHERE: Final = InterfacePanel.of("sphere", Interface(inputs=(CENTER, BULGE, AMOUNT, SHARES)), description="Bulge or pinch inside a circle", toggle=Some(False))
-LUMA_AMPLITUDE: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Offset approached by bright content, black moving against it", min_value=0.0, default_value=0.02)
-LUMA_DIRECTION: Final = Socket(key="direction", kind=bpy.types.NodeSocketFloatAngle, description="Direction bright content moves")
-SOFTNESS: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Height blur radius over greater frame side", min_value=0.0, default_value=0.015)
-SPAN: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Height blur and finite-difference span, no displacement at zero", min_value=0.0, default_value=0.015)
-STRENGTH: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Refraction strength", min_value=0.0, default_value=0.02)
-MAP_AXES: Final = Socket(key="axes", kind=bpy.types.NodeSocketVector2D, description="Signed offset per axis", default_value=(0.02, 0.02))
-ROTATION: Final = Socket(key="rotation", kind=bpy.types.NodeSocketFloatAngle, description="Map and displacement axes turn")
-TILE: Final = Socket(key="value", kind=bpy.types.NodeSocketVector2D, description="Map tile size over greater frame side", default_value=(1.0, 1.0))
-TILING: Final = InterfacePanel.of("tile", Interface(inputs=(TILE,)), description="Map tile size, the map spanning the frame when off", toggle=Some(False))
-SIZE: Final = Socket(key="size", kind=bpy.types.NodeSocketFloat, description="Glass cell width over greater frame side", min_value=0.0, default_value=0.1)
-SLOPE: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloat, description="Signed displacement per unit slope in glass-cell coordinates", default_value=0.02)
-GLASS_BLUR: Final = Socket(key="blur", kind=bpy.types.NodeSocketFloat, description="Refracted image blur radius over greater frame side", min_value=0.0)
-INVERSION: Final = Socket(key="refraction", kind=bpy.types.NodeSocketFloat, description="Scene radii each drop shows inverted", min_value=0.0, default_value=2.0)
-DROP_BLUR: Final = Socket(key="blur", kind=bpy.types.NodeSocketFloat, description="View blur radius inside each drop over greater frame side", min_value=0.0, default_value=0.0076)
-SLANT: Final = Socket(key="direction", kind=bpy.types.NodeSocketFloatAngle, description="Drop fall slant from straight down")
-TRAILS: Final = Socket(key="trails", kind=bpy.types.NodeSocketFloatFactor, description="Trail height behind each drop")
-TRAIL_SLOPE: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloat, description="Signed refraction through trail height")
-TRAIL_SOFTNESS: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Trail height blur radius over greater frame side", min_value=0.0, default_value=0.015)
-DROPS: Final = InterfacePanel.of("drops", Population(spacing=1.0 / (2.0 * 3.8), size=0.5, spread=0.0, softness=0.05), description="Drops placed one per cell at most")
-RAIN_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.010008 * 2.0 * 3.8))
-LUMA: Final = InterfacePanel.of("luma", Interface(inputs=(LUMA_AMPLITUDE, LUMA_DIRECTION, SOFTNESS)), description="Bright and dark content moving apart", toggle=Some(False))
-BUBBLES: Final = InterfacePanel.of("bubbles", Interface(inputs=(STRENGTH, SPAN)), description="Refraction through frame luminance height", toggle=Some(False))
-MAP: Final = InterfacePanel.of("map", Interface(inputs=(MAP_AXES, ROTATION, SOFTNESS), panels=(TILING,)), description="Image-driven offsets or absolute coordinates", toggle=Some(False))
-RAINDROPS: Final = InterfacePanel.of(
-    "raindrops",
-    Interface(inputs=(INVERSION, DROP_BLUR, SLANT, TRAILS, SEED, TRAIL_SLOPE, TRAIL_SOFTNESS), panels=(DROPS, RAIN_CLOCK)),
-    description="Drops on lens showing scene inverted",
-    toggle=Some(False),
-)
+from ..operations.filters import gradient
+from ..operations.nodes import image_node, menu_switch, PanelToggle
+from ..operations.textures import TextureBasis
+from ..operations.warping import WarpSampling
+from ..operations.waves import Oscillation
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
-class Front(Enum):
-    """Traveling bands or circular waves with radial and tangential motion."""
-
-    LINEAR = auto()
-    RADIAL = auto()
-    ZIGZAG = auto()
-    POND = auto()
+# --- [TWIRL]
 
 
-FRONT: Final = Socket(
-    key="front", kind=bpy.types.NodeSocketMenu, description="Wave front shape and displacement direction", default_value=MenuItem.of(Front.LINEAR).name, items=MenuItems.of(Front).items
-)
+class Twirl(CompositorRecord, frozen=True, kw_only=True):
+    """Winds the picture around a point, most at the middle."""
+
+    angle: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn at the middle", extra={"unit": "rad", "usual": (-6.3, 6.3)})] = pi
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Distance at which the turn ends, over greater frame side")] = 0.5
+    falloff: Annotated[Input[NonNegative], msgspec.Meta(description="How far out the turn stays strong", extra={"usual": (0.2, 4.0)})] = 1.0
+    center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Middle in frame fractions")] = (0.5, 0.5)
+    arms: Annotated[Input[int], msgspec.Meta(ge=0, description="Sectors that turn while those between them stay, all turning at 0")] = 0
+    arm_offset: Annotated[Input[float], msgspec.Meta(description="Turn of the sectors", extra={"unit": "rad"})] = 0.0
+    sampling: WarpSampling = WarpSampling()
+
+    @override
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Turns each point back by the angle its distance leaves."""
+        frame = inputs.space
+        arm = frame.point - vector("MULTIPLY", self.center, frame.extent)
+        reach = math("POWER", vector("LENGTH", arm) / self.radius, math("DIVIDE", 1.0, self.falloff))
+        sector = math("COSINE", (math("ARCTAN2", arm["Y"], arm["X"]) - self.arm_offset) * self.arms) * 0.5 + 0.5
+        turn = smoothstep(math("SUBTRACT", 1.0, reach, clamp=True)) * sector * self.angle
+        return Ok(self.sampling.warped(inputs.color, arm - rotated(arm, -turn), frame))
+
+    requested = staticmethod(precise)
 
 
-class MapReading(Enum):
-    """Source image reading as a coordinate field."""
-
-    GRADIENT = auto()
-    LUMA = auto()
-    OFFSETS = auto()
-    COORDINATES = auto()
+# --- [WAVES]
 
 
-class Surface(Enum):
-    """Periodic glass heights and a stochastic frosted height."""
+class WaveFront(DescribedEnum):
+    """Shape of the waves and the way they push."""
 
-    BLOCKS = auto()
-    CANVAS = auto()
-    FROSTED = auto()
-    TINY_LENS = auto()
+    LINEAR = auto(), "Straight waves pushing sideways, as in a flag"
+    RADIAL = auto(), "Rings pushing out and in, as from a drop in water"
+    ZIGZAG = auto(), "Rings pushing around their middle"
+    POND = auto(), "Rings pushing out and around at once"
 
 
-SURFACE: Final = Socket(key="surface", kind=bpy.types.NodeSocketMenu, description="Glass height function", default_value=MenuItem.of(Surface.FROSTED).name, items=MenuItems.of(Surface).items)
+class WaveVariation(msgspec.Struct, frozen=True, kw_only=True):
+    """Difference among waves laid over each other."""
+
+    wavelength: Annotated[Input[float], msgspec.Meta(ge=0.0, le=0.999, description="Share by which a wave may be shorter")] = 0.0
+    amplitude: Annotated[Input[Unit], msgspec.Meta(description="Share by which a wave may be weaker")] = 0.0
 
 
 class Crests(msgspec.Struct, frozen=True):
-    """Shift summed over waves, along straight crests and across round ones."""
+    """Offsets summed over waves, along straight crests and across round ones."""
 
     linear: Expr
     circular: Expr
 
 
-class Displacement(CompositorRecord, frozen=True, kw_only=True):
-    """Composes geometric, image-driven, glass, and falling-drop displacement fields into one warp, holding the superposed wave count, the turbulence basis, the map file and reading, and the borders."""
+class WaveWarp(CompositorRecord, frozen=True, kw_only=True):
+    """Ripples the picture with straight or round waves, traveling if the clock runs."""
 
-    waves: Annotated[int, msgspec.Meta(ge=1, description="Waves superposed with equal total weight")] = 1
-    turbulence: Basis = Perlin(texture=Noise(noise_dimensions="4D", scale=2.0))
-    map_source: FilePath | None = None
-    map_reading: MapReading = MapReading.OFFSETS
-    extension_x: Border = Border.CLAMP
-    extension_y: Border = Border.CLAMP
+    amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest shift over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.02
+    wavelength: Annotated[Input[NonNegative], msgspec.Meta(description="Distance between crests over greater frame side", extra={"usual": (0.02, 0.5)})] = tau / (20.0 * 2.0**0.5)
+    front: Annotated[Input[WaveFront], msgspec.Meta(description="Shape of the waves and the way they push")] = WaveFront.LINEAR
+    direction: Annotated[Input[float], msgspec.Meta(description="Way straight waves travel, counterclockwise from the right", extra={"unit": "rad"})] = 0.0
+    center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Middle of round waves in frame fractions")] = (0.5, 0.5)
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Distance at which round waves die out, over greater frame side")] = 0.5
+    axes: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Strength of the shift sideways and upward")] = (1.0, 1.0)
+    count: Annotated[Input[int], msgspec.Meta(ge=1, description="Waves laid over each other, sharing the amplitude", extra={"usual": (1, 8)})] = 1
+    spread: Annotated[Input[float], msgspec.Meta(description="Fan of directions over which straight waves are laid", extra={"unit": "rad"})] = 0.0
+    variation: WaveVariation = WaveVariation()
+    oscillation: Oscillation = Oscillation(clock=Clock(speed=0.7968))
+    seed: Input[Seed] = 0
+    sampling: WarpSampling = WarpSampling()
 
     @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Samples the entry input at each point less the summed toggled displacement, drops mixing their inverted, blurred view over the glass view."""
-        frame, color = shell.space, shell.color
-
-        def sample(source: Expr, point: Expr, coverage: Scalar) -> Expr:
-            uv = frame.sampled(point / frame.extent)
-            return extended(source, xyz(uv["X"], uv["Y"], coverage), (self.extension_x, self.extension_y), clipped=True, interpolation=shell.input(INTERPOLATION))
-
-        twirl = partial(shell.input, TWIRL)
-        arm = frame.point - vector("MULTIPLY", twirl(CENTER), frame.extent)
-        falling = smoothstep(math("SUBTRACT", 1.0, math("POWER", vector("LENGTH", arm) / twirl(REACH), 1.0 / twirl(FALLOFF)), clamp=True))
-        lobed = math("COSINE", twirl(ARMS) * (math("ARCTAN2", arm["Y"], arm["X"]) - twirl(ARM_OFFSET))) * 0.5 + 0.5
-        twirled = arm - rotated(arm, -twirl(TURN) * falling * lobed)
-
-        wave, varied, count = partial(shell.input, WAVE), partial(shell.input, WAVE.panel(VARIATION.key)), self.waves
-        outward = frame.point - vector("MULTIPLY", wave(CENTER), frame.extent)
-        travel = vector("LENGTH", outward)
-        spoke = vector("NORMALIZE", outward)
-        tangent = xyz(-spoke["Y"], spoke["X"])
-        envelope = math("MAXIMUM", 1.0 - travel / wave(FRONT_REACH), 0.0)
-        shift = wave(PHASE) / tau - clocked(shell.input, WAVE.panel(WAVE_CLOCK.key))
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Sums the shifts of every wave, then pushes the picture along the front."""
+        frame = inputs.space
+        outward = frame.point - vector("MULTIPLY", self.center, frame.extent)
+        distance, spoke = vector("LENGTH", outward), vector("NORMALIZE", outward)
+        tangent, dying = xyz(-spoke["Y"], spoke["X"]), math("MAXIMUM", 1.0 - distance / self.radius, 0.0)
+        several, others = math("GREATER_THAN", self.count, 1.0), math("MAXIMUM", math("SUBTRACT", self.count, 1.0), 1.0)
 
         def crest(index: Expr, held: Crests) -> Crests:
-            draw = hashed(wave(SEED), float(stream(WAVE.key)), 0.0, index)
-            wavelength = wave(WAVELENGTH) * (1.0 - varied(WAVELENGTH_VARIATION) * draw["Red"])
-            amplitude = wave(AMPLITUDE) * (1.0 - varied(AMPLITUDE_VARIATION) * draw["Green"]) / float(count)
-            heading = wave(DIRECTION) + wave(SPREAD) * ((index - (count - 1.0) / 2.0) / max(count - 1, 1))
-            along = xyz(math("COSINE", heading), math("SINE", heading))
-            phase = shift + (draw["Blue"] if count > 1 else 0.0)
-            linear = vector("DOT_PRODUCT", frame.point - frame.extent * 0.5, along) / wavelength + phase
-            straight, round_ = profiled(wave, (linear, travel / wavelength + phase))
-            normal = xyz(-along["Y"], along["X"])
-            return Crests(linear=held.linear + vector("SCALE", normal, amplitude * (straight * 2.0 - 1.0)), circular=held.circular + amplitude * (round_ * 2.0 - 1.0) * envelope)
+            draw = hashed(self.seed, float(stream(WaveWarp)), 0.0, index)
+            wavelength = (1.0 - draw["Red"] * self.variation.wavelength) * self.wavelength
+            amplitude = (1.0 - draw["Green"] * self.variation.amplitude) * self.amplitude / self.count
+            heading = math("MULTIPLY_ADD", (index / others - 0.5) * several, self.spread, self.direction)
+            along, start = xyz(math("COSINE", heading), math("SINE", heading)), draw["Blue"] * several
+            straight, ring = self.oscillation.levels(vector("DOT_PRODUCT", frame.point - frame.extent * 0.5, along) / wavelength + start, distance / wavelength + start)
+            return Crests(linear=held.linear + vector("SCALE", xyz(-along["Y"], along["X"]), amplitude * (straight * 2.0 - 1.0)), circular=held.circular + amplitude * (ring * 2.0 - 1.0) * dying)
 
-        crests = repeat_zone(count, Crests(linear=xyz(), circular=positive(0.0)), crest)
-        rounds = crests.circular
-        fronts = {
-            Front.LINEAR: crests.linear,
-            Front.RADIAL: vector("SCALE", spoke, rounds),
-            Front.ZIGZAG: vector("SCALE", tangent, rounds),
-            Front.POND: vector("SCALE", (spoke + tangent) * 0.5**0.5, rounds),
-        }
-        waved = vector("MULTIPLY", shell.menu(WAVE, FRONT, cases={MenuItem.of(front): held for front, held in fronts.items()}), wave(AXES))
+        crests = repeat_zone(self.count, Crests(linear=xyz(), circular=positive(0.0)), crest, key=Some("waves"))
+        ways = {WaveFront.RADIAL: spoke, WaveFront.ZIGZAG: tangent, WaveFront.POND: (spoke + tangent) * 0.5**0.5}
+        shift = menu_switch(self.front, {WaveFront.LINEAR: crests.linear, **{front: vector("SCALE", way, crests.circular) for front, way in ways.items()}})
+        return Ok(self.sampling.warped(inputs.color, vector("MULTIPLY", shift, self.axes), frame))
 
-        turbulence = partial(shell.input, TURBULENCE)
-        (across, _), (up, _) = textured(
-            shell,
-            TURBULENCE.panel(BASIS.key),
-            self.turbulence,
-            frame.point,
-            clocked(shell.input, TURBULENCE.panel(TURBULENCE_CLOCK.key)),
-            turbulence(SEED),
-            streams=(stream(Displacement.turbulence, 0), stream(Displacement.turbulence, 1)),
-        )
-        turbulent = vector("MULTIPLY", xyz(across * 2.0 - 1.0, up * 2.0 - 1.0), turbulence(AXES)) * turbulence(AMPLITUDE)
+    requested = staticmethod(precise)
 
-        sphere = partial(shell.input, SPHERE)
-        amount = sphere(AMOUNT)
-        bulge = vector("MULTIPLY", frame.point - vector("MULTIPLY", sphere(CENTER), frame.extent), sphere(SHARES))
-        radial = vector("LENGTH", bulge) / sphere(BULGE)
-        bounded = math("MINIMUM", radial, 1.0)
-        target = switched(amount < 0.0, math("ARCSINE", bounded) * (2.0 / pi), math("SINE", bounded * (pi / 2.0)))
-        bulged = vector("SCALE", bulge, -abs(amount) * ((target - bounded) / bounded) * (radial < 1.0))
 
-        glass = partial(shell.input, GLASS)
-        size = glass(SIZE)
-        cell = frame.point / size
-        fraction = vector("FRACTION", cell)
-        centered = xyz(fraction["X"] - 0.5, fraction["Y"] - 0.5)
-        frosted = Noise(noise_dimensions="2D", scale=1.0).node(cell + origin(glass(SEED), float(stream(GLASS.key))))
-        heights = {
-            MenuItem.of(Surface.BLOCKS): (1.0 - abs(fraction["X"] * 2.0 - 1.0) ** 4.0) * (1.0 - abs(fraction["Y"] * 2.0 - 1.0) ** 4.0),
-            MenuItem.of(Surface.CANVAS): math("SINE", cell["X"] * tau) * math("SINE", cell["Y"] * tau) * 0.5 + 0.5,
-            MenuItem.of(Surface.FROSTED): frosted,
-            MenuItem.of(Surface.TINY_LENS): math("SQRT", math("MAXIMUM", 1.0 - vector("DOT_PRODUCT", centered, centered) * 4.0, 0.0)),
-        }
-        level = softened(shell.menu(GLASS, SURFACE, cases=heights), frame.pixel_size(glass(SOFTNESS)))
-        glass_offset, glass_source = vector("SCALE", slope(level, frame), glass(SLOPE) * size), blurred(color, frame.pixel_size(glass(GLASS_BLUR)))
+# --- [TURBULENCE]
 
-        rain = partial(shell.input, RAINDROPS)
 
-        def drops(field: object) -> Expr:
-            return rain(DROPS.socket(field))
+class TurbulentDisplace(CompositorRecord, frozen=True, kw_only=True):
+    """Pushes the picture about by a drifting texture, as heat haze or water does."""
 
-        spacing, softness, slant = drops(Population.spacing), drops(Population.softness), rain(SLANT)
-        falling_point = rotated(frame.point, slant) + xyz(0.0, clocked(shell.input, RAINDROPS.panel(RAIN_CLOCK.key)) * spacing)
-        site = vector("FLOOR", falling_point / spacing)
-        primary, secondary = (hashed(rain(SEED), float(stream(RAINDROPS.key, index)), site["X"], site["Y"]) for index in range(2))
-        draws = (primary["Red"], primary["Green"], primary["Blue"], secondary["Red"], secondary["Green"], secondary["Blue"])
-        x, y, drop_radius, gain = placement(
-            (site["X"], site["Y"]), draws, EXPRESSIONS.exp2, spacing=spacing, diameter=spacing * drops(Population.size), variation=drops(Population.variation), spread=drops(Population.spread)
-        )
-        present = primary["Red"] < drops(Population.density)
-        from_drop = falling_point - xyz(x, y)
+    amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest shift over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.02
+    axes: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Strength of the shift sideways and upward")] = (1.0, 1.0)
+    texture: Annotated[TextureBasis, msgspec.Meta(description="Texture that pushes the picture")] = TextureBasis(perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=2.0)))
+    seed: Input[Seed] = 0
+    clock: Clock = Clock(speed=0.4992)
+    sampling: WarpSampling = WarpSampling()
 
-        def edged(distance: Expr) -> Expr:
-            return switched(softness, distance < 1.0, smoothstep(math("DIVIDE", 1.0 - distance, softness, clamp=True)))
+    @override
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Reads one pattern for each axis, its middle leaving the picture where it is."""
+        frame = inputs.space
+        streams = (stream(TurbulentDisplace, 0), stream(TurbulentDisplace, 1))
+        (across, _), (up, _) = self.texture.patterns(frame.point, self.clock.time(), self.seed, streams=streams)
+        shift = vector("MULTIPLY", xyz(across * 2.0 - 1.0, up * 2.0 - 1.0), self.axes)
+        return Ok(self.sampling.warped(inputs.color, vector("SCALE", shift, self.amplitude), frame))
 
-        drop = edged(vector("LENGTH", from_drop) / drop_radius)
-        lag = rain(TRAILS) * where(from_drop["Y"] > 0.0, 0.0, math("MAXIMUM", 1.0 + from_drop["Y"] / (y - site["Y"] * spacing), 0.0))
-        sideways = abs(from_drop["X"]) / (drop_radius * 0.5)
-        trail = lag * (1.0 - drop) * math("SQRT", math("MAXIMUM", 1.0 - sideways * sideways, 0.0)) * present
-        inversion = vector("SCALE", rotated(from_drop, slant, inverted=True), (1.0 + rain(INVERSION)) * (drop > 0.0) * present)
-        trail_slope = vector("SCALE", slope(softened(trail, frame.pixel_size(rain(TRAIL_SOFTNESS))), frame), rain(TRAIL_SLOPE) * spacing)
-        drop_coverage, inside, drop_source = math("MAXIMUM", drop, lag * edged(sideways)) * gain * present, inversion + trail_slope, blurred(color, frame.pixel_size(rain(DROP_BLUR)))
+    requested = staticmethod(precise)
 
-        mapping = partial(shell.input, MAP)
-        turn, tiled, step = mapping(ROTATION), mapping(TILING), 1.0 / frame.greater
-        plane = (
-            Expr(
-                kind=bpy.types.CompositorNodeImage,
-                content=Some(
-                    Loaded(
-                        path=Path(self.map_source), settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA) if self.map_reading in {MapReading.OFFSETS, MapReading.COORDINATES} else ImageSettings()
-                    )
-                ),
-                socket="Image",
-                socket_type=bpy.types.NodeSocketColor,
-            )
-            if self.map_source is not None
-            else color
-        )
 
-        def at(image: Expr, point: Expr, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor) -> Expr:
-            local = rotated(point, turn, inverted=True)
-            tile = switched(tiled, local / frame.extent, vector("FRACTION", local / mapping(TILING, TILE)))
-            return uv_mapped(image, tile if self.map_source is not None else frame.sampled(tile), extension=("Extend", "Extend"), socket_type=socket_type)
+# --- [BULGE]
 
-        def turned(field: Expr) -> tuple[Expr, Scalar]:
-            return rotated(vector("MULTIPLY", vector("MULTIPLY", field, mapping(MAP_AXES)), frame.extent), turn), 1.0
 
-        def leveled(luminance: Expr) -> tuple[Expr, Scalar]:
-            blur = vector("MULTIPLY", dimensions(plane), mapping(SOFTNESS) / switched(tiled, frame.extent, mapping(TILING, TILE)))
-            lifted = softened(luma_height(luminance, shell.input(LATER)), blur)
-            match self.map_reading:
-                case MapReading.GRADIENT:
-                    return turned(
-                        xyz(
-                            *(
-                                (at(lifted, frame.point + delta, bpy.types.NodeSocketFloat) - at(lifted, frame.point - delta, bpy.types.NodeSocketFloat)) / (step * 2.0)
-                                for delta in (xyz(step), xyz(0.0, step))
-                            )
-                        )
-                    )
-                case _:
-                    held = at(lifted, frame.point, bpy.types.NodeSocketFloat) * 2.0 - 1.0
-                    return turned(xyz(held, held))
+class Bulge(CompositorRecord, frozen=True, kw_only=True):
+    """Swells or pinches a round part of the picture."""
 
-        texel = at(plane, frame.point)
+    amount: Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, description="Swelling above zero, pinching below")] = 0.5
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of the part over greater frame side")] = 0.25
+    center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Middle in frame fractions")] = (0.5, 0.5)
+    axes: Annotated[Input[tuple[Unit, Unit]], msgspec.Meta(description="Strength sideways and upward, one of them at 0 making a cylinder")] = (1.0, 1.0)
+    sampling: WarpSampling = WarpSampling()
 
-        def mapped(reading: MapReading) -> Outcome[tuple[Expr, Scalar]]:
-            match reading:
-                case MapReading.OFFSETS:
-                    return Ok(turned(xyz(texel["Red"] * 2.0 - 1.0, texel["Green"] * 2.0 - 1.0)))
-                case MapReading.COORDINATES:
-                    return Ok((frame.point - rotated(vector("MULTIPLY", xyz(texel["Red"], texel["Green"]), frame.extent), turn), texel["Blue"]))
-                case MapReading.GRADIENT | MapReading.LUMA:
-                    return luminance(shell.config, plane).map(leveled)
+    @override
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Moves each distance from the middle toward its place on a sphere."""
+        frame = inputs.space
+        arm = vector("MULTIPLY", frame.point - vector("MULTIPLY", self.center, frame.extent), self.axes)
+        distance = vector("LENGTH", arm) / self.radius
+        inside = math("MINIMUM", distance, 1.0)
+        target = switched(math("LESS_THAN", self.amount, 0.0), math("ARCSINE", inside) * (2.0 / pi), math("SINE", inside * (pi / 2.0)))
+        share = (target - inside) / inside * (distance < 1.0) * math("ABSOLUTE", self.amount)
+        return Ok(self.sampling.warped(inputs.color, vector("SCALE", arm, -share), frame))
 
-        def composed(luminance: Expr, reading: tuple[Expr, Scalar]) -> Expr:
-            map_offset, map_coverage = reading
-            height = luma_height(luminance, shell.input(LATER))
-            luma, bubbles = partial(shell.input, LUMA), partial(shell.input, BUBBLES)
-            angle, span = luma(LUMA_DIRECTION), bubbles(SPAN)
-            terms = (
-                (TWIRL, twirled),
-                (WAVE, waved),
-                (TURBULENCE, turbulent),
-                (SPHERE, bulged),
-                (LUMA, vector("SCALE", xyz(math("COSINE", angle), math("SINE", angle)), (softened(height, frame.pixel_size(luma(SOFTNESS))) * 2.0 - 1.0) * luma(LUMA_AMPLITUDE))),
-                (BUBBLES, vector("SCALE", difference(softened(height, frame.pixel_size(span)), frame, span), -bubbles(STRENGTH))),
-                (GLASS, glass_offset),
-                (MAP, map_offset),
-            )
-            offset = reduce(add, (switched(shell.input(panel), (0.0, 0.0, 0.0), term) for panel, term in terms))
-            coverage = switched(shell.input(MAP), 1.0, map_coverage)
-            seen = sample(switched(shell.input(GLASS), color, glass_source), frame.point - offset, coverage)
-            dropped = sample(drop_source, frame.point - offset - inside, coverage)
-            return switched(shell.input(RAINDROPS), seen, with_alpha(mixed(drop_coverage, seen, dropped), mixed(drop_coverage, seen["Alpha"], dropped["Alpha"])))
+    requested = staticmethod(precise)
 
-        return combined(luminance(shell.config, color), mapped(self.map_reading)).map(composed)
+
+# --- [MAP]
+
+
+class MapReading(DescribedEnum):
+    """What the colors of a map mean."""
+
+    LUMINANCE = auto(), "Bright parts push one way and dark parts the other"
+    SLOPE = auto(), "Brightness is height, and the picture shifts down its slopes as through molded glass"
+    RED_GREEN = auto(), "Red shifts sideways and green upward, middle gray leaving the picture where it is"
+    ST_MAP = auto(), "Red and green name the place to read, as an ST map from another program does"
+
+
+class MapTile(msgspec.Struct, frozen=True, kw_only=True):
+    """Map repeated over the frame instead of filling it once."""
+
+    use: PanelToggle = False
+    size: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Width and height of one copy over greater frame side")] = (1.0, 1.0)
+
+
+class DisplacementMap(CompositorRecord, frozen=True, kw_only=True):
+    """Shifts the picture by the colors of an image, or by its own brightness."""
+
+    amount: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Farthest shift sideways and upward as a share of the frame", extra={"usual": (-0.1, 0.1)})] = (0.02, 0.02)
+    image: Annotated[FilePath | None, Fixed, msgspec.Meta(description="Image that shifts the picture, the picture itself without one")] = None
+    reading: Annotated[MapReading, Fixed, msgspec.Meta(description="What the colors of the map mean")] = MapReading.LUMINANCE
+    rotation: Annotated[Input[float], msgspec.Meta(description="Turn of the map and of the shift", extra={"unit": "rad"})] = 0.0
+    softness: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius of the map's brightness over greater frame side")] = 0.015
+    tile: MapTile = MapTile()
+    sampling: WarpSampling = WarpSampling()
+
+    @override
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Lays the map over the frame and turns its colors into shifts, or into places to read."""
+        frame, color, turn, tile = inputs.space, inputs.color, self.rotation, self.tile
+        data = self.reading in {MapReading.RED_GREEN, MapReading.ST_MAP}
+        plane = color if self.image is None else image_node(Loaded(path=Path(self.image), settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA) if data else ImageSettings()))
+
+        def read(image: Expr, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor) -> Expr:
+            """An image laid over the frame, turned and repeated."""
+            local = rotated(frame.point, turn, inverted=True)
+            place = vector("ADD", switched(tile.use, local / frame.extent, vector("FRACTION", local / tile.size)), (0.0, 0.0, 1.0))
+            return uv_mapped(image, frame.sampled(place) if self.image is None else place, extension=("Extend", "Extend"), socket_type=socket_type)
+
+        def shifted(field: Expr, coverage: Input[float] = 1.0) -> Expr:
+            return self.sampling.warped(color, field, frame, coverage=coverage)
+
+        def pushed(field: Expr) -> Expr:
+            return shifted(rotated(vector("MULTIPLY", vector("MULTIPLY", field, self.amount), frame.extent), turn))
+
+        def leveled(level: Expr) -> Expr:
+            blur = vector("MULTIPLY", dimensions(plane), vector("DIVIDE", xyz(self.softness, self.softness), switched(tile.use, frame.extent, tile.size)))
+            height = blurred(luma_height(level, inputs.input(LATER)), blur, socket_type=bpy.types.NodeSocketFloat)
+            laid = read(height, bpy.types.NodeSocketFloat)
+            if self.reading is MapReading.SLOPE:
+                return pushed(gradient(laid, frame, 1.0 / frame.greater))
+            held = laid * 2.0 - 1.0
+            return pushed(xyz(held, held))
+
+        match self.reading:
+            case MapReading.LUMINANCE | MapReading.SLOPE:
+                return luminance(inputs.config, plane).map(leveled)
+            case MapReading.RED_GREEN:
+                texel = read(plane)
+                return Ok(pushed(xyz(texel["Red"] * 2.0 - 1.0, texel["Green"] * 2.0 - 1.0)))
+            case MapReading.ST_MAP:
+                texel = read(plane)
+                return Ok(shifted(frame.point - rotated(vector("MULTIPLY", xyz(texel["Red"], texel["Green"]), frame.extent), turn), texel["Blue"]))
 
     requested = staticmethod(precise)
 
@@ -343,52 +264,26 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def luma_height(luminance: Scalar, gain: Expr) -> Expr:
-    """Height in [0, 1) of scene-linear luminance under the keyed gain of later exposure, middle gray at one half."""
-    positive = math("MAXIMUM", luminance, 0.0)
-    return positive / (positive + GRAY / gain)
-
-
-softened: Final = partial(blurred, socket_type=bpy.types.NodeSocketFloat)
-
-
-def difference(image: Expr, frame: FrameSpace, span: Scalar) -> Expr:
-    """Central difference of a height image along each axis, `span` each way."""
-
-    def sampled(point: Expr) -> Expr:
-        return uv_mapped(image, frame.sampled(point / frame.extent), extension=("Extend", "Extend"), socket_type=bpy.types.NodeSocketFloat)
-
-    return xyz(*(sampled(frame.point + shift) - sampled(frame.point - shift) for shift in (xyz(span), xyz(0.0, span))))
-
-
-def slope(image: Expr, frame: FrameSpace) -> Expr:
-    """Central-difference gradient of a height image per greater-side unit, one pixel each way."""
-    return vector("SCALE", difference(image, frame, 1.0 / frame.greater), frame.greater * 0.5)
+def luma_height(level: Expr, gain: Expr) -> Expr:
+    """Height from 0 to 1 of scene-linear luminance under the exposure still to come, middle gray at one half."""
+    lit = positive(level)
+    return lit / (lit + GRAY / gain)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-WAVE: Final = InterfacePanel.of(
-    "wave",
-    Interface(inputs=(FRONT, *PROFILE.inputs, AMPLITUDE, WAVELENGTH, DIRECTION, PHASE, SPREAD, AXES, CENTER, FRONT_REACH, SEED), panels=(VARIATION, WAVE_CLOCK)),
-    description="Ripple across traveling periodic wave fronts",
-    toggle=Some(False),
-)
-GLASS: Final = InterfacePanel.of("refraction", Interface(inputs=(SURFACE, SIZE, SLOPE, SOFTNESS, GLASS_BLUR, SEED)), description="Refraction through glass height", toggle=Some(False))
-BASIS: Final = bases("basis", Displacement().turbulence, "Noise sampled per displacement axis")
-TURBULENCE: Final = InterfacePanel.of(
-    "turbulence", Interface(inputs=(AMPLITUDE, AXES, SEED), panels=(BASIS, TURBULENCE_CLOCK)), description="Movement along evolving procedural noise", toggle=Some(False)
-)
-displacement: Final = CompositorEffect(
-    Displacement,
-    interface=Interface(inputs=(LATER, INTERPOLATION), panels=(TWIRL, WAVE, TURBULENCE, SPHERE, LUMA, BUBBLES, RAINDROPS, MAP, GLASS)),
+twirl: Final = CompositorEffect(Twirl, mix=Mix.RESULT, synonyms=("swirl", "whirl", "spin", "vortex", "twist", "warp"))
+wave_warp: Final = CompositorEffect(WaveWarp, mix=Mix.RESULT, synonyms=("ripple", "wave", "water", "pond", "zigzag", "flag", "warp", "distort", "wiggle"))
+turbulent_displace: Final = CompositorEffect(TurbulentDisplace, mix=Mix.RESULT, synonyms=("turbulence", "heat haze", "heat distortion", "underwater", "noise warp", "wobble", "distort"))
+bulge: Final = CompositorEffect(Bulge, mix=Mix.RESULT, synonyms=("pinch", "spherize", "sphere", "magnify", "fisheye", "punch", "warp"))
+displacement_map: Final = CompositorEffect(
+    DisplacementMap,
     mix=Mix.RESULT,
-    synonyms=("displace", "warp", "distort", "twirl", "swirl", "ripple", "wave", "turbulence", "bulge", "pinch", "spherize", "glass", "frosted glass", "raindrops", "refraction", "displacement map"),
-    main=path_key(WAVE, AMPLITUDE),
-    usual=(0.005, 0.05),
+    synonyms=("displace", "displacement", "st map", "uv map", "distortion map", "refraction", "bubbles", "luma displacement", "emboss warp"),
+    derives=(DerivedInputs(of=lambda _addon, _scene, _entry: Ok({}), sockets=(LATER,)),),
     animates=Some(later),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MapReading", "displacement"]
+__all__ = ["Bulge", "DisplacementMap", "MapReading", "TurbulentDisplace", "Twirl", "WaveWarp", "bulge", "displacement_map", "turbulent_displace", "twirl", "wave_warp"]
