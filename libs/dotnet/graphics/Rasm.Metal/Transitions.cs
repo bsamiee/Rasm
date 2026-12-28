@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Transitions;
 using Rasm.Metal.Commands;
@@ -25,7 +26,7 @@ public static class Transitions {
             metal_pixel_encoding light = new() { alpha = metal_pixel_alpha.premultiplied };
             float seconds = (float)transition.Scene.Timing.Seconds.TotalSeconds;
             effect_transition stated = transition.Parameters(
-                light, light, light, moment.Frame, moment.Progress, moment.Rate.IfNone(seconds > 0f ? 1f / seconds : 0f), transition.Scene.Camera.Iris.Circumradius,
+                Gamut.StandardRgb, light, light, light, moment.Frame, moment.Progress, moment.Rate.IfNone(seconds > 0f ? 1f / seconds : 0f), transition.Scene.Camera.Iris.Circumradius,
                 moment.Motion.Map(static held => held.Field).IfNone(default(motion_field)), moment.Returning.Map(static held => held.Field).IfNone(default(motion_field)));
             Seq<TransitionGuide> missing = transition.Missing(moment);
             return from timed in Fault.Unless(moment.Progress is >= 0f and <= 1f, ImagingReason.Range, moment.Progress)

@@ -159,7 +159,7 @@ internal sealed class CommandScope {
                StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
            })
            from drawn in images.Map((image, slice) => Viewed(stack, MTLTextureType.k2D, slice).Bind(Wrap).Bind(plane => Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), plane, [Some(image)]))).IterM(identity)
-           from reduced in when(stack.MipmapLevelCount > 1, Stream.Blit(blit => blit.GenerateMipmaps(stack))).As()
+           from reduced in when(stack.MipmapLevelCount > 1, Stream.Blit(blit => blit.GenerateMipmapsForTexture(stack))).As()
            select Following(stack, images.Map(static image => image.Texture));
 
     internal IO<IMTLTexture> Rented(Func<MTLTextureDescriptor> shape)
@@ -374,7 +374,7 @@ internal sealed class CommandScope {
                     };
                     return Renderer.Textures.Leased(shape).Map(lease => new RunOutput(Stream.Resources.Hold(lease)));
                 }),
-                KernelOutput.Rows rows => Rented(nuint.Max(1, (nuint)rows.Count * (nuint)rows.Stride)).Map(static buffer => new RunOutput(new BufferRange(buffer))),
+                KernelOutput.Rows rows => IO.lift(() => Stream.Resources.Buffer(nuint.Max(1, (nuint)rows.Count * (nuint)rows.Stride))).Map(static buffer => new RunOutput(new BufferRange(buffer))),
                 KernelOutput.Updated updated => Changed(updated.Prior),
             };
     }
@@ -454,7 +454,7 @@ internal sealed class CommandScope {
                 BoundRecord { Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased<byte>(bytes.Span).Map(Stream.Resources.Hold))
                     .Map(lease => (lease.Buffer, Offset: (nuint)0, Length: (nuint)bytes.Length)),
             }
-                                 from target in Rented(source.Length)
+                                 from target in IO.lift(() => Stream.Resources.Buffer(source.Length))
                                  from copied in Stream.Blit(blit => blit.CopyFromBuffer(source.Buffer, source.Offset, target, 0, source.Length))
                                  select new RunOutput(new BufferRange(target)),
         };
@@ -598,6 +598,7 @@ internal sealed class CommandScope {
         TextureKey key = node.Key.IfNone(TextureKey.Pass(node.Digest));
         return IO.lift(() => Known(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => (source switch {
             PixelSource.Frame held => IO.lift(() => Renderer.Textures.Leased(held.Data)),
+            PixelSource.Held => IO.fail<TextureLease>(Fault.Of(MetalReason.Unsupported, nameof(PixelSource.Held))),
             PixelSource.Deferred when Stream.Purpose is CommandPurpose.Lent => IO.fail<TextureLease>(Fault.Of(MetalReason.Unsupported, nameof(PixelSource.Deferred))),
             PixelSource.Deferred deferred => deferred.Opened.Bind(pixels => Renderer.Textures.Leased(pixels, Some(deferred.Key))).Bracket(),
         }).Map(lease => Filled(key, lease))));

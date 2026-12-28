@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Relief;
 using Rasm.Metal.Passes;

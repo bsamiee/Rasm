@@ -4,6 +4,7 @@ using NodaTime;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
+using Rasm.Metal.Pipelines;
 using UnitsNet;
 
 namespace Rasm.Metal;

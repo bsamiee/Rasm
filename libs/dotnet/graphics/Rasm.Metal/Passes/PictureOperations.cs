@@ -263,7 +263,7 @@ internal static class PictureOperations {
             ProceduralField.Volumes volumes => LitVolumes.Stated(volumes),
             ProceduralField.Bolt bolt => Bolts.Stated(bolt),
             ProceduralField.IndirectLight light => PlannedOperation.Of(nameof(Planners.effect_indirect_light_plan),
-                light.Settings.Parameters(working: Gamut.StandardRgb, source: default, destination: default), effect_indirect_light_role.picture,
+                light.Settings.Parameters(working: Gamut.StandardRgb, given_source: default, destination: default), effect_indirect_light_role.picture,
                 [(effect_indirect_light_role.scene, light.Scene), (effect_indirect_light_role.sources, light.Sources), (effect_indirect_light_role.walls, light.Walls),
                     (effect_indirect_light_role.normals, light.Normals)]),
             ProceduralField.SkyView sky => Atmospheres.Stated(sky),

@@ -38,7 +38,7 @@ internal static class LitVolumes {
             new Work.Kernel(KernelRecord.Of(bind => new effect_flame_picture {
                 glow = bind(ColorKernels.Table(painted.Colors.Samples.AsSpan(), painted.Encoding.Transfer)), frame = painted.Frame, extinction = placed.medium.smoke.extinction,
                 slices = uint.Clamp((uint)painted.Slices, 1u, (uint)InternalMetalTypes.effect_flame_most_slices), flame = placed.flame,
-            }).Called(ShaderFunction.EffectFlameDrawn)));
+            }).Called(ShaderFunction.EffectFlameDrawn), []));
     }
 
     // --- [RECORDS]
