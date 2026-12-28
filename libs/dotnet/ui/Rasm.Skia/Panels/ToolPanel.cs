@@ -50,7 +50,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
             };
 
             View Beside(Side side, View tools) {
-                Seq<View> parts = side == Side.Near || side == Side.Top ? [tools, page] : [page, tools];
+                Seq<View> parts = side == Side.Leading || side == Side.Top ? [tools, page] : [page, tools];
                 return new Flex(side.Axis, parts).Grown();
             }
         }

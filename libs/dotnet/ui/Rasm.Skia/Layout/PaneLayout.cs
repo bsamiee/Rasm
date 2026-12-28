@@ -22,7 +22,7 @@ internal sealed record PaneAsk(Key Pane, Place Place, Tier Tier, Sizing Width, F
     internal Seq<(Option<Key> Region, UnitPoint At)> Kept { get; init; }
 }
 
-internal sealed record PaneFrame(Key Pane, SKRect Frame, PanePlane Plane, Side Nearest) {
+internal sealed record PaneFrame(Key Pane, SKRect Frame, PanePlane Plane) {
     internal Option<Key> Region { get; init; }
     internal Option<UnitPoint> At { get; init; }
     internal SKRect Room { get; init; }
@@ -33,17 +33,17 @@ internal sealed record PaneFrame(Key Pane, SKRect Frame, PanePlane Plane, Side N
 internal static class PaneLayout {
     internal static (Seq<PaneFrame> Frames, HashMap<Key, SkiaReason> Unfit) Of(Stage stage, SolvedTheme theme, CultureInfo culture, Seq<PaneAsk> asks) {
         float margin = theme.Points(Gap.Float);
-        float near = Side.Near.Share(stage, culture);
+        float near = stage.DockEdge.Map(static edge => (float)edge.X).Filter(static at => at is 0f or 1f).IfNone(culture.TextInfo.IsRightToLeft ? 0f : 1f);
         SKRect inner = Inset(stage.Bounds, margin);
         (float strip, HashMap<Key, PaneFrame> anchored) = asks.Filter(static ask => ask.Place is Place.Panel or Place.Beside { Source.IsNone: true }).Fold(
             (Strip: 0f, Laid: HashMap<Key, PaneFrame>()),
             (held, ask) => stage.Panel.Filter(_ => ask.Place is Place.Panel)
                 .Map(panel => Fits(ask, theme, panel.Frame.Size)
-                    ? held with { Laid = held.Laid.Add(ask.Pane, new PaneFrame(ask.Pane, panel.Frame, PanePlane.Docked, Side.Near)) }
+                    ? held with { Laid = held.Laid.Add(ask.Pane, new PaneFrame(ask.Pane, panel.Frame, PanePlane.Docked)) }
                     : held)
                 .IfNone(() => Sized(ask, theme, new SKSize(inner.Width - held.Strip, inner.Height))
                     .Map(size => SKRect.Create(new SKPoint(float.Lerp(inner.Left + held.Strip, inner.Right - held.Strip - size.Width, near), inner.Top), size))
-                    .Map(frame => (Strip: held.Strip + frame.Width + margin, Laid: held.Laid.Add(ask.Pane, new PaneFrame(ask.Pane, frame, PanePlane.Above, Side.Near))))
+                    .Map(frame => (Strip: held.Strip + frame.Width + margin, Laid: held.Laid.Add(ask.Pane, new PaneFrame(ask.Pane, frame, PanePlane.Above))))
                     .IfNone(held)));
         SKRect room = SKRect.Create(inner.Left + strip * (1f - near), inner.Top, float.Max(0f, inner.Width - strip), inner.Height);
         Seq<StageRegion> attached = stage.Regions.Filter(static region => region.Window.IsNone).Strict();
@@ -72,7 +72,7 @@ internal static class PaneLayout {
                         || row.Ask.Kept.Find(held => held.Region == row.Target.Region && row.Floating.At.Exists(held.At.Equals)).Map(static held => held.At)
                         || Chosen(row.Floating.At, row.Target.Room, size, occupied, row.Target.Subjects)
                     from frame in Cleared(row.Target.Room, occupied, size, at, margin)
-                    let pane = new PaneFrame(row.Ask.Pane, frame, PanePlane.Above, Nearest(frame, stage.Detached(row.Target.Region).IfNone(stage.Bounds), stage, culture)) {
+                    let pane = new PaneFrame(row.Ask.Pane, frame, PanePlane.Above) {
                         Region = row.Target.Region,
                         At = at,
                         Room = row.Target.Room,
@@ -87,7 +87,7 @@ internal static class PaneLayout {
             Place.Pointer => Beside(stage, theme, culture, ask with { Side = new(Fraction.MaxValue, Fraction.MaxValue), Flips = true }).Map(static frame => Seq(frame)),
             Place.Modal => Sized(ask, theme, inner.Size)
                 .Map(size => SKRect.Create(stage.Bounds.MidX - size.Width / 2f, stage.Bounds.MidY - size.Height / 2f, size.Width, size.Height))
-                .Map(frame => Seq(new PaneFrame(ask.Pane, frame, PanePlane.Above, Nearest(frame, stage.Bounds, stage, culture)))),
+                .Map(frame => Seq(new PaneFrame(ask.Pane, frame, PanePlane.Above))),
         })).Strict();
         return (laid.Bind(static held => held.Laid.ToSeq().Flatten()), toHashMap(laid.Filter(static held =>
             held.Laid.IsNone).Map(static held => (held.Pane, SkiaReason.Unfit))));
@@ -162,7 +162,7 @@ internal static class PaneLayout {
                 (true, _) => PanePlane.Framed,
                 (false, true) => PanePlane.Window,
                 (false, false) => PanePlane.Above,
-            }, Nearest(frame, bounds, stage, culture)) { Region = target || ask.Region });
+            }) { Region = target || ask.Region });
     }
 
     private static float Start(PhysicalAxis axis, PaneAsk ask, SKRect source, SKSize size, SKRect area, float gap, float align) {
@@ -200,9 +200,4 @@ internal static class PaneLayout {
             return width > 0f && height > 0f ? Some(new SKSize(width, height)) : None;
         }
     }
-
-    private static Side Nearest(SKRect frame, SKRect bounds, Stage stage, CultureInfo culture)
-        => toSeq(Side.Items).Map(side => (Side: side, Distance: MathF.Abs(side.Axis.Of(bounds.Location) + side.Share(stage,
-            culture) * side.Axis.Of(bounds.Size) - side.Axis.Of(new SKPoint(frame.MidX, frame.MidY)))))
-            .MinBy(static held => held.Distance).Side;
 }
