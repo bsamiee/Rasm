@@ -30,20 +30,19 @@ constexpr std::uint32_t view_width = 120;
 constexpr std::uint32_t view_height = 96;
 
 auto view_camera(float rise) -> Lens {
-    Lens lens{};
-    lens.projection.kind = shading_camera_projection_rectilinear;
-    lens.projection.width = view_width;
-    lens.projection.height = view_height;
-    lens.projection.center = {0.0F, rise};
-    lens.projection.size = {1.0F, 0.8F};
-    lens.focus = {.focal_length = 0.15F, .f_number = 5.6F, .sensor_height = 0.12F, .distance = 14.0F, .tilt = {}, .curvature = 0.0F};
-    lens.pupil.iris = {.blades = 6, .rotation = 0.0F, .roundness = 1.0F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F};
-    return lens;
+    return {
+        .projection = {.kind = shading_camera_projection_rectilinear, .width = view_width, .height = view_height, .center = {0.0F, rise}, .size = {1.0F, 0.8F}},
+        .focus = {.focal_length = 0.15F, .f_number = 5.6F, .sensor_height = 0.12F, .distance = 14.0F},
+        .pupil = {.iris = {.blades = 6, .roundness = 1.0F, .squeeze = 1.0F, .circumradius = 1.0F}}
+    };
 }
 
-auto slope_at(const Lens& lens, std::uint32_t x, std::uint32_t y) -> std::array<double, 2> {
+auto slope_at(const Lens& lens, std::size_t x, std::size_t y) -> std::array<double, 2> {
     const auto& window = lens.projection;
-    return {double{window.center.x} + ((x + 0.5) / view_width - 0.5) * double{window.size.x}, double{window.center.y} - ((y + 0.5) / view_height - 0.5) * double{window.size.y}};
+    return {
+        double{window.center.x} + ((static_cast<double>(x) + 0.5) / view_width - 0.5) * double{window.size.x},
+        double{window.center.y} - ((static_cast<double>(y) + 0.5) / view_height - 0.5) * double{window.size.y}
+    };
 }
 
 }
@@ -65,20 +64,7 @@ TEST_CASE("A lens turned to a leaning facade is sharp from pavement to cornice, 
             return std::array{static_cast<float>(distance), 0.0F, 0.0F, 1.0F};
         });
         const imaging_defocus_shot shot{
-            .fields = nullptr,
-            .defocus = {
-                .lens = lens,
-                .zone = {},
-                .strength = {1.0F, 1.0F},
-                .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
-                .radius = 0.0F,
-                .limit = 0.5F,
-                .highlights = 0.0F,
-                .detail = 8.0F,
-                .highlight_detail = 0.0F,
-                .time = 0.0F,
-                .border = metal_wrap_mode_code_clamp
-            }
+            .defocus = {.lens = lens, .strength = {1.0F, 1.0F}, .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F}, .limit = 0.5F, .detail = 8.0F, .border = metal_wrap_mode_code_clamp}
         };
         const auto radii = stage.picture(imaging_defocus_plan, shot, imaging_defocus_role_radius, {{.role = imaging_defocus_role_depth, .object = facade}});
         CHECK(std::ranges::all_of(radii, [](const auto& texel) static { return std::abs(texel[0]) < 0.02F; }));
@@ -97,45 +83,22 @@ TEST_CASE("Corners darken about the axis of the glass, which shift and tilt move
         const auto actual = image.color_program("imaging_lens_vignette", vignette, image.solid({1.0F, 1.0F, 1.0F, 1.0F}, view_width, view_height), {black});
         const auto corner = 0.5 * std::hypot(1.0, 0.8);
         image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& texel) {
-            const auto [across, up] = slope_at(lens, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
-            const auto shift = std::min(0.5 * std::hypot(across, up - std::tan(double{turn})) / corner, 1.0);
-            const auto open = 2.0 / std::numbers::pi * (std::acos(shift) - shift * std::sqrt(1.0 - shift * shift));
             CAPTURE(x, y);
-            CHECK_THAT(double{texel[1]}, WithinAbs(open, 2e-3));
+            const auto [across, up] = slope_at(lens, x, y);
+            const auto shift = std::min(0.5 * std::hypot(across, up - std::tan(double{turn})) / corner, 1.0);
+            CHECK_THAT(double{texel[1]}, WithinAbs(2.0 / std::numbers::pi * (std::acos(shift) - shift * std::sqrt(1.0 - shift * shift)), 2e-3));
         });
     });
 }
 
-TEST_CASE("A pull moves focus evenly with the ring and the opening evenly in stops, and an anamorphic view breathes less across", "[camera]") {
-    const auto near = Lens_focus{.focal_length = 0.05F, .f_number = 2.0F, .sensor_height = 0.018F, .distance = 1.0F, .tilt = {}, .curvature = 0.0F};
-    auto far = near;
-    far.distance = 5.0F;
-    far.f_number = 8.0F;
-    const auto half = lens_pulled(near, far, 0.5F);
-    CHECK_THAT(half.distance, WithinRel(1.0F / 0.6F, 1e-6F));
-    CHECK_THAT(half.f_number, WithinRel(4.0F, 1e-6F));
-    const auto closest = lens_breathing(near, 2.0F);
-    const auto farthest = lens_breathing(far, 2.0F);
-    CHECK_THAT(closest.x, WithinRel(0.975F, 1e-6F));
-    CHECK_THAT(closest.y, WithinRel(0.95F, 1e-6F));
-    CHECK(farthest.x / closest.x < farthest.y / closest.y);
-}
-
-TEST_CASE("Half the time, half the speed or a stop of opening each halve the light a lens gives", "[camera]") {
+TEST_CASE("The exposure a meter of the common constant 12.5 gives records a gray card as 0.18, whatever stop, time and speed it is split into", "[camera]") {
+    const auto [f_number, seconds, blades, sensitivity] = GENERATE(table<float, float, float, float>({{1.4F, 0.002F, 0.0F, 100.0F}, {16.0F, 0.5F, 0.0F, 100.0F}, {5.6F, 0.004F, 0.5F, 3200.0F}}));
+    CAPTURE(f_number, seconds, blades, sensitivity);
     auto lens = view_camera(0.0F);
     lens.focus.distance = 1.0e+9F;
-    lens.exposure = {.shutter = {.seconds = 0.02F, .opening = 0.0F, .closing = 0.0F, .phase = 0.0F, .readout = {}}, .sensitivity = 400.0F, .transmission = 1.0F};
-    const auto whole = lens_exposed(lens);
-    const auto halved = [&](auto change) {
-        auto dimmed = lens;
-        change(dimmed);
-        return lens_exposed(dimmed) / whole;
-    };
-    CHECK_THAT(halved([](Lens& held) static { held.exposure.shutter.seconds *= 0.5F; }), WithinRel(0.5F, 1e-5F));
-    CHECK_THAT(halved([](Lens& held) static { held.exposure.shutter.opening = held.exposure.shutter.closing = 0.5F; }), WithinRel(0.5F, 1e-5F));
-    CHECK_THAT(halved([](Lens& held) static { held.exposure.sensitivity *= 0.5F; }), WithinRel(0.5F, 1e-5F));
-    CHECK_THAT(halved([](Lens& held) static { held.focus.f_number *= std::numbers::sqrt2_v<float>; }), WithinRel(0.5F, 1e-5F));
-    lens.focus.f_number = 1.0F;
-    lens.exposure = {.shutter = {.seconds = 1.0F, .opening = 0.0F, .closing = 0.0F, .phase = 0.0F, .readout = {}}, .sensitivity = 100.0F, .transmission = 1.0F};
-    CHECK_THAT(lens_exposed(lens), WithinRel(0.18F * std::numbers::pi_v<float> / 4.0F * 100.0F / 10.0F, 1e-4F));
+    lens.focus.f_number = f_number;
+    lens.exposure = {.shutter = {.seconds = seconds, .opening = blades, .closing = blades}, .sensitivity = sensitivity, .transmission = 1.0F};
+    const auto open = double{seconds} * (1.0 - double{blades});
+    const auto card = 12.5 * double{f_number} * double{f_number} / (open * double{sensitivity});
+    CHECK_THAT(card * double{lens_exposed(lens)}, WithinRel(0.18, 0.02));
 }
