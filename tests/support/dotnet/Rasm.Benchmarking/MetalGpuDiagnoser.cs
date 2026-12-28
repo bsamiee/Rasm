@@ -82,9 +82,18 @@ internal sealed class MetalGpuMeter(TimeProvider clock) {
 public static class MetalGpuDiagnoser {
     private static MetalGpuMeter? s_meter;
 
-    internal static MetalGpuMeter Meter => s_meter ?? throw new InvalidOperationException(nameof(BenchHost.Metal));
+    internal static MetalGpuMeter Meter => s_meter ?? throw new InvalidOperationException("No Metal benchmark is running.");
 
-    internal static MeterListener Listen(TimeProvider clock) => (s_meter = new(clock)).Listen();
+    internal static TResult Measured<TResult>(TimeProvider clock, Func<TResult> run) {
+        MetalGpuMeter meter = new(clock);
+        using MeterListener listener = meter.Listen();
+        MetalGpuMeter? previous = Interlocked.Exchange(ref s_meter, meter);
+        try {
+            return run();
+        } finally {
+            _ = Interlocked.Exchange(ref s_meter, previous);
+        }
+    }
 
     public static void ExpectCommandBuffers(int count = 1) => Meter.Expect(count);
 }

@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics.Metrics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Columns;
@@ -82,8 +81,8 @@ public static class BenchmarkEntry {
                 "bench", assembly.GetName().Name));
         _ = Optional(additions).Iter(config.Add);
 
-        using MeterListener? commands = host is BenchHost.Metal metal ? MetalGpuDiagnoser.Listen(metal.Clock) : null;
-        Summary[] summaries = BenchmarkRunner.Run(assembly, config, args, CancellationToken.None);
+        Summary[] Cases() => BenchmarkRunner.Run(assembly, config, args, CancellationToken.None);
+        Summary[] summaries = host is BenchHost.Metal metal ? MetalGpuDiagnoser.Measured(metal.Clock, Cases) : Cases();
         bool listed = ConfigParser.Parse(args, NullLogger.Instance).options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled };
         return listed || (summaries.Length > 0 && summaries.All(static summary => !summary.Reports.IsEmpty && summary.Reports.All(static report => report.Success))) ? 0 : 1;
     }
