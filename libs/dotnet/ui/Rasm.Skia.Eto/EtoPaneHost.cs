@@ -59,6 +59,7 @@ public sealed class EtoPaneHost : IOverlayHost {
     private int _clicks = 1;
     private int _presenting;
     private bool _deferredStage;
+    private bool _carried;
     private bool _rendering;
     private bool _awaitingTick;
     private bool _disposed;
@@ -177,6 +178,7 @@ public sealed class EtoPaneHost : IOverlayHost {
         return new Stage(SKRect.Create(bounds.Size), Scale) {
             Panel = Some(docked).Filter(frame => visible && !frame.IsEmpty)
                 .Bind(frame => regions.IsEmpty ? Some((UnitPoint.Center, SKRect.Create(frame.Size))) : Layout.Stage.Edged(bounds, frame)),
+            PanelFloats = OperatingSystem.IsWindows() && root.Exists(Apart),
             Regions = regions.Map(held => new StageRegion(held.Covered.Key, Local(held.Frame)) {
                 Occupied = held.Covered.Occupied.Map(area => Within(held, area)).Strict(),
                 Subjects = held.Covered.Subjects.Map(area => Within(held, area)).Strict(),
@@ -198,6 +200,9 @@ public sealed class EtoPaneHost : IOverlayHost {
         SKRect Within((CoveredView Covered, nint Root, SKRect Frame) held, SKRect area)
             => Local(SKRect.Create(Viewed(held) + area.Location, area.Size));
     }
+
+    [SupportedOSPlatform("windows")]
+    private bool Apart(nint views) => _window.Exists(window => !CoveredWindows.Holds(views, window.NativeHandle));
 
     private static SKPoint Viewed((CoveredView Covered, nint Root, SKRect Frame) region)
         => region.Frame.Location - region.Covered.Part.Map(static part => part.Location).IfNone(SKPoint.Empty);
@@ -233,13 +238,9 @@ public sealed class EtoPaneHost : IOverlayHost {
         PixelLayout layout = new();
         Drawable surface = new() { Content = layout, CanFocus = true, AllowDrop = true };
         Seat seat = new(pane, surface, layout, new RasterSurface(), form) {
-            Text = new EtoTextInput(surface, () => Editing(surface), input => Shown.Entering.IsNone && Sent(pane || Shown.KeyboardOwner, input), (key, input) => Sent(Some(key), input),
-                session => _panes.Find(session.Pane).Map(held => {
-                    (int start, int end) = session.Selection.Marked.IfNone(session.Selection.Range);
-                    SKRect at = session.FirstLine(start, end);
-                    SKPoint local = Local(held);
-                    return new RectangleF(at.Left + local.X, at.Top + local.Y, at.Width, at.Height);
-                }).ToNullable()),
+            Text = new EtoTextInput(surface, () => Editing(surface),
+                input => (input.Pane.IsSome || Shown.Entering.IsNone) && Sent(input.Pane || pane || Shown.KeyboardOwner, input),
+                (key, area) => _panes.Find(key).Map(held => Local(held)).Map(local => new RectangleF(area.Left + local.X, area.Top + local.Y, area.Width, area.Height))),
         };
         Observe(seat);
         return seat;
@@ -440,15 +441,22 @@ public sealed class EtoPaneHost : IOverlayHost {
 
     // --- [KEYBOARD_FOCUS]
 
-    private Unit Entered() => Seats.Iter(seat => ignore(seat.Text.Followed(Editing(seat.Surface))));
+    private Unit Entered() => Seats.Iter(seat => ignore(seat.Text.Follow()));
 
     private Unit Focusing()
         => Shown.KeyboardOwner.Bind(_panes.Find).Filter(static held => held.Pane.Visible).Match(
             Some: held => Focused(held, Shown.Entering.IsSome),
-            None: () => toSeq(_panes.Values).Find(static held => held.Seat.Form.Exists(static form => form.HasFocus)).Iter(held => ignore(Returned(held.Pane.Region))));
+            None: () => {
+                Option<Option<Key>> left = toSeq(_panes.Values).Find(static held => held.Seat.Form.Exists(static form => form.HasFocus)).Map(static held => held.Pane.Region)
+                    || Some(Option<Key>.None).Filter(_ => _carried && _window.Exists(static window => window.HasFocus));
+                _carried = false;
+                return left.Iter(region => ignore(Returned(region)));
+            });
 
-    private static Unit Focused(Held held, bool editing) {
+    private Unit Focused(Held held, bool editing) {
         if (held.Seat.Surface.HasFocus || (!editing && PlacedFocus(held))) return unit;
+        _carried = held.Seat.Form.IsNone && Seats.Exists(static seat => seat.Form.Exists(static form => form.HasFocus));
+        if (_carried) _window.Iter(static window => window.Focus());
         held.Seat.Form.Filter(static form => !form.HasFocus).Iter(static form => form.Focus());
         held.Seat.Surface.Focus();
         return unit;
@@ -491,7 +499,7 @@ public sealed class EtoPaneHost : IOverlayHost {
     }
 
     private void Left(Seat seat) {
-        seat.Text.Cancelled();
+        seat.Text.Cancel();
         HashMap<Keys, (Seat Seat, Option<Key> Pane, KeyEquivalent Name)> struck = _struck.Filter(held => ReferenceEquals(held.Seat, seat));
         Option<Key> owner = Shown.KeyboardOwner.Filter(key => _panes.Find(key).Exists(held => ReferenceEquals(held.Seat, seat)));
         _struck = _struck.RemoveRange(struck.Keys);
@@ -692,6 +700,7 @@ public sealed class EtoPaneHost : IOverlayHost {
             });
         magnified.Activated += (_, _) => Gestured(at => new InputEvent.Magnify(EditPhase.Step, at, magnified.Magnification));
         rotated.Activated += (_, _) => Gestured(at => new InputEvent.Rotate(EditPhase.Step, at, float.DegreesToRadians(rotated.Rotation)));
+        surface.TextInput += (_, args) => args.Cancel = seat.Text.Insert(args.Text);
         surface.KeyDown += (_, args) => args.Handled = Struck(seat, args) || (EtoAppearance.Wpf(surface) && LeftByTab(seat, args));
         surface.KeyUp += (_, args) => args.Handled = Released(args);
         surface.DragEnter += (_, args) => args.Effects = Dropped(seat, EditPhase.Step, args);

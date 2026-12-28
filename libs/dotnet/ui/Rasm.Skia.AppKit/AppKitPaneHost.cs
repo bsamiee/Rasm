@@ -41,6 +41,7 @@ public sealed class AppKitPaneHost : IOverlayHost {
     private Seq<Overlay> _overlays;
     private HashMap<Key, Underlay> _underlays;
     private HashMap<NSWindow, Option<NSResponder>> _rested;
+    private Option<NSWindow> _carried;
     private HashMap<ushort, (Key Pane, KeyEquivalent Name)> _struck;
     private Option<NSEvent> _passed;
     private Option<AppKitPaneView> _scrolling;
@@ -268,13 +269,15 @@ public sealed class AppKitPaneHost : IOverlayHost {
     private Stage Measured() {
         AppKitHostView staging = Staging;
         SKRect area = Flat(staging.Bounds);
+        bool floats = _docked.Window is { } own && !own.Equals(staging.Window);
         return new Stage(SKRect.Create(area.Size), Scale) {
             Panel = (_docked.Window, _docked.IsHiddenOrHasHiddenAncestor, _docked.Bounds.IsEmpty) switch {
                 (null, _, _) or (_, true, _) or (_, _, true) => None,
                 (_, false, false) when ReferenceEquals(_docked, staging) => Some((UnitPoint.Center, area)),
-                (var window, false, false) => Across(_docked, _docked.Bounds, staging).Map(Flat).Bind(frame =>
-                    Layout.Stage.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => !Equals(window, staging.Window))),
+                (_, false, false) => Across(_docked, _docked.Bounds, staging).Map(Flat).Bind(frame =>
+                    Layout.Stage.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => floats)),
             },
+            PanelFloats = floats,
             Regions = _overlays.Bind(overlay => overlay.Regions.Choose(region => Across(region.View, Part(region), staging).Map(frame => new StageRegion(region.Covered.Key, Flat(frame)) {
                 Occupied = Shared(region, region.Covered.Occupied),
                 Subjects = Shared(region, region.Covered.Subjects),
@@ -424,15 +427,28 @@ public sealed class AppKitPaneHost : IOverlayHost {
         Option<NSWindow> owner = KeyboardTarget.Map(static held => held.Window);
         HashMap<NSWindow, Option<NSResponder>> released = _rested.Filter((window, _) => !owner.Exists(window.Equals));
         _rested = _rested.RemoveRange(released.Keys);
-        return released.Iter(static (window, prior) => {
+        _ = released.Iter(static (window, prior) => {
             if (window.FirstResponder is AppKitPaneView)
                 ignore(window.MakeFirstResponder(prior.Filter(responder => responder is not NSView view || window.Equals(view.Window)).ValueUnsafe()));
         });
+        if (owner.IsSome) return unit;
+        Option<NSWindow> carried = _carried;
+        _carried = None;
+        return carried.Filter(window => window.IsKeyWindow && !window.Equals(Staging.Window)).Iter(_ => Staging.Window?.MakeKeyWindow());
     }
+
+    private Unit Carried(NSWindow next)
+        => Optional(NSApplication.SharedApplication.KeyWindow)
+            .Filter(prior => !prior.Equals(next) && next.CanBecomeKeyWindow && Seats.Exists(seat => prior.Equals(seat.Window)))
+            .Iter(_ => {
+                _carried = next;
+                next.MakeKeyWindow();
+            });
 
     private Unit Responding(bool reclaim) {
         _ = Rested();
         return KeyboardTarget.Iter(target => {
+            if (reclaim) _ = Carried(target.Window);
             NSResponder? responder = target.Window.FirstResponder;
             if (Equals(responder, target.View) || (!target.Editing && responder is { } active && target.View.OwnsPlacedResponder(active))) return;
             bool installed = _rested.ContainsKey(target.Window);
@@ -741,7 +757,7 @@ public sealed class AppKitPaneHost : IOverlayHost {
             _answer = static _ => IO.pure(value: false);
             _ = Rested();
             (_panes, _overlays, _covered, _underlays, _renderers, _struck, _ordered) = ([], [], [], [], [], [], []);
-            (_scrolling, _staged, _passed) = (None, None, None);
+            (_scrolling, _staged, _passed, _carried) = (None, None, None, None);
             return HostFaults.Observed((Seq(
                 IO.lift(_prefetching.Cancel),
                 IO.lift(_prefetching.Dispose),
