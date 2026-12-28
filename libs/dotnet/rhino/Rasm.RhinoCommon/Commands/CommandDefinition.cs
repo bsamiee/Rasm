@@ -231,8 +231,7 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
         => (Entries.Traverse(static entry => entry).As(), Listed.Choose(static row => row is Command<TState> ? row.Name : None).Traverse(ScriptWord.OptionName).As()).Apply(static (own, added) => (Own: own, Words: own.Map(static entry => entry.Word) + added)).As()
             .Bind(static held => (
                 Conversions.Unique(held.Own, static entry => entry.Property),
-                Conversions.Unique(held.Words, static word => word.English, StringComparer.OrdinalIgnoreCase),
-                Conversions.Unique(held.Words, static word => word.Local, StringComparer.OrdinalIgnoreCase)).Apply(static (_, _, _) => unit).As());
+                Conversions.Unique(held.Words, static word => word.English, StringComparer.OrdinalIgnoreCase)).Apply(static (_, _) => unit).As());
 
     // --- [MACROS]
 
