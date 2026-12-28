@@ -349,8 +349,8 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
                 const Dual<2> held = thirsty ? max(run.load, dry) : run.load;
                 const Dual<2> touched = thirsty ? inside * patches(streaked(streak, 2U), reaching * (1.0F / dry)) : compliance > 0.0F ? inside * positive_share(reaching) : inside;
                 const Dual<2> visible = (1.0F - below.cover) * touched;
-                const Dual<2> amount = visible * held;
-                const Dual<2> added = below.clear * touched * held;
+                const Dual<2> amount = visible.without_unresolved_variance() * held;
+                const Dual<2> added = (below.clear * touched).without_unresolved_variance() * held;
                 const auto colored = [&] {
                     const Dual<2> parted = parting > 0.0F ? patches(streaked(parting, 3U), second) : Dual<2>(second);
                     const Dual<2> travel = circling ? Dual<2>(0.5F) : saturate(0.5F + patch.path.along * (run.way / size.x));
@@ -367,7 +367,7 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
                     .ridge = below.ridge + run.ridge * added,
                     .load = below.load + added,
                     .second = second > 0.0F ? below.second + added * colored() : Dual<2>(),
-                    .firm = below.firm + visible * run.firm,
+                    .firm = below.firm + visible.without_unresolved_variance() * run.firm,
                     .cover = below.cover + visible,
                     .clear = below.clear * (1.0F - touched * (1.0F - build)),
                     .reached = below.reached + (1.0F - below.reached) * inside,
@@ -384,7 +384,7 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
             const Dual<2> gaps = missed == 0.0F ? 1.0F - passes.reached : Dual<2>();
             const Dual<2> filled = gaps.value > 0.0F && area.field != 0U ? gaps * positive_share(area(at)) : gaps;
             const Dual<2> covered = passes.cover + filled;
-            const Dual<2> whole = covered.value > 0.0F ? covered : Dual<2>(1.0F);
+            const Dual<2> whole = covered.value > 0.0F ? covered.without_unresolved_variance() : Dual<2>(1.0F);
             const Application_sample imprint = passes.power > 0.0F ? marked(passes.dominant.path, leveling, passes.dominant.key) : Application_sample{};
             const Dual<2> grooved = imprint.rise * flat;
             const Dual<2> resolved = max(2.0F * passes.imprint - passes.shown, 0.0F);
@@ -398,7 +398,7 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
             const float unseen = (load * load / 3.0F + spending * spending / 12.0F + stacked) * (1.0F - seen * seen);
             const Application_sample hand{
                 .rise = (passes.ridge + grooved * resolved) / whole + unresolved_slopes((variance * unresolved + crossed) / whole.value),
-                .load = (passes.load + filled) / (whole * heaped) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), unseen),
+                .load = (passes.load + filled.without_unresolved_variance()) / (whole * heaped) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), unseen),
                 .cover = covered,
                 .path = passes.dominant.path,
                 .key = passes.dominant.key,

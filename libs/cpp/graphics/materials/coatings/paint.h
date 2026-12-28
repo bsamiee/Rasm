@@ -248,10 +248,11 @@ struct Coating_sample {
             fold(Steps<material_film_coats>(film.count()), Application_sample{.load = 0.0F, .cover = 0.0F}, [&](const uint index, const Application_sample below) __attribute__((always_inline)) {
                 const auto turned = with<&material_application::direction, &material_application::seed>(tool, strokes.direction + float(index) * crossing, index > 0U ? branch(own, index) : own);
                 const Application_sample coat = turned.laid(at, film.leveling, 0.0F, period, ground);
+                const Dual<2> area = coat.cover.without_unresolved_variance();
                 return with<&Application_sample::rise, &Application_sample::load, &Application_sample::cover>(
-                    coat, below.rise * buried + coat.rise * coat.cover, below.load + coat.load * coat.cover, below.cover + (1.0F - below.cover) * coat.cover);
+                    coat, below.rise * buried + coat.rise * area, below.load + coat.load * area, below.cover + (1.0F - below.cover) * coat.cover);
             });
-        const Dual<2> share = safe_div(1.0F, built.cover);
+        const Dual<2> share = safe_div(1.0F, built.cover.without_unresolved_variance());
         return with<&Application_sample::rise, &Application_sample::load>(built, built.rise * share, built.load * share);
     });
 }
