@@ -97,10 +97,10 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
             const Strand_guide guide = path.guide;
             const Strand_guide straight = guide.closed ? Strand_guide{0.0F, guide.across, false} : guide;
             const float length = metal::max(lane, tool.grit.grooves.length);
-            return undulation(straight.location(), float3(length, lane, lane), branch(seed, 17U)).value * path.seen;
+            return undulation(straight.location(), float3(length, lane, lane), branch(seed, 17U)) * path.seen;
         };
-        const float wear = lane > 0.0F && (loss > 0.0F || mottle > 0.0F) ? band() : 0.0F;
-        const float track = lane > 0.0F ? metal::saturate(scored + (1.0F - scored) * (0.5F + wear)) : scored;
+        const Dual<2> wear = lane > 0.0F ? band() : Dual<2>();
+        const float track = lane > 0.0F ? metal::saturate(scored + (1.0F - scored) * (0.5F + wear.value)) : scored;
         const float trapped = track + (1.0F - track) * hollow;
         const float intact = contact.intact * (blows.depth > film ? 1.0F - beaten : 1.0F);
         const float opened = metal::saturate(safe_div(1.0F - intact, area));
@@ -108,7 +108,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
         const auto mottled = [&]() __attribute__((always_inline)) {
             const float stretch = metal::mix(1.0F, patch_stretch, tool.grit.alignment() * metal::abs(metal::cos(tool.grit.grooves.crossing)));
             const Dual<2> patches = material_waviness{mottle, mottle_size, stretch}(at, tool.lay.direction + tool.grit.grooves.orientation, branch(seed, 16U));
-            return metal::saturate(roughness * metal::exp2(wear * mottle + patches.value + 2.0F * M_LN2_F * patches.variance));
+            return metal::saturate(roughness * metal::exp2(wear.value * mottle + patches.value + 2.0F * M_LN2_F * patches.variance));
         };
         const float smooth = mottle > 0.0F && mottle_size > 0.0F ? mottled() : roughness;
         const float bared = surface.roughness * surface.roughness * metallic * etch;
@@ -129,7 +129,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
             smooth,
             float2(0.0F),
             surface.film_weight * (1.0F - opened));
-        const Dual<2> relief = contact.relief.height + struck.rise * landing;
+        const float cut = metal::abs(tool.grit.grooves.depth) * tool.grit.unevenness;
+        const Dual<2> relief = contact.relief.height + struck.rise * landing - wear * (cut * area);
         const auto finished = widened(hazed(tooled, haze, haze_spread), metric_relief(at, relief).slope_covariance * safe_div(1.0F, area) + metal::float2x2(0.5F * bared * bared));
         const float share = taken.over(area);
         const auto shown = phase_mixed(surface, finished, share);
