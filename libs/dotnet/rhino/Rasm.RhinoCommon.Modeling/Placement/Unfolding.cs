@@ -92,7 +92,7 @@ public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
             from token in cancelToken
             from facets in MeshFacets.Of(conditions.Tolerances, held[0])
             from unfolded in IO.lift(() => Unfolded(conditions.Tolerances, facets, Origin.IfNone(() => held[0].GetBoundingBox(accurate: true).Min),
-                Origin.Bind(at => Optional(held[0].ClosestMeshPoint(at, 0d))).Map(static found => found.FaceIndex), up, token))
+                Origin.Bind(at => Optional(held[0].ClosestMeshPoint(at, 0d))).Map(static found => (found.FaceIndex, found.Point)), up, token))
             from framed in IO.lift(Calls.Each(unfolded.Frames, static (frame, index) => Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame, index)))
             from flat in Calls.Of(() => UnfoldedMesh.Sheet(held[0], unfolded.Frames, Unit, static _ => 0d))
             select new UnfoldedMesh(mesh, flat, unfolded.Frames, unfolded.Pieces, unfolded.Seams, Unit) { Layers = unfolded.Layers });
@@ -100,7 +100,7 @@ public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
     // --- [FOLDS]
 
     private (Seq<Plane> Frames, Seq<int> Pieces, Seq<int> Layers, Seq<int> Seams) Unfolded(
-        Tolerances tolerances, MeshFacets facets, Point3d origin, Option<int> nearest, Vector3d up, CancellationToken token) {
+        Tolerances tolerances, MeshFacets facets, Point3d origin, Option<(int Face, Point3d Foot)> nearest, Vector3d up, CancellationToken token) {
         int[] faces = [.. Enumerable.Range(0, facets.Normals.Length)];
         Seq<(EdgePiece Piece, Option<EdgePlace> Place)> shared = new SurfaceEdges { Crease = Crease }.Placed(tolerances, up, faces.Length, facets.Edges)
             .Filter(static row => row.Piece.Second.IsSome).Strict();
@@ -157,21 +157,22 @@ public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
             => TopologyGraph.Partition(faces, through.Select(static fold => (fold.Source, fold.Target)));
 
         Seq<int> Numbered(ForestDisjointSet<int> sets) {
-            int[] roots = [.. faces.Select(sets.FindSet)];
-            FrozenDictionary<int, int> numbers = roots.Distinct().Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
-            return toSeq(roots.Select(root => numbers[root])).Strict();
+            int[] keys = [.. faces.Select(sets.FindSet)];
+            FrozenDictionary<int, int> numbers = keys.Distinct().Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
+            return toSeq(keys.Select(key => numbers[key])).Strict();
         }
 
         ForestDisjointSet<int> trees = Joined(forest);
-        Plane[] turned = faces.GroupBy(trees.FindSet)
-            .Select(piece => piece.MaxBy(Standing))
+        FrozenDictionary<int, int> roots = faces.GroupBy(trees.FindSet).ToFrozenDictionary(static piece => piece.Key, piece => piece.MaxBy(Standing));
+        Plane[] turned = roots.Values
             .SelectMany(root => SuperEnumerable.TraverseDepthFirst((Face: root, Parent: -1, Frame: Rooted(root)), node => {
                 token.ThrowIfCancellationRequested();
                 return tree[node.Face].Where(next => next.To != node.Parent).Select(next => (Face: next.To, Parent: node.Face, Frame: Turned(node.Frame, next.Along, next.To)));
             }))
             .ToArrayByIndex(faces.Length, static node => node.Face, static node => node.Frame);
-        Plane[] frames = nearest.Map(face => (Tree: trees.FindSet(face), Zero: UnfoldedMesh.On(turned[face], origin)))
-            .Map(held => faces.Select(face => trees.FindSet(face) == held.Tree ? turned[face] with { Origin = turned[face].PointAt(held.Zero.X, held.Zero.Y) } : turned[face]).ToArray())
+        Plane[] frames = nearest.Map(at => (Tree: trees.FindSet(at.Face), Zero: UnfoldedMesh.On(turned[at.Face], at.Foot)))
+            .Map(held => (held.Tree, held.Zero.X, Y: Standing(roots[held.Tree]).Upright ? 0d : held.Zero.Y))
+            .Map(held => faces.Select(face => trees.FindSet(face) == held.Tree ? turned[face] with { Origin = turned[face].PointAt(held.X, held.Y) } : turned[face]).ToArray())
             .IfNone(turned);
 
         bool Meets(STaggedUndirectedEdge<int, (EdgePiece Piece, bool Sharp, int Rank)> fold)
