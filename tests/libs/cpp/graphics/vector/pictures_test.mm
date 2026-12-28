@@ -185,6 +185,14 @@ struct Bench {
         CHECK(retained != nil);
     }
 
+    static auto blend(vector_picture& picture, id<NSObject> encoder, NSUInteger samples) -> id {
+        const scheduling_attachments attachments{.color_formats = {MTLPixelFormatRGBA32Float}, .sample_count = static_cast<std::uint32_t>(samples)};
+        scheduling_commands lent{.current = encoder, .attachments = &attachments};
+        void* retained = nullptr;
+        done([&](void** error) { return vector_picture_draw(&picture, nullptr, &lent, &retained, error); });
+        return (__bridge_transfer id)retained;
+    }
+
     auto blend_3(vector_picture& picture, id<MTLTexture> output, NSUInteger samples) const -> void {
         MTLTextureDescriptor* const samplings = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:output.pixelFormat width:side height:side mipmapped:NO];
         samplings.usage = MTLTextureUsageRenderTarget;
@@ -198,10 +206,12 @@ struct Bench {
             descriptor.colorAttachments[0].loadAction = MTLLoadActionClear;
             descriptor.colorAttachments[0].storeAction = samples > 1U ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
             descriptor.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 1, 1);
-            const vector_attachments attachments{.color_formats = {MTLPixelFormatRGBA32Float}, .sample_count = static_cast<std::uint32_t>(samples)};
             const id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
-            done([&](void** error) { return vector_picture_blend(&picture, &attachments, encoder, nullptr, error); });
+            const id retained = blend(picture, encoder, samples);
             [encoder endEncoding];
+            [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
+                static_cast<void>(retained);
+            }];
         });
     }
 
@@ -212,12 +222,10 @@ struct Bench {
             descriptor.colorAttachments[0].loadAction = MTLLoadActionClear;
             descriptor.colorAttachments[0].storeAction = MTLStoreActionStore;
             descriptor.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 1, 1);
-            const vector_attachments attachments{.color_formats = {MTLPixelFormatRGBA32Float}, .sample_count = 1U};
             const id<MTL4RenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
-            void* retained = nullptr;
-            done([&](void** error) { return vector_picture_blend(&picture, &attachments, encoder, &retained, error); });
+            const id retained = blend(picture, encoder, 1U);
             [encoder endEncoding];
-            return (__bridge_transfer id)retained;
+            return retained;
         });
     }
 

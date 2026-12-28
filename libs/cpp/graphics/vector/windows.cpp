@@ -26,6 +26,7 @@ namespace {
 
 using graphics::scheduling::buffer;
 using graphics::scheduling::counts;
+using graphics::scheduling::each_row;
 using graphics::scheduling::every;
 using graphics::scheduling::listed;
 using graphics::scheduling::Plan;
@@ -271,7 +272,7 @@ auto root_of(const Block& block, const vector_view& view) -> std::uint32_t {
     return whole ? std::uint32_t{vector_none} : around();
 }
 
-auto windowed(const Block& block, const vector_view& view, std::size_t row) -> std::expected<std::vector<Window>, scheduling_refusal> {
+auto windowed(const Block& block, const vector_view& view, std::uint32_t row) -> std::expected<std::vector<Window>, scheduling_refusal> {
     const auto& header = block.header();
     const auto firsts = block.rows<std::uint32_t>(header.nodes);
     const auto stated = block.rows<vector_batch>(header.batches);
@@ -345,7 +346,7 @@ auto windowed(const Block& block, const vector_view& view, std::size_t row) -> s
         .and_then(gather)
         .transform([&] { return std::move(windows); })
         .transform_error([row](scheduling_refusal refusal) {
-            refusal.row = refusal.row == 0U ? static_cast<std::uint32_t>(row + 1U) : refusal.row;
+            refusal.row = refusal.row == 0U ? row : refusal.row;
             return refusal;
         });
 }
@@ -755,9 +756,8 @@ auto planned(const vector_viewing& viewing, const scheduling_request& request) -
     const auto views = listed(viewing.views, viewing.view_count);
     std::vector<Window> windows{};
     const auto gather = [&] {
-        return std::ranges::fold_left(std::views::indices(views.size()), std::expected<void, scheduling_refusal>{}, [&](auto held, std::size_t row) {
-            return std::move(held).and_then([&] { return windowed(block, views[row], row); }).transform([&](std::vector<Window> made) { std::ranges::move(made, std::back_inserter(windows)); });
-        });
+        return each_row(views,
+            [&](const vector_view& view, std::uint32_t row) { return windowed(block, view, row).transform([&](std::vector<Window> made) { std::ranges::move(made, std::back_inserter(windows)); }); });
     };
     return makeable(request).and_then(gather).and_then([&]() -> std::expected<Plan, scheduling_refusal> {
         static_assert(sizeof(vector_totals) % vector_block_alignment == 0U);
