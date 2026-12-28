@@ -308,7 +308,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
 
     const Packed pore = aired && !molded && !clear ? air.pores(at) : Packed{};
     const Dual<2> open = aired && !molded && !clear ? pore.occupied_share() : Dual<2>();
-    const auto stacked = [&](const Laid_ply ply, const Surface_state before) -> Surface_state {
+    const auto stacked = [&](const Laid_ply ply, const Surface_state before) __attribute__((always_inline)) -> Surface_state {
         const Surface_state body = before.with<&Surface_state::surface, &Surface_state::constituent>(matrix, uint(material_composite_constituent_resin));
         const float2 repeat = ply.index > 0U ? (tows.pitch + float2(chopped.chips.length, chopped.chips.width)) * unit_draws(before.element, 4U).xy : float2(0.0F);
         const Surface_location seat = before.stock.shifted(float3(repeat, 0.0F));

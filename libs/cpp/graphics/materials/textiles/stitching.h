@@ -255,12 +255,12 @@ struct Stitch_rows {
     uint seed;
     bool drawn;
 
-    auto key(const Stitch_line line, const float at) const -> uint4 {
+    [[gnu::always_inline]] auto key(const Stitch_line line, const float at) const -> uint4 {
         const int place = line.way < 2U ? wrapped_index(int(at), rows[line.way].tiling.period.x) : int(at);
         return pcg(uint4(line.draw.x, as_type<uint>(place), seed, line.way));
     }
 
-    auto covered(const Stitch_line line, const float band, const float pixel, const float lines = 1.0F) const -> Dual<2> {
+    [[gnu::always_inline]] auto covered(const Stitch_line line, const float band, const float pixel, const float lines = 1.0F) const -> Dual<2> {
         const float blur = metal::max3(line.way < 2U ? metal::min(pixel, lines * line.pitch) : pixel, 0.01F * band, FLT_EPSILON);
         return smoothstep(-0.5F, 0.5F, (0.5F * band - abs(line.across)) / blur) * line.within(pixel) * metal::min(1.0F, band / blur);
     }
@@ -304,7 +304,7 @@ struct Sewn_pieces {
     Sewn_piece upper;
     Sewn_piece lower;
 
-    auto joined(const Sewn_piece next) const -> Sewn_pieces {
+    [[gnu::always_inline]] auto joined(const Sewn_piece next) const -> Sewn_pieces {
         const bool highest = next.rise.value > upper.rise.value;
         return next.cover.value <= 0.0F ? *this : highest ? Sewn_pieces{next, upper} : next.rise.value > lower.rise.value ? Sewn_pieces{upper, next} : *this;
     }
@@ -331,7 +331,8 @@ inline auto material_stitch_lines::spacings(const float step, const float cycle)
     return {{sown(0U), sown(1U), drawn() ? grid_steps(float2(path.period)) : Pattern_steps{}}};
 }
 
-inline auto material_stitch_lines::laid(const Pattern_period period, const float step, const uint seed, const float cycle, const float width, const float thickness) const -> Stitch_rows {
+[[gnu::always_inline]] inline auto material_stitch_lines::laid(const Pattern_period period, const float step, const uint seed, const float cycle, const float width, const float thickness) const
+    -> Stitch_rows {
     constexpr float climbing = 2.5F;
     const float length = metal::max(step, FLT_EPSILON);
     const auto rowed = [&](const uint way) {
@@ -342,7 +343,7 @@ inline auto material_stitch_lines::laid(const Pattern_period period, const float
     return {{{rowed(0U), rowed(1U)}}, late, round, path.tree(), stated, metal::select(float2(1.0F), stated / tile, tile > 0.0F), length, width, path.width, climbing * thickness, seed, drawn()};
 }
 
-inline auto Stitch_rows::straight(const uint way, const float2 point, const float number, const float offset, const uint stream) const -> Stitch_line {
+[[gnu::always_inline]] inline auto Stitch_rows::straight(const uint way, const float2 point, const float number, const float offset, const uint stream) const -> Stitch_line {
     const auto& laid = rows[way];
     const Laid_row own = laid.row(point, number, offset, branch(seed, 2U * stream + way));
     const uint place = round[way] > 0U ? uint(wrapped(own.number, float(round[way]))) : 0U;
@@ -350,7 +351,7 @@ inline auto Stitch_rows::straight(const uint way, const float2 point, const floa
     return {own.number, along, own.across, own.draw, laid.axes[0], laid.step, way, laid.pitch, laid.round(), width};
 }
 
-inline auto Stitch_rows::followed(const thread Stitch_passes& passes, const uint index) const -> Stitch_line {
+[[gnu::always_inline]] inline auto Stitch_rows::followed(const thread Stitch_passes& passes, const uint index) const -> Stitch_line {
     const Stitch_pass pass = passes.found[index];
     const field_tree_leaf leaf = tree.leaves()[pass.leaf];
     const field_path_extent extent = tree.extents()[leaf.source];
@@ -372,7 +373,7 @@ inline auto Stitch_rows::followed(const thread Stitch_passes& passes, const uint
         .begun = start,
         .leaf = pass.leaf,
         .drawing = pass.drawing,
-        .over = fold(Steps<Stitch_passes::most>(passes.count), Dual<2>(), [&](const uint other, const Dual<2> most) { return max(most, pass.over(passes.found[other], climb)); })
+        .over = fold(Steps<Stitch_passes::most>(passes.count), Dual<2>(), [&](const uint other, const Dual<2> held) { return max(held, pass.over(passes.found[other], climb)); })
     };
 }
 
@@ -409,7 +410,7 @@ inline auto Stitch_rows::passes(const float2 point, const float reach) const -> 
     });
 }
 
-inline auto Stitch_rows::holes(const Stitch_line line, const float first) const -> metal::array<float4, 6> {
+[[gnu::always_inline]] inline auto Stitch_rows::holes(const Stitch_line line, const float first) const -> metal::array<float4, 6> {
     constexpr uint kept = 6U;
     constexpr float rounding = 0x1p-12F;
     const auto even =
@@ -479,7 +480,7 @@ template <typename State, typename Step>
 
 // --- [LAID_WORK]
 
-inline auto material_laid_work::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_laid_work::operator()(const Surface_state held) const -> Surface_state {
     constexpr float loosest = 1.3F;
     constexpr float diving = 1.5F;
     constexpr float shoulder = 3.0F;
@@ -567,9 +568,11 @@ inline auto material_laid_work::operator()(const Surface_state held) const -> Su
 
 // --- [CLOTH]
 
-inline auto material_stitching::rows(const Pattern_period period) const -> Stitch_rows { return lines.laid(period, lines.stitch, seed, metal::max(Cordage::cycle(turns), 1.0F), width, thickness()); }
+[[gnu::always_inline]] inline auto material_stitching::rows(const Pattern_period period) const -> Stitch_rows {
+    return lines.laid(period, lines.stitch, seed, metal::max(Cordage::cycle(turns), 1.0F), width, thickness());
+}
 
-inline auto material_stitching::drawn(const Surface_location at, const thread Stitch_rows& rows) const -> Drawn_cloth {
+[[gnu::always_inline]] inline auto material_stitching::drawn(const Surface_location at, const thread Stitch_rows& rows) const -> Drawn_cloth {
     const metal::float2x2 steps(at.dx.xy, at.dy.xy);
     const float thick = thickness();
     const float hole = 0.6F * thick;
@@ -616,7 +619,7 @@ inline auto material_stitching::drawn(const Surface_location at, const thread St
     return with<&Drawn_cloth::rise>(cloth, cloth.rise + cloth.cushion * wadding.loft - cloth.holes * hole);
 }
 
-inline auto material_drawn_cloth::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_drawn_cloth::operator()(const Surface_state held) const -> Surface_state {
     const auto& sewn = stitching;
     const metal::float2x2 steps(held.site.dx.xy, held.site.dy.xy);
     const float fall = metal::max(sewn.gather, FLT_EPSILON);
@@ -633,7 +636,7 @@ inline auto material_drawn_cloth::operator()(const Surface_state held) const -> 
 
 // --- [THREADS]
 
-inline auto material_stitching::sewn(const Surface_state ground, const thread Stitch_rows& rows) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_stitching::sewn(const Surface_state ground, const thread Stitch_rows& rows) const -> Surface_state {
     constexpr float bowed = 0.15F;
     const float thick = thickness();
     const float3 scale(lines.stitch, width, thick);
@@ -688,7 +691,7 @@ inline auto material_stitching::sewn(const Surface_state ground, const thread St
     return work.laid<false>(faced, cords.first[0].strand.diameter, near, far).with<&Surface_state::stock>(ground.stock);
 }
 
-inline auto material_stitching::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_stitching::operator()(const Surface_state held) const -> Surface_state {
     const auto worked = [&] {
         const Stitch_rows laid = rows(held.period);
         const Drawn_cloth cloth = drawn(held.site, laid);
@@ -704,7 +707,7 @@ inline auto material_stitching::operator()(const Surface_state held) const -> Su
 
 // --- [BEADS]
 
-inline auto material_trimming::surface(const float tone) const -> metal_surface_properties {
+[[gnu::always_inline]] inline auto material_trimming::surface(const float tone) const -> metal_surface_properties {
     const float3 own = metal::saturate(float3(color) * tone);
     return with<&metal_surface_properties::conductor,
         &metal_surface_properties::film_weight,
@@ -715,7 +718,7 @@ inline auto material_trimming::surface(const float tone) const -> metal_surface_
         dielectric_surface(own, roughness), float4(own, metallic), float(film > 0.0F), film, metal::max(film_ior, 1.0F), float4(own, clarity), float(clarity > 0.0F));
 }
 
-inline auto material_beadwork::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_beadwork::operator()(const Surface_state held) const -> Surface_state {
     constexpr float brink = 0.12F;
     constexpr float steepest = 0.12F;
     constexpr float flattest = 0.05F;
@@ -731,7 +734,7 @@ inline auto material_beadwork::operator()(const Surface_state held) const -> Sur
     const float2 bends = metal::max(float2(convexity.x, -convexity.y), 0.0F);
     const Stitch_rows rows = lines.laid(held.period, lines.stitch, seed);
 
-    const auto sewn = [&](const Sewn_pieces pieces, const Stitch_line line) {
+    const auto sewn = [&](const Sewn_pieces pieces, const Stitch_line line) __attribute__((always_inline)) {
         const auto threaded = [&]() -> Sewn_piece {
             const Dual<2> cover = shape_coverage(abs(line.across.pulled_back(steps)) - 0.5F * thread_diameter) * line.within(pixel).pulled_back(steps);
             return {0.5F * thread_diameter + body * tall, cover, 1.0F, line.draw, false};
@@ -799,12 +802,12 @@ inline auto material_beadwork::operator()(const Surface_state held) const -> Sur
         return sum + rows.covered(line, 2.0F * tall, pixel).pulled_back(steps) * (area / (line.step * 2.0F * tall));
     };
 
-    const auto shown = [&](const Surface_state ground, const metal_surface_properties surface, const Dual<2> cover, const uint element) {
+    const auto shown = [&](const Surface_state ground, const metal_surface_properties surface, const Dual<2> cover, const uint element) __attribute__((always_inline)) {
         const bool first = cover.value > 0.5F;
         return ground.replaced(surface, cover, held.constituent + 1U)
             .with<&Surface_state::element, &Surface_state::conductor>(first ? element : ground.element, first ? Band_spectrum{} : ground.conductor);
     };
-    const auto pieced = [&](const Surface_state ground, const Sewn_piece piece) {
+    const auto pieced = [&](const Surface_state ground, const Sewn_piece piece) __attribute__((always_inline)) {
         const float tone = shade > 0.0F ? metal::exp(shade * normal_quantile(unit_draws(piece.key).y)) : 1.0F;
         const auto own = piece.turned ? back.surface(tone) : face.surface(tone);
         const float laid = piece.thread_cover.value;

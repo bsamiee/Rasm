@@ -49,14 +49,14 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_culm {
     packed_float3 skin COLOR("Color of the glassy skin, linear Rec.709");
     float skin_depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth it reaches, 0 for a peeled stalk") USUAL(0.0F, 0.0005F);
     float skin_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the skin") USUAL(0.15F, 0.5F);
+    float radius PARAMETER(parameter_unit_meter, 0.001F, 0.5F, "Radius of the skin, that of the round piece it fills") USUAL(0.01F, 0.08F);
+    material_spots stains MEANING("Mold and lichen that spot the skin of an old stalk");
     packed_float3 ground COLOR("Color of the soft tissue between the strands, linear Rec.709");
     packed_float3 strand COLOR("Color of the strands of fiber that run through it");
     packed_float3 lining COLOR("Color of the membrane that lines the hollow");
     material_fibers fibers;
     material_culm_nodes nodes;
-    material_spots stains MEANING("Mold and lichen that spot the skin of an old stalk");
-    float radius PARAMETER(parameter_unit_meter, 0.001F, 0.5F, "Radius of the skin, that of the round piece it fills") USUAL(0.01F, 0.08F);
-    float wall PARAMETER(parameter_unit_meter, 0.0005F, 0.5F, "Thickness of the wall under it, the radius for a solid stalk") USUAL(0.005F, 0.02F);
+    float wall PARAMETER(parameter_unit_meter, 0.0005F, 0.5F, "Thickness of the wall under the skin, the radius for a solid stalk") USUAL(0.005F, 0.02F);
     material_vessels strands MEANING("Strands of fiber, as they crowd under the skin");
     float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of them missing at the inner face of the wall") USUAL(0.4F, 0.8F);
     float hollow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand its open vessels take") USUAL(0.05F, 0.3F);

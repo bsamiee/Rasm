@@ -41,7 +41,9 @@ typedef struct SUBJECT(form) material_taut_line {
 #ifdef __METAL_VERSION__
     auto run() const -> float2 { return float2(to) - float2(from); }
 
-    MEANING("Meters along a way from its start") auto past(const Surface_location at, const float2 way) const -> Dual<2> { return plane_axis(at, way) - metal::dot(float2(from), way); }
+    MEANING("Meters along a way from its start") [[gnu::always_inline]] auto past(const Surface_location at, const float2 way) const -> Dual<2> {
+        return plane_axis(at, way) - metal::dot(float2(from), way);
+    }
 
     auto ridge(const Surface_location at, const float breadth) const -> Dual<2>;
 #endif
