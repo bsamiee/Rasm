@@ -78,9 +78,7 @@ auto Kept_fields::of(const simulation_fields& stated) -> std::expected<std::shar
                          .reason = "name fields of the scene, counted from 1",
                          .control = "follows.controls"},
                  })
-        .and_then([&] {
-            return valid({{.holds = std::ranges::all_of(fields, pictured), .reason = "name the texture of every picture, as a flow lies over none", .control = "follows.fields"}});
-        })
+        .and_then([&] { return valid({{.holds = std::ranges::all_of(fields, pictured), .reason = "name the texture of every picture, as a flow lies over none", .control = "follows.fields"}}); })
         .transform([&] { return std::make_shared<const Kept_fields>(stated); });
 }
 
