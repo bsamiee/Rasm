@@ -35,11 +35,6 @@ struct Film_light {
     }
 };
 
-struct Film_table_binding {
-    Film_tables settings;
-    Film_stock measured[2];
-};
-
 struct Film_metering {
     float4 gray;
     float scene;
@@ -88,14 +83,8 @@ struct Film_pipeline {
     const threadgroup Film_basis* basis;
 
     [[gnu::always_inline]] static auto of(constant Film_tables& settings, const threadgroup Film_basis* basis) -> Film_pipeline {
-        const constant auto& measured = reinterpret_cast<constant Film_table_binding&>(settings).measured;
-        const Film_curve published{film_stock(settings.print.stock, &measured[uint(settings.camera.stock == film_stock_code_measured)]), settings.print.process};
-        return {
-            &settings,
-            {film_stock(settings.camera.stock, &measured[0]), settings.camera.process},
-            {published.stock, published.process, settings.printing.grade, published.inverse(middle_image(published))},
-            basis
-        };
+        const Film_curve published{&settings.print.stock, settings.print.process};
+        return {&settings, {&settings.camera.stock, settings.camera.process}, {published.stock, published.process, settings.printing.grade, published.inverse(middle_image(published))}, basis};
     }
 
     // --- [SETTINGS]
@@ -110,7 +99,7 @@ struct Film_pipeline {
 
     static auto reciprocity(const Film_curve film, const float seconds) -> float4 { return metal::exp2(-film.term<&Film_layer::reciprocity>() * metal::log2(metal::max(seconds, 1.0F))); }
 
-    auto prints() const -> bool { return settings->print.stock != film_stock_code_none; }
+    auto prints() const -> bool { return settings->print.stock.layers[0].curve.contrast > 0.0F; }
 
     auto shown() const -> Film_curve { return prints() ? positive : negative; }
 
@@ -277,10 +266,8 @@ struct Film_pipeline {
     // --- [TABLE]
 
     [[gnu::always_inline]] auto stage_entry(const Film_curve film, const constant Film_stage& stage, const float4 flash, const float unit, const uint at) const -> float4 {
-        const auto chosen = [&](const film_stock_code code) { return code == film_stock_code_none ? film.stock : film_stock(code, film.stock); };
-        const Film_curve backed{chosen(stage.halation), film.process};
-        const Film_crystals crystals = Film_crystals::of({chosen(stage.crystals), with<&Film_process::image>(film.process, film.image())});
-        const constant Film_support& support = backed.stock->support;
+        const Film_crystals crystals = Film_crystals::of(film);
+        const constant Film_halation& halation = film.stock->halation;
         const float area = stage.crystal_size * stage.crystal_size;
         const float4 ceiling = film.ceiling();
         const metal::float4x4 lost = film.released();
@@ -302,9 +289,9 @@ struct Film_pipeline {
             film.term<&Film_layer::scatter>(),
             float4(film.inhibitor_reach()),
             float4(settings->projection.lens),
-            backed.term<&Film_layer::halation>() * metal::exp10(-2.0F * stage.backing * support.antihalation),
+            float4(halation.shares) * metal::exp10(-2.0F * stage.backing * halation.antihalation),
             float4(film.depths(), 0.0F),
-            float4(stage.halation_size * support.thickness, support.index, float(film.unexposed()), 0.0F),
+            float4(stage.halation_size * halation.thickness, halation.index, float(film.unexposed()), 0.0F),
             float4(formed[0], 0.0F),
             float4(formed[1], 0.0F),
             float4(formed[2], 0.0F),
