@@ -488,12 +488,6 @@ template <typename Below>
         &metal_surface_properties::coat_thickness>(bed, seen, index, roughness, float2(0.0F), 1.0F, depth);
 }
 
-[[gnu::always_inline]] static inline auto metallic_beneath(const metal_surface_properties host, const float3 reflectance, const float roughness, const float depth) -> metal_surface_properties {
-    const auto conducting = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
-        beneath(host, float3(1.0F)), float4(reflectance, 1.0F), float3(1.0F), roughness);
-    return depth > 0.0F ? overlaid(conducting, material_constituent::of(host).transmitted(2.0F * depth * host.thickness).rgb, host.ior, host.roughness, 0.0F) : conducting;
-}
-
 MEANING("Share of the light of a deep piece that a layer of a solved substance already sends back") inline auto material_constituent::hiding(const float depth) const -> float {
     return metal::dot(safe_div(matter().sheet(depth).reflected, float3(color)), float3(1.0F / 3.0F));
 }
@@ -592,14 +586,16 @@ inline auto Gas_wall::turned(const Dual<2> rim) const -> float {
 
 // --- [CLOUDING]
 
-[[gnu::always_inline]] static inline auto turbid(const metal_surface_properties surface, const float3 absorption, const float scattering) -> metal_surface_properties {
-    const auto clouded = [&] {
-        const float whole = 1.0F + scattering;
+MEANING("Stirs matter into the body, by the light it scatters and absorbs over what the body scattered") [[gnu::always_inline]] static inline auto turbid(
+    const metal_surface_properties surface, const float scattering, const Band_spectrum absorption = 0.0F) -> metal_surface_properties {
+    const auto opaque = [&] {
+        return shading::repigmented(surface, [&](const Pigment own) { return Pigment{own.absorption + absorption * own.scattering, own.scattering * (1.0F + scattering)}; });
+    };
+    const auto clear = [&] {
         const float passed = surface.transmission.a * metal::exp(-scattering);
         const float clouding = safe_div(surface.transmission.a - passed, 1.0F - passed);
-        const Pigment added{Band_spectrum::reflecting(absorption), scattering};
-        const Band_spectrum cloud = added.opaque();
-        const auto returned = [&](const float3 clean) { return mix((Pigment::from(Band_spectrum::reflecting(clean, surface.metamerism)) + added).opaque(), cloud, clouding); };
+        const Pigment added{absorption, scattering};
+        const auto returned = [&](const float3 clean) { return mix((Pigment::from(Band_spectrum::reflecting(clean, surface.metamerism)) + added).opaque(), added.opaque(), clouding); };
         const Band_spectrum face = returned(surface.base.rgb);
         return with<&metal_surface_properties::base,
             &metal_surface_properties::metamerism,
@@ -609,10 +605,10 @@ inline auto Gas_wall::turned(const Dual<2> rim) const -> float {
             float4(face.color(), surface.base.a),
             face.metamerism(),
             float4(returned(surface.subsurface.rgb).color(), surface.subsurface.a * (1.0F - clouding)),
-            float4(surface.subsurface_radius.xyz / whole, surface.subsurface_radius.w),
-            float4(surface.transmission.rgb * metal::exp(-absorption), passed));
+            float4(surface.subsurface_radius.xyz / (1.0F + scattering), surface.subsurface_radius.w),
+            float4(surface.transmission.rgb * metal::exp(-absorption.color()), passed));
     };
-    return scattering > 0.0F || metal::any(absorption > 0.0F) ? clouded() : surface;
+    return scattering <= 0.0F && absorption.total() <= 0.0F ? surface : surface.transmission.a > 0.0F ? clear() : opaque();
 }
 
 #endif

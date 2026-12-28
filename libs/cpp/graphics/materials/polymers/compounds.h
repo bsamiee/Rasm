@@ -76,7 +76,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         const float spread = metal::length(float2(0.5F * (curvature[0][0] - curvature[1][1]), 0.5F * (curvature[0][1] + curvature[1][0])));
         const float strain = 0.5F * wall * (metal::abs(mean) + spread);
         const float voided = yield_strain > 0.0F ? smootherstep(yield_strain, 2.0F * yield_strain, strain) : float(strain > 0.0F);
-        return held.with<&Surface_state::surface>(turbid(held.surface, float3(0.0F), scattering * voided)).raised(bent);
+        return held.with<&Surface_state::surface>(turbid(held.surface, scattering * voided)).raised(bent);
     };
     return marks.active() ? pressed() : held;
 }

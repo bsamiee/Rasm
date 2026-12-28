@@ -88,7 +88,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
     const float parted = crazes.active() ? metal::saturate(safe_div(open, holding, float(open > 0.0F))) : 0.0F;
     const Strand_sample cracks = parted > 0.0F ? crazed() : Strand_sample{};
     const float3 absorbed = yellowing * struck * metal::exp((rgb_wavelengths.z - rgb_wavelengths) / absorption_tail);
-    const auto aged = turbid(faded.surface, absorbed, whitening * loosened * (1.0F - held.wear) + glinting * parted * cracks.coverage());
+    const auto aged = turbid(faded.surface, whitening * loosened * (1.0F - held.wear) + glinting * parted * cracks.coverage(), Band_spectrum::reflecting(absorbed));
     const auto matte = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::coat_roughness>(
         aged, mixed_roughness(aged.roughness, 1.0F, perished), metal::mix(aged.diffuse_roughness, 1.0F, perished), mixed_roughness(aged.coat_roughness, 1.0F, perished));
     return faded.with<&Surface_state::surface>(matte).raised(cracks.height * parted);

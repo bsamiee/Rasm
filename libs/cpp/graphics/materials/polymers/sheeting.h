@@ -11,7 +11,6 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
@@ -194,11 +193,11 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const auto adhered = [&] {
             const auto ground = dusted(held.surface, rest.speck);
             const auto faced = [&](const float faces) { return faces > 0.0F ? with<&metal_surface_properties::ior>(ground, body.index() * stacked_index(body.index(), faces)) : ground; };
-            return submerged(phase_mixed(faced(2.0F * gaps), faced(2.0F * gaps + 2.0F), rest.parted.value), body, metal::mix(roughness, 1.0F, matting * held.pores.value), mass);
+            return body.over(phase_mixed(faced(2.0F * gaps), faced(2.0F * gaps + 2.0F), rest.parted.value), mass, metal::mix(roughness, 1.0F, matting * held.pores.value));
         };
         const auto clear = stuck ? adhered() : freed();
-        const auto silvered = [&] { return phase_mixed(clear, submerged(metallic_beneath(dielectric_surface(), float3(metal), roughness, 0.0F), body, roughness, mass), metallizing); };
-        const auto drawn = turbid(metallizing > 0.0F ? silvered() : clear, float3(0.0F), strip.paling * border.pulled.value);
+        const auto silvered = [&] { return phase_mixed(clear, body.over(material_constituent{.color = metal, .metalness = 1.0F, .roughness = roughness}.surface(), mass, roughness), metallizing); };
+        const auto drawn = turbid(metallizing > 0.0F ? silvered() : clear, strip.paling * border.pulled.value);
 
         // --- [FACE]
 
