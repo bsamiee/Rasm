@@ -151,8 +151,8 @@ internal static class Wording {
     private static string OutputUndo(OutputTarget prior, OutputTarget next, EffectChain stack, string fallback, CultureInfo culture)
         => prior.Format() != next.Format()
             ? Write(culture, "Undo.Files.Format", ("format", next.Title(culture)))
-            : toSeq(prior.Omissions.SymmetricExcept(next.Omissions)).Head
-                .Map(key => Write(culture, next.Omissions.Contains(key) ? "Undo.Files.OmitLayer" : "Undo.Files.IncludeLayer", ("layer", key.Title(stack, culture))))
+            : toSeq(prior.Omitted.SymmetricExcept(next.Omitted)).Head
+                .Map(key => Write(culture, next.Omitted.Contains(key) ? "Undo.Files.OmitLayer" : "Undo.Files.IncludeLayer", ("layer", key.Title(stack, culture))))
                 .IfNone(fallback);
 
     private static string Replaced(Effect prior, Effect next, RhinoDoc doc, QuantityFormat format) {

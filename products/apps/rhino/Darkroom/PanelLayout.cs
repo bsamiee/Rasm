@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -108,6 +109,23 @@ internal static class PanelLayout {
             .Map(write => IO.lift(() => edit.Change(current)).Bind(write)).IfNone(unitIO)) {
             Settable = update.IsSome, Domain = new Domain<T>.Measured(scale),
         }) { Kind = ControlKind.Scrub });
+
+    [Description("One line for each setting of a value, named by the words. Without a write they can only be read")]
+    internal static Seq<View> Settings<T>(T held, Seq<Property<T>> settings, Key owner, Messages words, QuantityFormat format,
+        Option<Func<string, Func<T, Fin<T>>, IO<Unit>>> write) where T : notnull {
+        Snapshot<T> state = new(Seq(held), (setting, edit) => write.Filter(_ => edit.Phase == EditPhase.Commit || edit.Phase == EditPhase.Step)
+            .Traverse(change => change(setting.Name, edit.Change)).As().Map(static _ => unit)) {
+            Format = format, Locked = write.IsSome ? [] : [new Key.Path([])],
+        };
+        return settings.Map(setting => {
+            Field<T> field = Row.Of(setting with { Key = setting.Key.Under(owner) }).Under(StateScope.Localized<T>(words, format.Culture)).Styled(control: setting.Shape switch {
+                StateShape.Value { Notation.IsSome: true } => Some(ControlKind.Scrub),
+                StateShape.Choice or StateShape.Cases or StateShape.Maybe => Some(ControlKind.Menu),
+                StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping => None,
+            });
+            return Line(field.Property.Name, Form.Control(field, state));
+        }).Strict();
+    }
 
     internal static Arrangement.List Thumbnails(float width, float height)
         => new() { Thumbnail = Some(new BoxSizing(PanelInterface.Fixed(width), PanelInterface.Fixed(height))), Separators = true };

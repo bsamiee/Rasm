@@ -117,7 +117,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
         Property.Of(static (OutputEdit held) => held.Capture.Overwrite),
         Property.Of(static (OutputEdit held) => held.Capture.ExportLut),
         Property.Of(static (OutputEdit held) => held.Capture.ExportStMap),
-        .. edit.Target.ToSeq().Bind(static target => Property.Derived(target))
+        .. edit.Target.ToSeq().Bind(static target => target.Settings)
             .Map(static property => property.Under<OutputEdit>(static held => held.Target, static (held, target) => held.Edited(_ => target))),
     ];
 
