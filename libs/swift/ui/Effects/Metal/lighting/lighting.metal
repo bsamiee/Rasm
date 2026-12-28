@@ -7,7 +7,7 @@
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
 #include "graphics/imaging/camera/flares.h"
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"

@@ -1,7 +1,6 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/aperture.h"
 #include "graphics/shading/geometry.h"
 #include "hash.h"
 #include "graphics/shading/numerics/morton.h"
@@ -21,8 +20,6 @@ struct Sample_point {
     auto sphere() const -> float3 { return cap(2.0F); }
 
     auto hemisphere() const -> float3 { return float3(disc(), metal::sqrt(1.0F - square.y)); }
-
-    auto iris(const metal_iris_parameters opening) const -> float2 { return iris_point(opening, square); }
 };
 
 static inline auto sobol_order(const uint index) -> uint {

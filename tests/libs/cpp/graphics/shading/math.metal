@@ -2,7 +2,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/perceptual.h"

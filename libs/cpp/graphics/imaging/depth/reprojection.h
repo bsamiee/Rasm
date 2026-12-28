@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/shading/camera.h"
-#include "graphics/shading/motion_blur.h"
+#include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

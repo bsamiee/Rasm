@@ -1,34 +1,30 @@
 #pragma once
 
-#include "graphics/shading/aperture.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
+#include "aperture.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
-
-#ifdef __METAL_VERSION__
-#include "graphics/shading/light/optics.h"
-#endif
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+enum { lens_face_limit = 24 };
+
 #ifdef __METAL_VERSION__
 constexpr constant float caustic_aberration = -0.3F;
+constexpr constant float caustic_gain = 8.0F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Lens_focus {
-    float focal_length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance behind the lens at which parallel light meets, 0 where a caller states the blur itself") USUAL(0.008F, 0.6F);
-    float f_number PARAMETER(parameter_unit_one, 0.5F, 128.0F, "Focal length over the width of the opening") USUAL(1.2F, 22.0F);
-    float sensor_height PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
-    float distance PARAMETER(parameter_unit_meter, 0.0F, 1.0e+9F, "Distance to what is sharp");
-    float residual MEANING("Meters of that distance a single float cannot hold");
-
-#ifdef __METAL_VERSION__
-    auto relative(float depth) const -> float;
-    auto radius(float height) const -> float;
-#endif
+    float focal_length PARAMETER(parameter_unit_meter, 1.0e-4F, 10.0F, "Distance behind the lens at which light from far away meets") USUAL(0.008F, 0.6F);
+    float f_number PARAMETER(parameter_unit_one, 1.0e-4F, 1.0e+9F, "Focal length over the width of the opening") USUAL(1.2F, 22.0F);
+    float sensor_height PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
+    float distance PARAMETER(parameter_unit_meter, 1.0e-3F, 1.0e+9F, "Distance to what is sharp in the middle of the view") USUAL(0.3F, 100.0F);
+    packed_float2 tilt PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the lens toward the right and the top of the picture, which leans the plane that is sharp") USUAL(-0.14F, 0.14F);
+    float curvature PARAMETER(parameter_unit_per_meter, -100.0F, 100.0F, "One over the distance by which the sharp surface comes closer toward a corner, below 0 where it falls away")
+        USUAL(-0.5F, 0.5F);
 } Lens_focus;
 
 typedef struct Lens_pupil {
@@ -37,6 +33,9 @@ typedef struct Lens_pupil {
         USUAL(-0.3F, 0.3F);
     float spherical PARAMETER(parameter_unit_one, -0.3F, 1.0F, "Blur the rim of the opening adds to its middle beyond the focus, which rims highlights below 0 and melts them above")
         USUAL(-0.2F, 0.4F);
+    float coma PARAMETER(parameter_unit_one, -0.3F, 0.3F, "Share of the blur by which a ring of the opening lands away from its middle at a corner, which draws a point out to a comet")
+        USUAL(-0.1F, 0.1F);
+    float astigmatism PARAMETER(parameter_unit_one, -0.8F, 0.8F, "Share by which the blur grows along the line to the middle of the picture and shrinks across it at a corner") USUAL(-0.3F, 0.3F);
     float barrel PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radii by which the barrel shifts over the opening at a corner of the picture");
     float swirl PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the opening at a corner of the picture");
 
@@ -46,10 +45,21 @@ typedef struct Lens_pupil {
 #endif
 } Lens_pupil;
 
+typedef struct Lens_exposure {
+    float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+6F, "Time the shutter lets light through") USUAL(1.25e-4F, 30.0F);
+    float sensitivity PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "ISO speed of the sensor or the film") USUAL(50.0F, 25600.0F);
+    float transmission PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the glass passes, by which a T-stop differs from the f-number") USUAL(0.6F, 0.95F);
+} Lens_exposure;
+
 typedef struct Lens {
     metal_projection_parameters projection MEANING("Sensor, field of view and distortion");
     Lens_focus focus;
     Lens_pupil pupil;
+    Lens_exposure exposure;
+
+#ifdef __METAL_VERSION__
+    auto sharp(float2 pixel) const -> float;
+#endif
 } Lens;
 
 typedef struct Lens_face {
@@ -62,30 +72,110 @@ typedef struct Lens_face {
     uint32_t blades MEANING("1 for the place of the blades, which neither bend nor return light");
 } Lens_face;
 
-static_assert(sizeof(Lens_focus) == 20U && alignof(Lens_focus) == 4U);
-static_assert(sizeof(Lens_pupil) == 40U && alignof(Lens_pupil) == 4U);
-static_assert(sizeof(Lens) == 148U && alignof(Lens) == 4U);
-static_assert(sizeof(Lens_face) == 40U && alignof(Lens_face) == 4U);
-static_assert(__builtin_offsetof(Lens, focus) == 88U && __builtin_offsetof(Lens, pupil) == 108U && __builtin_offsetof(Lens_face, blades) == 36U);
+typedef struct Lens_prescription {
+    Lens_face faces MEANING("Faces in order from the scene, the blades among them")[lens_face_limit];
+    uint32_t count;
+} Lens_prescription;
+
+static_assert(sizeof(Lens_focus) == 28U && alignof(Lens_focus) == 4U);
+static_assert(sizeof(Lens_pupil) == 48U && alignof(Lens_pupil) == 4U);
+static_assert(sizeof(Lens_exposure) == 12U && alignof(Lens_exposure) == 4U);
+static_assert(sizeof(Lens) == 176U && alignof(Lens) == 4U);
+static_assert(sizeof(Lens_face) == 40U && alignof(Lens_face) == 4U && sizeof(Lens_prescription) == 964U);
+static_assert(__builtin_offsetof(Lens, focus) == 88U && __builtin_offsetof(Lens, pupil) == 116U && __builtin_offsetof(Lens, exposure) == 164U && __builtin_offsetof(Lens_face, blades) == 36U);
+
+// --- [PRESCRIPTIONS]
+
+PRESET metal_film_layer lens_coating_magnesium_fluoride = {.thickness = 0.1F, .index = 1.38F, .dispersion = 1.0F / 106.0F};
+
+PRESET Lens_prescription lens_double_gauss = {
+    .faces =
+        {{.curvature = 1.0F / 0.054153F, .thickness = 0.008747F, .index = 1.60738F, .dispersion = 1.0F / 56.65F, .extent = 0.029225F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / 0.152522F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.028141F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / 0.035951F, .thickness = 0.014F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.024296F, .coating = lens_coating_magnesium_fluoride},
+            {.thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.021297F, .coating = {.index = 1.0F}},
+            {.curvature = 1.0F / 0.02227F, .thickness = 0.014253F, .index = 1.0F, .extent = 0.014919F, .coating = lens_coating_magnesium_fluoride},
+            {.thickness = 0.012428F, .index = 1.0F, .extent = 0.010229F, .coating = {.index = 1.0F}, .blades = 1U},
+            {.curvature = 1.0F / -0.025685F, .thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.013188F, .coating = lens_coating_magnesium_fluoride},
+            {.thickness = 0.010834F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.016468F, .coating = {.index = 1.0F}},
+            {.curvature = 1.0F / -0.03698F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.01893F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / 0.196417F, .thickness = 0.006858F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.021311F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / -0.067148F, .thickness = 0.057315F, .index = 1.0F, .extent = 0.021646F, .coating = lens_coating_magnesium_fluoride}},
+    .count = 11U
+};
+
+PRESET Lens_focus lens_focus_double_gauss = {.focal_length = 0.0995F, .f_number = 5.0F, .sensor_height = 0.0496F, .distance = 1.0e+9F};
+
+PRESET Lens_prescription lens_triplet = {
+    .faces =
+        {{.curvature = 1.0F / 0.02201359F, .thickness = 0.00325896F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / -0.43576044F, .thickness = 0.00600755F, .index = 1.0F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / -0.02221328F, .thickness = 0.00099997F, .index = 1.62004F, .dispersion = 1.0F / 36.37F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / 0.02029192F, .index = 1.0F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
+            {.thickness = 0.00475041F, .index = 1.0F, .extent = 0.005F, .coating = {.index = 1.0F}, .blades = 1U},
+            {.curvature = 1.0F / 0.0796836F, .thickness = 0.00295208F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / -0.01839533F, .thickness = 0.04220778F, .index = 1.0F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride}},
+    .count = 7U
+};
+
+PRESET Lens_focus lens_focus_triplet = {.focal_length = 0.05F, .f_number = 5.0F, .sensor_height = 0.024F, .distance = 1.0e+9F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [RELATIONS]
+
+static inline float lens_spread(const Lens_focus focus) {
+    const float behind = focus.distance - focus.focal_length;
+    return behind > 0.0F ? 0.5F * focus.focal_length * focus.focal_length * focus.distance / (focus.f_number * focus.sensor_height * behind) : 0.0F;
+}
+
+static inline float lens_f_number(const Lens_focus focus, const float blur) {
+    return 0.5F * focus.focal_length * focus.focal_length / (focus.sensor_height * (focus.distance - focus.focal_length) * blur);
+}
+
+static inline float lens_tilt(const Lens_focus focus, const float across, const float forward) {
+    const float sine = -focus.focal_length * across / (forward * focus.distance);
+    return __builtin_asinf(sine > 1.0F ? 1.0F : sine < -1.0F ? -1.0F : sine);
+}
+
+static inline float lens_pulled(const float from, const float to, const float share) { return 1.0F / ((1.0F - share) / from + share / to); }
+
+static inline float lens_view_height(const Lens_focus focus) { return focus.sensor_height * (1.0F / focus.focal_length - 1.0F / focus.distance); }
+
+static inline float lens_exposed(const Lens_focus focus, const Lens_exposure exposure) {
+    const float opening = (1.0F - focus.focal_length / focus.distance) / focus.f_number;
+    return 0.0141371669F * opening * opening * exposure.transmission * exposure.seconds * exposure.sensitivity;
+}
+
+static inline float lens_reach(const Lens_pupil pupil) {
+    const float bent = 1.0F + 3.0F * __builtin_fabsf(pupil.coma) + __builtin_fabsf(pupil.astigmatism);
+    return bent * pupil.iris.circumradius / (pupil.iris.squeeze < 1.0F ? pupil.iris.squeeze : 1.0F);
+}
+
 #ifdef __METAL_VERSION__
+#include "graphics/shading/light/optics.h"
 
 // --- [FOCUS]
 
-inline auto Lens_focus::relative(const float depth) const -> float {
-#pragma METAL fp math_mode(safe)
-#pragma METAL fp contract(off)
-    return surface_depth(depth) ? ((depth - distance) - residual) / depth : float(depth >= depth_background_limit);
+static inline auto field_offset(const float2 centered, const float2 extent) -> float2 { return 2.0F * centered / metal::length(extent); }
+
+static inline auto inverse_distance(const float distance) -> float { return surface_depth(distance) ? 1.0F / distance : distance >= depth_background_limit ? 0.0F : NAN; }
+
+inline auto Lens::sharp(const float2 pixel) const -> float {
+    const float middle = 1.0F / focus.distance;
+    const auto leaned = [&] {
+        const Ray sight = ray(projection, window_of(projection), pixel);
+        const float2 extent = extent_of(projection);
+        const float2 slope = metal::sin(float2(focus.tilt)) / focus.focal_length;
+        const bool parallel = projection.kind == metal_projection_code_orthographic;
+        const float plane =
+            parallel ? middle / metal::max(1.0F - metal::dot(slope, sight.origin.xy), FLT_EPSILON) : middle + metal::dot(slope, sight.direction.xy) / view_depth(projection, sight.direction);
+        return plane + focus.curvature * metal::length_squared(field_offset(pixel - 0.5F * extent, extent));
+    };
+    return metal::any(float2(focus.tilt) != 0.0F) || focus.curvature != 0.0F ? leaned() : middle;
 }
 
-inline auto Lens_focus::radius(const float height) const -> float {
-    const float behind = metal::max(distance - focal_length, 0.0F);
-    return focal_length > 0.0F ? safe_div(0.5F * focal_length * focal_length * height, f_number * behind * sensor_height) : 1.0F;
-}
-
-// --- [OPENING]
+// --- [ABERRATIONS]
 
 inline auto Lens_pupil::channels(const float side) const -> float4 {
     const float3 spread = iris_radii(1.0F, metal::clamp(axial_color * side, -1.0F, 1.0F));
@@ -110,17 +200,40 @@ static inline auto spherical_density(const float4 landed, const float aberration
     return aberration == 0.0F ? float4(1.0F) : gathered();
 }
 
+static inline auto pupil_point(const float2 landed, const float2 field, const float coma, const float astigmatism) -> float3 {
+    const float squared_field = metal::length_squared(field);
+    const auto refined = [&](const uint, const float3 held) {
+        const float2 point = held.xy;
+        const float along = metal::dot(point, field);
+        const float even = 1.0F + 2.0F * coma * along - astigmatism * squared_field;
+        const float2 miss = even * point + (coma * metal::length_squared(point) + 2.0F * astigmatism * along) * field - landed;
+        const float2 lean = 2.0F * coma * point + astigmatism * field;
+        const float2 own = even + 2.0F * lean * field;
+        const float shared = lean.x * field.y + lean.y * field.x;
+        const float area = own.x * own.y - shared * shared;
+        const float2 step(own.y * miss.x - shared * miss.y, own.x * miss.y - shared * miss.x);
+        return float3(point - safe_div(step, float2(area)), metal::min(safe_div(1.0F, metal::abs(area), caustic_gain), caustic_gain));
+    };
+    return fold(Steps<4U>(), float3(landed, 1.0F), refined);
+}
+
+// --- [OPENING]
+
 static inline auto barrel_opening(const float shift) -> float {
     const float inside = metal::saturate(shift);
     return inside > 0.0F ? M_2_PI_F * (metal::acos(inside) - inside * metal::sqrt(1.0F - inside * inside)) : 1.0F;
 }
 
-static inline auto field_offset(const float2 centered, const float2 extent) -> float2 { return 2.0F * centered / metal::length(extent); }
+struct Clear_glass {
+    auto operator()(const float2) const -> float4 { return float4(1.0F); }
+};
 
-[[gnu::always_inline]] static inline auto lens_opening(const Lens_pupil pupil, const float2 field) {
+template <typename Glass>
+[[gnu::always_inline]] static inline auto lens_opening(const Lens_pupil pupil, const float2 field, const Glass glass) {
     const float obstruction = metal::saturate(pupil.iris.obstruction);
     const metal::float2x2 turn = rotation(-pupil.swirl * metal::length_squared(field));
     return [pupil,
+               glass,
                turn,
                hole = obstruction * obstruction,
                axes = float2(pupil.iris.squeeze, 1.0F),
@@ -128,33 +241,43 @@ static inline auto field_offset(const float2 centered, const float2 extent) -> f
                area = iris_area(pupil.iris),
                outline = iris_outline(pupil.iris),
                weights = iris_weights(pupil.iris, 0.0F),
+               outward = turn * field,
+               bent = metal::any(field != 0.0F) && (pupil.coma != 0.0F || pupil.astigmatism != 0.0F),
                passed = iris_cat_eye(pupil.iris, pupil.barrel * (turn * field)),
                behind = pupil.channels(),
                before = pupil.channels(-1.0F)](const float2 offset, const float4 radii, const float side = 1.0F, const float softness = 0.0F) __attribute__((always_inline)) -> float4 {
         const float4 channels = side < 0.0F ? before : behind;
         const float4 seen = radii * channels;
         const float4 covered = area * seen * seen;
+        const float sign = metal::copysign(1.0F, side);
         const float aberration = pupil.aberration(side);
+        const float2 at = turn * (sign * offset);
         const auto middle = [&] {
             const float4 height = pupil_height(metal::sqrt(metal::min((1.0F - hole) / covered, 1.0F)), aberration);
-            return metal::max(safe_div(height * height - hole, float4(1.0F - hole), float4(1.0F)), 0.0F);
+            return metal::max(safe_div(height * height - hole, float4(1.0F - hole), float4(1.0F)), 0.0F) * metal::select(float4(1.0F), glass(float2(0.0F)), covered > 1.0F);
         };
-        const auto around = [&]() __attribute__((always_inline)) {
-            const float2 at = turn * (metal::copysign(1.0F, side) * offset);
-            const float2 shape = outline(at);
-            const float2 across = metal::abs((safe_normalize(at * axes) * axes) * turn);
+        const auto around = [&](const float2 landed) __attribute__((always_inline)) {
+            const float2 shape = outline(landed);
+            const float2 across = metal::abs((safe_normalize(landed * axes) * axes) * turn);
             const float ramp = softness + (round ? 1.0F : across.x + across.y);
             const float4 color = weights(shape, seen.rgb, ramp);
             const float4 open = float4(color.rgb, metal::all(radii.rgb == radii.a) ? color.a : weights(shape, radii.a * channels.rgb, ramp).a);
             const auto gathered = [&]() __attribute__((always_inline)) {
-                const float4 clipped = pupil.barrel > 0.0F ? passed(at, seen) : float4(1.0F);
-                return open * clipped * spherical_density(safe_div(float4(shape.x), seen), aberration) / metal::max(covered, 1.0F);
+                const float4 clipped = pupil.barrel > 0.0F ? passed(landed, seen) : float4(1.0F);
+                return open * clipped * glass(landed * axes / metal::max(seen.a, FLT_MIN)) * spherical_density(safe_div(float4(shape.x), seen), aberration) / metal::max(covered, 1.0F);
             };
             return metal::any(open > 0.0F) ? gathered() : open;
         };
-        return metal::all(offset == 0.0F) ? middle() : around();
+        const auto along = [&](const float radius) __attribute__((always_inline)) {
+            const float3 point = pupil_point(at * axes / metal::max(radius, FLT_MIN), outward, sign * pupil.coma, sign * pupil.astigmatism);
+            return point.z * around(point.xy * radius / axes);
+        };
+        const auto comatic = [&] { return metal::all(seen == seen.a) ? along(seen.a) : float4(along(seen.r).r, along(seen.g).g, along(seen.b).b, along(seen.a).a); };
+        return bent && metal::any(covered > 1.0F) ? comatic() : metal::all(offset == 0.0F) ? middle() : around(at);
     };
 }
+
+[[gnu::always_inline]] static inline auto lens_opening(const Lens_pupil pupil, const float2 field) { return lens_opening(pupil, field, Clear_glass{}); }
 
 static inline auto highlight_weight(const float4 color, const float stops) -> float4 {
     const float peak = metal::max3(color.r, color.g, color.b);

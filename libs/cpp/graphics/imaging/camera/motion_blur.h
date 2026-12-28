@@ -1,13 +1,13 @@
 #pragma once
 
-#include "parameter.h"
-#include "primitives.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "geometry.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/geometry.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/random/sequences.h"
-#include "motion.h"
-#include "textures.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

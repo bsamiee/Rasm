@@ -141,7 +141,7 @@ auto anchor_of(Extent extent, float target_x) noexcept -> Anchor_parameters {
 auto flare_layer_of(Anchor_parameters anchor, float gain, std::int32_t ghosts) noexcept -> Flare_layer {
     return Flare_layer{
         .reflections = {},
-        .lens = {.projection = {}, .focus = {}, .pupil = {.iris = default_iris, .axial_color = 0.08F, .spherical = -0.2F, .barrel = 0.35F, .swirl = 0.0F}},
+        .lens = {.projection = {}, .focus = {}, .pupil = {.iris = default_iris, .axial_color = 0.08F, .spherical = -0.2F, .coma = 0.0F, .astigmatism = 0.0F, .barrel = 0.35F, .swirl = 0.0F}, .exposure = {}},
         .anchor = anchor,
         .streaks = default_noise(),
         .field = default_seed(0U),
@@ -312,9 +312,17 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
     const auto held = last > 7U ? std::vector<NSUInteger>{7U, last} : std::vector<NSUInteger>{last};
     const Extent tiles{.width = std::max(extent.width >> 6U, 1U), .height = std::max(extent.height >> 6U, 1U)};
     const std::vector<std::byte> pending(pyramid_scratch_bytes(extent.width, extent.height));
-    const Defocus_radius depth_parameters{.scale = uniform_varying(cap), .focus = {.focal_length = 0.0F, .f_number = 1.0F, .sensor_height = 0.0F, .distance = 3.0F, .residual = 0.0F}, .limit = cap};
+    const Lens_focus focus{.focal_length = 0.05F, .f_number = 1.0F, .sensor_height = 0.024F, .distance = 3.0F, .tilt = {}, .curvature = 0.0F};
+    const Defocus_radius depth_parameters{
+        .scale = uniform_varying(focus.f_number / lens_f_number(focus, cap / static_cast<float>(extent.height))),
+        .lens = {.projection = default_projection(extent), .focus = focus, .pupil = {}, .exposure = {}},
+        .zone = {},
+        .strength = {1.0F, 1.0F},
+        .limit = cap,
+        .reserved = 0U
+    };
     const Defocus_gather gather_parameters{
-        .pupil = {.iris = default_iris, .axial_color = 0.0F, .spherical = 0.0F, .barrel = 0.0F, .swirl = 0.0F},
+        .pupil = {.iris = default_iris, .axial_color = 0.0F, .spherical = 0.0F, .coma = 0.0F, .astigmatism = 0.0F, .barrel = 0.0F, .swirl = 0.0F},
         .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
         .limit = cap,
         .highlights = 0.0F,
@@ -691,7 +699,7 @@ auto lens_program_workload(const Compute_harness& harness, const benchmark::Stat
                     step("unpremultiply"),
                     step("lens_vignette",
                         Lens_vignette{
-                            .color = table_handle(shade), .lens = {.projection = default_projection(extent), .focus = {}, .pupil = {}}, .opacity = 0.35F, .strength = 1.0F, .highlights = 0.0F
+                            .color = table_handle(shade), .lens = {.projection = default_projection(extent), .focus = {}, .pupil = {}, .exposure = {}}, .opacity = 0.35F, .strength = 1.0F, .highlights = 0.0F
                         },
                         {shade}),
                     Program_step{

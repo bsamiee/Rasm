@@ -80,7 +80,7 @@ public enum OpticsEffect: Sendable {
 
         private var pupil: Lens_pupil {
             Lens_pupil(
-                iris: aperture.record, axial_color: Float(min(max(fringe, -0.5), 0.5)), spherical: Float(min(max(spherical, -0.3), 1)), barrel: Float(min(max(0, catEye), 1)),
+                iris: aperture.record, axial_color: Float(min(max(fringe, -0.5), 0.5)), spherical: Float(min(max(spherical, -0.3), 1)), coma: 0, astigmatism: 0, barrel: Float(min(max(0, catEye), 1)),
                 swirl: Float(swirl.radians))
         }
 

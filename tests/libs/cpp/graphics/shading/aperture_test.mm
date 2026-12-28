@@ -17,7 +17,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
 }
 
 namespace {

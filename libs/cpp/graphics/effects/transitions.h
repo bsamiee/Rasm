@@ -7,9 +7,9 @@
 #endif
 
 #include "coverage.h"
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/motion_blur.h"
+#include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

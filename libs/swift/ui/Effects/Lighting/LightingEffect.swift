@@ -355,7 +355,7 @@ public enum LightingEffect: Sendable {
             let origin = appearance.followsPointer ? context.interaction.location(resting: lightOrigin) : lightOrigin
             let side = max(1, pixels.min())
             var record = Flare_layer()
-            record.lens.pupil = Lens_pupil(iris: iris.record, axial_color: appearance.fringe, spherical: 0, barrel: 0, swirl: 0)
+            record.lens.pupil = Lens_pupil(iris: iris.record, axial_color: appearance.fringe, spherical: 0, coma: 0, astigmatism: 0, barrel: 0, swirl: 0)
             record.anchor.position = SIMD2(Float(origin.x), Float(origin.y)) * pixels
             record.streaks = .field(octaves: 1)
             record.field = metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self)

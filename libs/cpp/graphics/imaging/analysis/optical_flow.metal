@@ -2,7 +2,7 @@
 
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/motion_blur.h"
+#include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/shading/primitives.h"
 #include "optical_flow.h"
 

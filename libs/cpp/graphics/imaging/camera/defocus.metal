@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
 #include "defocus.h"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 
 namespace {
 
@@ -31,29 +31,7 @@ struct Defocus_layers {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto inverse_depth(const float distance) -> float { return surface_depth(distance) ? 1.0F / distance : distance >= depth_background_limit ? 0.0F : NAN; }
-
 inline auto finite_radius(const float value) -> float { return metal::isfinite(value) ? value : 0.0F; }
-
-inline auto tilted_circle_of_confusion(const Defocus_radius record, const float depth, const float2 uv, const float height) -> float {
-#pragma METAL fp math_mode(safe)
-    const float inverse = inverse_depth(depth);
-    const auto tilted = [&] {
-        const float3 normal = float3(record.normal);
-        const Ray sight = ray(record.projection, window_of(record.projection), uv * extent_of(record.projection));
-        const float anchor = metal::fma(-normal.z, record.focus.residual, -normal.z * record.focus.distance - metal::dot(sight.origin, normal));
-        const float focus = metal::max(0.0F, safe_div(metal::dot(sight.direction, normal), anchor * view_depth(record.projection, sight.direction)));
-        const float focal = record.focus.focal_length;
-        const auto optical = [&] {
-            const float falloff = focus - inverse;
-            const float aperture = record.focus.f_number * record.focus.sensor_height;
-            const float travel = metal::max(1.0F - focal * focus, 0.0F);
-            return safe_div(0.5F * focal * focal * height * falloff, aperture * travel, falloff == 0.0F ? 0.0F : metal::copysign(FLT_MAX, falloff));
-        };
-        return focal > 0.0F ? optical() : focus > 0.0F ? 1.0F - inverse / focus : inverse > 0.0F ? -FLT_MAX : 1.0F;
-    };
-    return metal::isfinite(inverse) ? tilted() : 0.0F;
-}
 
 template <typename Guide>
 inline auto downsample_defocus(
@@ -112,7 +90,7 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
         const float2 frame = float2(texture_extent(source));
         const auto opening = lens_opening(pupil, field_offset(pixel_offset(position, frame), frame));
         const bool guided = !metal::is_null_texture(record.depth);
-        const auto distance = [&](const int2 at) { return inverse_depth(texel(record.depth, at, border, border).r); };
+        const auto distance = [&](const int2 at) { return inverse_distance(texel(record.depth, at, border, border).r); };
         const float center_inverse_depth = guided ? distance(int2(position)) : NAN;
         const float2 inverse = safe_div(float2(1.0F), support);
         const float4 original = source.read(position);
@@ -156,11 +134,8 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
 [[stitchable]] auto defocus_radius(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
     const Defocus_radius record = parameters_of<Defocus_radius>(step);
     const float2 uv = shading::sample_position(position) / float2(extent);
-    const float scale = varied(record.scale, uv);
-    const auto relative = [&] {
-        return metal::any(float3(record.normal) != 0.0F) ? tilted_circle_of_confusion(record, color.r, uv, float(extent.y)) : record.focus.radius(float(extent.y)) * record.focus.relative(color.r);
-    };
-    return float4(float3(scale != 0.0F ? metal::clamp(scale * relative(), -record.limit, record.limit) : 0.0F), 1.0F);
+    const float factor = varied(record.scale, uv);
+    return float4(float3(factor != 0.0F ? record(inverse_distance(color.r), uv, float(extent.y), factor) : 0.0F), 1.0F);
 }
 
 [[kernel]] void defocus_magnitude(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> radius [[texture(1)]]) {
@@ -195,7 +170,7 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     metal::texture2d<float, metal::access::read> radius [[texture(4)]],
     metal::texture2d<float, metal::access::read> depth [[texture(5)]]) {
     const uint2 position = grid_position();
-    const Defocus_reduction sample = downsample_defocus(position, texture_extent(output), source, radius, [&](const uint2 at) { return inverse_depth(depth.read(at).r); });
+    const Defocus_reduction sample = downsample_defocus(position, texture_extent(output), source, radius, [&](const uint2 at) { return inverse_distance(depth.read(at).r); });
     const float2 inverse = sample.weighted_inverse_depth;
     output.write(sample.image, position);
     output_radius.write(float4(sample.radius), position);

@@ -76,20 +76,21 @@ public static class Bokeh {
         return from valid in shape.Valid
                from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
                from optical in lens.Traverse(Optical).As()
-               let resolved = optical || (focusDistance || camera.Focus.Map(static held => held.FocusDistance))
-                   .Map(focus => new PositionalOperation.BokehDepth((double)focus.Meters, 1.5d * reach, radius))
-               from pass in resolved.Traverse(operation => Gathered(input, shape, new PixelPass.Positional(depth, operation with {
-                   FocusPlane = focusNormal.Map(normal => (camera.Lens, normal)),
-               }), operation.Cap,
-                   gather => gather with { Smoothing = double.Min(operation.Cap / 6d, 2.5d), Depth = Some(depth) })).As()
+               from stated in (focusDistance || camera.Focus.Map(static held => held.FocusDistance)).Filter(_ => optical.IsNone && reach is not 0d)
+                   .Traverse(focus => LensFocus.Blurring(camera.Lens, focus, reach / camera.Lens.Extent.Height)).As()
+               let scale = radius with { Value = reach is 0d ? 0f : (float)(radius.Value / reach) }
+               from pass in (optical.Map(focus => (Focus: focus, Cap: reach)) || stated.Map(focus => (Focus: focus, Cap: 1.5d * reach)))
+                   .Traverse(resolved => Gathered(input, shape,
+                       new PixelPass.Positional(depth, new PositionalOperation.BokehDepth(resolved.Focus, camera.Lens, resolved.Cap, scale) { FocusNormal = focusNormal }),
+                       resolved.Cap, gather => gather with { Smoothing = double.Min(resolved.Cap / 6d, 2.5d), Depth = Some(depth) })).As()
                select pass;
 
-        Fin<PositionalOperation.BokehDepth> Optical(LensFocus optical)
+        Fin<LensFocus> Optical(LensFocus optical)
             => from projection in camera.Rectilinear.ToFin(Fault.Of(ImagingReason.Unsupported, camera.Lens))
                from focus in focusDistance.Match(
                    Some: distance => LensFocus.Validated(optical.FocalLength, distance, optical.FNumber),
                    None: () => optical)
-               select new PositionalOperation.BokehDepth(focus, projection, reach, radius with { Value = reach is 0d ? 0f : (float)(radius.Value / reach) });
+               select focus;
     }
 
     public static Fin<PixelPass> Focal(

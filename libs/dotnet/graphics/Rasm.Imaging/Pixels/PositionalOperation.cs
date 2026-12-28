@@ -4,6 +4,7 @@ using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Tone;
 using Rasm.Skia.Editing.Values;
 using UnitsNet;
@@ -112,14 +113,24 @@ public closed record PositionalOperation {
     public sealed record Unpremultiply : PositionalOperation;
     public sealed record Premultiply : PositionalOperation;
     public sealed record EdgeSource(Filtering.EdgeSource Source) : PositionalOperation;
-    public sealed record BokehDepth(double FocusDistance, double Cap, VaryingNumber Scale) : PositionalOperation {
-        public Option<(Projection Projection, Vector3 Normal)> FocusPlane { get; init; }
+    public sealed record BokehDepth(LensFocus Focus, Projection Lens, double Cap, VaryingNumber Scale) : PositionalOperation {
+        [Description("Camera-space normal of the plane that is sharp, through the focus distance on the optical axis")]
+        public Option<Vector3> FocusNormal { get; init; }
+        [Description("Distances before and behind the focus that stay sharp")]
+        public (UnitsNet.Length Before, UnitsNet.Length Behind) Zone { get; init; }
+        [Description("Factors on the blur in front of the focus and behind it")]
+        public Vector2 Strength { get; init; } = Vector2.One;
+        [Description("One over the distance by which the sharp surface comes closer toward a corner")]
+        public float Curvature { get; init; }
 
-        public BokehDepth(LensFocus focus, Projection.Rectilinear lens, double cap, VaryingNumber scale)
-            : this((double)focus.FocusDistance.Meters, cap, scale with {
-                Value = (float)(scale.Value * ((double)focus.FocalLength.Meters / ((double)focus.FocusDistance.Meters - (double)focus.FocalLength.Meters)
-                    * lens.Extent.ShortSide / (2d * float.Min(lens.Window.Size.X, lens.Window.Size.Y)) / focus.FNumber)),
-            }) { }
+        public Lens_focus Optics {
+            get {
+                Lens_focus straight = Focus.Optics(Lens) with { curvature = Curvature };
+                return FocusNormal.Fold(straight, static (held, normal) => held with {
+                    tilt = new Vector2(CameraTypes.lens_tilt(held, normal.X, normal.Z), CameraTypes.lens_tilt(held, normal.Y, normal.Z)),
+                });
+            }
+        }
     }
     public sealed record Reciprocal : PositionalOperation;
     public sealed record Halftone(Print_process Process, Vector2 Corner, int Rounds) : PositionalOperation;

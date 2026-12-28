@@ -1,6 +1,6 @@
 #pragma once
 
-#include "primitives.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -287,10 +287,5 @@ static inline auto iris_pixel(const metal_iris_parameters iris, const float3 chr
     const float3 rgb = integrated(radii.rgb);
     const float3 opacity = metal::all(radii.rgb == radii.a) ? rgb : integrated(float3(radii.a));
     return float4(rgb, iris_channels(opacity).a);
-}
-
-[[gnu::always_inline]] static inline auto iris_tap(const metal_iris_parameters iris, const float fringe) {
-    return [=, weights = iris_weights(iris, fringe), spread = iris_radii(1.0F, fringe)](const float2 outline, const float radius)
-               __attribute__((always_inline)) { return outline.x != 0.0F ? weights(outline, radius, 1.0F) : iris_pixel(iris, spread, float4(radius), float2(0.0F)); };
 }
 #endif

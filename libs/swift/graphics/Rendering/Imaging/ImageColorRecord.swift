@@ -224,15 +224,14 @@ extension Bright_pass_parameters { public static let standard = Self(threshold: 
 extension Edge_source_luma_parameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights)) }
 
 extension Lens_focus {
-    public init(focalLength: Float = 0, fNumber: Float = 0, sensorHeight: Float = 0, at distance: Double) {
-        let nearest = Float(distance)
-        self.init(focal_length: focalLength, f_number: fNumber, sensor_height: sensorHeight, distance: nearest, residual: Float(distance - Double(nearest)))
+    public init(focalLength: Float, fNumber: Float, sensorHeight: Float, at distance: Float, tilt: SIMD2<Float> = .zero, curvature: Float = 0) {
+        self.init(focal_length: focalLength, f_number: fNumber, sensor_height: sensorHeight, distance: distance, tilt: tilt, curvature: curvature)
     }
 }
 
 extension Defocus_radius {
-    public init(focus: Lens_focus, scale: Float = 1, least: Float = 0, limit: Float, projection: metal_projection_parameters = .init(), normal: SIMD3<Float> = .zero) {
-        self.init(scale: .init(coverage: .init(), value: scale, least: least), focus: focus, limit: limit, projection: projection, normal: packed_float3(normal))
+    public init(through lens: Lens, sharp zone: SIMD2<Float> = .zero, strength: SIMD2<Float> = .one, scale: Float = 1, least: Float = 0, limit: Float) {
+        self.init(scale: .init(coverage: .init(), value: scale, least: least), lens: lens, zone: zone, strength: strength, limit: limit, reserved: 0)
     }
 }
 
