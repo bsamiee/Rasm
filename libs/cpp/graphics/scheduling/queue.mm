@@ -634,10 +634,15 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
         };
         return drawn_into ? state_->pipelines->ready(kernels) : begin();
     };
+    const auto open = [&]() -> bool {
+        const auto buffer = static_cast<id<MTLCommandBuffer>>(commands.current);
+        return buffer.device == state_->queue.device && buffer.status <= MTLCommandBufferStatusEnqueued;
+    };
     const auto outcome = contain([&] {
         const auto refit = commands.attachments != nullptr ? fitted(steps, *commands.attachments, earlier_pass) : std::vector<Step>{};
         const std::span<const Step> stated = commands.attachments != nullptr ? std::span<const Step>{refit} : steps;
-        return valid({{.holds = drawn_into == (commands.attachments != nullptr), .reason = "a render encoder, and it alone, comes with the formats of its pass"},
+        return valid({{.holds = !buffered || open(), .reason = "a lent command buffer is still open for encoding, on the device of the queue"},
+                         {.holds = drawn_into == (commands.attachments != nullptr), .reason = "a render encoder, and it alone, comes with the formats of its pass"},
                          {.holds = commands.attachments == nullptr || commands.attachments->color_formats[0] != 0U, .reason = "draws go into the first color attachment, which has no format"}})
             .and_then([&] { return compiled(kernels_of(stated)); })
             .and_then([&] { return state_->works(stated); })
