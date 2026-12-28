@@ -90,13 +90,9 @@ public sealed record GraphLayout {
 
 [Description("Solves the layout of a changing graph beside the interface, which shows the last one until the next is ready")]
 public sealed class GraphLayoutSession : IDisposable {
-    private sealed record Request(Graph Graph, GraphLayout Layout, Vector2 Facing) {
-        internal PlacedGraph Solved(CancellationToken token) => new(Graph, Layout, Facing, token);
-    }
-
     private readonly Lock _gate = new();
     private readonly StateSource<long> _finished = StateSource.Held(0L);
-    private Option<(Request Asked, PlacedGraph Shown)> _held;
+    private Option<((Graph Graph, GraphLayout Layout, Vector2 Facing) Asked, PlacedGraph Shown)> _held;
     private Option<CancellationTokenSource> _work;
     private Option<Error> _failure;
     private Task _worker = Task.CompletedTask;
@@ -106,31 +102,31 @@ public sealed class GraphLayoutSession : IDisposable {
     public StateReading<(bool Solving, Option<Error> Failure)> State => new(IO.lift(() => { lock (_gate) return (_work.IsSome, _failure); }), _finished.Changed);
 
     public PlacedGraph Solve(GraphLayout layout, Graph graph, Option<PlotPlane> plane = default) {
-        Request request = new(graph, layout, GraphLayout.Facing(plane));
+        (Graph Graph, GraphLayout Layout, Vector2 Facing) asked = (graph, layout, GraphLayout.Facing(plane));
         lock (_gate) {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            PlacedGraph shown = _held.Map(static held => held.Shown).IfNone(() => request.Solved(CancellationToken.None));
-            if (_held.Exists(held => held.Asked != request)) {
+            PlacedGraph shown = _held.Map(static held => held.Shown).IfNone(() => new PlacedGraph(graph, layout, asked.Facing, CancellationToken.None));
+            if (_held.Exists(held => held.Asked != asked)) {
                 CancellationTokenSource source = new();
                 _work.Iter(static work => work.Cancel());
                 (_work, _failure) = (source, None);
-                _worker = SolvedAsync(_worker, request, source);
+                _worker = SolvedAsync(_worker, asked, source);
             }
 
-            _held = (request, shown);
+            _held = (asked, shown);
             return shown;
         }
     }
 
-    private async Task SolvedAsync(Task earlier, Request request, CancellationTokenSource source) {
+    private async Task SolvedAsync(Task earlier, (Graph Graph, GraphLayout Layout, Vector2 Facing) asked, CancellationTokenSource source) {
         await earlier.ConfigureAwait(false);
-        Fin<PlacedGraph> solved = await Task.Run(() => Try.lift(() => request.Solved(source.Token)).Run(), CancellationToken.None).ConfigureAwait(false);
+        Fin<PlacedGraph> solved = await Task.Run(() => Try.lift(() => new PlacedGraph(asked.Graph, asked.Layout, asked.Facing, source.Token)).Run(), CancellationToken.None).ConfigureAwait(false);
         bool wanted;
         lock (_gate) {
             wanted = _work.Exists(work => ReferenceEquals(work, source));
             if (wanted) {
                 (_work, _failure) = (None, solved.Match<Option<Error>>(Succ: static _ => None, Fail: static error => error));
-                _held = solved.ToOption().Map(layout => (Asked: request, Shown: layout)) || _held;
+                _held = solved.ToOption().Map(layout => (Asked: asked, Shown: layout)) || _held;
             }
 
             source.Dispose();

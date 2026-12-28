@@ -135,26 +135,23 @@ public sealed class PlacedGraph {
             .Filter(key => Wires.Find(key).Exists(static route => route.IsFail))).Distinct().Strict();
     }
 
-    public Option<Key> HitNode(Vector2 at, float slop = 0f)
-        => Probe(at, slop).Bind(box => _nodeIndex.QueryEntries(box).Rev()
-            .Find(entry => SKRect.Inflate(entry.Bounds, slop, slop).Contains(SKRect.Create(at, SKSize.Empty))).Map(static entry => entry.Item));
+    public Option<Key> HitNode(Vector2 at, float slop = 0f) => _nodeIndex.Query(Around(at, slop)).Last;
 
-    public Option<PortKey> HitPort(Vector2 at, float radius) => Probe(at, radius).Bind(_ => _portIndex.Nearest(at, radius));
+    public Option<PortKey> HitPort(Vector2 at, float radius) => _portIndex.Nearest(at, radius);
 
     public Option<Key> HitWire(Vector2 at, float slop = 0f)
-        => Probe(at, slop).Bind(box => toSeq(from key in _wireIndex.Query(box).Rev()
-                                             from route in Wires[key].ToSeq()
-                                             let distance = route.DistanceTo(at)
-                                             where distance <= route.HitWidth * 0.5f + slop
-                                             orderby distance
-                                             select key).Head);
+        => toSeq(from key in _wireIndex.Query(Around(at, slop)).Rev()
+                 from route in Wires[key].ToSeq()
+                 let distance = route.DistanceTo(at)
+                 where distance <= route.HitWidth * 0.5f + slop
+                 orderby distance
+                 select key).Head;
 
     [Description("The way of a wire the graph may not hold yet. Given a pointer, it ends there")]
     public Fin<WireRoute> Route(Wire wire, Option<Vector2> pointer = default, CancellationToken token = default)
         => _router.Route([wire], pointer, token)[wire.Identity];
 
-    private static Option<SKRect> Probe(Vector2 at, float radius)
-        => Figure.Placeable(at) && radius is >= 0f and < float.PositiveInfinity ? SKRect.Inflate(SKRect.Create(at, SKSize.Empty), radius, radius) : None;
+    private static SKRect Around(Vector2 at, float slop) => SKRect.Inflate(SKRect.Create(at, SKSize.Empty), slop, slop);
 
     // --- [ARRANGING]
 
