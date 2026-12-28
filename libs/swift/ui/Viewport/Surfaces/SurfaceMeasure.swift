@@ -54,8 +54,13 @@ extension SurfaceMeasure {
         (record.camera, record.reading, record.reach) = (try camera.view(of: target), reading, Float(reach))
         (record.axis, record.north) = (packed_float3(SIMD3<Float>(up)), packed_float3(SIMD3<Float>(start)))
         record.origin = packed_float3(camera.scene(origin ?? camera.origin))
-        return Pass(
-            "viewport_measured", bindings: Pass.bindings([target, faces.positions, faces.normals, nil, nil, faces.identities], buffers: [.value(record)]), library: .bundle(EffectLibrary.bundle))
+        return record.pass(over: faces, into: target)
+    }
+}
+
+extension viewport_measure {
+    fileprivate func pass(over faces: SurfacePicture.Faces, lamps: [metal_light] = [metal_light()], into target: any MTLTexture) -> Pass {
+        Pass("viewport_measured", bindings: Pass.bindings([target] + faces.textures + [nil], buffers: [.value(self), .array(lamps)]), library: .bundle(EffectLibrary.bundle))
     }
 }
 
@@ -72,10 +77,10 @@ extension SurfaceLight {
             unsafe placed.center = lamp.shape == metal_light_shape_distant ? lamp.center : packed_float3(center + offset)
             return unsafe placed
         }
-        var record = viewport_light.standard
-        (record.camera, record.ambient, record.aspect, record.lamps) = (try camera.view(of: target), ambient, aspect, UInt32(lamps.count))
-        record.ground = packed_float3(ground.map { ground in SIMD3<Float>(simd_normalize(ground)) } ?? .zero)
-        return Pass(
-            "viewport_lit", bindings: Pass.bindings([target, faces.positions, faces.normals, nil, faces.identities], buffers: [.value(record), .array(placed)]), library: .bundle(EffectLibrary.bundle))
+        var record = viewport_measure.standard
+        (record.camera, record.reading) = (try camera.view(of: target), .light)
+        (record.ambient, record.aspect, record.lamps) = (ambient, aspect, UInt32(lamps.count))
+        record.axis = packed_float3(ground.map { ground in SIMD3<Float>(simd_normalize(ground)) } ?? .zero)
+        return record.pass(over: faces, lamps: placed, into: target)
     }
 }

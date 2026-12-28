@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "exposure.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
 #include "terrain.h"
@@ -62,19 +61,20 @@ struct Written_surface {
     const metal::texture2d<float, metal::access::write> total [[texture(1)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(2)]],
     const metal::texture2d<float, metal::access::read> normals [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> heights [[texture(4)]],
-    const metal::texture2d<float, metal::access::read> ceilings [[texture(5)]],
+    const metal::texture2d<uint, metal::access::read> identities [[texture(4)]],
+    const metal::texture2d<float, metal::access::read> depths [[texture(5)]],
     const metal::texture2d<float, metal::access::read> before [[texture(6)]],
+    const metal::texture2d<float, metal::access::read> heights [[texture(7)]],
+    const metal::texture2d<float, metal::access::read> ceilings [[texture(8)]],
     const constant viewport_exposure& settings [[buffer(0)]],
     const constant viewport_terrain& ground [[buffer(1)]],
     constant viewport_sun* const suns [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const viewport::Terrain terrain{ground, heights, ceilings};
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, {}}.at(pixel, viewport::View::from(settings.camera));
+    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, settings.camera.depth}.at(pixel, viewport::View::from(settings.camera));
     const float3 origin = shading::lifted(surface.position, surface.normal, settings.lift);
     const auto visible = [&](const float3 direction) { return float(!present(terrain.crossing(origin, direction, settings.reach))); };
-    const float2 held = read_or(before, pixel, float4(0.0F)).rg;
-    const float2 sum = surface.coverage > 0.0F ? viewport::exposed(settings, suns, surface, pixel, held, visible) : held;
+    const float2 sum = viewport::exposed(settings, suns, surface, pixel, before, visible);
     total.write(float4(sum, 0.0F, 1.0F), pixel);
-    write_bound(output, surface.coverage > 0.0F ? float4(viewport::exposure_number(settings.reading, sum), surface.coverage, 0.0F, 1.0F) : float4(0.0F), pixel);
+    write_bound(output, viewport::exposure_texel(settings.reading, sum, surface.coverage), pixel);
 }

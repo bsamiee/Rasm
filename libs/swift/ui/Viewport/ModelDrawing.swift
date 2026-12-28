@@ -213,7 +213,8 @@ extension ModelScene {
         }
 
         let picture = SurfacePicture(
-            planes: held.planes, camera: camera, cuts: drawing.cuts, colors: (bodies.colors, UInt32(materials.count)), number: { material in number(of: material) }, isFaceted: style.isFaceted)
+            planes: held.planes, camera: camera, pixel: Float(frame.context.pixelLength), cuts: drawing.cuts, colors: (bodies.colors, UInt32(materials.count)),
+            number: { material in number(of: material) }, isFaceted: style.isFaceted)
         try picture.encode(style.surface, relief: style.relief, marks: style.marks, into: held.picture, graph: &graph)
         let seen = try layers.isEmpty
             ? []

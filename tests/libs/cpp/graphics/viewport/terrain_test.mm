@@ -19,8 +19,10 @@
 
 extern "C" {
 #include "graphics/scheduling/plan.h"
-#include "graphics/viewport/exposure.h"
+#include "graphics/viewport/plans.h"
 #include "graphics/viewport/terrain.h"
+#include "graphics/viewport/view.h"
+#include "graphics/viewport/visibility.h"
 }
 
 namespace imaging {

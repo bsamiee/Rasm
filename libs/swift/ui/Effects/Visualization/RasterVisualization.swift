@@ -41,7 +41,9 @@ public enum RasterVisualization: Sendable {
         }
         let flat = shone.isEmpty ? 1 : max(shone.reduce(0) { $0 + $1.weight * max($1.toward.z, 0) } / whole, 1e-6)
         let shading = max(unit(strength) * (1 - unit(ambient)), 1e-6)
-        let lit = viewport_light(camera: .init(), ground: packed_float3(x: 0, y: 0, z: 1), ambient: 1e-6, aspect: unit(aspectWeight), lamps: UInt32(lamps.count))
+        let lit = viewport_measure.standard.with { measure in
+            (measure.reading, measure.ambient, measure.aspect, measure.lamps) = (.light, 1e-6, unit(aspectWeight), UInt32(lamps.count))
+        }
         let toned = viewport_tone_table.captured.with { table in
             table.across = .init(tone: .light, range: SIMD2(1, 0))
             table.down = .init(tone: .measure, range: SIMD2(1 - 1 / shading, 1) / flat)

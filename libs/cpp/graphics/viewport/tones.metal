@@ -54,11 +54,11 @@ template <typename Place, typename Bent>
 [[kernel]] void viewport_toned(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<float, metal::access::sample> table [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> object [[texture(4)]],
-    const metal::texture2d<float, metal::access::read> measure [[texture(5)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(6)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(7)]],
+    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
+    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const metal::texture2d<float, metal::access::sample> table [[texture(5)]],
+    const metal::texture2d<float, metal::access::read> object [[texture(6)]],
+    const metal::texture2d<float, metal::access::read> measure [[texture(7)]],
     const constant viewport_tone_table& settings [[buffer(0)]],
     constant packed_float4* const colors [[buffer(1)]]) {
     const uint2 pixel = grid_position();
@@ -108,16 +108,17 @@ template <typename Place, typename Bent>
 }
 
 [[kernel]] void viewport_relieved(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> color [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(2)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(3)]],
+    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
+    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
     const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const metal::texture2d<float, metal::access::read> color [[texture(5)]],
     const constant viewport_relief& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport_relief relief = settings;
     const viewport::View view = viewport::View::from(relief.camera);
     const float4 base = color.read(pixel);
-    const auto stored = viewport::Surfaces{positions, normals, {}, depths, relief.camera.depth}.placed(view);
+    const auto stored = viewport::Surfaces{positions, normals, identities, depths, relief.camera.depth}.placed(view);
     const auto place = [&](const int2 offset) { return stored(int2(pixel) + offset); };
     const float4 center = place(int2(0));
     const auto shade = [&] {
@@ -131,10 +132,11 @@ template <typename Place, typename Bent>
             };
             return metal::is_null_texture(normals) ? -2.0F * metal::copysign(metal::length(folded), metal::dot(folded, eye)) : turned();
         };
-        const auto read = [&](const uint radius) { return relief_at(place, bent, view, center, relief.reach, int(radius)); };
-        const bool alike = relief.near_radius == relief.far_radius;
-        const Relief fine = relief.far_share < 1.0F || alike ? read(relief.near_radius) : Relief{0.0F, 0.0F};
-        const Relief wide = relief.far_share > 0.0F && !alike ? read(relief.far_radius) : fine;
+        const auto read = [&](const int radius) { return relief_at(place, bent, view, center, relief.reach, radius); };
+        const int near = view.pixels(relief.near_radius, relief.pixel);
+        const int far = view.pixels(relief.far_radius, relief.pixel);
+        const Relief fine = relief.far_share < 1.0F || near == far ? read(near) : Relief{0.0F, 0.0F};
+        const Relief wide = relief.far_share > 0.0F && near != far ? read(far) : fine;
         const float bend = metal::mix(fine.bend, wide.bend, relief.far_share);
         const float drop = metal::mix(fine.drop, wide.drop, relief.far_share);
         const float dark = (1.0F - metal::saturate(-bend * relief.valley)) * metal::exp2(-relief.edge * drop);

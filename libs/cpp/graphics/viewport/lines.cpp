@@ -6,12 +6,13 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
+#include <numbers>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
-#include "bodies.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
@@ -19,7 +20,8 @@
 #include "graphics/vector/chains.hpp"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
-#include "sections.h"
+#include "model.h"
+#include "plans.h"
 #include "view.h"
 
 namespace graphics::viewport {
@@ -72,7 +74,7 @@ auto accepted(const viewport_drawing& drawing) -> std::expected<void, scheduling
             return every(within("lines.samples", lines.samples, 1.0, most),
                 within("lines.joints", lines.joints, 1.0, most),
                 within("lines.ribbons", lines.ribbons, 1.0, most),
-                within("lines.crease", double{lines.crease}, 0.0, 3.1415927410125732),
+                within("lines.crease", lines.crease, 0.0, std::numbers::pi_v<float>),
                 within("lines.spacing", double{lines.spacing}, 0.125, unlimited),
                 within("lines.margin", double{lines.margin}, 0.0, unlimited),
                 within("lines.bias", double{lines.bias}, 0.0, 1.0),
@@ -82,8 +84,8 @@ auto accepted(const viewport_drawing& drawing) -> std::expected<void, scheduling
         });
 }
 
-auto over(Plan& plan, const char* function, std::uint32_t capacity, Resource count) -> scheduling_pass {
-    return scheduling::grouped(plan, capacity, scheduling_group_threads, count).over({.function = function});
+auto over(Plan& plan, std::string_view function, std::uint32_t capacity, Resource count) -> scheduling_pass {
+    return scheduling::grouped(plan, capacity, scheduling_group_threads, count).over({.function = function.data()});
 }
 
 auto roomed(Plan& plan, Resource counts, std::uint32_t capacity, Resource count, std::uint32_t room, std::uint32_t parts = 1U) -> Counted {

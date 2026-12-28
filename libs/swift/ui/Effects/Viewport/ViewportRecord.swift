@@ -18,7 +18,7 @@ internal import simd
 
     var places: (position: (any MTLTexture)?, depth: (any MTLTexture)?) { worldPosition.pixelFormat.isDepth ? (nil, worldPosition) : (worldPosition, nil) }
 
-    var textures: [(any MTLTexture)?] { [places.position, worldNormal] }
+    var textures: [(any MTLTexture)?] { [places.position, worldNormal, identity, places.depth] }
 
     var faceted: Self { Self(worldPosition: worldPosition, identity: identity) }
 }

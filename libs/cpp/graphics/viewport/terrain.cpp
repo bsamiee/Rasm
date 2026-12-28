@@ -9,12 +9,13 @@
 #include <ranges>
 #include <vector>
 
-#include "exposure.h"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
+#include "plans.h"
+#include "visibility.h"
 
 namespace graphics::viewport {
 
@@ -89,7 +90,8 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
             pass.sequence += first;
             return plan.run({.function = "viewport_terrain_exposed", .weight = static_cast<float>(count) * static_cast<float>(view.terrain.steps)},
                 sums,
-                {.resources = {surface[0], normals, heights, ceilings, before}, .records = {Record{pass}, ground, suns.empty() ? Record{viewport_sun{}} : Record{suns.subspan(first, count)}}})[1];
+                {.resources = {surface[0], normals, Resource::none, Resource::none, before, heights, ceilings},
+                    .records = {Record{pass}, ground, suns.empty() ? Record{viewport_sun{}} : Record{suns.subspan(first, count)}}})[1];
         };
         const auto sum = plan.picture(scheduling_format_rg32_float);
         const auto earlier = std::ranges::fold_left(
