@@ -42,7 +42,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
         }
     }
 
-    [Description("How far the whole chain reads around a pixel, none while one of its effects needs the whole picture")]
+    [Description("How far the whole chain reads around a pixel, none while one of its effects needs the whole picture. EffectChain.Settled states what its effects measure before a part is drawn")]
     public Option<EffectReach> Reach => Steps.Traverse(static step => step.Reach).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (sum, reach) => sum + reach));
 
     [Description("Effects that need the whole picture and keep the chain from being drawn in windows")]

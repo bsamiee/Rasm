@@ -35,6 +35,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Size of the whole picture, which lengths stated as a share of it measure against")]
     public PixelExtent Canvas => Window.Map(static held => held.Extent).IfNone(Extent);
 
+    [Description("First pixel of what is drawn in the whole picture")]
+    internal Point Origin => Window.Map(static held => held.Origin).IfNone(Point.Empty);
+
     public Option<OutputDepth> Depth { get; init; }
     public double Exposure { get; init; }
 
@@ -151,9 +154,10 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Frame of the shot at a time, as the effect that asks finds it, with what is known of that frame")]
     public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time), None).Map(static held => (held.Input, held.Context));
 
-    [Description("The frames before and after this one, each with the vectors that lead to it from a picture of this one. Fewer where the shot begins or ends, none for a still")]
-    internal Seq<(Picture Frame, Picture Motion)> Beside(Picture picture)
-        => Seq(-1, 1).Choose(step => Ahead(Number + step, None).ToOption()).Map(held => (Frame: held.Input, Motion: Field(new Reprojection.Flow(picture, held.Input, FlowSettings.Default)))).Strict();
+    [Description("Light of the frames before and after this one, each with the vectors that lead to it from the light of this one. Fewer where the shot begins or ends, none for a still")]
+    internal Seq<(Picture Frame, Picture Motion)> Beside(Picture light)
+        => Seq(-1, 1).Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => held.Context.Decoded(held.Input))
+            .Map(frame => (Frame: frame, Motion: Field(new Reprojection.Flow(light, frame, FlowSettings.Default)))).Strict();
 
     [Description("Direction toward the sun of the scene")]
     internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));
@@ -230,6 +234,14 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Colors of a field over this picture")]
     internal Picture Painted(Field colors, double seconds = 0d)
         => new Picture.Pattern(Extent, colors) { Whole = Some(Whole), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
+
+    [Description("A step done on this picture made so many times smaller each way, under the fine detail the picture had. The step is handed what makes any picture as small")]
+    internal Fin<Picture> Smaller(Picture input, int times, Func<Func<Picture, Picture>, Picture> step)
+        => times is 1 ? step(static picture => picture)
+            : PixelExtent.Validated((Extent.Width + times - 1) / times, (Extent.Height + times - 1) / times).Map(Picture (size) => {
+                Func<Picture, Picture> scaled = picture => new Picture.Filtered(picture, new ImageFilter.Scale(size, Sampling.Linear));
+                return new Picture.Filtered(input, new ImageFilter.Residual(scaled(input), step(scaled)));
+            });
 
     // --- [LAYERS]
 

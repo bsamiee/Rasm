@@ -11,6 +11,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Warping;
 using UnitsNet;
 
 namespace Rasm.Imaging.Masks;
@@ -94,6 +95,47 @@ public closed record CoverageSource {
         public static Peaks Default { get; } = new(ShortSideLength.Create(0.01f), 1f, 1.5f);
     }
 
+    [Description("Dust, hairs, scratches and dirt that lie on a scan, a print or a film")]
+    public sealed record Dust([property: Description("Stops a speck stands out before it counts")][property: Range(0f, 8f), Usual(0.1d, 2d)] float Threshold = 0.3f) : CoverageSource {
+        public static Dust Default { get; } = new();
+
+        [Description("Half width of the widest speck, hair or scratch")]
+        public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
+
+        [Description("Times the texture around it a speck has to stand out")]
+        [Range(0f, 64f)] public float Isolation { get; init; } = 6f;
+
+        [Description("Share in which dark specks count, as dust on a print")]
+        [Range(0f, 1f)] public float Dark { get; init; } = 1f;
+
+        [Description("Share in which bright specks count, as dust on a negative and scratches")]
+        [Range(0f, 1f)] public float Bright { get; init; } = 1f;
+
+        [Description("Compares a frame of a shot with the ones before and after it, moved onto it, so fine things of the scene stay. A still needs this off")]
+        public bool Frames { get; init; }
+
+        internal ImageFilter.Defects Search(EffectContext context) {
+            float radius = float.Max(1f, float.Round((float)Radius.Pixels(context.Canvas)));
+            return new(Threshold, context.Working) { Spots = radius, Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = 5f * radius, Growth = float.Max(1f, radius / 2f) };
+        }
+
+        internal Picture Marked(Picture light, EffectContext context) {
+            ImageFilter.Defects search = Search(context);
+            Picture still = new Picture.Filtered(light, search);
+            Picture without = new Picture.Filtered(light, new ImageFilter.Repair(still) { Widest = Across(context).Map(static pixels => (float)pixels) });
+            Picture marks = (Frames ? context.Beside(without) : []) switch {
+                [] => still,
+                [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((Moved(first), Moved(frames[^1]))) }),
+            };
+            return new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque;
+
+            Picture Moved((Picture Frame, Picture Motion) held)
+                => BlendingMode.Normal.Composite(
+                    without, held.Frame.Through(new Warp(new WarpMap.Offsets(held.Motion.Opaque, new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f }))),
+                    1f, [new Mask(MaskOperation.Multiply, new MaskKey(imaging_measure.blue), Some(held.Motion), Inverted: false)]);
+        }
+    }
+
     // --- [SCENE]
 
     public sealed record Sky(
@@ -133,12 +175,34 @@ public closed record CoverageSource {
             Scattered { Elements: var elements, Clock: var clock } => elements.Timed(clock),
             Image { Path: var path } => new() { Images = path.ToSeq() },
             Distance or Elevation => new() { Guides = [PlaneRole.Depth] },
+            Dust { Frames: var frames } => frames ? new() { Shot = true, Time = true } : EffectNeeds.None,
             Sky => new() { OptionalGuides = [PlaneRole.Depth] },
             Facing => new() { Guides = [PlaneRole.Normal] },
             Objects { Ids: var ids } => new() { Guides = [PlaneRole.ObjectId], Owners = ids },
             Materials { Ids: var ids } => new() { Guides = [PlaneRole.MaterialId], Owners = ids },
             Subject => new() { Subject = true },
         };
+
+    [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
+    internal Option<EffectReach> Reach(EffectContext context)
+        => this switch {
+            Ramp or Shape or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject => new EffectReach(0),
+            Clouds => new EffectReach(4, 4),
+            Dust { Frames: false } dust => context.Reads.Bind(reads => reads(dust.Search(context)).ToOption()),
+            Sky => context.Guide(PlaneRole.Depth).Map(static _ => new EffectReach(0)),
+            Dust or Scattered or Image or Peaks => None,
+        };
+
+    [Description("Pixels across the widest thing it covers, none where nothing but the picture tells")]
+    internal Option<double> Across(EffectContext context) {
+        return this switch {
+            Shape { Region: var region } => region.Across(context.Canvas),
+            Dust dust => Marked(dust.Search(context)),
+            Ramp or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject or Clouds or Sky or Scattered or Image or Peaks => None,
+        };
+
+        static double Marked(ImageFilter.Defects search) => 2d * (search.Spots + search.Growth);
+    }
 
     internal Fin<Option<Picture>> Plane(Picture input, EffectContext context)
         => this switch {
@@ -174,6 +238,7 @@ public closed record CoverageSource {
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
                 Some<Picture>(Peaked(input, size.Pixels(context.Canvas) / (4d * double.Sqrt(2d)), stops, within, context)),
+            Dust dust => Some(dust.Marked(context.Decoded(input), context)),
             Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
                     Some: depth => Keyed(depth, MaskKey.Rising(imaging_measure.red, (float)beyond.Meters / 2f, (float)beyond.Meters)),
@@ -257,6 +322,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
     public static Coverage Highlights { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(Metering.Light(2d), float.PositiveInfinity));
     public static Coverage Shadows { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(float.NegativeInfinity, Metering.Light(-2d)));
     public static Coverage Peaks { get; } = CoverageSource.Peaks.Default;
+    public static Coverage Dust { get; } = CoverageSource.Dust.Default;
     public static Coverage Sky { get; } = CoverageSource.Sky.Default;
     public static Coverage Far { get; } = CoverageSource.Distance.Default;
     public static Coverage Near { get; } = new(new CoverageLayer(CoverageSource.Distance.Default) { Inverted = true });
@@ -286,6 +352,16 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
     // --- [LOWERING]
 
     public EffectNeeds Needs => Layers.Fold(EffectNeeds.None, static (needs, layer) => needs + layer.Source.Needs);
+
+    [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => Layers.Traverse(layer => layer.Source.Reach(context)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, reach) => held | reach));
+
+    [Description("Pixels across the widest thing it covers, none where nothing but the picture tells")]
+    internal Option<double> Across(EffectContext context)
+        => Layers.Exists(static layer => layer.Operation == MaskOperation.Add) ? None
+            : Layers.Filter(static layer => !layer.Inverted && layer.Operation == MaskOperation.Multiply).Choose(layer => layer.Source.Across(context))
+                .Fold(Option<double>.None, static (held, pixels) => held.Map(narrower => double.Min(narrower, pixels)) || Some(pixels));
 
     public Fin<Seq<Mask>> Masks(Picture input, EffectContext context) => Layers.Traverse(layer => layer.Mask(input, context)).As().Map(static masks => masks.Somes());
 

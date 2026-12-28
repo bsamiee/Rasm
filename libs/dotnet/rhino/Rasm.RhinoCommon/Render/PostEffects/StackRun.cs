@@ -7,7 +7,6 @@ using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using Rasm.Imaging;
-using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
@@ -284,13 +283,14 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     private Option<Denoise> Cleaning => SourceDenoise.Filter(_ => Cleans);
 
-    private bool Measures
-        => (Cleaning.ToSeq() + Stack.Effects.Choose(static effect => effect is Effect<Denoise> { Runs: true } held ? Some(held.State) : None)).Exists(static denoise => denoise.InputScale.IsNone);
-
-    [Description("The first effect of all where it takes noise out by measuring it. What comes before another one changes the noise of the frame")]
-    private Option<Effect<NoiseRemoval>> Quieting
-        => Cleaning.IsSome ? None
-            : Stack.Effects.Find(static effect => effect.Runs).Bind(static effect => effect is Effect<NoiseRemoval> { State.Profile.IsNone: true } held ? Some(held) : None);
+    [Description("The same run with the cleaning of the frame as its first effect, so windows are drawn and measured through one chain")]
+    private Fin<StackRun> Chained
+        => Cleaning.Match(
+            Some: denoise => from cleaning in EffectCatalog.Standard.Chain(denoise)
+                             from placed in Stack.TryInsert(cleaning.Effects[0])
+                             from stack in placed.Stack.Applied(new EffectEdit.Move(placed.Edit.Effect.Id, To: 0))
+                             select this with { Stack = stack, SourceDenoise = None },
+            None: () => Fin.Succ(this));
 
     private Seq<RenderGuide> Wanted(EffectChain chain)
         => (chain.Guides + Cleaning.Map(static denoise => denoise.Guides.Roles.Choose(RenderGuide.For)).IfNone([])).Distinct().Strict();
@@ -311,37 +311,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     private Fin<Option<Picture>> Cleaned(Denoise denoise, Picture light, PixelExtent extent, Gamut working, Seq<PlaneRole> held, Func<PlaneRole, Picture> plane)
         => denoise.Pass(light, new EffectContext(extent, working, Display) { Guides = Measured(denoise.Guides.Roles, held, plane, extent, None) })
             .Map(static result => result.Bind(static effect => effect is EffectResult.Replacement picture ? Some(picture.Pass) : None));
-
-    private Fin<StackRun> Stated(float scale, Option<NoiseProfile> noise) {
-        Option<Effect> quieted = (Quieting, noise).Apply(static Effect (held, known) => held with { State = held.State with { Profile = Some(known) } }).As();
-        return Stack.Edited(static effect => effect is Effect<Denoise>, Stack.Effects.Choose(effect => effect is Effect<Denoise> held ? Some<Effect>(held with { State = Sharing(held.State) }) : None))
-            .Bind(stack => quieted.Match(Some: held => stack.Edited(effect => effect.Id == held.Id, [held]), None: () => Fin.Succ(stack)))
-            .Map(stack => this with { Stack = stack, SourceDenoise = SourceDenoise.Map(Sharing) });
-
-        Denoise Sharing(Denoise denoise) => denoise with { InputScale = denoise.InputScale || Some(scale) };
-    }
-
-    private static Fin<EffectReach> Reach(MetalRenderer renderer, Denoise denoise, PixelExtent extent)
-        => denoise.Resolution.IsSome
-            ? Fault.Of(RhinoReason.Unsupported, (extent, denoise))
-            : renderer.DenoiserReach(denoise.Guides.Roles.IsEmpty ? GuidePrefilter.None : denoise.Prefilter)
-                .MapFail(error => Fault.Of(RhinoReason.Unsupported, (extent, denoise), inner: error));
-
-    [Description("Factor that brings the light of a whole picture to middle gray, by the log mean of blocks of 16 pixels as the denoiser takes it from a picture in one piece")]
-    private static IO<float> Scale(IRenderedFrame frame, Gamut working)
-        => from light in frame.Stream(RenderChannel.Rgba, FrameImaging.Light(working))
-           from size in IO.lift(PixelExtent.Validated((light.Extent.Width + 15) / 16, (light.Extent.Height + 15) / 16))
-           from blocks in IO.lift(light.Reduced(size))
-           from means in blocks.Read(blocks.Window)
-           select (float)double.Exp2(-Enumerable.Range(0, size.Width * size.Height).Select(index => Vector3.Dot(working.Luminance, means[index].AsVector3()))
-               .Where(static mean => mean is > 1e-8f and < float.PositiveInfinity).Select(static mean => double.Log2(mean / Metering.MiddleGray)).DefaultIfEmpty().Average());
-
-    [Description("Noise of a whole picture, from squares spread evenly over it. None where they show nothing")]
-    private static IO<Option<NoiseProfile>> Noise(MetalRenderer renderer, IRenderedFrame frame, Gamut working, int levels)
-        => from light in frame.Stream(RenderChannel.Rgba, FrameImaging.Light(working))
-           from squares in light.Sampled(side: 1 << 10, most: 4)
-           from found in renderer.Measured(Picture.Of(squares).Read(new Measurement.Noise(levels)).ToOption())
-           select found;
 
     // --- [WINDOWS]
 
@@ -396,26 +365,26 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from drawn in chosen.Pictures.MapM(picture => Drawn(renderer, part.Fold(picture.Pass, Cut), picture.Encoding, prepared.Pixels, output))
            select (drawn.Map<PixelStream>(static picture => picture), chosen.Value);
 
-    [Description("Refuses a frame too large to draw at once when an effect, or removing the noise, needs all of it, and names them")]
+    [Description("Refuses a frame too large to draw at once when an effect needs all of it, and names it")]
     public IO<Unit> Drawable(PixelExtent extent)
         => from chain in IO.lift(Planned)
            from renderer in Drawing
-           from reached in unless(Fits(renderer, extent), Reached(renderer, extent, Wanted(chain)).Map(static _ => unit)).As()
+           from run in IO.lift(Chained)
+           from reached in unless(Fits(renderer, extent), run.Reached(renderer, extent, Wanted(chain)).Map(static _ => unit)).As()
            select unit;
 
     private static bool Fits(MetalRenderer renderer, PixelExtent extent)
         => (long)extent.Width * extent.Height <= DrawnPixels && extent.Width <= renderer.Largest.Width && extent.Height <= renderer.Largest.Height;
 
     private IO<(EffectGraph Graph, EffectReach Reach, Func<Rectangle, Seq<Rectangle>> Cells)> Reached(MetalRenderer renderer, PixelExtent extent, Seq<RenderGuide> held)
-        => from clean in IO.lift(() => Cleaning.Traverse(denoise => Reach(renderer, denoise, extent)).As())
-           from run in IO.lift((this with { Reaching = Some<Func<GuidePrefilter, Fin<EffectReach>>>(renderer.DenoiserReach) }).Stated(1f,
-               Quieting.Map(static first => new NoiseProfile(1f, 0f) { Sizes = toSeq(Enumerable.Repeat(new NoisePower(1f, 1f), first.State.Levels)).Strict() })))
+        => from ready in Stack.Effects.Exists(static effect => effect is Effect<Denoise> { Runs: true })
+               ? IO.lift(renderer.DenoiserReach(GuidePrefilter.None).Map(static _ => unit).MapFail(static error => Fault.Of(RhinoReason.Unsupported, nameof(Denoise), inner: error))) : unitIO
+           let run = this with { Reaching = Some<Func<GuidePrefilter, Fin<EffectReach>>>(renderer.DenoiserReach) }
            from chain in IO.lift(run.Planned)
            from graph in run.Graph(chain, extent, extent, held.Map(static guide => guide.Plane), Unbounded<PixelFrame>(chain.Effects.Filter(static effect => effect.Needs.Subject)))
            from reach in graph.Reach.Match(Some: IO.pure, None: () => Unbounded<EffectReach>(graph.Unbounded))
-           let whole = clean.Fold(reach, static (sum, more) => sum + more)
-           from cells in IO.lift(Cells(renderer.Largest, whole))
-           select (graph, whole, cells);
+           from cells in IO.lift(Cells(renderer.Largest, reach))
+           select (graph, reach, cells);
 
     private static Picture Cut(Picture pass, Rectangle part) => new Picture.Filtered(pass, new ImageFilter.Crop(part));
 
@@ -428,12 +397,14 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from frame in IO.lift(() => given.Source)
            from channels in frame.Channels
            let held = Wanted(planned).Filter(guide => channels.Holds(guide.Channel)).Strict()
-           let run = this with { Working = frame.Working.IfNone(Working), OwnerIds = frame.Owners.Map(RenderOwnerId.Unique) || OwnerIds }
+           from run in IO.lift((this with { Working = frame.Working.IfNone(Working), OwnerIds = frame.Owners.Map(RenderOwnerId.Unique) || OwnerIds }).Chained)
            from reached in run.Reached(renderer, extent, held)
            from chosen in IO.lift(choose(reached.Graph))
-           from scale in run.Measures ? Scale(frame, run.Working) : IO.pure(1f)
-           from noise in run.Quieting.Traverse(first => Noise(renderer, frame, run.Working, first.State.Levels)).As()
-           from stated in IO.lift(run.Stated(scale, noise.Flatten()))
+           from settled in run.Stack.Settled(renderer, before => before.Runs
+               ? (run with { Stack = before }).Windows(renderer, given, extent, new Rectangle(0, 0, extent.Width, extent.Height), static graph => Fin.Succ((Seq((graph.Root, graph.Context.Encoding)), unit)))
+                   .Map(static drawn => drawn.Pictures[0])
+               : frame.Stream(RenderChannel.Rgba, FrameImaging.Light(run.Working)))
+           let stated = run with { Stack = settled }
            from chain in IO.lift(stated.Planned)
            let plan = new WindowPlan(stated, chain, renderer, frame, extent, held, reached.Reach, reached.Cells)
            let latest = Atom(Option<(Rectangle Part, Seq<PixelFrame> Frames)>.None)
@@ -465,8 +436,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                from light in Frame.Plane(RenderChannel.Rgba, FrameImaging.Light(Run.Working), window)
                from guides in Held.MapM(guide => Frame.Plane(guide.Channel, new PixelContent.Values(), window).Map(plane => (guide.Plane, plane.Rebased())))
                let roles = Held.Map(static guide => guide.Plane).Strict()
-               from clean in IO.lift(Run.Cleaning.Traverse(denoise => Run.Cleaned(denoise, new Picture.Frame(), size, Run.Working, roles, static role => new Picture.Guide(role))).As())
-               from graph in Run.Graph(Chain, Extent, size, roles, Unbounded<PixelFrame>([]), window: Some(window), input: clean.Flatten(), loaded: true)
+               from graph in Run.Graph(Chain, Extent, size, roles, Unbounded<PixelFrame>([]), window: Some(window), loaded: true)
                from pictures in IO.lift(choose(graph))
                from frames in pictures.MapM(picture => StackRun.Drawn(Renderer, Cut(picture.Pass, cell with { X = cell.X - window.X, Y = cell.Y - window.Y }), picture.Encoding,
                    new FramePixels(size) { Frame = light.Rebased(), Guides = toHashMap(guides) }, shown))

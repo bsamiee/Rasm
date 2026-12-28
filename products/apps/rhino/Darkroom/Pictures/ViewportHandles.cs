@@ -83,7 +83,7 @@ internal static class ViewportHandles {
                     shape => Some(shape.Region.Bounds(Frame.Extent)),
                     (shape, area) => shape.Region.Filling(area, Frame.Extent).Map(region => shape with { Region = region })).Of(static area => area)),
                 CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Soil or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color
-                    or CoverageSource.Peaks or CoverageSource.Distance or CoverageSource.Elevation
+                    or CoverageSource.Peaks or CoverageSource.Dust or CoverageSource.Distance or CoverageSource.Elevation
                     or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
             };
 

@@ -7,6 +7,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Traversals;
 
 namespace Rasm.Imaging.Effects;
 
@@ -191,6 +192,15 @@ public sealed record EffectChain {
                 Shot = Some(context.Shot.IfNone(() => new Shot(Clip.PicturesPerSecond, static _ => UInt128.Zero, (_, _) => (input, context)))),
             })
             .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
+
+    [Description("This chain with all its effects measure stated in their settings, so parts of a picture drawn on their own come out as in the whole. An effect measures the picture as it reaches it, which the function draws through the effects before")]
+    public IO<EffectChain> Settled(IRenderer renderer, Func<EffectChain, IO<PixelStream>> drawn)
+        => Effects.FoldM(this, (chain, effect) => effect.Measuring().Match(
+            Some: measuring => from picture in drawn(new EffectChain(chain.Effects.TakeWhile(held => held.Id != effect.Id).Strict(), []))
+                               from stated in measuring(picture, renderer)
+                               from settled in IO.lift(chain.Applied(new EffectEdit.Replace(stated)))
+                               select settled,
+            None: () => IO.pure(chain)));
 
     // --- [DIFFERENCES]
 
