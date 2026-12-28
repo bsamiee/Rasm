@@ -1,0 +1,9 @@
+{
+    "imaging_echo": {
+        "beads": { "source": "Chosen for separate beads of light behind a moving lamp", "count": 6, "spacing": 0.125, "decay": 0.82, "center": [0.5, 0.5], "scale": 1.0, "blend": "lightest", "key": "all", "high": 16.0, "format": "half_float", "memory": 512 },
+        "windows": { "base": "beads", "source": "Chosen for sharp windows of different ages, light and dark together", "shift": [0.09, 0.0], "blend": "nearest", "decay": 0.48 },
+        "ink": { "base": "beads", "source": "Chosen for a moving dark mark on a light ground", "blend": "darkest", "spacing": 0.08, "scale": 0.94 },
+        "afterglow": { "base": "beads", "source": "Chosen for a spiral of bright reflections", "blend": "sum", "key": "light", "low": 0.32, "softness": 0.06, "delay": 3, "rotation": 0.07, "scale": 0.96 },
+        "red_return": { "base": "beads", "source": "Chosen to carry a red light through a cut in the action", "blend": "nearest", "key": "color", "color": [1.0, 0.05, 0.02], "low": -1.0, "high": 0.45, "softness": 0.08, "delay": 12, "halvings": 1, "shift": [-0.03, 0.01], "scale": 1.04 }
+    }
+}

@@ -59,6 +59,7 @@ internal static class Streams {
                 PaneFrame pane => (pane.Settings, (pane.Time, pane.Interval, pane.Passing), pane.Whole, pane.Form, pane.Window),
                 PoseFrame pose => (pose.Poses, pose.Number, pose.Objects, pose.Camera, pose.Plate),
                 SlitFrame scan => (scan.Settings, scan.Time, scan.Interval),
+                EchoFrame echo => (echo.Settings, echo.Number, echo.Working, echo.Copies),
                 PartedFrame parted => (parted.Settings, (parted.Time, parted.Interval, parted.Passing), parted.Motion),
             })),
             (scope, node) => (frame is PlayedFrame { Period.IsSome: true } live ? Watched(scope, node, live, extent) : Continued(scope, node, frame, extent, keeps)).Bracket(), Stable: stable);
@@ -104,7 +105,7 @@ internal static class Streams {
                           from placed in scope.Copy(kept, shown)
                           select placed,
             PaneFrame { Passing.IsSome: true } or PartedFrame { Passing.IsSome: true } => scope.Record(operation, extent).Map(static _ => unit),
-            PlayedFrame or PaneFrame or PartedFrame or SlitFrame or PoseFrame => scope.Record(operation, extent, shown).Map(static _ => unit),
+            PlayedFrame or PaneFrame or PartedFrame or SlitFrame or PoseFrame or EchoFrame => scope.Record(operation, extent, shown).Map(static _ => unit),
         };
 
     private static double Interval(StreamFrame frame) => frame.Interval.Map(static held => held.TotalSeconds).IfNone(0d);
@@ -119,6 +120,11 @@ internal static class Streams {
             PoseFrame pose => Held(pose, interval),
             SlitFrame scan => PlannedOperation.Of(nameof(Planners.imaging_slit_scan_plan), scan.Settings.Parameters((float)scan.Time.TotalSeconds, (float)interval),
                 imaging_slit_scan_role.shown, [(imaging_slit_scan_role.picture, scan.Picture)]),
+            EchoFrame echo => PlannedOperation.Of(nameof(Planners.imaging_echo_plan),
+                echo.Settings.Parameters(working: echo.Working, light: echo.Working.Luminance, frame: uint.CreateSaturating(echo.Number)), imaging_echo_role.shown, [
+                    (imaging_echo_role.picture, echo.Picture),
+                    .. echo.Copies.Map(static (copy, index) => (imaging_echo_role.picture + (uint)index + 1u, new PlannedSource(copy))),
+                ]),
             PartedFrame parted => Selections.Stated(parted.Settings, parted.Picture, parted.Motion, interval) with { Size = given },
         };
     }
@@ -144,6 +150,7 @@ internal static class Streams {
             PaneFrame pane => (pane.Settings, pane.Interval),
             PoseFrame pose => (pose.Poses, pose.Number),
             SlitFrame scan => (scan.Settings, scan.Interval),
+            EchoFrame echo => echo.Settings,
             PartedFrame parted => (parted.Settings.Edge, parted.Interval),
         }, static (_, asked) => Counted(asked.Frame, asked.Extent), (Frame: frame, Extent: extent));
     }

@@ -132,6 +132,7 @@ public sealed class EffectCatalog {
         Registered("color-offset", EffectStage.SceneLight, EffectFamily.Warping, ["color separation", "chromatic", "focus", "motion trail"], static (ColorOffset state) => state.Limit),
         Registered<PoseHold>("pose-hold", EffectStage.SceneLight, EffectFamily.Warping, ["pose", "hold", "on twos", "object", "camera"]) with { Exposure = 0f },
         Registered("slit-scan", EffectStage.SceneLight, EffectFamily.Warping, ["slit scan", "time", "strips", "streak"], static (SlitScan state) => state.Speed),
+        Registered("echo", EffectStage.SceneLight, EffectFamily.Warping, ["copies", "trails", "feedback", "delay"], static (Echo state) => state.Decay),
         Registered("glass", EffectStage.SceneLight, EffectFamily.Warping,
             ["fluted", "reeded", "frosted", "pressed", "blocks", "refraction", "window"], static (Glass state) => state.Distance),
         Registered("kaleidoscope", EffectStage.SceneLight, EffectFamily.Warping, ["mirror", "symmetry", "prism"], static (RadialWarp state) => state.Mirrors) with {
