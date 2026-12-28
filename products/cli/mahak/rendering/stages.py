@@ -28,8 +28,8 @@ from rasm.render.resolution.framing import pixel_region
 NAMESPACE: Final = "window"
 MOST: Final = 1024
 CHECKED: Final = 16
-BOUND: Final = 0.6 * NormalDist().inv_cdf(0.5 + 0.5 ** (10.0 / 9.0)) * (float(srgb_eotf(srgb_oetf(GRAY) + 1.0 / 255.0)) - GRAY) / math.sqrt(3.0 * GRAY)
-"""Threshold for about one step of eight bits of noise at middle gray, rising to about one and a half at the bend of the sRGB curve and near white.
+BOUND: Final = 0.6 * NormalDist().inv_cdf(0.5 + 0.5 ** (10.0 / 9.0)) * (float(srgb_eotf(srgb_oetf(GRAY) + 4.0 / 255.0)) - GRAY) / math.sqrt(3.0 * GRAY)
+"""Threshold for about four steps of eight bits of noise at middle gray, as a photograph at low sensitivity holds, rising to six at the bend of the sRGB curve and near white.
 
 Cycles divides the error of all three primaries by their sum above one and its square root below. It takes five
 times the threshold as its limit. With independent pixels and normal errors, half the squares of nine pixels
