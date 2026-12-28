@@ -113,12 +113,17 @@ auto Forming_queue::advance(const Program& program, double piece, Progress progr
 
 auto Forming_queue::gather() -> std::expected<bool, Failure> {
     bool lasting{};
-    const auto take = [&] {
+    const auto run = [&] {
         const auto task = std::move(tasks_.front());
         tasks_.pop_front();
         task.run();
         lasting = lasting || task.lasts;
         return recorder_.storing.outcome;
+    };
+    const auto take = [&]() -> std::expected<void, Failure> {
+        const bool reads = tasks_.front().waits || tasks_.front().alone;
+        return reads ? failure(Cause::unsupported, "a step reads what an earlier one measured, and nothing comes back from a command the caller still holds. Do it without a command buffer first")
+                     : run();
     };
     return repeated([this] { return !tasks_.empty(); }, take).transform([&] { return lasting; });
 }

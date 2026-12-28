@@ -14,6 +14,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
 #include "loss.h"
+#include "sampling/pages.h"
 #include "stage.h"
 #endif
 
@@ -98,12 +99,14 @@ struct Stage_controls {
     }
 };
 
+template <typename Pages>
 struct Material_host {
     const thread Surface_state& held;
     const device material_held_surface* surfaces;
     constant Material_region& region;
     Field_textures textures;
     Bake_pixel texel;
+    Pages pages;
 
     auto extent() const -> float2 { return textures.extent(); }
 
@@ -126,9 +129,13 @@ struct Material_host {
 
     auto measured(const metal_table_texture map, const float4 absent) const -> Field_sample {
         const Raster_place seat = raster_place(texel.pixel, held.site, region);
-        const auto found = [&]() -> Field_sample {
+        const auto over = [&] {
             const auto lanes = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
-            return {seat.seen(lanes[0]), seat.seen(lanes[1]), seat.seen(lanes[2]), seat.seen(lanes[3])};
+            return collected<4>([&](const uint lane) { return seat.seen(lanes[lane]); });
+        };
+        const auto found = [&]() -> Field_sample {
+            const auto lanes = material_has_points ? pages().seen(map, within(held.site, region)) : over();
+            return {lanes[0], lanes[1], lanes[2], lanes[3]};
         };
         return metal::is_null_texture(map) ? Field_sample(absent) : found();
     }
@@ -263,14 +270,19 @@ template <typename... Type>
     device Field_sample* after [[buffer(4)]],
     const device Texture_picture* pictures [[buffer(5)]],
     const device material_held_surface* surfaces [[buffer(6)]],
-    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
+    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]],
+    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]],
+    constant Material_pages& table [[buffer(material_pages_buffer), function_constant(material_has_points)]],
+    const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_has_points)]],
+    const device uint* slots [[buffer(material_slots_buffer), function_constant(material_has_points)]]) {
     const Bake_pixel texel{region};
+    const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].object}; };
     const auto past = [&] { return Stage_history{history, texel.index}; };
     const auto run = [&]() __attribute__((always_inline)) {
         const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
         const bool whole = reach == field_reach_piece && present(float3(held.unit.half_extent));
         const float2 extent = float2(region.extent.x, region.extent.y) * region.texel;
-        const Material_host host{held, surfaces, region, {pictures, extent}, texel};
+        const Material_host<decltype(pages)> host{held, surfaces, region, {pictures, extent}, texel, pages};
         const Field_site at(whole ? whole_piece(held) : held.site);
         fields_read(chain, Field_types<Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
             const uint place = read.step().result;
@@ -284,9 +296,23 @@ template <typename... Type>
 
 #define MATERIAL_STAGE(stage, ...) INSTANTIATE(#stage, kernel, material_formed, stage, false __VA_OPT__(, ) __VA_ARGS__)
 
+#if __has_include(<metal_kernels>)
+template <typename Stage>
+[[kernel]] void material_loss_kind(device Material_loss& kind [[buffer(0)]]) {
+    kind = metal::is_same_v<decltype(metal::declval<Stage>().lost(metal::declval<Surface_state>())), Surface_loss> ? material_loss_broken : material_loss_worn;
+}
+
+#define MATERIAL_LOSS_KIND(stage) \
+    ; \
+    INSTANTIATE(#stage "_loss", kernel, material_loss_kind, stage)
+#else
+#define MATERIAL_LOSS_KIND(stage)
+#endif
+
 #define MATERIAL_LOSS(stage, ...) \
     INSTANTIATE(#stage, kernel, material_formed, stage, true __VA_OPT__(, ) __VA_ARGS__); \
-    INSTANTIATE(#stage "_lost", kernel, material_lost, stage __VA_OPT__(, ) __VA_ARGS__)
+    INSTANTIATE(#stage "_lost", kernel, material_lost, stage __VA_OPT__(, ) __VA_ARGS__) \
+    MATERIAL_LOSS_KIND(stage)
 
 #else
 

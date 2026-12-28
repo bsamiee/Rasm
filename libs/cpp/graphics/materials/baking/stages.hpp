@@ -20,6 +20,7 @@
 #include "formings.hpp"
 #include "graphics/materials/library.hpp"
 #include "graphics/scheduling/pipelines.hpp"
+#include "graphics/scheduling/schedule.hpp"
 #include "placement.hpp"
 #include "surveys.hpp"
 #include "windows.hpp"
@@ -47,6 +48,13 @@ struct Surface_cut {
     std::map<std::array<std::uint32_t, 6U>, Kept_tile> tiles{};
 };
 
+struct Stage_points {
+    std::string kernel;
+    std::vector<id<MTLTexture> _Nullable> textures{};
+    std::vector<scheduling::Argument> arguments{};
+    std::vector<scheduling::Argument> around{};
+};
+
 struct Stages {
     Stages(Recorder& into, const Environment& around, const Surveys& measured)
         : recorder{into}, environment{around}, surveys{measured} {}
@@ -64,6 +72,7 @@ struct Stages {
     std::shared_ptr<const Program> program{};
     std::vector<std::uint64_t> workloads{};
     std::optional<Placement_maps> placement{};
+    std::optional<Stage_points> points{};
     std::uint32_t side{};
     bool keeping{};
 

@@ -19,6 +19,7 @@
 #include "graphics/materials/slots.h"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/shading/fields/preparation.h"
+#include "steps.hpp"
 #include "windows.hpp"
 
 #pragma clang assume_nonnull begin
@@ -39,6 +40,8 @@ struct Evaluations {
     auto prepared() const -> bool { return prepared_; }
 
     auto prepare() -> bool;
+
+    auto preparing(Forming_queue& queue, bool waits = false) -> Forming_task;
 
     auto forget() -> void;
 

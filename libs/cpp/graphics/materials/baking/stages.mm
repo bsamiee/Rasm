@@ -15,6 +15,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/materials/loss.h"
+#include "graphics/materials/sampling/pages.h"
 #include "graphics/scheduling/plan.hpp"
 
 using graphics::scheduling::bytes;
@@ -155,8 +156,16 @@ struct Stages::Tile_run {
     auto region() const -> Material_region { return recorder.domain.region(tile, stages.side, continued); }
 
     auto standing(std::size_t place, Material_region settings) const -> Material_region {
-        settings.moved = place != 0U && recorder.domain.bounds.positions == nullptr ? 1U : 0U;
+        settings.moved = stages.points || (place != 0U && recorder.domain.bounds.positions == nullptr) ? 1U : 0U;
         return settings;
+    }
+
+    auto around_points(Pass pass) const -> Pass {
+        std::ranges::for_each(stages.points, [&](const Stage_points& points) {
+            pass.kernel.constants.push_back({.index = material_points_constant, .value = 1U, .type = MTLDataTypeBool});
+            pass.arguments.append_range(points.around);
+        });
+        return pass;
     }
 
     // --- [HISTORY]
@@ -195,11 +204,11 @@ struct Stages::Tile_run {
             settings.finest = maps.finest;
             settings.lane = maps.lane;
             settings.windowed = maps.windowed;
-            recorder.enqueue(Recorder::pass({.name = "material_surrounded"},
+            recorder.enqueue(around_points(Recorder::pass({.name = "material_surrounded"},
                 tile,
-                {maps.sky, maps.curvature, maps.ground, maps.runoff, maps.regions, maps.heights, maps.washed, borrowed(stages.environment.given.mesh), maps.soil},
+                {maps.sky, maps.curvature, maps.ground, maps.runoff, maps.regions, maps.heights, maps.washed, borrowed(stages.environment.given.mesh), maps.soil, maps.unworn},
                 {{3U, before}, {4U, after}, {5U, step.worn != 0U ? reached() : nil}},
-                settings));
+                settings)));
         });
     }
 
@@ -235,7 +244,7 @@ struct Stages::Tile_run {
             auto pass = evaluations.evaluating(kernel, tile, settings, evaluation, [&](std::size_t surface) { return surface == before && step.found == 0U ? ground : state(value(surface)); });
             pass.workload = workload;
             remember(pass, below(step));
-            recorder.enqueue(pass);
+            recorder.enqueue(around_points(std::move(pass)));
         };
         std::ranges::for_each(std::exchange(evaluated[evaluation], wanted) != wanted ? std::optional{evaluation} : std::nullopt, run);
     }
@@ -254,13 +263,22 @@ struct Stages::Tile_run {
     }
 
     auto start(const Forming_step& step) const -> void {
-        const auto& bounds = recorder.domain.bounds;
-        const auto maps = stages.placement.value_or(Placement_maps{});
-        auto placing = Recorder::pass({.name = "material_placed"},
-            tile,
-            {borrowed(bounds.positions), borrowed(bounds.charts), maps.relief, maps.distances, maps.units, borrowed(stages.environment.given.mesh)},
-            {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}},
-            standing(step.place, region()));
+        const auto settings = standing(step.place, region());
+        const auto over_domain = [&] {
+            const auto& bounds = recorder.domain.bounds;
+            const auto maps = stages.placement.value_or(Placement_maps{});
+            return Recorder::pass({.name = "material_placed"},
+                tile,
+                {borrowed(bounds.positions), borrowed(bounds.charts), maps.relief, maps.distances, maps.units, borrowed(stages.environment.given.mesh)},
+                {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}},
+                settings);
+        };
+        const auto at_points = [&](const Stage_points& points) {
+            auto pass = Recorder::pass({.name = points.kernel}, tile, points.textures, {{4U, state(step.after)}}, settings);
+            pass.arguments.append_range(points.arguments);
+            return pass;
+        };
+        auto placing = stages.points ? at_points(*stages.points) : over_domain();
         bind(placing, 7U, range(places(), step.place, stages.place_size_));
         recorder.enqueue(placing);
         surround(step, surveyed(&Stage_surveys::output, 0U), nil, state(step.after));

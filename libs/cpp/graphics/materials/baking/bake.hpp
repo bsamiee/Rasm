@@ -47,7 +47,13 @@ auto owner_of(std::optional<const material_instance&> instance) -> Host_object;
 
 auto instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<std::shared_ptr<const Program>, scheduling::Failure>;
 
+auto holds_guide(const Definition& definition) -> bool;
+
 auto unchanged_stages(const Program& earlier, const Program& later) -> std::size_t;
+
+auto validate_program(const Program& program, const material_domain& domain, float footprint) -> std::expected<void, scheduling::Failure>;
+
+auto validate_domain(const Library& library, const material_domain& domain, const material_environment& environment) -> std::expected<void, scheduling::Failure>;
 
 }
 
@@ -88,6 +94,8 @@ struct material_bake {
 
     auto cost() const -> material_cost;
 
+    auto finished() const -> bool { return steps_.empty(); }
+
     auto inputs() const -> const std::vector<id<MTLTexture>>&;
 
     graphics::materials::Domain domain;
@@ -107,7 +115,6 @@ private:
         -> std::vector<graphics::materials::Forming_task>;
     auto survey_steps(std::size_t index, const graphics::materials::Window& need) -> std::vector<graphics::materials::Forming_task>;
     auto measuring_steps(const graphics::materials::Window& window, std::size_t surface) -> std::vector<graphics::materials::Forming_task>;
-    auto prepare_fields(bool waits) -> graphics::materials::Forming_task;
     auto preparing_steps() -> std::vector<graphics::materials::Forming_task>;
     auto comparing_steps(material_bake& other, const std::function<void(const graphics::materials::Window&)>& compared) -> std::vector<graphics::materials::Forming_task>;
 

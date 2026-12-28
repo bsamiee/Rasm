@@ -307,6 +307,15 @@ auto Evaluations::prepare() -> bool {
     return !next.empty();
 }
 
+auto Evaluations::preparing(Forming_queue& queue, bool waits) -> Forming_task {
+    return {
+        .run = [this, &queue] { queue.add(std::vector<Forming_task>(prepare() ? 1U : 0U, preparing(queue, true))); },
+        .undone = [this] { forget(); },
+        .lasts = true,
+        .waits = waits,
+    };
+}
+
 auto Evaluations::forget() -> void {
     prepared_ = false;
     std::ranges::for_each(shares_, [](Share& held) static { held = {}; });
