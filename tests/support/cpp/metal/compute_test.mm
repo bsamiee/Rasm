@@ -198,7 +198,7 @@ TEST_CASE("Texture passes return every texel in place and name the first one a k
         };
         const auto input = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{source})));
         Dispatch probe{.entry = "texture_probe", .grid = grid, .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::array{-1.0F}))}}, .textures = {{.index = 1U, .texture = input}}};
-        CHECK_THAT(rgba32f_pass(harness, probe), Catch::Matchers::RangeEquals(expected));
+        CHECK_THAT(checked(run_rgba32f(harness, probe)), Catch::Matchers::RangeEquals(expected));
 
         probe.threadgroup = MTLSizeMake(grid.width, 1U, 1U);
         probe.threadgroups = MTLSizeMake(1U, 1U, 1U);
