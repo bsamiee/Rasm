@@ -86,7 +86,8 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
                 CaptionMin = new StyleLength(Rest),
                 CaptionAlignment = UnitPoint.BottomLeading,
             },
-            BoxSizing = new BoxSizing(PanelInterface.Fixed(float.Max(1f, workspace)), Sizing.Content),
+            Width = PanelInterface.Fixed(float.Max(1f, workspace)),
+            Height = Sizing.Content,
         };
     }
 }
@@ -204,9 +205,10 @@ internal static class Filmstrip {
                 bool label = labels || action.Icon.IsNone;
                 View button = action.Button(snapshot, label ? LabelPresentation.Labeled : LabelPresentation.IconOnly);
                 return button with {
-                    BoxSizing = new BoxSizing(label ? Sizing.Fill : PanelInterface.Fixed(Edge), PanelInterface.Fixed((layout.Height - StripLayout.EndGap) / 2f)),
+                    Width = label ? Sizing.Fill : PanelInterface.Fixed(Edge),
+                    Height = PanelInterface.Fixed((layout.Height - StripLayout.EndGap) / 2f),
                 };
-            })) { Style = s_end, BoxSizing = new BoxSizing(Sizing.Content, PanelInterface.Fixed(layout.Height)) };
+            })) { Style = s_end, Height = PanelInterface.Fixed(layout.Height) };
     }
 
     // --- [COMMANDS]

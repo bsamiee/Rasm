@@ -402,7 +402,8 @@ internal static class MaterialGallery {
 
     private static View Patch(PaletteColor color)
         => ColorPicker.Patch(color.Color) with {
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 0.6f }), new Sizing.Fixed(new StyleLength { Controls = 0.6f })),
+            Width = new Sizing.Fixed(new StyleLength { Controls = 0.6f }),
+            Height = new Sizing.Fixed(new StyleLength { Controls = 0.6f }),
         };
 
     private static View Chip(Seq<View> face, string help, IO<Unit> remove)

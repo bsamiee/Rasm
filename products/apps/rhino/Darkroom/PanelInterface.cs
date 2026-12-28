@@ -214,7 +214,7 @@ internal static class PanelInterface {
                 View action = operation.Button(state);
                 return Seq(Rule(PhysicalAxis.Horizontal), action with {
                     Style = action.Style with { Role = s_render },
-                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })),
+                    Width = Sizing.Fill, Height = new Sizing.Fixed(new StyleLength { Controls = 1f }),
                 });
             }).IfNone([]),
         ]) { Gap = Gap.Group }.Grown();
@@ -224,8 +224,7 @@ internal static class PanelInterface {
 
     internal static View Rule(PhysicalAxis axis) => new View.Layers {
         Accessibility = new() { Role = AccessibilityRole.Separator },
-        BoxSizing = new BoxSizing(axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new StyleLength { Stems = 1f })),
-            axis.Map(horizontal: new Sizing.Fixed(new StyleLength { Stems = 1f }), vertical: Sizing.Fill)),
+        Width = axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new StyleLength { Stems = 1f })), Height = axis.Map(horizontal: new Sizing.Fixed(new StyleLength { Stems = 1f }), vertical: Sizing.Fill),
         Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.15f)))) })]) },
     };
 

@@ -166,7 +166,7 @@ internal static class Overlays {
         Positioned StrokeOf(StyleRole role) => new View.Mark(path) { Style = role };
         Positioned Ring(StyleRole role) => new(Unit(target), new View.Layers {
             Style = role,
-            BoxSizing = new BoxSizing(PanelInterface.Fixed(2f * radius), PanelInterface.Fixed(2f * radius)),
+            Width = PanelInterface.Fixed(2f * radius), Height = PanelInterface.Fixed(2f * radius),
         }) { Align = UnitPoint.Center };
         return new View.Plotted(plane, StrokeOf(s_focusHalo), Ring(s_focusHalo), StrokeOf(s_focusLine), Ring(s_focusLine)) {
             Style = s_focus,
@@ -289,7 +289,7 @@ internal static class Overlays {
                 },
             },
             Accessibility = new() { Role = AccessibilityRole.Button, Label = caption, Help = help },
-            BoxSizing = new BoxSizing(s_cornerWidth, s_cornerHeight),
+            Width = s_cornerWidth, Height = s_cornerHeight,
         };
     }
 
@@ -317,7 +317,7 @@ internal static class Overlays {
                 Lengths = [(LengthProperty.Stroke, new StyleLength(1.5f))],
             })]),
             },
-            BoxSizing = new BoxSizing(s_lens, s_lens),
+            Width = s_lens, Height = s_lens,
         };
     }
 
@@ -359,8 +359,7 @@ internal static class Overlays {
         return session.Hidden
             ? new View.Layers(bare) {
                 Align = UnitPoint.BottomTrailing,
-                BoxSizing = new BoxSizing(axis.Map(horizontal: PanelInterface.Fixed(length), vertical: Sizing.Content),
-                    axis.Map(horizontal: Sizing.Content, vertical: PanelInterface.Fixed(length))),
+                Width = axis.Map(horizontal: PanelInterface.Fixed(length), vertical: Sizing.Content), Height = axis.Map(horizontal: Sizing.Content, vertical: PanelInterface.Fixed(length)),
             }
             : new View.Flex(axis,
             Button("Render", render.Name.IfNone(() => Wording.Write(culture, "Picture.RenderEmpty")),
@@ -390,7 +389,8 @@ internal static class Overlays {
         return tile with {
             Key = new Key.Named(symbol),
             Align = UnitPoint.Center,
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 1f }), new Sizing.Fixed(new StyleLength { Controls = 1f })),
+            Width = new Sizing.Fixed(new StyleLength { Controls = 1f }),
+            Height = new Sizing.Fixed(new StyleLength { Controls = 1f }),
             Style = tile.Style with { Rules = s_buttons },
             Behavior = tile.Behavior with { Menu = menu },
         };

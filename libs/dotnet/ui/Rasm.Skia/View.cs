@@ -146,6 +146,8 @@ public closed record View {
 
     public Option<Key> Key { get; init; }
     public BoxSizing BoxSizing { get; init; } = BoxSizing.Content;
+    public Sizing Width { get => BoxSizing.Width; init => BoxSizing = BoxSizing with { Width = value }; }
+    public Sizing Height { get => BoxSizing.Height; init => BoxSizing = BoxSizing with { Height = value }; }
     public ElementStyle Style { get; init; } = ElementStyle.None;
     public Behavior Behavior { get; init; } = Behavior.None;
     public Entrance Entrance { get; init; } = s_fade;
@@ -169,10 +171,10 @@ public closed record View {
     public View LabelledBy(Key label) => this with { Accessibility = Accessibility with { LabelledBy = label } };
 
     public View Resized(PhysicalAxis along, Sizing extent)
-        => this with { BoxSizing = along.Map(horizontal: BoxSizing with { Width = extent }, vertical: BoxSizing with { Height = extent }) };
+        => along == PhysicalAxis.Horizontal ? this with { Width = extent } : this with { Height = extent };
 
     public View Stretched(PhysicalAxis along) {
-        Sizing held = along.Map(horizontal: BoxSizing.Width, vertical: BoxSizing.Height);
+        Sizing held = along.Map(horizontal: Width, vertical: Height);
         return held.Stretches ? this : Resized(along, Sizing.Fill with { Limits = held.Limits });
     }
 

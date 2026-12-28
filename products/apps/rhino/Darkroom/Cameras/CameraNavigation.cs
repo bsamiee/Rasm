@@ -132,11 +132,12 @@ internal static class CameraNavigation {
                 return Buttons.Pressable([], Conversions.Present<Interaction>(!playing, new Interaction.Press(_ => visit)),
                     new AccessibilityProperties { Label = label(cue.Cue.View, cue.Frame) }, role: StyleRole.Flex) with {
                     Key = Identity(cue),
-                    BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(8f)), new Sizing.Fixed(new StyleLength(12f))),
+                    Width = new Sizing.Fixed(new StyleLength(8f)),
+                    Height = new Sizing.Fixed(new StyleLength(12f)),
                 };
             }),
             TrackHeight = Some(new StyleLength(18f)),
-            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
+            Width = Sizing.Fill,
         };
     }
 

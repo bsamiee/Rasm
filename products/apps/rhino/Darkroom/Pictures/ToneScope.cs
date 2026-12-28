@@ -160,7 +160,7 @@ internal static class ToneScope {
                     Name = None,
                 }.Styled(arrangement: new Arrangement.Frames()).Drawn(exposure => Expanded(workspace, levels, exposure, size)),
                 None: () => Row.Show<Workspace>(Title(LocalText.Culture, (workspace.View.Scope, workspace.View.Waveform)),
-                    _ => Status(workspace.Picture, LocalText.Culture) with { BoxSizing = new BoxSizing(PanelInterface.Fixed(size.Width), PanelInterface.Fixed(size.Height)) })),
+                    _ => Status(workspace.Picture, LocalText.Culture) with { Width = PanelInterface.Fixed(size.Width), Height = PanelInterface.Fixed(size.Height) })),
             Row.Change(Wording.Write(LocalText.Culture, "Pill.Done"), static (Workspace state) => state.Tooled(None)),
         ];
 
@@ -301,8 +301,8 @@ internal static class ToneScope {
         View captions = new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, info) { Align = UnitPoint.Center, Gap = Gap.Inset },
             new View.Flex(PhysicalAxis.Vertical, info) { Gap = Gap.Inner }) { Along = PhysicalAxis.Horizontal };
         return new View.Flex(PhysicalAxis.Vertical,
-            chart with { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(size.Height)) }, captions) {
-            BoxSizing = new BoxSizing(PanelInterface.Fixed(size.Width), Sizing.Content),
+            chart with { Width = Sizing.Fill, Height = PanelInterface.Fixed(size.Height) }, captions) {
+            Width = PanelInterface.Fixed(size.Width),
             Gap = Gap.Inner,
         };
     }

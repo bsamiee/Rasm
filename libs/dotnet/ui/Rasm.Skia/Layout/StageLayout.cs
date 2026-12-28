@@ -183,7 +183,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
 
     private static PaneContent Scrim(Key pane)
         => new(Slots.Scrim.Under(pane), new Place.Floating(UnitPoint.Center) { Region = Region.Stage, Overlaps = true }, Tier.Body,
-            new View.Layers { Style = StyleRole.Scrim, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) }) {
+            new View.Layers { Style = StyleRole.Scrim, Width = Sizing.Fill, Height = Sizing.Fill }) {
             Width = Sizing.Fill,
             Height = Sizing.Fill,
             Entrance = Some<Entrance>(new Entrance.Fade()),

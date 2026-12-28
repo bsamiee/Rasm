@@ -88,7 +88,7 @@ internal sealed class MountedPanel : IDisposable {
         => [.. Enumerable.Range(0, rows).Select(index => new View.Flex(PhysicalAxis.Horizontal,
             new View.Text(Prose(script, words: 7, DeterministicLcg.DefaultSeed + (uint)index * 17u + revision)) {
                 MaxLines = 1,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Width = Sizing.Fill,
             },
             new View.Text($"{((uint)index * 17u + revision) % 100u}%") {
                 Style = StyleRole.Caption,

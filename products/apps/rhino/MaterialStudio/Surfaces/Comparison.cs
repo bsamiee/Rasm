@@ -187,7 +187,7 @@ internal static class Comparison {
             now => StudioState.Designed.Changed(now, design => change.Change.Over(design))));
 
     private static View Swatch(Unicolour color) => new View.Layers {
-        BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
+        Width = Sizing.Fill, Height = Sizing.Fill,
         Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(color))) }),
         Accessibility = new() { Label = color.Hex },
     };

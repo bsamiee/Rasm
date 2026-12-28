@@ -75,7 +75,7 @@ internal static class GradePanel {
             ToneScope.Histogram(levels, light, compact: true, activated: Conversions.Present(!workspace.Walking, Workspace.Write(workspace.Document,
                 view => Overlays.OpenTool(workspace with { View = view }, new PictureTool.Stops())))) with {
                 Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, workspace.Walking ? "Picture.ReturnToCamera" : "Picture.Graph")) },
-            }).IfNone(() => ToneScope.Status(workspace.Picture, culture))) with { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = s_graph }) };
+            }).IfNone(() => ToneScope.Status(workspace.Picture, culture))) with { Width = Sizing.Fill, Height = Sizing.Content with { Limits = s_graph } };
         Form<Workspace> toneFields = form with {
             Key = None,
             Arrangement = new Arrangement.List(),
@@ -142,7 +142,7 @@ internal static class GradePanel {
                 return Row.Run<Workspace>(test, _ => EffectRows.Test(workspace, effect, main.Key)).Button(form.State, face: Some<View>(new View.Flex(PhysicalAxis.Horizontal, [
                     new LivePicture(EffectRows.Proof(workspace, effect)) {
                         Accessibility = new() { Role = AccessibilityRole.Image, Label = effect.Kind.Name },
-                        BoxSizing = new BoxSizing(PanelInterface.Fixed(EffectRows.PatchSize.Width), PanelInterface.Fixed(EffectRows.PatchSize.Height)),
+                        Width = PanelInterface.Fixed(EffectRows.PatchSize.Width), Height = PanelInterface.Fixed(EffectRows.PatchSize.Height),
                         Style = new(None) { Opacity = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f) },
                     },
                     new View.Flex(PhysicalAxis.Vertical,
@@ -170,14 +170,14 @@ internal static class GradePanel {
             space,
             History(Wording.Write(LocalText.Culture, "Picture.Undo"), Overlays.IconFor("Undo"), static doc => UndoRecords.Move(doc, -1).Map(unit)),
             History(Wording.Write(LocalText.Culture, "Picture.Redo"), Overlays.IconFor("Redo"), static doc => UndoRecords.Move(doc, 1).Map(unit)),
-            line with { BoxSizing = new BoxSizing(PanelInterface.Fixed(1f), PanelInterface.Fixed(16f)) },
+            line with { Width = PanelInterface.Fixed(1f), Height = PanelInterface.Fixed(16f) },
             .. workspace.BaseLook.Filter(look => workspace.LookChanged && look.Place.Writable).Map(look => Row.Run<Workspace>(Wording.Write(culture, "Look.Update"), state =>
                 EffectGallery.Updated(state, new LookEdit.Updated(look.Id, state.Stack), culture)).Button(form.State)).ToSeq(),
             (Row.Change<Workspace>(Wording.Write(culture, "Picture.Save"), static state =>
                 state with { View = state.View with { Naming = state.View.Naming || Some(LookDraft.Suggested(state)) } }).Styled(icon: Overlays.IconFor("Save")) with {
                 Help = Wording.Write(culture, "Picture.SaveLook"),
             }).Button(form.State)]) {
-            Align = UnitPoint.Leading, Gap = Gap.Float, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
+            Align = UnitPoint.Leading, Gap = Gap.Float, Width = Sizing.Fill,
         };
         View narrow = Column([identity, tone, effects], Sizing.Fill);
         Sizing columnWidth = Sizing.Fill with { Limits = new(new StyleLength { Controls = 7f }, None) };
@@ -201,7 +201,7 @@ internal static class GradePanel {
 
         static View.Scroll Column(Seq<View> children, Sizing width)
             => new(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, children) { Gap = Gap.Group }) {
-                BoxSizing = new BoxSizing(width, Sizing.Fill),
+                Width = width, Height = Sizing.Fill,
             };
 
         View History(string label, Option<Icon> icon, Func<RhinoDoc, IO<Unit>> run)

@@ -72,7 +72,7 @@ internal static class HistoryEditor {
             static aged => aged.Control, AgedEvent.Timed) {
             Playhead = Some(history.Focused(static held => Some((float)held.Years), static (held, at) => held with { Years = at })),
             Guides = [new Guide(PhysicalAxis.Horizontal) { Format = Some<Func<float, string>>(static at => at.ToString("N0", LocalText.Culture)) }],
-            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
+            Width = Sizing.Fill,
             SnapToCues = true,
         };
     }
