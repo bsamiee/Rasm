@@ -143,7 +143,8 @@ typedef struct MEANING("Lamps, cards and a sky around a subject of any size. Wha
     float illuminance PARAMETER(parameter_unit_lux,
         0.0F,
         1000000.0F,
-        "Light on a card that faces a lamp of 0 stops. Exposed for it, a white card there shows as 1. 0 exposes for the sun and sky of a clear day together, on level ground") USUAL(500.0F, 100000.0F);
+        "Light on a card that faces a lamp of 0 stops. Exposed for it, a white card there shows as 1. 0 exposes a clear day for a card that faces its sun, or for a level one where the sky gives more "
+        "light than a low sun") USUAL(500.0F, 100000.0F);
     float distance PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "From the middle of the subject to its lamps, in radii of the subject") USUAL(2.0F, 4.0F);
     uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 to stand the sun and every lamp and card on the other side of the subject");
     light_sky sky MEANING("Light beside the lamps");
@@ -312,10 +313,10 @@ MEANING("What a rig is exposed for, and what the sun and the sky of a clear day 
     const light_sky sky = rig->sky;
     const light_day dark = {{0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F}};
     const light_day day = sky.kind == light_sky_kind_clear ? light_daylight_read(daylight, sky.elevation, sky.haze, sky.altitude) : dark;
-    const float height = __builtin_sinf(sky.elevation);
-    const float sun = height >= 0.0F ? sky.sun : 0.0F;
-    const float level = sun * height * shading_luminance(day.sun) + sky.level * shading_luminance(day.sky);
-    const float whole = rig->illuminance > 0.0F ? rig->illuminance : level;
+    const float sun = sky.elevation >= 0.0F ? sky.sun : 0.0F;
+    const float direct = sun * shading_luminance(day.sun);
+    const float diffuse = sky.level * shading_luminance(day.sky);
+    const float whole = rig->illuminance > 0.0F ? rig->illuminance : direct > diffuse ? direct : diffuse;
     const float shone = whole > 0.0F ? sun / whole : 0.0F;
     const float open = whole > 0.0F ? sky.level / whole : 0.0F;
     const light_rig_exposure exposure = {whole, {{shone * day.sun.x, shone * day.sun.y, shone * day.sun.z}, {open * day.sky.x, open * day.sky.y, open * day.sky.z}}};
