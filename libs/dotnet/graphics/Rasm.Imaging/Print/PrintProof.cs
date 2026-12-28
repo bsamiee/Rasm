@@ -239,6 +239,7 @@ public sealed partial record PrintProof {
         const double Deviations = 4d;
         const double RimReach = 5d;
         const double GapReach = 2.2d;
+        const double Widest = 2.5d;
         bool whole = !Fields.IsEmpty || Head.Marks.ResolutionAcross > 0f || Sheet.Marks.Exists(static mark => mark.Carrying > UnitsNet.Length.Zero)
             || Sheet is { Paper.Duplex: > 0f } or { Paper.Crushing.Count: > 0 } or { Folds.IsEmpty: false } or { Curls.IsEmpty: false } or { Rips.IsEmpty: false } or { Fasteners.IsEmpty: false };
         return whole ? None : Meters(Process.Separation.Trap) + Deviations * Meters(Process.Stock.Spread) + Plates.Map(plate => {
@@ -246,9 +247,13 @@ public sealed partial record PrintProof {
             double turned = double.Abs(plate.Turn.Radians) + Deviations * press.Skew.Radians.ToDouble() + float.Abs(plate.Stretch);
             return Far(plate.OffsetRight, plate.OffsetDown) + Deviations * Meters(press.Misregistration) + turned * farthest + Far(press.SlurRight, press.SlurDown)
                 + double.Max(Meters(press.Spread), 0d) + double.Abs(Meters(plate.Growth))
-                + double.Max(Meters(plate.Screen.Tool), plate.Screen.Ruling > 0f ? 0d : double.Max(RimReach * Meters(press.Rim), GapReach * Meters(press.Gap)))
+                + double.Max(Thrown(plate.Screen.Drops), double.Max(Meters(plate.Screen.Tool),
+                    plate.Screen.Ruling > 0f ? 0d : double.Max(Meters(press.Rounding), double.Max(RimReach * Meters(press.Rim), GapReach * Meters(press.Gap)))))
+                + 0.5d * Meters(plate.Screen.Mesh.Pitch)
                 + double.Max(press.Ghost > 0f ? Far(press.GhostOffsetRight, press.GhostOffsetDown) : 0d, press.Feed.Lift > 0f ? Meters(press.Feed.Circumference) : 0d);
         }).Max(0d);
+
+        static double Thrown(ScreenDrops drops) => 0.5d * Meters(drops.Size) * double.Exp(Widest * drops.SizeSpread) * (1d + Widest * drops.Roughness);
 
         static double Meters(UnitsNet.Length length) => length.Meters.ToDouble();
 
