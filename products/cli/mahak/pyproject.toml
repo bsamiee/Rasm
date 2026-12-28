@@ -3,38 +3,38 @@
 [project]
 name              = "rasm-mahak"
 version           = "0.1.0"
-description       = "Grades candidates against map sets, renders, scans and photographs in blind side-by-side comparisons"
+description       = "Blind comparison of materials, prints, film, effects, scenes, patterns and interfaces"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.mahak"]
 import-namespaces = ["rasm"]
 requires-python   = "==3.13.*"
 
 dependencies = [
-    "anyio",                                # Sandboxes and judges working side by side, each a child process
-    "cyclopts>=5.5.1",                      # App and options of the `mahak` script
-    "expression",                           # Results and options of every module
-    "httpx2",                               # Questions to the models that judge, and photographed skies
-    "msgspec",                              # Comparison, answer and grade records with their JSON codecs and the judges' answer schema
-    "numpy",                                # Planes, crops and pairs
-    "opencolorio",                          # Corrections and curve a captured clip is stored with
-    "openimageio",                          # Native codes of each picture read and written without resampling
-    "rasm-bindings[metal]",                 # GPU queue of a Mac that both libraries of a capture share
+    "anyio",
+    "cyclopts>=5.5.1",
+    "expression",
+    "httpx2",
+    "msgspec",
+    "numpy",
+    "opencolorio",
+    "openimageio",
+    "rasm-bindings[metal]",
     "rasm-blender-datablocks",
-    "rasm-blender-lights",                  # Lamps, sky and flag of each light, inside Blender alone
-    "rasm-blender-materials",               # Shaders of baked and downloaded maps, inside Blender alone
-    "rasm-blender-nodes",                   # Node trees those shaders lie in
-    "rasm-blender-render",                  # Renders of any part of a picture, inside Blender alone
-    "rasm-cli",                             # Settings, folders, results as lines and exit statuses
-    "rasm-lighting-design",                 # Rig of each light, the day of a sun and the sun of a photographed sky
-    "rasm-rasters[lettering,photos,video]", # Texture statistics, color transfer, display codes of stills, clips, camera raw and HEIC
-    "rasm-records",                         # Fault results
-    "rasm-render-jobs",                     # Files sent to a worker and its results read back
-    "rasm-solvers",                         # Smoke and fire of a captured event
-    "rasm-textures",                        # Listing of the material library and the maps a bake holds
-    "rasm-visual-effects",                  # Haze, rain, transitions and film of a captured clip
-    "scipy",                                # Exact bounds of a share and quantiles of a small sample
-    "structlog",                            # Trace of a comparison that a defect stopped alone
-    "tenacity",                             # Another try where a service that judges is busy
+    "rasm-blender-lights",
+    "rasm-blender-materials",
+    "rasm-blender-nodes",
+    "rasm-blender-render",
+    "rasm-cli",
+    "rasm-lighting-design",
+    "rasm-rasters[lettering,photos,video]",
+    "rasm-records",
+    "rasm-render-jobs",
+    "rasm-solvers",
+    "rasm-textures",
+    "rasm-visual-effects",
+    "scipy",
+    "structlog",
+    "tenacity",
 ]
 
 [project.scripts]
@@ -56,6 +56,6 @@ targets.wheel.sources      = { "." = "rasm/mahak" }
 
 [tool.uv.sources]
 rasm-bindings       = { workspace = "../../.." }
-rasm-cli            = { workspace = "../../.." } # uv reads the sources of this folder from here up, which passes the Blender root by
+rasm-cli            = { workspace = "../../.." }
 rasm-solvers        = { workspace = "../../.." }
 rasm-visual-effects = { workspace = "../../.." }

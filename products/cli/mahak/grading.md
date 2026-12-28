@@ -352,7 +352,7 @@ A supplier’s `source.json` can give `size_m` as `[width, height]`, `width_m` a
 
 ## [06]-[STUDIES]
 
-Name what was made and what it stands beside, and say behind a name what the picture cannot say itself:
+Give the candidate and reference, adding any missing details after `#`.
 
 ```bash
 mahak './tiles#render,15cm,pieces' --reference './finished-tiles#render,15cm,pieces' --medium material
@@ -365,16 +365,17 @@ mahak './takes#render,pieces' --reference './release#render,pieces' --medium fil
 
 Add `--plan` to see how Mahak read each source, which attributes the matched pictures show and what would keep the comparison provisional. It stops before drawing or judging.
 
-Without a judge, `mahak` draws what is left to draw and prints how far the textures of both sides stand apart, the furthest first with what each means (`relief too even`, `gloss follows color`). At 1 they differ as much as two parts of the reference do. Numbers find faults and pass nothing.
+Without judges, `mahak` draws missing views and lists texture differences from largest to smallest, such as `relief too coarse` or `gloss follows color`. A difference of 1 matches the variation between two parts of the reference. Measurements alone cannot earn a pass.
 
-[WORDS]: Each word names one thing. Several candidates are several words.
+Give each candidate as a separate argument.
+
 - Still, clip, GIF or animated PNG and WebP, folder with the pictures or the maps of one thing, capture manifest, or title in a `--library`
 - Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `stone#granite` for one row. A row holds a `candidate`, a design by its stages, or what a [manifest](#062-manifests) states
 - Materials by name, stage and preset (`material_weave/denim`), design JSON or a weaving draft in WIF. An installed texture package has the library. A checkout builds it by `nx run-many -t build -p rasm-materials rasm-meshes -c release`, and `--source` takes its path
 - Prints by design JSON take the include root at `--source` and an optional Git `--revision`. Blender draws materials and prints here or on machines `--worker` reaches
 - Designs whose row states `variants` are drawn once for each, `{"variants": {"etching": {"edits": {"formed.0.file": "etching.tif"}}}}`. Each piece is a specimen of its own, and photographs of several things are shared out among them in order, the first piece beside the first real one. Variants that a preset of the library brings along add none. `prints.json#etching` takes one variant of any design
 
-[KNOWN]: What a person knows of a picture or of all in a folder stands behind its name after `#`, by commas. A manifest or a map set takes it for what it leaves out.
+Separate details after `#` with commas. They apply to one picture or a whole folder and fill gaps in a manifest or map set.
 
 | [INDEX] | [TYPE]                                             | [SAYS]                                                         |
 | :-----: | :------------------------------------------------- | :------------------------------------------------------------- |
@@ -397,30 +398,29 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 - An unreadable file from a folder or pattern appears among omissions and leaves the comparison provisional. An unreadable file named explicitly stops that comparison
 - Exposures a camera took as a row count as one picture, the metered one, with `pieces` as well
 
-[COMMANDS]:
+Other commands use the same subjects and views.
+
 - `mahak shots MEDIUM` lists the standard views as capture entries
 - `mahak draw SUBJECT --width 0.02 0.3 --light raking` draws a design or map set for its maker, and `--view sheet hand loupe` as a study shows it
-- `mahak capture SHOOT` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
+- `mahak capture SHOOT` on a Mac writes clips and a manifest for each take. Use `--take NAME` to select takes, `--output FOLDER` to place them and `--revision REVISION` to record the build. The `pieces` count sets how many independent samples to record.
 - `mahak` alone lists the latest grade of each subject and what the scale of each judge is worth
 
 ### [06.1]-[ROUNDS]
 
-A round is a list of comparisons run as one study:
+Run a list of comparisons as one study.
 
 ```bash
-mahak rounds/stone --plan                                  # what is read, drawn, asked and missing
-mahak rounds/stone --judge claude gemini --study stone-1   # evening
-mahak --study stone-1                                      # goes on where the last run stopped
-mahak --study stone-1 --judge claude reader:gpt-6.3-astra  # with another panel
+mahak rounds/stone --plan
+mahak rounds/stone --judge claude gemini --study stone-1
+mahak --study stone-1
+mahak --study stone-1 --judge claude reader:gpt-6.3-astra
 ```
 
-- Comparisons fail apart. One that cannot go on says in one line what stopped it and what to type once that is mended, while the others reach their grade
-- Drawing machines that die are asked again for the pictures they left. A judge out of quota or without credentials is asked nothing more in that run, and the grade says how many of its questions are left
-- Later runs draw, measure and ask what is missing alone. Rows added to the list join, and a mended photograph brings its row back
-- Without `--study` the same candidates and reference come back to the same study, whose name is printed at the start
-- Candidates typed with `--study` state anew what it compares. Without them, each option typed takes the place of the one the study holds
+Each comparison runs independently. Mahak retries unfinished drawings and reports what stopped a comparison. A judge who runs out of quota or lacks credentials gets no further requests in that run.
 
-Studies lie in `studies/<name>` of the state folder:
+Repeat the command to continue the same study. Without `--study`, Mahak derives its name from the candidates and reference. New rows join the study and corrected sources can run again. With `--study`, new candidates replace the saved list. Without candidates, the options you supply override the saved settings.
+
+The state folder holds each study under `studies/<name>`.
 
 ```text
 stone-1/
@@ -432,14 +432,11 @@ stone-1/
 └── grades.jsonl         # grades given so far, with the judge scales behind them
 ```
 
-- The folder opens on another machine: copy or zip it, then run `mahak --study FOLDER` there. What is answered needs no credentials, so whoever is handed a finished study reads the same grade
-- Comparisons are known by their pictures, by what is stated of them and by their settings. Paths and names play no part, so answers hold wherever the pictures lie. A name counts where the same one stands on both sides or on several pieces, as it decides what stands beside what
-- Where the photographs or the native library are missing, a study goes on from the pictures it holds. A judge's closer look needs the originals
-- Paths below the home folder are kept from there, so a list at the same place on both machines needs no second typing
-- A study keeps the material library it was drawn by in the cache folder and goes on by it, whatever is built later. A typed `--source` takes its place, and `MAHAK_SOURCE` only where a study has none. Pictures and answers hold while the library, the design, its pictures and the stated conditions stay the same
-- Once the cache folder was cleaned, a study needs `--source` with the same library to draw more, or another to be drawn anew
-- Drawn views and developed photographs lie in the cache folder. Cleaning it costs drawing time and no answer
-- Grades are added to `grades.jsonl` in the state folder, or to the file of `--record`, and to the one in the study. Judge scales are read from all of them
+Copy the study folder to another machine and run `mahak --study FOLDER`. Completed answers need no credentials. Matching uses picture content, stated conditions and settings. Names matter where they identify repeated specimens or pair the two sides. Paths under the home folder use `~/`.
+
+The study keeps the pictures shown to judges. A new close-up needs the original. Clearing the cache removes drawn views, developed photographs and the material library, but preserves answers. To draw more with the same library, pass its path with `--source`. A different library draws the study anew. `MAHAK_SOURCE` supplies a default only when the study has no saved source.
+
+Mahak appends changed grades to each judged study’s `grades.jsonl` and to `--record` or the state folder’s `grades.jsonl`. It reads calibration records from all three locations.
 
 ### [06.2]-[MANIFESTS]
 
@@ -508,7 +505,7 @@ Every judge sees clips as ordered stills. Mahak samples up to 17 frames, with ru
 
 ### [06.4]-[JUDGES]
 
-`--judge NAME[:MODEL]` names a judge and can be repeated. Mahak asks three models itself, over their own services, so the judge gets the pictures as they are and nothing about the maker or the machine:
+Use `--judge NAME[:MODEL]` for each judge. Mahak can send anonymous questions and pictures directly to three services.
 
 | [INDEX] | [NAME]   | [MODEL]           | [CREDENTIALS]                                 | [BASE_ADDRESS]           |
 | :-----: | :------- | :---------------- | :-------------------------------------------- | :----------------------- |
@@ -516,11 +513,11 @@ Every judge sees clips as ordered stills. Mahak samples up to 17 frames, with ru
 |  [02]   | `gpt`    | `gpt-6.3-astra`   | `OPENAI_API_KEY`                              | `OPENAI_BASE_URL`        |
 |  [03]   | `gemini` | `gemini-4-carbon` | `GEMINI_API_KEY` or `GOOGLE_API_KEY`          | `GOOGLE_GEMINI_BASE_URL` |
 
-Nobody is asked without `--judge`. The run then says how many questions and pictures each available judge would get, and `mahak --study NAME --judge NAME` has it judged. `MAHAK_JUDGE` holds a default of your own, its names apart by spaces.
+With no judges configured, the run reports how many questions and pictures each judge would receive. Use `mahak --study NAME --judge NAME` to start judging. `MAHAK_JUDGE` supplies a space-separated default.
 
-A study keeps the judges it was opened with, whatever `MAHAK_JUDGE` names. Judges typed beside its name take their place, and answers already given stay. A judge asked with a model of your choice (`gemini:gemini-4-neon`) goes by the name of that model, so two models of one service can sit side by side. Set a base address to reach a service through another host.
+A named study keeps its panel until you pass `--judge` again. Earlier answers stay available. Two models of one service can sit together under their model names, such as `gemini:gemini-4-neon`. Set the base address to use another host.
 
-Any other name is a person or an outside agent, who answers by hand in the folder `judges/<name>` of the study:
+Other names designate people or agents who answer in the study folder `judges/<name>`.
 - People open `questions.html` in any browser. It asks one question after another, takes a defect drawn on the picture and keeps every draft, so a judge can stop and go on another day
 - Phones open no pictures beside a page they were sent. Serve the folder with `python -m http.server --directory judges/reader` and open its address on the phone
 - `Save answers` writes `answers.json`. Put it beside the page, or have the judge send it back and put it there
@@ -531,7 +528,7 @@ Any other name is a person or an outside agent, who answers by hand in the folde
 
 The next run of `mahak --study NAME` reads the answers. One out of form is refused by its file and field, stays open and says so on the page. Once the blind questions of every comparison are answered, the folder holds the diagnosis, as it names the sides. The grade stands without it.
 
-Models are paid by the picture. A run states the questions and pictures each judge still has to answer before it asks, and each judgment keeps the tokens it took. Answers belong to the judge, its model, the question and the exact pictures, so a photograph added later asks nobody twice, and forty samples beside one floor ask about the floor once.
+The run reports outstanding questions and pictures before sending requests and records token use for each judgment. The same judge and model answer a question about the same pictures only once, even across comparisons.
 
 ### [06.5]-[DECISION]
 
@@ -590,8 +587,6 @@ When the reference is a map set, inspect whether apparent relief comes from a di
 Mahak compares flat crops of materials under even light or sun. Where the color, roughness and height planes are available, it can measure them directly. The differences are relative to the variation between patches of the reference. A large difference tells a judge where to look. It awards no points.
 
 For moving views of a design, Mahak measures the change in mean color at 0.25, 1 and 4 mm per texel and the flicker in lightness across small shifts. Drift above 0.03 or flicker above 0.01 leaves the grade provisional.
-
-The finest detail a comparison can show depends on the pixels in the reference and the scale of the view.
 
 ## [09]-[MEDIA]
 
