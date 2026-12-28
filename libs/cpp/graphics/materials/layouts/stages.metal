@@ -20,7 +20,6 @@ struct Listed_unit {
     float depth;
     float piece_depth;
     float standing MEANING("Place within its batch from 0 to 1");
-    uint zone MEANING("Zone it was laid in, counted from 1, 0 for the wall");
 };
 
 MEANING("Line the units around a zone are cut to, clockwise as an opening is: the back of its rings, then the jambs or the soffit") struct Zone_line {
@@ -90,8 +89,7 @@ struct Unit_rows {
                 .depth = unit.depth,
                 .piece_depth = unit.piece_depth,
                 .standing = unit.standing - 0.5F,
-                .stock = stock,
-                .zone = unit.zone
+                .stock = stock
             };
             each(Steps<field_rows_limit>(count), [&](const uint index) { corners[first + index] = corner(index); });
         };
@@ -104,12 +102,11 @@ struct Unit_rows {
         const Unit_draw drawn,
         const Unit_place place,
         const Unit_frame frame,
-        const uint zone,
         const uint own,
         const uint count,
         const Corner corner) const -> void {
         const float depth = laid.sides().z;
-        const Listed_unit unit{frame.middle, frame.axis, 2.0F * frame.half_extent, drawn.element, frame.kind, drawn.lot, int3(place.address), place.projection, depth, depth, drawn.standing, zone};
+        const Listed_unit unit{frame.middle, frame.axis, 2.0F * frame.half_extent, drawn.element, frame.kind, drawn.lot, int3(place.address), place.projection, depth, depth, drawn.standing};
         write(search, float3(0.0F), unit, count, [&](const uint index) {
             const float3 found = corner(index);
             return material_set_corner{found.xy, found.z, ushort(index < own ? 0 : material_corner_trimming), 0U, 0U};
@@ -149,21 +146,17 @@ MEANING("Place within a piece nearest the middle of its whole unit, short of the
     return metal::clamp(0.5F * (whole.xy + whole.zw), piece.xy, metal::max(piece.xy, piece.zw - inward));
 }
 
-MEANING("Lists the courses of the wall under 0, or those of the panel of a number, in the square of a search") [[gnu::always_inline]] static inline auto bond_listed(const material_units laid,
+[[gnu::always_inline]] static inline auto bond_listed(const material_units laid,
     const material_unit_object wall,
     const uint object,
-    const uint number,
     const Pattern_period period,
     const constant material_unit_search& search,
     const Search_frame frame,
     const Unit_rows rows) -> void {
-    const float2 middle = frame.low + (float2(frame.square) + 0.5F) * frame.cell;
-    const float2 first = laid.start(wall);
-    const Laid_panel part = laid.panel(number, wall, middle - first, laid.module(period));
-    const Unit_module grid = part.grid;
-    const Set_out_wall set = laid.set_out(part.wall, grid.bond);
-    const bool turned = laid.angle != 0.0F || number != 0U;
-    const float3 start(first + part.place, 0.0F);
+    const Unit_module grid = laid.module(period);
+    const Set_out_wall set = laid.set_out(wall, grid.bond);
+    const bool turned = laid.angle != 0.0F;
+    const float3 start(laid.start(wall), 0.0F);
     const float3 from = turned ? float3(0.0F) : start;
     const auto placed = [&](const float2 place) { return turned ? start.xy + grid.tile.laid * place : place; };
     const auto seen = [&](const float3 held) { return float2(held[frame.lanes.x], held[frame.lanes.y]); };
@@ -184,7 +177,7 @@ MEANING("Lists the courses of the wall under 0, or those of the panel of a numbe
             const bool level = face.x >= face.y;
             const bool homes = turned && metal::any(grid.tile.period > 0.0F);
             const Unit_place home = homes ? with<&Unit_place::address>(unit, set.at(float3(grid.tile.homed(0.5F * (whole.xy + whole.zw)), 0.0F)).address) : unit;
-            const Unit_draw drawn = laid.drawn(home, part.wall, number != 0U ? branch(object, number) : object, 0U, grid.period);
+            const Unit_draw drawn = laid.drawn(home, wall, object, 0U, grid.period);
             const float2 along = level ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
             rows.write(search,
                 laid.sides(unit.size),
@@ -198,8 +191,7 @@ MEANING("Lists the courses of the wall under 0, or those of the panel of a numbe
                     unit.projection,
                     unit.whole.high[inward] - unit.whole.low[inward],
                     unit.piece.high[inward] - unit.piece.low[inward],
-                    drawn.standing,
-                    number},
+                    drawn.standing},
                 piece,
                 whole,
                 uint4(unit.low_joints[frame.lanes.x], unit.low_joints[frame.lanes.y], unit.high_joints[frame.lanes.x], unit.high_joints[frame.lanes.y]),
@@ -210,8 +202,9 @@ MEANING("Lists the courses of the wall under 0, or those of the panel of a numbe
         return held + 1U;
     };
     const auto aslant = [&](const float side) {
+        const float2 middle = grid.tile.stated * (frame.low + (float2(frame.square) + 0.5F) * frame.cell - start.xy);
         const float2 reach = 0.5F * (metal::abs(grid.tile.stated[0]) * frame.cell.x + metal::abs(grid.tile.stated[1]) * frame.cell.y);
-        return float3(grid.tile.stated * (middle - start.xy) + side * reach, 0.0F);
+        return float3(middle + side * reach, 0.0F);
     };
     const float2 square(frame.square);
     set.swept(turned ? aslant(-1.0F) : cornered(square), turned ? aslant(1.0F) : cornered(square + 1.0F), frame.lanes, 0U, visited);
@@ -276,7 +269,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                     const float3 found = corner(index);
                     return float3(start + grid.tile.laid * found.xy, found.z);
                 };
-                rows.outlined(search, laid, laid.drawn(place, wall, object, 0U, grid.period), with<&Unit_place::projection>(place, kind.projection), on_wall, 0U, own, all, placed);
+                rows.outlined(search, laid, laid.drawn(place, wall, object, 0U, grid.period), with<&Unit_place::projection>(place, kind.projection), on_wall, own, all, placed);
             };
             frame.holds(middle_of) ? written() : void();
         };
@@ -338,7 +331,6 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                                                 laid.drawn(place, wall, object, 0U, grid.period),
                                                 place,
                                                 {wedge.middle, half_extent, wedge.axis, joint, own.rings.kind(ring, voussoir, voussoirs)},
-                                                index + 1U,
                                                 wedge.count,
                                                 wedge.count,
                                                 corner)
@@ -346,27 +338,15 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
             };
             each(Steps<4096U>(voussoirs), [&](const uint voussoir) { each(Steps<64U>(own.rings.bricks(ring, voussoir)), [&](const uint brick) { listed(voussoir, brick); }); });
         });
-        const float2 period_of = index < shared ? grid.tile.period : float2(0.0F);
         const auto lined = [&](const uint copy) {
-            const int2 way = int2(int(copy % 3U), int(copy / 3U)) - 1;
-            const Zone_cut there = cut(zoned(index, middle + float2(way) * period_of));
-            const material_zone around = there.rings.zone;
-            const auto line = [&](const bool inside, const uint corners, const auto corner) {
-                const Unit_place place{.address = int3(int(inside), int(around.panel), material_leaf_line)};
-                rows.outlined(search, laid, {}, place, {float2(around.place), float2(0.0F), float2(1.0F, 0.0F), float2(0.0F), 0U}, index + 1U, corners, corners, corner);
-            };
-            const auto written = [&] {
-                const Zone_line back{there.rings, 0.5F * laid.gaps().x};
-                const auto soffit = [&](const uint next) {
-                    const uint side = around.sides() - 1U - next % around.sides();
-                    return float3(around.along_side(side, 1.0F).place, -around.corner(side).z);
-                };
-                line(false, back.count(), [&](const uint next) { return back.corner(next); });
-                around.closed != 0U && around.jamb <= 0.0F ? line(true, around.sides(), inset_corners(soffit, around.sides(), laid.gaps().xx)) : void();
-            };
-            metal::any(way != 0 && period_of <= 0.0F) ? void() : written();
+            const float2 step = float2(int2(int(copy % 3U), int(copy / 3U)) - 1) * grid.tile.period;
+            const Zone_line line{cut(zoned(index, middle + step)).rings, 0.5F * laid.gaps().x};
+            const Unit_place place{.address = int3(int(copy), int(index), material_leaf_line)};
+            rows.outlined(search, laid, {}, place, {float2(line.rings.zone.place), float2(0.0F), float2(1.0F, 0.0F), float2(0.0F), 0U}, line.count(), line.count(), [&](const uint next) {
+                return line.corner(next);
+            });
         };
-        each(Steps<9U>(!stands || metal::any(frame.square != 0) ? 0U : metal::any(period_of > 0.0F) ? 9U : 1U), [&](const uint copy) { lined((copy + (metal::any(period_of > 0.0F) ? 0U : 4U)) % 9U); });
+        each(Steps<9U>(!stands || metal::any(frame.square != 0) ? 0U : index < shared && metal::any(grid.tile.period > 0.0F) ? 9U : 1U), [&](const uint copy) { lined((copy + 4U) % 9U); });
     });
 }
 
@@ -375,9 +355,17 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     const auto rounded = [&](const uint index, const bool found) { return found || laid.bond.tiling.outlines.first[index].ring > 0.0F; };
     const bool rounds = fold(Steps<field_rows_limit>(laid.bond.tiling.outlines.count), false, rounded);
     const bool aslant = laid.angle != 0.0F || !laid.coursed();
+    const auto enclosing = [](const material_zone_rows zones) {
+        return fold(Steps<field_rows_limit>(zones.count), false, [&](const uint index, const bool found) {
+            return found || (zones.first[index].closed != 0U && zones.first[index].span > 0.0F && zones.first[index].jamb <= 0.0F);
+        });
+    };
     const bool zoned = laid.zones.count + wall.zones.count > 0U;
     const bool loose = wall.edges.count > 0U || zoned || (aslant && metal::any(ended)) || (!laid.coursed() && rounds);
-    return !laid.divided() ? material_unit_listing_undivided : loose ? material_unit_listing_loose : material_unit_listing_whole;
+    return !laid.divided()                                  ? material_unit_listing_undivided
+           : enclosing(laid.zones) || enclosing(wall.zones) ? material_unit_listing_enclosed
+           : loose                                          ? material_unit_listing_loose
+                                                            : material_unit_listing_whole;
 }
 
 [[gnu::always_inline]] static inline auto repeat_of(const material_units laid) -> float2 {
@@ -439,11 +427,6 @@ MATERIAL_STAGE(material_shade_variation);
     const Search_frame frame = Search_frame::of(search, grid_position());
     const Unit_rows rows{totals, units, corners};
     const uint drawer = laid.named(site.object, 0U);
-    const bool front = search.across == 0U && search.up == 1U;
-    laid.coursed() ? bond_listed(laid, wall, drawer, 0U, period, search, frame, rows) : outlines_listed(laid, wall, drawer, period, search, frame, rows);
-    each(Steps<field_rows_limit>(laid.coursed() && front ? laid.zones.count + wall.zones.count : 0U), [&](const uint index) {
-        const material_zone zone = index < laid.zones.count ? laid.zones.first[index] : wall.zones.first[index - laid.zones.count];
-        zone.panel != 0U && zone.sides() > 0U ? bond_listed(laid, wall, drawer, index + 1U, period, search, frame, rows) : void();
-    });
+    laid.coursed() ? bond_listed(laid, wall, drawer, period, search, frame, rows) : outlines_listed(laid, wall, drawer, period, search, frame, rows);
     zones_listed(laid, wall, drawer, period, search, frame, rows);
 }
