@@ -87,7 +87,10 @@ internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, L
         (int start, int end) = Flow.Range;
         int focus = TextSelection.Clamp(Flow.Text, Flow.Focus);
         Option<TextGeometry> slice = Slices.Find(held => focus >= held.Start && focus <= held.End);
-        (int low, int high) = slice.Map(static held => (held.Start, held.End)).IfNone(() => TextBoundaries.ParagraphAt(Flow.Text, focus));
+        (int low, int high) = slice.Map(static held => (held.Start, held.End)).IfNone(() => TextBoundaries.ParagraphAt(Flow.Text, focus) switch {
+            var (start, end) when end > start && Breaks(end - 1) => (start, end - 1),
+            var line => line,
+        });
         Option<(TextGeometry Text, TextCaret Caret)> caret = slice.Map(held => (held, held.CaretAt(focus, Flow.Affinity)));
         bool sideways = direction is not (CaretDirection.Up or CaretDirection.Down);
         bool forward = direction is CaretDirection.Forward or CaretDirection.Down
@@ -118,8 +121,10 @@ internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, L
 
         (int, CaretAffinity) Crossed()
             => forward
-                ? high < Flow.Length ? (high + 1, CaretAffinity.Leading) : (high, CaretAffinity.Trailing)
-                : (int.Max(0, low - 1), CaretAffinity.Leading);
+                ? high < Flow.Length ? (high + (Breaks(high) ? 2 : 1), CaretAffinity.Leading) : (high, CaretAffinity.Trailing)
+                : (int.Max(0, low - (low > 1 && Breaks(low - 2) ? 2 : 1)), CaretAffinity.Leading);
+
+        bool Breaks(int offset) => Flow.Text.AsSpan(offset).StartsWith("\r\n", StringComparison.Ordinal);
     }
 }
 

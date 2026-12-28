@@ -201,6 +201,22 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
                select (Places: places with { Gain = places.Gain with { Value = places.Gain.Value * given.Members } }, given.Shape)).As()
            select new PointPopulation(elements, clusters);
 
+    // --- [FIELDS]
+
+    [Description("Whole picture, and the part of it that is drawn")]
+    private (PixelExtent Extent, UnitRect Part) Whole
+        => Window.Map(held => (held.Extent, new UnitRect(
+            UnitPoint.Clamped(new Vector2(held.Origin.X, held.Origin.Y) / held.Extent.Point(Vector2.One)),
+            UnitPoint.Clamped((new Vector2(held.Origin.X, held.Origin.Y) + Extent.Point(Vector2.One)) / held.Extent.Point(Vector2.One))))).IfNone((Extent, UnitRect.Unit));
+
+    [Description("Numbers of a field over this picture, as many as its pixels or fewer")]
+    internal Picture Drawn(Field numbers, double seconds = 0d, Option<PixelExtent> extent = default)
+        => new Picture.Pattern(extent.IfNone(Extent), numbers) { Whole = Some(Whole), Seconds = seconds, Stated = new PixelContent.Values() };
+
+    [Description("Colors of a field over this picture")]
+    internal Picture Painted(Field colors, double seconds = 0d)
+        => new Picture.Pattern(Extent, colors) { Whole = Some(Whole), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
+
     // --- [LAYERS]
 
     internal Picture Field(ProceduralField field) => new Picture.Generated(Extent, field);

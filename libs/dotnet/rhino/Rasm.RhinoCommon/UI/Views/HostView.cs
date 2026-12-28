@@ -208,8 +208,8 @@ public sealed record RowScope(Type Identity, Option<RhinoDoc> Document) {
 
     public IO<StateSource<T>> Over<T>(StateSource<T> source) where T : notnull
         => Mode switch {
-            CommitMode.Deferred => Held.Opened(StateSource.Deferred(source)),
-            CommitMode.Revertible => Held.Opened(StateSource.Revertible(source)),
+            CommitMode.Deferred => Held.Opened(source.Deferred()),
+            CommitMode.Revertible => Held.Opened(source.Revertible()),
             CommitMode.Immediate => IO.pure(source),
         };
 }

@@ -318,7 +318,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                    .Map(moved => (State: (IEffect)moved, held.Input, Context: held.Context with { Stream = Of.Stream }))),
            }
            from found in state.Idle ? Option<EffectResult>.None
-               : StateLimits.Admitted(state).MapFail(error => Fault.Of(ImagingReason.Range, Kind.Key, inner: error)).Bind(admitted => admitted.Pass(input, drawing))
+               : Domain.Admitted(state).MapFail(error => Fault.Of(ImagingReason.Range, Kind.Key, inner: error)).Bind(admitted => admitted.Pass(input, drawing))
            from step in found.Traverse(result => (result.Joined(input, this, drawing), result.Followed(input, this, drawing)).Apply((mixed, moved) => new EffectStep(
                this, input, result,
                ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is Picture.Point { Transform.Statistics.IsEmpty: true })

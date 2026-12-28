@@ -233,7 +233,7 @@ internal sealed record Workspace(
             CompareSide.Plain => Picture.Frame.IsSome,
             CompareSide.Prior => Picture.RegisteredPrevious.IsSome,
             CompareSide.Look look => Picture.Frame.IsSome && Looks.FindStack(look.Id).IsSome,
-            CompareSide.Model model => Picture.LiveViewport == Some(model.Viewport),
+            CompareSide.Model model => Picture.Viewer.Exists(viewer => viewer.Viewport == model.Viewport),
             CompareSide.Channel channel => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == channel.Source)),
         };
 
@@ -345,7 +345,7 @@ internal sealed record Workspace(
         => Of(doc).Read.Bind(static found => IO.lift(found.Head.ToFin(Fault.Of(FinishingReason.Missing, nameof(Workspace)))));
 
     internal static StateSource<Workspace> Mounted(RhinoDoc doc) {
-        StateSource<Workspace> state = StateSource.Join(Of(doc), Lights.State(doc),
+        StateSource<Workspace> state = StateSource.Join(Of(doc), SceneLighting.State(doc),
             static (workspace, lights) => workspace with { SceneLights = lights }, static workspace => (workspace with { SceneLights = [] }, workspace.SceneLights));
         return state.Displayed(DeliveryReading.Displayed) with {
             Changed = Source.merge(state.Changed, DeliveryReading.Changed(doc)),

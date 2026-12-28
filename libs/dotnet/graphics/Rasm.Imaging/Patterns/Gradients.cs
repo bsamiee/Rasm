@@ -5,11 +5,19 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Patterns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public enum GradientKind {
+    Linear,
+    Radial,
+    [Description("Around the center, from the left counterclockwise")] Angular,
+    Box,
+}
 
 public sealed record GradientFill(
     GradientKind Kind,
@@ -22,8 +30,19 @@ public sealed record GradientFill(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from sized in Fault.Unless(Width > 0f && Height > 0f, ImagingReason.Range, (Width, Height))
-           from colors in RampTable.Of(Colors, context.Working, offset: 0.5f, count: 4096)
-           select Some(context.Layer(new ProceduralField.RampGradient(colors, context.Encoding, Kind, context.Frame(Placement), new Vector2(Width, Height))));
+           from colors in FieldAnswer.Of(Kind is GradientKind.Angular ? Colors.Reversed() : Colors)
+           let field = Kind switch {
+               GradientKind.Linear => Placement.Way(context.Canvas, Vector2.UnitX * -(float)Width, Vector2.UnitX * Width),
+               GradientKind.Radial when Width == Height => Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitX * Width, field_ramp_shape.radial),
+               GradientKind.Radial => Across(context).Combined(field_operation.length, Up(context), field_lane.y, field_lane.y),
+               GradientKind.Angular => Placement.Way(context.Canvas, Vector2.Zero, -Vector2.UnitX, field_ramp_shape.conic),
+               GradientKind.Box => Across(context).Combined(field_operation.apart, 0f, field_lane.y).Combined(field_operation.greatest, Up(context).Combined(field_operation.apart, 0f, field_lane.y)),
+           }
+           select Some<EffectResult>(new EffectResult.Layer(context.Painted(field.Through(colors, field_lane.y))));
+
+    private Field Across(EffectContext context) => Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitX * Width);
+
+    private Field Up(EffectContext context) => Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitY * Height);
 }
 
 public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft) : IEffect<CornerGradient> {
@@ -34,14 +53,23 @@ public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unico
     [Description("Share of quintic easing in the blend between corners")]
     public Fraction Ease { get; init; } = Fraction.MaxValue;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Some(context.Layer(new ProceduralField.CornerColors(TopLeft, TopRight, BottomRight, BottomLeft, (float)Ease, context.Encoding)));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        Field across = Field.Of(new field_ramp { basis = field_basis.frame, end = Vector3.UnitX });
+        Field down = Field.Of(new field_ramp { basis = field_basis.frame, end = Vector3.UnitY });
+        return Some<EffectResult>(new EffectResult.Layer(context.Painted(
+            across.Through(Between(TopLeft, TopRight)).Combined(field_operation.over, across.Through(Between(BottomLeft, BottomRight)), within: down.Through(FieldAnswer.Curved(Eased))))));
+
+        FieldAnswer Between(Unicolour from, Unicolour to)
+            => new(FieldAnswer.Curved(Eased).Knots.Map(knot => knot with { value = Vector4.Lerp(FieldAnswer.Light(from), FieldAnswer.Light(to), knot.value.X) }).Strict());
+
+        float Eased(float share) => float.Lerp(share, share * share * share * (10f + share * (6f * share - 15f)), (float)Ease);
+    }
 }
 
 public sealed record ColorPoint(UnitPoint Position, Unicolour Color) {
     public Vector2 Drift { get; init; }
 
-    internal Vector4 At(double seconds) => new(Reflect(Position.Vector.X + Drift.X * seconds), Reflect(Position.Vector.Y + Drift.Y * seconds), 0f, 0f);
+    internal Vector2 At(double seconds) => new(Reflect(Position.Vector.X + Drift.X * seconds), Reflect(Position.Vector.Y + Drift.Y * seconds));
 
     private static float Reflect(double phase) => (float)double.Abs(double.Ieee754Remainder(phase, 2d));
 }
@@ -65,19 +93,11 @@ public sealed record ColorField(Seq<ColorPoint> Points,
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from values in Fault.Unless(!Points.IsEmpty && Falloff >= 0f && float.IsFinite(Falloff) && float.IsFinite(Grain) && Grain >= 0f
-                && Points.ForAll(static point => float.IsFinite(point.Drift.X) && float.IsFinite(point.Drift.Y)), ImagingReason.Range, (Points.Count, Falloff, Grain))
+                && Points.ForAll(static point => float.IsFinite(point.Drift.X) && float.IsFinite(point.Drift.Y)), ImagingReason.Range, (Falloff, Grain))
            let time = Clock.At(context).Held.TotalSeconds
-           let hue = Points.OrderByDescending(static point => point.Color.Oklch.C * point.Color.Alpha.A).First().Color.Oklch.H is var lead && double.IsFinite(lead) ? lead : 0d
-           from points in Picture.Table([.. Points.Bind(point => {
-               Oklch color = point.Color.Oklch;
-               double angle = double.IsFinite(color.H) ? color.H : hue;
-               float turn = (float)double.DegreesToRadians(double.Ieee754Remainder(angle - hue, 360d));
-               return Seq(point.At(time), new Vector4((float)color.L, (float)color.C, turn, (float)point.Color.Alpha.A));
-           })])
-           let encoding = new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()).To(context.Encoding)
            select Some(context.Layer(
-               new ProceduralField.ColorFieldLayer(points, Falloff, Grain, (float)double.DegreesToRadians(hue), context.Seeded(Seed)),
-               layer => new Picture.Point(layer, encoding)));
+               new ProceduralField.ColorFieldLayer(Points.Map(point => (point.At(time), Gamut.StandardRgb.Linear(point.Color))).Strict(), Falloff, Grain, context.Seeded(Seed)) { Window = context.Window },
+               layer => layer.Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

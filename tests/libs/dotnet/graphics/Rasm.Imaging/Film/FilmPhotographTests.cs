@@ -5,6 +5,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
 using Xunit;
@@ -52,17 +53,17 @@ public sealed class FilmPhotographTests {
         Shot shot = new(Rate, static number => (UInt128)number, (number, size) => size.Match<(Picture, EffectContext)>(
             Some: extent => (small[number], s_scene with { Extent = extent }), None: () => (s_frames[number], part)));
 
-        Option<Picture> heat = Run(Graph(film, s_frames[120], part with { Shot = shot }).Root).Heat;
+        Option<Picture> heat = Heat(Graph(film, s_frames[120], part with { Shot = shot }).Root);
 
         Assert.Same(small[100], heat.Map(Scene).IfNone(s_frames[0]));
-        Assert.True(Run(Graph(film, s_frames[120], part with { Shot = new Shot(Rate, static number => (UInt128)number, (_, _) => (s_frames[120], part)) }).Root).Heat.IsNone);
+        Assert.True(Heat(Graph(film, s_frames[120], part with { Shot = new Shot(Rate, static number => (UInt128)number, (_, _) => (s_frames[120], part)) }).Root).IsNone);
     }
 
-    private static FilmRun Run(Picture picture)
+    private static Option<Picture> Heat(Picture picture)
         => picture switch {
-            Picture.Filtered { Filter: ImageFilter.Photographed { Run: var run } } => run,
-            Picture.Filtered { Filter: ImageFilter.Burned { Run: var run } } => run,
-            Picture.InputPass pass => Run(pass.Input),
+            Picture.Filtered { Filter: ImageFilter.Photographed { Held: var held } } => held.Find(film_role.heat),
+            Picture.Filtered { Filter: ImageFilter.Burned { Held: var held } } => held.Find(imaging_film_burn_role.heat),
+            Picture.InputPass pass => Heat(pass.Input),
             _ => throw new InvalidOperationException($"{picture.GetType().Name} leads to no film"),
         };
 

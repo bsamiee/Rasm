@@ -15,7 +15,6 @@ public sealed record SectionMaterial {
         => (Name, Fills, Source, Code) = (name, fills, source, code);
 
     public string Name { get; init; }
-    [Description("Number or letters the standard lists the material under")]
     public Option<string> Code { get; }
     public Option<Clause> Source { get; }
     public Seq<(Option<DrawingScale> Above, HatchFill Fill)> Fills { get; }
@@ -53,7 +52,7 @@ public sealed record SectionMaterial {
         return Filled(fill, edge, outline.Map(at => (style.Scale.ToPaper(at.X), style.Scale.ToPaper(at.Y))).Strict(), style) with { Key = [Key(style)] };
     }
 
-    [Description("Name of this material with its sample for a legend, as a cut area states it. Where no fill is drawn at the scale, the finest one is shown")]
+    [Description("Name of this material with its sample for a legend, as a cut area states it. Without a fill at the scale it shows the finest")]
     public (string Name, DrawingMarks Sample) Key(StyleMetrics style) {
         (Option<HatchFill> fill, StrokeStyle edge, _) = Poche(style);
         return (Name, Filled(fill || Fills.Last.Map(row => row.Fill.At(style.Scale, style.Lines.Stroke(LineRole.Hatching).Width)), edge, style.Swatch.Outline, style));
@@ -123,7 +122,6 @@ public sealed record SectionMaterial {
     public static readonly SectionMaterial NcsSand = OfNcs("sand", "31 20 00", 100, Stippled(28, (2, 5), (7, 19), (10, 9), (13, 25), (17, 2), (19, 15), (24, 21), (26, 10)));
     public static readonly SectionMaterial NcsAsphalt = OfNcs("asphalt, section", "32 10 00", 100, Ruled(0, 4, (0, [])));
 
-    [Description("Materials of the US National CAD Standard, by MasterFormat number")]
     public static Seq<SectionMaterial> Ncs { get; } = [
         NcsConcrete, NcsLightweightConcrete, NcsGrout, NcsBrick, NcsConcreteMasonryUnit, NcsRammedEarth, NcsAshlarStone, NcsRubbleStone, NcsSteel, NcsBronze, NcsSheetMetal, NcsWoodBlocking,
         NcsWoodFraming, NcsBlanketInsulation, NcsBoardInsulation, NcsUndisturbedEarth, NcsCompactedFill, NcsSand, NcsAsphalt,
@@ -160,7 +158,6 @@ public sealed record SectionMaterial {
         (2, 2, 8, 8), (6, 2, 12, 8), (10, 2, 16, 8), (18, 18, 24, 24), (22, 18, 28, 24), (26, 18, 32, 24)));
     public static readonly SectionMaterial DinInsulation = OfDin("SN55", "Dämmstoff", HatchFill.Spanning.Quilt);
 
-    [Description("Materials of DIN ISO 128-50, Annex NB, by their letters")]
     public static Seq<SectionMaterial> Din { get; } = [
         DinGeneral, DinNatural, DinPlastic, DinAlloySteel, DinCastIron, DinSand, DinClay, DinBrick, DinEngineeringBrick, DinGypsumBoard, DinReinforcedConcrete, DinPlainConcrete,
         DinWatertightConcrete, DinGlass, DinInsulation,

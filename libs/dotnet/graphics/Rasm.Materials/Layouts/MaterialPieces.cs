@@ -114,7 +114,7 @@ public sealed record LayoutWall {
     [Description("""
         Outline of each of its faces with the openings in it, in meters on the wall. Omit for the whole box.
         Faces that meet at a corner stand side by side as the bond runs on, and overlap by what a unit shows on both. It is cut at each face and ordered once.
-        Overlapping outlines are for a list alone, as a bake leaves the strip they share empty
+        In a bake, outlines that overlap are one face
         """)]
     public Seq<ArcPolygon> Outlines { get; init; }
 

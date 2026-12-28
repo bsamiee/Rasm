@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Threading.Channels;
@@ -17,6 +18,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
 
@@ -55,6 +57,7 @@ internal sealed class PictureCache : IDisposable {
         new ConcurrentLruBuilder<(Guid, long, EffectChain, Guid), PictureDifference>().WithCapacity(Capacity).Build();
     private readonly Ref<Option<Owned<(ComparisonPage Page, CancellationToken Token)>>> _active =
         Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
+    private readonly Atom<Option<(DocumentStamp Scene, CameraPose Pose)>> _compared = Atom(Option<(DocumentStamp Scene, CameraPose Pose)>.None);
     private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
     private readonly Channel<Unit> _reading = Channel.CreateBounded<Unit>(1);
     private int _disposed;
@@ -82,11 +85,19 @@ internal sealed class PictureCache : IDisposable {
         => Used(key, () => render().Map(static texture => new Rendered(texture, None)),
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
 
+    [Description("States what a comparison of styles shows now. Its captures of an earlier scene or camera leave, and one that still waits is given up, so the styles keep up with a light that is dragged")]
+    internal IO<Unit> Follow(Option<(DocumentStamp Scene, CameraPose Pose)> compared) => _compared.SwapIO(_ => compared).Map(unit);
+
     internal IO<TextureLease> GetOrCapture(CaptureKey key, Func<IO<TextureLease>> capture)
-        => use(Lease(_captures, key, () => capture().Bind(texture => IO.lift(() => Drop(_captures, old => old.Comparison == key.Comparison
-                && old.Capture.Mode == key.Capture.Mode
-                && old.Appearance.Exists(stale => key.Appearance.Exists(stale.Precedes)))) >> Trim(_captures, texture).Map(texture))
-            .Uninterrupted.OnMainThread, key.Comparison))
+        => use(Lease(_captures, key, () => (
+                from wanted in IO.lift(() => guard<Error>(key.Comparison.IsNone || _compared.Value.ForAll(now => now == (key.Scene, key.Capture.Camera.Pose)),
+                    () => Errors.Cancelled).ToFin())
+                from texture in capture()
+                from dropped in IO.lift(() => Drop(_captures, old => old.Comparison == key.Comparison && old.Capture.Mode == key.Capture.Mode
+                    && (old.Scene != key.Scene || (key.Comparison.IsSome && old.Capture.Camera.Pose != key.Capture.Camera.Pose)
+                        || old.Appearance.Exists(stale => key.Appearance.Exists(stale.Precedes)))))
+                from trimmed in Trim(_captures, texture)
+                select texture).Uninterrupted.OnMainThread, key.Comparison))
             .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
 
     internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, PictureDifference Reach)>> render, Func<TextureLease, PictureDifference, IO<T>> read)
@@ -119,9 +130,9 @@ internal sealed class PictureCache : IDisposable {
         => Displaying(workspace.Document) >> ((!workspace.Walking && !workspace.ShowsResults) ? IO.pure(workspace) :
             toSeq((workspace.ShowsResults ? workspace.Run.AvailablePrints : workspace.Run.Kept).Values).MapM(static kept =>
                 KeptFrames.Metadata(kept, KeptSize.Picture).Map(held => held.Bind(static metadata => metadata.Camera)
-                        .Map(camera => (kept.Entry, new KeptCamera(kept, camera))))
+                        .Map(camera => (kept.Entry, (Source: kept, Camera: camera))))
                     | @catch(static error => !error.Is(Errors.Cancelled),
-                        static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, KeptCamera)>.None)))
+                        static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, (KeptGeneration Source, CameraView Camera))>.None)))
             .Map(found => workspace with { Picture = workspace.Picture with { Prints = toHashMap(found.Somes()) } }));
 
     internal HashMap<Guid, PictureDifference> Reaches(Guid source, long revision, EffectChain stack)

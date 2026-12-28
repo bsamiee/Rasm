@@ -142,19 +142,20 @@ public closed record CoverageSource {
 
     internal Fin<Option<Picture>> Plane(Picture input, EffectContext context)
         => this switch {
-            Ramp { Along: var along } => Ramped(along, context).Map(static plane => Some(plane)),
+            Ramp { Along: var along } => Some(context.Drawn(FieldPlacement.Default
+                .Way(context.Canvas, DistanceField.Point(context.Canvas, along.From), DistanceField.Point(context.Canvas, along.To)).Through(FieldAnswer.Straight((0f, 0f), (1f, 1f)), field_lane.y))),
             Shape { Region: var region, Feather: var feather } =>
                 from field in region.Field(context.Canvas)
-                from plane in Regioned(new DistanceField.Inverted(field), feather, context)
-                select Some(plane),
+                from inside in new DistanceField.Inverted(field).Drawn(FieldPlacement.Default, context.Canvas)
+                select Some(context.Drawn(inside.Through(FieldAnswer.Straight((0f, 0f), (float.Max(feather, 1f / context.Canvas.ShortSide), 1f))))),
             Clouds clouds =>
-                Coarse(context, frame => new ProceduralField.Noise(clouds.Noise, frame, clouds.Clock.At(context).Held.TotalSeconds, context.Seeded(clouds.Seed)))
-                    .Map(static plane => Some(plane)),
+                PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(extent => Some(context.Drawn(
+                    clouds.Noise.Share(context.Seeded(clouds.Seed), FieldPlacement.Default.Laid(context.Canvas)), clouds.Clock.At(context).Held.TotalSeconds, extent))),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
                 from placed in context.Scattered(input, elements, clock.At(context).Held)
                 from white in RampTable.From([Vector4.One])
                 select Some(context.Field(new ProceduralField.PopulationLayer(new PointPopulation(placed), white) { Softness = softness, Window = context.Window })),
-            Soil { Reach: var reach, Share: var share, Seed: var seed } => Some(context.Field(new ProceduralField.Patches(reach, share, context.Seeded(seed)))),
+            Soil { Reach: var reach, Share: var share, Seed: var seed } => Some(context.Drawn(new Patches(reach, share).Drawn(context.Seeded(seed)))),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(
                 new Picture.Filtered(Picture.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Sampling.Linear)),
                 context.Working.Luminance, 0f, 1f))),
@@ -203,20 +204,6 @@ public closed record CoverageSource {
 
     private static Picture KeyedColor((Picture Pass, ColorEncoding Encoding) source, HueRange range)
         => new Picture.Masked(source.Pass.Converted(source.Encoding, ColorEncoding.Linear(source.Encoding.Gamut)), range.Selection(GradingStyle.Linear, source.Encoding.Gamut));
-
-    private static Fin<Picture> Coarse(EffectContext context, Func<Matrix3x2, ProceduralField> field)
-        => PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(Picture (extent) => new Picture.Generated(extent, field(
-            Matrix3x2.CreateScale((float)context.Extent.Width / extent.Width, (float)context.Extent.Height / extent.Height)
-                * context.Frame(FieldPlacement.Default))));
-
-    private static Fin<Picture> Regioned(DistanceField region, float feather, EffectContext context)
-        => Coarse(context, frame => new ProceduralField.Focus(region, frame, float.Max(feather, 1f / context.Canvas.ShortSide), 1, 1f));
-
-    private static Fin<Picture> Ramped(UnitLine along, EffectContext context) {
-        Vector2 start = DistanceField.Point(context.Canvas, along.From);
-        Vector2 run = DistanceField.Point(context.Canvas, along.To) - start;
-        return Regioned(DistanceField.HalfPlane(context.Canvas, start, Angle.FromRadians(double.Atan2(run.Y, run.X))), run.Length(), context);
-    }
 
     private static Picture Keyed(Picture picture, MaskKey key) => new Picture.Masked(picture, [new Mask(MaskOperation.Multiply, key, None, Inverted: false)]);
 

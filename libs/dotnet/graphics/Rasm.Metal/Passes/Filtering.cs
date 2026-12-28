@@ -66,10 +66,9 @@ internal static class Filtering {
                 static source => source.Transposed),
             ImageFilter.CumulativeSum sum => Pass(target => IO.lift(Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis)).Bind(_ =>
                 Answered(target, imaging_measurement_role.sums, new imaging_running_sum { upright = (uint)sum.Axis, exclusive = sum.Exclusive.Flag }))),
-            ImageFilter.Photographed film => Pass(target => Films.Photographed(target, film)),
+            ImageFilter.Photographed film => Pass(target => Films.Photographed(target, film), source => film.Wanted is film_role.heat ? Films.Cells : source),
             ImageFilter.Worn film => Pass(target => Films.Worn(target, film)),
-            ImageFilter.Burned burned => Pass(target => Films.Burned(target, burned)),
-            ImageFilter.Heated { Film: var film } => Pass(target => Films.Heated(target, film), static _ => Films.Cells),
+            ImageFilter.Burned film => Pass(target => Films.Burned(target, film), source => film.Wanted is imaging_film_burn_role.heat ? Films.Cells : source),
             ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured)),
             ImageFilter.NormalScores => Pass(static target => Answered(target, imaging_measurement_role.scores)),
             ImageFilter.Residual residual => Pass(target =>

@@ -49,7 +49,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
     internal Option<ViewportComparison> Back => Editing.Map(_ => this with { Editing = None, Filling = None });
 
-    internal bool Stands(Workspace workspace) => workspace.Picture.LiveViewport == Some(ViewportId);
+    internal bool Stands(Workspace workspace) => workspace.Picture.Viewer.Exists(viewer => viewer.Viewport == ViewportId);
 
     internal Option<ComparisonPage> Comparison => Session.Map(id => new ComparisonPage(id, Page));
 

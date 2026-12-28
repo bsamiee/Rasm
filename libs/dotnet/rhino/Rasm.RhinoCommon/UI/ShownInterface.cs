@@ -15,7 +15,6 @@ using Rasm.Skia.Sessions;
 using Rhino;
 using Rhino.Display;
 using SkiaSharp;
-using static Rasm.Editing.Store;
 
 namespace Rasm.RhinoCommon.UI;
 
@@ -47,7 +46,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     private static IO<ShownInterface<TState>> Acquired(PanelDefinition<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => from control in use(() => new InterfaceControl(declared.Clock, ViewportPaneHost.InterceptsKey(doc)))
            from view in atomIO(Option<PanelView>.None)
-           from store in Scoped(state, RhinoQuantities.Of(doc))
+           from store in use(state.Open(RhinoQuantities.Of(doc)))
            from model in new WidgetDefinition<TState>(declared.Model) { Clock = declared.Clock, InViewport = declared.InViewport }
                .Show(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc) }.Where(view => declared.Viewports(view.View))) {
                    Drafted = draft => declared.Drafted(doc, draft),

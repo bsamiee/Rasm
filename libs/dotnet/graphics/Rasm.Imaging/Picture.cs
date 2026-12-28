@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -56,6 +58,27 @@ public closed class Picture : KernelResource {
     public sealed class Generated(PixelExtent extent, ProceduralField procedure) : Picture {
         public PixelExtent Extent { get; } = extent;
         public ProceduralField Field { get; } = procedure;
+    }
+
+    [Description("A field over a picture of any size, its numbers as they stand and none held between 0 and 1")]
+    public sealed class Pattern(PixelExtent extent, Field field) : Picture {
+        public PixelExtent Extent { get; } = extent;
+        public Field Field { get; } = field;
+
+        [Description("Larger picture this one shows a part of, and that part")]
+        public Option<(PixelExtent Extent, UnitRect Part)> Whole { get; init; }
+
+        [Description("Sides of the whole that meet, so that a pattern closes there")]
+        public (bool Across, bool Down) Closed { get; init; }
+
+        [Description("Moment its moving fields are read at")]
+        public double Seconds { get; init; }
+
+        [Description("Time they are seen moving, over which they are averaged")]
+        public double Shutter { get; init; }
+
+        [Description("What its numbers are. Colors of a field are linear Rec.709 light times their alpha")]
+        public PixelContent Stated { get; init; } = s_light;
     }
 
     public sealed class Convolved(Picture input, Picture spread, WrapMode border) : InputPass(input) {
@@ -114,6 +137,7 @@ public closed class Picture : KernelResource {
 
     private static readonly PixelContent s_values = new PixelContent.Values();
     private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Associated);
+    private static readonly PixelContent s_light = new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.LinearSrgb));
 
     // --- [CONTENT]
 
@@ -171,12 +195,15 @@ public closed class Picture : KernelResource {
                 _ => s_values,
             },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
-                or ProceduralField.Normals or ProceduralField.NoiseMask
+                or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Shading { Counts: true } ? s_values : s_colors,
+            Pattern pattern => pattern.Stated,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
-            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Heated or ImageFilter.Defects or ImageFilter.Repair { Evidence: true } } => s_values,
+            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Burned { Wanted: imaging_film_burn_role.heat } or ImageFilter.Defects or ImageFilter.Repair { Evidence: true } } => s_values,
             Masked => s_values,
-            Filtered { Filter: ImageFilter.Photographed film } => new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(film.Working))),
+            Filtered { Filter: ImageFilter.Photographed { Wanted: film_role.transmitted or film_role.projected or film_role.picture, Working: var working } } =>
+                new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(working))),
+            Filtered { Filter: ImageFilter.Photographed } => s_values,
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };

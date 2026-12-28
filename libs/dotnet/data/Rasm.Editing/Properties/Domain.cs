@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq.Expressions;
-using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
 using PolyType.Abstractions;
 using Rasm.Editing.Quantities;
@@ -17,6 +16,8 @@ public interface IDomains {
     internal Option<string> Title => None;
 
     internal Option<Domain<T>> Ruled<T>(Key key) where T : notnull;
+
+    internal Seq<T> Choices<T>() where T : notnull => [];
 }
 
 public interface IDomains<TSelf> : IDomains where TSelf : notnull, IDomains<TSelf> {
@@ -25,25 +26,22 @@ public interface IDomains<TSelf> : IDomains where TSelf : notnull, IDomains<TSel
     private static FrozenDictionary<Key, DomainRule<TSelf>> Rules { get; } =
         TSelf.Domains.AsEnumerable().DistinctBy(static rule => rule.Key).ToFrozenDictionary(static rule => rule.Key);
 
-    internal static Option<Domain<T>> Stated<T>(IDomains<TSelf> held, Key key) where T : notnull
-        => held is TSelf self && Rules.TryGetValue(key, out DomainRule<TSelf>? rule) && rule is DomainRule<TSelf, T> typed ? Some(typed.Domain(self)) : None;
-
-    Option<Domain<T>> IDomains.Ruled<T>(Key key) => Stated<T>(this, key);
+    Option<Domain<T>> IDomains.Ruled<T>(Key key)
+        => this is TSelf self && Rules.TryGetValue(key, out DomainRule<TSelf>? rule) && rule is DomainRule<TSelf, T> typed ? Some(typed.Domain(self)) : None;
 }
 
-[Description("A type people pick a value of by name and then change. A member that holds one offers its named values, with the settings of the one in use below them")]
+[Description("A type people pick a value of by name and then change. A member that holds one, or may hold one, offers its named values with the settings of the one in use below them")]
 public interface INamedValues<TSelf> : IDomains<TSelf> where TSelf : notnull, INamedValues<TSelf> {
     public static abstract Seq<(string Name, TSelf Value)> NamedValues { get; }
 
-    private static bool Worded { get; } = typeof(TSelf).GetMethod(nameof(ToString), [])?.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false) is false;
+    [Description("Name of a value that goes before the one it is offered by, as of a part that does nothing")]
+    public static virtual Option<string> Described(TSelf value) => None;
 
     Option<string> IDomains.Title
-        => TSelf.NamedValues.Find(named => named.Value.Equals(this)).Map(static named => named.Name) || Some(Worded ? $"{this}" : StateShape.Worded(typeof(TSelf).Name));
+        => this is TSelf held ? TSelf.Described(held) || TSelf.NamedValues.Find(named => named.Value.Equals(held)).Map(static named => named.Name) : None;
 
-    Option<Domain<T>> IDomains.Ruled<T>(Key key)
-        => key is Key.Path { Segments.IsEmpty: true } && this is T held
-            ? Some<Domain<T>>(new Domain<T>.Offered(TSelf.NamedValues.Choose(static named => named.Value is T value ? Some(value) : None).Add(held).Distinct()))
-            : IDomains<TSelf>.Stated<T>(this, key);
+    Seq<T> IDomains.Choices<T>()
+        => toSeq((Seq<object>(Option<TSelf>.None) + TSelf.NamedValues.Bind(static named => Seq<object>(named.Value, Some(named.Value)))).OfType<T>());
 }
 
 public closed record Domain<T> where T : notnull {
@@ -51,7 +49,10 @@ public closed record Domain<T> where T : notnull {
 
     public sealed record Measured(Scale Scale) : Domain<T>;
 
-    public sealed record Offered(Seq<T> Items) : Domain<T>;
+    public sealed record Offered(Seq<T> Items) : Domain<T> {
+        [Description("Takes any other value as well, where the items are values to start from")]
+        public bool Open { get; init; }
+    }
 
     public sealed record Text(TextRules Rules) : Domain<T>;
 
@@ -212,6 +213,7 @@ public closed record Domain<T> where T : notnull {
                 .Map(number => (Number: number, Stop: scale.Nearest(number)))
                 .Map(held => (held.Stop.At.Equals(held.Number) ? value : Numbered(Some(value), held.Stop.At).Bind(static made => made.ToOption()).IfNone(value), held.Stop.Refusal))
                 .IfNone((value, Option<Error>.None)),
+            Offered { Open: true } => (value, None),
             Offered { Items: var items } => (value, items.Exists(item => item.Equals(value) || (item is IDriven held && held.Same(value)))
                 ? None : Some<Error>(Fault.Of(EditingReason.Missing, value))),
             Text { Rules.Length: var limit } when value is string text => limit.Filter(most => text.Length > most)
@@ -232,7 +234,7 @@ public closed record Domain<T> where T : notnull {
         => this switch {
             Any => new Domain<TOther>.Any(),
             Measured { Scale: var scale } => new Domain<TOther>.Measured(scale),
-            Offered { Items: var items } => new Domain<TOther>.Offered(items.Map(item).Strict()),
+            Offered { Items: var items, Open: var open } => new Domain<TOther>.Offered(items.Map(item).Strict()) { Open = open },
             Text { Rules: var rules } => new Domain<TOther>.Text(rules),
             File { Rules: var rules } => new Domain<TOther>.File(rules),
         };
@@ -300,7 +302,7 @@ internal sealed record DomainRule<TState, T>(Key Key, Func<TState, Domain<T>> Do
 file sealed record Held<TState>(Property<TState> Property, TState State) : IShapeReader<Seq<Error>> where TState : notnull {
     public Seq<Error> Read<T>() where T : notnull
         => Property is Property<TState, T> typed
-            ? typed.Read(State).Map(value => StateLimits.Refusals(typed.Domain(State), value)).IfNone([])
+            ? typed.Read(State).Map(value => Domain.Refusals(typed.Domain(State), value)).IfNone([])
                 .Map<Error>(refusal => Fault.Of(EditingReason.Range, Property.Key, inner: refusal))
             : [];
 }
@@ -308,7 +310,7 @@ file sealed record Held<TState>(Property<TState> Property, TState State) : IShap
 file sealed record Within<TOuter>(TOuter Outer, Option<Scale> Measure) : IShapeReader<Seq<Error>> where TOuter : notnull {
     public Seq<Error> Read<TInner>() where TInner : notnull
         => (Outer is Option<TInner> held ? held.ToSeq() : StateShape.Collection<TOuter, TInner>().Map(list => list.Items(Outer)).IfNone([]))
-            .Bind(inner => StateLimits.Refusals(Measure.Map<Domain<TInner>>(static scale => new Domain<TInner>.Measured(scale)).IfNone(static () => new Domain<TInner>.Any()), inner));
+            .Bind(inner => Domain.Refusals(Measure.Map<Domain<TInner>>(static scale => new Domain<TInner>.Measured(scale)).IfNone(static () => new Domain<TInner>.Any()), inner));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -320,39 +322,9 @@ public static class Domain {
 
     [Description("A value as numbers and back, or none for a kind without them")]
     public static Option<Numbers<T>> Numbers<T>() where T : notnull => Properties.Numbers<T>.Derived;
-}
 
-public static class DomainRule {
-    public static DomainRule<TState> Of<TState, T>(Key key, Func<TState, Domain<T>> domain) where TState : notnull where T : notnull
-        => new DomainRule<TState, T>(key, domain);
+    // --- [STATES]
 
-    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Domain<T>> domain) where TState : notnull where T : notnull
-        => Of(Property.Keyed(member), domain);
-
-    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Scale> scale) where TState : notnull where T : notnull
-        => Of(member, state => new Domain<T>.Measured(scale(state)));
-
-    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Seq<T>> offered) where TState : notnull where T : notnull
-        => Of(member, state => new Domain<T>.Offered(offered(state)));
-
-    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, Option<T>>> member, Func<TState, Seq<T>> offered) where TState : notnull where T : notnull
-        => Of(member, state => new Domain<Option<T>>.Offered([None, .. offered(state).Map(Some)]));
-
-    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, TextRules> text) where TState : notnull where T : notnull
-        => Of(member, state => new Domain<T>.Text(text(state)));
-
-    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, FileRules> file) where TState : notnull where T : notnull
-        => Of(member, state => new Domain<T>.File(file(state)));
-
-    public static Seq<DomainRule<TState>> Each<TState, TMember, T>(Expression<Func<TState, TMember>> member,
-        Func<TState, Scale> scale, params Seq<Expression<Func<TMember, T>>> channels)
-        where TState : notnull where T : notnull {
-        Key outer = Property.Keyed(member);
-        return channels.Map(channel => Of<TState, T>(Property.Keyed([outer, Property.Keyed(channel)]), state => new Domain<T>.Measured(scale(state))));
-    }
-}
-
-public static class StateLimits {
     [Description("The state itself, or a fault for each of its numbers and texts outside the limits its members state, parts and list entries included")]
     public static Fin<TState> Admitted<TState>(TState state) where TState : notnull
         => Refusals(state) switch {
@@ -371,4 +343,34 @@ public static class StateLimits {
             StateShape.Value or StateShape.Choice or StateShape.Mapping => (domain is Domain<T>.Measured or Domain<T>.Text ? domain.Nearest(value).Refusal
                 : Domain<T>.Number(value).Filter(double.IsNaN).Map<Error>(number => Fault.Of(EditingReason.Range, number))).ToSeq(),
         };
+}
+
+public static class DomainRule {
+    public static DomainRule<TState> Of<TState, T>(Key key, Func<TState, Domain<T>> domain) where TState : notnull where T : notnull
+        => new DomainRule<TState, T>(key, domain);
+
+    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Domain<T>> domain) where TState : notnull where T : notnull
+        => Of(Property.Keyed(member), domain);
+
+    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Scale> scale) where TState : notnull where T : notnull
+        => Of(member, state => new Domain<T>.Measured(scale(state)));
+
+    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Seq<T>> offered) where TState : notnull where T : notnull
+        => Of(member, state => new Domain<T>.Offered(offered(state)) { Open = StateShape.Of<T>().Naming.IsSome });
+
+    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, Option<T>>> member, Func<TState, Seq<T>> offered) where TState : notnull where T : notnull
+        => Of(member, state => new Domain<Option<T>>.Offered([None, .. offered(state).Map(Some)]) { Open = StateShape.Of<T>().Naming.IsSome });
+
+    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, TextRules> text) where TState : notnull where T : notnull
+        => Of(member, state => new Domain<T>.Text(text(state)));
+
+    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, FileRules> file) where TState : notnull where T : notnull
+        => Of(member, state => new Domain<T>.File(file(state)));
+
+    public static Seq<DomainRule<TState>> Each<TState, TMember, T>(Expression<Func<TState, TMember>> member,
+        Func<TState, Scale> scale, params Seq<Expression<Func<TMember, T>>> channels)
+        where TState : notnull where T : notnull {
+        Key outer = Property.Keyed(member);
+        return channels.Map(channel => Of<TState, T>(Property.Keyed([outer, Property.Keyed(channel)]), state => new Domain<T>.Measured(scale(state))));
+    }
 }

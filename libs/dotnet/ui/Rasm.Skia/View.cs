@@ -303,7 +303,7 @@ public sealed record BuildContext(SolvedTheme Theme, Phase Phase, Tier Tier, Qua
             => memory.Recalled(_build, inputs, build);
     }
 
-    public StyleSheet Sheet => Enclosing.Map(static cascade => cascade.Sheet).IfNone(Theme.Sheet);
+    internal StyleSheet Sheet => Enclosing.Map(static cascade => cascade.Sheet).IfNone(Theme.Sheet);
     internal Option<Cascade> Enclosing { get; init; }
     internal Option<Measurement> Scope { get; init; }
     public Option<Seq<Key>> Hovered { get; init; }
@@ -328,6 +328,16 @@ public sealed record BuildContext(SolvedTheme Theme, Phase Phase, Tier Tier, Qua
     [Description("Keeps what a static function made of equal inputs, for as long as the component stays at its place and asks again in each build. One build can ask a function for several inputs")]
     public TValue Remembered<TInputs, TValue>(TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull
         => Scope.Map(scope => scope.Recalled(inputs, build)).IfNone(() => build(inputs));
+
+    [Description("Height a text of this type will take in the width offered, told from its length before it is laid out. An equal width gives the same function")]
+    public Func<string, float> Heights(TypeRole role, float reserved = 0f)
+        => Remembered((Theme.Host.Fonts, Type: Theme.Typed(role), Sample: role == TypeRole.Code ? "0" : "0n", Format.Culture, Width, Reserved: reserved), static given => {
+            SKSize advance = given.Fonts.Layout([given.Sample], given.Type.TextStyle, given.Culture).Size;
+            float columns = float.IsFinite(given.Width) && given.Width > 0f && advance.Width > 0f
+                ? float.Max(1f, (given.Width - given.Reserved) * given.Sample.Length / advance.Width) : float.PositiveInfinity;
+            float height = float.Max(1f, advance.Height);
+            return new Func<string, float>(text => text.Split('\n').Sum(line => float.Max(1f, float.Ceiling(line.Length / columns)) * height));
+        });
 
     public SKSize Measure(View view, Option<SKSize> offered = default) {
         SKSize asked = offered.IfNone(() => new SKSize(Width, Height));

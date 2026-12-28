@@ -31,6 +31,8 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
     internal static Func<MaterialDesign, Seq<UnitLayout>> Of { get; } = memo<MaterialDesign, Seq<UnitLayout>>(static design =>
         design.Controls<material_units>().Map(units => new UnitLayout(design, units)).Filter(static layout => layout.Numbers is ( > 0d, > 0d, _, _)).Strict());
 
+    internal bool IsTurned => Units.Read(Design).Exists(static units => units.angle != 0f);
+
     // --- [SIZES]
 
     private Option<material_division> Outer => _bond.Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row);

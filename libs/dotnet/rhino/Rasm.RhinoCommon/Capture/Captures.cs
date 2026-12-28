@@ -204,7 +204,7 @@ public static class Captures {
             return HostNative.rhino_view_capture_read(&capture, *rows);
         }, view, draft).Bind(images => images.Head.ToFin(Fault.Of(RhinoReason.Missing, subject))).Bind(identity);
 
-    public static unsafe rhino_render_view Viewed(ViewInfo view)
+    private static unsafe rhino_render_view Viewed(ViewInfo view)
         => new() {
             viewport = (ON_Viewport*)Interop.NativeNonConstPointer(view.Viewport),
             blur = (rhino_focal_blur)view.FocalBlurMode,

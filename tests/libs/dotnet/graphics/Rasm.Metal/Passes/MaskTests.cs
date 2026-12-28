@@ -61,9 +61,9 @@ public sealed class MaskTests {
     public void PatchesThatCoverNothingLeaveAnEmptyField() {
         PixelExtent extent = PixelExtent.Validated(17, 9).ThrowIfFail();
 
-        PixelFrame drawn = TestHost.Renderer.Rendered(new Picture.Generated(extent, new ProceduralField.Patches(Reach: 0.05f, Share: 0f, new HashSeed(7, 0, 0))), extent).Run();
+        PixelFrame drawn = TestHost.Renderer.Rendered(new Patches(Reach: 0.05f, Share: 0f).Drawn(new HashSeed(7, 0, 0)).Measured(extent), extent).Run();
 
         Vector4[] texels = [.. drawn.View.Span];
-        Assert.All(texels, static pixel => Assert.Equal(Vector4.UnitW, pixel));
+        Assert.All(texels, static pixel => Assert.Equal(Vector4.Zero, pixel));
     }
 }

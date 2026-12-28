@@ -11,8 +11,10 @@ namespace Rasm.Drafting.Materials;
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class PlantStatus {
-    public static readonly PlantStatus Existing = new("existing", LineType.Continuous, LineWeight.Narrow, LineWeight.Wide, crossed: false, Hedgerow(slanted: true), Publication.Iso11091.At("3.20 and 3.22"));
-    public static readonly PlantStatus Proposed = new("proposed", LineType.Continuous, LineWeight.Wide, LineWeight.Narrow, crossed: true, Hedgerow(slanted: false), Publication.Iso11091.At("3.21 and 3.23"));
+    public static readonly PlantStatus Existing = new(
+        "existing", LineType.Continuous, LineWeight.Narrow, LineWeight.Wide, crossed: false, Hedgerow(slanted: true), Publication.Iso11091.At("3.20 and 3.22"));
+    public static readonly PlantStatus Proposed = new(
+        "proposed", LineType.Continuous, LineWeight.Wide, LineWeight.Narrow, crossed: true, Hedgerow(slanted: false), Publication.Iso11091.At("3.21 and 3.23"));
     public static readonly PlantStatus Removed = new("to be removed", LineType.Dashed, LineWeight.Narrow, LineWeight.Narrow, crossed: false, Hedgerow(slanted: true), Publication.Iso11091.At("3.9"));
 
     public string Name { get; }
@@ -41,7 +43,8 @@ public sealed partial class PlantStatus {
 
 public sealed record PlantSymbol {
     private PlantSymbol(
-        string name, Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> forms, double stemShare, bool stemMeasured = false, bool stemSolid = false)
+        string name, Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> forms,
+        double stemShare, bool stemMeasured = false, bool stemSolid = false)
         => (Name, Forms, StemShare, StemMeasured, StemSolid) = (name, forms, stemShare, stemMeasured, stemSolid);
 
     public string Name { get; }
@@ -100,7 +103,8 @@ public sealed record PlantSymbol {
 
     [MethodShape]
     public static Fin<PlantSymbol> Validated(
-        string name, Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> forms, double stemShare, bool stemMeasured = false, bool stemSolid = false)
+        string name, Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> forms,
+        double stemShare, bool stemMeasured = false, bool stemSolid = false)
         => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, nameof(Name)),
             Fault.Unless(forms.Head.Exists(static row => row.Above.IsNone), DraftingReason.Missing, nameof(Forms)),
             Fault.Unless(forms.Zip(forms.Tail).ForAll(static pair => pair.First.Above.CompareTo(pair.Second.Above) < 0), DraftingReason.Order, name),

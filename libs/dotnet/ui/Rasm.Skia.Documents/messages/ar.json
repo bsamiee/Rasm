@@ -1,0 +1,20 @@
+{
+    "Find": "بحث",
+    "Find.At": "\u2068{index, number, integer}\u2069 من \u2068{count, number, integer}\u2069",
+    "Find.Count": "{count, plural, zero {لا نتائج} one {موضع واحد} two {موضعان} few {\u2068{count, number, integer}\u2069 مواضع} many {\u2068{count, number, integer}\u2069 موضعًا} other {\u2068{count, number, integer}\u2069 موضع}}",
+    "Find.Previous": "الموضع السابق",
+    "Find.Next": "الموضع التالي",
+    "Line": "السطر \u2068{line, number, integer}\u2069",
+    "Line.Added": "السطر \u2068{line, number, integer}\u2069، مضاف",
+    "Line.Removed": "السطر \u2068{line, number, integer}\u2069، محذوف",
+    "Line.MovedTo": "السطر \u2068{line, number, integer}\u2069، نُقل إلى السطر \u2068{other, number, integer}\u2069",
+    "Line.MovedFrom": "السطر \u2068{line, number, integer}\u2069، نُقل من السطر \u2068{other, number, integer}\u2069",
+    "Moved.To": "نُقل إلى السطر \u2068{line, number, integer}\u2069",
+    "Moved.From": "نُقل من السطر \u2068{line, number, integer}\u2069",
+    "Lines": "الأسطر من \u2068{first, number, integer}\u2069 إلى \u2068{last, number, integer}\u2069",
+    "Lines.Hidden": "{count, plural, one {إظهار سطر آخر} two {إظهار سطرين آخرين} few {إظهار \u2068{count, number, integer}\u2069 أسطر أخرى} many {إظهار \u2068{count, number, integer}\u2069 سطرًا آخر} other {إظهار \u2068{count, number, integer}\u2069 سطر آخر}}",
+    "Section": "القسم \u2068{heading}\u2069",
+    "Changes": "{count, plural, zero {لا تغييرات} one {تغيير واحد} two {تغييران} few {\u2068{count, number, integer}\u2069 تغييرات} many {\u2068{count, number, integer}\u2069 تغييرًا} other {\u2068{count, number, integer}\u2069 تغيير}}",
+    "Changes.Previous": "التغيير السابق",
+    "Changes.Next": "التغيير التالي"
+}

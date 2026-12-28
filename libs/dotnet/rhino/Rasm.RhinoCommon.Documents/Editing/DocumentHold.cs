@@ -26,9 +26,7 @@ public sealed record DocumentHold(IO<Unit> Revert, IO<Unit> Release) : Monoid<Do
     public DocumentHold Combine(DocumentHold next)
         => new(Calls.Each(Seq(next.Revert, Revert)).Map(unit), Calls.Each(Seq(next.Release, Release)).Map(unit).Uninterrupted);
 
-    public IO<T> OrRevert<T>(IO<T> body)
-        => IO.env.Bind(scope => body.Scoped(Some(scope))
-            .Catch(error => Reverted.MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<T>(error)).As().Uninterrupted);
+    public IO<T> OrRevert<T>(IO<T> body) => body.Ensuring(outcome => outcome.IsFail ? Reverted : unitIO);
 
     public static IO<DocumentHold> Sequence<T>(Seq<T> rows, Func<T, IO<DocumentHold>> acquire)
         => IO.env.Bind(scope => rows.FoldM(Empty, (held, row) => held.OrRevert(acquire(row).Scoped(Some(scope))).Map(held.Combine)).Uninterrupted);
@@ -43,23 +41,13 @@ public sealed record DocumentHold(IO<Unit> Revert, IO<Unit> Release) : Monoid<Do
                 Scoped(doc, acquire, body, static (_, _, outcome, hold) => outcome.IsFail ? hold.Revert : unitIO)),
         };
 
-    internal static IO<T> Scoped<T>(
-        RhinoDoc doc, IO<DocumentHold> acquire, IO<T> body, Func<RhinoDoc, bool, Fin<T>, DocumentHold, IO<Unit>> finish) {
-        return IO.env.Bind(Held);
-
-        IO<T> Held(EnvIO scope)
-            => (from state in IO.lift(() => (Serial: doc.RuntimeSerialNumber, doc.Modified)).OnMainThread
-                from hold in acquire.Scoped(Some(scope))
-                from outcome in IO.liftVAsync(() => body.RunAsync(scope)).Try().Run().As()
-                from cleaned in Cleaned(state.Serial, state.Modified, outcome, hold)
-                from result in IO.lift(outcome)
-                select result).Uninterrupted;
-
-        IO<Unit> Cleaned(uint serial, bool modified, Fin<T> outcome, DocumentHold hold) {
-            IO<Unit> restore = IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread
-                .Bind(live => live.Map(open => finish(open, modified, outcome, hold)).IfNone(unitIO));
-            return Calls.Each(Seq(restore, hold.Release)).Map(unit).Uninterrupted
-                .MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))));
-        }
-    }
+    internal static IO<T> Scoped<T>(RhinoDoc doc, IO<DocumentHold> acquire, IO<T> body, Func<RhinoDoc, bool, Fin<T>, DocumentHold, IO<Unit>> finish)
+        => IO.env.Bind(scope => (
+            from state in IO.lift(() => (Serial: doc.RuntimeSerialNumber, doc.Modified)).OnMainThread
+            from hold in acquire.Scoped(Some(scope))
+            from result in body.Scoped(Some(scope)).Ensuring(outcome => Calls.Each(Seq(
+                IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(state.Serial))).OnMainThread
+                    .Bind(live => live.Map(open => finish(open, state.Modified, outcome, hold)).IfNone(unitIO)),
+                hold.Release)))
+            select result).Uninterrupted);
 }
