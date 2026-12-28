@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Interfaces as pure state transitions, drawn and driven by any host</Description>
+        <Description>Draw interfaces with controls, editors, text and motion from a description of their state, in a window or an image</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

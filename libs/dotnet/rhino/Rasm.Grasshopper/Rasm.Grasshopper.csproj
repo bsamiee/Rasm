@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Grasshopper 2 as typed effects, with plug-ins declared as data</Description>
+        <Description>Write Grasshopper 2 components, parameters and canvas tools</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

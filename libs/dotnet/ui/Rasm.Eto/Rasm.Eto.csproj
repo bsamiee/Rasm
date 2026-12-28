@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Pane hosts of Rasm.Skia interfaces over AppKit with Metal and over Eto</Description>
+        <Description>Show a drawn interface in an AppKit, WPF or Eto window with its input, accessibility and system appearance</Description>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <SupportedPlatforms>Linux;macOS;Windows</SupportedPlatforms>
     </PropertyGroup>

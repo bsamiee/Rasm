@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Rasm.Imaging pixel passes encoded on Metal, MetalFX, Metal Performance Shaders, MPSGraph, Core Image, and ImageIO</Description>
+        <Description>Run image effects and your own shaders on a Metal GPU, on pixels or textures</Description>
         <EmbedMetalLibrary>true</EmbedMetalLibrary>
         <InterfaceLibrary>rasm-denoising</InterfaceLibrary>
     </PropertyGroup>

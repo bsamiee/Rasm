@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Color-managed image processing in scene-linear light</Description>
+        <Description>Read, grade, filter, measure and write color-managed images in scene-linear light</Description>
         <BlenderColorManagement>https://raw.githubusercontent.com/blender/blender/6bff2767edae535dba25246e8176b774af499870/release/datafiles/colormanagement</BlenderColorManagement>
         <TonyMcMapface>https://raw.githubusercontent.com/h3r2tic/tony-mc-mapface/0f249d366c9e960aa9828818786a6d5900fd85d9</TonyMcMapface>
         <CieDatasets>https://files.cie.co.at/Publications-datasets</CieDatasets>
