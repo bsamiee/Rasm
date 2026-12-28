@@ -39,22 +39,10 @@ public sealed partial class HermiteGrid {
 
 public readonly union Coverage(BoundingBox, Seq<Point3d>);
 
-public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
-    public sealed record Flat(Interval U, Interval V) : SurfaceForm {
-        public Option<(int UDegree, int VDegree, int UPoints, int VPoints)> Control { get; init; }
-    }
-
+public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
     public sealed record Covering(Coverage Extent) : SurfaceForm {
         [Range(0d, double.MaxValue)] public double Padding { get; init; }
     }
-
-    public sealed record Spherical([property: Range(double.Epsilon, double.MaxValue)] double Radius) : SurfaceForm;
-
-    public sealed record Cylindrical([property: Range(double.Epsilon, double.MaxValue)] double Radius, Interval Height) : SurfaceForm;
-
-    public sealed record Conical([property: Range(double.Epsilon, double.MaxValue)] double Radius, double Height) : SurfaceForm;
-
-    public sealed record Toroidal([property: Range(double.Epsilon, double.MaxValue)] double Major, [property: Range(double.Epsilon, double.MaxValue)] double Minor) : SurfaceForm;
 
     public sealed record Hyperboloid([property: Range(double.Epsilon, double.MaxValue)] double Waist, double Axial, Interval Span) : SurfaceForm;
 
@@ -66,22 +54,14 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
 
     public sealed record Function(Func<Point2d, Point3d> Point, Interval U, Interval V) : SurfaceForm;
 
-    public IO<Shapes<Surface>> Run(Conditions conditions, Plane frame)
-        => Shapes<Surface>.Framed(frame, () => this switch {
-            Flat { U: var u, V: var v, Control: var control } => control.Match(
-                Some: held => IO.lift(SurfaceFit.Degrees(held.UDegree, held.VDegree, held.UPoints, held.VPoints))
-                    .Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))),
-                None: () => Calls.Of<Surface>(() => new PlaneSurface(frame, u, v))),
+    public IO<Surface> Run(Conditions conditions, Plane frame)
+        => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => this switch {
             Covering { Padding: not (>= 0d and < double.PositiveInfinity) } covering => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, covering.Padding)),
             Covering { Extent: null } => IO.fail<Surface>(Fault.Of(RhinoReason.Missing, nameof(Coverage))),
             Covering { Extent: var extent, Padding: var padding } => Calls.Of<Surface>(() => extent switch {
                 BoundingBox box => PlaneSurface.CreatePseudoInfinitePlane(frame, box, padding),
                 Seq<Point3d> points => PlaneSurface.CreatePseudoInfinitePlane(frame, points, padding),
             }),
-            Spherical { Radius: var radius } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Sphere(frame, radius)))),
-            Cylindrical cylinder => CylinderOn(frame, cylinder.Radius, cylinder.Height).Bind(shape => Calls.Of<Surface>(() => NurbsSurface.CreateFromCylinder(shape))),
-            Conical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromCone(new Cone(frame, height, radius)))),
-            Toroidal { Major: var major, Minor: var minor } => Radii(major, minor).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Torus(frame, major, minor)))),
             Hyperboloid { Waist: not (> 0d and < double.PositiveInfinity) } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Waist)),
             Hyperboloid { Axial: var axial } when axial is 0d || !RhinoMath.IsValidDouble(axial) => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, axial)),
             Hyperboloid { Span: { IsValid: false } or { IsSingleton: true } } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Span)),
@@ -141,11 +121,6 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
 
     internal static IO<Unit> Radii(params Seq<double> radii)
         => IO.lift(Calls.Each(radii, static (radius, index) => Fault.Unless(radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, radius, index))).Map(unit);
-
-    internal static IO<Cylinder> CylinderOn(Plane frame, double radius, Interval height)
-        => from size in Radii(radius)
-           from finite in IO.lift(Fault.Unless(height.IsValid && !height.IsSingleton, RhinoReason.OutOfRange, height))
-           select new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 };
 
     private static IO<Surface> Placed(Plane frame, IO<NurbsSurface> made)
         => (from surface in Scopes.Acquired(made)

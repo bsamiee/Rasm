@@ -21,6 +21,12 @@ public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where T
     IO<Shapes> IOperation<TSubject>.Shape(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static Shapes (made) => made);
 }
 
+public interface ISingleOperation<in TSubject, T> : IOperation<TSubject, Shapes<T>> where T : GeometryBase {
+    public new IO<T> Run(Conditions conditions, TSubject subject);
+
+    IO<Shapes<T>> IOperation<TSubject, Shapes<T>>.Run(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static piece => new Shapes<T>(piece));
+}
+
 public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : GeometryBase {
     internal virtual bool SelfContained => false;
 
