@@ -22,6 +22,7 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/vectors.h"
+#include "graphics/shading/vectors.hpp"
 #include "paths.h"
 #include "paths.hpp"
 
@@ -174,17 +175,17 @@ struct Exposure {
 
 auto spread_of(std::span<const Quadratic> edges) -> vector_area {
     const auto origin = edges.empty() ? simd_double2{0, 0} : edges.front().start;
-    const auto moments = std::ranges::fold_left(edges, std::pair<simd_double3, simd_double3>{}, [&](const auto& sum, const Quadratic& edge) {
+    const auto moments = std::ranges::fold_left(edges, std::pair<shading::Vector3, shading::Vector3>{}, [&](const auto& sum, const Quadratic& edge) {
         const auto place = [&](double t) { return edge.at(t) - origin; };
         const auto first = integrated(0, 1, [&](double t) {
             const auto at = place(t);
             const auto rate = edge.velocity(t);
-            return simd_double3{0.5 * (at.x * rate.y - at.y * rate.x), 0.5 * at.x * at.x * rate.y, -0.5 * at.y * at.y * rate.x};
+            return shading::Vector3{0.5 * (at.x * rate.y - at.y * rate.x), 0.5 * at.x * at.x * rate.y, -0.5 * at.y * at.y * rate.x};
         });
         const auto second = integrated(0, 1, [&](double t) {
             const auto at = place(t);
             const auto rate = edge.velocity(t);
-            return simd_double3{at.x * at.x * at.x * rate.y / 3, -at.y * at.y * at.y * rate.x / 3, 0.5 * at.x * at.x * at.y * rate.y};
+            return shading::Vector3{at.x * at.x * at.x * rate.y / 3, -at.y * at.y * at.y * rate.x / 3, 0.5 * at.x * at.x * at.y * rate.y};
         });
         return std::pair{sum.first + first, sum.second + second};
     });
