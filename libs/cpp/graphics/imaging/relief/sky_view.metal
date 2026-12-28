@@ -11,5 +11,6 @@
     constant Relief_sky_view& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    output.write(sky_view(heights, domain, settings, pixel), pixel);
+    const float4 sky = sky_view(heights, domain, settings, pixel);
+    output.write(float4(raster_up(sky.xyz), sky.w), pixel);
 }

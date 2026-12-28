@@ -923,10 +923,12 @@ auto Command_slot::end(bool holds) -> void {
             close(model, holds);
             [resident commit];
             [buffer useResidencySet:resident];
+            model.commands = nil;
         },
         [&](Earlier& model) {
             [dispatches(model) memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
             close(*this, model);
+            model.commands = nil;
         }
     });
 }

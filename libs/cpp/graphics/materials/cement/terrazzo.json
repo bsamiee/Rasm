@@ -204,7 +204,7 @@
         "large_marble_mix": {
             "base": "black_resin_mix",
             "source": "Slabs of black marble veined white, broken to between NTMA number 8 and twice that and spread by hand. Size designed, share as the black resin floor",
-            "chips": { "packing": { "grading": { "sieves": [{ "opening": 0.057, "passing": 1.0 }, { "opening": 0.0286 }] } }, "parts": [{ "name": "marquina", "kind": "marquina", "share": 1.0 }] }
+            "chips": { "packing": { "grading": { "sieves": [{ "opening": 0.057, "passing": 1.0 }, { "opening": 0.0286 }] } }, "parts": [{ "name": "marquina", "share": 1.0 }] }
         },
         "glass_mix": {
             "source": "Recycled glass and shell in white epoxy, numbers 0 to 2. Share and colors estimated",
@@ -315,7 +315,7 @@
         },
         "rustic_terrazzo": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: rolled, then hosed or retarded and not ground", "panels": { "size": [1.7936, 1.7936], "joint": [0.0064, 0.0064] }, "mixes": [{ "name": "floor", "base": "rustic_mix" }] },
         "resin": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: heavy top brass strips of 3.2 mm. Panel size estimated", "panels": { "size": [0.6218, 0.6218], "joint": [0.0032, 0.0032] }, "mixes": [{ "name": "floor", "base": "black_resin_mix" }], "strips": ["brass"] },
-        "thin_set_terrazzo": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: thin resin floor with strips of 1.6 mm. Panel size estimated", "panels": { "size": [2.3984, 2.3984], "joint": [0.0016, 0.0016] }, "mixes": [{ "name": "floor", "base": "thin_set_mix" }] },
+        "thin_set_terrazzo": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: thin resin floor with strips of 1.6 mm. Panel size estimated", "panels": { "size": [2.3984, 2.3984] }, "mixes": [{ "name": "floor", "base": "thin_set_mix" }] },
         "glass": { "base": "resin", "source": "Panel size estimated", "panels": { "size": [0.4468, 0.4468] }, "mixes": [{ "name": "floor", "base": "glass_mix" }] },
         "shell_terrazzo": { "base": "resin", "source": "Strips of 1.6 mm in the NTMA, Terrazzo Specifications and Design Guide. Panel size estimated", "panels": { "size": [0.5984, 0.5984], "joint": [0.0016, 0.0016] }, "mixes": [{ "name": "floor", "base": "shell_mix" }] },
         "terrazzo_tile": {

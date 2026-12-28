@@ -71,7 +71,7 @@ public struct AuthoredRecord: Equatable, Sendable {
         Self(name: name, bytes: bytes, members: members + [Member(offset: MemoryLayout<Record>.place(of: member), content: .field(field))], controls: controls, refusals: refusals + field.refusals)
     }
 
-    package func followed(by rows: Data) -> Self { rows.isEmpty ? self : followed(by: Self(name: name, bytes: rows, members: [], controls: [], refusals: [])) }
+    package func followed(by rows: RecordRows) -> Self { rows.bytes.isEmpty ? self : followed(by: Self(name: name, bytes: rows.bytes, members: [], controls: [], refusals: rows.refusals)) }
 
     package func followed(by next: Self) -> Self {
         let start = RecordArena.aligned(bytes.count)
@@ -161,9 +161,8 @@ extension FieldMember {
     }
 
     public static func rows<Rows: FieldRows>(_ rows: [Rows.Row], at member: KeyPath<Record, Rows>) -> Self {
-        var held = rows
-        let refusals = RecordLayout(of: Rows.Row.self).hold(&held)
-        return Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .rows(held.withUnsafeBytes { bytes in unsafe Data(bytes) }, count: held.count))), refusals: refusals)
+        let held = RecordRows(rows)
+        return Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .rows(held.bytes, count: rows.count))), refusals: held.refusals)
     }
 
     public static func control(_ control: FieldControl) -> Self { Self(part: .control(control), refusals: control.following.field.refusals) }

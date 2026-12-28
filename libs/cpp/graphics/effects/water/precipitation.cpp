@@ -26,15 +26,13 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Handle;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -219,14 +217,8 @@ auto drawable(const effect_precipitation_scene& scene) -> std::expected<void, sc
     const auto& look = scene.look;
     return every(accepted(scene.storm),
         accepted(scene.view),
-        within("look.nearest", look.nearest, least_normal, greatest_finite),
+        within_limits(scene, look.nearest, look.sheets, look.rimed, look.shutter, look.focus, look.streak.falloff, scene.time),
         within("look.farthest", look.farthest, look.nearest, std::ldexp(double{look.nearest}, effect_precipitation_most_doublings)),
-        within("look.sheets", look.sheets, 1U, effect_precipitation_most_sheets),
-        within("look.rimed", look.rimed, 0.0, 1.0),
-        within("look.shutter", look.shutter, 0.0, greatest_finite),
-        within("look.focus", look.focus, least_normal, unlimited),
-        within("look.streak.falloff", look.streak.falloff, least_normal, greatest_finite),
-        within("time", scene.time, -greatest_finite, greatest_finite),
         within("lamp_count", scene.lamp_count, 0U, effect_precipitation_most_lamps));
 }
 

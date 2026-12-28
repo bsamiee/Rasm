@@ -33,6 +33,7 @@
         "wet_in_wet": { "base": "watercolor", "drying": 1800.0, "rim": 0.1, "spreading": 0.006 },
         "oil": { "source": "Chosen", "viscosity": 10000.0, "drying": 10000000.0 }
     },
+    "imaging_paint_medium": { "watercolor": { "palette": "watercolor", "water": "watercolor" }, "wet_in_wet": { "palette": "watercolor", "water": "wet_in_wet" }, "oil": { "palette": "oil", "water": "oil" }, "four_earths": { "palette": "four_earths", "water": "oil" } },
     "imaging_paint_wash": { "wash": { "source": "Chosen", "strength": 1.0, "water": 0.00015, "unevenness": 0.5, "pooling": 0.03, "ending": 0.25, "bare": 0.05 }, "drop": { "base": "wash", "strength": 0.0, "water": 0.0004, "unevenness": 0.0 }, "lift": { "base": "drop", "water": 5e-5, "stirring": 0.7, "blotting": 0.9 } },
     "imaging_paint_brush": {
         "hog_flat": {

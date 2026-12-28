@@ -38,6 +38,7 @@ struct RasterCacheTests {
         let clock = HeldClock()
         let cache = cache(.init(unreadFrames: nil, idle: .seconds(4)), clock: clock)
         cache.store(1, for: 1)
+        cache.store(1, for: 2, keeping: .pinned)
         clock.advance(by: .seconds(1))
         _ = cache[1]
         let left = [Duration.seconds(4) - .nanoseconds(1), .nanoseconds(1)].map { step in

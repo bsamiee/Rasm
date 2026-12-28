@@ -5,9 +5,8 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/textures.h"
 #else
 #include "graphics/scheduling/plan.h"
 
@@ -33,8 +32,8 @@ typedef struct Tone_equalization {
 
 typedef struct Haze {
     packed_float3 air MEANING("Light of the air, where none is measured");
-    float strength MEANING("Share of the haze removed, where negative values add haze");
-    float minimum_transmission MEANING("Least share of a surface's light that counts as seen, which holds noise back");
+    float strength PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the haze removed, where negative values add haze") USUAL(0.0F, 1.0F);
+    float minimum_transmission PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least share of a surface's light that counts as seen, which holds noise back") USUAL(0.05F, 0.3F);
     float air_tolerance MEANING("Difference from the air below which a texel is sky and keeps its light");
     float veil_power MEANING("Exponent of the mean that finds the clearest texel, where 1 is the plain mean");
     float spread MEANING("Share of the short side over which measured air keeps its color");
@@ -49,9 +48,9 @@ typedef struct Local_tone {
     packed_float2 contrast MEANING("Contrast of areas in shadows and in highlights, where 1 leaves it alone");
     packed_float2 lift MEANING("Stops added to shadows and to highlights");
     float reach MEANING("Stops from the pivot to half of the lift");
-    packed_float2 detail MEANING("Share of the gain on detail that the deepest shadows and the brightest highlights take");
-    float edge MEANING("Stops of contrast above which a change of light is an edge and stays");
-    float noise MEANING("Contrast of grain at the pivot in stops, which gets no gain");
+    packed_float2 detail PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the gain on detail that the deepest shadows and the brightest highlights take");
+    float edge PARAMETER(parameter_unit_stop, 0x1p-23F, __FLT_MAX__, "Stops of contrast above which a change of light is an edge and stays") USUAL(0.25F, 2.0F);
+    float noise PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Contrast of grain at the pivot in stops, which gets no gain") USUAL(0.0F, 0.1F);
     float darkest MEANING("Stops from the pivot to the darkest light told apart. What is darker is treated as this");
     float brightest MEANING("Stops from the pivot to the brightest light told apart");
     Tone_equalization equalization;
@@ -67,13 +66,13 @@ typedef struct Local_tone_pass {
 } Local_tone_pass;
 
 typedef struct Depth_veil {
-    float density MEANING("Extinction for each unit of distance");
+    float density PARAMETER(parameter_unit_per_meter, 0.0F, __FLT_MAX__, "Extinction for each unit of distance") USUAL(0.0F, 0.1F);
 } Depth_veil;
 
 typedef struct Nearby_tone {
     Local_tone tone;
-    float radius MEANING("Reach of the surround in the units of the place");
-    float gain MEANING("Gain on detail smaller than the surround, where 0 leaves it alone and -1 removes it");
+    float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Reach of the surround in the units of the place") USUAL(4.0F, 128.0F);
+    float gain PARAMETER(parameter_unit_one, -1.0F, __FLT_MAX__, "Gain on detail smaller than the surround, where 0 leaves it alone and -1 removes it") USUAL(-1.0F, 2.0F);
 } Nearby_tone;
 
 static_assert(sizeof(Tone_equalization) == 24U && alignof(Tone_equalization) == 4U);
@@ -96,8 +95,8 @@ typedef enum __attribute__((enum_extensibility(closed))) local_tone_role : uint3
 } local_tone_role;
 
 typedef struct Detail_gain {
-    float width MEANING("Width of the detail as a share of the short side of the picture");
-    float gain MEANING("Gain on detail of that width, where 0 leaves it alone and -1 removes it");
+    float width PARAMETER(parameter_unit_short_side, 0x1p-126F, 1.0F, "Width of the detail as a share of the short side of the picture") USUAL(0.001F, 0.2F);
+    float gain PARAMETER(parameter_unit_one, -1.0F, __FLT_MAX__, "Gain on detail of that width, where 0 leaves it alone and -1 removes it") USUAL(-1.0F, 2.0F);
 } Detail_gain;
 
 typedef struct Tone_by_area {
@@ -126,29 +125,7 @@ static_assert(sizeof(Tone_by_area) == 160U && alignof(Tone_by_area) == 8U);
 #else
 namespace toning {
 
-// --- [REFERENCES]
-
-struct Place {
-    uint low;
-    float share;
-};
-
-static inline auto reference_count(const Local_tone_pass pass) -> uint { return metal::clamp(pass.references, 2U, uint(local_tone_references)); }
-
-static inline auto base_slices(const Local_tone_pass pass) -> uint { return reference_count(pass) / 4U + 1U; }
-
-template <typename T>
-static inline auto references_at(const T index, const Local_tone_pass pass) -> T {
-    return pass.tone.darkest + index * ((pass.tone.brightest - pass.tone.darkest) / float(reference_count(pass) - 1U));
-}
-
-static inline auto reference_place(const float level, const Local_tone_pass pass) -> Place {
-    const Local_tone tone = pass.tone;
-    const uint last = reference_count(pass) - 1U;
-    const float place = float(last) * metal::saturate((level - tone.darkest) / (tone.brightest - tone.darkest));
-    const uint low = metal::min(uint(place), last - 1U);
-    return {low, place - float(low)};
-}
+// --- [LEVELS]
 
 static inline auto level_of(const float4 color, const Local_tone tone) -> float { return metal::clamp(tone.light.stops(color) - tone.pivot, tone.darkest, tone.brightest); }
 
@@ -184,26 +161,6 @@ template <typename Tap>
     });
     const float base = sum.x / sum.y;
     return float4(color.rgb * metal::exp2(tone_change(level + base, tone) + record.gain * kept_detail(-base, level, 0U, tone)), color.a);
-}
-
-// --- [HAZE]
-
-static inline auto least_transmission(const float3 rgb, const float3 air) -> float {
-    const float3 relative = rgb / metal::max(air, FLT_MIN);
-    return metal::min(metal::abs(1.0F - metal::min3(relative.r, relative.g, relative.b)), 1.0F);
-}
-
-static inline auto dehazed(const float4 source, const float transmission, const float3 air, const Haze haze) -> float4 {
-    const auto recovered = [&] {
-        const float3 veil = association(source.a) * air;
-        const float3 offset = source.rgb - veil;
-        const float3 relative = metal::abs(offset) / metal::max(veil, FLT_MIN);
-        const float distance = metal::max3(relative.r, relative.g, relative.b);
-        const float passed = metal::saturate(metal::max(transmission, haze.minimum_transmission) * metal::max(safe_div(haze.air_tolerance, distance, 1.0F), 1.0F));
-        const float3 clear = metal::fma(offset, float3(metal::powr(passed, -haze.strength) - 1.0F), source.rgb);
-        return float4(metal::max(clear, metal::min(0.0F, source.rgb)), source.a);
-    };
-    return source.a > 0.0F && transmission < 1.0F ? recovered() : source;
 }
 
 }

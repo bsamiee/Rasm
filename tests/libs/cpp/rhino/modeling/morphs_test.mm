@@ -20,7 +20,6 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
-#include "rhino/modeling/cages.h"
 #include "rhino/modeling/morphs.h"
 #include "testing/string_makers.hpp"
 #include "testing/tolerance.hpp"
@@ -150,7 +149,7 @@ TEST_CASE("A localizer keeps its support and falloff after its control is read b
         center, rhino_point{.x = 20.0, .y = 4.0, .z = 6.0}, rhino_point{.x = 2.0, .y = 4.0, .z = 10.0}, rhino_point{.x = 2.0, .y = 20.0, .z = 6.0}, rhino_point{.x = 3.25, .y = 4.0, .z = 6.0}
     };
     auto moved = probes;
-    REQUIRE(rhino_morph_points_apply(morph.get(), moved.data(), moved.size()) == rhino_status_done);
+    REQUIRE(rhino_morph_apply(morph.get(), {}, nullptr, moved.data(), moved.size()) == rhino_status_done);
     const std::array bounds{full, none, displacement[0], displacement[1], displacement[2]};
     std::ranges::for_each(std::views::zip(probes, moved, bounds), [](const auto& item) static {
         const auto& [before, after, interval] = item;

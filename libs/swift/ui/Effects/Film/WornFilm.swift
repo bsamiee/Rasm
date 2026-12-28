@@ -124,9 +124,9 @@ extension WornFilm {
             gauge: gauge.covering(picture: SIMD2(gauge.picture.x, gauge.picture.x * size.y / size.x)), stage: .print, index: index(at: time), reel: reel, pixel: gauge.picture.x / size.x, origin: .init(), motion: .init())
         let exposed = leaks.prefix(Int(light_leak_limit_leaks.rawValue))
         let lists = [
-            Data(elements: exposed.map { leak in leak.record(on: shown) }), camera?.marks.rows(at: .strip) ?? Data(), print?.marks.rows(at: .strip) ?? Data(), gate?.marks.rows(at: .gate) ?? Data()
+            RecordRows(exposed.map { leak in leak.record(on: shown) }), camera?.marks.rows(at: .strip), print?.marks.rows(at: .strip), gate?.marks.rows(at: .gate)
         ]
-        let starts = lists.reductions(0) { start, rows in start + rows.count }
+        let starts = lists.reductions(0) { start, rows in start + (rows?.bytes.count ?? 0) }
         let still = Film_gate.projector.lying(on: shown)
         let record = effect_worn_film(
             camera: camera?.record(on: shown, stage: .camera, after: starts[1]) ?? .init(), print: print?.record(on: shown, stage: .print, after: starts[2]) ?? .init(), fogged: 1,
@@ -136,7 +136,7 @@ extension WornFilm {
         let moves = controls.contains { control in Self.gateMembers.contains(control.offset) }
         let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x), frame.bounds.width), height: min(CGFloat(reach.y), frame.bounds.height))
         return EffectDraw(
-            record, members: controls.map(FieldMember.control), payload: lists.reduce(Data(), +), colors: exposed.map { leak in leak.tint.displayP3(in: frame.context) },
+            record, members: controls.map(FieldMember.control), payload: lists.compactMap(\.self).reduce(RecordRows(), +), colors: exposed.map { leak in leak.tint.displayP3(in: frame.context) },
             reach: gate == nil ? .zero : farthest, spread: .zero, time: sceneTime(at: time))
     }
 }
@@ -156,7 +156,7 @@ extension WornFilm.Marks: ExpressibleByArrayLiteral {
         return counted
     }
 
-    fileprivate func rows(at place: film_place_code) -> Data {
+    fileprivate func rows(at place: film_place_code) -> RecordRows {
         let placed = held.map { kind in
             var mark = kind
             mark.place = place
@@ -164,7 +164,7 @@ extension WornFilm.Marks: ExpressibleByArrayLiteral {
             mark.points = min(kind.points, UInt32(points.count) - mark.first_point)
             return mark
         }
-        return Data(elements: placed) + Data(elements: Array(risen)) + Data(elements: points)
+        return RecordRows(placed) + RecordRows(Array(risen)) + RecordRows(points)
     }
 }
 

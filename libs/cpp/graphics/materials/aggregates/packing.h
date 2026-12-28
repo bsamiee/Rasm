@@ -177,34 +177,37 @@ typedef struct SUBJECT(form) material_particle_shape {
     float fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of half the breadth over which the border fades into the host, 0 for a sharp one") USUAL(0.0F, 0.8F);
     float wall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Thickness of a hollow body's wall over half its breadth, the host filling it, 0 for a solid one") USUAL(0.0F, 0.4F);
     float broken PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness broken off, half of a shell leaving a valve");
-    float rib_depth PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of the ribs over half the breadth") USUAL(0.0F, 0.1F);
+    float rib_depth PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of the ribs and rings over half the breadth") USUAL(0.0F, 0.1F);
     uint32_t ribs PARAMETER(parameter_unit_one, 0, 96, "Ribs radiating on the outer wall");
+    float rings PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Distance over half the breadth between rings around its length, as discs of a stem, growth of a horn or a thread, 0 for none")
+        USUAL(0.2F, 0.6F);
 #ifdef __METAL_VERSION__
     MEANING("Breadth over length, thickness over breadth and roundness of one drawn at these ranks") auto proportions(const float3 draw) const -> float3 {
         const float3 spread(elongation_spread, flatness_spread, roundness_spread);
         return metal::clamp(float3(elongation, flatness, roundness) + spread * (2.0F * draw - 1.0F), float3(0.2F, 0.05F, 0.05F), float3(1.0F));
     }
 
-    MEANING("Share of the whole body that wear, ribs, a hollow and a break leave") auto solidity() const -> float {
+    MEANING("Share of the whole body that wear, ribs, rings, a hollow and a break leave") auto solidity() const -> float {
         constexpr float worn_back = 1.0833155F;
         const float3 usual = proportions(0.5F);
         const auto within = [&](const float depth) {
             const float3 left = metal::saturate(1.0F - depth / float3(1.0F / usual.x, 1.0F, usual.y));
             return left.x * left.y * left.z;
         };
-        const float lost = worn_back * raggedness + (ribs > 0U ? rib_depth / 3.0F : 0.0F);
+        const float lost = worn_back * raggedness + (float(ribs > 0U) + float(rings > 0.0F)) * rib_depth / 3.0F;
         return (within(lost) - (wall > 0.0F ? within(lost + wall) : 0.0F)) * (1.0F - broken * broken * (3.0F - 2.0F * broken));
     }
 
     auto worn(const Surface_location body, const float3 origin, const float radius, const uint element) const -> Dual<2> {
         const auto ragged = [&] { return max(rough(body.shifted(origin), 2.0F * radius, -metal::log2(metal::max(fraying, 0x1p-8F)), element) + 1.0F, 0.0F) * raggedness; };
-        const auto ribbed = [&] {
-            const Dual<2> x = body.along(float3(1.0F, 0.0F, 0.0F));
-            const Dual<2> y = body.along(float3(0.0F, 1.0F, 0.0F));
-            const float seen = frequency_clamp(body.footprint() * float(ribs) / radius);
-            return squared(saturate(length(x, y) / radius)) * (0.5F + 0.5F * seen * cospi(turn(x, y) * float(2U * ribs))) * rib_depth;
+        const auto axis = [&](const int lane) { return body.along(float3(int3(lane) == int3(0, 1, 2))); };
+        const auto grooved = [&](const Dual<2>& from, const Dual<2>& turns, const float rate) {
+            return squared(saturate(from / radius)) * (0.5F + 0.5F * frequency_clamp(body.footprint() * rate) * cospi(turns * 2.0F));
         };
-        return ((raggedness > 0.0F ? ragged() : Dual<2>()) + (ribs > 0U ? ribbed() : Dual<2>())) * radius;
+        const auto ribbed = [&] { return grooved(length(axis(0), axis(1)), turn(axis(0), axis(1)) * float(ribs), float(ribs) / radius); };
+        const auto ringed = [&](const float rate) { return grooved(length(axis(1), axis(2)), axis(0) * rate, rate); };
+        const Dual<2> cut = (ribs > 0U ? ribbed() : Dual<2>()) + (rings > 0.0F ? ringed(1.0F / (rings * radius)) : Dual<2>());
+        return ((raggedness > 0.0F ? ragged() : Dual<2>()) + cut * rib_depth) * radius;
     }
 #endif
 } material_particle_shape;

@@ -88,9 +88,10 @@ struct Run_course {
 // --- [RUNOFF]
 
 [[gnu::always_inline]] inline auto material_run::on(const Surface_state held) const -> Run_course {
-    const float2 pulled = along_gravity(held.surroundings.facing.xy, bearing(fall));
+    const auto& around = held.surroundings;
+    const float2 pulled = around.along_gravity(bearing(fall));
     const float steep = metal::length(pulled);
-    const float2 way = safe_div(pulled, float2(steep), bearing(fall));
+    const float2 way = safe_div(pulled, float2(steep), float2(around.rightward, 1.0F) * bearing(fall));
     return {with<&material_run::length>(*this, metal::max(length * steep, width)), way, surface_axes(held.site) * float3(way, 0.0F)};
 }
 

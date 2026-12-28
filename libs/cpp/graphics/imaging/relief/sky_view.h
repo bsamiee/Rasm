@@ -20,7 +20,7 @@ static_assert(sizeof(Relief_sky_view) == 12U && alignof(Relief_sky_view) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Horizon>
+MEANING("Mean direction of the open sky, right, down and outward, then the share of its light that arrives") template <typename Horizon>
 static inline auto sky_view(const float2 slope, const uint slices, const Horizon horizon) -> float4 {
     struct Sky {
         float3 bent;
@@ -90,9 +90,8 @@ static inline auto horizon_slope(const metal::texture2d<float, metal::access::sa
 static inline auto sky_view(const metal::texture2d<float, metal::access::sample> heights, const Relief_domain domain, const Relief_sky_view settings, const uint2 pixel) -> float4 {
     const float2 at = shading::sample_position(pixel);
     const float height = heights.read(pixel).r;
-    const float4 sky =
-        sky_view(surface_slope(heights, domain, pixel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(heights, domain, settings, at, height, along, tangent); });
-    return float4(raster_up(sky.xyz), sky.w);
+    return sky_view(
+        surface_slope(heights, domain, pixel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(heights, domain, settings, at, height, along, tangent); });
 }
 
 #endif

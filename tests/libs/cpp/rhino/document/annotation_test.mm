@@ -23,8 +23,13 @@ TEST_CASE_METHOD(test::Headless_document, "A reference or deleted layer is refus
     const auto doomed = add(false);
     const auto deleted = table[doomed].Id();
     REQUIRE(table.DeleteLayers(1, &doomed, true) == 1);
-    CHECK(rhino_dimension_layer_set(serial(), std::bit_cast<rhino_uuid>(reference)) == rhino_status_invalid);
-    CHECK(rhino_dimension_layer_set(serial(), std::bit_cast<rhino_uuid>(deleted)) == rhino_status_missing);
+    const auto assign = [this](const ON_UUID& layer) {
+        const auto wanted = std::bit_cast<rhino_uuid>(layer);
+        rhino_uuid held{};
+        return rhino_dimension_layer_set(serial(), &wanted, &held);
+    };
+    CHECK(assign(reference) == rhino_status_invalid);
+    CHECK(assign(deleted) == rhino_status_missing);
     CHECK(properties.UseDimensionLayer());
     CHECK(properties.DimensionLayerId() == assigned);
 }

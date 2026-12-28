@@ -82,7 +82,7 @@ typedef struct SUBJECT(pattern) imaging_sort {
     float hold PARAMETER(
         parameter_unit_second, 0.0F, INFINITY, "Time over which runs give way to those of a new picture, through a cut as well. They move with the motion meanwhile. 0 takes each picture as it is")
         USUAL(0.0F, 2.0F);
-    float interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time since the frame before");
+    float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time since the frame before");
 } imaging_sort;
 
 [[gnu::nothrow]] MEANING("Passes that sort the pixels of a picture in runs along lines or along a field") size_t imaging_sort_plan(

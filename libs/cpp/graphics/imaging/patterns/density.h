@@ -49,7 +49,7 @@ typedef struct SUBJECT(form) imaging_noise_density {
     float vortex_twist PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns between its rim and its middle");
     float vortex_tunnel PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Depth of its funnel over its radius");
     float vortex_turns PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns it has made");
-    uint32_t vortex_arms;
+    uint32_t vortex_arms PARAMETER(parameter_unit_one, 1, 64, "Arms of the spiral") USUAL(1, 8);
     packed_float3 envelope PARAMETER(parameter_unit_one, 0.0F, INFINITY, "One over the half width, height and depth at which the matter ends, 0 for none");
     float contrast PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Swing of the noise around its mean");
     float threshold_offset PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Level of the noise that takes half density, over its mean");

@@ -18,29 +18,31 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(form) effect_layer_wave {
-    packed_float4 turns MEANING("Waves in a turn around the middle, along the outline, in one sweep across the rectangle and through the width of the line");
-    packed_float2 heading MEANING("Unit direction of the sweep, right and down");
+    packed_float4 turns PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Waves in a turn around the middle, along the outline, in one sweep across the rectangle and through the width of the line")
+        USUAL(0.0F, 4.0F);
+    packed_float2 heading PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction of the sweep, right and down");
     float period PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Widths of the line from one wave to the next along the outline, which holds a whole number of them. 0 counts by the turns")
         USUAL(0.0F, 16.0F);
-    float drift MEANING("Turns the wave moves in one cycle, or laps of the outline where a period counts the waves");
-    float offset MEANING("Turns from the middle of the top to the middle of a crest");
+    float drift PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns the wave moves in one cycle, or laps of the outline where a period counts the waves") USUAL(-1.0F, 1.0F);
+    float offset PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns from the middle of the top to the middle of a crest") USUAL(0.0F, 1.0F);
     periodic_pulse pulse MEANING("Level over one wave");
     float trough PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Level between two crests");
-    float bend MEANING("Turns noise carries a wave off its place") USUAL(0.0F, 0.5F);
+    float bend PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns noise carries a wave off its place") USUAL(0.0F, 0.5F);
     float grain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Features of that noise along the short side") USUAL(1.0F, 8.0F);
-    float split MEANING("Turns the wave of red runs behind green, and blue ahead") USUAL(0.0F, 0.35F);
+    float split PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns the wave of red runs behind green, and blue ahead") USUAL(0.0F, 0.35F);
 } effect_layer_wave;
 
 typedef struct SUBJECT(form) effect_layer_line {
     effect_layer_wave wave;
-    packed_float4 across MEANING("Rectangle a sweep crosses, as origin and size in points. The region itself where it is empty");
+    packed_float4 across PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Rectangle a sweep crosses, as origin and size in points. The region itself where it is empty") USUAL(0.0F, 1024.0F);
     packed_float2 width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across the line at the rest of its wave and at the crest. Lengths in widths count the second") USUAL(0.0F, 16.0F);
     packed_float2 opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity at rest and at the crest");
     packed_float2 light PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the color at rest and at the crest, above 1 for light beyond white") USUAL(0.0F, 4.0F);
     packed_float2 part PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and length of the part that is drawn, in shares of the way around. A length of 0 draws all of it");
-    packed_float2 corner MEANING("Share of half a side at each corner where the wave shows, 0 for the whole outline, and widths it runs past the curve at least");
-    packed_float3 glow MEANING("Radius in widths of the light the line sheds, radii over which that ends, and its share");
-    float place MEANING("Points from the outline to the edge the line keeps, negative inside");
+    packed_float2 corner PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of half a side at each corner where the wave shows, 0 for the whole outline, and widths it runs past the curve at least")
+        USUAL(0.0F, 4.0F);
+    packed_float3 glow PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Radius in widths of the light the line sheds, radii over which that ends, and its share") USUAL(0.0F, 4.0F);
+    float place PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points from the outline to the edge the line keeps, negative inside") USUAL(-16.0F, 16.0F);
     float side PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Where the line lies from that edge, -1 inside, 0 on both sides, 1 outside");
     float rounding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the ends of a dash and of the drawn part are round");
     float tube PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes from the depth of a round tube, 0 for flat paint");
@@ -190,41 +192,3 @@ template <typename Ink>
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
-
-// --- [PRESETS]
-
-#define PAINTED(rest) .width = {1.0F, 1.0F}, .opacity = {rest, 1.0F}, .light = {1.0F, 1.0F}
-#define HALO .glow = {3.0F, 3.0F, 1.0F}
-#define EVEN .pulse = {0.0F, 1.0F, 0.0F}
-#define SWUNG .pulse = {0.5F, 0.0F, 0.5F}
-#define AROUND(count) .turns = {count, 0.0F, 0.0F, 0.0F}
-
-PRESET effect_layer_line effect_layer_line_solid = {.wave = {EVEN}, PAINTED(1.0F)};
-PRESET effect_layer_line effect_layer_line_glow = {.wave = {EVEN}, PAINTED(1.0F), HALO};
-PRESET effect_layer_line effect_layer_line_rotating = {.wave = {AROUND(1.0F), .drift = -1.0F, .offset = 0.5F, SWUNG}, PAINTED(1.0F)};
-PRESET effect_layer_line effect_layer_line_aurora = {.wave = {AROUND(1.0F), .drift = 1.0F, .pulse = {1.0F, 0.0F, 0.0F}, .bend = 0.1F, .grain = 2.0F, .split = 1.0F / 3.0F}, PAINTED(1.0F)};
-PRESET effect_layer_line effect_layer_line_sheen = {
-    .wave = {.turns = {0.0F, 0.0F, 0.5F, 0.0F}, .heading = {0.70710678F, 0.70710678F}, .drift = -1.0F, .offset = 0.5F, .pulse = {0.1F, 0.0F, 0.1F}}, PAINTED(1.0F)
-};
-PRESET effect_layer_line effect_layer_line_ring = {.wave = {.turns = {0.0F, 0.0F, 0.0F, 1.0F}, .pulse = {0.25F, 0.0F, 0.25F}}, PAINTED(1.0F)};
-PRESET effect_layer_line effect_layer_line_chromatic = {.wave = {.turns = {0.0F, 0.0F, 0.0F, 0.5F}, .offset = 0.375F, .pulse = {0.5F, 0.25F, 0.0F}, .split = 0.175F}, PAINTED(1.0F)};
-PRESET effect_layer_line effect_layer_line_dashed = {.wave = {.period = 6.0F, .drift = 1.0F, .pulse = {0.0F, 0.6F, 0.0F}}, PAINTED(0.0F)};
-PRESET effect_layer_line effect_layer_line_ants = {
-    .wave = {.turns = {0.0F, 0.0F, 0.1F, 0.0F}, .heading = {0.70710678F, 0.70710678F}, .drift = -1.0F, .pulse = {0.0F, 0.5F, 0.0F}}, .across = {0.0F, 0.0F, 1.0F, 1.0F}, PAINTED(0.0F)
-};
-PRESET effect_layer_line effect_layer_line_breathing = {.wave = {.drift = 1.0F, SWUNG}, PAINTED(0.55F), HALO};
-PRESET effect_layer_line effect_layer_line_brackets = {.wave = {EVEN}, PAINTED(0.0F), .corner = {0.2F, 4.0F}};
-PRESET effect_layer_line effect_layer_line_snap = {.wave = {.drift = 1.0F, SWUNG, .trough = 0.65F}, PAINTED(0.65F), .corner = {0.16F, 4.0F}};
-PRESET effect_layer_line effect_layer_line_neon = {
-    .wave = {AROUND(1.0F), .drift = -1.0F, .offset = 0.5F, .pulse = {0.17F, 0.1F, 0.17F}}, .width = {1.0F, 1.0F}, .opacity = {0.85F, 1.0F}, .light = {1.0F, 2.0F}, HALO, .tube = 1.0F
-    };
-PRESET effect_layer_line effect_layer_line_beam = {
-    .wave = {.turns = {0.0F, 1.0F, 0.0F, 0.0F}, .drift = -1.0F, .pulse = {0.3F, 0.0F, 0.1F}}, PAINTED(0.0F), .glow = {4.0F, 3.0F, 1.0F}, .standing = 1.0F
-};
-PRESET effect_layer_line effect_layer_line_shimmer = {.wave = {AROUND(3.0F), .drift = 1.0F, SWUNG, .bend = 0.45F, .grain = 3.0F}, PAINTED(1.0F)};
-
-#undef PAINTED
-#undef HALO
-#undef EVEN
-#undef SWUNG
-#undef AROUND

@@ -38,5 +38,3 @@ extension BackgroundEffect {
         Color.clear.surfaceEffect(BackgroundSurface(effect: self, configuration: configuration.with { $0.drawableAccess = .shaderReadWrite }))
     }
 }
-
-extension Float { internal var positive: Self { Swift.max(self, 0.0001) } }

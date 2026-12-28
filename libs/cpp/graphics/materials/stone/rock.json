@@ -1330,7 +1330,7 @@
             ]
         },
         "limestone_crinoidal": {
-            "source": "Crinoidal limestone, stems and loose rings filling over half of it, which is what makes an encrinite, in a softer lime mud with clay. Stems 4.0 to 12.4 mm wide as measured in Mississippi Geology 16, no. 2, plate 6. Colors mixed from measured mineral spectra, USGS splib06a. Share of clay, pores of the mud, middles of the rings and the rest are designed",
+            "source": "Crinoidal limestone, stems and loose rings filling over half of it, which is what makes an encrinite, in a softer lime mud with clay. Stems 4.0 to 12.4 mm wide, the wide ones in discs of 1.4 to 2.7 mm, as measured in Mississippi Geology 16, no. 2, plate 6. Colors mixed from measured mineral spectra, USGS splib06a. Depth of the grooves between discs, share of clay, pores of the mud, middles of the rings and the rest are designed",
             "layering": { "beds": { "thickness": 0.15, "variation": 0.6, "correlation": 0.2, "extent": 30.0, "doublings": 3, "seed": 5 }, "attitude": { "lean": 1.5708 }, "seed": 53 },
             "minerals": [
                 { "name": "mud", "body": { "base": "dense", "color": [0.627, 0.545, 0.43], "hardness": 0.3 } },
@@ -1367,7 +1367,7 @@
                                 { "opening": 0.004, "passing": 0.0 }
                             ]
                         },
-                        "shape": { "flatness": 0.95, "elongation": 0.2, "roundness": 0.6, "raggedness": 0.02, "fraying": 0.574 },
+                        "shape": { "flatness": 0.95, "elongation": 0.2, "roundness": 0.6, "raggedness": 0.02, "fraying": 0.574, "rings": 0.37, "rib_depth": 0.08 },
                         "volume": 0.15,
                         "film": 0.0005,
                         "alignment": 1.0
@@ -2139,12 +2139,13 @@
         },
         "bush_hammered_stone_steps": {
             "width": 1.2,
-            "source": "Treads of 0.3 m bush hammered inside a sawn margin of 40 mm, level with the face the hammer sank from, which a foot meets first. Sizes are designed",
+            "source": "Honed treads of 0.3 m, bush hammered but for a nosing of 40 mm along their front, which keeps its face and which a foot meets first. Sizes are designed",
             "synonyms": ["non-slip stone tread", "stair treads with a smooth nosing"],
             "stages": [
                 { "stage": "material_units", "base": "ashlar", "bond": "stack", "size": [1.197, 0.297], "joint": [0.003, 0.003] },
                 { "stage": "material_rock", "base": "limestone_gohareh" },
-                { "stage": "material_dressing", "base": "fine_bush_hammered", "margin": { "width": 0.04, "shoulder": 0.002 } }
+                { "stage": "material_abrasion", "base": "honed" },
+                { "stage": "material_dressing", "base": "fine_bush_hammered", "margin": { "width": 0.04, "spared": [1.0, 1.0, 0.0, 1.0], "shoulder": 0.002 } }
             ]
         }
     }

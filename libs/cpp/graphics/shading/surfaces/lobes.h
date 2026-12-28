@@ -455,7 +455,13 @@ struct Microflakes {
 
     auto reflected(const float cosine) const -> float { return rational(reflected_share, float3(cosine, roughness(), 0.0F)); }
 
-    auto reflected(const float3 direction) const -> float { return reflected(incidence(direction)); }
+    MEANING("Light a leaning pile sends back over an upright one, less along its lie than against it") auto slanted(const float3 direction) const -> float {
+        constexpr float leaning = 1.2F;
+        const float2 lie(diagonal.x * lower.y, metal::fma(lower.x, lower.y, diagonal.y * lower.z));
+        return metal::exp(leaning * metal::dot(direction.xy, lie) / (1.0F + diagonal.x * diagonal.y * diagonal.z));
+    }
+
+    auto reflected(const float3 direction) const -> float { return metal::min(slanted(direction) * reflected(incidence(direction)), 1.0F); }
 
     auto reflected() const -> float { return rational(mean_reflected_share, float3(0.0F, roughness(), 0.0F)); }
 

@@ -40,7 +40,7 @@ TEST_CASE("Every plan that takes a surface for flat refuses a lens that bends it
     const shading_camera_view camera{.camera = {.lens = lens}};
     const viewport_section section{.camera = camera};
     CHECK(refused(viewport_model_plan, viewport_model{.section = section}) == "section.camera.camera.lens");
-    CHECK(refused(viewport_drawing_plan, viewport_drawing{.section = section}) == "section.camera.camera.lens");
+    CHECK(refused(viewport_drawing_plan, viewport_drawing{.lines = {.section = section}}) == "lines.section.camera.camera.lens");
     CHECK(refused(viewport_measure_plan, viewport_measuring{.measure = {.camera = camera}}) == "measure.camera.camera.lens");
     CHECK(refused(viewport_normal_plan, viewport_normal_fit{.camera = camera}) == "camera.camera.lens");
     CHECK(refused(viewport_tone_plan, viewport_toning{.table = {.camera = camera}}) == "table.camera.camera.lens");
@@ -54,7 +54,7 @@ TEST_CASE("Every plan that takes a surface for flat refuses a lens that bends it
 
 TEST_CASE("A count of rows that were not handed over is refused by name", "[viewport]") {
     const shading_camera_view camera{.camera = {.lens = {.kind = shading_camera_projection_orthographic}}};
-    CHECK(refused(viewport_drawing_plan, viewport_drawing{.lines = {.bodies = 1, .edges = 1, .vertices = 1, .pens = 1, .levels = 1}, .section = {.camera = camera}}) == "lines.levels");
+    CHECK(refused(viewport_drawing_plan, viewport_drawing{.lines = {.section = {.camera = camera}, .bodies = 1, .edges = 1, .vertices = 1, .pens = 1, .levels = 1}}) == "lines.levels");
     CHECK(refused(viewport_model_plan, viewport_model{.section = {.camera = camera}, .bodies = 1, .batch_count = 1}) == "batch_count");
     CHECK(refused(viewport_measure_plan, viewport_measuring{.measure = {.camera = camera, .lamps = 1}}) == "measure.lamps");
     CHECK(refused(viewport_tone_plan, viewport_toning{.table = {.camera = camera, .shininess = 1, .colors = 1}}) == "table.colors");

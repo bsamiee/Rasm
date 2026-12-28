@@ -42,7 +42,8 @@ public import SwiftUI
     // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let star = star(over: frame.bounds.size, in: frame)
+        let stated = star(over: frame.bounds.size, in: frame)
+        let star = stated.held
         let (iris, pixel) = (star.iris, Double(frame.context.pixelLength))
         let rays = iris.rays(most: Int(imaging_diffraction_ray_limit), sharing: spreading)
         let reach = max(frame.points(reach), 0)
@@ -50,7 +51,7 @@ public import SwiftUI
         let count = Int(min(Double(frame.reads(passes: rays.count)), ceil(max(across, reach) / (2 * pixel))))
         let step = reach / Double(max(1, count))
         let spectrum = SIMD3(656.28, 546.07, 486.13)
-        let scale = SIMD3<Double>.one + (spectrum / spectrum.y - 1) * Double(min(max(star.dispersion, 0), 1))
+        let scale = SIMD3<Double>.one + (spectrum / spectrum.y - 1) * Double(star.dispersion)
         let frequency = SIMD3(repeating: Double(airy_zero) / (max(Double(star.radius * star.scale), 1) * pixel)) / scale
         let edges = iris.projectedEdges(phase: reach * frequency.max())
         let obstruction = Double(iris.obstruction)
@@ -72,9 +73,10 @@ public import SwiftUI
         }
         let total = profile.reduce(SIMD3<Float>(repeating: .leastNormalMagnitude), +)
         let samples = profile.enumerated().map { index, energy in SIMD4(energy / total, Float((Double(index) + 0.5) * step)) }
-        let record = imaging_diffraction_view(rays: UInt32(rays.count), taps: UInt32(count), threshold: max(threshold, 0))
+        let record = imaging_diffraction_view(rays: UInt32(rays.count), taps: UInt32(count), threshold: threshold)
         return EffectDraw(
-            record, payload: Data(elements: samples + rays), reach: CGSize(width: across, height: reach), dithers: true, refusal: lens_glass_clear(star.glass) ? nil : .textureInputs)
+            record, payload: RecordRows(samples + rays), reach: CGSize(width: across, height: reach), dithers: true, refusal: lens_glass_clear(star.glass) ? nil : .textureInputs,
+            refusals: stated.refusals)
     }
 
     // --- [TEXTURES]
@@ -82,7 +84,7 @@ public import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let side = 2 * Int(min((max(frame.points(reach), 0) / Double(frame.context.pixelLength)).rounded(.up), 4096)) + 1
-        var star = star(over: frame.context.size(of: source), in: frame)
+        var star = star(over: frame.context.size(of: source), in: frame).held
         star.gamut = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding.gamut
         let version = star.version
         let spread = try textures.session.resources(of: Self.self, for: (version, side), in: graph) { allocator throws(RenderingError) in
@@ -90,7 +92,7 @@ public import SwiftUI
         }
         try spread.fill(in: &graph, label: "Diffraction.Star", [.plan(star.plan(into: spread.textures[0]))])
         let convolution = imaging_convolution(
-            width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, threshold: max(threshold, 0), share: spreading, lanes: convolution_lanes_light)
+            width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, threshold: threshold, share: spreading, lanes: convolution_lanes_light).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(convolution.plan(of: input, spread: spread.textures[0], version: version, into: output))]
         }

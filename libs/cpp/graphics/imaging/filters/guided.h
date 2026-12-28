@@ -29,8 +29,8 @@ typedef enum imaging_guided_constant : uint32_t {
 
 typedef struct Guide_measure {
     Light_weights light;
-    float color MEANING("Weight of a step in color beside a step in light, 0 for light alone. Two colors of equal light part above it");
-    float black MEANING("Light added before the guide is read in stops, so one tolerance serves shadow and light. 0 reads light as it is");
+    float color PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Weight of a step in color beside a step in light, 0 for light alone. Two colors of equal light part above it") USUAL(0.0F, 2.0F);
+    float black PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light added before the guide is read in stops, so one tolerance serves shadow and light. 0 reads light as it is") USUAL(0.0F, 0.1F);
 
 #ifdef __METAL_VERSION__
     auto operator()(const float4 stored) const -> float3 {
@@ -45,8 +45,8 @@ typedef struct Guide_measure {
 
 typedef struct Imaging_guided {
     Guide_measure guide;
-    float tolerance MEANING("Variance of the guide below which it counts as flat");
-    float radius MEANING("Half width of the window, in whole texels of the reduced picture, or for a view in the units of its place");
+    float tolerance PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Variance of the guide below which it counts as flat") USUAL(4.0e-4F, 0.09F);
+    float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Half width of the window, in whole texels of the reduced picture, or for a view in the units of its place") USUAL(1.0F, 32.0F);
 } Imaging_guided;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_guided_role : uint32_t {

@@ -26,7 +26,10 @@ typedef struct SUBJECT(age) material_deposit {
     float sealing PARAMETER(parameter_unit_year, 0.0F, 5000.0F, "Time in which it closes against the air, place by place, 0 for never");
     float burial PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of a mound or depth of a pit whose core is closed off, 0 for none") USUAL(0.00005F, 0.001F);
     float separation PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Sharpness of the borders between these colors, an even blend at 0") USUAL(0.5F, 3.0F);
-    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light turned back per meter of layer, which sets the thickness that hides what lies beneath: the shadow a kilogram casts times the weight of a cubic meter") USUAL(2000.0F, 500000.0F);
+    float scattering PARAMETER(parameter_unit_per_meter,
+        0.0F,
+        1000000.0F,
+        "Light turned back per meter of layer, which sets the thickness that hides what lies beneath: the shadow a kilogram casts times the weight of a cubic meter") USUAL(2000.0F, 500000.0F);
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer that is open");
     float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the solid");
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer that stands up as fibers or loose dust");
@@ -51,8 +54,8 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_dust {
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the hollows that keep it") USUAL(0.001F, 0.05F);
     float grain PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Breadth of the coarsest specks") USUAL(0.0001F, 0.001F);
     float specks PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dust gathered in specks, the rest too fine to tell apart");
-    float clouding PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Spread of the logarithm of the dust between places");
-    float cloud PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Size of a dusty place");
+    float unevenness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the logarithm of the dust between places");
+    float patch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between dusty places");
     material_strands lint;
     uint32_t seed SEED("Draw of the dust");
     STAGE
@@ -156,7 +159,8 @@ inline auto material_deposit::hemmed(const material_tone margin, const float sha
         *this, fresh.turned(margin, share), aged.turned(margin, share), dried.turned(margin, share), sealed.turned(margin, share));
 }
 
-MEANING("The same matter where a pixel shows but a share of the spread between places, its borders softer by the rest") inline auto material_deposit::parted(const float seen) const -> material_deposit {
+MEANING("The same matter where a pixel shows but a share of the spread between places, its borders softer by the rest") inline auto material_deposit::parted(const float seen) const
+    -> material_deposit {
     return with<&material_deposit::separation>(*this, separation * metal::sqrt(seen / (1.0F + separation * separation * (1.0F - seen))));
 }
 
@@ -231,7 +235,7 @@ static inline auto stained(const Surface_state held, const material_deposit matt
     const float kept = gathering * metal::saturate(metal::max(-convexity.y, 0.0F) * reach + metal::exp(safe_div(metal::min(held.edge.value, 0.0F), reach, -INFINITY)));
     const float elapsed = metal::min(years, held.age);
     const float taken = rains * (1.0F - metal::pow(1.0F - washed, around.rain)) + blown;
-    const float load = fall * kilograms_a_year * elapsed * exprel(-taken * elapsed) * settled * metal::exp(kept) * uneven(held.site, cloud, clouding, branch(seed, 1U)).value;
+    const float load = fall * kilograms_a_year * elapsed * exprel(-taken * elapsed) * settled * metal::exp(kept) * uneven(held.site, patch, unevenness, branch(seed, 1U)).value;
     const Deposit laid{safe_div(load, mineral * (1.0F - matter.porosity)), elapsed, {}, 0.0F};
     const Deposit layer = laid.worn(around.worn);
     const float left = 1.0F - around.bared(laid.depth.value);

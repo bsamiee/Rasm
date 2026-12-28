@@ -83,16 +83,16 @@ typedef struct SUBJECT(quality) imaging_defects {
 
 typedef struct Fringe_removal {
     Light_weights light;
-    float radius MEANING("Reach of the fringe in pixels");
-    float contrast MEANING("Stops across an edge that count as a full edge");
-    float amount MEANING("Share of the fringe removed");
-    float hue MEANING("Center of the hues removed in turns, where 0 is red");
-    float width MEANING("Hues removed on each side in turns. 0.5 takes every hue");
+    float radius PARAMETER(parameter_unit_pixel, 0x1p-126F, __FLT_MAX__, "Reach of the fringe in pixels") USUAL(1.0F, 8.0F);
+    float contrast PARAMETER(parameter_unit_stop, 0x1p-126F, __FLT_MAX__, "Stops across an edge that count as a full edge") USUAL(0.5F, 4.0F);
+    float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the fringe removed");
+    float hue PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Center of the hues removed in turns, where 0 is red") USUAL(0.0F, 1.0F);
+    float width PARAMETER(parameter_unit_one, 0x1p-126F, 0.5F, "Hues removed on each side in turns. 0.5 takes every hue") USUAL(0.05F, 0.5F);
 } Fringe_removal;
 
 typedef struct Flicker_removal {
-    float amount MEANING("Share of the difference to the steady level removed");
-    float limit MEANING("Greatest correction in stops");
+    float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the difference to the steady level removed");
+    float limit PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Greatest correction in stops") USUAL(0.0F, 2.0F);
 } Flicker_removal;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_antialiasing_role : uint32_t {
@@ -103,16 +103,16 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_antialiasing_ro
 
 typedef struct Antialias {
     Light_weights light MEANING("Shares of the channels in the light whose steps are edges");
-    float threshold MEANING("Contrast of display codes above which a step is an edge");
-    uint32_t search MEANING("Pixels walked along an edge to find its ends");
+    float threshold PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast of display codes above which a step is an edge") USUAL(0.02F, 0.25F);
+    uint32_t search PARAMETER(parameter_unit_one, 0, 256, "Pixels walked along an edge to find its ends") USUAL(4, 32);
     uint32_t encoded MEANING("1 for a picture in display codes, 0 for linear light");
 } Antialias;
 
 typedef struct Deband {
-    float radius MEANING("Pixels over which a step between two codes is spread");
-    float threshold MEANING("Relative contrast above which a step is an edge and stays");
-    float dither MEANING("Grain added in steps of the code, 0 for none");
-    float step MEANING("One step of the code the picture is stored in, as a share of its whole range: 1 / 255 for 8 bits, 1 / 1023 for 10");
+    float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Pixels over which a step between two codes is spread") USUAL(4.0F, 64.0F);
+    float threshold PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Relative contrast above which a step is an edge and stays") USUAL(0.0F, 0.05F);
+    float dither PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Grain added in steps of the code, 0 for none") USUAL(0.0F, 2.0F);
+    float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "One step of the code the picture is stored in, as a share of its whole range: 1 / 255 for 8 bits, 1 / 1023 for 10") USUAL(0.0F, 0.04F);
 } Deband;
 
 typedef struct imaging_debanding {

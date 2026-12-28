@@ -23,6 +23,7 @@ using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -32,9 +33,7 @@ constexpr metal_packed_float4x4 still_camera{.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, 
 
 auto accepted(const imaging_motion_blur_scene& scene) -> std::expected<void, scheduling_refusal> {
     const auto& blur = scene.blur;
-    return every(within("blur.taps", blur.taps, 1.0, imaging_motion_blur_tap_limit),
-        within("blur.reach", blur.reach, 0.0, greatest_finite),
-        within("blur.shutter.seconds", blur.shutter.seconds, 0.0, greatest_finite),
+    return every(within_limits(scene, blur.taps, blur.reach, blur.shutter.seconds),
         within("blur.light", blur.light.x, 0.0, blur.light.y),
         within("blur.poses", blur.poses, 0.0, scene.poses != nullptr ? greatest_finite : 0.0));
 }

@@ -12,7 +12,15 @@ public protocol ShaderRecord: Editable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ShaderRecord { public func validate(into _: any MTLTexture) throws(RenderingError) {} }
+extension ShaderRecord where Self: BitwiseCopyable {
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
+        var record = self
+        switch RecordLayout(of: Self.self).hold(&record).first {
+        case let refusal?: throw .refused(refusal)
+        case nil: ()
+        }
+    }
+}
 
 extension Pass {
     public init<Record: ShaderRecord & BitwiseCopyable>(

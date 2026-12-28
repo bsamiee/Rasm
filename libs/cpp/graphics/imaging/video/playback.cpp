@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "displays.h"
+#include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "signals.h"
@@ -36,6 +37,7 @@ using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -141,8 +143,7 @@ auto viewable(const imaging_video& video) -> std::expected<void, scheduling_refu
         within("display.screen.face.size.y", screen.face.size.y, least_normal, greatest_finite),
         within("display.screen.layout.count", screen.layout.count, 0.0, display_aperture_capacity),
         within("display.beam.lines", video.display.beam.lines, 0.0, 8192.0 / rows),
-        within("view.distance", video.view.distance, least_normal, greatest_finite),
-        within("view.zoom", video.view.zoom, least_normal, greatest_finite));
+        within_limits(video, video.view.distance, video.view.zoom));
 }
 
 auto accepted(const imaging_video& video) -> std::expected<void, scheduling_refusal> {
@@ -473,10 +474,8 @@ auto planned(const imaging_video& video, const scheduling_request& request) -> P
     };
     const auto [light, image] = !transmits(video) || plan.holds(imaging_video_role_shown) ? given() : transmitted(plan, studio_of(video));
     const auto shown = [&](const auto& machine) { machine(plan, room_of(video, request, image), light); };
-    const auto enlarged = [&] {
-        plan.run({.function = "imaging_cubic_upsample"}, as_role(imaging_video_role_seen, plane(scheduling_format_any, request.width, request.height)), {.resources = {light}});
-    };
-    !displays(video) ? enlarged() : video.display.beam.lines > 0U ? shown(scanned_by_beam) : shown(held_by_cells);
+    const auto fitted = [&] { resized(plan, light, image, as_role(imaging_video_role_seen, plan.picture(scheduling_format_any))); };
+    !displays(video) ? fitted() : video.display.beam.lines > 0U ? shown(scanned_by_beam) : shown(held_by_cells);
     return plan;
 }
 

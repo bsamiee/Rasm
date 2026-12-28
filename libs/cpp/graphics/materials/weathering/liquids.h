@@ -25,9 +25,9 @@ typedef struct SUBJECT(age) material_foam {
     packed_float3 color COLOR("Color of a dry raft of bubbles, linear Rec.709");
     float returned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that raft turns back");
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the liquid a raft covers at its edge, 0 for none");
-    float parting PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of that share between places") USUAL(0.0F, 1.5F);
+    float unevenness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the logarithm of that share between places") USUAL(0.0F, 1.5F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Depth of liquid by which rafts have parted, 0 keeping them everywhere alike");
-    float raft PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a raft") USUAL(0.02F, 1.0F);
+    float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a raft") USUAL(0.02F, 1.0F);
     float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean size of the holes in the lace a raft breaks into, 0 for a raft that thins alike everywhere") USUAL(0.005F, 0.1F);
     float sizes PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the sizes of those holes, 0 for holes alike and 1 for small ones beside large ones");
     float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Farthest a wall of the lace departs from the mean width, over it. Past 1 some are missing and their holes run together") USUAL(0.0F, 1.0F);
@@ -61,7 +61,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
     float coverage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the free face drops of one size cover, each size in the gaps larger ones left") USUAL(0.2F, 0.6F);
     float contact PARAMETER(parameter_unit_radian, 0.05F, 1.5F, "Angle a drop meets the face at, small on a clean one") USUAL(0.5F, 1.4F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a drop strays from round, the length of the longest over its breadth less one") USUAL(0.0F, 0.4F);
-    float ior PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Index of refraction of the liquid, 1.333 for water");
+    material_constituent body MEANING("The liquid");
     float runs PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between drops that ran down the face, 0 for none");
     float run_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those places where one ran");
     float run_length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Longest run");
@@ -118,7 +118,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_stain {
 
 inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
     const auto floating = [&] {
-        const Dual<2> dense = min(amount * uneven(wet.site, raft, parting, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
+        const Dual<2> dense = min(amount * uneven(wet.site, patch, unevenness, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
         const auto laced = [&]() -> Dual<2> {
             constexpr float closing = 0.05F;
             const Cells<Euclidean_norm, 1U> holes{{}, 1.0F, sizes};
@@ -294,15 +294,11 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const Dual<2> ring = min(wet.ring, 1.0F) * (1.0F - held.surroundings.bared(crust));
     const Dual<2> beaded = at.hidden(wet.hidden);
     const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::moisture>(
-        phase_mixed(held.surface, overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), water.value),
+        water.value > 0.0F ? phase_mixed(held.surface, body.over(held.surface, wet.rise.value, 0.0F), water.value) : held.surface,
         held.height + beaded,
         held.coat + wet.rise + beaded,
         max(held.moisture.field(), water));
-    const auto spotted = [&] {
-        return damp.replaced(lime.grains(), ring, held.constituent, lime_pores)
-            .raised(ring * crust)
-            .with<&Surface_state::deposit>(metal::max(held.deposit, ring.value));
-    };
+    const auto spotted = [&] { return damp.replaced(lime.grains(), ring, held.constituent, lime_pores).raised(ring * crust).with<&Surface_state::deposit>(metal::max(held.deposit, ring.value)); };
     return ring.value > 0.0F ? spotted() : damp;
 }
 

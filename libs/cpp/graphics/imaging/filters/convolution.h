@@ -47,7 +47,7 @@ typedef struct SUBJECT(quality) imaging_convolution {
     uint32_t height;
     metal_wrap_mode_code across MEANING("What lies beyond the sides of the picture");
     metal_wrap_mode_code down;
-    float threshold MEANING("Light at which a highlight starts to spread, 0 for all of it. Counts for light alone");
+    float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a highlight starts to spread, 0 for all of it. Counts for light alone") USUAL(0.0F, 4.0F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that light that leaves its pixel");
     convolution_lanes lanes;
 } imaging_convolution;

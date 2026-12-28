@@ -90,8 +90,6 @@ auto pixel_type(MTLPixelFormat format) -> MTLDataType;
 
 auto texel_bytes(MTLPixelFormat format) -> std::size_t;
 
-auto file_at(const std::string& path) -> NSURL*;
-
 inline constexpr auto borrowed = [](void* _Nullable texture) static->id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)texture; };
 
 inline auto independent(const std::ranges::random_access_range auto& outputs, const std::ranges::input_range auto&... inputs) -> bool {
@@ -112,6 +110,7 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void;
 
 inline constexpr std::string_view weathering_stage = "material_weathering";
 inline constexpr std::string_view film_record = "material_film";
+inline constexpr std::string_view snow_record = "material_snow";
 inline constexpr std::string_view contribution_record = "material_contribution";
 
 inline auto lost_kernel(const std::string& stage) -> std::string { return stage + "_lost"; }

@@ -1,5 +1,6 @@
 import CoreGraphics
 import EffectsLayout
+import Rendering
 import SwiftUI
 import Testing
 import simd
@@ -38,7 +39,7 @@ struct PathOutlineTests {
 
     @Test func rowsPointAtTheirSidesWhateverLiesBetween() {
         let edge = LayerOutline.path(Path(CGRect(x: 0, y: 0, width: 10, height: 10))).edge(in: Self.frame)
-        let rows = edge.rows(after: Data(count: 20), followedBy: Data(count: 12))
+        let rows = edge.rows(after: RecordRows(bytes: Data(count: 20)), followedBy: RecordRows(bytes: Data(count: 12))).bytes
         let region = rows.dropFirst(20).withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_layer_region.self) }
         let first = rows.dropFirst(Int(region.first_side) * MemoryLayout<effect_layer_side>.stride).withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_layer_side.self) }
         #expect(first.opens == 1)

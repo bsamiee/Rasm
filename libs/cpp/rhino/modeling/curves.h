@@ -94,8 +94,9 @@ typedef struct rhino_overlap_fate {
 typedef struct rhino_surface_node {
     rhino_vector2d uv;
     double parameter;
+    int32_t node;
     bool fixed;
-    uint8_t reserved[7];
+    uint8_t reserved[3];
 } rhino_surface_node;
 
 typedef struct rhino_surface_curve_options {
@@ -106,13 +107,6 @@ typedef struct rhino_surface_curve_options {
     bool periodic;
     uint8_t reserved[3];
 } rhino_surface_curve_options;
-
-typedef struct rhino_surface_sample {
-    rhino_vector2d uv;
-    double parameter;
-    int32_t node;
-    uint32_t reserved;
-} rhino_surface_sample;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -125,7 +119,7 @@ typedef struct rhino_surface_sample {
 [[gnu::nothrow]] rhino_status rhino_overlaps_read(const ON_Geometry* _Nonnull const* _Nullable geometries, size_t count, const rhino_overlap* options, rhino_rows fates);
 
 [[gnu::nothrow]] rhino_status rhino_surface_curve_solve(
-    const ON_Geometry* surface, const rhino_surface_node* _Nullable nodes, size_t count, const rhino_surface_curve_options* options, rhino_rows samples, ON_Geometry* _Nullable* _Nullable curve);
+    const ON_Geometry* surface, const rhino_surface_node* _Nullable nodes, size_t count, const rhino_surface_curve_options* options, rhino_rows solved, ON_Geometry* _Nullable* _Nullable curve);
 
 #pragma clang assume_nonnull end
 

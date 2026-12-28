@@ -51,7 +51,7 @@ internal import simd
         let records = records(in: frame)
         let reach = records.reduce(0) { total, wave in total + abs(wave.amplitude) } * frame.bounds.size.extent.min()
         let record = effect_ripples(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
-        return records.isEmpty ? .unchanged : EffectDraw(record, payload: Data(elements: records), reach: .square(reach))
+        return records.isEmpty ? .unchanged : EffectDraw(record, payload: RecordRows(records), reach: .square(reach))
     }
 }
 

@@ -193,6 +193,11 @@ struct Surface_surroundings {
         return up * tilted.x + (right * (rightward * turned.x) + metal::cross(up, right) * turned.y) * tilted.y;
     }
 
+    MEANING("A way right and down for someone who faces the surface upright, along the right and the down of the raster, shorter the flatter it lies") auto along_gravity(const float2 way) const
+        -> float2 {
+        return float2(facing.y, -facing.x) * (rightward * way.x) + facing.xy * way.y;
+    }
+
     [[gnu::always_inline]] auto settled(const Dual<2> depth, const float3 grains) const -> Surface_surroundings {
         const Dual<2> whole = loose + depth;
         return with<&Surface_surroundings::loose, &Surface_surroundings::matter>(*this, whole, metal::mix(matter, grains, metal::saturate(safe_div(depth.value, whole.value))));

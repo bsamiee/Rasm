@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "graphics/effects/sky/aurora.h"
+#include "graphics/effects/sky/presets.h"
 #include "graphics/shading/fields/paths.h"
 #include "metal/operation.hpp"
 

@@ -32,6 +32,7 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -171,9 +172,7 @@ auto accepted(const imaging_defocus_shot& shot, const scheduling_request& reques
     return every(sized(request, longest),
         supplies(request, imaging_defocus_role_scene, "scene", plan.wants(imaging_defocus_role_picture)),
         within("fields", chain_of(shot.fields).pictures, 0.0, most_pictures),
-        within("defocus.detail", defocus.detail, 4.0, imaging_defocus_detail_limit),
-        within("defocus.highlight_detail", defocus.highlight_detail, 0.0, imaging_defocus_detail_limit),
-        within("defocus.limit", defocus.limit, 0.0, 1.0),
+        within_limits(shot, defocus.detail, defocus.highlight_detail, defocus.limit),
         within("defocus.lens.pupil", farthest(defocus), least_normal, greatest_finite))
         .and_then([&] {
             return measured ? every(within("defocus.lens.focus.distance", focus.distance, std::nextafter(double{focus.focal_length}, greatest_finite), greatest_finite),

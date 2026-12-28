@@ -41,10 +41,7 @@
             "mottle": 0.035,
             "patch": 0.5,
             "speckle": 0.06,
-            "pitch": 0.03,
-            "relief": 0.0006,
-            "hurst": 0.7,
-            "seed": 11
+            "relief": 0.0006
         },
         "white_paste": { "base": "cast_paste", "source": "White cement. Its color is an estimate", "body": { "color": [0.68, 0.66, 0.61] } }
     },
@@ -105,7 +102,7 @@
             "source": "Marble and quartz chosen to go with white cement. Shares are estimates",
             "parts": [
                 { "name": "limestone", "kind": "limestone", "share": 0.55 },
-                { "name": "quartz", "kind": "quartz", "share": 0.45, "fining": 0.2 }
+                { "name": "quartz", "share": 0.45, "fining": 0.2 }
             ]
         },
         "washed_stone": {
@@ -474,7 +471,7 @@
             "stages": [
                 { "stage": "material_concrete", "base": "trowelled" },
                 { "stage": "material_fractures", "base": "slab_shrinkage" },
-                { "stage": "material_abrasion", "passes": [{ "base": "first_grind", "tool": { "removal": 0.0016 } }, "second_grind", "honed", "fine_honed", "polished"], "load": 1.0 }
+                { "stage": "material_abrasion", "passes": [{ "base": "first_grind" }, "second_grind", "honed", "fine_honed", "polished"], "load": 1.0 }
             ]
         },
         "trowelled_concrete_floor": {

@@ -21,7 +21,7 @@ public import SwiftUI
         let size = frame.bounds.size
         let shown = display.screen.rate > 0 ? display_view_shown(seen, Float(frame.context.paced(Double(display.screen.rate))), frame.context.looped(frame.context.time)) : seen
         let fitted = imaging_display_fitted(display, Float(size.width), Float(size.height))
-        return EffectDraw(effect_display(view: shown), payload: Data(elements: [fitted]), reach: size, spread: .zero)
+        return EffectDraw(effect_display(view: shown), payload: RecordRows([fitted]), reach: size, spread: .zero)
     }
 }
 

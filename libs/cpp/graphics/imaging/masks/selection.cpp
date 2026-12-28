@@ -20,10 +20,10 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ constexpr field_type key_type{
 auto planned(const imaging_selection& selection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto roles = 64U;
     const auto chain = scheduling::chain_of(selection.fields);
-    return every(within("canvas.shutter", selection.canvas.shutter, 0.0, greatest_finite), within("fields.pictures", chain.pictures, 0.0, roles - imaging_selection_role_followed)).transform([&] {
+    return every(within_limits(selection, selection.canvas.shutter), within("fields.pictures", chain.pictures, 0.0, roles - imaging_selection_role_followed)).transform([&] {
         Plan plan{request, imaging_selection_role_matte};
         auto handles = chain.handles(plan, imaging_selection_role_followed, 0U);
         const auto picture = plan.supplied(imaging_selection_role_picture);

@@ -137,12 +137,12 @@ extension Collection<LayerEdge> {
 }
 
 extension LayerEdge {
-    internal func rows(after head: Data = Data(), followedBy rest: Data = Data()) -> Data {
+    internal func rows(after head: RecordRows = RecordRows(), followedBy rest: RecordRows = RecordRows()) -> RecordRows {
         let stride = MemoryLayout<effect_layer_side>.stride
-        let written = head.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.count
+        let written = head.bytes.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.bytes.count
         let place = (written + stride - 1) / stride
-        let rows = head + Data(elements: regions.map { region in region.counting(sidesFrom: place) }) + rest
-        return sides.isEmpty ? rows : rows + Data(count: place * stride - written) + Data(elements: sides)
+        let rows = head + RecordRows(regions.map { region in region.counting(sidesFrom: place) }) + rest
+        return sides.isEmpty ? rows : rows + RecordRows(bytes: Data(count: place * stride - written)) + RecordRows(sides)
     }
 
     internal func widest(in frame: EffectFrame) -> EffectFrame {

@@ -13,8 +13,8 @@ public import SwiftUI
     public var step: Float = 1 / 255
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let reach = min(max(0, frame.points(radius)), max(frame.bounds.width, frame.bounds.height))
-        return EffectDraw(Deband(radius: Float(reach), threshold: threshold.held(), dither: dither.held(), step: step.held()), reach: .square(Float(reach)))
+        let record = Deband(radius: Float(min(frame.points(radius), max(frame.bounds.width, frame.bounds.height))), threshold: threshold, dither: dither, step: step)
+        return EffectDraw(record, reach: .square(record.held.radius))
     }
 }
 
@@ -24,12 +24,7 @@ public import SwiftUI
     public var protection: Image? = nil
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let search = UInt32(max(1, Double(searchLength) * frame.budget.sampleScale))
-        let record = Antialias(light: .init(), threshold: min(threshold.held(), 1), search: search, encoded: 0)
-        return EffectDraw(record, picture: protection.map(FieldPicture.image), reach: .square(Float(search) * Float(frame.context.pixelLength)))
+        let record = Antialias(light: .init(), threshold: threshold, search: max(1, UInt32(Double(searchLength) * frame.budget.sampleScale)), encoded: 0)
+        return EffectDraw(record, picture: protection.map(FieldPicture.image), reach: .square(Float(record.search) * Float(frame.context.pixelLength)))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Float { fileprivate func held() -> Float { isFinite ? max(0, self) : 0 } }

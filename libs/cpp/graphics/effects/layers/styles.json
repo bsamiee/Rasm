@@ -1,0 +1,13 @@
+{
+    "effect_layer_style": {
+        "shadow": { "synonyms": ["drop shadow"], "color": [0.0, 0.0, 0.0, 0.35], "offset": [0.0, 4.0], "radius": 16.0, "falloff": 1.0 },
+        "lifted": { "color": [0.0, 0.0, 0.0, 1.0], "height": 12.0, "falloff": 1.0, "side": "around" },
+        "gobo": { "base": "lifted", "synonyms": ["window light", "cookie"], "height": 320.0, "side": "over" },
+        "glow": { "synonyms": ["outer glow"], "color": [1.0, 1.0, 1.0, 0.6], "radius": 18.0, "falloff": 1.0, "measure": "distance", "side": "around" },
+        "inner_shadow": { "base": "shadow", "offset": [0.0, 2.0], "radius": 8.0, "side": "within" },
+        "inner_glow": { "base": "glow", "color": [1.0, 1.0, 1.0, 0.5], "radius": 12.0, "side": "within" },
+        "satin": { "color": [0.0, 0.0, 0.0, 0.3], "offset": [6.0, 6.0], "radius": 14.0, "falloff": 1.0, "side": "within", "copies": "mirrored" },
+        "rim": { "base": "inner_glow", "color": [1.0, 1.0, 1.0, 0.7], "facing": [-0.70710678, -0.70710678], "radius": 5.0 },
+        "wall": { "synonyms": ["extrusion", "long shadow"], "color": [0.0, 0.0, 0.0, 1.0], "offset": [8.0, 8.0], "falloff": 1.0, "copies": "swept", "foot": 0.38 }
+    }
+}

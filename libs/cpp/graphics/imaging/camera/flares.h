@@ -55,7 +55,8 @@ typedef struct Anchor_parameters {
 typedef struct SUBJECT(light) imaging_lamp {
     Anchor_parameters anchor SUPPLIED("Place on the picture, or a target the camera sees");
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Light of its disc, in the scale of the picture") USUAL(0.0F, 1000.0F);
-    float radius PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star")
+    float radius PARAMETER(
+        parameter_unit_short_side, 0.0F, __FLT_MAX__, "Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star")
         USUAL(0.0F, 0.1F);
     float measured PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light read from the scene at its place, where its stated light is then a factor on what is read. 0 outside the frame");
 } imaging_lamp;
@@ -94,7 +95,7 @@ typedef struct SUBJECT(light) imaging_flare_element {
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the red, green and blue light of the lamp") USUAL(0.0F, 4.0F);
     float first PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Place of the first copy on that line, 1 at the lamp, 0 at the axis, below 0 across from the lamp") USUAL(-2.0F, 2.0F);
     float last PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Place of the last copy") USUAL(-2.0F, 2.0F);
-    float spacing PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Power that gathers copies at the first place, 1 for even steps") USUAL(0.5F, 3.0F);
+    float spacing PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Power that gathers copies at the first place, 1 for even steps") USUAL(0.5F, 3.0F);
     packed_float2 offset LANES("right", "down")
         PARAMETER(parameter_unit_short_side, -16.0F, 16.0F, "Short sides right and down from that line, which places a piece of a streak or a second row by hand") USUAL(-1.0F, 1.0F);
     float pitch PARAMETER(parameter_unit_short_side,

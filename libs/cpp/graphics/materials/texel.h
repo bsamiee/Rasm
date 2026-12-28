@@ -69,7 +69,8 @@
     SURFACE(fluorescence_band, 76U, 2, fluorescence_band, PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Center of the band that excites it, and its width at half height")) \
     SURFACE(fuzz_lean, 78U, 2, fuzz_lean, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction the fibers lean to the right and down, its length the sine of their lean")) \
     SURFACE(metamerism, 80U, 4, metamerism, PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What the spectrum of the body holds beyond the one its color gives, as four amounts of metameric black over the mean of that color. By day it changes nothing")) \
-    SURFACE(haze_within, 84U, 1, haze_within, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the haze that comes back from inside the body, taken from the light the body returns. It stays under a coat, as the flash of figured wood, satin or nacre does. The rest stands on the face"))
+    SURFACE(haze_within, 84U, 1, haze_within, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the haze that comes back from inside the body, taken from the light the body returns. It stays under a coat, as the flash of figured wood, satin or nacre does. The rest stands on the face")) \
+    SURFACE(haze_lean, 86U, 2, haze_lean, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction the layers or fibers behind haze_within lean to the right and down inside the body, taken across them, its length the sine of their lean. The flash turns about it"))
 
 #define MATERIAL_PROPERTIES(HELD, AROUND, SEEN) \
     HELD(height, 88U, 1, (0.0F), area, Dual<2>, height, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the substance")) \

@@ -7,8 +7,8 @@
 #include <ranges>
 #include <utility>
 
+#include "rhino/document/documents.h"
 #include "rhino/document/history.h"
-#include "rhino/document/snapshots.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/session.h"

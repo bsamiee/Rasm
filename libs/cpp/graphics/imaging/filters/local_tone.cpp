@@ -37,6 +37,7 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -92,7 +93,7 @@ auto carried(const Tone_by_area& settings, const scheduling_request& request) ->
         finite("tone.detail.x", tone.detail.x),
         finite("tone.detail.y", tone.detail.y),
         positive("tone.reach", tone.reach),
-        within("tone.noise", tone.noise, 0.0, greatest_finite),
+        within_limits(settings, tone.noise),
         finite("tone.haze.strength", tone.haze.strength),
         clears(tone) ? every(within("tone.haze.minimum_transmission", tone.haze.minimum_transmission, least_normal, 1.0), positive("tone.haze.veil_power", tone.haze.veil_power)) : unread,
         within("density", settings.density, 0.0, greatest_finite),

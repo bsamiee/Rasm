@@ -176,6 +176,8 @@ public:
     std::map<std::string, glz::generic, std::less<>> chains{};
     std::map<std::string, std::array<double, 3U>, std::less<>> colors{};
 
+    auto read(const material_shaders& source) -> std::expected<Listed, scheduling::Failure>;
+
     auto read(std::string_view listing) -> std::expected<Listed, scheduling::Failure>;
 
     auto describe() -> std::expected<void, scheduling::Failure>;

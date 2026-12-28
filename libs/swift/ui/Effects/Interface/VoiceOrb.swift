@@ -95,9 +95,9 @@ private struct OrbFluid: DrawnEffect {
         let record = effect_orb(
             color: listening + thinking + speaking, ribbon: fluid.ribbon.sRGB(in: context), bands: .init(x: bands.x, y: bands.y, z: bands.z), level: Float(activity.level),
             opacity: SIMD2(fluid.opacity.lowerBound, fluid.opacity.upperBound), agitation: mix.y, phase: Float(activity.phase - activity.phase.rounded(.down)),
-            rim: Float(max(0, frame.points(orb.rim))), frequency: max(0, fluid.frequency), turbulence: max(0, fluid.turbulence), emission: max(0, fluid.emission),
-            ribbon_gain: max(0, fluid.ribbonGain), halo_gain: max(0, fluid.haloGain), resting: max(0, fluid.resting), haze: max(0, fluid.haze), sheet: max(0, fluid.sheet), swirl: fluid.swirl,
-            depth: max(0, fluid.depth), seed: fluid.seed)
+            rim: Float(frame.points(orb.rim)), frequency: fluid.frequency, turbulence: fluid.turbulence, emission: fluid.emission,
+            ribbon_gain: fluid.ribbonGain, halo_gain: fluid.haloGain, resting: fluid.resting, haze: fluid.haze, sheet: fluid.sheet, swirl: fluid.swirl,
+            depth: fluid.depth, seed: fluid.seed)
         return EffectDraw(record)
     }
 }
@@ -123,6 +123,8 @@ extension VoiceOrb {
             .inline { frame in parts(in: frame)[index].inlinePass(in: frame) }
         }
     }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { parts(in: frame).flatMap { part in part.refusals(in: frame) } }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try ImageEffectChain(parts(in: frame)).encode(textures, in: frame, into: &graph)

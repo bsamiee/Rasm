@@ -21,12 +21,11 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
-using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,7 +51,7 @@ auto swept(Plan& plan, Resource coarse, const scheduling_resource& cells, const 
 auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto analysis_side = 1080U;
     constexpr auto profile_texels = 4U;
-    return every(within("band", sky.band, 0.001, 1.0), within("retention", sky.retention, 0.0, 1.0)).transform([&] {
+    return within_limits(sky, sky.band, sky.retention).transform([&] {
         Plan plan{request, imaging_sky_role_sky};
         const auto content = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.supplied(imaging_sky_role_picture);

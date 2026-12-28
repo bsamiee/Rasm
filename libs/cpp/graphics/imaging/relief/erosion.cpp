@@ -27,6 +27,7 @@ using graphics::scheduling::Resource;
 using graphics::scheduling::sized;
 using graphics::scheduling::stated;
 using graphics::scheduling::within;
+using graphics::scheduling::within_limits;
 
 namespace {
 
@@ -48,8 +49,7 @@ auto accepted(const imaging_erosion& asked, const scheduling_request& request) -
     return every(sized(request, relief_side),
         within("domain.texel_size.x", double{domain.texel_size.x}, least_normal, greatest_finite),
         within("domain.texel_size.y", double{domain.texel_size.y}, least_normal, greatest_finite),
-        within("process.storm.storms", double{process.storm.storms}, 0.0, greatest_finite),
-        within("process.ground.travel", double{process.ground.travel}, least_normal, greatest_finite));
+        within_limits(asked, process.storm.storms, process.ground.travel));
 }
 
 // --- [PASSES]
@@ -107,7 +107,7 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
     const auto charts = given(imaging_erosion_role_charts);
     const auto rows = when(asked.continuations > 0U, [&] { return plan.required(imaging_erosion_role_continuations, buffer(std::uint64_t{asked.continuations} * sizeof(imaging_continuation))); });
     const bool soils = plan.wants(imaging_erosion_role_soil);
-    const bool crusts = plan.wants(imaging_erosion_role_crust);
+    const bool crusts = plan.wants(imaging_erosion_role_crust) || plan.holds(imaging_erosion_role_sources);
     const bool windy = storm.push.x != 0.0F || storm.push.y != 0.0F;
 
     // --- [CHARTS]
@@ -171,7 +171,10 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
 
     const auto whole = plan.result(imaging_erosion_role_ground, image(scheduling_format_rgba32_float, 0U));
     const auto rested = finest > 0U ? plan.scratch(image(scheduling_format_rgba32_float, finest)) : whole;
-    pass("imaging_erosion_settled", finest, {rested, when(crusts, [&] { return plan.result(imaging_erosion_role_crust, image(scheduling_format_rg32_float, finest)); })}, {ended.state, ended.crust});
+    pass("imaging_erosion_settled",
+        finest,
+        {rested, when(plan.wants(imaging_erosion_role_crust), [&] { return plan.result(imaging_erosion_role_crust, image(scheduling_format_rg32_float, finest)); })},
+        {ended.state, ended.crust});
     std::ranges::for_each(std::views::indices(std::min(finest, 1U)), [&](std::uint32_t level) { begun({.state = whole}, {.state = rested}, Resource::none, level); });
     return plan;
 }

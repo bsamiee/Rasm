@@ -18,6 +18,7 @@
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
@@ -121,9 +122,6 @@ typedef struct SUBJECT(color) material_flame {
     float ash PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Thickness of the glass its ash or salt left where the skin melted") USUAL(0.0F, 0.0003F);
     material_roughness peel MEANING("Rise and fall of that glass, as the orange peel of salt");
     packed_float3 glass COLOR("Color light keeps after crossing that glass and back, linear Rec.709");
-#ifdef __METAL_VERSION__
-    auto reach(const uint element, const Surface_location stock, const uint seed) const -> Dual<2>;
-#endif
 } material_flame;
 
 ROWS(material_flame);
@@ -184,8 +182,8 @@ struct Kiln_heat {
     Dual<2> reduction;
     Dual<2> skin MEANING("Share that still has the face it was fired with");
     float band MEANING("How far the place lies in the band around a heart or a flash");
-    Dual<2> ashed MEANING("Share the flame that left most ash reached");
-    uint flame;
+    Dual<2> ashed MEANING("Share the flame that left most ash reached") = 0.0F;
+    uint flame = 0U;
 };
 
 struct Clay_drawing {
@@ -213,7 +211,7 @@ struct Fired_body {
 
 inline auto material_kiln::exposure(const Unit_identity unit) const -> Kiln_exposure {
     const uint named = row_where(lots, [&](const uint index) { return lots.first[index].name == unit.lot || lots.first[index].name == unit.kind; });
-    const material_fired_lot lot = lots.count > 0U ? lots.first[named < lots.count ? named : 0U] : material_fired_lot{};
+    const material_fired_lot lot = row_at(lots, named < lots.count ? named + 1U : 1U);
     const float4 departure = normal_draws(int2(as_type<int>(unit.element), 1), seed);
     return {lot, temperature + lot.temperature + gradient * (unit.standing - 0.5F) + lot.spread * departure.w, departure};
 }
@@ -230,23 +228,8 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
 
 // --- [FIRE]
 
-[[gnu::always_inline]] inline auto material_flame::reach(const uint element, const Surface_location stock, const uint seed) const -> Dual<2> {
-    constexpr float most = 0.99F;
-    const float apart = metal::min(between, most);
-    const float mean = normal_quantile(metal::clamp(licked.share, 1.0F - most, most));
-    const float own = normal_draws(int2(as_type<int>(element), 0), seed).x;
-    return licked(stock, Dual<2>((metal::sqrt(apart) * own + mean) * metal::rsqrt(1.0F - apart) - mean));
-}
-
 [[gnu::always_inline]] inline auto material_kiln::reached(const Surface_state held, const Kiln_exposure piece) const -> Kiln_heat {
-    struct Fire {
-        Dual<2> heat;
-        Dual<2> air = 1.0F;
-        Dual<2> ashed;
-        float band = 0.0F;
-        uint flame = 0U;
-    };
-
+    constexpr float most = 0.99F;
     const auto bordered = [](const Dual<2> share) { return metal::max(4.0F * share.value * (1.0F - share.value) - math_tau * share.variance, 0.0F); };
 
     const Opened_body body = Opened_body::of(held);
@@ -258,33 +241,33 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         return periodic_coverage(plane_axis(held.unit.within, bearing(kissed.skew * normal_quantile(draw.x))) + apart * draw.y, apart, kissed.band) * face;
     };
     const Dual<2> covered = kissed.band > 0.0F && kissed.pieces.holds(held.unit, setting) ? crossed() : Dual<2>();
-    const Fire fire = fold(Steps<field_rows_limit>(flames.count), Fire{}, [&](const uint index, const Fire before) __attribute__((always_inline)) {
+    const Dual<2> uneven = drift > 0.0F ? rough(held.stock, patch, heat_hurst, branch(seed, 1U)) * drift : Dual<2>();
+    const Dual<2> rimmed = arris != 0.0F && margin > 0.0F && held.unit.sawn == 0U ? exp(min(held.edge, 0.0F) * (1.0F / margin)) * (arris * face) : Dual<2>();
+    const Dual<2> core = heart > 0.0F && rind > 0.0F ? body.deeper(0.5F * rind, 1.5F * rind) : Dual<2>();
+    const Kiln_heat still{
+        piece.temperature + uneven + rimmed - covered * kissed.heat, 1.0F - (1.0F - core * heart) * (1.0F - piece.lot.reduction), 1.0F - body.deeper(0.0F, finest_relief), bordered(core) * heart
+    };
+    return fold(Steps<field_rows_limit>(flames.count), still, [&](const uint index, const Kiln_heat before) __attribute__((always_inline)) {
         const material_flame flame = flames.first[index];
         const uint stream = branch(seed, flame.licked.seed + 4U);
         const auto met = [&] {
-            const Dual<2> share = flame.reach(held.element, held.stock, stream) * (1.0F - covered) * (1.0F - body.deeper(0.0F, metal::max(flame.depth, finest_relief)));
+            const float apart = metal::min(flame.between, most);
+            const float mean = normal_quantile(metal::clamp(flame.licked.share, 1.0F - most, most));
+            const float own = normal_draws(int2(as_type<int>(held.element), 0), stream).x;
+            const Dual<2> there = flame.licked(held.stock, Dual<2>((metal::sqrt(apart) * own + mean) * metal::rsqrt(1.0F - apart) - mean));
+            const Dual<2> share = there * (1.0F - covered) * (1.0F - body.deeper(0.0F, metal::max(flame.depth, finest_relief)));
             const bool glazed = flame.ash > 0.0F && share.value > before.ashed.value;
-            return Fire{
-                before.heat + share * flame.heat,
-                before.air * (1.0F - share * flame.reduction),
+            return Kiln_heat{
+                before.temperature + share * flame.heat,
+                1.0F - (1.0F - before.reduction) * (1.0F - share * flame.reduction),
+                before.skin,
+                metal::min(before.band + bordered(share) * flame.reduction, 1.0F),
                 glazed ? share : before.ashed,
-                before.band + bordered(share) * flame.reduction,
                 glazed ? index : before.flame
             };
         };
         return flame.pieces.holds(held.unit, stream) ? met() : before;
     });
-    const Dual<2> uneven = drift > 0.0F ? rough(held.stock, patch, heat_hurst, branch(seed, 1U)) * drift : Dual<2>();
-    const Dual<2> rimmed = arris != 0.0F && margin > 0.0F && held.unit.sawn == 0U ? exp(min(held.edge, 0.0F) * (1.0F / margin)) * (arris * face) : Dual<2>();
-    const Dual<2> core = heart > 0.0F && rind > 0.0F ? body.deeper(0.5F * rind, 1.5F * rind) : Dual<2>();
-    return {
-        piece.temperature + uneven + rimmed + fire.heat - covered * kissed.heat,
-        1.0F - fire.air * (1.0F - core * heart) * (1.0F - piece.lot.reduction),
-        1.0F - body.deeper(0.0F, finest_relief),
-        metal::min(fire.band + bordered(core) * heart, 1.0F),
-        fire.ashed,
-        fire.flame
-    };
 }
 
 [[gnu::always_inline]] inline auto material_clay::fired(const float3 own, const Dual<2> porosity, const Dual<2> hardness, const Kiln_heat heat) const -> Fired_body {

@@ -52,6 +52,7 @@ public struct SurfaceMesh: Sendable {
     public let triangleCount: Int
     public let slotCount: Int
     public let edgeCount: Int
+    let drawnEdgeCount: Int
     let storage: any MTLBuffer
     private let columns: (triangles: Int, normals: Int?, coordinates: Int?, slots: Int?, parts: Int?, colors: Int?, edges: Int?, sides: Int?, marks: Int?, values: Int?)
 
@@ -78,7 +79,16 @@ public struct SurfaceMesh: Sendable {
         }
         let (corners, slots, parts) = (arranged(triangles, width: 3), arranged(slots), arranged(parts))
         let packed = places.map { place in packed_float3(place) }
-        let net = try isOutlined || !lines.isEmpty ? Self.edges(of: packed, corners: corners, lines: lines) : nil
+        func cornered<Value>(_ attribute: MeshAttribute<Value>) -> [Value] {
+            switch attribute {
+            case .vertices(let values): corners.map { corner in values[Int(corner)] }
+            case .corners(let values): arranged(values, width: 3)
+            }
+        }
+        let net =
+            try isOutlined || !lines.isEmpty
+            ? Self.edges(
+                of: packed, corners: corners, lines: lines, normals: normals.map { normals in cornered(normals).map { normal in packed_float3(normal) } } ?? [], slots: slots, parts: parts) : nil
 
         let lengths: [Int?] = [
             MemoryLayout<packed_float3>.stride * places.count, MemoryLayout<UInt32>.stride * corners.count, normals.map { _ in MemoryLayout<packed_float3>.stride * corners.count },
@@ -119,36 +129,46 @@ public struct SurfaceMesh: Sendable {
         let ranges = count == 0 ? [] : parts.isEmpty ? [0..<count] : (0..<count).chunked(by: { first, second in parts[first] == parts[second] })
         let measured = ranges.map { range in faces.part(range, id: parts.isEmpty ? 0 : parts[range.lowerBound], from: origin) }
         (self.origin, self.order, self.storage, self.slotCount) = (origin, order, storage, slotCount)
-        (vertexCount, triangleCount, edgeCount) = (places.count, count, net?.edges.count ?? 0)
+        (vertexCount, triangleCount, edgeCount, drawnEdgeCount) = (places.count, count, net?.edges.count ?? 0, net?.drawn ?? 0)
         columns = (starts[1], held[2], held[3], held[4], held[5], held[6], held[7], held[8], held[9], held[10])
         self.parts = measured
         let drawn = BoundingBox(lines.lazy.flatMap { line in [line.x, line.y] }.map { vertex in origin + SIMD3<Double>(places[Int(vertex)]) })
         bounds = measured.reduce(drawn) { held, part in held.union(part.bounds) }
     }
 
-    private static func edges(of places: [packed_float3], corners: [UInt32], lines: [SIMD2<UInt32>]) throws(RenderingError) -> (edges: [viewport_edge], sides: [UInt32], marks: [UInt32]) {
-        let room = corners.count + lines.count
+    private static func edges(
+        of places: [packed_float3], corners: [UInt32], lines: [SIMD2<UInt32>], normals: [packed_float3], slots: [UInt32], parts: [UInt32]
+    ) throws(RenderingError) -> (edges: [viewport_edge], drawn: Int, sides: [UInt32], marks: [UInt32]) {
+        let (vertices, triangles, room) = (places.count, corners.count / 3, corners.count + lines.count)
         try RenderingError.require(room < Int(UInt32.max), .capacity(room, limit: Int(UInt32.max)))
-        let drawn = lines.flatMap { line in [line.x, line.y] }
-        var (sides, marks) = ([UInt32](repeating: 0, count: corners.count), [UInt32](repeating: 0, count: room))
+        let ends = lines.flatMap { line in [line.x, line.y] }
+        var (sides, marks, counts) = ([UInt32](repeating: 0, count: corners.count), [UInt32](repeating: 0, count: room), viewport_edge_counts())
+        func found<Element>(_ column: [Element], _ body: (UnsafePointer<Element>?) -> Void) { unsafe column.withUnsafeBufferPointer { held in unsafe body(held.isEmpty ? nil : held.baseAddress) } }
         let edges = unsafe [viewport_edge](unsafeUninitializedCapacity: room) { edges, count in
-            count = unsafe places.withUnsafeBufferPointer { places in
-                unsafe corners.withUnsafeBufferPointer { corners in
-                    unsafe drawn.withUnsafeBufferPointer { drawn in
-                        switch unsafe (places.baseAddress, edges.baseAddress) {
-                        case (let positions?, let edges?):
-                            let mesh = unsafe viewport_mesh(
-                                positions: positions, triangles: corners.baseAddress, lines: drawn.baseAddress, vertex_count: UInt32(places.count), triangle_count: UInt32(corners.count / 3),
-                                line_count: UInt32(drawn.count / 2), reserved: 0)
-                            return unsafe withUnsafePointer(to: mesh) { mesh in unsafe Int(viewport_edges_write(mesh, edges, &sides, &marks)) }
-                        case (nil, _), (_, nil): return 0
+            unsafe found(places) { places in
+                unsafe found(corners) { corners in
+                    unsafe found(ends) { ends in
+                        unsafe found(normals) { normals in
+                            unsafe found(slots) { slots in
+                                unsafe found(parts) { parts in
+                                    switch unsafe (places, edges.baseAddress) {
+                                    case (let positions?, let edges?):
+                                        let mesh = unsafe viewport_mesh(
+                                            positions: positions, triangles: corners, lines: ends, normals: normals, slots: slots, parts: parts, vertex_count: UInt32(vertices),
+                                            triangle_count: UInt32(triangles), line_count: UInt32(lines.count), reserved: 0)
+                                        counts = unsafe withUnsafePointer(to: mesh) { mesh in unsafe viewport_edges_write(mesh, edges, &sides, &marks) }
+                                    case (nil, _), (_, nil): ()
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
+            count = Int(counts.written)
         }
         try RenderingError.require(!edges.isEmpty, .capacity(room, limit: 0))
-        return (edges, sides, Array(marks.prefix(edges.count)))
+        return (edges, Int(counts.drawn), sides, Array(marks.prefix(edges.count)))
     }
 
     private static func grouping(_ parts: [UInt32]) -> [UInt32]? {
@@ -180,7 +200,7 @@ public struct SurfaceMesh: Sendable {
         func address(_ start: Int?) -> UInt64 { start.map { start in storage.gpuAddress + UInt64(start) } ?? 0 }
         return viewport_topology(
             edges: address(columns.edges), sides: address(columns.sides), marks: address(columns.marks), attributes: address(columns.values), first_edge: UInt32(clamping: start.x),
-            first_triangle: UInt32(clamping: start.y), first_vertex: UInt32(clamping: start.z), reserved: 0)
+            first_triangle: UInt32(clamping: start.y), first_vertex: UInt32(clamping: start.z), drawn_edges: UInt32(clamping: drawnEdgeCount))
     }
 
     var segments: [(start: SIMD3<Double>, end: SIMD3<Double>)] {

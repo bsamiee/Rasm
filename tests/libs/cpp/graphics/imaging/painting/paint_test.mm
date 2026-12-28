@@ -28,12 +28,15 @@ constexpr double sheet = 0.05;
 constexpr double radius = 0.0175;
 constexpr float forever = std::numeric_limits<float>::infinity();
 
-auto studio(std::uint32_t side, float tilt) -> imaging_paint_work {
+auto ultramarine(float tilt) -> imaging_paint_medium {
     return {
         .palette = {.pigments = {{.body = pigment_ultramarine, .share = 0.45F, .grain = 4.0F, .density = 2350.0F, .staining = 0.15F}}, .count = 1U, .binder = 1.4F, .roughness = 0.9F},
-        .sheet = {.color = {.x = 0.9F, .y = 0.9F, .z = 0.85F}, .pixel = static_cast<float>(sheet / side), .sizing = 1.0F},
         .water = {.viscosity = 1.0e-3F, .drying = 600.0F, .spreading = 1.0e-3F, .straying = 0.5F, .tilt = tilt}
     };
+}
+
+auto studio(std::uint32_t side, const imaging_paint_medium& medium, const imaging_paint_step& step) -> imaging_paint_work {
+    return {.sheet = {.color = {.x = 0.9F, .y = 0.9F, .z = 0.85F}, .pixel = static_cast<float>(sheet / side), .sizing = 1.0F}, .media = &medium, .medium_count = 1U, .steps = &step, .step_count = 1U};
 }
 
 auto heights(std::uint32_t side, float tilt, imaging_paint_step_kind kind, float seconds) -> Light_moments {
@@ -44,9 +47,8 @@ auto heights(std::uint32_t side, float tilt, imaging_paint_step_kind kind, float
         .wash = {.mix = {1.0F}, .strength = 1.0F, .water = 1.0e-4F},
         .brush = {.mix = {1.0F}, .width = 0.01F, .film = 1.0e-4F, .pigment = 0.045F, .spending = 100.0F, .bristle = 1.0e-3F, .carrying = 0.01F, .length = 4.0F}
     };
-    auto work = studio(side, tilt);
-    work.steps = &step;
-    work.step_count = 1U;
+    const auto medium = ultramarine(tilt);
+    const auto work = studio(side, medium, step);
     @autoreleasepool {
         const test::metal::Operation_stage stage{side, side};
         const auto covered = [&](std::uint32_t x, std::uint32_t y) {
@@ -81,9 +83,8 @@ TEST_CASE("A wash runs as far down a tilted sheet at twice the pixels", "[gpu][p
 
 TEST_CASE("A brush without a drawing needs a picture to paint", "[painting]") {
     const imaging_paint_step step{.kind = imaging_paint_step_kind_brush, .brush = {.width = 0.01F, .length = 4.0F}};
-    auto work = studio(64U, 0.0F);
-    work.steps = &step;
-    work.step_count = 1U;
+    const auto medium = ultramarine(0.0F);
+    const auto work = studio(64U, medium, step);
     const scheduling_request request{.width = 64U, .height = 64U};
     scheduling_refusal refusal{};
     CHECK(imaging_paint_plan(&work, &request, nullptr, 0U, &refusal) == 0U);

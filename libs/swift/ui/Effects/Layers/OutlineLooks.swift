@@ -69,7 +69,7 @@ public import SwiftUI
             left: bloomAtBreak.unit, glare: max(glare, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), breaks: UInt32(gaps.count), seed: seed,
             reserved: (0, 0))
         return EffectDraw(
-            record, payload: edge.rows(followedBy: Data(elements: gaps)), picture: edge.image.map(FieldPicture.image), reach: .zero,
+            record, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.image.map(FieldPicture.image), reach: .zero,
             spread: .square(max(effect_layer_tube_spread(record), 0)))
     }
 }

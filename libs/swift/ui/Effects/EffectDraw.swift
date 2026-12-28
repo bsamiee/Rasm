@@ -76,6 +76,7 @@ public struct EffectDraw: Sendable {
     private let time: Double?
     private var limit: EffectLimit?
     private var refusal: RenderingError?
+    private var stated: [RenderingError.Refusal] = []
     internal var edges: (across: metal_wrap_mode_code, down: metal_wrap_mode_code) = (.clamp, .clamp)
 
     internal var record: Data { authored.bytes }
@@ -83,12 +84,13 @@ public struct EffectDraw: Sendable {
 
 extension EffectDraw {
     public init<Record: BitwiseCopyable>(
-        _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, members: [FieldMember<Record>] = [], payload: Data = Data(), colors: [SIMD4<Float>] = [], picture: FieldPicture? = nil,
-        reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil
+        _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, members: [FieldMember<Record>] = [], payload: RecordRows = RecordRows(), colors: [SIMD4<Float>] = [], picture: FieldPicture? = nil,
+        reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil, refusals: [RenderingError.Refusal] = []
     ) {
         self.init(
             authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, time: time, dithers: dithers,
             refusal: refusal)
+        stated = refusals
     }
 
     internal init(
@@ -106,7 +108,7 @@ extension EffectDraw {
         return copy.limit?.mix.value == 0 ? .unchanged : copy
     }
 
-    fileprivate var refusals: [RenderingError.Refusal] { [refusal?.refusal].compactMap(\.self) + authored.refusals }
+    internal var refusals: [RenderingError.Refusal] { [refusal?.refusal].compactMap(\.self) + stated + authored.refusals }
 
     internal func holds(_ record: String) -> Bool { authored.name == record }
 
@@ -263,5 +265,3 @@ extension Angle { internal var direction: SIMD2<Float> { SIMD2(Float(cos(radians
 
 extension CGSize { internal static func square(_ points: Float) -> Self { Self(width: CGFloat(points), height: CGFloat(points)) } }
 
-
-extension Data { internal init(elements: [some BitwiseCopyable]) { self = elements.withUnsafeBytes { bytes in unsafe Data(bytes) } } }

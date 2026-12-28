@@ -55,7 +55,9 @@ TEST_CASE("Clearing the default display mode keeps the mode of every viewport an
     const std::array stated{reference(ON_CreateId(), ON_CreateId()), reference(ON_nil_uuid, ON_CreateId()), hidden, reference(ON_CreateId(), ON_CreateId())};
     attributes.m_dmref.Append(static_cast<int>(stated.size()), stated.data());
     const ON_3dmObjectAttributes plain;
-    REQUIRE(rhino_attributes_display_mode_set(&attributes, {}, {}) == rhino_status_done);
+    constexpr rhino_attributes_edit clear{.kind = rhino_attributes_edit_kind_display_mode, .decal_crc = 0U, .data = {.display_mode = {}}};
+    std::uint32_t decal{};
+    REQUIRE(rhino_attributes_edit_apply(&attributes, &clear, &decal) == rhino_status_done);
     const auto ids = [](const ON_DisplayMaterialRef& ref) static { return std::pair{ref.m_viewport_id, ref.m_display_material_id}; };
     CHECK(std::ranges::equal(attributes.m_dmref, std::array{stated[0], stated[2], stated[3]}, {}, ids, ids));
 

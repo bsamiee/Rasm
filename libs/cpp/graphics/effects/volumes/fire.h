@@ -50,13 +50,13 @@ static_assert(sizeof(effect_fire) == 56U && alignof(effect_fire) == 4U && __buil
 
 typedef struct SUBJECT(form) effect_flame {
     metal_seed_parameters seed;
-    float width PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width of the fuel at the root") USUAL(0.004F, 2.0F) SUBJECT(form);
-    float height PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height at which still air has burned it") USUAL(0.02F, 6.0F) SUBJECT(form);
+    float width PARAMETER(parameter_unit_meter, 1.0e-6F, INFINITY, "Width of the fuel at the root") USUAL(0.004F, 2.0F) SUBJECT(form);
+    float height PARAMETER(parameter_unit_meter, 1.0e-6F, INFINITY, "Height at which still air has burned it") USUAL(0.02F, 6.0F) SUBJECT(form);
     float root PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the height over which the flame rounds in under itself") USUAL(0.05F, 0.3F) SUBJECT(form);
     packed_float2 lean PARAMETER(parameter_unit_one, -10.0F, 10.0F, "Way to the side and toward the back for each unit of rise") USUAL(-1.0F, 1.0F) SUBJECT(form);
     float climb PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Way the gas has risen since the start") SUBJECT(motion);
     float churn PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns its folds have made since the start") SUBJECT(motion);
-    float fold PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width of a fold") USUAL(0.004F, 1.0F) SUBJECT(form);
+    float fold PARAMETER(parameter_unit_meter, 1.0e-6F, INFINITY, "Width of a fold") USUAL(0.004F, 1.0F) SUBJECT(form);
     float stretch PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Height of a fold over its width") USUAL(1.0F, 4.0F) SUBJECT(form);
     metal_octaves_parameters octaves SUBJECT(form);
     float turbulence PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Swing of the fuel around its mean, 0 for a still flame") USUAL(0.0F, 2.0F) SUBJECT(form);

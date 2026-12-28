@@ -119,7 +119,7 @@ extension effect_placement {
         }
         var placement = self
         placement.chain = chain.isEmpty ? 0 : UInt32(start)
-        let head = Data(elements: [placement]) + Data(elements: rows)
+        let head = RecordRows([placement]).bytes + RecordRows(rows).bytes
         return parts.reduce(head + Data(count: start - head.count) + chain) { bytes, part in bytes + part.texels }
     }
 }
@@ -134,6 +134,13 @@ extension FieldPicture {
             return (grid.texels, grid.width, grid.height)
         case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return numbers()
         }
+    }
+}
+
+extension [Image?] {
+    internal var shared: (picture: FieldPicture?, refusal: RenderingError?) {
+        let shown = compactMap(\.self)
+        return (shown.first.map(FieldPicture.image), shown.allSatisfy { image in image == shown.first } ? nil : .distinctImages)
     }
 }
 

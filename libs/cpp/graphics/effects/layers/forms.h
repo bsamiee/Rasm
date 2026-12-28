@@ -98,11 +98,6 @@ typedef struct effect_layer_section {
     float roundness PARAMETER(parameter_unit_one, 0.1F, 8.0F, "Power on the height, one half for a rim that ends upright") USUAL(0.5F, 1.0F);
 } effect_layer_section;
 
-PRESET effect_layer_section effect_layer_section_smooth = {.edge = 2.5F, .roundness = 0.5F};
-PRESET effect_layer_section effect_layer_section_round = {.edge = 2.0F, .roundness = 0.5F};
-PRESET effect_layer_section effect_layer_section_chamfer = {.edge = 1.0F, .roundness = 1.0F};
-PRESET effect_layer_section effect_layer_section_ogee = {.edge = 2.0F, .fillet = 0.5F, .roundness = 1.0F};
-
 typedef struct effect_layer_outline {
     effect_layer_outline_source source
         MEANING("Where the body ends: at the bounds of the layer, around its regions, or where the layer turns clear. Opacity with one region takes the distances of that "

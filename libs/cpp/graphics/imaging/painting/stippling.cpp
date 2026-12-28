@@ -32,6 +32,7 @@ using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -65,12 +66,8 @@ auto divided(Plan& plan, Resource darkness, Resource sites, const scheduling_res
 }
 
 auto carried(const imaging_stipple& stipple, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr auto most_dots = 16'777'216.0;
-    constexpr auto most_rounds = 64.0;
-    return every(within("dots", stipple.dots, 1.0, most_dots),
-        within("rounds", stipple.rounds, 0.0, most_rounds),
+    return every(within_limits(stipple, stipple.dots, stipple.rounds, stipple.stretch),
         within("greatest_radius", stipple.greatest_radius, stipple.least_radius, 1.0),
-        within("stretch", stipple.stretch, 1.0, greatest_finite),
         within("motion.span", includes(request.held, imaging_stipple_role_motion) ? std::abs(double{stipple.motion.span}) : 1.0, least_normal, greatest_finite));
 }
 

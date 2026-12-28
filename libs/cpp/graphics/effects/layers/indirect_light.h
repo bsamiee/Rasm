@@ -68,20 +68,6 @@ static_assert(sizeof(effect_indirect_light) == 92U && alignof(effect_indirect_li
 static_assert(__builtin_offsetof(effect_indirect_light, tint) == 24U && __builtin_offsetof(effect_indirect_light, source) == 64U && __builtin_offsetof(effect_indirect_light, rays) == 84U);
 static_assert(sizeof(effect_indirect_light_level) == 20U && alignof(effect_indirect_light_level) == 4U);
 
-// --- [PRESETS]
-
-PRESET effect_indirect_light effect_indirect_light_glow = {
-    .threshold = 0.55F, .knee = 0.25F, .shade = 1.0F, .reach = 256.0F, .falloff = 0.01F, .tint = {1.0F, 1.0F, 1.0F}, .spill = 1.0F, .elevation = 0.6F, .spacing = 2U, .rays = 16U, .steps = 16U
-};
-
-PRESET effect_indirect_light effect_indirect_light_neon = {
-    .threshold = 0.8F, .knee = 0.2F, .shade = 1.0F, .reach = INFINITY, .falloff = 0.001F, .tint = {1.0F, 1.0F, 1.0F}, .surface = 1.0F, .elevation = 0.35F, .spacing = 1U, .rays = 32U, .steps = 32U
-};
-
-PRESET effect_indirect_light effect_indirect_light_bounce = {
-    .shade = 1.0F, .opacity = 1.0F, .reach = 28.0F, .falloff = 0.04F, .tint = {0.35F, 0.35F, 0.35F}, .occlusion = 0.45F, .surface = 1.0F, .elevation = 0.6F, .spacing = 2U, .rays = 8U, .steps = 4U
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__

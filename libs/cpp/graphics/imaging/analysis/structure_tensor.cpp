@@ -12,15 +12,13 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
-using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Plan;
-using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_structure& structure, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within("deviation", structure.deviation, 0.0, greatest_finite), within("faint", structure.faint, 0.0, greatest_finite)).transform([&] {
+    return within_limits(structure, structure.deviation, structure.faint).transform([&] {
         Plan plan{request, imaging_structure_role_form};
         static_cast<void>(guided(plan,
             imaging_structure_role_strokes,

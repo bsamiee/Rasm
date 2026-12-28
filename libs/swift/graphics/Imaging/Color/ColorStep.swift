@@ -52,7 +52,7 @@ public struct ColorTable: Equatable, Sendable {
 
     package var bytes: Data {
         let stride = MemoryLayout<Step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
-        return Data(of: [Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(width == 0 ? 0 : texels.count / width), reserved: 0)]) + Data(of: texels)
+        return RecordRows([Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(width == 0 ? 0 : texels.count / width), reserved: 0)]).bytes + RecordRows(texels).bytes
     }
 }
 
@@ -75,7 +75,7 @@ public struct ColorStep: Equatable, Sendable {
     private init(_ code: imaging_color_step_code, in space: imaging_working_space = .light, _ body: AuthoredRecord) { (self.code, self.space, self.body) = (code, space, body) }
 
     public init<Record: ColorStepRecord & BitwiseCopyable>(_ record: Record, in space: imaging_working_space = .light, tables: [ColorTable] = [], _ members: [FieldMember<Record>] = []) {
-        self.init(Record.code, in: space, AuthoredRecord(record, members).followed(by: tables.reduce(into: Data()) { bytes, table in bytes += table.bytes }))
+        self.init(Record.code, in: space, AuthoredRecord(record, members).followed(by: RecordRows(bytes: tables.reduce(into: Data()) { bytes, table in bytes += table.bytes })))
     }
 
     public func share(_ share: Float) -> Self {
@@ -258,7 +258,7 @@ extension ColorStep {
         let (moving, held) = moves.partitioned { move in identical(move.from, move.to) }
         let room = max(Int(Imaging_color_moves_limit.imaging_color_moves_limit_rows.rawValue) - held.count, 1)
         return moving.chunks(ofCount: room).map { chunk in
-            Self(.color_moves, AuthoredRecord(Imaging_color_moves(count: UInt32(held.count + chunk.count), share: share), members).followed(by: Data(of: held + chunk)))
+            Self(.color_moves, AuthoredRecord(Imaging_color_moves(count: UInt32(held.count + chunk.count), share: share), members).followed(by: RecordRows(held + chunk)))
         }
     }
 
@@ -365,7 +365,7 @@ extension ColorStep: Codable {
         let stated = try decoder.container(keyedBy: CodingKeys.self)
         let function = try stated.decode(String.self, forKey: .function)
         func body<Record: ColorStepRecord & BitwiseCopyable>(of _: Record.Type) throws(any Error) -> AuthoredRecord {
-            AuthoredRecord(try stated.decode(Record.self, forKey: .record)).followed(by: try stated.decode(Data.self, forKey: .tables))
+            AuthoredRecord(try stated.decode(Record.self, forKey: .record)).followed(by: RecordRows(bytes: try stated.decode(Data.self, forKey: .tables)))
         }
         let whole = [Self.gamutCheck, .withoutNegatives].first { step in step.code.function == function }
         let step: (code: imaging_color_step_code, body: AuthoredRecord) =
@@ -443,11 +443,9 @@ extension Lens_vignette: ColorStepRecord { public static let code = imaging_colo
 extension Threshold_matte {
     package init(at threshold: Float, softness: Float, foreground: PerceptualColor, background: PerceptualColor) {
         self.init(
-            foreground: foreground.linearRGBA(.sRGB, premultiplied: true), background: background.linearRGBA(.sRGB, premultiplied: true), threshold: min(max(threshold, 0), 1),
-            softness: min(max(softness, 0), 1), luminance: .luminance)
+            foreground: foreground.linearRGBA(.sRGB, premultiplied: true), background: background.linearRGBA(.sRGB, premultiplied: true), threshold: threshold, softness: softness,
+            luminance: .luminance)
     }
 }
 
 extension imaging_color_step_code { internal var function: String { unsafe String(cString: imaging_color_step_name(self)) } }
-
-extension Data { internal init(of values: [some BitwiseCopyable]) { self = values.withUnsafeBytes { bytes in unsafe Data(bytes) } } }

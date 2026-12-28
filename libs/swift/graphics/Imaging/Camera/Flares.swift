@@ -20,6 +20,17 @@ public struct ImageFlare: Equatable, Sendable {
         unsafe (glass, ghosts, shafts) = (look.glass, look.ghosts, look.shafts)
     }
 
+    public var refusals: [RenderingError.Refusal] {
+        flare.refusals + glass.refusals + ghosts.refusals + shafts.refusals + lamps.flatMap(\.refusals) + elements.flatMap(\.refusals)
+    }
+
+    public var held: Self {
+        var held = self
+        (held.flare, held.glass, held.ghosts, held.shafts) = (flare.held, glass.held, ghosts.held, shafts.held)
+        (held.lamps, held.elements) = (lamps.map(\.held), elements.map(\.held))
+        return held
+    }
+
     public var readsTextures: Bool { glass.count > 0 || ghosts.count > 0 || max(shafts.light.x, shafts.light.y, shafts.light.z, shafts.shade) > 0 }
 
     public static func == (left: Self, right: Self) -> Bool {

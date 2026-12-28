@@ -19,7 +19,7 @@
 enum : uint32_t { viewport_section_curve_vertices MEANING("Vertices drawn for each triangle of a mesh whose cut is filled by its curve") = 12U };
 
 typedef enum viewport_section_constant : uint32_t {
-    viewport_section_constant_notched MEANING("True takes away only what lies beyond every plane, as a cutaway does. False takes away what lies beyond any of them, as a section box does"),
+    viewport_section_constant_notched MEANING("True for a section whose cut is notched, which is then taken away pixel by pixel. A box is clipped before that"),
     viewport_section_constant_colored MEANING("True writes the color each corner carries to a fifth attachment, white on a cut")
 } viewport_section_constant;
 
@@ -65,14 +65,33 @@ typedef struct viewport_body {
     uint32_t precedence MEANING("Decides which of two overlapping bodies a cut shows. The greater wins, then the later");
     viewport_fill fill MEANING("What a cut through this body fills");
     uint32_t count MEANING("Triangles of the body. A draw that asks for more shows nothing beyond them. 0 for as many as the draw asks for");
+
+#ifdef __METAL_VERSION__
+    auto draws(const uint triangle) const -> bool { return count == 0U || triangle < count; }
+
+    auto corner(const uint at) const -> float3 { return float3(positions[triangles[at]]); }
+
+    auto normal(const uint at) const -> float3 {
+        const float3 stored = normals != nullptr ? float3(normals[at]) : float3(0.0F);
+        const uint first = at / 3U * 3U;
+        const auto flat = [&] { return metal::cross(corner(first + 1U) - corner(first), corner(first + 2U) - corner(first)); };
+        return metal::any(stored != 0.0F) ? stored : flat();
+    }
+
+    auto color(const uint at) const -> float4 { return colors != nullptr ? float4(colors[at]) : float4(1.0F); }
+
+    auto identity(const uint triangle) const -> viewport_identity {
+        const uint slot = slots != nullptr ? slots[triangle] : 0U;
+        return {object + (parts != nullptr ? parts[triangle] : 0U), materials != nullptr ? materials[slot] : material + slot, 0U};
+    }
+#endif
 } viewport_body;
 
 // --- [SECTIONS]
 
 typedef struct viewport_section {
     shading_camera_view camera;
-    viewport_plane planes MEANING("Planes whose normal points to the side taken away")[viewport_section_most_planes];
-    uint32_t count PARAMETER(parameter_unit_one, 0U, viewport_section_most_planes, "Planes used, 0 for the whole model");
+    viewport_cut cut;
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from a plane within which a face counts as lying in it") USUAL(0.0F, 0.001F);
 } viewport_section;
 
@@ -101,7 +120,6 @@ typedef struct viewport_batch {
 #ifndef __METAL_VERSION__
 typedef struct viewport_model {
     viewport_section section;
-    uint32_t notched MEANING("1 takes away only what lies beyond every plane, as a cutaway does. 0 takes away what lies beyond any of them, as a section box does");
     uint32_t bodies PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Rows of the bodies");
     const uint32_t* _Nullable shown MEANING("Row of each body shown, so a view can leave some out. Null shows all rows in order");
     const viewport_batch* _Nullable batches;
@@ -132,19 +150,12 @@ typedef struct viewport_layers {
 
 static_assert(sizeof(viewport_body) == 128U && alignof(viewport_body) == 8U);
 static_assert(__builtin_offsetof(viewport_body, x) == 56U && __builtin_offsetof(viewport_body, object) == 104U && __builtin_offsetof(viewport_body, fill) == 120U);
-static_assert(sizeof(viewport_section) == 456U && alignof(viewport_section) == 4U);
-static_assert(__builtin_offsetof(viewport_section, planes) == 160U && __builtin_offsetof(viewport_section, count) == 448U);
+static_assert(sizeof(viewport_section) == 460U && alignof(viewport_section) == 4U && __builtin_offsetof(viewport_section, cut) == 160U);
 static_assert(sizeof(viewport_batch) == 16U && alignof(viewport_batch) == 4U);
 static_assert(sizeof(viewport_layers) == 68U && alignof(viewport_layers) == 4U && __builtin_offsetof(viewport_layers, facing) == 16U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
-constant bool notched [[function_constant(viewport_section_constant_notched)]];
-
 namespace viewport {
-
-// --- [BODIES]
 
 struct Placement {
     metal::float3x3 axes;
@@ -163,33 +174,42 @@ struct Placement {
     auto outward(const float3 normal) const -> float3 { return (mirrored ? -1.0F : 1.0F) * (facing * normal); }
 };
 
-static inline auto draws(const device viewport_body& body, const uint triangle) -> bool { return body.count == 0U || triangle < body.count; }
+struct Span {
+    float first;
+    float last;
+    uint opening = 0U;
+    uint closing = 0U;
 
-static inline auto corner_normal(const device viewport_body& body, const uint corner) -> float3 {
-    const float3 stored = body.normals != nullptr ? float3(body.normals[corner]) : float3(0.0F);
-    const auto flat = [&] {
-        const auto place = [&](const uint at) { return float3(body.positions[body.triangles[corner / 3U * 3U + at]]); };
-        return metal::cross(place(1U) - place(0U), place(2U) - place(0U));
-    };
-    return metal::any(stored != 0.0F) ? stored : flat();
-}
+    auto clipped(const float inside, const float rate, const uint number) const -> Span {
+        const float at = -inside / rate;
+        const bool opens = rate > 0.0F && at > first;
+        const bool closes = rate < 0.0F && at < last;
+        return rate == 0.0F && inside < 0.0F ? Span{INFINITY, -INFINITY} : Span{opens ? at : first, closes ? at : last, opens ? number : opening, closes ? number : closing};
+    }
 
-static inline auto corner_color(const device viewport_body& body, const uint corner) -> float4 { return body.colors != nullptr ? float4(body.colors[corner]) : float4(1.0F); }
+    static auto within(constant viewport_cut& cut, const float3 start, const float3 travel, const Span whole, const float tolerance = 0.0F, const uint own = 0U) -> Span {
+        const float sense = cut.notched != 0U ? 1.0F : -1.0F;
+        return fold(Steps<viewport_section_most_planes>(cut.count), whole, [&](const uint index, const Span held) {
+            const viewport_plane plane = cut.planes[index];
+            return index + 1U == own ? held : held.clipped(sense * (plane.beyond(start) + tolerance), sense * metal::dot(plane.normal(), travel), index + 1U);
+        });
+    }
+};
 
-static inline auto identity_of(const device viewport_body& body, const uint triangle) -> viewport_identity {
-    const uint slot = body.slots != nullptr ? body.slots[triangle] : 0U;
-    return {body.object + (body.parts != nullptr ? body.parts[triangle] : 0U), body.materials != nullptr ? body.materials[slot] : body.material + slot, 0U};
-}
+struct Crossing {
+    float3 start;
+    float3 end;
+    uint2 sides;
 
-// --- [SECTIONS]
-
-static inline auto beyond(const viewport_plane plane, const float3 point) -> float { return metal::dot(plane.normal(), point - float3(plane.origin)); }
-
-static inline auto taken(constant viewport_section& section, const float3 point) -> bool {
-    const Steps<viewport_section_most_planes> planes(section.count);
-    const uint passed = fold(planes, 0U, [&](const uint index, const uint held) { return held + uint(beyond(section.planes[index], point) > -section.tolerance); });
-    return planes.count > 0U && passed >= (notched ? planes.count : 1U);
-}
+    static auto of(const metal::float3x3 corners, const float3 heights, const bool3 above) -> Crossing {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+        const auto side = [](const bool3 edges) { return edges.x ? 0U : edges.y ? 1U : 2U; };
+        const auto point = [&](const uint high, const uint low) { return corners[high] + (corners[low] - corners[high]) * metal::saturate(heights[high] / (heights[high] - heights[low])); };
+        const uint2 met(side(above && !above.yzx), side(!above && above.yzx));
+        return {point(met.x, (met.x + 1U) % 3U), point((met.y + 1U) % 3U, met.y), met};
+    }
+};
 
 }
 #endif

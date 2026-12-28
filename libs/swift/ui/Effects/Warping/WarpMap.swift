@@ -106,7 +106,7 @@ extension WarpMap {
 
     public init<Row: WarpRow & BitwiseCopyable>(_ rows: some Collection<Row>, members: [FieldMember<Warp_rows>] = []) {
         let held = Array(rows)
-        self.init(Row.kind, Warp_rows(map: .init(), count: UInt32(clamping: held.count)), members: members, rows: held.count) { head in head.followed(by: Data(elements: held)) }
+        self.init(Row.kind, Warp_rows(map: .init(), count: UInt32(clamping: held.count)), members: members, rows: held.count) { head in head.followed(by: RecordRows(held)) }
     }
 
     public init(_ motion: Warp_motion, in texture: any MTLTexture, members: [FieldMember<Warp_motion>] = []) {
@@ -125,7 +125,7 @@ extension WarpMap {
         switch plane {
         case .grid(let texels, let columns):
             let size = SIMD2(Float(columns), Float(texels.count / max(1, columns)))
-            self.init(.picture, record, members: members) { head in head.followed(by: placed(size, .rows)).followed(by: Data(elements: texels)) }
+            self.init(.picture, record, members: members) { head in head.followed(by: placed(size, .rows)).followed(by: RecordRows(texels)) }
         case .image(let image): self.init(.picture, record, members: members, image: image) { head in head.followed(by: placed(.zero, .image)) }
         case .texture(let texture): self.init(.picture, record, members: members, texture: texture) { head in head.followed(by: placed(.zero, .table)) }
         case .light(let texel):

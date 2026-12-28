@@ -104,7 +104,7 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
             const auto lanes = spread(runoff);
             return metal::array<Differential, 2>{{lanes[0], lanes[1]}};
         };
-        const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn) -> Surface_surroundings {
+        const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn, const float laid) -> Surface_surroundings {
             return with<&Surface_surroundings::sky,
                 &Surface_surroundings::visibility,
                 &Surface_surroundings::shapes,
@@ -123,14 +123,17 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
                 loose,
                 water,
                 worn,
-                metal::is_null_texture(washed) ? held.surroundings.washed : carried()[region.lane & 3U],
+                !metal::is_null_texture(washed) ? carried()[region.lane & 3U]
+                : laid > 0.0F                   ? laid
+                                                : held.surroundings.washed,
                 metal::is_null_texture(regions) ? held.surroundings.region : named());
         };
         const auto weathered = [&] {
             const auto levels = spread(ground);
             const auto formed = [&] { return seat.seen(image_duals(heights, region.measured, windowed)[0]); };
             const Dual<2> worn = max((metal::is_null_texture(unworn) ? formed() : spread(unworn)[0]) - levels[0], 0.0F);
-            const Surface_state left = held.with<&Surface_state::surroundings>(surrounded(max(levels[1], 0.0F), max(levels[2], 0.0F), before != nullptr ? worn : held.surroundings.worn));
+            const Surface_state left =
+                held.with<&Surface_state::surroundings>(surrounded(max(levels[1], 0.0F), max(levels[2], 0.0F), before != nullptr ? worn : held.surroundings.worn, levels[3].value));
             return before != nullptr ? left : lowered(left, worn);
         };
         const auto wetted = [&](const Surface_state left) {
@@ -138,7 +141,7 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
             return left.with<&Surface_state::surroundings, &Surface_state::moisture>(with<&Surface_surroundings::matter>(left.surroundings, values_of(lanes).rgb), saturate(lanes[3]));
         };
         const bool has_erosion = !metal::is_null_texture(ground);
-        const Surface_state left = has_erosion ? weathered() : held.with<&Surface_state::surroundings>(surrounded(held.surroundings.loose, held.surroundings.water, held.surroundings.worn));
+        const Surface_state left = has_erosion ? weathered() : held.with<&Surface_state::surroundings>(surrounded(held.surroundings.loose, held.surroundings.water, held.surroundings.worn, 0.0F));
         states[texel.index] = metal::is_null_texture(soil) ? left : wetted(left);
     };
     (reached != nullptr && reached[texel.index] == 0U) ? void() : surround();

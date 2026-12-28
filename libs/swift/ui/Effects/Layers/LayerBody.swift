@@ -23,8 +23,8 @@ public import SwiftUI
         let reach: Float
         let spread: Float
 
-        var rows: Data {
-            unsafe edge.rows(followedBy: Data(elements: styles) + Data(elements: lines) + Data(elements: lamps) + Data(elements: knots) + Data(elements: corners))
+        var rows: RecordRows {
+            unsafe edge.rows(followedBy: RecordRows(styles) + RecordRows(lines) + RecordRows(lamps) + RecordRows(knots) + RecordRows(corners))
         }
     }
 
@@ -84,7 +84,7 @@ public import SwiftUI
     }
 
     private func plan(from source: (any MTLTexture)?, beside picture: (any MTLTexture)?, into target: any MTLTexture, in frame: EffectFrame) -> Pass.Plan {
-        let finish = unsafe finish(over: effect_layer_body(), in: frame).map { finish in unsafe Data(elements: [finish]) }
+        let finish = unsafe finish(over: effect_layer_body(), in: frame).map { finish in unsafe RecordRows([finish]).bytes }
         let rows = unsafe SheetRows([RegionGroup(frame: frame.bounds, outline: outline, style: RegionStyle(surface: surface, styles: styles))], in: frame, stored: target.pixelFormat)
         let (margin, reads, edges) = (frame.margin, UInt32(frame.reads()), edges)
         return Pass.Plan(

@@ -162,7 +162,7 @@ typedef struct material_passes {
     const material_wash* _Nullable wash MEANING("Matter water carries down the relief, read as the property washed");
     const material_grouping* _Nullable grouping MEANING("Areas that become regions, null for none");
     const material_outline* _Nullable outline MEANING("Drawn units every stage finds as units of its own, null for none");
-    void* _Nullable ground MEANING("Bed, loose matter and water in meters, in place of weathering");
+    void* _Nullable ground MEANING("Bed, loose matter and water in meters, and in alpha the deposit that water carried here, 0 for none, in place of weathering");
     void* _Nullable runoff MEANING("Direction and amount of water leaving a texel, in place of what weathering finds");
     void* _Nullable rainfall MEANING("Factor weathering takes on the rain in red and on the matter that falls in green, null for the rain of the surface and all of that matter");
     void* _Nullable hardness MEANING("Hardness by which the bed resists weathering, Mohs over 10, null for that of the surface");

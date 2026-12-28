@@ -25,6 +25,7 @@ using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::constant;
 using scheduling::each_row;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
@@ -79,7 +80,7 @@ auto gridded(const imaging_neural_grade& grade, std::uint32_t slices, const sche
         within("grade.range", std::abs(double{grade.range.y} - double{grade.range.x}), least_normal, greatest_finite),
         within("grade.stops.x", grade.stops.x, -greatest_finite, greatest_finite),
         within("grade.stops.y", grade.stops.y, -greatest_finite, greatest_finite),
-        within("grade.strength", grade.strength, 0.0, 1.0));
+        entry_within_limits<&imaging_neural_network::grade>(grade, 0U, grade.strength));
 }
 
 auto carried(const imaging_neural_network& network, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {

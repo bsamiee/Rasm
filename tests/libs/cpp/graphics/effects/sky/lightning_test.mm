@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "graphics/effects/sky/lightning.h"
+#include "graphics/effects/sky/presets.h"
 #include "metal/operation.hpp"
 
 namespace effects {

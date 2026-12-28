@@ -28,7 +28,7 @@ typedef struct SUBJECT(pattern) imaging_kuwahara {
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that radius where the picture of radii is black");
     float sharpness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Power by which the calmest side of the brush outweighs the others. High values cut the picture into flat patches")
         USUAL(1.0F, 16.0F);
-    float eccentricity PARAMETER(parameter_unit_one, -0.9F, 4.0F, "How far a brush stretches along the form. 0 keeps it round and reads no form, below 0 it lies across") USUAL(0.0F, 1.0F);
+    float eccentricity PARAMETER(parameter_unit_one, -0.99F, __FLT_MAX__, "How far a brush stretches along the form. 0 keeps it round and reads no form, below 0 it lies across") USUAL(0.0F, 1.0F);
     float uniformity PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance over which the direction of form is averaged") USUAL(0.0F, 0.01F);
     float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture kept where it changes most");
     float faintest PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Change of light between neighbors from which the picture is kept") USUAL(0.0F, 0.1F);

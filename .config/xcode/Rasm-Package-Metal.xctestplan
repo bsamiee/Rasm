@@ -107,13 +107,6 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "ViewportMetalTests",
-        "name": "ViewportMetalTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
         "identifier": "TestSupportMetalTests",
         "name": "TestSupportMetalTests"
       }

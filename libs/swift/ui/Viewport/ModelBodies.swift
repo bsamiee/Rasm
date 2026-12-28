@@ -61,7 +61,7 @@ struct ModelBodies: Sendable {
 
     var isOutlined: Bool { scene.objects.contains { object in !object.isHidden && object.mesh.edgeCount > 0 } }
 
-    var edgeCount: Int { scene.objects.lazy.map { object in object.isHidden ? 0 : object.mesh.edgeCount }.reduce(0, +) }
+    var drawnEdgeCount: Int { scene.objects.lazy.map { object in object.isHidden ? 0 : object.mesh.drawnEdgeCount }.reduce(0, +) }
 
     func outline(of index: Int) -> viewport_body {
         let object = scene.objects[index]

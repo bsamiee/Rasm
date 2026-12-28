@@ -28,6 +28,8 @@ enum { material_track_crossings = 8, material_track_steps = 8 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float hardness_growth = 30.0F;
+
+constexpr constant float loosest_packing MEANING("Share of air between grains poured as loose as they stay up. Matter with more of it is bonded, and packs down to it under a load") = 0.45F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -94,14 +96,20 @@ typedef struct SUBJECT(form) material_bearing {
     float softening PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Fall of the logarithm of that pressure as water fills the pores") USUAL(0.0F, 6.0F);
     float packing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Rise of the logarithm of that pressure once traffic packed the ground") USUAL(0.0F, 3.0F);
     float recovery PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth that springs back once the load is gone, 0 for mud and near 1 for rubber") USUAL(0.0F, 0.98F);
-    float firm PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth down to a firm base nothing sinks into, 0 for none") USUAL(0.02F, 0.3F);
+    float firm PARAMETER(parameter_unit_meter,
+        0.0F,
+        10.0F,
+        "Depth down to a firm base nothing sinks into. At 0 loose matter gives as far as its air and its water let it on the ground it was laid on, and other ground has no such base")
+        USUAL(0.02F, 0.3F);
     float repose PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Steepest slope loose dry grains rest at") USUAL(0.52F, 0.79F);
     float standing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height of an upright wall the ground holds at its best moisture") USUAL(0.0F, 1.0F);
     float binding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that height it holds once dry, 0 for clean sand and 1 for clay");
     float heave PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pressed volume that rises beside a mark, the rest packing under it") USUAL(0.0F, 0.6F);
     float crumb PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Size of the crumbs an edge breaks into") USUAL(0.0F, 0.01F);
 #ifdef __METAL_VERSION__
-    static auto met(const Dual<2>& hardness, const Dual<2>& moisture, const Dual<2>& wetness) -> struct material_bearing;
+    static auto met(const thread Surface_state& held, const Dual<2>& wetness) -> struct material_bearing;
+
+    auto bounded(const thread Surface_state& held, const float wetness) const -> struct material_bearing;
 
     auto under(const float load, const float breadth, const Dual<2>& moisture, const Dual<2>& packed) const -> struct Impression_section;
 
@@ -365,22 +373,35 @@ inline auto material_indenter::pressed(const Impression& before, const Dual_vect
 
 // --- [BEARING]
 
-inline auto material_bearing::met(const Dual<2>& hardness, const Dual<2>& moisture, const Dual<2>& wetness) -> material_bearing {
+inline auto material_bearing::met(const thread Surface_state& held, const Dual<2>& wetness) -> material_bearing {
     constexpr float softest = 1.0e4F;
     constexpr float firm_earth = 0.15F;
-    const float cohesion = hardness.value / firm_earth;
+    constexpr float collapsing = 8.3F;
+    constexpr float bonded = 0.1F;
+    const float hardness = held.hardness.value;
+    const float cohesion = hardness / firm_earth;
     const float bound = metal::saturate(cohesion + wetness.value);
-    const float softened = 3.0F * metal::saturate(cohesion) * (1.0F - metal::smoothstep(0.2F, 0.3F, hardness.value));
+    const float softened = 3.0F * metal::saturate(cohesion) * (1.0F - metal::smoothstep(0.2F, 0.3F, hardness));
+    const float airy = held.surroundings.loose.value > 0.0F ? metal::max(held.pores.value - loosest_packing, 0.0F) : 0.0F;
+    const float stands = metal::max(bound, metal::saturate(airy / bonded));
     return {
-        .pressure = softest * metal::exp(hardness_growth * hardness.value + softened * moisture.value),
+        .pressure = softest * metal::exp(hardness_growth * hardness + softened * held.moisture.value - collapsing * airy),
         .stiffening = metal::mix(1.1F, 0.5F, bound),
         .softening = softened,
+        .packing = 2.5F * metal::saturate(airy / bonded),
         .repose = 0.6F,
-        .standing = 0.5F * bound,
-        .binding = bound,
+        .standing = 0.5F * stands,
+        .binding = stands,
         .heave = 0.35F * wetness.value,
-        .crumb = 0.004F * bound * (1.0F - wetness.value)
+        .crumb = 0.004F * stands * (1.0F - wetness.value)
     };
+}
+
+inline auto material_bearing::bounded(const thread Surface_state& held, const float wetness) const -> material_bearing {
+    const float loose = held.surroundings.loose.value;
+    const float packs = metal::max(held.pores.value - loosest_packing, 0.0F) / (1.0F - loosest_packing);
+    const float gives = metal::max(loose * metal::mix(packs, 1.0F, metal::saturate(wetness)), finest_relief);
+    return firm <= 0.0F && loose > 0.0F && metal::isfinite(held.bed.value) ? with<&material_bearing::firm>(*this, gives) : *this;
 }
 
 inline auto material_bearing::under(const float load, const float breadth, const Dual<2>& moisture, const Dual<2>& packed) const -> Impression_section {
@@ -408,6 +429,12 @@ inline auto material_bearing::crumbled(const Surface_location at, const float br
 
 inline auto material_bearing::settled(const Surface_state held, const Impression& left, const float reach) const -> Surface_state {
     constexpr float stiffer = 10.0F;
+    const Dual<2> loose = held.surroundings.loose;
+    const Dual<2> lying = loose.value > 0.0F ? max(loose + left.rise, 0.0F) : loose;
+    const bool collapsed = loose.value > 0.0F && held.pores.value > loosest_packing;
+    const Dual<2> packed =
+        collapsed ? min(max(1.0F - (1.0F - held.pores) * loose / max(lying, finest_relief), loosest_packing), held.pores) : held.pores * (1.0F + left.pressed * expm1(-packing / stiffer));
+    const Dual<2> firmer = collapsed ? (held.pores - packed) / (held.pores - loosest_packing) : left.pressed;
     const Dual<2> relief = local_relief(held, reach);
     const Dual<2> over = relief.without_unresolved_variance();
     const Dual<2> deep = max(-left.rise, 0.0F);
@@ -415,10 +442,12 @@ inline auto material_bearing::settled(const Surface_state held, const Impression
     const float kept = (1.0F - even.value) * (1.0F - even.value);
     const auto flattened = [&](const Dual<2> face) { return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(face - over * even, face.variance * kept, face.slope_covariance * kept); };
     return left.marked(held)
-        .with<&Surface_state::height, &Surface_state::coat, &Surface_state::hardness, &Surface_state::pores, &Surface_state::wear, &Surface_state::recess>(flattened(held.height),
+        .with<&Surface_state::surroundings, &Surface_state::height, &Surface_state::coat, &Surface_state::hardness, &Surface_state::pores, &Surface_state::wear, &Surface_state::recess>(
+            with<&Surface_surroundings::loose>(held.surroundings, lying),
+            flattened(held.height),
             flattened(held.coat),
-            saturate(held.hardness + left.pressed * (packing / hardness_growth)),
-            held.pores * (1.0F + left.pressed * expm1(-packing / stiffer)),
+            saturate(held.hardness + firmer * (packing / hardness_growth)),
+            packed,
             metal::max(held.wear, left.pressed.value),
             held.recess + deep)
         .raised(left.rise);
@@ -430,7 +459,7 @@ template <typename Press>
 [[gnu::always_inline]] static inline auto impressed(
     const Surface_state held, const material_bearing strength, const material_shrinkage& breaking, const float wetness, const float reach, const Press press) -> Surface_state {
     const Dual<2> damp = max(held.moisture.field(), wetness);
-    const material_bearing ground = strength.pressure > 0.0F ? strength : material_bearing::met(held.hardness, held.moisture.field(), damp);
+    const material_bearing ground = (strength.pressure > 0.0F ? strength : material_bearing::met(held, damp)).bounded(held, damp.value);
     const Impression left = press(ground, damp);
     const bool marked = left.rise.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value);
     return marked ? ground.settled(breaking.broken(held, left.pressed), left, reach) : held;

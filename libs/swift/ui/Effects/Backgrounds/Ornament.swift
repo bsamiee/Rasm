@@ -69,7 +69,7 @@ internal import simd
         let live = pulses.filter { pulse in window(of: pulse, in: frame)?.contains(frame.context.time) == true }
         let waves = (pointer + live).suffix(Int(effect_background_most_waves)).map { pulse in
             effect_background_wave(
-                origin: pulse.origin * SIMD2(Float(extent.width), Float(extent.height)), elapsed: Float(frame.context.time - pulse.time), strength: max(pulse.strength, 0))
+                origin: pulse.origin * SIMD2(Float(extent.width), Float(extent.height)), elapsed: Float(frame.context.time - pulse.time), strength: pulse.strength)
         }
         let rows = pattern.rows
         let laid = CGAffineTransform(scaleX: side, y: -side).concatenating(transform)
@@ -78,10 +78,10 @@ internal import simd
         var strap = pattern.strap
         strap.phase += Float(frame.context.cycle(beadsPerSecond))
         let record = effect_background_ornament(
-            strap: strap, frame: metal_packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind.unit, kinds: kinds.unit,
-            spread: spread.unit, edge: Float(max(frame.points(softness), 0)), lip: lip.unit, lip_light: max(lipLight, 0), resting: resting.unit, attack: max(attack, 0), decay: decay.positive,
-            speed: (tilesPerSecond * Float(side)).positive, facets: UInt32(min(max(facets, 0), 64)), waves: UInt32(waves.count))
-        return EffectDraw(record, payload: Data(elements: waves) + rows, colors: authoredColors.map { color in color.displayP3(in: frame.context) })
+            strap: strap, frame: metal_packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind, kinds: kinds,
+            spread: spread, edge: Float(frame.points(softness)), lip: lip, lip_light: lipLight, resting: resting, attack: attack, decay: decay, speed: tilesPerSecond * Float(side),
+            facets: UInt32(clamping: facets), waves: UInt32(waves.count))
+        return EffectDraw(record, payload: RecordRows(waves) + RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) })
     }
 }
 
@@ -101,7 +101,7 @@ extension Ornament.Pattern {
     private static let made = Mutex(BoundedCache<Self, Data>(capacity: 64, costLimit: 16 << 20) { _, rows in (cost: rows.count, pinned: false) })
 
     fileprivate var rows: Data {
-        Self.made.withLock { cache in cache.value(forKey: self) { unsafe field.made(by: field_ornament_made) ?? Data(elements: [shading_ornament_rows()]) } }
+        Self.made.withLock { cache in cache.value(forKey: self) { unsafe field.made(by: field_ornament_made) ?? RecordRows([shading_ornament_rows()]).bytes } }
     }
 }
 
@@ -121,8 +121,8 @@ extension Ornament {
         let origin = SIMD2(Double(pulse.origin.x), Double(pulse.origin.y))
         let farthest = SIMD2(max(abs(origin.x), abs(1 - origin.x)) * Double(frame.bounds.width), max(abs(origin.y), abs(1 - origin.y)) * Double(frame.bounds.height))
         let tiles = (farthest * farthest).sum().squareRoot() / max(frame.points(size), 1) + 2
-        let tail = Double(decay.positive) * log(max(1, Double(pulse.strength) * 256))
-        let end = pulse.time + tiles / Double(tilesPerSecond.positive) + Double(max(0, attack)) + tail
+        let tail = Double(max(decay, 0.0001)) * log(max(1, Double(pulse.strength) * 256))
+        let end = pulse.time + tiles / Double(max(tilesPerSecond, 0.0001)) + Double(max(0, attack)) + tail
         return origin.x.isFinite && origin.y.isFinite && pulse.strength.isFinite && pulse.strength > 0 && pulse.time.isFinite && end.isFinite && end > pulse.time ? pulse.time..<end : nil
     }
 

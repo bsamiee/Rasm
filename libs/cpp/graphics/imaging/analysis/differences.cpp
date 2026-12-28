@@ -13,12 +13,12 @@ namespace {
 using scheduling::as_role;
 using scheduling::Plan;
 using scheduling::Record;
-using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_difference& difference, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within("reach", difference.reach, 0.0, imaging_difference_most_reach).transform([&] {
+    return within_limits(difference, difference.reach).transform([&] {
         Plan plan{request, imaging_difference_role_picture};
         const auto any = plan.picture(scheduling_format_any);
         const auto seen = [&](imaging_difference_role role, const imaging_difference& settings) {
