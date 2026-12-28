@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -25,20 +26,25 @@ namespace imaging {
 
 namespace {
 
+auto pyramid_of(Pyramid_reduction reduction, Pyramid_reading reading = pyramid_reading_picture, float restraint = 0, float ceiling = 0) -> Imaging_pyramid {
+    return {.reduction = reduction, .reading = reading, .restraint = restraint, .ceiling = ceiling, .origin = {}, .extent = {}};
+}
+
 auto reduced(const Image& image, Imaging_pyramid settings, id<MTLTexture> source, std::uint32_t levels) -> std::vector<std::vector<std::array<float, 4>>> {
-    const auto halved = [&](NSUInteger length, std::uint32_t level) { return std::max<NSUInteger>(length >> level, 1U); };
+    const auto width = settings.extent.x != 0U ? settings.extent.x : static_cast<std::uint32_t>(source.width);
+    const auto height = settings.extent.y != 0U ? settings.extent.y : static_cast<std::uint32_t>(source.height);
+    const auto halved = [&](std::uint32_t level) { return MTLSizeMake(pyramid_level_side(width, level), pyramid_level_side(height, level), 1); };
     const auto targets = std::views::indices(levels + 1U) | std::views::transform([&](std::uint32_t level) {
-        return checked(image.gpu.texture(MTLSizeMake(halved(source.width, level), halved(source.height, level), 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
+        return checked(image.gpu.texture(halved(level), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
     }) | std::ranges::to<std::vector>();
-    const auto tiles = MTLSizeMake(halved(source.width, 6), halved(source.height, 6), 1);
-    const std::vector<std::byte> scratch(pyramid_scratch_bytes(static_cast<std::uint32_t>(source.width), static_cast<std::uint32_t>(source.height)));
+    const std::vector<std::byte> scratch(pyramid_scratch_bytes(width, height));
     test::metal::Dispatch dispatch{
         .entry = "imaging_pyramid",
         .buffers = {{.index = 0, .buffer = image.uniform(settings)}, {.index = 2, .buffer = checked(image.gpu.upload(scratch))}},
-        .textures = {{.index = 13, .texture = source}},
+        .textures = {{.index = pyramid_level_slots, .texture = source}},
         .threadgroup_memory = {{.index = 0, .length = pyramid_tile_bytes()}},
-        .threadgroup = MTLSizeMake(16, 16, 1),
-        .threadgroups = tiles
+        .threadgroup = MTLSizeMake(pyramid_tile_threads, pyramid_tile_threads, 1),
+        .threadgroups = halved(pyramid_tile_levels)
     };
     std::ranges::for_each(
         std::views::enumerate(targets), [&](const auto& target) { dispatch.textures.push_back({.index = static_cast<NSUInteger>(std::get<0>(target)), .texture = std::get<1>(target)}); });
@@ -51,7 +57,7 @@ auto reduced(const Image& image, Imaging_pyramid settings, id<MTLTexture> source
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Every level of a pyramid keeps the light, the peak and the pit of a single texel", "[gpu][analysis]") {
-    const auto [width, height] = GENERATE(table<NSUInteger, NSUInteger>({{64, 64}, {333, 129}, {130, 1027}, {1, 77}}));
+    const auto [width, height] = GENERATE(table<NSUInteger, NSUInteger>({{64, 64}, {333, 129}, {130, 1027}, {1, 77}, {16'384, 3}}));
     const auto corner = GENERATE(0, 1, 2);
     CAPTURE(width, height, corner);
     with_image(1, 1, [&](const Image& image) {
@@ -63,15 +69,14 @@ TEST_CASE("Every level of a pyramid keeps the light, the peak and the pit of a s
         const auto source = marked(1, 0);
         const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(width, height))) - 1U;
         const auto light = 1.0 / static_cast<double>(width * height);
-        const auto settings = [](Pyramid_reduction reduction) static { return Imaging_pyramid{.reduction = reduction, .reading = pyramid_reading_picture, .restraint = 0}; };
-        std::ranges::for_each(reduced(image, settings(pyramid_reduction_mean), source, levels), [&](const auto& level) {
+        std::ranges::for_each(reduced(image, pyramid_of(pyramid_reduction_mean), source, levels), [&](const auto& level) {
             const auto sum = std::ranges::fold_left(level | std::views::transform([](const auto& texel) { return double(texel[0]); }), 0.0, std::plus{});
             CHECK_THAT(sum / static_cast<double>(level.size()), Catch::Matchers::WithinRel(light, 1e-4));
         });
         const auto lit = [](const auto& texel) static { return texel[0]; };
         std::ranges::for_each(
-            reduced(image, settings(pyramid_reduction_greatest), source, levels), [&](const auto& level) { CHECK_THAT(std::ranges::max(level, {}, lit)[0], Catch::Matchers::WithinULP(1.0F, 0)); });
-        std::ranges::for_each(reduced(image, settings(pyramid_reduction_least), marked(-1, 0), levels),
+            reduced(image, pyramid_of(pyramid_reduction_greatest), source, levels), [&](const auto& level) { CHECK_THAT(std::ranges::max(level, {}, lit)[0], Catch::Matchers::WithinULP(1.0F, 0)); });
+        std::ranges::for_each(reduced(image, pyramid_of(pyramid_reduction_least), marked(-1, 0), levels),
             [&](const auto& level) { CHECK_THAT(std::ranges::min(level, {}, lit)[0], Catch::Matchers::WithinULP(-1.0F, 0)); });
     });
 }
@@ -81,10 +86,11 @@ TEST_CASE("The coarsest level weighs every texel of an uneven picture by its cov
     constexpr NSUInteger height = 129;
     constexpr std::uint32_t levels = 8;
     const auto restraint = GENERATE(0.0F, 0.5F, 4.0F);
-    CAPTURE(restraint);
-    const auto texel = [](NSUInteger x, NSUInteger y) static {
+    const auto stops = GENERATE(0, 20);
+    CAPTURE(restraint, stops);
+    const auto texel = [=](NSUInteger x, NSUInteger y) {
         const float alpha = (x + y) % 3U == 0U ? 0.25F : 1.0F;
-        const float light = std::ldexp(alpha, static_cast<int>((x * 7U + y * 13U) % 11U) - 4);
+        const float light = std::ldexp(alpha, static_cast<int>((x * 7U + y * 13U) % 11U) - 4 + stops);
         return std::array{light, 0.5F * light, 0.25F * light, alpha};
     };
     const auto luma = [](const auto& color) static { return 0.2126 * double(color[0]) + 0.7152 * double(color[1]) + 0.0722 * double(color[2]); };
@@ -94,12 +100,13 @@ TEST_CASE("The coarsest level weighs every texel of an uneven picture by its cov
     const auto weights = summed(weight);
     with_image(1, 1, [&](const Image& image) {
         const auto source = image.plane(width, height, texel);
-        const auto mean = reduced(image, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = restraint}, source, levels).back().front();
+        const auto mean = reduced(image, pyramid_of(pyramid_reduction_mean, pyramid_reading_picture, restraint), source, levels).back().front();
         std::ranges::for_each(std::views::indices(4UZ),
             [&](std::size_t lane) { CHECK_THAT(double(mean[lane]), Catch::Matchers::WithinRel(summed([&](const auto& color) { return double(color[lane]) * weight(color); }) / weights, 2e-4)); });
-        const auto stops = reduced(image, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_stops, .restraint = restraint}, source, levels).back().front();
+        const auto levels_of_light = reduced(image, pyramid_of(pyramid_reduction_mean, pyramid_reading_stops), source, levels).back().front();
         const auto coverage = summed([](const auto& color) { return double(color[3]); });
-        CHECK_THAT(double(stops[0] / stops[3]), Catch::Matchers::WithinRel(summed([&](const auto& color) { return double(color[3]) * std::log2(luma(color) / double(color[3])); }) / coverage, 2e-4));
+        CHECK_THAT(double(levels_of_light[0] / levels_of_light[3]),
+            Catch::Matchers::WithinRel(summed([&](const auto& color) { return double(color[3]) * std::log2(luma(color) / double(color[3])); }) / coverage, 2e-4));
     });
 }
 
@@ -110,9 +117,61 @@ TEST_CASE("A depth buffer reduces as a picture does, down to its least and great
     const auto depths = std::views::indices(width * height) | std::views::transform(depth) | std::ranges::to<std::vector>();
     with_image(1, 1, [&](const Image& image) {
         const auto source = checked(image.gpu.texture(MTLSizeMake(width, height, 1), MTLPixelFormatDepth32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{depths})));
-        const auto range = reduced(image, {.reduction = pyramid_reduction_range, .reading = pyramid_reading_picture, .restraint = 0}, source, 7U).back().front();
+        const auto range = reduced(image, pyramid_of(pyramid_reduction_range), source, 7U).back().front();
         CHECK_THAT(range[0], Catch::Matchers::WithinULP(std::ranges::min(depths), 0));
         CHECK_THAT(range[1], Catch::Matchers::WithinULP(std::ranges::max(depths), 0));
+    });
+}
+
+TEST_CASE("A region reduces as a picture of its own, whatever lies around it", "[gpu][analysis]") {
+    constexpr NSUInteger width = 130;
+    constexpr NSUInteger height = 77;
+    constexpr NSUInteger left = 37;
+    constexpr NSUInteger top = 21;
+    const auto reduction = GENERATE(pyramid_reduction_mean, pyramid_reduction_greatest);
+    CAPTURE(reduction);
+    const auto inside = [](NSUInteger x, NSUInteger y) static { return std::array{static_cast<float>((x * 31U + y * 17U) % 101U), static_cast<float>(x), static_cast<float>(y), 1.0F}; };
+    with_image(1, 1, [&](const Image& image) {
+        const auto whole = image.plane(left + width + 9U, top + height + 5U, [&](NSUInteger x, NSUInteger y) {
+            const bool within = x >= left && x < left + width && y >= top && y < top + height;
+            return within ? inside(x - left, y - top) : std::array{1e6F, 1e6F, 1e6F, 1.0F};
+        });
+        auto region = pyramid_of(reduction);
+        region.origin = {.x = left, .y = top};
+        region.extent = {.x = width, .y = height};
+        CHECK(reduced(image, region, whole, 7U) == reduced(image, pyramid_of(reduction), image.plane(width, height, inside), 7U));
+    });
+}
+
+TEST_CASE("Where nothing is lit, the extremes of light have no coverage and leave their neighbors alone", "[gpu][analysis]") {
+    const auto [reduction, want] = GENERATE(table<Pyramid_reduction, float>({{pyramid_reduction_least, -3.0F}, {pyramid_reduction_greatest, 2.0F}}));
+    CAPTURE(reduction);
+    with_image(1, 1, [&](const Image& image) {
+        const auto source = image.plane(192, 64, [](NSUInteger x, NSUInteger y) static {
+            const float light = x < 64U || (x + y) % 5U == 0U ? 0.0F : (x + y) % 2U == 0U ? 4.0F : 0.125F;
+            return std::array{light, light, light, 1.0F};
+        });
+        const auto levels = reduced(image, pyramid_of(reduction, pyramid_reading_stops), source, 7U);
+        CHECK_THAT(levels[6][0][3], Catch::Matchers::WithinULP(0.0F, 0));
+        CHECK_THAT(levels[6][1][3], Catch::Matchers::WithinULP(1.0F, 0));
+        CHECK_THAT(levels[7][0][0], Catch::Matchers::WithinAbs(want, 1e-5));
+        CHECK_THAT(levels[7][0][3], Catch::Matchers::WithinULP(1.0F, 0));
+    });
+}
+
+TEST_CASE("A mean stays finite over infinite light and missing numbers, and in levels of halves", "[gpu][analysis]") {
+    constexpr float most = 65504.0F;
+    constexpr float lamp = 1e6F;
+    with_image(1, 1, [&](const Image& image) {
+        const auto mean = [&](float mark, float ceiling) {
+            const auto source = image.plane(64, 64, [=](NSUInteger x, NSUInteger y) { return x == 5U && y == 9U ? std::array{mark, mark, mark, 1.0F} : std::array{0.0F, 0.0F, 0.0F, 1.0F}; });
+            return reduced(image, pyramid_of(pyramid_reduction_mean, pyramid_reading_picture, 0, ceiling), source, 6U);
+        };
+        CHECK_THAT(mean(std::numeric_limits<float>::infinity(), 0.0F).back()[0][0], Catch::Matchers::WithinRel(most / 4096.0F, 1e-5F));
+        CHECK_THAT(mean(std::numeric_limits<float>::quiet_NaN(), 0.0F).back()[0][0], Catch::Matchers::WithinULP(0.0F, 0));
+        const auto halves = mean(lamp, most);
+        CHECK_THAT(halves[1][4U * 32U + 2U][0], Catch::Matchers::WithinULP(most, 0));
+        CHECK_THAT(halves.back()[0][0], Catch::Matchers::WithinRel(lamp / 4096.0F, 1e-5F));
     });
 }
 
