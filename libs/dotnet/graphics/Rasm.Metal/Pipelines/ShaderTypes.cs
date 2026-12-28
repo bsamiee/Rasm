@@ -79,7 +79,7 @@ public static partial class ShaderTypes {
 
     public static metal_iris_parameters Parameters(this Iris iris) => Map(iris) with {
         blades = int.Min(iris.Blades, (int)CameraTypes.iris_most_blades),
-        rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau / iris.Blades),
+        rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau),
     };
 
     public static Fin<metal_noise_source_parameters> Parameters(this NoiseSource source, double time, float fourthCoordinate = 0f) {
