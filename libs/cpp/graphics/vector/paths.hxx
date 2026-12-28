@@ -367,6 +367,10 @@ struct Cubic {
         return integrated(from, to, [this](double t) { return simd_length(velocity(t)); });
     }
 
+    auto length_to(double t, int divisions = 4) const -> double {
+        return std::ranges::fold_left(std::views::indices(divisions), 0.0, [&](double sum, int step) { return sum + length(t * step / divisions, t * (step + 1) / divisions); });
+    }
+
     auto flattened(double flatness, double from = 0, double to = 1) const -> std::vector<Quadratic> {
         constexpr std::array farthest{0.2113248654051871, 0.7886751345948129};
         const auto middle = std::midpoint(from, to);
@@ -471,7 +475,7 @@ struct Measured_contour {
         const auto own = std::span{paths.curves}.subspan(contour.first_curve, contour.curve_count);
         std::ranges::for_each(own, [&](const vector_curve& row) {
             const auto curve = Cubic::of(row);
-            const auto end = distances.back() + length(curve, 1.0);
+            const auto end = distances.back() + curve.length_to(1.0);
             const int count = end > distances.back() ? 1 : 0;
             curves.append_range(std::views::repeat(curve, count));
             distances.append_range(std::views::repeat(end, count));
@@ -487,7 +491,7 @@ struct Measured_contour {
         const auto part = distance - distances[index];
         const auto span = distances[index + 1UZ] - distances[index];
         const auto parameter = [&](this auto&& solve, double t, double low, double high, int left) -> double {
-            const auto error = length(curve, t) - part;
+            const auto error = curve.length_to(t) - part;
             const auto speed = simd_length(curve.velocity(t));
             const auto next = speed > 0 ? t - error / speed : low;
             const auto first = error > 0 ? low : t;
@@ -534,12 +538,6 @@ struct Measured_contour {
         const auto [index, t] = parameter_at(along);
         const auto& curve = curves[index];
         return {.place = packed(curve.at(t)), .tangent = packed(heading_of(curve, t)), .distance = static_cast<float>(std::clamp(along, 0.0, whole())), .contour = contour};
-    }
-
-private:
-    static auto length(const Cubic& curve, double t) -> double {
-        constexpr auto divisions = 4;
-        return std::ranges::fold_left(std::views::indices(divisions), 0.0, [&](double sum, int step) { return sum + curve.length(t * step / divisions, t * (step + 1) / divisions); });
     }
 };
 

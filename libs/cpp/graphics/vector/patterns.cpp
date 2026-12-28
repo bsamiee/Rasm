@@ -136,16 +136,16 @@ struct Run {
     auto turns() const -> std::vector<Interval> {
         constexpr auto divisions = 32;
         const auto angle = double{brush.row.angle};
-        const auto trace = std::views::indices(line.curves.size())
+        const auto boundary = [&](double at) { return static_cast<std::size_t>(std::ranges::lower_bound(line.distances, at) - line.distances.begin()); };
+        const auto trace = std::views::iota(boundary(start), boundary(end))
                            | std::views::transform([&](std::size_t index) {
                                  return std::views::indices(divisions + 1) | std::views::transform([&, index](int step) {
                                      const auto& curve = line.curves[index];
                                      const auto t = static_cast<double>(step) / divisions;
-                                     return std::pair{line.distances[index] + curve.length(0, t), heading_of(curve, t)};
+                                     return std::pair{line.distances[index] + curve.length_to(t), heading_of(curve, t)};
                                  });
                              })
                            | std::views::join
-                           | std::views::filter([&](const auto& sample) { return sample.first >= start && sample.first <= end; })
                            | std::ranges::to<std::vector>();
         const auto increments = trace | std::views::adjacent_transform<2>([](const auto& a, const auto& b) static { return std::abs(turn_of(a.second, b.second)); }) | std::ranges::to<std::vector>();
         const auto angles = totals(increments);

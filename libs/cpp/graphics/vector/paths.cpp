@@ -141,18 +141,15 @@ auto extended(const vector_curve& curve) -> bool {
 }
 
 auto length(const vector_curve& curve, const Projective& space) -> double {
-    constexpr auto parts = 8.0;
-    const auto [start, leaving, arriving, end] = Cubic::of(curve).controls;
+    const auto shape = Cubic::of(curve);
+    const auto& [start, leaving, arriving, end] = shape.controls;
     const auto chord = end - start;
     const auto limit = 0x1p-20 * simd_length_squared(chord);
     const auto beside = [&](simd_double2 way) { return std::abs(chord.x * way.y - chord.y * way.x) <= limit; };
     const bool straight =
         limit > 0 && beside(leaving - start) && beside(arriving - start) && simd_dot(leaving - start, chord) >= 0 && simd_dot(end - arriving, chord) >= 0 && simd_dot(arriving - leaving, chord) >= 0;
-    const auto drawn = Cubic::of(curve).placed(space);
-    const auto bent = [&] {
-        return std::ranges::fold_left(std::views::indices(static_cast<int>(parts)), 0.0, [&](double sum, int part) { return sum + drawn.length(part / parts, (part + 1) / parts); });
-    };
-    return straight ? simd_distance(drawn.controls.front(), drawn.controls.back()) : bent();
+    const auto drawn = shape.placed(space);
+    return straight ? simd_distance(drawn.controls.front(), drawn.controls.back()) : drawn.length_to(1.0, 8);
 }
 
 template <typename Item>
