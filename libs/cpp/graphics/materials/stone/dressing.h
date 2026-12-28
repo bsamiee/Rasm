@@ -150,7 +150,8 @@ static inline auto arris_angle(const Surface_location at, const Dual<2> edge) ->
     const Dressed_face own = worked(held, held.coat + taken);
     const float share = own.reached.value * (1.0F - held.opened().value);
     const Abraded face{.renewed = share, .scattered = share, .crushed = bruising * share};
-    return held.with<&Surface_state::surface, &Surface_state::leveled>(face.finished(held.surface), held.leveled.field() + own.area * depth).raised(taken.without_unresolved_variance() - own.loss);
+    const Dual<2> loss = own.loss.value > 0.0F ? own.loss.without_unresolved_variance() : own.loss;
+    return held.with<&Surface_state::surface, &Surface_state::leveled>(face.finished(held.surface), held.leveled.field() + own.area * depth).raised(taken.without_unresolved_variance() - loss);
 }
 
 #endif
