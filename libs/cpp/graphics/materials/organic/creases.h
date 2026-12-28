@@ -46,11 +46,13 @@ static inline auto crease_profile(const Dual<2> distance, const Dual<2> reach, c
 }
 
 static inline auto sample_creases(const material_creases& set, const Fracture_ground ground) -> Crease_relief {
-    constexpr float tail = 4.0F;
+    constexpr float halvings = 12.0F;
+    constexpr float sharpest = 0.5F;
     const material_fracture_network& lines = set.lines;
     const material_fractures cracks{.network = lines};
     const Dual<2> pixel = max(ground.stock.pixel(), FLT_MIN);
-    const Fracture_frame frame = framed(cracks, ground, tail * lines.aperture * metal::exp(lines.aperture_spread), 0.5F * lines.finest);
+    const float tail = 0.5F * metal::powr(halvings, 1.0F / metal::max(set.fullness, sharpest)) * lines.aperture * metal::exp(lines.aperture_spread);
+    const Fracture_frame frame = framed(cracks, ground, tail, 0.5F * lines.finest);
     const auto found = fractures(lines, frame, Crease_relief{}, [&](const Fracture_approach near, const float radius, const Crease_relief& held) {
         const Fractured line = opened(cracks, frame, near, radius, Fractured{.stock = ground.stock});
         const auto pressed = [&] {
