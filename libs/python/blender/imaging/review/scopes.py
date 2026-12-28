@@ -23,7 +23,7 @@ from rasm.addons.theme import Color
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import context_member
 from rasm.image_data.color import display_view
-from rasm.rasters.analysis.scopes import Chromaticity, density_trace, StopHistogram, Vectorscope
+from rasm.rasters.analysis.scopes import Chromaticity, density_trace, Histogram, Vectorscope
 from rasm.rasters.color.colorimetry import diagram_extent, spectral_locus
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
@@ -120,16 +120,18 @@ def stop_histogram_scope(
     caption: tuple[str, ...] = (),
     anchor: float = 0.0,
 ) -> Outcome[Plot]:
-    """Evaluates working-space `StopHistogram` off-draw and builds a cached `Plot`."""
+    """Counts exposure stops off-draw and builds a cached `Plot`."""
+    stops = -8.0, 6.0
+    count = partial(Histogram.of, config, working=working)
 
-    def charted(histogram: StopHistogram) -> Plot:
-        notes = caption or (
-            f"Stop Histogram ({working.name if isinstance(working, WorkingSpace) else working})",
-            f"Low {histogram.clipped.low_percent:.1f}%  High {histogram.clipped.high_percent:.1f}%",
-        )
-        return stop_histogram_plot(histogram.ungraded, (histogram.low_stop, histogram.high_stop), graded=histogram.graded.to_optional(), units=units, caption=notes, anchor=anchor)
+    def charted(histogram: Histogram, second: Histogram | None) -> Plot:
+        low, high = histogram.percent
+        notes = caption or (f"Stop Histogram ({working.name if isinstance(working, WorkingSpace) else working})", f"Low {low:.1f}%  High {high:.1f}%")
+        return stop_histogram_plot(histogram.counts, stops, graded=None if second is None else second.counts, units=units, caption=notes, anchor=anchor)
 
-    return StopHistogram.of(config, ungraded, working=working, graded=graded.to_optional(), bins=bins).map(charted)
+    edges = Histogram.stops(*stops, bins)
+    changed: Outcome[Histogram | None] = graded.map(lambda plane: count(plane, edges)).default_value(Ok(None))
+    return combined(count(ungraded, edges), changed).map(charted)
 
 
 def vectorscope_scope(
