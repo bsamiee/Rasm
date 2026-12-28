@@ -5,7 +5,7 @@ public import Imaging
 public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
-internal import Rendering
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
@@ -23,7 +23,7 @@ public struct EffectDriver: OptionSet, Hashable, Sendable {
     public init(rawValue: UInt8) { self.rawValue = rawValue }
 }
 
-public struct EffectContext: Equatable, Sendable {
+public struct EffectContext: Editable, Equatable, Sendable {
     private struct ResolvedColor: Equatable, Sendable {
         let sRGB: SIMD4<Float>
         let displayP3: SIMD4<Float>
@@ -102,12 +102,6 @@ public struct EffectContext: Equatable, Sendable {
     public var contrast: ColorSchemeContrast { appearance.contrast }
     public var reduceTransparency: Bool { appearance.reduceTransparency }
 
-    public func with(_ edit: (inout Self) -> Void) -> Self {
-        var copy = self
-        edit(&copy)
-        return copy
-    }
-
     internal func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
 
     internal var content: Self { with { still in (still.interaction, still.time, still.frameTiming, still.headroom) = (.idle, 0, nil, 1) } }
@@ -127,8 +121,10 @@ public struct EffectContext: Equatable, Sendable {
         return turns - turns.rounded(.down)
     }
 
+    internal func round(of rate: Double) -> UInt32? { repeated.flatMap { seconds in UInt32(exactly: max(1, (seconds * max(0, rate)).rounded())) } }
+
     public func period(_ rate: Double) -> UInt32 {
-        let whole = repeated.map { seconds in max(1, (seconds * max(0, rate)).rounded()) } ?? Double(UInt64(UInt32.max) + 1)
+        let whole = round(of: rate).map(Double.init) ?? Double(UInt64(UInt32.max) + 1)
         let count = (time * max(0, rate) + 1e-6).rounded(.down)
         return UInt32(exactly: count - whole * (count / whole).rounded(.down)) ?? 0
     }

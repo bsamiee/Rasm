@@ -102,7 +102,7 @@ extension ClosedRange<Float> { internal var ends: SIMD2<Float> { SIMD2(lowerBoun
 extension PictureTransition where Geometry: LayerGeometry {
     fileprivate func drawn(in stage: TransitionStage, to destination: Image?, separation: CGFloat, share: TransitionStage.Share) -> InlinePass {
         let (frame, extent) = (stage.frame, SIMD2<Float>(stage.extent))
-        let guided: Result<Image?, InlinePass.Requirement> = Result { () throws(InlinePass.Requirement) in try stage.changes ? guide?.field?.image(in: frame) : nil }
+        let guided: Result<Image?, RenderingError> = Result { () throws(RenderingError) in try stage.changes ? guide?.field?.image(in: frame) : nil }
         var record = stated(in: stage)
         let field: Image?
         switch guided {

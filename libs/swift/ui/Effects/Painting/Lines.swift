@@ -72,9 +72,9 @@ internal import simd
 
     private var isStraight: Bool { (following == 0 || layers.isEmpty) && subject == nil && layers.allSatisfy { layer in layer.crowding == .zero } }
 
-    private var failure: InlinePass.Requirement? {
+    private var failure: RenderingError? {
         let isDrawable = layers.count <= Int(hatch_most_layers) && layers.allSatisfy { layer in layer.spacing > 0 && layer.pitch > 0 }
-        return isDrawable ? isStraight ? nil : .textureInputs : .refused(.unmet(.parameters))
+        return isDrawable ? isStraight ? nil : .textureInputs : .unmet(.parameters)
     }
 
     private func record(scale: Float = 1, ink: SIMD4<Float> = .zero, paper: SIMD4<Float> = .zero, weights: SIMD3<Float> = .zero) -> ImagingLayout.Hatching {

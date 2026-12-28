@@ -95,7 +95,7 @@ internal import simd
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let headings: (rows: [SIMD4<Float>], columns: Int, refusal: InlinePass.Requirement?) =
+        let headings: (rows: [SIMD4<Float>], columns: Int, refusal: RenderingError?) =
             switch path {
             case .line: ([], 0, nil)
             case .motion(.texture, _): ([], 0, .textureInputs)

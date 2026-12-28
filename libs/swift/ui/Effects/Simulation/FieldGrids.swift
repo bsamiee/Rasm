@@ -91,7 +91,7 @@ internal import Synchronization
 
     // --- [ASKING]
 
-    nonisolated func grid(of reading: FieldReading, in frame: EffectFrame) throws(InlinePass.Requirement) -> Grid {
+    nonisolated func grid(of reading: FieldReading, in frame: EffectFrame) throws(RenderingError) -> Grid {
         let whole = EffectFrame(size: frame.bounds.size, context: frame.context, budget: frame.budget)
         let (grid, failure, starts) = state.withLock { state in state.asking(for: reading, in: whole) }
         switch starts {
@@ -99,7 +99,7 @@ internal import Synchronization
         case false: ()
         }
         switch failure {
-        case let failure?: throw .refused(failure)
+        case let failure?: throw failure
         case nil: return grid
         }
     }

@@ -137,7 +137,7 @@ extension EffectTextures {
             var altered = self
             altered.limit = nil
             altered.destination = try graph.effectTexture(like: destination, format: destination.pixelFormat.working, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
-            try draw(altered, frame.with { working in working.destination = form }, &graph)
+            try draw(altered, frame.with { working in working.context.destination = form }, &graph)
             let isAlike = form == space.stored(in: destination.pixelFormat)
             let under = try isAlike ? source : graph.effectTexture(like: destination, label: "Effects.Limited.Source")
             try graph.transferEffect(source, into: under, context: frame.context)
