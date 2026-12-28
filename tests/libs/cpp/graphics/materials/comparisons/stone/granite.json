@@ -159,7 +159,7 @@
                 "phases": {
                     "mica": {
                         "mineral": { "body": { "color": [0.029, 0.041, 0.062], "roughness": 0.142 }, "core": [0.033, 0.044, 0.058], "spread": 0.31, "glance": 0.025, "grain": { "mottle": 0.48, "pitch": 0.001, "hurst": 0.56 } },
-                        "growth": { "habit": { "size": 0.0031, "alignment": 0.81 }, "population": { "share": 0.155, "affinity": 1.06 } }
+                        "growth": { "habit": { "size": 0.0057, "alignment": 0.81 }, "population": { "share": 0.155, "affinity": 1.06 } }
                     },
                     "orthoclase": {
                         "mineral": { "body": { "color": [0.55, 0.396, 0.328], "roughness": 0.142 }, "core": [0.52, 0.418, 0.371], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0014, "hurst": 0.56 } },
