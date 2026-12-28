@@ -71,6 +71,13 @@ private final class EffectHistory<Configuration: Equatable & Sendable, Effect: S
 
     func reset() { state.withLock { $0 = State() } }
 
+    func current(in history: FrameHistory, where fits: (Configuration) -> Bool) -> Effect? {
+        state.withLock { state in
+            let latest = state.recording ?? (state.owner === history ? state.committed : nil)
+            return latest.flatMap { submission in fits(submission.configuration) ? submission.effect : nil }
+        }
+    }
+
     func encode<Descriptor>(
         _ textures: [EffectTexture<Effect, Descriptor>], _ configuration: Configuration, at time: Double, after previousTime: Double?, depthReversed: Bool, into graph: inout PassGraph,
         make: (any MTL4Compiler) throws(RenderingError) -> Effect, _ encode: (Effect, Bool, inout PassGraph) throws(RenderingError) -> Void
@@ -166,6 +173,10 @@ public final class TemporalUpscaler: Sendable {
 
     public func reset() { history.reset() }
 
+    fileprivate func scaler(from input: SIMD2<Int>, to output: SIMD2<Int>, in frames: FrameHistory) -> (any MTL4FXTemporalScaler)? {
+        history.current(in: frames) { configuration in configuration.input == input && configuration.output == output }
+    }
+
     fileprivate func encode(_ frame: Frame, into graph: inout PassGraph) throws(RenderingError) {
         let device = graph.commandQueue.device
         let (input, output) = (frame.color.pixelExtent, frame.output.pixelExtent)
@@ -173,7 +184,8 @@ public final class TemporalUpscaler: Sendable {
         try RenderingError.require(MTLFXTemporalScalerDescriptor.supportsMetal4FX(device), .metalFX)
         try RenderingError.require(all(input .<= output), .matchingExtent)
         try RenderingError.require(
-            frame.time.isFinite && frame.previousTime?.isFinite != false && frame.jitter.isFinite && frame.motionScale.isFinite && frame.preExposure.isFinite && frame.preExposure > 0, .parameters)
+            frame.time.isFinite && frame.previousTime?.isFinite != false && frame.jitter.isFinite && frame.motionScale.isFinite && frame.preExposure.isFinite && frame.preExposure > 0,
+            .parameters)
         let contentScales = try frame.inputRegion.map { _ throws(RenderingError) in
             let lower = MTLFXTemporalScalerDescriptor.supportedInputContentMinScale(device: device)
             let upper = MTLFXTemporalScalerDescriptor.supportedInputContentMaxScale(device: device)
@@ -264,6 +276,10 @@ public final class TemporalDenoiser: Sendable {
 
     public func reset() { history.reset() }
 
+    fileprivate func scaler(from input: SIMD2<Int>, to output: SIMD2<Int>, in frames: FrameHistory) -> (any MTL4FXTemporalDenoisedScaler)? {
+        history.current(in: frames) { configuration in configuration.input == input && configuration.output == output }
+    }
+
     fileprivate func encode(_ frame: Frame, into graph: inout PassGraph) throws(RenderingError) {
         let device = graph.commandQueue.device
         let (input, output) = (frame.color.pixelExtent, frame.output.pixelExtent)
@@ -310,6 +326,18 @@ public final class TemporalDenoiser: Sendable {
 }
 
 public final class FrameInterpolator: Sendable {
+    public enum Scaler: Sendable {
+        case upscaler(TemporalUpscaler)
+        case denoiser(TemporalDenoiser)
+
+        fileprivate func current(from input: SIMD2<Int>, to output: SIMD2<Int>, in frames: FrameHistory) -> (any MTLFXFrameInterpolatableScaler)? {
+            switch self {
+            case .upscaler(let upscaler): upscaler.scaler(from: input, to: output, in: frames)
+            case .denoiser(let denoiser): denoiser.scaler(from: input, to: output, in: frames)
+            }
+        }
+    }
+
     @MemberwiseInit(.public) public struct Frame: Sendable {
         public let color: any MTLTexture
         public let depth: any MTLTexture
@@ -336,11 +364,15 @@ public final class FrameInterpolator: Sendable {
         let color: SIMD2<Int>
         let input: SIMD2<Int>
         let output: SIMD2<Int>
+        let scaler: (any MTLFXFrameInterpolatableScaler)?
+
+        static func == (lhs: Self, rhs: Self) -> Bool { (lhs.color, lhs.input, lhs.output) == (rhs.color, rhs.input, rhs.output) && lhs.scaler === rhs.scaler }
     }
 
+    private let scaler: Scaler?
     private let history = EffectHistory<Configuration, any MTL4FXFrameInterpolator>()
 
-    public init() {}
+    public init(following scaler: Scaler? = nil) { self.scaler = scaler }
 
     public func reset() { history.reset() }
 
@@ -350,6 +382,7 @@ public final class FrameInterpolator: Sendable {
         let content = try frame.inputRegion?.content(in: input) ?? (origin: .zero, extent: input)
         let aspectRatio = frame.aspectRatio ?? Float(output.x) / Float(output.y)
         let interval = Float(frame.time - frame.previousTime)
+        let configuration = Configuration(color: frame.color.pixelExtent, input: input, output: output, scaler: scaler?.current(from: input, to: output, in: graph.history))
         try RenderingError.require(MTLFXFrameInterpolatorDescriptor.supportsMetal4FX(device), .metalFX)
         try RenderingError.require(
             frame.jitter.isFinite && frame.motionScale.isFinite && frame.depthRange.upperBound.isFinite && frame.depthRange.lowerBound > 0 && interval.isFinite && interval > 0
@@ -363,10 +396,11 @@ public final class FrameInterpolator: Sendable {
             .init(texture: frame.output, field: \.outputTexture, format: \.outputTextureFormat)
         ]
         try history.encode(
-            textures, Configuration(color: frame.color.pixelExtent, input: input, output: output), at: frame.time, after: frame.previousTime, depthReversed: frame.depthReversed, into: &graph,
+            textures, configuration, at: frame.time, after: frame.previousTime, depthReversed: frame.depthReversed, into: &graph,
             make: { compiler throws(RenderingError) in
                 let descriptor = MTLFXFrameInterpolatorDescriptor()
                 textures.describe(descriptor)
+                descriptor.scaler = configuration.scaler
                 (descriptor.inputWidth, descriptor.inputHeight) = (input.x, input.y)
                 (descriptor.outputWidth, descriptor.outputHeight) = (output.x, output.y)
                 return switch descriptor.makeFrameInterpolator(device: device, compiler: compiler) {
