@@ -26,8 +26,9 @@
     };
 
     const uint2 pixel = grid_position();
-    const uint2 extent = texture_extent(output);
-    const float2 uv = float2(pixel) / float2(extent - 1U);
+    const uint2 extent = texture_extent(output) / uint2(1U, 2U);
+    const bool from_below = pixel.y >= extent.y;
+    const float2 uv = float2(pixel % extent) / float2(extent - 1U);
     const float turn = 2.0F * uv.x - 1.0F;
     const auto heading = [](const float cosine, const float around) {
         const float horizontal = metal::fast::sqrt(metal::max(0.0F, 1.0F - cosine * cosine));
@@ -54,7 +55,8 @@
             return Scattered{seen.once + facing * sent * atmosphere.passed(point, toward), seen.again + sent, float4(0.0F)};
         };
         const Scattered found = metal::isfinite(path.ground) ? reflected() : seen;
-        return Scattered{held.once + found.once / float(directions), held.again + found.again / float(directions), float4(0.0F)};
+        const float counted = float((latitude < 0.0F) == from_below) / float(directions);
+        return Scattered{held.once + counted * found.once, held.again + found.again / float(directions), float4(0.0F)};
     });
     output.write(gathered.once / metal::max(1.0F - gathered.again, least_escaping), pixel);
 }

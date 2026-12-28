@@ -437,12 +437,17 @@ struct Atmosphere {
 
     auto direct(const float3 point, const effect_sky_source body) const -> float4 { return float4(body.irradiance) * passed(point, float3(body.direction), body.angular_radius); }
 
-    auto diffuse(const float3 point, const effect_sky_source body) const -> float4 {
+    auto from_above_and_below(const float3 point, const effect_sky_source body) const -> metal::float2x4 {
         const Air_level level = Air_level::of(point, float3(body.direction), medium->radius);
         const float cosine = level.projection / (medium->radius + level.altitude);
-        const float2 uv(0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::abs(cosine)), cosine), Air_rows::of(*medium, scattered.get_height()).row(level.altitude));
-        return float4(body.irradiance) * air_table(scattered, uv);
+        const float across = 0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::abs(cosine)), cosine);
+        const uint rows = scattered.get_height() / 2U;
+        const float row = Air_rows::of(*medium, rows).row(level.altitude) * float(rows - 1U);
+        const auto half_of = [&](const uint first) { return float4(body.irradiance) * air_table(scattered, float2(across, (float(first) + row) / float(2U * rows - 1U))); };
+        return metal::float2x4(half_of(0U), half_of(rows));
     }
+
+    auto diffuse(const float3 point, const effect_sky_source body) const -> float4 { return from_above_and_below(point, body) * float2(1.0F); }
 
     auto shone(const float3 point, const constant effect_sky_sight& sight) const -> float4 {
         const auto risen = [&] {
