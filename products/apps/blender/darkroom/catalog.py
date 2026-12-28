@@ -43,7 +43,7 @@ from .effects.optics.lens import chromatic_aberration, defocus, lens_distortion,
 from .effects.optics.light_leak import light_leak
 from .effects.optics.particles import particles
 from .effects.optics.projections import kaleidoscope, panorama, polar_coordinates, tile
-from .effects.optics.shapes import shapes
+from .effects.optics.shapes import gradient, letterbox, lightning, shape
 from .effects.optics.warps import transform
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -59,7 +59,9 @@ effect_chain: Final = EffectChain(
                 defocus,
                 fractal_noise,
                 particles,
-                shapes,
+                gradient,
+                shape,
+                lightning,
                 light_rays,
                 lens_flare,
                 displacement,
@@ -118,6 +120,7 @@ effect_chain: Final = EffectChain(
                 jpeg_damage,
                 digital_glitch,
                 analog_damage,
+                letterbox,
                 (dither,),
                 (exposure_contours, matte_view, difference),
             ),
