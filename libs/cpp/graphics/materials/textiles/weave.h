@@ -756,7 +756,12 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const auto band = [&](const int side) -> Band {
             const int axis = 1 - side;
             const float squeezed = bare[side] * (1.0F - means.squeeze[side]);
-            const Band average{occupied(side, widths[side]), occupied(side, squeezed), pressed[side], 1.0F};
+            const auto left = [&](const material_yarn yarn, const float thickness) { return rubbed(yarn, held.stock.point.xy).left(1.0F, thickness).value; };
+            const float standing = order_fold(side == 0 ? ends : picks, float2(0.0F, orders[uint(side)].yarns), 0.0F, [&](const float sum, const material_yarn_run run, const float part) {
+                const material_yarns* const yarns = yarns_of(uint(side), run.yarn);
+                return part > 0.0F ? sum + part * left(yarns->yarn, yarns->form()[0].z) : sum;
+            });
+            const Band average{occupied(side, widths[side]) * standing, occupied(side, squeezed), pressed[side], 1.0F};
             const Dual<2> share = frequency_clamp(0.5F * count[side]) / count[side];
             const Dual<2> at = numbers[side];
             const float nearest = metal::floor(at.value);
@@ -776,7 +781,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                     const Dual<2> width_scale = (strand.diameter / means.diameter[side]) * gauge;
                     const Dual<2> depth = strand.thickness() * sqrt(gauge);
                     return {
-                        sum.upper + weight * (saturate(widths[side] * width_scale) - average.upper),
+                        sum.upper + weight * (saturate(widths[side] * width_scale) * left(yarn, strand.thickness()) - average.upper),
                         sum.lower + weight * (saturate(squeezed * width_scale) - average.lower),
                         sum.depth + weight * (depth - average.depth),
                         sum.tone + weight.value * lengthwise.value * (lognormal(yarn.shade, variation.value.z) - 1.0F)
