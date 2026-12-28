@@ -1,6 +1,7 @@
 public import Color
 public import EffectsLayout
 internal import Foundation
+public import Imaging
 internal import ImagingLayout
 public import Rendering
 internal import ShadingLayout

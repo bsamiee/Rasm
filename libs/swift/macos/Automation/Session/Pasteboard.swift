@@ -7,6 +7,7 @@ internal import Dispatch
 internal import Encoding
 public import Foundation
 internal import ImageIO
+internal import Imaging
 internal import Rendering
 internal import Synchronization
 public import UniformTypeIdentifiers

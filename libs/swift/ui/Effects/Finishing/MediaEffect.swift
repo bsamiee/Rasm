@@ -2,6 +2,7 @@ internal import Color
 public import CoreGraphics
 internal import CoreText
 internal import EffectsLayout
+public import Imaging
 public import ImagingLayout
 internal import Interface
 internal import MemberwiseInit

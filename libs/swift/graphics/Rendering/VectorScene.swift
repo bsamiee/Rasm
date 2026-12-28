@@ -276,7 +276,8 @@ public final class VectorScene: Sendable {
     func match(_ target: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(target.width == view.width && target.height == view.height, .matchingExtent)
         try RenderingError.require(images.allSatisfy { $0.usage.isEmpty || $0.usage.contains(.shaderRead) }, .textureUsage(.shaderRead))
-        try ImageGPU.match(images, target)
+        try RenderingError.requireMatchingExtent(images, target)
+        try RenderingError.requireDisjoint(images, from: target)
     }
 
     func prefersRaster(_ target: any MTLTexture) -> Bool { target.usage.contains(.renderTarget) && !target.usage.contains(.shaderWrite) }

@@ -2,6 +2,7 @@ internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
