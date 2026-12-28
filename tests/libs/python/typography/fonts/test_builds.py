@@ -65,7 +65,9 @@ def test_approved_shaping_names_the_word_that_changed_and_a_forbidden_glyph() ->
     assert approved.encoded.endswith(b"\n")
     assert settled(ShapingTests.decoded(approved.encoded)) == approved
     assert not approved.regressions(base)
-    assert {(found.subject, found.measured, found.bound, found.text) for found in approved.regressions(altered)} == {("ab", "a=3+400|b=4+500", "a=3+400|b=4+450", "aa ab")}
+    assert {(found.subject, found.measured, found.bound, found.text) for found in approved.regressions(altered)} == {
+        (f"ab under {language}", "a=3+400|b=4+500", "a=3+400|b=4+450", "aa ab") for language in ("fa", "dflt")
+    }
     assert (".notdef", "forbidden") in {(found.subject, found.bound) for found in approved.regressions(missing)}
 
 

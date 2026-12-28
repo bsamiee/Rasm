@@ -163,12 +163,12 @@ class ShapingTests(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True
         return msgspec.json.format(msgspec.json.encode(self, order="deterministic")) + b"\n"
 
     def regressions(self, font: OpenTypeFont, /) -> tuple[Finding, ...]:
-        """Returns each word a font shapes apart from its test, with the glyphs of both, then each forbidden glyph a test shapes to. Tests recorded from the last release compare two releases."""
+        """Returns each word a font shapes apart from its test, with its language and the glyphs of both, then each forbidden glyph a test shapes to. Tests recorded from the last release compare two releases."""
         forbidden, finding = frozenset(self.configuration.forbidden_glyphs), partial(Finding, check=Check.SHAPING)
         runs = tuple((test, font.shaped(test.input, language=test.language)) for test in self.tests)
         return (
             *(
-                finding(subject=word[1], measured="|".join(now) or "no glyph", bound="|".join(then) or "no glyph", text=test.input)
+                finding(subject=f"{word[1]} under {test.language or 'dflt'}", measured="|".join(now) or "no glyph", bound="|".join(then) or "no glyph", text=test.input)
                 for test, run in runs
                 if run.serialized != test.expectation
                 for shaped, approved in ((_by_word(test.input, run.serialized), _by_word(test.input, test.expectation)),)
@@ -338,7 +338,7 @@ def _mark_clearance(subject: _Subject, /) -> Iterable[_Breach]:
     minimum = subject.face.proportions.clearance * font.upem
     gap = cache(lambda piece, name, dx, dy: piece.shifted(dx, dy).gap(font.outline(name)))
     around = next((chr(code) for code in corpus.letters if JoiningType.of(code) is JoiningType.DUAL), None)
-    return _least_by_subject(
+    return _worst(
         (" ".join(sorted((glyph.name, other.name))), apart, reach, text)
         for text in dict.fromkeys((*corpus.matrix, *corpus.pairs(), *corpus.pairs(around), *corpus.word_runs))
         for line in dict.fromkeys(font.inked(text, language) for language in corpus.languages)
@@ -361,7 +361,7 @@ def _letter_clearance(subject: _Subject, /) -> Iterable[_Breach]:
     def apart(left: str, right: str, dx: float, dy: float, /) -> float:
         return split(left)[0].gap(split(right)[0].shifted(dx, dy))
 
-    return _least_by_subject(
+    return _worst(
         (f"{a.name} {b.name}", distance, clearance, text)
         for text, language in subject.lines(corpus.plain, corpus.marked, corpus.words, corpus.zwnj)
         for a, b in pairwise(glyph for glyph, _ in font.inked(text, language) if glyph.name not in font.marks)
@@ -376,7 +376,7 @@ def _mark_side(subject: _Subject, /) -> Iterable[_Breach]:
     """Top of each mark under a letter or ligature, held at the baseline."""
     font = subject.font
     below = frozenset(name for name in font.marks if (codes := GlyphName.parse(name).codes) and Side.of(codes[0]) is Side.BELOW)
-    return _least_by_subject(
+    return _worst(
         (glyph.name, box.ymax, 0.0, text)
         for text, language in subject.lines(subject.corpus.matrix, subject.corpus.ligatures)
         for glyph, box in font.inked(text, language)
@@ -482,7 +482,7 @@ def _digits(subject: _Subject, /) -> Iterable[_Breach]:
 
 
 def _dots(subject: _Subject, /) -> Iterable[_Breach]:
-    """Pieces apart from the body of each letter form both fonts draw, paired in size order, held where either of a pair is a dot or hamza: one the other font lacks, one paired with a piece outside the dot sizes, or one of another elongation, as both fonts' dot elongations."""
+    """Pieces apart from the body of each letter form both fonts draw, paired in size order, held where either of a pair is a dot or hamza: one the other font lacks, one paired with a piece outside the dot sizes, or one of another elongation, told as each dot's length over its width."""
     font, original, corpus, factor = subject.font, subject.original, subject.corpus, subject.face.proportions.dot_elongation
     low, high = _DOTS[0] / factor, _DOTS[1] * factor
     pairs = dict.fromkeys(
@@ -498,6 +498,9 @@ def _dots(subject: _Subject, /) -> Iterable[_Breach]:
         body = reachable(pieces[:1], lambda piece: (other for other in pieces if other is not piece and piece.gap(other) < 1))
         return tuple((piece.area / letters.nuqta if letters.nuqta else math.inf, piece.elongation, piece in dots and piece not in body) for piece in pieces[1:])
 
+    def told(pieces: tuple[tuple[float, float, bool], ...], /) -> str:
+        return " ".join(f"{elongation:.2f}" for _, elongation, dot in pieces if dot) or "no dot"
+
     built, previous = (cache(partial(shapes, letters)) for letters in (subject.letters, _Letters(font=original)))
     return (
         (name, measured, bound, None)
@@ -508,7 +511,7 @@ def _dots(subject: _Subject, /) -> Iterable[_Breach]:
             for (size, elongation, dot), (former_size, former_elongation, former_dot) in zip_longest(mine, theirs, fillvalue=(0.0, 0.0, False))
             if dot or former_dot
         )
-        for measured, bound in ((" ".join(f"{elongation:.2f}" for _, elongation, dot in pieces if dot) or "none" for pieces in (mine, theirs)),)
+        for measured, bound in (map(told, (mine, theirs)),)
     )
 
 
@@ -568,7 +571,7 @@ def _fontspector(subject: _Subject, /) -> Iterable[_Breach]:
 # --- [READINGS]
 
 
-def _least_by_subject(rows: Iterable[tuple[str, float, float, str]], /) -> Iterator[_Breach]:
+def _worst(rows: Iterable[tuple[str, float, float, str]], /) -> Iterator[_Breach]:
     """The row farthest off its bound of each subject."""
     return (max(held, key=lambda row: abs(row[1] - row[2])) for held in grouped((row[0], row) for row in rows).values())
 

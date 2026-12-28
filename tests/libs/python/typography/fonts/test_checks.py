@@ -81,7 +81,7 @@ def test_shaping_nobody_approved_is_a_finding_and_so_is_a_word_that_changed() ->
     glyphs = {"a": (400, ((0, 0, 350, 500),))}
     font, wider = (OpenTypeFont(data=draw_ttf(held)) for held in (glyphs, {"a": (500, glyphs["a"][1])}))
     approved = ShapingTests.of(font, Corpus(prose=frozendict(fa=("a",))))
-    for tests, subjects in ((None, {"every text"}), (approved, {"a"})):
+    for tests, subjects in ((None, {"every text"}), (approved, {"a under fa", "a under dflt"})):
         assert set(_subjects(settled(checked(wider, NASKH, original=font, approved=tests, checks=(Check.SHAPING,))))) == subjects
     assert not settled(checked(font, NASKH, original=font, approved=approved, checks=(Check.SHAPING,)))
 
