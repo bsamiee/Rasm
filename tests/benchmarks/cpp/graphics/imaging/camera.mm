@@ -111,14 +111,12 @@ auto stage_of(Extent extent, Flare_part part, std::uint32_t copies) -> std::shar
                     {.focus = {.focal_length = 0.1F, .f_number = 5.0F, .sensor_height = 0.05F, .distance = 100.0F},
                         .pupil = {.iris = {.blades = 7, .roundness = 0.3F, .squeeze = 1.0F, .circumradius = 1.0F}, .barrel = 0.35F}},
                 .dust = default_noise(),
-                .reflected = 1.0F,
-                .elements = part == Flare_part::elements ? 2U : 0U},
-        .lamps = &staged->lamp,
-        .elements = staged->elements.data(),
+                .reflected = 1.0F},
+        .lamps = {.first = &staged->lamp, .count = part == Flare_part::elements || part == Flare_part::reflections ? 1U : 0U},
+        .elements = {.first = staged->elements.data(), .count = part == Flare_part::elements ? 2U : 0U},
         .glass = part == Flare_part::reflections ? &staged->glass : nullptr,
         .ghosts = part == Flare_part::ghosts ? &staged->ghosts : nullptr,
-        .shafts = part == Flare_part::shafts ? &staged->shafts : nullptr,
-        .lamp_count = part == Flare_part::elements || part == Flare_part::reflections ? 1U : 0U
+        .shafts = part == Flare_part::shafts ? &staged->shafts : nullptr
     };
     return staged;
 }

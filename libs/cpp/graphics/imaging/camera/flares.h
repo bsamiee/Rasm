@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/camera.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -78,10 +79,14 @@ typedef struct SUBJECT(light) imaging_flare_answer {
     float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn it has made by then");
 } imaging_flare_answer;
 
+typedef struct SUBJECT(color) imaging_flare_color {
+    packed_float4 light PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Factor on the red, green and blue light of a lamp, linear, and the share of it that shows") USUAL(0.0F, 1.0F);
+} imaging_flare_color;
+
 typedef struct imaging_flare_ramp {
-    uint32_t first;
-    uint32_t count;
-    float offset;
+    uint32_t first MEANING("First of its colors, counted from 0");
+    uint32_t count MEANING("Colors from its start to its end");
+    float offset PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Colors the ramp runs past its first and its last, 0 to start and end on them, 0.5 to give each an equal band");
 } imaging_flare_ramp;
 
 typedef struct SUBJECT(light) imaging_flare_element {
@@ -157,7 +162,8 @@ typedef struct SUBJECT(light) imaging_shafts {
 } imaging_shafts;
 
 static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
-static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_element) == 172U && alignof(imaging_flare_element) == 4U);
+static_assert(
+    sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_color) == 16U && sizeof(imaging_flare_element) == 172U && alignof(imaging_flare_element) == 4U);
 static_assert(sizeof(imaging_flare) == 364U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
 static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, projected) == 160U);
 static_assert(__builtin_offsetof(imaging_flare, dust) == 228U && __builtin_offsetof(imaging_flare, reflected) == 356U);
@@ -185,16 +191,20 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : ui
     imaging_flare_role_light MEANING("Light of all parts, linear, which glare takes as its spread. Alpha holds the share of the picture the shafts hold back")
 } imaging_flare_role;
 
+ROWS(imaging_lamp);
+
+ROWS(imaging_flare_element);
+
+ROWS(imaging_flare_color);
+
 typedef struct SUBJECT(light) imaging_flare_scene {
     imaging_flare flare;
-    const imaging_lamp* _Nullable lamps;
-    const imaging_flare_element* _Nullable elements;
-    const packed_float4* _Nullable colors MEANING("Linear colors the ramps of the elements read");
+    imaging_lamp_rows lamps SUPPLIED("Lamps seen through the lens");
+    imaging_flare_element_rows elements MEANING("Elements drawn about each lamp");
+    imaging_flare_color_rows colors MEANING("Colors the ramps of the elements read");
     const Lens_prescription* _Nullable glass MEANING("Faces whose reflections of the lamps are traced");
     const imaging_ghost_copies* _Nullable ghosts MEANING("Images of the whole picture in the glass");
     const imaging_shafts* _Nullable shafts MEANING("Shafts around what stands before their lamp");
-    uint32_t lamp_count PARAMETER(parameter_unit_one, 0, imaging_lamp_limit, "Lamps");
-    uint32_t color_count PARAMETER(parameter_unit_one, 0, 65536, "Colors");
 } imaging_flare_scene;
 
 [[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t imaging_flare_plan(
