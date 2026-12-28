@@ -548,6 +548,7 @@ def _reason(match: Match, /) -> str:
         ", ".join(dict.fromkeys(answer.text for answer in match.answers if answer.text and answer.text != match.title)),
         "" if difference is None else f"{max(0.0, 1.0 - difference.color):.0%} alike in color",
         "" if texture is None else f"{max(0.0, 1.0 - texture.distance):.0%} alike in texture",
+        "" if texture is None or texture.width is None else f"As large as this where the photograph shows {texture.width:.2g} m",
         f"About {coarser:.1f} times coarser" if coarser >= 1.3 else f"About {1.0 / coarser:.1f} times finer" if coarser <= 1.0 / 1.3 else "",
     )
     return "\n".join(filter(None, lines))
