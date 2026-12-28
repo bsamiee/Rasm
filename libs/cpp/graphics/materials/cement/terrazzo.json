@@ -258,13 +258,29 @@
     },
     "material_terrazzo_strip": { "brass": { "body": "brass_strip" }, "zinc": { "body": "zinc_strip" }, "neoprene": { "body": "neoprene_strip" } },
     "material_terrazzo": {
-        "standard": { "source": "NTMA, Terrazzo Specifications and Design Guide: zinc strips of 14 gauge, 1.6 mm. UFGS 09 66 13: panels up to 1.8 m", "panels": { "base": "grid", "size": [1.1984, 1.1984], "joint": [0.0016, 0.0016] }, "mixes": [{ "name": "floor", "base": "standard_marble_mix" }], "strips": ["zinc"] },
-        "rosso_verona": { "base": "standard", "source": "Panel size estimated. Strips of 3.2 mm in the NTMA, Terrazzo Specifications and Design Guide", "panels": { "size": [0.4968, 0.4968], "joint": [0.0032, 0.0032] }, "mixes": [{ "name": "floor", "base": "verona_mix" }], "strips": ["brass"] },
-        "green_terrazzo": { "base": "standard", "source": "Panel and strip as the standard floor", "mixes": [{ "name": "floor", "base": "alpine_green_mix" }], "strips": ["brass"] },
-        "venetian": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: heavy top strips of 6.4 mm. Panel size estimated", "panels": { "size": [0.9, 0.9], "joint": [0.0064, 0.0064] }, "mixes": [{ "name": "floor", "base": "venetian_mix" }] },
+        "standard": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide: zinc strips of 14 gauge, 1.6 mm. UFGS 09 66 13: panels up to 1.8 m. Paste still covers its chips: this is the floor before its grind, and standard_terrazzo_floor is the finished one",
+            "panels": { "base": "grid", "size": [1.1984, 1.1984], "joint": [0.0016, 0.0016] },
+            "mixes": [{ "name": "floor", "base": "standard_marble_mix" }],
+            "strips": ["zinc"]
+        },
+        "rosso_verona": {
+            "base": "standard",
+            "source": "Panel size estimated. Strips of 3.2 mm in the NTMA, Terrazzo Specifications and Design Guide. Paste still covers its chips: this is the floor before its grind, and rosso_verona_floor is the finished one",
+            "panels": { "size": [0.4968, 0.4968], "joint": [0.0032, 0.0032] },
+            "mixes": [{ "name": "floor", "base": "verona_mix" }],
+            "strips": ["brass"]
+        },
+        "green_terrazzo": { "base": "standard", "source": "Panel and strip as the standard floor. Paste still covers its chips: this is the floor before its grind, and green_terrazzo_floor is the finished one", "mixes": [{ "name": "floor", "base": "alpine_green_mix" }], "strips": ["brass"] },
+        "venetian": {
+            "base": "standard",
+            "source": "NTMA, Terrazzo Specifications and Design Guide: heavy top strips of 6.4 mm. Panel size estimated. Paste still covers its chips: this is the floor before its grind, and venetian_terrazzo_floor is the finished one",
+            "panels": { "size": [0.9, 0.9], "joint": [0.0064, 0.0064] },
+            "mixes": [{ "name": "floor", "base": "venetian_mix" }]
+        },
         "worn_checkerboard": {
             "base": "venetian",
-            "source": "Panels of two mixes. Loosening estimated",
+            "source": "Panels of two mixes. Loosening estimated. Paste still covers its chips: this is the floor before its grind, and worn_checkerboard_floor is the finished one",
             "panels": { "bond": "checker", "size": [0.5984, 0.5984], "joint": [0.0016, 0.0016] },
             "mixes": [
                 { "name": "dark", "base": "verona_mix", "kind": "dark", "exposure": "loosened" },
@@ -273,7 +289,7 @@
         },
         "figured_terrazzo": {
             "base": "standard",
-            "source": "A disk of another mix inside a bent brass strip of 3.2 mm, the panels parted by zinc, as the NTMA, Terrazzo Specifications and Design Guide gives strips. Radius estimated",
+            "source": "A disk of another mix inside a bent brass strip of 3.2 mm, the panels parted by zinc, as the NTMA, Terrazzo Specifications and Design Guide gives strips. Radius estimated. Paste still covers its chips: this is the floor before its grind, and figured_terrazzo_floor is the finished one",
             "mixes": [
                 {
                     "name": "figure",
@@ -295,7 +311,7 @@
         },
         "mended_terrazzo": {
             "base": "rosso_verona",
-            "source": "One bay in five broken out and poured again. Share and age assumed",
+            "source": "One bay in five broken out and poured again. Share and age assumed. This is the floor before its grind, and mended_terrazzo_doorway is the finished one",
             "panels": {
                 "lots": [
                     { "name": "first", "share": 0.8 },
@@ -307,9 +323,9 @@
                 { "name": "floor", "base": "standard_marble_mix" }
             ]
         },
-        "basalt_breccia": { "source": "One pour without strips", "mixes": [{ "name": "floor", "base": "basalt_mix" }] },
+        "basalt_breccia": { "source": "One pour without strips. Paste still covers its chips: this is the floor before its grind, and basalt_breccia_floor is the finished one", "mixes": [{ "name": "floor", "base": "basalt_mix" }] },
         "palladiana": {
-            "source": "Broken slabs of one blue marble set by hand half an inch apart, their joints filled, https://ntma.com/wp-content/uploads/2024/10/Palladiana.pdf, page 4. Fragments of 15 to 20 cm, https://terrazzco.com/palladiana-terrazzo/. Bardiglio stands in for Blue de Savoie",
+            "source": "Broken slabs of one blue marble set by hand half an inch apart, their joints filled, https://ntma.com/wp-content/uploads/2024/10/Palladiana.pdf, page 4. Fragments of 15 to 20 cm, https://terrazzco.com/palladiana-terrazzo/. Bardiglio stands in for Blue de Savoie. Paste still covers its chips: this is the floor before its grind, and palladiana_floor is the finished one",
             "panels": { "bond": "rubble", "tolerance": { "shift": [0.002, 0.002], "turn": 0.03, "wander": 0.0012, "reach": 0.05, "span": 1.0 }, "edge": { "fullness": 2.0, "corner": 0.004 }, "size": [0.19, 0.16], "joint": [0.0127, 0.0127], "cut": [8.0, 8.0, 8.0], "turns": 1, "seed": 9 },
             "mixes": [
                 { "name": "slabs", "base": "marble_slabs", "chips": { "parts": [{ "name": "bardiglio", "kind": "bardiglio", "share": 1.0 }] } },
@@ -384,10 +400,26 @@
             ]
         },
         "rustic_terrazzo": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: rolled, then hosed or retarded and not ground", "panels": { "size": [1.7936, 1.7936], "joint": [0.0064, 0.0064] }, "mixes": [{ "name": "floor", "base": "rustic_mix" }] },
-        "resin": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: heavy top brass strips of 3.2 mm. Panel size estimated", "panels": { "size": [0.6218, 0.6218], "joint": [0.0032, 0.0032] }, "mixes": [{ "name": "floor", "base": "black_resin_mix" }], "strips": ["brass"] },
-        "thin_set_terrazzo": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: thin resin floor with strips of 1.6 mm. Panel size estimated", "panels": { "size": [2.3984, 2.3984] }, "mixes": [{ "name": "floor", "base": "thin_set_mix" }] },
-        "glass": { "base": "resin", "source": "Panel size estimated", "panels": { "size": [0.4468, 0.4468] }, "mixes": [{ "name": "floor", "base": "glass_mix" }] },
-        "shell_terrazzo": { "base": "resin", "source": "Strips of 1.6 mm in the NTMA, Terrazzo Specifications and Design Guide. Panel size estimated", "panels": { "size": [0.5984, 0.5984], "joint": [0.0016, 0.0016] }, "mixes": [{ "name": "floor", "base": "shell_mix" }] },
+        "resin": {
+            "base": "standard",
+            "source": "NTMA, Terrazzo Specifications and Design Guide: heavy top brass strips of 3.2 mm. Panel size estimated. Paste still covers its chips: this is the floor before its grind, and resin_terrazzo_floor is the finished one",
+            "panels": { "size": [0.6218, 0.6218], "joint": [0.0032, 0.0032] },
+            "mixes": [{ "name": "floor", "base": "black_resin_mix" }],
+            "strips": ["brass"]
+        },
+        "thin_set_terrazzo": {
+            "base": "standard",
+            "source": "NTMA, Terrazzo Specifications and Design Guide: thin resin floor with strips of 1.6 mm. Panel size estimated. Paste still covers its chips: this is the floor before its grind, and thin_set_terrazzo_floor is the finished one",
+            "panels": { "size": [2.3984, 2.3984] },
+            "mixes": [{ "name": "floor", "base": "thin_set_mix" }]
+        },
+        "glass": { "base": "resin", "source": "Panel size estimated. Paste still covers its chips: this is the floor before its grind, and glass_terrazzo_floor is the finished one", "panels": { "size": [0.4468, 0.4468] }, "mixes": [{ "name": "floor", "base": "glass_mix" }] },
+        "shell_terrazzo": {
+            "base": "resin",
+            "source": "Strips of 1.6 mm in the NTMA, Terrazzo Specifications and Design Guide. Panel size estimated. Paste still covers its chips: this is the floor before its grind, and shell_terrazzo_floor is the finished one",
+            "panels": { "size": [0.5984, 0.5984], "joint": [0.0016, 0.0016] },
+            "mixes": [{ "name": "floor", "base": "shell_mix" }]
+        },
         "terrazzo_tile": {
             "source": "Tiles sawn from a cast block, joints open for grout. Size, lippage and cut estimated",
             "panels": { "base": "grid", "size": [0.298, 0.298], "joint": [0.002, 0.002], "depth": 0.008, "tolerance": { "thickness": 0.0001 }, "edge": { "width": 0.0005, "depth": 0.0003 } },
@@ -425,7 +457,11 @@
                 { "stage": "material_filling", "base": "terrazzo_grout", "filler": "terrazzo_resin" }
             ]
         },
-        "standard_terrazzo_floor": { "source": "NTMA, Terrazzo Specifications and Design Guide, finished at 80 grit", "stages": [{ "stage": "material_terrazzo", "base": "standard" }, { "chain": "terrazzo_ground_and_grouted" }, { "stage": "material_abrasion", "passes": ["second_grind"], "load": 1.0 }] },
+        "standard_terrazzo_floor": {
+            "synonyms": ["terrazzo", "ground terrazzo"],
+            "source": "NTMA, Terrazzo Specifications and Design Guide, finished at 80 grit",
+            "stages": [{ "stage": "material_terrazzo", "base": "standard" }, { "chain": "terrazzo_ground_and_grouted" }, { "stage": "material_abrasion", "passes": ["second_grind"], "load": 1.0 }]
+        },
         "rosso_verona_floor": {
             "source": "NTMA, Terrazzo Specifications and Design Guide, honed to 220 grit",
             "stages": [

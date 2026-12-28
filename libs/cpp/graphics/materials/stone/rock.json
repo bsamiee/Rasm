@@ -2051,7 +2051,7 @@
         },
         "cosmati_floor": {
             "width": 0.504,
-            "source": "Floors of the Cosmati, studies/evidence/references/stone-and-tile.md [08]. Mortar of crushed brick from deep red-orange to ivory, whose top 2 to 3 mm is gone in places, as on the sanctuary floor of Westminster Abbey, Siddall. Yellow marble is pitted where porphyry beside it is flat. Neighbors stray as in the marble panel from Cairo: red by 0.15 of the logarithm of light, yellow by 0.10. Green takes the stray of red, and the pits and seven and a half centuries of feet are estimates",
+            "source": "Floors of the Cosmati, studies/evidence/references/stone-and-tile.md [08]. Mortar of crushed terracotta from deep red-orange to ivory, whose top 2 to 3 mm is gone in places, as on the sanctuary floor of Westminster Abbey, Siddall. Yellow marble is pitted where porphyry beside it is flat. Neighbors stray as in the marble panel from Cairo: red by 0.15 of the logarithm of light, yellow by 0.10. Green takes the stray of red, and the pits and seven and a half centuries of feet are estimates",
             "synonyms": ["Cosmatesque pavement", "opus alexandrinum", "opus sectile floor", "Westminster pavement"],
             "stages": [
                 { "stage": "material_units", "base": "cosmati_floor", "name": "laid" },

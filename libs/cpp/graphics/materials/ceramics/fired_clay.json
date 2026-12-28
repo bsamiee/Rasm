@@ -451,7 +451,7 @@
         "worn_glazed_headers": {
             "synonyms": ["lost header glaze", "headers that lost their glaze"],
             "base": "glazed_headers",
-            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain: nearly every burnt header is pale over most of its face, with crisp islands of dark skin 5 to 20 mm wide left on it, by eye against the rod. A bared end sends back 1.7 times the light of a stretcher there, whose rod keeps its tones in proportion. Its hue is that of a pale core, studies/evidence/masonry/clay.md, reduction_core, 280/28. Depth of the skin is an estimate",
+            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain: nearly every burnt header is pale over most of its face, with crisp islands of dark skin 5 to 20 mm wide left on it, by eye against the rod. In that scan a bared end is 1.7 times as bright as a stretcher, 1.1 to 2.0 over six headers and seven stretchers, decoded as sRGB. The scan has no calibration, so its tone is an estimate. Its hue is that of a pale core, studies/evidence/masonry/clay.md, reduction_core, 280/28. Depth of the skin is an estimate",
             "units": "colonial_brick",
             "clays": { "red": { "band": [1.75, 3.35, 5.2] } },
             "kiln": { "flames": { "firehole": { "licked": { "share": 0.95 }, "shed": { "share": 0.88, "size": 0.0813, "hurst": 0.5, "seed": 21 }, "scale": 0.0012 } } }
