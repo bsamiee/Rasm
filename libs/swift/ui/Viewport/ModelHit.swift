@@ -4,7 +4,7 @@ internal import MemberwiseInit
 public import Rendering
 internal import Synchronization
 internal import ViewportLayout
-public import simd
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -139,7 +139,12 @@ struct PickedSamples {
     private func fillsPixel(_ name: UInt32) -> Bool {
         let starts = 0...(side - Self.density)
         return starts.contains { row in
-            starts.contains { column in (0..<(Self.density * Self.density)).allSatisfy { cell in names[(row + cell / Self.density) * side + column + cell % Self.density] == name } }
+            starts.contains { column in
+                (0..<(Self.density * Self.density)).allSatisfy { cell in
+                    let place = (row + cell / Self.density) * side + column + cell % Self.density
+                    return names[place] == name
+                }
+            }
         }
     }
 }

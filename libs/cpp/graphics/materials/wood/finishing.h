@@ -141,7 +141,7 @@ struct Weathered_wood {
     return {wood, cut.marked(cut.height - wood.softness() * proud - split.depth, 0.0F, 0.0F, proud - lifted * tears.depth, tears.width), split};
 }
 
-[[gnu::always_inline]] inline auto material_tooling::lost(const Surface_state held) const -> Dual<2> { return -held.recess - worked(held).marks.height; }
+[[gnu::always_inline]] inline auto material_tooling::lost(const Surface_state held) const -> Surface_loss { return -held.recess - worked(held).marks.height; }
 
 [[gnu::always_inline]] inline auto material_tooling::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
     const Tooled_wood own = worked(held);
@@ -199,7 +199,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
 
 [[gnu::always_inline]] inline auto material_charring::cracked(const Surface_state held) const -> Grain_split { return Grain_face::of(held).split(split(), held, degree, crown > 0.0F ? reach : 0.0F); }
 
-[[gnu::always_inline]] inline auto material_charring::lost(const Surface_state held) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_charring::lost(const Surface_state held) const -> Surface_loss {
     const Grain_split found = cracked(held);
     const Dual<2> whole = 1.0F - found.share;
     const Dual<2> fallen = crown * found.crack.influence(reach) + found.slot.depth - found.crack.lift(motion, whole) - found.crack.settled * whole;
@@ -265,7 +265,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
     };
 }
 
-[[gnu::always_inline]] inline auto material_greying::lost(const Surface_state held) const -> Dual<2> { return met(held).loss; }
+[[gnu::always_inline]] inline auto material_greying::lost(const Surface_state held) const -> Surface_loss { return met(held).loss; }
 
 [[gnu::always_inline]] inline auto material_greying::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
     constexpr float deeper = 8.0F;

@@ -63,9 +63,10 @@ extension SurfaceMarks.Row {
     }
 
     public static func grid(every major: Float, minor: SIMD4<Float>, heavy: SIMD4<Float>, horizontal: SIMD4<Float>, vertical: SIMD4<Float>, width: Float, heavyWidth: Float) -> [Self] {
-        let alone: Float = 0x1p20
-        return [(Float(1), width, minor, minor), (major, heavyWidth, heavy, heavy), (alone, heavyWidth, horizontal, vertical)].flatMap { spacing, pen, across, up in
-            [(Float(0), across), (.pi / 2, up)].map { angle, ink in Self(.lines.with { family in (family.angle, family.spacing, family.pen) = (angle, spacing, pen) }, ink: ink) }
+        let rows: [(spacing: Float, pen: Float, across: SIMD4<Float>, up: SIMD4<Float>)] = [(1, width, minor, minor), (major, heavyWidth, heavy, heavy), (0x1p20, heavyWidth, horizontal, vertical)]
+        return rows.flatMap { row -> [Self] in
+            let ways: [(angle: Float, ink: SIMD4<Float>)] = [(0, row.across), (.pi / 2, row.up)]
+            return ways.map { way in Self(.lines.with { family in (family.angle, family.spacing, family.pen) = (way.angle, row.spacing, row.pen) }, ink: way.ink) }
         }
     }
 }

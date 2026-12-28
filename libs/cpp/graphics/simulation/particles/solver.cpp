@@ -13,7 +13,6 @@
 #include <limits>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -41,7 +40,6 @@ using scheduling::counting;
 using scheduling::counts;
 using scheduling::every;
 using scheduling::grouped;
-using scheduling::Handle;
 using scheduling::Indexed;
 using scheduling::least_normal;
 using scheduling::pairs;
@@ -116,13 +114,6 @@ auto graph_of(const simulation_particle_step& step, const field_node& entry, std
     };
 }
 
-template <typename Row>
-auto stated_at(const Rows& rows, std::size_t first) -> Row {
-    Row taken{};
-    std::ranges::copy(std::span{rows.bytes}.subspan(first + sizeof(simulation_row), sizeof(taken)), std::as_writable_bytes(std::span{&taken, 1UZ}).begin());
-    return taken;
-}
-
 auto kind_of(std::span<const Kind> kinds, const field_node& entry, const char* control, std::size_t index) -> std::expected<std::size_t, scheduling_refusal> {
     const auto kind = std::ranges::find(kinds, entry.type, &Kind::type);
     return kind != kinds.end() ? std::expected<std::size_t, scheduling_refusal>{kind->bytes} : refused(control, index, entry.type);
@@ -189,7 +180,7 @@ auto forced(const simulation_particle_step& step, Lowered held, const field_node
         .and_then([&](std::size_t bytes) { return row_of(held.rows, graph_of(step, force), force, bytes, "forces", number); })
         .transform([&](std::size_t first) {
             const bool flocks = force.type == simulation_particle_force_flock;
-            const auto reach = flocks ? stated_at<simulation_particle_flock>(held.rows, first).reach : 0.0F;
+            const auto reach = flocks ? held.rows.at<simulation_particle_flock>(first).reach : 0.0F;
             held.frame.company.reach = std::max(held.frame.company.reach, reach);
             held.flocks = held.flocks || flocks;
             return std::move(held);
@@ -221,7 +212,7 @@ auto rooted(const simulation_particle_step& step, Lowered held, const field_node
         .and_then([&](std::size_t first) {
             constexpr auto gridded = std::same_as<Source, simulation_particle_grid_source>;
             auto& before = gridded ? held.frame.cells : held.outlined;
-            const auto cells = std::invoke(divide, held, stated_at<Source>(held.rows, first));
+            const auto cells = std::invoke(divide, held, held.rows.at<Source>(first));
             const auto count = std::ranges::fold_left(cells, 1.0, std::multiplies{});
             return within("sources", count, 1.0, 0x1p26 - before, static_cast<std::uint32_t>(number) + 1U).transform([&] {
                 simulation_source_lattice lattice{.row = static_cast<std::uint32_t>(first), .first = before, .cells = {}};
@@ -318,35 +309,29 @@ auto lowered(const simulation_particle_step& step) -> std::expected<Lowered, sch
 
 // --- [PASSES]
 
+auto pictures_of(const Lowered& made) -> std::vector<field_picture_slot> {
+    return std::ranges::fold_left(made.tables, pictures_in(made.rows), [](std::vector<field_picture_slot> known, const Tabled& source) static { return pictures_in(source.rows, std::move(known)); });
+}
+
 auto tabled(Plan& plan, const Lowered& design, bool gridded) -> Resource {
     const auto cells = gridded ? design.frame.cells : design.outlined;
     const auto role = gridded ? simulation_particles_role_moments : simulation_particles_role_weights;
     const auto made = [&](Plan& apart) {
         const auto held = apart.result(role, counts(cells));
-        auto own = std::views::enumerate(design.tables) | std::views::filter([gridded](const auto& entry) { return std::get<1>(entry).gridded == gridded; });
-        std::ranges::for_each(own, [&](const auto& entry) {
-            const auto& [index, source] = entry;
-            const auto before = std::ranges::fold_left(
-                design.tables | std::views::take(index), design.rows.pictures.size(), [](std::size_t sum, const Tabled& earlier) static { return sum + earlier.rows.pictures.size(); });
+        const Bound_pictures bound{apart, simulation_particles_role_pictures, pictures_of(design)};
+        auto own = design.tables | std::views::filter([gridded](const Tabled& source) { return source.gridded == gridded; });
+        std::ranges::for_each(own, [&](const Tabled& source) {
             auto table = source.table;
             table.whole = std::numeric_limits<std::uint32_t>::max() / cells;
             table.time = source.rows.moving ? static_cast<float>(design.frame.start.seconds) + design.frame.start.rest : 0.0F;
-            auto handles = handles_of(apart, source.rows, simulation_particles_role_pictures + before);
-            std::ranges::for_each(handles, [](Handle& handle) static { handle.record = 1U; });
             apart.update(
                 {.function = gridded ? "simulation_grid_moments" : "simulation_source_weights", .grid = {std::ranges::fold_left(std::span{table.lattice.cells}, 1U, std::multiplies{}), 1U, 1U}},
                 held,
-                {.records = {Record{table}, Record{source.rows.bytes}}, .handles = std::move(handles)});
+                {.records = {Record{table}, Record{source.rows.bytes}}, .handles = bound.handles(source.rows, 1U)});
         });
         return gridded ? held : scheduling::summed(apart, held, cells);
     };
     return cells > 0U ? plan.prepared(role, counts(cells), made) : plan.scratch(buffer(sizeof(std::uint32_t), true));
-}
-
-auto pictures_of(const Lowered& made) -> std::vector<field_picture_slot> {
-    auto slots = slots_of(made.rows);
-    std::ranges::for_each(made.tables, [&](const Tabled& source) { slots.append_range(slots_of(source.rows)); });
-    return slots;
 }
 
 auto planned(const simulation_particle_step& step, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -374,7 +359,7 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
             const auto field = [&](simulation_particles_role role) { return plan.supplied(role, {.kind = scheduling_resource_kind_volume}); };
             const std::array air{field(simulation_particles_role_velocity), field(simulation_particles_role_faces), field(simulation_particles_role_walls)};
             const std::vector settings{Record{made.rows.bytes}, Record{made.frame}};
-            const auto handles = handles_of(plan, made.rows, simulation_particles_role_pictures);
+            const auto handles = Bound_pictures{plan, simulation_particles_role_pictures, pictures_of(made)}.handles(made.rows, 0U);
             const auto reads = [&](std::vector<Resource> buffers, Resource count) {
                 buffers.append_range(air);
                 buffers.push_back(count);
@@ -437,16 +422,7 @@ auto force_bytes(const field_node& force) -> std::size_t { return kind_of(force_
 
 auto source_bytes(const field_node& source) -> std::size_t { return kind_of(source_kinds, source, "sources", 0U).value_or(0U); }
 
-auto handles_of(scheduling::Plan& plan, const Rows& rows, std::size_t role) -> std::vector<scheduling::Handle> {
-    return std::views::enumerate(rows.pictures) | std::views::transform([&](const auto& entry) {
-        const auto& [index, picture] = entry;
-        return Handle{.record = 0U, .offset = picture.offset, .texture = plan.supplied(static_cast<std::uint32_t>(role + static_cast<std::size_t>(index)), content_of(picture.slot))};
-    }) | std::ranges::to<std::vector>();
-}
-
 // --- [PICTURES]
-
-auto slots_of(const Rows& rows) -> std::vector<field_picture_slot> { return rows.pictures | std::views::transform(&Rows::Picture::slot) | std::ranges::to<std::vector>(); }
 
 auto pictures(const simulation_particle_step& step) -> std::expected<std::vector<field_picture_slot>, scheduling_refusal> { return lowered(step).transform(pictures_of); }
 

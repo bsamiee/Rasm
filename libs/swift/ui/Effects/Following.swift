@@ -8,7 +8,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct PlacedOutline: FieldDesign {
+internal struct PlacedOutline: Codable, FieldDesign {
     let center: SIMD2<Float>
     let half: SIMD2<Float>
     let corner: Float
@@ -25,7 +25,7 @@ private struct PlacedOutline: FieldDesign {
     }
 }
 
-public struct FieldPreview: DrawnEffect {
+public struct FieldPreview: Codable, DrawnEffect {
     public var shown: Varying
 
     public init(_ shown: Varying) { self.shown = shown }
@@ -74,21 +74,25 @@ extension Following {
         noise.drift = .init(x: Float(drift.dx), y: Float(drift.dy), z: 0)
         noise.seed = metal_seed_parameters(seed: seed, stream: Self.stream).hashed
         noise.basis = .perlin
-        noise.octaves = metal_octaves_parameters(detail: Float(min(max(octaves, 1), 8) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+        noise.octaves = metal_octaves_parameters(detail: Float(octaves - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
         return Self(Field(noise), at: .steps(from: -0.57, to: 0.57, \.eased))
     }
 
     public static func clusters(spacing: CGFloat = 0.34, size: CGFloat = 0.075, share: CGFloat = 0.6, seed: UInt32 = 0) -> Self {
         let cell = Double(max(spacing, 0.02))
-        let spots = Scatter(spacing: cell, size: Varying(min(max(Double(size), 0), 0.5 * cell)), density: Varying(Double(share)), seed: seed, sizes: .power(exponent: 2, within: 1...2))
+        let spots = Scatter(spacing: cell, size: Varying(min(Double(size), 0.5 * cell)), density: Varying(Double(share)), seed: seed, sizes: .power(exponent: 2, within: 1...2))
         return Self(spots.covered(at: field_placement(basis: .side, origin: .init(), turn: .init()), softness: 1, stream: Self.stream))
     }
 
     public static func light(_ range: ClosedRange<Float>, softness: Float = 0.1) -> Self {
         let fade = max(softness, 1e-4)
         let (low, high) = (range.lowerBound > 0 ? range.lowerBound : -.infinity, range.upperBound < 1 ? range.upperBound : .infinity)
-        let levels = ([FieldResponse.Knot].steps(from: low - fade, to: low, \.self) + .steps(from: high, to: high + fade, \.self)).map(\.at).filter(\.isFinite)
-        let knots = levels.sorted().map { level in FieldResponse.Knot(level.linearized, (1 + (level - low) / fade).eased * (1 + (high - level) / fade).eased) }
+        let ends: [[FieldResponse.Knot]] = [.steps(from: low - fade, to: low, \.self), .steps(from: high, to: high + fade, \.self)]
+        let levels = ends.joined().map(\.at).filter(\.isFinite).sorted()
+        let knots = levels.map { level in
+            let (risen, left): (Float, Float) = (1 + (level - low) / fade, 1 + (high - level) / fade)
+            return FieldResponse.Knot(level.linearized, risen.eased * left.eased)
+        }
         return Self(.picture(.content, sampling: .nearest), at: knots.isEmpty ? [.init(0, 1)] : knots, lane: .luminance)
     }
 

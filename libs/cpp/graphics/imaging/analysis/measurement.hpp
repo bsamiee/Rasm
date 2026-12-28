@@ -1,5 +1,7 @@
 #pragma once
 
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/parameter.h"
 #include "measurement.h"
 
 #ifndef __METAL_VERSION__
@@ -16,9 +18,20 @@ enum : uint32_t { measured_tile_side = 64U, measured_group_side = 16U, measured_
 
 enum : uint32_t { quantities_constant_whole MEANING("1 for all four lanes of a reading, in place of three and the weight") };
 
-enum : uint32_t { ranks_digits = 1U << 8U, ranks_digit_bits = 8U, palette_lanes = 6U };
+enum : uint32_t { ranks_most_digits = 1U << 20U, palette_lanes = 6U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Measured_place {
+    metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of the one given");
+    metal_grid_origin whole;
+    uint32_t pixels MEANING("Pixels of the region in the whole picture");
+};
+
+struct Placed_reading {
+    Imaging_measured settings MEANING("Its region holds those pixels of the picture given that count, its center those of the whole");
+    Measured_place place;
+};
 
 struct Measured_batch {
     Sample_region region MEANING("Pixels any of the readings takes");
@@ -34,6 +47,7 @@ struct Ranked_share {
 struct Ranks_turn {
     uint32_t count MEANING("Shares looked for");
     uint32_t shift MEANING("Lowest bit of the digit this turn finds, from the highest of 64 down. A key holds the value in its upper word and the place in the picture in its lower one");
+    uint32_t bits MEANING("Bits of that digit");
     imaging_ranks_order order;
 };
 
@@ -47,7 +61,7 @@ struct Palette_sums {
     uint32_t words MEANING("Low and high word of red, green, blue, the place across and down, and the weight, in steps of 2^-19")[palette_lanes][2];
 };
 
-static_assert(sizeof(Measured_batch) == 24U && sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 12U && sizeof(Ranks_found) == 16U && sizeof(Palette_sums) == 48U);
+static_assert(sizeof(Placed_reading) == 160U && sizeof(Measured_batch) == 24U && sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 16U && sizeof(Ranks_found) == 16U && sizeof(Palette_sums) == 48U);
 
 #ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin
@@ -57,22 +71,28 @@ namespace graphics::imaging {
 struct Measured_pictures {
     scheduling::Resource picture;
     scheduling::Resource other{};
-    scheduling::Resource selection{};
     scheduling::Resource ranks{};
+    scheduling::Resource selection{};
+};
+
+struct Measured_source {
+    Measured_pictures pictures;
+    Placed_reading reading;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto placed(const Imaging_measured& reading, std::uint32_t width, std::uint32_t height, const imaging_part& part = {}) -> Placed_reading;
+
 inline auto rank_table(const imaging_ranks& ranks) -> scheduling_resource { return scheduling::plane(scheduling_format_rgba32_float, static_cast<std::uint32_t>(ranks.count), 1U); }
 
-auto measured_rows(scheduling::Plan& plan, const Measured_pictures& pictures, std::span<const Imaging_measured> rows, scheduling::Resource table, std::uint32_t first) -> scheduling::Resource;
-
-auto measured_rows(scheduling::Plan& plan, const Measured_pictures& pictures, std::span<const Imaging_measured> rows, const scheduling_resource& table) -> scheduling::Resource;
+auto measured_rows(
+    scheduling::Plan& plan, const Measured_pictures& pictures, std::span<const Placed_reading> rows, scheduling::Resource table, std::uint32_t first = 0U, const scheduling::Kept& earlier = {})
+    -> scheduling::Resource;
 
 auto followed(scheduling::Plan& plan, scheduling::Resource table, const scheduling_resource& content, std::uint32_t pair, const Imaging_followed& settings) -> scheduling::Resource;
 
-auto ranked(
-    scheduling::Plan& plan, const Measured_pictures& pictures, const Imaging_measured& reading, const scheduling_resource& content, const imaging_ranks& ranks, const scheduling_resource& table)
+auto ranked(scheduling::Plan& plan, const Measured_source& source, const scheduling_resource& content, const imaging_ranks& ranks, const scheduling_resource& table, bool parted = false)
     -> scheduling::Resource;
 
 }

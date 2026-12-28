@@ -221,15 +221,14 @@ auto frame_at(const Reader& reader, const rhino_place& origin, const rhino_vecto
 
 auto frame_at(const Reader& reader, const rhino_motion& motion) -> ON_Plane { return frame_at(reader.in_world(), motion.origin, motion.plane.xaxis, motion.plane.yaxis); }
 
-auto framing_of(const Reader& reader) -> ON_Xform { return framed(frame_at(reader.in_world(), reader.row().origin, reader.row().xaxis, reader.row().yaxis)); }
-
 auto part_frame_of(const Reader& reader, const View& view) -> Part_frame {
     const rhino_part& part = reader.row();
     const Reader world = reader.in_world();
     const auto applied = [&reader, &world](const rhino_motion& motion) {
         return motion_at(world, motion, [&reader, first = motion.components.first](std::size_t index) { return reader.value(first + static_cast<std::uint32_t>(index)); });
     };
-    const ON_Xform xform = std::ranges::fold_right(slice(reader.rows().motions, part.motions) | std::views::transform(applied), framing_of(reader), std::multiplies{});
+    const ON_Xform xform =
+        std::ranges::fold_right(slice(reader.rows().motions, part.motions) | std::views::transform(applied), framed(frame_at(world, part.origin, part.xaxis, part.yaxis)), std::multiplies{});
     const ON_3dPoint placed = xform * ON_3dPoint::Origin;
     const bool faces = part.frame_kind == rhino_frame_kind_facing;
     const bool sizes = faces || part.frame_kind == rhino_frame_kind_sized;

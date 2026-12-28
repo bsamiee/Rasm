@@ -26,8 +26,7 @@ extension SurfaceEffect where Self == LayerBody {
     public static var backlitIconTile: Self {
         Self(
             outline: .rounded(.even(.share(0.2)), inset: .share(0.04)),
-            surface: LayerSurface(
-                profile: LayerProfile(rise: 1, width: 1.5), material: .opaque(.theme(\.canvas)), backing: LayerBacking(thickness: 0), content: .color),
+            surface: LayerSurface(profile: LayerProfile(rise: 1, width: 1.5), material: .opaque(.theme(\.canvas)), backing: LayerBacking(thickness: 0), content: .color),
             styles: [.glow(radius: 30, opacity: 0.5), .rim(width: 1.5)])
     }
 }
@@ -39,28 +38,24 @@ extension SurfaceEffect where Self == LayerBody {
         Self(
             outline: .rounded(),
             surface: LayerSurface(
-                profile: LayerProfile(dome: .share(0.24), feather: 1.5), material: .glass(passing: SIMD3(0.86, 0.90, 0.95), dispersion: 2.5),
-                backing: LayerBacking(thickness: .share(0.06), frost: 0.8)),
-            styles: [.fill(opacity: 0.08), .stroke(RegionLine(thickness: 1.25), opacity: 0.32)])
+                profile: LayerProfile(dome: .share(0.24), feather: 1.5), material: .glass(passing: SIMD3(0.86, 0.90, 0.95), dispersion: 2.5), backing: LayerBacking(thickness: .share(0.06), frost: 0.8)
+            ), styles: [.fill(opacity: 0.08), .stroke(RegionLine(thickness: 1.25), opacity: 0.32)])
     }
 
     public static var liquidLens: Self {
-        let streak = LayerLamp(
-            placement: .near(.tube(length: 240, radius: 3), at: .pointer(), height: 60, turn: .degrees(125)), intensity: 0.65)
+        let streak = LayerLamp(placement: .near(.tube(length: 240, radius: 3), at: .pointer(), height: 60, turn: .degrees(125)), intensity: 0.65)
         return Self(
             outline: .rounded(),
             surface: LayerSurface(
                 profile: LayerProfile(rise: 14, width: .share(0.125), cornerShare: 1, center: .pointer()), material: .glass(passing: SIMD3(0.86, 0.90, 0.95), dispersion: 1.2),
-                backing: LayerBacking(thickness: 14), lighting: LayerLighting(lamps: [.key, .fill, streak])),
-            styles: [.fill(opacity: 0.06), .stroke(RegionLine(thickness: 0.75), opacity: 0.45)])
+                backing: LayerBacking(thickness: 14), lighting: LayerLighting(lamps: [.key, .fill, streak])), styles: [.fill(opacity: 0.06), .stroke(RegionLine(thickness: 0.75), opacity: 0.45)])
     }
 
     public static var enclosureBevel: Self {
         let lamps = [LayerLamp(placement: LayerLamp.key.placement, intensity: 0.8), LayerLamp(placement: LayerLamp.fill.placement, intensity: 0.35)]
         return Self(
             outline: .rounded(.even(18)),
-            surface: LayerSurface(
-                profile: LayerProfile(rise: 2.5, width: 2.5), material: .glass(dispersion: 0), backing: LayerBacking(thickness: 2.5), lighting: LayerLighting(lamps: lamps)),
+            surface: LayerSurface(profile: LayerProfile(rise: 2.5, width: 2.5), material: .glass(dispersion: 0), backing: LayerBacking(thickness: 2.5), lighting: LayerLighting(lamps: lamps)),
             styles: [.fill(opacity: 0.06), .rim(width: 2.5, opacity: 0.33)])
     }
 
@@ -69,16 +64,14 @@ extension SurfaceEffect where Self == LayerBody {
         return Self(
             outline: .content,
             surface: LayerSurface(
-                front: .embossed(depth: 4, softness: 1.5), material: .glass(roughness: 0.33, dispersion: 0), backing: LayerBacking(thickness: 0, distance: 4),
-                lighting: LayerLighting(lamps: [lamp])))
+                front: .embossed(depth: 4, softness: 1.5), material: .glass(roughness: 0.33, dispersion: 0), backing: LayerBacking(thickness: 0, distance: 4), lighting: LayerLighting(lamps: [lamp])))
     }
 
     public static var flutedGlass: Self {
         Self(
             outline: .bounds,
             surface: LayerSurface(
-                front: .ribbed(14, depth: 8, corners: LayerRibs.shouldered(1)), material: .glass(dispersion: 0),
-                backing: LayerBacking(thickness: 2, distance: 8, frost: 1.5, legibility: 0.7)))
+                front: .ribbed(14, depth: 8, corners: LayerRibs.shouldered(1)), material: .glass(dispersion: 0), backing: LayerBacking(thickness: 2, distance: 8, frost: 1.5, legibility: 0.7)))
     }
 }
 
@@ -96,8 +89,7 @@ extension SurfaceEffect where Self == LayerBody {
     public static var orbitingDrops: Self {
         Self(
             outline: .figures([.drops(LayerDrops())], flow: 14),
-            surface: LayerSurface(profile: LayerProfile(rise: 18, width: 18), material: .glass(dielectric_water, dispersion: 0), backing: LayerBacking(thickness: 18)),
-            styles: [.stroke(RegionLine())])
+            surface: LayerSurface(profile: LayerProfile(rise: 18, width: 18), material: .glass(dielectric_water, dispersion: 0), backing: LayerBacking(thickness: 18)), styles: [.stroke(RegionLine())])
     }
 
     public static var droplets: Self {
@@ -125,8 +117,7 @@ extension SurfaceEffect where Self == LayerBody {
         Self(
             outline: .content,
             surface: LayerSurface(
-                profile: LayerProfile(dome: .share(0.07), center: .pointer()), front: .brushed(1.7, along: 25, depth: 0.05), material: metal,
-                backing: LayerBacking(thickness: 0, opacity: opacity)))
+                profile: LayerProfile(dome: .share(0.07), center: .pointer()), front: .brushed(1.7, along: 25, depth: 0.05), material: metal, backing: LayerBacking(thickness: 0, opacity: opacity)))
     }
 }
 
@@ -164,14 +155,14 @@ extension Following {
         let (thinnest, thickest, steps) = (Float(max(micrometers.lowerBound, 0.001)), Float(max(micrometers.upperBound, 0.001)), (1...5).map { count in 0.013 * Float(count) })
         var eddies = field_noise()
         (eddies.place, eddies.basis, eddies.seed) = (place, .perlin, metal_seed_parameters(seed: seed, stream: "film eddies").hashed)
-        (eddies.wavelength, eddies.distortion, eddies.stages, eddies.evolution) = (.init(x: 0.5, y: 0.35, z: 0), 0.9, 2, Float(max(changesPerSecond, 0)))
+        (eddies.wavelength, eddies.distortion, eddies.stages, eddies.evolution) = (.init(x: 0.5, y: 0.35, z: 0), 0.9, 2, Float(changesPerSecond))
         eddies.octaves = metal_octaves_parameters(detail: 2, roughness: 0.45, lacunarity: 2, damping: 0, advection: 0, turn: 0)
         let discs = Scatter(spacing: 0.06, size: 0.008, density: Varying(holes), seed: seed, sizes: .logNormal(deviation: 0.7, within: 0.25...6), gains: .uniform(0.3...0.8))
         let drops = Scatter(spacing: 0.03, size: 0.004, density: Varying(beads), seed: seed, sizes: .logNormal(deviation: 0.4, within: 0.4...3))
-        let thickness = Self(Self.linear(start: .top, end: .bottom).field, at: .steps(from: 0, to: 1) { share in thinnest * pow(thickest / thinnest, share) }, lane: .y)
-            .combined(with: Self(Field(eddies), at: .steps(from: -2, to: 2) { share in exp2(Float(swirl) * (4 * share - 2)) }))
-            .combined(with: Self(discs.covered(at: place, softness: 0, stream: "film holes")).inverted)
-            .combined(.sum, with: Self(drops.covered(at: place, softness: 1, stream: "film beads")).scaled(from: 0, to: 0.5))
+        let thickness = Self(Self.linear(start: .top, end: .bottom).field, at: .steps(from: 0, to: 1) { share in thinnest * pow(thickest / thinnest, share) }, lane: .y).combined(
+            with: Self(Field(eddies), at: .steps(from: -2, to: 2) { share in exp2(Float(swirl) * (4 * share - 2)) })
+        ).combined(with: Self(discs.covered(at: place, softness: 0, stream: "film holes")).inverted).combined(
+            .sum, with: Self(drops.covered(at: place, softness: 1, stream: "film beads")).scaled(from: 0, to: 0.5))
         let flat = zip(steps, steps.dropFirst()).flatMap { low, high in [FieldResponse.Knot(low, low), FieldResponse.Knot(high, low)] }
         return Self(thickness.field, at: flat + [.init(0.065, 0.065), .init(4, 4)], blend: .linear)
     }

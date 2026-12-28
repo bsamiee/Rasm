@@ -35,7 +35,7 @@ using scheduling::within_limits;
 
 auto carried(const imaging_dither& dither, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& threshold = dither.rounding.dither;
-    const auto spreads = [&] { return within_limits(dither, dither.errors).and_then([&] { return within("errors.offset", dither.errors.offset, 0.0, dither.errors.columns - 1U); }); };
+    const auto spreads = [&] { return within_limits(dither, dither.errors).and_then([&] { return passes_on(dither.errors); }); };
     const auto screened = [&] {
         const bool reads = threshold.source == threshold_code_screen || threshold.source == threshold_code_picture;
         const double least = threshold.source == threshold_code_masks && !includes(request.held, imaging_dither_role_thresholds) ? 1.0 : 0.0;
@@ -52,7 +52,7 @@ auto carried(const imaging_dither& dither, const scheduling_request& request) ->
 auto ranked_noise(Plan& plan, const imaging_noise_mask& mask, const scheduling_resource& ranks) -> Resource {
     const auto texels = ranks.extent[0] * ranks.extent[1];
     const auto steps = std::clamp<std::uint32_t>(noise_mask_limit_visits / texels - 1U, 1U, noise_mask_limit_steps);
-    const auto order = ranks.source == scheduling_source_caller ? plan.result(ranks.role, ranks) : plan.scratch(ranks);
+    const auto order = plan.result(ranks);
     std::ranges::for_each(std::views::indices(texels) | std::views::stride(steps), [&](std::uint32_t first) {
         plan.update({.function = "imaging_noise_mask_ranks", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {noise_mask_limit_threads, 1U, 1U}},
             order,

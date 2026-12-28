@@ -468,7 +468,6 @@ auto scene_rows(const Light_weights& light, std::uint32_t width, std::uint32_t h
         .alpha = metal_pixel_alpha_premultiplied,
         .light = light,
         .floor = 0x1p-24F,
-        .region = {.left = 0, .top = 0, .right = right, .bottom = bottom},
         .coverage = 1U
     };
     const auto ranked_within = [](Imaging_measured row, std::uint32_t low, std::uint32_t high) static {
@@ -507,11 +506,6 @@ auto scene_rows(const Light_weights& light, std::uint32_t width, std::uint32_t h
     };
 }
 
-auto light_alone(Imaging_measured row) -> Imaging_measured {
-    row.measures = {.x = imaging_measure_light, .y = imaging_measure_light, .z = imaging_measure_light, .w = imaging_measure_light};
-    return row;
-}
-
 auto planned(const imaging_lighting& lighting, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_light_role_readings};
     const auto region = region_of(lighting.region, request.width, request.height);
@@ -547,14 +541,17 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
     const auto scene = small(imaging_light_role_scene, scheduling_format_rgba16_float);
     const auto subject = small(imaging_light_role_subject, scheduling_format_r16_float);
     const auto present = plan.holds(imaging_light_role_present) ? small(imaging_light_role_present, scheduling_format_rgba16_float) : scene;
-    const auto rows = scene_rows(lighting.light, width, height);
+    const auto placed_here = [=](const Imaging_measured& row) { return placed(row, width, height); };
+    const auto rows = scene_rows(lighting.light, width, height) | std::views::transform(placed_here) | std::ranges::to<std::vector>();
     const auto readings = [&](const scheduling_resource& content) {
         const auto pixels = plane(scheduling_format_rgba32_float, width, height);
         const imaging_ranks wanted{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_first, .lanes = 0U};
-        const auto ranks = ranked(plan, {.picture = scene, .selection = subject}, light_alone(rows.front()), pixels, wanted, rank_table(wanted));
+        auto light_alone = rows.front();
+        light_alone.settings.measures = {.x = imaging_measure_light, .y = imaging_measure_light, .z = imaging_measure_light, .w = imaging_measure_light};
+        const auto ranks = ranked(plan, {.pictures = {.picture = scene, .selection = subject}, .reading = light_alone}, pixels, wanted, rank_table(wanted));
         const auto slopes = plan.run({.function = "imaging_light_slopes"}, plane(scheduling_format_rgba16_float, width, height), {.resources = {present}, .records = {record}});
         const std::span all{rows};
-        const auto table = measured_rows(plan, {.picture = scene, .selection = subject, .ranks = ranks}, all.first(imaging_light_row_present), content);
+        const auto table = measured_rows(plan, {.picture = scene, .ranks = ranks, .selection = subject}, all.first(imaging_light_row_present), plan.result(content));
         measured_rows(plan, {.picture = present, .selection = subject}, all.subspan(imaging_light_row_present, 2U), table, imaging_light_row_present);
         return measured_rows(plan, {.picture = slopes, .selection = subject}, all.last(1U), table, imaging_light_row_slopes);
     };

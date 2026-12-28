@@ -13,15 +13,19 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectBudgetTests {
+    private static func field<Record: BitwiseCopyable>(_ field: KeyPath<Record, UInt32>, in record: Data) -> UInt32 {
+        unsafe record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self)[keyPath: field] }
+    }
+
     private static func field<Record: BitwiseCopyable>(_ field: KeyPath<Record, UInt32>, of effect: some DrawnEffect) -> UInt32 {
-        let drawn = effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100)))
-        return unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self)[keyPath: field] }
+        Self.field(field, in: effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100))).record)
     }
 
     @Test func aCountOfACallerStaysWithinWhatEachPixelHasTimeToRead() {
         let regions = (0..<5_000).map { index in SurfaceRegion(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
         let counts = [
-            Warp.Waves(count: .max, cyclesPerSecond: 1).record(at: 0).count, Self.field(\effect_spotlight.regions, of: Spotlight(outline: .joined(regions, flow: 0))),
+            Self.field(\Warp_waves.count, in: AuthoredRecord(Warp.Waves(count: .max, cyclesPerSecond: 1).record(at: 0)).bytes),
+            Self.field(\effect_spotlight.regions, of: Spotlight(outline: .joined(regions, flow: 0))),
             Self.field(\effect_layer_body.regions, of: LayerBody(outline: .joined(regions, flow: 10), surface: nil)),
             Self.field(\effect_background_points.points, of: PointGradient(points: regions.map { _ in .init(position: .zero, color: .stated(.red)) }))
         ]

@@ -74,7 +74,7 @@ internal import Synchronization
 
     private func raised(over bands: effect_water_bands, at time: Double, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let frame = simulation_ocean_frame(sea: sea, bands: bands, side: UInt32(clamping: resolution), time: time)
-        let plan = Pass.Plan(simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves], library: .bundle(EffectLibrary.bundle))
+        let plan = unsafe Pass.Plan(simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves], library: .bundle(EffectLibrary.bundle))
         switch try graph.encode(plan)[simulation_ocean_role.waves]?.texture {
         case let waves?: return waves
         case nil: throw .unmet(.requiredInput)
@@ -104,7 +104,7 @@ internal import Synchronization
         func plan(of step: SimulationStep, on state: Foam, under waves: (any MTLTexture)? = nil) -> Pass.Plan {
             let before = state.window(at: step.index - 1) ?? window(at: step.time - step.seconds)
             let frame = simulation_foam_frame(foam: foam, before: before, bands: bands, side: side, time: step.time, interval: Float(step.seconds))
-            return Pass.Plan(
+            return unsafe Pass.Plan(
                 simulation_foam_plan, frame, size: SIMD2(foamResolution, foamResolution), reading: [simulation_foam_role.waves: waves.map { waves in .texture(waves) }], stream: state.stream,
                 step: step.index, library: .bundle(EffectLibrary.bundle))
         }

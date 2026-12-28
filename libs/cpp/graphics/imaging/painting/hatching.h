@@ -77,7 +77,7 @@ PRESET Hatch_layer hatch_layer_pen SOURCE(
     .spacing = 6.0F,
     .pitch = 6.8F,
     .tremor = 0.15F,
-    .tremor_length = 3.0F
+    .tremor_length = 1.75F
 };
 PRESET Hatch_layer hatch_layer_sketched = {
     .marks =

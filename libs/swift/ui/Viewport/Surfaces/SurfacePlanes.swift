@@ -47,7 +47,8 @@ struct SurfacePlanes: Sendable {
 
     static func descriptors(width: Int, height: Int, isColored: Bool = false, storage: MTLStorageMode = .private) -> [MTLTextureDescriptor] {
         let read = [MTLPixelFormat.rgba16Float, .rg32Uint].map { format in descriptor(format, width: width, height: height, storage: storage) }
-        return read + ([.depth32Float] + (isColored ? [.rgba16Float] : [])).map { format in descriptor(format, width: width, height: height) }
+        let drawn: [MTLPixelFormat] = isColored ? [.depth32Float, .rgba16Float] : [.depth32Float]
+        return read + drawn.map { format in descriptor(format, width: width, height: height) }
     }
 
     static func descriptor(_ format: MTLPixelFormat, width: Int, height: Int, usage: MTLTextureUsage = [.renderTarget, .shaderRead], storage: MTLStorageMode = .private) -> MTLTextureDescriptor {

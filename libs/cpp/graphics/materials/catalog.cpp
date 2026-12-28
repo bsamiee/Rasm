@@ -462,9 +462,12 @@ auto Catalog::record(std::string_view name) const -> std::optional<const Definit
     return find(index_, name).transform([](const auto& held) static -> const Definition& { return *held; });
 }
 
-auto Catalog::lanes(std::uint32_t property) const -> std::uint32_t {
-    const auto found = std::ranges::find(channels, property, [](const material_channel& channel) static { return std::to_underlying(channel.property); });
-    return found != channels.end() ? found->lanes : 0U;
+auto Catalog::channel(std::uint32_t property) const -> std::optional<const material_channel&> { return find(channels, static_cast<material_property>(property), &material_channel::property); }
+
+auto Catalog::lanes(std::uint32_t property) const -> std::uint32_t { return channel(property).transform(&material_channel::lanes).value_or(0U); }
+
+auto Catalog::name(std::uint32_t property) const -> std::string {
+    return channel(property).transform([](const material_channel& held) static { return std::string{held.name}; }).value_or(std::format("property {}", property));
 }
 
 auto Catalog::kept(std::string text) const -> const char* {

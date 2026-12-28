@@ -61,8 +61,8 @@ static_assert(sizeof(World_position_parameters) == 200U && alignof(World_positio
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-inline auto channels_applied(const float4 color, const float2 point, const Channels_parameters routes) -> float4 {
-    const uint2 position = uint2(point);
+inline auto channels_applied(const float4 color, const Step_site site, const Channels_parameters routes) -> float4 {
+    const uint2 position = site.texel;
     const float4 second = !metal::is_null_texture(routes.source) && metal::all(position < texture_extent(routes.source)) ? routes.source.read(position) : float4(0.0F);
     const auto picked = [&](const Channel_source_code route) { return route < channel_source_code_source_red ? color[uint(route)] : second[uint(route) - uint(channel_source_code_source_red)]; };
     return float4(picked(routes.red), picked(routes.green), picked(routes.blue), picked(routes.alpha));
@@ -84,14 +84,14 @@ inline auto world_position_applied(const float4 color, const float2 point, const
     return is_surface(color.r) && present(place) ? float4(place, 1.0F) : float4(0.0F);
 }
 
-inline auto difference_applied(const float4 color, const float2 point, const Difference_parameters parameters) -> float4 {
+inline auto difference_applied(const float4 color, const Step_site site, const Difference_parameters parameters) -> float4 {
     const auto scaled = [&] {
         const float reach = metal::max(parameters.reach.read(uint2(1U, 0U)).x, parameters.floor);
         const float gain = reach > 0.0F ? metal::rint(parameters.gain / reach) : parameters.gain > 0.0F ? parameters.high : parameters.low;
         return metal::clamp(gain, parameters.low, parameters.high);
     };
     const float gain = parameters.scaled != 0U ? scaled() : parameters.gain;
-    const float3 delta = gain != 0.0F ? gain * (unpremultiply(color).rgb - unpremultiply(parameters.reference.read(uint2(point))).rgb) : float3(0.0F);
+    const float3 delta = gain != 0.0F ? gain * (unpremultiply(color).rgb - unpremultiply(parameters.reference.read(site.texel)).rgb) : float3(0.0F);
     const float3 magnitude = metal::abs(delta);
     const float peak = metal::copysign(metal::max3(magnitude.r, magnitude.g, magnitude.b), gain);
     const float alpha = metal::clamp(metal::fma(peak, parameters.alpha_slope, parameters.alpha_base), 0.0F, parameters.alpha_limit);

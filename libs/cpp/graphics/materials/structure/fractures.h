@@ -47,6 +47,11 @@ typedef struct SUBJECT(pattern) material_fracture_filling {
     float alteration_scaling PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Exponent of its reach and strength against the opening of a generation over that of the oldest, 0 for walls altered alike")
         USUAL(0.0F, 1.5F);
     float open PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the section left empty above the filling, 0 filled to the face and 1 an open crack");
+    float adhesion PARAMETER(parameter_unit_one,
+        0.0F,
+        4.0F,
+        "Toughness of the filling where it holds the walls, over that of the body. A later crack runs on through it from a quarter up, and ends on it below that, as on soot, silt, snow or a soft "
+        "sealant") USUAL(0.0F, 1.0F);
     float clarity PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth below the surface at which a filling still shows through its host");
     float batter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the opening its sloping walls take");
     float feathering PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Share of the opening over which the bands split around slivers of the host");
@@ -60,7 +65,9 @@ typedef struct SUBJECT(pattern) material_fracture_filling {
     float core_rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height the core stands above them") USUAL(-0.005F, 0.002F);
     float margin_rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height the residue stands above them") USUAL(-0.002F, 0.001F);
 #ifdef __METAL_VERSION__
-    auto healed() const -> bool { return body.stated() && rise >= 0.0F && open <= 0.0F; }
+    MEANING("Meters from the face down to the top of what fills a crack of that depth") auto emptied(const float deep, const float closing) const -> float {
+        return open > 0.0F ? deep * (1.0F - metal::powr(1.0F - open, 1.0F / (1.0F + closing))) : 0.0F;
+    }
 
     auto bead_width() const -> float { return bead / 8.0F; }
 
@@ -163,7 +170,11 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_fractures {
 #ifdef __METAL_VERSION__
     auto loose() const -> bool { return network.divides() && (motion.rise + motion.tilt > 0.0F || lift.stated()); }
 
-    auto wall() const -> float { return filling.open <= 0.0F ? metal::max(-filling.rise, 0.0F) : network.closing > 0.0F ? network.depth : 0.0F; }
+    MEANING("Meters below the face to which its walls stop a later crack, infinite where they part the whole body and 0 where the filling binds them") auto standing() const -> float {
+        constexpr float deflecting = 0.25F;
+        const float deep = network.bottom(1.0F);
+        return filling.adhesion < deflecting ? deep : filling.emptied(deep, network.closing) + metal::max(-filling.rise, 0.0F);
+    }
 
     auto parted(const Surface_state held, const struct Fractured& found) const -> Surface_state;
 
@@ -521,6 +532,7 @@ struct Filled {
     float light;
     float worn MEANING("Share of the area that shows a broken lip");
     Dual<2> taken MEANING("Meters the crack and its chips took off the face");
+    float struck MEANING("Share of the area either opened");
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -1072,11 +1084,7 @@ template <bool Struck = false>
     const auto reciprocal = reciprocal_steps(stock);
     const auto shaped = [&](const uint key, const float3 middle, const metal::float2x2 spread, const Surface_wall wall) {
         return Surface_piece{
-            .key = key,
-            .depth = cracks.wall(),
-            .middle = metal::packed_float2((middle - stock.point) * reciprocal),
-            .spread = metal::packed_float3(float3(spread[0].x, spread[1].y, spread[0].y)),
-            .wall = wall
+            .key = key, .middle = metal::packed_float2((middle - stock.point) * reciprocal), .spread = metal::packed_float3(float3(spread[0].x, spread[1].y, spread[0].y)), .wall = wall
         };
     };
 
@@ -1168,7 +1176,6 @@ template <bool Struck = false>
 static inline auto slotted(const material_fractures& set, const Fractured& found, const Dual<2>& blur, const Dual<2>& scale) -> Fractured::Slot {
     constexpr float drawn = 2.0F;
     const material_fracture_network& network = set.network;
-    const auto emptied = [&](const float deep) { return set.filling.open > 0.0F ? deep * (1.0F - metal::powr(1.0F - set.filling.open, 1.0F / (1.0F + network.closing))) : 0.0F; };
     const auto seated = [&](const float exposed, const float deep) { return deep < INFINITY ? metal::powr(metal::saturate(1.0F - exposed / deep), network.closing) : 1.0F; };
     const auto lit = [](const float width, const float deep) {
         const float floor = metal::min(deep, drawn * width);
@@ -1176,7 +1183,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     };
     const auto cut = [&] {
         const float width = 2.0F * found.opening.value;
-        const float top = emptied(found.deep);
+        const float top = set.filling.emptied(found.deep, network.closing);
         const float floor = metal::min(top, drawn * width);
         const float run = 1.0F - metal::powr(1.0F - metal::min(floor / found.deep, 1.0F), network.closing);
         const Dual<2> cover = found.within((1.0F - 0.5F * run) * found.opening, run * found.opening);
@@ -1193,7 +1200,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         const float extent = network.finest / metal::sqrt(network.spacing * network.length);
         const float width = network.aperture * scale.value * metal::powr(extent, network.scaling);
         const float deep = network.bottom(extent);
-        const float top = emptied(deep);
+        const float top = set.filling.emptied(deep, network.closing);
         return Fractured::Slot{
             mix(seen.depth, metal::min(top, drawn * width), found.unseen), seen.light * (1.0F - found.unseen.value * (1.0F - lit(width, top))), seen.seat, seated(metal::max(top, found.worn), deep)
         };
@@ -1269,7 +1276,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         metal::mix(float3(1.0F), float3(filling.alteration), metal::saturate(filling.alteration_strength * found.altered * uneven(found.gathering, filling.alteration_spread).value)),
         slot.light,
         chip.share.value,
-        slot.depth + chip.loss
+        slot.depth + chip.loss,
+        1.0F - (1.0F - chip.share.value) * (1.0F - metal::mix(found.presence.value * found.within(found.opening).value, 1.0F, found.unseen.value))
     };
 }
 
@@ -1287,9 +1295,12 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 }
 
 [[gnu::always_inline]] static inline auto parted_by(const material_fractures& set, const Surface_pieces pieces, const Fractured& found, const float reach = INFINITY) -> Surface_pieces {
-    const float depth = metal::isfinite(reach) ? reach : set.wall();
-    const auto opened_up = [&] { return pieces.cracked(with<&Surface_wall::depth>(found.nearest, depth > 0.0F ? metal::min(depth, found.nearest.depth) : INFINITY)); };
-    return set.filling.healed() ? pieces : found.shape.key != 0U ? opened_up().parted(with<&Surface_piece::depth>(found.shape, depth)) : opened_up();
+    const float depth = metal::min(reach, set.standing());
+    const auto apart = [&] {
+        const Surface_pieces cracked = pieces.cracked(with<&Surface_wall::depth>(found.nearest, metal::min(depth, found.nearest.depth)));
+        return found.shape.key != 0U ? cracked.parted(with<&Surface_piece::depth>(found.shape, metal::isfinite(depth) ? depth : 0.0F)) : cracked;
+    };
+    return depth > 0.0F ? apart() : pieces;
 }
 
 [[gnu::always_inline]] inline auto material_fractures::parted(const Surface_state held, const Fractured& found) const -> Surface_state {
@@ -1309,7 +1320,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 
 [[gnu::always_inline]] inline auto material_fractures::lost(const Surface_state held) const -> Surface_loss {
     const Fractured crack = fractures<true>(*this, Fracture_ground::on(held, held.unit, held.surroundings.worn.value));
-    return {filled(*this, crack).taken, crack.stock};
+    const Filled vein = filled(*this, crack);
+    return {vein.taken, vein.struck, crack.stock};
 }
 
 [[gnu::always_inline]] inline auto material_fractures::finished(const Surface_state held, const Surface_state found, const Fractured& crack, const Dual<2> scale) const -> Surface_state {
@@ -1358,7 +1370,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 }
 
 [[gnu::always_inline]] static inline auto bordered(const thread material_fractures& set, const thread Fractured& found, const Surface_state plates) -> Surface_state {
-    return !set.filling.healed() && found.presence.value > 0.5F ? plates.with<&Surface_state::edge>(max(plates.edge, -found.edge)) : plates;
+    return set.standing() > 0.0F && found.presence.value > 0.5F ? plates.with<&Surface_state::edge>(max(plates.edge, -found.edge)) : plates;
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::broken(const thread Surface_state& held, const Dual<2>& pressed) const -> Surface_state {
@@ -1378,9 +1390,10 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const auto opened = [&] {
         const material_fractures set = cracks(depth);
         const Fractured crack = split(set, Fracture_ground::on(held, {.own = held.unit.own}, held.surroundings.worn.value), share);
-        return Surface_loss{filled(set, crack, share).taken, crack.stock};
+        const Filled vein = filled(set, crack, share);
+        return Surface_loss{vein.taken, vein.struck, crack.stock};
     };
-    return share.value > 0.0F && active(depth) ? opened() : Surface_loss{Dual<2>(), held.site};
+    return share.value > 0.0F && active(depth) ? opened() : Surface_loss{Dual<2>(), 1.0F, held.site};
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::operator()(const Surface_state held, const Surface_state found) const -> Surface_state {

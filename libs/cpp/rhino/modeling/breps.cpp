@@ -814,14 +814,13 @@ auto intersection(const ON_Surface& first, const ON_Surface& second, const rhino
 
 extern "C" rhino_status rhino_surface_crossings_read(const ON_Geometry* first, const ON_Geometry* second, const rhino_surface_intersection* options, rhino_rows crossings, rhino_rows curves) noexcept {
     return values::boundary(
-        [first, second](const rhino_surface_intersection& configuration, const rhino_rows& receiver, const rhino_rows& out) {
-            return build_from([&](const ON_Surface& source, const ON_Surface& target) { return intersection(source, target, configuration, receiver, out); },
+        [&](const rhino_surface_intersection& configuration, const rhino_rows& receiver) {
+            return build_from([&](const ON_Surface& source, const ON_Surface& target) { return intersection(source, target, configuration, receiver, curves); },
                 values::as<ON_Surface>(first),
                 values::as<ON_Surface>(second));
         },
         borrowed(options),
-        values::receiver_of(crossings),
-        values::receiver_of(curves));
+        values::receiver_of(crossings));
 }
 
 }

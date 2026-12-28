@@ -5,9 +5,20 @@
         "concave": { "recess": 0.001, "hollow": 0.003, "fullness": 2.0, "feather": 2.0 },
         "vee": { "recess": 0.001, "hollow": 0.004, "fullness": 1.0, "feather": 2.0 },
         "raked": { "recess": 0.01, "fullness": 2.0, "feather": 4.0 },
-        "weathered": { "fullness": 2.0, "splay": 0.005, "shed": 1.5708, "feather": 2.0 },
-        "struck": { "fullness": 2.0, "splay": -0.005, "shed": 1.5708, "feather": 2.0 },
-        "beaded": { "recess": 0.005, "hollow": -0.004, "fullness": 2.0, "feather": 4.0 }
+        "weathered": { "synonyms": ["weather struck"], "source": "https://uk-restoration.co.uk/types-of-brick-pointing/: the upper edge set in by about 2 mm, a trowel blade, and the lower one on the arris", "fullness": 2.0, "splay": 0.002, "shed": 1.5708, "feather": 2.0 },
+        "weather_struck_and_cut": { "base": "weathered", "source": "https://uk-restoration.co.uk/types-of-brick-pointing/: set in by about 2 mm above and cut straight 2 mm before the brick below", "recess": -0.002, "splay": 0.004 },
+        "struck": { "synonyms": ["overhand struck"], "source": "The weathered joint turned over, set in below", "base": "weathered", "splay": -0.002 },
+        "scored": {
+            "synonyms": ["ruled joint", "penny struck", "grapevine", "jointed with a jointing rule"],
+            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain: a line 3.2 mm wide along every bed and rising joint, close to the middle of joints of 12 to 21 mm, studies/evidence/references/brickwork.md. Its depth is an estimate",
+            "fullness": 2.0,
+            "feather": 1.0,
+            "line": { "width": 0.0032, "rise": -0.0015, "fullness": 2.0, "ruled": 0.9 }
+        },
+        "beaded": { "source": "National Park Service, Preservation Brief 2, shows a bead between two flats. Sizes are estimates", "recess": 0.002, "fullness": 2.0, "feather": 4.0, "line": { "width": 0.007, "rise": 0.003, "fullness": 2.0, "ruled": 0.9 } },
+        "ribbon": { "synonyms": ["strap pointing", "raised joint"], "source": "A flat band left standing over the wall. Sizes are estimates", "fullness": 2.0, "feather": 1.0, "line": { "width": 0.02, "rise": 0.006, "fullness": 10.0, "ruled": 0.0 } },
+        "tucked": { "source": "SPAB, Information Sheet 8, Tuck pointing in practice: trimmed to 4 to 6 mm and left standing some 3 mm before the face", "fullness": 2.0, "line": { "width": 0.005, "rise": 0.003, "fullness": 12.0, "ruled": 1.0 } },
+        "gauged": { "source": "Putty rubbed level with the brick", "fullness": 2.0, "feather": 4.0 }
     },
     "material_joint_filler": { "flush": { "share": 1.0, "section": "flush" }, "concave": { "share": 1.0, "section": "concave" }, "raked": { "share": 1.0, "section": "raked" }, "beaded": { "share": 1.0, "section": "beaded" } },
     "material_pointing": {
@@ -34,6 +45,7 @@
             "reach": 0.005,
             "hurst": 0.74,
             "tooling": 0.57,
+            "adhesion": 1.5,
             "seed": 9
         },
         "lime": {
@@ -59,6 +71,56 @@
             "reach": 0.012,
             "tooling": 0.34,
             "adhesion": 0.5
+        },
+        "flush": { "base": "lime", "joint": "flush" },
+        "weathered": { "synonyms": ["weather struck"], "base": "sanded", "joint": "weathered" },
+        "weather_struck_and_cut": { "base": "cement", "joint": "weather_struck_and_cut" },
+        "struck": { "synonyms": ["overhand struck"], "base": "lime", "joint": "struck" },
+        "raked": { "synonyms": ["recessed joint"], "base": "cement", "joint": "raked", "tooling": 0.0 },
+        "concave": { "synonyms": ["bucket handle", "keyed joint"], "base": "cement", "joint": "concave" },
+        "vee": { "base": "cement", "joint": "vee" },
+        "scored": { "synonyms": ["ruled joint", "penny struck", "grapevine"], "base": "lime", "joint": "scored" },
+        "beaded": { "base": "lime", "joint": "beaded", "tooling": 0.5 },
+        "ribbon": { "synonyms": ["strap pointing", "raised joint"], "base": "cement", "joint": "ribbon" },
+        "stopping": {
+            "synonyms": ["colored base mortar", "flush stopping"],
+            "source": "National Park Service, Preservation Brief 2, and SPAB, Information Sheet 8: a base mortar in the color of the brick, flush, over its worn edges. Its color, and laps of up to 35 mm, are estimates",
+            "base": "lime",
+            "mortar": { "matrix": { "body": { "color": [0.24, 0.088, 0.055] } } },
+            "joint": { "base": "flush", "feather": 0.3 },
+            "missing": 0.0,
+            "smear": 0.5,
+            "reach": 0.035
+        },
+        "putty": {
+            "synonyms": ["lime putty joint", "gauged joint"],
+            "source": "SPAB, Information Sheet 8: two parts of lime putty to one of silver sand. Color, grain and strength are estimates",
+            "base": "lime",
+            "mortar": { "matrix": { "body": { "color": [0.7, 0.67, 0.6] }, "relief": 0.00006 }, "aggregate": { "packing": { "grading": { "sieves": { "[0]": { "opening": 0.0005 }, "[1]": { "opening": 0.00006 } } }, "volume": 0.2 } }, "exposure": { "recess": 0.00001 } },
+            "joint": "gauged",
+            "missing": 0.0,
+            "smear": 0.0
+        },
+        "tuck": { "synonyms": ["tuck pointed ribbon"], "base": "putty", "source": "The ribbon alone, over a stopping laid before it", "joint": "tucked", "ribbon": 1 },
+        "bastard_tuck": { "synonyms": ["half tuck"], "source": "SPAB, Information Sheet 8: the ribbon left standing in the base mortar itself", "base": "stopping", "joint": { "base": "tucked", "feather": 0.3 } },
+        "buttered": {
+            "synonyms": ["smeared cement", "slobbered joint"],
+            "source": "Cement spread past the joint. studies/evidence/masonry/clay.md: tongues 3 to 6 mm over the arris on handmade brick, wider here as an estimate",
+            "base": "cement",
+            "joint": { "recess": -0.0005, "hollow": 0.0, "splay": 0.0, "feather": 0.25 },
+            "smear": 0.6,
+            "reach": 0.014
+        }
+    },
+    "chains": {
+        "tuck_pointing": {
+            "width": 1.0,
+            "synonyms": ["tuck pointed", "English tuck pointing", "tuckpointing"],
+            "source": "SPAB, Information Sheet 8, Tuck pointing in practice. Laid over any brickwork",
+            "stages": [
+                { "stage": "material_pointing", "base": "stopping" },
+                { "stage": "material_pointing", "base": "tuck" }
+            ]
         }
     }
 }

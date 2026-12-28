@@ -9,7 +9,15 @@
             "floc": 0.02
         },
         "newsprint": { "source": "UPM News C sheet (2023), 45 g/m2: bulk 1.5 cm3/g, opacity 94 %. Scattering fitted by two-flux theory. Formation scaled from the same handsheets as copy", "weight": 0.045, "density": 667.0, "scattering": 54.0, "formation": 0.081, "floc": 0.015 },
-        "laid": { "source": "Rag pulp from a hand mold. Weight, density, scattering and formation estimated", "weight": 0.095, "density": 560.0, "scattering": 34.0, "formation": 0.09, "floc": 0.02 },
+        "laid": {
+            "source": "Rag pulp from a hand mold. A third of the marks stays in the face and the rest in the pulp, as calipers and density to light of watermarked paper show (Kyrychok and others 2019, doi.org/10.5281/zenodo.3381276). The rest estimated",
+            "weight": 0.095,
+            "density": 560.0,
+            "scattering": 34.0,
+            "formation": 0.09,
+            "floc": 0.02,
+            "pressed": 0.65
+        },
         "washi": { "source": "Scattering fitted to 9 % opacity of kozo tengujo (AIC Book and Paper Annual 37, 2018) at an assumed 5 g/m2. The rest estimated", "weight": 0.03, "density": 300.0, "scattering": 15.5, "formation": 0.17, "floc": 0.015 }
     },
     "paper_tooth": {
@@ -32,9 +40,9 @@
             "mark": 6e-6,
             "seed": 3
         },
-        "cold_press": { "base": "copy", "source": "Tooth of the watercolor sheet in materials/paper, estimated", "height": 6e-5, "size": [0.0016, 0.0016], "roughness": 0.6, "seed": 4 },
-        "hot_press": { "base": "cold_press", "source": "Estimated as that sheet pressed between hot rollers", "height": 8e-6, "size": [0.0008, 0.0008], "seed": 5 },
-        "rough": { "base": "cold_press", "source": "Estimated as that sheet dried on its felt with no press after it", "height": 0.00011, "size": [0.0026, 0.0026], "seed": 6 },
+        "cold_press": { "base": "copy", "source": "Within what caliper against weight leaves for the tooth of both faces, 45 to 100 um (Hahnemuhle and Arches data sheets, ISO 534)", "height": 1.5e-5, "size": [0.0016, 0.0016], "roughness": 0.6, "seed": 4 },
+        "hot_press": { "base": "cold_press", "source": "Estimated as that sheet pressed between hot rollers", "height": 4e-6, "size": [0.0008, 0.0008], "seed": 5 },
+        "rough": { "base": "cold_press", "source": "Within what caliper against weight leaves for the tooth of both faces, 45 to 100 um (Hahnemuhle and Arches data sheets, ISO 534). Estimated as that sheet dried on its felt with no press after it", "height": 2.8e-5, "size": [0.0026, 0.0026], "seed": 6 },
         "sanded": { "base": "copy", "source": "Median grain of 35 um for P400 grit (FEPA 43-1). Height estimated as a quarter of it", "height": 9e-6, "size": [7e-5, 7e-5], "detail": 2.0, "roughness": 0.5, "seed": 7 }
     }
 }

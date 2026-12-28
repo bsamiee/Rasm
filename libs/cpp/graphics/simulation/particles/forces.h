@@ -299,9 +299,14 @@ PRESET simulation_particle_turbulence simulation_particle_turbulence_dust = {
     .strength = 0.35F, .size = 0.3F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air
 };
 
-PRESET simulation_particle_burning simulation_particle_burning_iron = {.ignition = 500.0F, .heat = 7.4e6F, .supply = 4.0e-5F, .fresh = 7870.0F, .burnt = 5180.0F, .residue = 1.38F, .capacity = 800.0F};
+PRESET simulation_particle_burning simulation_particle_burning_iron SOURCE("Iron to FeO, its bright stage. Reaches 2,500 K in flight, where 2,506 K is measured on grains 26 to 54 um wide (Ning)") = {
+    .ignition = 500.0F, .heat = 4.76e6F, .supply = 4.7e-5F, .fresh = 7870.0F, .burnt = 5750.0F, .residue = 1.286F, .capacity = 800.0F
+};
 
-PRESET simulation_particle_burning simulation_particle_burning_char = {.ignition = 700.0F, .heat = 3.28e7F, .supply = 4.7e-6F, .fresh = 300.0F, .burnt = 200.0F, .residue = 0.03F, .capacity = 1500.0F};
+PRESET simulation_particle_burning simulation_particle_burning_char SOURCE(
+    "Heat fitted, below that of carbon burnt whole as part of it leaves as CO, to smoldering maple rods 6.4 mm wide at 1,191 K in wind of 1 m/s and 1,228 K in 2 m/s") = {
+    .ignition = 700.0F, .heat = 2.2e7F, .supply = 4.7e-6F, .fresh = 300.0F, .burnt = 200.0F, .residue = 0.03F, .capacity = 1500.0F
+};
 
 PRESET simulation_particle_heat simulation_particle_heat_iron = {.surroundings = 293.0F, .capacity = 800.0F, .emissivity = 0.7F};
 
@@ -313,9 +318,11 @@ PRESET simulation_particle_attraction simulation_particle_attraction_point = {.p
 
 PRESET simulation_particle_attraction simulation_particle_attraction_vortex = {.pull = 2.0F, .axis = {0.0F, 0.0F, 1.0F}, .swirl = 8.0F, .core = 0.2F, .falloff = 1.0F, .reach = INFINITY, .line = 1U};
 
-PRESET simulation_particle_flock simulation_particle_flock_birds = {.reach = 1.0F, .separation = 1.0F, .alignment = 2.0F, .cohesion = 1.0F, .core = 0.05F, .sight = 2.4F};
+PRESET simulation_particle_flock simulation_particle_flock_birds SOURCE("Starlings heed their nearest 6 or 7, within 2 m at the median density of ten filmed flocks (Ballerini 2008)") = {
+    .reach = 2.0F, .separation = 1.0F, .alignment = 2.0F, .cohesion = 1.0F, .core = 0.05F, .sight = 2.4F
+};
 
-PRESET simulation_particle_limit simulation_particle_limit_cruising = {.least = 2.0F, .most = 8.0F};
+PRESET simulation_particle_limit simulation_particle_limit_cruising SOURCE("Starling flocks filmed at 6.9 to 15.2 m/s (Ballerini 2008)") = {.least = 7.0F, .most = 15.0F};
 
 PRESET simulation_particle_collision simulation_particle_collision_ground = {.bounce = 0.3F, .grip = 0.2F};
 
@@ -463,6 +470,7 @@ inline auto simulation_particle_burning::operator()(const Particle_flight held, 
 
 inline auto simulation_particle_heat::operator()(const Particle_flight held, const thread Particle_surroundings& around) const -> Particle_flight {
     constexpr float air_heat_capacity = 1005.0F;
+    constexpr float conductance_power = 0.8F;
     constexpr float prandtl = 0.71F;
     constexpr uint parts = 4U;
     const simulation_particle grain = held.particle;
@@ -471,9 +479,12 @@ inline auto simulation_particle_heat::operator()(const Particle_flight held, con
     const float cooling = 1.5F * around.exchange(grain, held.air) * conductance / metal::max(inertia * grain.radius, FLT_MIN);
     const float glow = 9.0F * stefan_boltzmann * emissivity / metal::max(inertia, FLT_MIN);
     const float interval = held.interval / float(parts);
-    const float kept = metal::exp(-cooling * interval);
-    const float reached = held.warming * interval * exprel(-cooling * interval, kept);
-    const auto passed = [&](const uint, const float hot) { return radiated(metal::mix(surroundings, hot, kept) + reached, glow * interval, surroundings); };
+    const auto passed = [&](const uint, const float hot) {
+        const float film = metal::powr(0.5F + 0.5F * safe_div(hot, surroundings, 1.0F), conductance_power);
+        const float passing = film * cooling * interval;
+        const float kept = metal::exp(-passing);
+        return radiated(metal::mix(surroundings, hot, kept) + held.warming * interval * exprel(-passing, kept), glow * interval, surroundings);
+    };
     Particle_flight next = held;
     next.particle.temperature = fold(Steps<parts>(), grain.temperature, passed);
     next.warming = 0.0F;

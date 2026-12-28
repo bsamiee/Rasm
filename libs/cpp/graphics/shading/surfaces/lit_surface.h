@@ -212,11 +212,19 @@ struct Lit_surface {
 
     [[gnu::always_inline]] auto viewed_from(const float3 toward, const float exterior_ior) const { return viewed_along(passage(toward, exterior_ior)); }
 
+    MEANING("Light a clear pane passes straight on") auto passed(const float3 direction, const float exterior_ior) const -> float3 {
+        return Base{surface, frame, base_slope_covariance}.substance(passage(-direction, exterior_ior)).wall(-metal::dot(direction, frame[2])).transmitted;
+    }
+
+    MEANING("Share of the light around that reaches a place beside others like it, which hand on what they return") auto reaching(const float3 returned) const -> float3 {
+        return safe_div(float3(seen), 1.0F - returned * (1.0F - seen));
+    }
+
     template <typename Lobes, typename Around>
     [[gnu::always_inline]] auto lit(const thread Response<Lobes>& response, const Around around, const float white_luminance) const -> Seen_light {
         const metal::float2x3 colors = reflectances();
         const float3 returned = metal::saturate(colors[0] + colors[1]);
-        const float3 reaching = safe_div(float3(seen), 1.0F - returned * (1.0F - seen));
+        const float3 found = reaching(returned);
         const auto opened = [&](const float3 normal) { return Mirror_lobe::lambertian(safe_normalize(metal::mix(open, normal, seen))); };
         const auto sheltered = [&](const Mirror_lobe lobe) -> Foreground {
             const Mirror_lobe shown = lobe.leaving();
@@ -226,10 +234,10 @@ struct Lit_surface {
                 const float3 way = safe_normalize(open - metal::dot(open, shown.axis) * shown.axis);
                 const float spread = metal::atan(metal::max(metal::any(way != 0.0F) ? shown.breadth(way) : shown.slope(), Mirror_lobe::narrowest));
                 const float share = metal::smoothstep(-spread, spread, rim - away);
-                return {lobe, float3(share), contribution((1.0F - share) * returned * reaching, [&] { return around.received(opened(outward), Cosine_response{}).radiance; })};
+                return {lobe, float3(share), contribution((1.0F - share) * returned * found, [&] { return around.received(opened(outward), Cosine_response{}).radiance; })};
             };
             const bool hides = seen < 1.0F && metal::dot(shown.axis, outward) > 0.0F;
-            return !hides ? Foreground{lobe} : lobe.diffuse ? Foreground{opened(lobe.axis), reaching} : parted();
+            return !hides ? Foreground{lobe} : lobe.diffuse ? Foreground{opened(lobe.axis), found} : parted();
         };
         return response.lit(Occluded_surroundings{around, sheltered}) + Seen_light{safe_div(response.emitted(), float3(white_luminance)), float3(0.0F)};
     }

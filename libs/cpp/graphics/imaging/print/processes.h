@@ -49,8 +49,14 @@ typedef struct SUBJECT(variation) Print_press {
     float rim_gain PARAMETER(parameter_unit_one, -1.0F, 4.0F, "Film added at that distance, as a share of its thickness");
     float gap PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Distance inside an edge of the pale line a relief plate leaves behind its squeezed rim");
     float gap_loss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the film missing in that line, 0 for none");
+    float rounding PARAMETER(
+        parameter_unit_meter, 0.0F, 0.002F, "Distance inside an edge over which the film rises to its full thickness, as resin and toner melt round. 0 for a film that ends square")
+        USUAL(0.0F, 2.0e-4F);
     float bite PARAMETER(parameter_unit_meter, -0.0005F, 0.002F, "Depth the plate presses into the sheet, below 0 where paper is drawn up into an engraved line") USUAL(-0.0001F, 0.0002F);
     float starvation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a solid the ink fails to reach in the hollows of the sheet");
+    packed_float2 lean PARAMETER(
+        parameter_unit_one, -1.0F, 1.0F, "Starvation added at one edge of the print and none at the other, where the press or the hand bears on one side. Above 0 the right and the foot go short")
+        LANES("right", "down") USUAL(-0.5F, 0.5F);
     float dryness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet the thin streaks and hollows of a dry brush or roller leave bare");
     float wear PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Width the edges of the plate lose over a thousand sheets of a run, more in some places than in others") USUAL(0.0F, 2.0e-5F);
     float misregistration PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of the plate from register");
@@ -64,6 +70,14 @@ typedef struct SUBJECT(variation) Print_press {
     Film_variation chatter MEANING("Ridges a gouge leaves standing in cleared ground");
     Ink_wash wash MEANING("Pools of thin ink in place of an even film");
     Scattered_marks splatter MEANING("Drops thrown beside the picture");
+
+#ifdef __METAL_VERSION__
+    auto area(float tone) const -> float;
+    auto deepened(float tone) const -> float;
+    auto laid(float inside, float texel, float variation) const -> float;
+    auto starved(float2 uv) const -> float;
+    auto reach() const -> float;
+#endif
 } Print_press;
 
 // --- [PLATES]
@@ -99,10 +113,17 @@ typedef struct SUBJECT(tone) Print_plate {
     uint32_t shared PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Plates solved from color that hold one number here print one separation, as a double hit does. 0 for a separation of its own");
     float neutral PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a neutral mixture this plate prints in place of the colors, 0 for a color ink");
     Plate_curve curve;
+    packed_float3 tints PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Flat tints the plate is laid in beside bare paper and solid ink, 0 for none. Every tone takes the nearest of them, as a colorist's do on a comic")
+        LANES("first", "second", "third");
     float growth PARAMETER(parameter_unit_meter, -0.005F, 0.005F, "Growth of every shape on the plate, below 0 for an underbase held back from the edges of its colors") USUAL(-0.0005F, 0.0003F);
     packed_float2 offset PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Shift of the plate from register") LANES("right", "down") USUAL(-0.001F, 0.001F);
     float turn PARAMETER(parameter_unit_radian, -0.1F, 0.1F, "Rotation of the plate from register");
     float stretch PARAMETER(parameter_unit_one, -0.1F, 0.1F, "Growth of the printed picture as a share of the plate's length");
+
+#ifdef __METAL_VERSION__
+    auto tinted(float tone) const -> float;
+#endif
 } Print_plate;
 
 // --- [SETTER]
@@ -161,6 +182,7 @@ typedef struct SUBJECT(tone) Print_process {
     metal_seed_parameters press MEANING("Draw of clouds, streaks, starvation, washes and drops");
     Print_separation separation;
     Paper_stock stock;
+    uint32_t reserved[3];
 } Print_process;
 
 typedef enum __attribute__((enum_extensibility(closed))) Separation_table {
@@ -177,11 +199,11 @@ typedef struct SUBJECT(tone) Halftone {
 } Halftone;
 
 static_assert(sizeof(Ink_wash) == 24U && sizeof(Feed_roller) == 16U);
-static_assert(sizeof(Print_press) == 236U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 104U && __builtin_offsetof(Print_press, wash) == 152U);
-static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 52U && alignof(Print_plate) == 4U);
+static_assert(sizeof(Print_press) == 248U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 116U && __builtin_offsetof(Print_press, wash) == 164U);
+static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 64U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Plate_curve) == 12U && sizeof(Plate_marks) == 24U && sizeof(Plate_setter) == 52U && __builtin_offsetof(Plate_setter, marks) == 28U);
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_separation) == 4U);
-static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 52U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
+static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 64U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
 static_assert(sizeof(Halftone) == 32U + sizeof(Print_process) && alignof(Halftone) == 8U && sizeof(Halftone) % 16U == 0U && __builtin_offsetof(Halftone, process) == 32U);
 
 #ifdef __METAL_VERSION__
@@ -296,6 +318,17 @@ template <typename State, typename Look, typename Step>
 
 static inline auto picture_place(const device Print_process& process, const float2 point) -> float2 { return (point - float2(process.place)) / float2(process.size) + 0.5F; }
 
+static inline auto sheet_window(const device Print_process& process, const uint2 extent) -> Sheet_window { return {float2(process.center), float2(extent) * process.texel_size}; }
+
+static inline auto printed_place(const device Print_process& process, const metal::texture2d<float, metal::access::read> places, const uint2 position, const uint2 extent) -> float2 {
+    const float2 pixel = sheet_window(process, extent).place(position, process.texel_size);
+    const auto moved = [&] {
+        const float4 place = places.read(position);
+        return (pixel + place.xy) * float2(metal::copysign(1.0F, place.w), 1.0F);
+    };
+    return metal::is_null_texture(places) ? pixel : moved();
+}
+
 template <typename Stock>
 static inline auto sheet_bands(const Stock& stock) -> Band_spectrum {
     return Band_spectrum::sampled(stock.reflectance) * Band_spectrum::reflecting(metal::exp10(-float3(stock.dye)));
@@ -306,7 +339,7 @@ static inline auto sheet_tooth(const device Print_process& process, const metal:
     const Paper_stock stock = process.stock;
     const float texel = process.texel_size;
     const auto measured = [&] {
-        const auto height = [&](const float2 at) { return heights.sample(smooth, Sheet_window{float2(process.center), float2(texture_extent(heights)) * texel}(at)).r; };
+        const auto height = [&](const float2 at) { return heights.sample(smooth, sheet_window(process, texture_extent(heights))(at)).r; };
         const float2 slope = 0.5F / texel * central_difference(height, point, texel);
         const float finer = stock.tooth.height * metal::min(texel / float2(stock.tooth.size).y, 1.0F);
         return Paper_relief{Dual<2>(height(point), slope, metal::float2x2(0.0F), finer * finer), Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), stock.tooth.height * stock.tooth.height)};
@@ -314,33 +347,39 @@ static inline auto sheet_tooth(const device Print_process& process, const metal:
     return metal::is_null_texture(heights) || stock.tooth.pictured() ? tooth_of(stock, heights, point, texel, process.paper) : measured();
 }
 
-static inline auto dot_contrast(const Print_screen screen, const float spread) -> float { return screen.ruling > 0.0F ? metal::exp(-math_tau * spread * screen.ruling / meters_per_inch) : 0.0F; }
-
-static inline auto unresolved_contrast(const Print_screen screen, const float spread, const float texel) -> float {
-    return dot_contrast(screen, spread) * (1.0F - screen_resolved(screen.ruling / meters_per_inch * texel));
-}
-
 // --- [TONES]
 
-static inline auto area_tone(const device Print_press& press, const float tone) -> float {
-    const auto deepened = [&] { return tone > 0.0F ? metal::powr(metal::saturate(tone), 1.0F - press.depth) : 0.0F; };
-    return (1.0F - press.land) * (press.depth > 0.0F ? deepened() : tone);
+inline auto Print_press::area(const float tone) const -> float {
+    const auto shallower = [&] { return tone > 0.0F ? metal::powr(metal::saturate(tone), 1.0F - depth) : 0.0F; };
+    return (1.0F - land) * (depth > 0.0F ? shallower() : tone);
 }
 
-static inline auto edge_film(const device Print_press& press, const float inside) -> float {
+inline auto Print_press::deepened(const float tone) const -> float { return depth > 0.0F ? metal::powr(metal::saturate(tone), depth) : 1.0F; }
+
+inline auto Print_press::laid(const float inside, const float texel, const float variation) const -> float {
     constexpr float breadth = 1.0F / 3.0F;
-    const float inset = safe_div(inside, press.rim);
-    const float squeezed = inset > 0.0F ? press.rim_gain * inset * metal::exp(1.0F - inset) : 0.0F;
-    const auto starved = [&] {
-        const float away = inside / press.gap - 1.0F;
-        return press.gap_loss * gaussian_weight(away * away, breadth);
+    const float inset = safe_div(inside, rim);
+    const float squeezed = inset > 0.0F ? rim_gain * inset * metal::exp(1.0F - inset) : 0.0F;
+    const auto pale = [&] {
+        const float away = inside / gap - 1.0F;
+        return gap_loss * gaussian_weight(away * away, breadth);
     };
-    return squeezed - (press.gap > 0.0F && press.gap_loss > 0.0F ? starved() : 0.0F);
+    const float risen = rounding > 0.0F ? metal::saturate((inside + 0.5F * texel) / rounding) : 1.0F;
+    return risen * (2.0F - risen) * metal::max(1.0F + squeezed - (gap > 0.0F && gap_loss > 0.0F ? pale() : 0.0F) + variation, 0.0F);
 }
 
-static inline auto edge_reach(const device Print_press& press) -> float { return metal::max(press.rim_gain != 0.0F ? 5.0F * press.rim : 0.0F, press.gap_loss > 0.0F ? 2.2F * press.gap : 0.0F); }
+inline auto Print_press::starved(const float2 uv) const -> float {
+    const float2 side(lean);
+    return starvation + metal::dot(metal::abs(side), metal::select(1.0F - uv, uv, side > 0.0F));
+}
 
-static inline auto tone_film(const device Print_press& press, const float tone) -> float { return press.depth > 0.0F ? metal::powr(metal::saturate(tone), press.depth) : 1.0F; }
+inline auto Print_press::reach() const -> float { return metal::max3(rim_gain != 0.0F ? 5.0F * rim : 0.0F, gap_loss > 0.0F ? 2.2F * gap : 0.0F, rounding); }
+
+inline auto Print_plate::tinted(const float tone) const -> float {
+    const float3 flat(tints);
+    const auto nearer = [&](const float held, const float tint) { return metal::abs(tint - tone) < metal::abs(held - tone) ? tint : held; };
+    return metal::any(flat > 0.0F) ? nearer(nearer(nearer(float(tone > 0.5F), flat.x), flat.y), flat.z) : tone;
+}
 
 static inline auto washed(const Ink_wash wash, const float2 point, const float texel, const uint field) -> float2 {
     constexpr uint most_layers = 6U;
@@ -436,7 +475,7 @@ static inline auto exposed_edge(const device Print_plate& plate,
     const Screen_bend bend,
     const float compensation) -> float {
     const Print_screen screen = plate.screen;
-    const auto laid = [&](const float2 at) { return area_tone(plate.press, tone(at)); };
+    const auto laid = [&](const float2 at) { return plate.press.area(tone(at)); };
     const auto rounded = [&](const float radius) {
         constexpr uint taps = 32U;
         const float4 sums = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
@@ -450,7 +489,7 @@ static inline auto exposed_edge(const device Print_plate& plate,
     const Plate_tone held = screen.tool > 0.5F * texel ? rounded(screen.tool) : Plate_tone{laid(point), float2(0.0F)};
     const auto order = [&](const Screen_place place) { return tile_order(thresholds, index, screen, place); };
     const float edge = screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows}, compensation * plate.press.spread);
-    const float reach = edge_reach(plate.press);
+    const float reach = plate.press.reach();
     const auto deeper = [&] {
         const float level = rounded(reach).level;
         const float share = level > 0.999F ? depth_of_solid : 1.0F - metal::sqrt(metal::saturate(2.0F - 2.0F * level));
@@ -490,19 +529,20 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
             Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}},
             process.separation.gain_compensation);
         const float share = screened_coverage(screen, edge, edge * texel - spread, spread, texel, texel);
-        const float around = metal::mix(spread_tone(screen, area_tone(plate.press, tone), spread), share, dot_contrast(screen, process.stock.spread));
+        const float around = metal::mix(spread_tone(screen, plate.press.area(tone), spread), share, screen.contrast(process.stock.spread));
         const auto over = [&] {
             const Ink_layer ink = solved_ink(halftone.inks, index);
-            const float film = tone_film(plate.press, tone);
+            const float film = plate.press.deepened(tone);
             const Laid_ink near = laid_ink(plate, ink, held.near, share, film);
             const Laid_ink wide = laid_ink(plate, ink, held.wide, around, film);
-            return Laid_inks{ink_over(held.light, near, wide, unresolved_contrast(screen, process.stock.spread, texel)), near.wet, wide.wet};
+            return Laid_inks{ink_over(held.light, near, wide, screen.unresolved_contrast(process.stock.spread, texel)), near.wet, wide.wet};
         };
         return share > 0.0F || around > 0.0F ? over() : held;
     };
     const auto toned = [&](const uint group) { return separated(color.rgb, halftone.films, separation_table_side, group); };
-    const Printed_light light =
-        fold_plates(process, Laid_inks{}, toned, [&](const uint index, const uint lane, const float4 tones, const Laid_inks under) { return struck(index, tones[lane], under); }).light;
+    const Printed_light light = fold_plates(process, Laid_inks{}, toned, [&](const uint index, const uint lane, const float4 tones, const Laid_inks under) {
+        return struck(index, plates[index].tinted(tones[lane]), under);
+    }).light;
     return float4(printed_reflectance(sheet_bands(process.stock), light).color(), color.a);
 }
 
@@ -522,13 +562,13 @@ static inline auto print_face(const device Print_process& process, const Table i
     const device Print_plate* const plates = print_plates(process);
     const float texel = process.texel_size;
     const float spread = process.stock.spread;
-    const auto inked = [&](const uint index, const Print_place place, const Print_face held) {
+    const auto inked = [&](const uint index, const uint, const Print_place place, const Print_face held) {
         const device Print_plate& plate = plates[index];
         const float2 near = place.near[index % 4U];
         const float2 wide = place.wide[index % 4U];
         const auto covered = [&] {
             const Ink_layer ink = solved_ink(inks, index);
-            const float contrast = unresolved_contrast(plate.screen, spread, texel);
+            const float contrast = plate.screen.unresolved_contrast(spread, texel);
             const float own = near.x * plate.ink.metal.cover;
             const float4 facing = inks.read(uint2(ink_table_facing, index));
             const float4 edge = inks.read(uint2(ink_table_edge, index));
@@ -550,8 +590,7 @@ static inline auto print_face(const device Print_process& process, const Table i
         };
         return near.x > 0.0F || wide.x > 0.0F ? covered() : held;
     };
-    const auto laid = [&](const uint index, const uint, const Print_place place, const Print_face under) { return inked(index, place, under); };
-    return fold_plates(process, Print_face{Laid_inks{}, float3(0.0F), float3(0.0F), 0.0F, 0.0F, process.stock.roughness}, look, laid);
+    return fold_plates(process, Print_face{Laid_inks{}, float3(0.0F), float3(0.0F), 0.0F, 0.0F, process.stock.roughness}, look, inked);
 }
 
 #endif

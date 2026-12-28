@@ -43,7 +43,7 @@ public import ShadingLayout
         var record = record(raining: share.value, at: frame.context.time).held
         (record.view, record.whole, record.shelter, record.surroundings) = (views.seen, views.whole, try storm.shelterView(), scene.environment)
         record.encoding = linear
-        let plan = Pass.Plan(
+        let plan = unsafe Pass.Plan(
             effect_ground_weather_plan, record, size: SIMD2(target.width, target.height), reading: fields.mapValues { image in image.map { image in .texture(image) } },
             writing: written.compactMapValues { image in image.map { image in .texture(image) } }, library: .bundle(EffectLibrary.bundle))
         _ = try graph.encode(plan)

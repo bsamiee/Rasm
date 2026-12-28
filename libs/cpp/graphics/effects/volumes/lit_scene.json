@@ -2,8 +2,9 @@
     "effect_volume": {
         "smoke": {
             "synonyms": ["oil smoke", "stage smoke"],
+            "source": "Drops of glycol and white oil are clear. The power of wavelength is estimated by Mie scattering for drops 0.65 µm wide by mass, and filmed fog agrees (FluidNexus, MIT). Extinction, amount and phase are estimated",
             "amount": 0.0002,
-            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.7 }, "second": { "asymmetry": -0.2 }, "share": 0.15 }, "smoke": { "extinction": 4000.0, "exponent": 1.4, "albedo": [0.96, 0.96, 0.96] } },
+            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.7 }, "second": { "asymmetry": -0.2 }, "share": 0.15 }, "smoke": { "extinction": 4000.0, "exponent": 0.9, "albedo": [0.999, 0.999, 0.999] } },
             "tint": [1.0, 1.0, 1.0],
             "air": 293.0,
             "fire": "gas"
@@ -15,12 +16,19 @@
             "amount": 0.0005,
             "medium": { "phase": { "first": { "asymmetry": 0.6 }, "share": 0.0 }, "smoke": { "extinction": 10000.0, "exponent": 1.0, "albedo": [0.2, 0.2, 0.2] } }
         },
-        "steam": { "base": "smoke", "amount": 0.004, "medium": { "phase": { "first": { "asymmetry": 0.85 }, "second": { "asymmetry": -0.1 }, "share": 0.05 }, "smoke": { "extinction": 300.0, "exponent": 0.0, "albedo": [1.0, 1.0, 1.0] } } },
-        "dust": { "base": "smoke", "amount": 0.001, "medium": { "phase": { "first": { "asymmetry": 0.75 }, "second": { "asymmetry": -0.15 }, "share": 0.1 }, "smoke": { "extinction": 600.0, "exponent": 0.3, "albedo": [0.86, 0.76, 0.6] } } },
+        "steam": {
+            "base": "smoke",
+            "source": "Estimated for drops of water far wider than a wavelength, which absorb nothing",
+            "amount": 0.004,
+            "medium": { "phase": { "first": { "asymmetry": 0.85 }, "second": { "asymmetry": -0.1 }, "share": 0.05 }, "smoke": { "extinction": 300.0, "exponent": 0.0, "albedo": [1.0, 1.0, 1.0] } }
+        },
+        "dust": { "base": "smoke", "source": "Estimated for dry soil", "amount": 0.001, "medium": { "phase": { "first": { "asymmetry": 0.75 }, "second": { "asymmetry": -0.15 }, "share": 0.1 }, "smoke": { "extinction": 600.0, "exponent": 0.3, "albedo": [0.86, 0.76, 0.6] } } },
         "wisps": {
             "base": "smoke",
             "synonyms": ["incense", "cigarette smoke", "smoke from a wick"],
+            "source": "Estimated. Finer drops than those of a fog machine, with a little tar that absorbs",
             "amount": 0.004,
+            "medium": { "smoke": { "exponent": 1.4, "albedo": [0.96, 0.96, 0.96] } },
             "variation": 1.0,
             "sheet": 0.0008,
             "layers": 4,
@@ -29,8 +37,16 @@
             "stretch": 3.0,
             "noise_cells": 128
         },
-        "haze": { "base": "smoke", "synonyms": ["hazer"], "amount": 1e-5 },
-        "ink": { "base": "smoke", "synonyms": ["dye"], "amount": 0.05, "medium": { "phase": { "first": { "asymmetry": 0.0 }, "share": 0.0 }, "smoke": { "extinction": 1500.0, "exponent": 0.0, "albedo": [0.0, 0.0, 0.0] } }, "tint": [0.02, 0.05, 0.16], "dyeing": 1.0 },
+        "haze": { "base": "smoke", "synonyms": ["hazer"], "source": "Haze over sets, 0.70 mg/m3 on average (Teschke and others 2005, doi.org/10.1080/15459620590952215)", "amount": 1e-6 },
+        "ink": {
+            "base": "smoke",
+            "synonyms": ["dye"],
+            "source": "Estimated for a dye that absorbs and scatters nothing",
+            "amount": 0.05,
+            "medium": { "phase": { "first": { "asymmetry": 0.0 }, "share": 0.0 }, "smoke": { "extinction": 1500.0, "exponent": 0.0, "albedo": [0.0, 0.0, 0.0] } },
+            "tint": [0.02, 0.05, 0.16],
+            "dyeing": 1.0
+        },
         "fog": { "amount": 1.0, "medium": { "code": "droplets", "droplets": { "diameter": 1e-5, "content": 5e-5, "liquid_density": 1000.0, "liquid_ior": 1.333 } }, "tint": [1.0, 1.0, 1.0], "air": 293.0, "fire": "gas" },
         "candle": { "base": "soot", "form": "flame", "amount": 1.0, "flame": "candle", "fire": "wax" },
         "gas_jet": { "base": "candle", "flame": "gas_jet", "fire": "gas" },

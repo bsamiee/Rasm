@@ -51,7 +51,7 @@ typedef struct field_picture {
     field_placement place MEANING("Where its first corner lies, and how it is turned") SUBJECT(pattern);
     packed_float3 extent PARAMETER(
         parameter_unit_drawing, 0.0F, INFINITY, "Width and height of the whole picture in the lengths of its basis, and the depth of a volume. 0 lays a picture over the whole of what it is laid on")
-        LANES("width", "height", "depth") SUBJECT(pattern);
+        LANES("width", "height", "depth") SUBJECT(pattern) PER_PIECE;
     metal_wrap_mode_code sides MEANING("What lies past its edges along each axis") SUBJECT(pattern)[3];
     picture_fit fit MEANING("How a picture of another shape lies on the whole");
     field_sampling sampling SUBJECT(quality);

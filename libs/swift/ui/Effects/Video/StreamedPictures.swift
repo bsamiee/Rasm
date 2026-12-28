@@ -3,6 +3,7 @@ internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,7 +28,25 @@ public enum PictureMotion: Sendable {
     }
 }
 
+internal final class TimedStream: Sendable {
+    let stream = Pass.Plan.Stream()
+    private let shown = Mutex<Double?>(nil)
+
+    func interval(to time: Double, in graph: inout PassGraph) -> Double {
+        let passed = shown.withLock { shown in shown.map { shown in time - shown } } ?? 0
+        graph.onSubmission(of: self) { [self] in shown.withLock { shown in shown = time } }
+        switch passed {
+        case ..<0:
+            stream.removeAll()
+            return 0
+        default: return passed
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension motion_field { internal func stated(over seconds: Float) -> Self { span == 0 ? motion_field_displacement(seconds) : self } }
 
 extension SimulationStep { internal static let first = Self(index: 0, time: 0, seconds: 0) }
 

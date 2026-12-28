@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import Encoding
 internal import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
@@ -9,8 +10,8 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Glare: RenderedEffect {
-    public enum Cause: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Glare: RenderedEffect {
+    @TaggedCodable(tag: "kind") public enum Cause: Equatable, Sendable {
         case halo(share: SIMD3<Float> = SIMD3(repeating: 0.12), reach: EffectLength = .share(0.5), core: EffectLength = .share(0.001), falloff: Float = 0.25, channels: SIMD3<Float> = .one)
         case soft(share: SIMD3<Float>, deviation: EffectLength, channels: SIMD3<Float> = .one)
         case film(share: SIMD3<Float>, base: EffectLength, index: Float = 1.5)

@@ -59,11 +59,9 @@ extension VectorContours {
         let reading: [vector_contours_role: Pass.Plan.Resource?] = [.field: .texture(field), .slopes: slopes.map { slopes in .texture(slopes) }]
         return Pass.Plan(reading: reading, making: [.paths, .verbs, .points, .levels, .counts], library: .bundle(VectorScene.shaders)) { request, storage, size, refusal in
             levels.withUnsafeBufferPointer { levels in
-                var contours = unsafe vector_contours()
-                unsafe (contours.levels, contours.level_count) = (levels.baseAddress.unsafelyUnwrapped, UInt32(levels.count))
-                unsafe (contours.frame, contours.channels, contours.period) = (frame, channels, period)
-                unsafe (contours.smoothness, contours.least_loop) = (smoothness, leastLoop)
-                unsafe (contours.curve_capacity, contours.path_capacity) = (room.curves, room.paths)
+                var contours = unsafe vector_contours(
+                    frame: frame, channels: channels, levels: levels.baseAddress.unsafelyUnwrapped, level_count: UInt32(levels.count), period: period, smoothness: smoothness,
+                    curve_capacity: room.curves, path_capacity: room.paths, least_loop: leastLoop)
                 return unsafe vector_contours_plan(&contours, request, storage, size, refusal)
             }
         }
@@ -107,7 +105,7 @@ extension HandDrawing {
             (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], storage)
             return try device.texture(descriptor, label: "HandDrawing")
         }
-        let small = SIMD2(max(size.x >> 2, 1), max(size.y >> 2, 1))
+        let small = SIMD2<Int>(max(size.x / 4, 1), max(size.y / 4, 1))
         let (form, shade) = (try surface(size, .rgba16Float), try surface(small, .rgba32Float, storage: .shared))
         let smoothing = (layers.first?.rows.course.smoothing ?? 0) * Float(min(size.x, size.y))
         let solved = try layers.map { layer throws(RenderingError) in
@@ -115,7 +113,8 @@ extension HandDrawing {
         }
         _ = try await ring.submit(label: "HandDrawing") { graph throws(RenderingError) in
             try graph.encode(imaging_structure(deviation: smoothing).plan(of: [.picture: photograph], into: form))
-            try graph.encode(solved.map(\.pass) + ImagePyramid.passes(of: photograph, into: [nil, nil, shade], reduction: .average))
+            try graph.encode(solved.map(\.pass))
+            try graph.encode(ImagePyramid.passes(of: photograph, into: [nil, nil, shade], reduction: .average))
         }.completion()
         let texels = unsafe [SIMD4<Float>](unsafeUninitializedCapacity: small.x * small.y) { texels, count in
             count = small.x * small.y

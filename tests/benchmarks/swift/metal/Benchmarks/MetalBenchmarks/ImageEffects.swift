@@ -53,7 +53,7 @@ extension Workload {
         }.shows(light: 0.2...1, detail: 0.9...5, changed: 0.3...1)
         Self(Debanding(), "banded-ramp").with { banded in banded.subject = .gradient }.shows(light: 0.98...1.02, detail: 2...200, changed: 0.0005...0.9)
         Self(EdgeAntialias(threshold: 0.05, searchLength: 24), "24-texels").shows(detail: 0.4...1, changed: 0.1...1)
-        Self(EdgeAntialias(threshold: 0.05, searchLength: 24, protection: blank), "protected") { stage in try await stage.waves() }.shows(detail: 0.4...1, changed: 0.05...1)
+        Self(EdgeAntialias(threshold: 0.05, searchLength: 24, protection: .image(blank)), "protected") { stage in try await stage.waves() }.shows(detail: 0.4...1, changed: 0.05...1)
     }
 
     @ListBuilder<Workload> static var camera: [Self] {
@@ -132,8 +132,8 @@ extension Workload {
                     let session = ComputeEffectSession(device: stage.device)
                     let frame = EffectFrame(covering: stage.output, context: EffectContext(headroom: 2))
                     return { step, graph throws(RenderingError) in
-                        let pictures = (source: stage.photographs[step % 2], gain: stage.photographs[(step + 1) % 2])
-                        try graph.encode(map, EffectTextures(source: pictures.source, picture: pictures.gain, destination: stage.output, session: session), in: frame)
+                        let shown = map.with { map in map.image = .texture(stage.photographs[(step + 1) % 2]) }
+                        try graph.encode(shown, EffectTextures(source: stage.photographs[step % 2], destination: stage.output, session: session), in: frame)
                     }
                 }.shows(light: 1.2...1.7, detail: 1.2...2),
                 Self("GainMap", "measure-\(name)") { stage in

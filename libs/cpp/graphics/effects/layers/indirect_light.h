@@ -117,28 +117,23 @@ inline auto effect_indirect_light::joined(const float4 base, const float4 arrivi
 
 // --- [VIEWS]
 
-template <typename Tap>
-[[gnu::always_inline]] static inline auto indirect_light_around(const effect_indirect_light light, const float turn, const Tap tap) -> float4 {
-    const Steps<effect_indirect_light_ray_limit> rays(light.rays);
-    const Steps<effect_indirect_light_step_limit> steps(light.steps);
-    const float width = light.reach / float(metal::max(steps.count, 1U));
-    const auto traced = [&](const float2 heading) {
-        const float4 clear(0.0F, 0.0F, 0.0F, 1.0F);
-        const auto stepped = [&](const uint step, const float4 held) {
-            const float4 crossed = indirect_light_crossed(tap(heading * width * (float(step) + 0.5F)), width, light.falloff);
-            return indirect_light_behind(held, float4(crossed.rgb * metal::exp(-light.falloff * width * float(step)), crossed.a));
-        };
-        return fold(steps, clear, stepped, [](const float4 held) { return held.a > 0.001F; });
-    };
-    const float4 gathered = fold(rays, float4(0.0F), [&](const uint ray, const float4 held) { return held + traced(bearing(math_tau * (float(ray) + turn) / float(rays.count))); });
-    const float4 mean = gathered / float(metal::max(rays.count, 1U));
-    return float4(mean.rgb + mean.a * float3(light.surroundings), 1.0F - mean.a);
-}
-
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_indirect_light& light, const Layer_site<Layer> at) -> float4 {
     const float4 base = at.site.linear(at.center());
     const auto matter = [&](const float2 offset) { return light.matter(at.site.linear(at.tap(offset)), 1.0F, 0.0F, base.a); };
-    return at.site.shown(light.joined(base, indirect_light_around(light, at.site.draw(), matter), 0.0F));
+    const Steps<effect_indirect_light_ray_limit> rays(light.rays);
+    const Steps<effect_indirect_light_step_limit> steps(light.steps);
+    const float width = light.reach / float(metal::max(steps.count, 1U));
+    const float turn = at.site.draw();
+    const auto traced = [&](const float2 heading) {
+        const auto stepped = [&](const uint step, const float4 held) {
+            const float4 crossed = indirect_light_crossed(matter(heading * width * (float(step) + 0.5F)), width, light.falloff);
+            return indirect_light_behind(held, float4(crossed.rgb * metal::exp(-light.falloff * width * float(step)), crossed.a));
+        };
+        return fold(steps, float4(0.0F, 0.0F, 0.0F, 1.0F), stepped, [](const float4 held) { return held.a > 0.001F; });
+    };
+    const float4 gathered = fold(rays, float4(0.0F), [&](const uint ray, const float4 held) { return held + traced(bearing(math_tau * (float(ray) + turn) / float(rays.count))); });
+    const float4 mean = gathered / float(metal::max(rays.count, 1U));
+    return at.site.shown(light.joined(base, float4(mean.rgb + mean.a * float3(light.surroundings), 1.0F - mean.a), 0.0F));
 }
 #endif

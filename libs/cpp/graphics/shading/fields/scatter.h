@@ -24,6 +24,7 @@ enum {
     metal_scatter_strata = (metal_scatter_levels + 1) * metal_scatter_layers,
     metal_scatter_cells = 64,
     metal_scatter_visits = 256,
+    metal_scatter_crowd = 8,
     metal_population_budget = 4096,
     metal_cluster_knots = 16
 };
@@ -53,7 +54,7 @@ typedef struct SUBJECT(pattern) metal_scatter_parameters {
     packed_float2 variation PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Farthest an element departs in radius and in gain, whatever its rank") USUAL(0.0F, 4.0F) LANES("size", "gain");
     packed_float2 travel PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Distance the field has moved");
     packed_float2 fall PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Distance a constant acceleration carries an element over its life");
-    float spacing PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Distance between cells of the finest level");
+    float spacing PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Distance between cells of the finest level") PER_PIECE;
     float separation PARAMETER(
         parameter_unit_drawing, 0.0F, __FLT_MAX__, "Least distance between two elements of a level. At the spacing they stand still in the middle of their cells, counted from the origin");
     float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of chance taken out of which cells hold an element");
@@ -373,11 +374,24 @@ public:
 
     // --- [TRAVERSAL]
 
-    template <typename T, typename Reach, typename Read, typename Paint>
-    [[gnu::always_inline]] auto fold(const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint) const -> T {
-        const auto opened = [&](const uint stratum) __attribute__((always_inline)) { return window(lattice(start() + int(stratum)), at, reach, finest); };
-        return fold_groups(Steps<metal_scatter_visits>(), strata(), initial, opened, [&](const Band plan, const uint index, const T held) __attribute__((always_inline)) {
+    template <uint Most = metal_scatter_visits, typename T, typename Reach, typename Read, typename Paint>
+    [[gnu::always_inline]] auto fold(const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint, const float area = 0.0F) const -> T {
+        const auto opened = [&](const uint stratum) __attribute__((always_inline)) {
+            const Scatter_lattice whole = lattice(start() + int(stratum));
+            return window(with<&Scatter_lattice::share>(whole, whole.share * resolved(whole, area)), at, reach, finest);
+        };
+        return fold_groups(Steps<Most>(), strata(), initial, opened, [&](const Band plan, const uint index, const T held) __attribute__((always_inline)) {
             return visited(plan, index, at, finest, read, held, paint);
+        });
+    }
+
+    template <typename T, typename Average>
+    [[gnu::always_inline]] auto averaged(const float area, const T initial, const Average average) const -> T {
+        const float finest = metal::ldexp(settings.spacing, start()) * recession(layers() - 1);
+        return ::fold(Steps<metal_scatter_strata>(area > float(metal_scatter_crowd) * finest * finest ? strata() : 0U), initial, [&](const uint stratum, const T held) __attribute__((always_inline)) {
+            const Scatter_lattice level = lattice(start() + int(stratum));
+            const float unseen = level.share * (1.0F - resolved(level, area));
+            return unseen > 0.0F ? average(held, level, unseen * present(settings.density) / (level.cell * level.cell)) : held;
         });
     }
 
@@ -418,6 +432,8 @@ private:
         const bool held = settings.levels > 0U && settings.spacing > 0.0F && settings.density > 0.0F;
         return held ? uint((int(levels()) - start()) * layers()) : 0U;
     }
+
+    auto resolved(const Scatter_lattice level, const float area) const -> float { return metal::saturate(2.0F - area / (float(metal_scatter_crowd) * level.cell * level.cell)); }
 
     auto recession(const int behind) const -> float { return behind > 0 ? metal::powr(settings.recession, -float(behind)) : 1.0F; }
 
@@ -784,12 +800,27 @@ template <typename Read>
         const Dual<2> rim = (1.0F - smoothstep(element.size - width - 0.5F * pixel, element.size + 0.5F * pixel, apart)) * metal::saturate(safe_div(element.size, pixel, 1.0F));
         return with<&Dual<2>::value, &Dual<2>::variance>(rim, covered, covered * (1.0F - covered) * metal::saturate(1.0F - safe_div(width, pixel)));
     };
-    const Topmost found =
-        drawn.fold(here, reach, 0.0F, Scatter_plain{}, Topmost{Scatter_element{}, Dual<2>(1.0F)}, [&](const Topmost held, const Scatter_element element, const float2 offset, const Scatter_lattice) {
+    const auto averaged = [&](const Topmost held, const Scatter_lattice level, const float count) __attribute__((always_inline)) {
+        const float2 moments = drawn.moments(level);
+        const float gain = moments.y * metal::max(elements.gain, 0.0F);
+        const float side = metal::max(elements.size, 0.0F);
+        const float cover = -expm1(-M_PI_F * soft_disc_share(softness) * count * moments.x * side * side * metal::saturate(gain));
+        return Topmost{with<&Scatter_element::draw, &Scatter_element::gain, &Scatter_element::share, &Scatter_element::age>(held.element, float4(0.5F), gain, 1.0F, 0.5F), held.bare * (1.0F - cover)};
+    };
+    const float area = reading == field_scatter_reading_covered ? pixel * pixel : 0.0F;
+    const Topmost beneath = drawn.averaged(area, Topmost{Scatter_element{}, Dual<2>(1.0F)}, averaged);
+    const Topmost found = drawn.fold<3U * metal_scatter_visits>(
+        here,
+        reach,
+        0.0F,
+        Scatter_plain{},
+        beneath,
+        [&](const Topmost held, const Scatter_element element, const float2 offset, const Scatter_lattice) {
             const Dual<2> rim = rimmed(element, offset);
             const Dual<2> open = held.bare * (1.0F - rim * metal::saturate(element.gain * element.share));
             return rim.value > 0.0F ? Topmost{element, open} : held;
-        });
+        },
+        area);
     const auto covered = [&] {
         const Dual<2> whole = beyond_slope(1.0F - found.bare);
         return Field_sample(whole, Dual<2>(found.element.gain * found.element.share), Dual<2>(found.element.draw.z), Dual<2>(found.element.age));

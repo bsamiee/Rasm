@@ -273,7 +273,7 @@ auto deliver_fates(const ON_ClassArray<CRhinoOverlapFate>& fates, const rhino_ro
             rows.push_back({.segments = count == 0U ? nullptr : rest.data(), .segment_count = count, .object = fate.m_object_index, .entire = fate.m_entire, .reserved = {}});
             rest = rest.subspan(count);
         });
-        return values::deliver(receiver, rows, std::span{replacements});
+        return values::answer(receiver, values::Geometry_rows<rhino_overlap_fate>{.rows = std::move(rows), .geometry = std::move(replacements)});
     });
 }
 

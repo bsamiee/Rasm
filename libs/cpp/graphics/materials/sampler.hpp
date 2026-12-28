@@ -32,7 +32,7 @@ struct Sampled_surface {
 auto open_sampler(const Sampled_surface& surface, std::uint64_t memory, scheduling_pace pace)
     -> std::expected<std::unique_ptr<material_sampler, std::constant_wrapper<material_sampler_destroy>>, scheduling::Failure>;
 
-auto edit_sampler(material_sampler& sampler, const Sampled_surface& surface) -> std::expected<void, scheduling::Failure>;
+auto edit_sampler(material_sampler& sampler, const Sampled_surface& surface, bool surrounded) -> std::expected<void, scheduling::Failure>;
 
 auto form_rows(material_sampler& sampler, const material_points& points, id<MTLTexture> rows, std::uint64_t row_mask, Progress progress) -> std::expected<void, scheduling::Failure>;
 

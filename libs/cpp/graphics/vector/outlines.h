@@ -12,7 +12,7 @@
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_fill_rule : uint16_t {
     vector_fill_rule_nonzero,
-    vector_fill_rule_evenodd,
+    vector_fill_rule_even_odd,
     vector_fill_rule_nonoverlapping MEANING("The outlines never overlap, so coverage is the winding itself and no sample is taken")
 } vector_fill_rule;
 

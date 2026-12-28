@@ -1,3 +1,4 @@
+internal import Effects
 internal import Foundation
 public import Interface
 public import Materials
@@ -72,9 +73,7 @@ public struct MaterialInspector: View {
     }
 }
 
-extension MaterialDesign {
-    func shown(in variant: String?) -> MaterialDesign { variant.flatMap { name in try? showing(variant: name) } ?? self }
-}
+extension MaterialDesign { func shown(in variant: String?) -> MaterialDesign { variant.flatMap { name in try? showing(variant: name) } ?? self } }
 
 private struct MaterialEditing {
     let design: MaterialDesign
@@ -106,7 +105,9 @@ private struct MaterialStepRows: View {
         DisclosureGroup {
             PresetRow(place: step.place, presets: step.stage.presets, preset: step.preset, editing: editing)
             MaterialControlRows(controls: step.controls, step: step, editing: editing)
-        } label: { Text(verbatim: step.name ?? step.stage.title).help(Text(verbatim: step.stage.meaning)) }
+        } label: {
+            Text(verbatim: step.name ?? step.stage.title).help(Text(verbatim: step.stage.meaning))
+        }
     }
 }
 
@@ -153,10 +154,7 @@ private struct MaterialControlRow: View {
         let title = control.parameter.title
         switch control.value {
         case .numbers(let numbers) where control.parameter.kind == .color && numbers.count >= 3: color(numbers)
-        case .numbers(let numbers):
-            ForEach(numbers.indices, id: \.self) { lane in
-                MaterialNumber(control: control, lane: numbers.count == 1 ? nil : lane, editing: editing)
-            }
+        case .numbers(let numbers): ForEach(numbers.indices, id: \.self) { lane in MaterialNumber(control: control, lane: numbers.count == 1 ? nil : lane, editing: editing) }
         case .choice(let names):
             switch control.parameter.flags.contains(.combined) {
             case true:
@@ -167,29 +165,40 @@ private struct MaterialControlRow: View {
             case false:
                 Picker(selection: Binding(get: { names.first ?? "" }, set: { name in editing.set(control.place, name) })) {
                     ForEach(control.parameter.cases.keys, id: \.self) { name in Text(verbatim: name) }
-                } label: { Text(verbatim: title) }
+                } label: {
+                    Text(verbatim: title)
+                }
             }
         case .reference(let number):
             Picker(selection: Binding(get: { number }, set: { number in editing.set(control.place, number) })) {
                 Text(verbatim: "–").tag(0)
                 ForEach(step.names(for: control).enumerated(), id: \.offset) { index, name in Text(verbatim: name ?? "\(index + 1)").tag(index + 1) }
-            } label: { Text(verbatim: title) }
-        case .word(let word):
-            TextField(text: Binding(get: { word }, set: { word in editing.set(control.place, word) })) { Text(verbatim: title) }
+            } label: {
+                Text(verbatim: title)
+            }
+        case .word(let word): TextField(text: Binding(get: { word }, set: { word in editing.set(control.place, word) })) { Text(verbatim: title) }
         case .picture(let image):
             LabeledContent {
-                Button { isChoosing = true } label: { Text(verbatim: image?.url?.lastPathComponent ?? "…") }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image]) { outcome in
+                Button {
+                    isChoosing = true
+                } label: {
+                    Text(verbatim: image?.url?.lastPathComponent ?? "…")
+                }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image]) { outcome in
                     switch outcome {
                     case .success(let url): editing.set(control.place, url.path(percentEncoded: false))
                     case .failure: ()
                     }
                 }
-            } label: { Text(verbatim: title) }
+            } label: {
+                Text(verbatim: title)
+            }
         case .part(let controls):
             DisclosureGroup {
                 PresetRow(place: control.place, presets: presets, preset: preset(at: control.place), editing: editing)
                 MaterialControlRows(controls: controls, step: step, editing: editing)
-            } label: { Text(verbatim: title) }
+            } label: {
+                Text(verbatim: title)
+            }
         case .rows(let rows):
             DisclosureGroup {
                 ForEach(rows.enumerated(), id: \.offset) { index, controls in
@@ -198,14 +207,20 @@ private struct MaterialControlRow: View {
                         PresetRow(place: place, presets: presets, preset: preset(at: place), editing: editing)
                         MaterialControlRows(controls: controls, step: step, editing: editing)
                         Button(LocalizedStringResource("Remove", bundle: .module), role: .destructive) { editing.remove(place) }
-                    } label: { Text(verbatim: "\(title) \(index + 1)") }
+                    } label: {
+                        Text(verbatim: "\(title) \(index + 1)")
+                    }
                 }
                 Button(LocalizedStringResource("Add", bundle: .module)) { editing.set("\(control.place)[]", ["base": presets.keys.first].compactMapValues(\.self)) }
-            } label: { Text(verbatim: title) }
+            } label: {
+                Text(verbatim: title)
+            }
         case .response(let response), .guide(let response, _, _, _):
             DisclosureGroup {
                 MaterialResponse(response: response, lanes: max(1, control.parameter.lanes)) { response in editing.answer(control.place, response) }
-            } label: { Text(verbatim: title) }
+            } label: {
+                Text(verbatim: title)
+            }
         }
     }
 
@@ -242,19 +257,14 @@ private struct MaterialNumber: View {
     var body: some View {
         let parameter = control.parameter
         let place = lane.map { lane in "\(control.place)[\(lane)]" } ?? control.place
-        let title = LocalizedStringResource(String.LocalizationValue(lane.map { lane in "\(parameter.title) \(lane + 1)" } ?? parameter.title))
-        let scale = NumericScale(in: shown(parameter.usual.lowerBound)...shown(parameter.usual.upperBound), step: parameter.scalar == parameter_scalar_float32 ? nil : 1)
-        let value = Binding(get: { shown(number) }, set: { value in editing.change(.set(place, stored(value)), place) })
+        let title = lane.map { lane in "\(parameter.title) \(lane + 1)" } ?? parameter.title
+        let value = Binding(get: { number }, set: { value in editing.change(.set(place, value), place) })
         let held = control.following.first { held in held.lanes.contains(lane ?? 0) && !held.isHeld }
-        let unit = Text(verbatim: parameter.displayUnit?.symbol ?? (parameter.code == "1" ? "" : parameter.code))
         let ends: [Float] = [parameter.usual.lowerBound, parameter.usual.upperBound].map { end in Float(min(max(end, -1e6), 1e6)) }
         let knots = [FieldResponse.Knot(0, ends[0]), FieldResponse.Knot(1, ends[1])]
         let isWhole = held.map { held in held.lanes.count > 1 } ?? false
         MaterialFollower(place: isWhole ? control.place : place, held: held, knots: knots, numbers: isWhole ? numbers : [number], editing: editing) {
-            switch scale.isBounded && !parameter.flags.contains(.seed) {
-            case true: ValueSlider(title, value: value, scale: scale, limits: shown(parameter.limits.lowerBound)...shown(parameter.limits.upperBound), unit: unit, onEditingChanged: settle)
-            case false: LabeledContent { NumberField(title, value: value, scale: scale, unit: unit, onEditingChanged: settle) } label: { Text(title) }
-            }
+            ParameterControl(parameter, titled: title, value: value, onEditingChanged: settle)
         }
     }
 
@@ -273,13 +283,6 @@ private struct MaterialNumber: View {
         case false: editing.settle()
         }
     }
-
-    private func shown(_ number: Double) -> Double {
-        let measurement = control.parameter.displayUnit.flatMap { unit in number.isFinite ? control.parameter.measurement(number)?.converted(to: unit) : nil }
-        return measurement?.value ?? number
-    }
-
-    private func stored(_ value: Double) -> Double { control.parameter.displayUnit.flatMap { unit in control.parameter.number(Measurement(value: value, unit: unit)) } ?? value }
 }
 
 private struct MaterialFollower<Content: View>: View {
@@ -295,11 +298,17 @@ private struct MaterialFollower<Content: View>: View {
             content.disabled(held != nil)
             Menu {
                 ForEach(editing.design.fields.compactMap(\.name), id: \.self) { name in
-                    Button { change(.follow(place, name, lane: numbers.count > 1 ? .each : .x, response: FieldResponse(knots: knots, blend: .linear))) } label: { Text(verbatim: name) }
+                    Button {
+                        change(.follow(place, name, lane: numbers.count > 1 ? .each : .x, response: FieldResponse(knots: knots, blend: .linear)))
+                    } label: {
+                        Text(verbatim: name)
+                    }
                 }
                 held.map { _ in Button(LocalizedStringResource("Stop following", bundle: .module)) { change(.set(place, numbers)) } }
             } label: {
-                Label { Text(verbatim: held.flatMap { held in editing.design.fields.dropFirst(held.field).first?.name } ?? "") } icon: {
+                Label {
+                    Text(verbatim: held.flatMap { held in editing.design.fields.dropFirst(held.field).first?.name } ?? "")
+                } icon: {
                     Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
                 }
             }.menuStyle(.button).fixedSize().accessibilityLabel(Text("Follow a field", bundle: .module))
@@ -323,24 +332,27 @@ private struct MaterialResponse: View {
             ForEach(response.knots.indices, id: \.self) { index in
                 GridRow {
                     TextField(value: number(at: index, nil), format: .number) { Text("Field value", bundle: .module) }
-                    ForEach(0..<min(lanes, 4), id: \.self) { lane in
-                        TextField(value: number(at: index, lane), format: .number) { Text("Control value", bundle: .module) }
-                    }
-                    Button(LocalizedStringResource("Remove", bundle: .module), systemImage: "minus") {
-                        store(response.knots.enumerated().filter { place, _ in place != index }.map(\.element))
-                    }.labelStyle(.iconOnly)
+                    ForEach(0..<min(lanes, 4), id: \.self) { lane in TextField(value: number(at: index, lane), format: .number) { Text("Control value", bundle: .module) } }
+                    Button(LocalizedStringResource("Remove", bundle: .module), systemImage: "minus") { store(response.knots.enumerated().filter { place, _ in place != index }.map(\.element)) }
+                        .labelStyle(.iconOnly)
                 }
             }
         }
         HStack {
-            Picker(LocalizedStringResource("Blend", bundle: .module), selection: Binding(get: { response.blend }, set: { blend in write(FieldResponse(knots: response.knots, blend: blend, measure: response.measure)) })) {
+            Picker(
+                LocalizedStringResource("Blend", bundle: .module),
+                selection: Binding(get: { response.blend }, set: { blend in write(FieldResponse(knots: response.knots, blend: blend, measure: response.measure)) })
+            ) {
                 Text("Smooth", bundle: .module).tag(field_blend.smooth)
                 Text("Linear", bundle: .module).tag(field_blend.linear)
                 Text("Steps", bundle: .module).tag(field_blend.step)
                 Text("Pigment", bundle: .module).tag(field_blend.pigment)
                 Text("Perceptual", bundle: .module).tag(field_blend.perceptual)
             }
-            Picker(LocalizedStringResource("Measure", bundle: .module), selection: Binding(get: { response.measure }, set: { measure in write(FieldResponse(knots: response.knots, blend: response.blend, measure: measure)) })) {
+            Picker(
+                LocalizedStringResource("Measure", bundle: .module),
+                selection: Binding(get: { response.measure }, set: { measure in write(FieldResponse(knots: response.knots, blend: response.blend, measure: measure)) })
+            ) {
                 Text("Value", bundle: .module).tag(field_measure.value)
                 Text("Area", bundle: .module).tag(field_measure.area)
                 Text("Pieces", bundle: .module).tag(field_measure.piece)
@@ -363,9 +375,7 @@ private struct MaterialResponse: View {
             })
     }
 
-    private func store(_ knots: [FieldResponse.Knot]) {
-        write(FieldResponse(knots: knots.sorted { one, other in one.at < other.at }, blend: response.blend, measure: response.measure))
-    }
+    private func store(_ knots: [FieldResponse.Knot]) { write(FieldResponse(knots: knots.sorted { one, other in one.at < other.at }, blend: response.blend, measure: response.measure)) }
 }
 
 extension SIMD4 {

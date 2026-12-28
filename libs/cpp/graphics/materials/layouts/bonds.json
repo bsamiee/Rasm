@@ -38,7 +38,8 @@
         "collar": { "base": "perpend", "name": "collar" },
         "wide_perpend": { "base": "perpend", "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "width": 0.045, "least": 1, "most": 1.3333334 },
         "wide_bed": { "base": "bed", "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "width": 0.019, "least": 0.7895, "most": 1.3158 },
-        "tight": { "name": "tight" }
+        "tight": { "name": "tight" },
+        "putty": { "synonyms": ["gauged joint"], "source": "studies/evidence/masonry/bonds.md, arch-rings: gauged work in joints of a millimeter or two", "name": "putty", "width": 0.0015 }
     },
     "material_division_unit": {
         "stretcher": { "span": [1, 0, 0], "kind": "stretcher" },
@@ -967,7 +968,7 @@
         "rubble": { "synonyms": ["crazy paving"], "tiling": { "outlines": [{ "corners": [{}, { "place": [0.5, 0, 0, 0] }, { "place": [1, 0, 0, 0] }, { "place": [1, 0, 0, 1] }, { "place": [0.5, 0, 0, 1] }, { "place": [0, 0, 0, 1] }] }], "along": [1, 0, 0, 0], "up": [0.5, 0, 0, 1], "scatter": [0.24, 0.3] } },
         "fan": {
             "synonyms": ["segmental arc of setts", "European fan"],
-            "source": "Discs of 0.44 of a length and a half, each overlapped by the next two rows. Eight rings to a scale",
+            "source": "Discs half a length in radius, each overlapped by the next two rows, for rows 0.43 of a length apart. Another spacing needs corners and bulges of its own. Eight rings to a scale",
             "tiling": {
                 "outlines": [
                     {

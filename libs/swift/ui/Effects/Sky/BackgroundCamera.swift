@@ -1,3 +1,4 @@
+internal import Encoding
 internal import MemberwiseInit
 public import ShadingLayout
 public import SwiftUI
@@ -5,7 +6,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct BackgroundCamera: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct BackgroundCamera: Equatable, Sendable {
     public var direction: SIMD3<Float> = SIMD3(0, 0, 1)
     public var verticalFieldOfView: Angle = .degrees(50)
 

@@ -374,12 +374,7 @@
     },
     { "name": "cable-knit", "reference": "Cable Knit Fabric_13559_Poliigon", "width": 0.4, "formed": [{ "stage": "material_knit", "base": "cable", "yarn": { "color": [0.14, 0.36, 0.17] } }] },
     { "name": "polyhaven-faux-fur-geometric", "reference": "Faux Fur Geometric_Poly Haven", "width": 0.3019999563694, "formed": [{ "chain": "faux_fur" }] },
-    {
-        "name": "knitted-blanket",
-        "reference": "Knitted Blanket_Textures",
-        "width": 0.22,
-        "formed": [{ "stage": "material_knit", "base": "purl", "yarn": { "color": [0.55, 0.55, 0.55], "diameter": 0.0013 }, "loop": { "gauge": [0.0026, 0.0021] }, "chart": { "stitches": [{ "purled": 12 }, { "purled": 12 }, { "purled": 3 }, { "purled": 3 }], "wales": 4 } }]
-    },
+    { "name": "knitted-blanket", "reference": "Knitted Blanket_Textures", "width": 0.22, "formed": [{ "stage": "material_knit", "base": "purl", "yarn": { "color": [0.55, 0.55, 0.55], "diameter": 0.0013 }, "loop": { "gauge": [0.0026, 0.0021] }, "chart": { "wales": 4, "squares": ["kkpp", "kkpp", "ppkk", "ppkk"] } }] },
     {
         "name": "polyhaven-knitted-fleece",
         "reference": "Knitted Fleece_Poly Haven",

@@ -72,19 +72,14 @@ static inline float effect_layer_tube_spread(const effect_layer_tube tube) {
 }
 #else
 
-static inline auto tube_path(const float distance, const float width, const float band, const float falloff) -> float {
+MEANING("Mean way of the rays of a band through a round tube, over that through its middle, to the power of the falloff") static inline auto tube_path(
+    const float distance, const float width, const float band, const float falloff) -> float {
     constexpr float4 nodes(-0.86113631F, -0.33998104F, 0.33998104F, 0.86113631F);
     constexpr float4 weights(0.17392742F, 0.32607258F, 0.32607258F, 0.17392742F);
     const float2 ends = metal::clamp((2.0F * distance + band * float2(-1.0F, 1.0F)) / width, -1.0F, 1.0F);
     const float4 places = 0.5F * (ends.x + ends.y) + 0.5F * (ends.y - ends.x) * nodes;
     const float4 depths = metal::powr(metal::max(1.0F - places * places, FLT_MIN), 0.5F * falloff);
     return width > 0.0F ? 0.5F * (ends.y - ends.x) * width / band * metal::dot(depths, weights) : 0.0F;
-}
-
-static inline auto tube_flicker(const thread effect_layer_tube& tube) -> float {
-    const int tick = int(metal::floor(tube.flickers));
-    const auto draw = [&](const int index) { return unit_draws(int2(index, 0), tube.seed).x; };
-    return metal::mix(1.0F, metal::mix(draw(tick), draw(tick + 1), smootherstep(metal::fract(tube.flickers))), tube.flicker);
 }
 
 template <typename Layer>
@@ -108,7 +103,12 @@ template <typename Layer>
     const auto returned = [&] { return effect_layer_tube_glow(metal::abs(outline(with<&Site::position>(at, at.position - float2(tube.wall_offset))).distance - tube.place), float2(tube.wall_reach)); };
     const float wall = tube.wall_reach.x > 0.0F ? returned() : 0.0F;
     const float bloom = metal::mix(tube.left, 1.0F, open) * effect_layer_tube_glow(metal::max(distance - 0.5F * tube.width, 0.0F), float2(tube.bloom_reach));
-    const float power = tube.power * (tube.flicker > 0.0F ? tube_flicker(tube) : 1.0F);
+    const auto flickering = [&] {
+        const int tick = int(metal::floor(tube.flickers));
+        const auto draw = [&](const int index) { return unit_draws(int2(index, 0), tube.seed).x; };
+        return metal::mix(1.0F, metal::mix(draw(tick), draw(tick + 1), smootherstep(metal::fract(tube.flickers))), tube.flicker);
+    };
+    const float power = tube.power * (tube.flicker > 0.0F ? flickering() : 1.0F);
     const float3 light = power * (wall * float3(tube.wall) + bloom * float3(tube.bloom) + gas * float4(tube.gas).rgb + core * float4(tube.core).rgb);
     const float hidden = metal::saturate((gas * tube.gas.a + core * tube.core.a) * metal::saturate(power));
     const float glass = (1.0F - hidden) * metal::saturate(rim) * tube.glass.a;

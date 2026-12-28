@@ -196,13 +196,11 @@ struct Crystal_growth {
         constexpr float outline_deviation = 0.5F;
         constexpr uint outline_stream = 16U;
         constexpr uint crowds = 4U;
-        constexpr float2 fading(0.35F, 1.0F);
 
         struct Progress {
             State state;
             Dual<2> open = 1.0F;
             float left = 1.0F;
-            float resolved = 0.0F;
             Generation generation = {};
             Dual_vector<3, 3> strayed = {};
             Ranking<4U> arrivals = {};
@@ -213,18 +211,17 @@ struct Crystal_growth {
 
         const auto nucleating = [&](const uint first, const Progress before) {
             const Generation next = generation(first, count, before.left);
-            const float resolved = next.covering > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / next.finest) : 0.0F;
             const auto strayed = Dual_vector<3, 3>::made([&](const int axis) {
-                return resolved > 0.0F && next.raggedness > 0.0F
+                return next.apart * next.raggedness > 0.0F
                            ? rough_volume<outline_octaves>(at, patch_wavelength * next.finest, outline_exponent, branch(stream_of(next), uint(axis))).without_unresolved_variance() * outline_deviation
                            : Dual<3>();
             });
-            return with<&Progress::resolved, &Progress::generation, &Progress::strayed, &Progress::arrivals>(before, resolved, next, strayed, Ranking<4U>{});
+            return with<&Progress::generation, &Progress::strayed, &Progress::arrivals>(before, next, strayed, Ranking<4U>{});
         };
 
         const auto shaded = [&](const Progress before) {
             const Generation generation = before.generation;
-            const float resolved = before.resolved;
+            const float inverse = 1.0F / metal::max(1.0F - generation.apart, FLT_EPSILON);
             const bool arrived = before.arrivals.order(0U) < INFINITY;
             const bool paired = before.arrivals.order(1U) < INFINITY;
             const auto described = [&](const uint rank) {
@@ -249,9 +246,12 @@ struct Crystal_growth {
             const Dual<3> outline = generation.confluent ? Dual<3>(-FLT_MAX) : distance(first.arrival - 1.0F);
             const Dual<3> meeting = paired ? distance(first.arrival - second.arrival) : Dual<3>(-FLT_MAX);
             const auto bounded = [&] { return generation.confluent ? Dual<2>(1.0F) : shape_coverage(along(outline, at), crystals.merging); };
-            const Dual<2> covered = arrived ? before.open * bounded() * resolved : Dual<2>(0.0F);
+            const auto outrun = [&] { return generation.hidden > 0.0F ? exp(powr(max(along(first.arrival, at), FLT_EPSILON), float(Rank)) * -generation.hidden) : Dual<2>(1.0F); };
+            const Dual<2> covered = arrived ? before.open * bounded() * outrun() : Dual<2>(0.0F);
             const Dual<2> nearer = paired ? shape_coverage(along(meeting, at), crystals.merging) : Dual<2>(1.0F);
-            const Dual<2> bared = generation.confluent || generation.last < count || before.open.value < 1.0F ? Dual<2>() : max(1.0F - covered - (1.0F - resolved) * generation.covering, 0.0F);
+            const Dual<2> parts[2]{covered * nearer * (arrived ? drawn(phases(first.phase)) : 0.0F), covered * (1.0F - nearer) * (paired ? drawn(phases(second.phase)) : 0.0F)};
+            const Dual<2> bared =
+                generation.confluent || generation.last < count || before.open.value < 1.0F ? Dual<2>() : max((1.0F - parts[0] - parts[1]) * ((1.0F - generation.covering) * inverse), 0.0F);
 
             const auto laid = [&](const Progress held, const Crystallite crystal, const Dual<2> share) {
                 const Dual<2> weight = min(share, held.open);
@@ -264,7 +264,7 @@ struct Crystal_growth {
 
             const auto distinct = [&](const uint place, const Progress held) {
                 const bool leading = place == 0U;
-                const Dual<2> part = covered * (leading ? nearer : 1.0F - nearer);
+                const Dual<2> part = parts[place];
                 const auto entered = [&] {
                     const Dual<3> outward = max(outline, leading ? meeting : -meeting);
                     const Crystallite whole = with<&Crystallite::edge>(leading ? first : second, outward);
@@ -283,13 +283,14 @@ struct Crystal_growth {
                 return part.value > 0.0F ? entered() : held;
             };
 
-            const uint siblings = generation.last - generation.first;
+            const Progress apart = fold(Steps<2U>(generation.apart > 0.0F ? 2U : 0U), before, distinct);
             const auto crowded = [&](const uint offset, const Progress held) {
                 const uint index = generation.first + offset;
                 const material_crystal_phase phase = phases(index);
                 const float block = metal::exp2(metal::ceil(metal::log2(pixel)));
                 const uint4 words = hashed(lattice(block).cell, branch(stream_of(generation), crowds + offset));
-                const auto mean = min(1.0F, generation.covering * phase.population.share / generation.share * enriched(phase.population.affinity, richness) / generation.richness);
+                const float left = generation.covering * (1.0F - drawn(phase)) * inverse;
+                const auto mean = min(1.0F, left * phase.population.share / generation.share * enriched(phase.population.affinity, richness) / generation.richness);
                 const Crystallite crowd{
                     .active = active,
                     .arrival = Dual<3>(M_SQRT1_2_F),
@@ -299,11 +300,9 @@ struct Crystal_growth {
                     .phase = index,
                     .key = words.x
                 };
-                return laid(held, crowd, generation.confluent && offset + 1U == siblings ? held.open : before.open * ((1.0F - resolved) * along(crowd.sampled(mean, crowd.draw.y), at)));
+                return laid(held, crowd, generation.confluent && index + 1U == generation.fine ? held.open : apart.open * along(crowd.sampled(mean, crowd.draw.y), at));
             };
-
-            const Progress apart = fold(Steps<2U>(resolved > 0.0F ? 2U : 0U), before, distinct);
-            const Progress shared = fold(Steps<(Phases < uint(material_crystal_siblings) ? Phases : uint(material_crystal_siblings))>(resolved < 1.0F ? siblings : 0U), apart, crowded);
+            const Progress shared = fold(Steps<(Phases < uint(material_crystal_siblings) ? Phases : uint(material_crystal_siblings))>(generation.fine - generation.first), apart, crowded);
             return with<&Progress::open, &Progress::left>(shared, generation.confluent ? Dual<2>(0.0F) : shared.open, before.left * (1.0F - generation.covering));
         };
 
@@ -312,8 +311,7 @@ struct Crystal_growth {
             Progress{.state = ground},
             [&](const uint index, const Progress held) {
                 const Progress grouped = index == held.generation.last ? nucleating(index, held) : held;
-                const bool seen = grouped.resolved > 0.0F && phases(index).population.share > 0.0F;
-                const Progress met = seen ? with<&Progress::arrivals>(grouped, searched(grouped.generation, index, grouped.strayed, grouped.arrivals)) : grouped;
+                const Progress met = drawn(phases(index)) > 0.0F ? with<&Progress::arrivals>(grouped, searched(grouped.generation, index, grouped.strayed, grouped.arrivals)) : grouped;
                 return index + 1U == met.generation.last && met.generation.covering > 0.0F ? shaded(met) : met;
             },
             [&](const Progress held) { return held.open.value > least_share; })
@@ -332,9 +330,12 @@ private:
         float finest = INFINITY;
         float covering = 0.0F;
         float raggedness = 0.0F;
+        float apart MEANING("Share of the area in crystals drawn one by one") = 0.0F;
+        float hidden MEANING("Volume the phases too fine to draw grow to in one unit of time, were nothing in their way") = 0.0F;
         Dual<3> richness = 0.0F;
         uint first = 0U;
         uint last = 0U;
+        uint fine MEANING("One past the last phase too fine to draw every crystal of") = 0U;
         bool confluent = false;
     };
 
@@ -379,26 +380,40 @@ private:
 
     auto clustered(const float standard) const -> float { return float(crystals.domain > 0.0F) * crystals.clustering * standard; }
 
+    MEANING("Share of the crystals of a phase drawn one by one, by their own size on the picture") auto drawn(const material_crystal_phase phase) const -> float {
+        constexpr float2 fading(0.35F, 1.0F);
+        return phase.population.share > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / phase.habit.size) : 0.0F;
+    }
+
     auto generation(const uint first, const uint count, const float left) const -> Generation {
         constexpr float densest = 0.9F;
         const uint order = phases(first).generation;
         const Generation kin = fold(
             Steps<material_crystal_siblings>(count - first),
-            Generation{.first = first, .last = first},
+            Generation{.first = first, .last = first, .fine = first},
             [&](const uint, const Generation held) {
                 const material_crystal_phase phase = phases(held.last);
                 const float share = phase.population.share;
-                return with<&Generation::share, &Generation::finest, &Generation::raggedness, &Generation::richness, &Generation::last>(held,
+                const float single = drawn(phase);
+                const auto weight = share * enriched(phase.population.affinity, richness);
+                return with<&Generation::share, &Generation::finest, &Generation::raggedness, &Generation::apart, &Generation::hidden, &Generation::richness, &Generation::last, &Generation::fine>(
+                    held,
                     held.share + share,
                     share > 0.0F ? metal::min(held.finest, phase.habit.size) : held.finest,
                     metal::max(held.raggedness, phase.habit.raggedness),
-                    held.richness + share * enriched(phase.population.affinity, richness),
-                    held.last + 1U);
+                    held.apart + single * weight.value,
+                    held.hidden + float(single <= 0.0F) * weight.value,
+                    held.richness + weight,
+                    held.last + 1U,
+                    share > 0.0F && single < 1.0F ? held.last + 1U : held.fine);
             },
             [&](const Generation held) { return phases(held.last).generation == order; });
         const bool confluent = kin.last == count && crystals.confluent != 0U;
-        return with<&Generation::covering, &Generation::richness, &Generation::confluent>(
-            kin, confluent ? float(kin.share > 0.0F) : metal::min(kin.share / left, densest), confluent && kin.share > 0.0F ? kin.richness / kin.share : Dual<3>(1.0F), confluent);
+        const float covering = confluent ? float(kin.share > 0.0F) : metal::min(kin.share / left, densest);
+        const auto mean = confluent && kin.share > 0.0F ? kin.richness / kin.share : Dual<3>(1.0F);
+        const float each = safe_div(1.0F, kin.share * mean.value);
+        return with<&Generation::covering, &Generation::apart, &Generation::hidden, &Generation::richness, &Generation::confluent>(
+            kin, covering, covering * each * kin.apart, each * kin.hidden * (confluent ? 1.0F : -metal::log(1.0F - covering)), mean, confluent);
     }
 
     auto species(const Generation generation, const uint index) const -> Species {

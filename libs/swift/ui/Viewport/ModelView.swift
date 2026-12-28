@@ -229,8 +229,9 @@ public struct ModelView: View {
                     case .failure: nil
                     }
                 let closer = camera.fitted(to: object?.bounds ?? scene.bounds, aspect: aspect)
-                let isFramed = simd_distance(closer.target, camera.target) < 1e-3 * closer.visibleHeight && abs(closer.visibleHeight / camera.visibleHeight - 1) < 1e-3
-                camera = isFramed ? camera.fitted(to: scene.bounds, aspect: aspect) : closer
+                let moved: Double = simd_distance(closer.target, camera.target) / closer.visibleHeight
+                let grown: Double = abs(closer.visibleHeight / camera.visibleHeight - 1)
+                camera = max(moved, grown) < 1e-3 ? camera.fitted(to: scene.bounds, aspect: aspect) : closer
             }
             return true
         }
@@ -263,9 +264,9 @@ public struct ModelView: View {
 
     // --- [PLACES]
 
-    private func heights(_ offset: CGSize) -> SIMD2<Double> { SIMD2(offset.width, offset.height) / size.height }
+    private func heights(_ offset: CGSize) -> SIMD2<Double> { SIMD2(Double(offset.width), Double(offset.height)) / Double(size.height) }
 
-    private func place(of location: CGPoint) -> SIMD2<Double> { SIMD2(location.x / size.width, location.y / size.height) }
+    private func place(of location: CGPoint) -> SIMD2<Double> { SIMD2(Double(location.x), Double(location.y)) / SIMD2(Double(size.width), Double(size.height)) }
 
     private func hits(at location: CGPoint) async -> Result<[ModelHit], RenderingError> {
         let (width, height) = (Int((size.width * displayScale).rounded(.up)), Int((size.height * displayScale).rounded(.up)))

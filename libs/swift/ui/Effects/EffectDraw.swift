@@ -1,7 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
-public import Foundation
+internal import Foundation
 internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -110,6 +110,8 @@ extension EffectDraw {
     internal var refusals: [RenderingError.Refusal] { [refusal?.refusal].compactMap(\.self) + stated + authored.refusals }
 
     internal func holds(_ record: String) -> Bool { authored.name == record }
+
+    internal func layout(of record: String) -> RecordLayout? { holds(record) ? authored.layout : nil }
 
     internal func driven(by control: FieldControl, of record: String) -> Self {
         var copy = self

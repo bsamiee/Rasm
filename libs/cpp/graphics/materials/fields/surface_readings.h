@@ -2,7 +2,7 @@
 
 #include "graphics/materials/structure/lanes.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/weathering/vines.h"
+#include "graphics/materials/weathering/growth.h"
 #include "place.h"
 #include "reading.h"
 

@@ -11,7 +11,31 @@
     },
     "material_dyeing": { "flecks": { "stretches": [{ "color": [0.26, 0.2, 0.03], "share": 1.0, "length": 0.03 }, { "length": 0.97 }], "slip": 0.3 } },
     "material_yarn": { "carpet_wool": { "fiber": "coarse_wool", "unevenness": 0.08, "drift": 4.0, "wander": 0.05 } },
-    "material_tufts": { "loops": { "stagger": 0.5, "spread": [1.0, 1.0], "trodden": 0.3, "looped": 1.0 } },
+    "material_hairs": {
+        "matted": {
+            "base": "wool",
+            "strands": { "length": 0.003, "length_spread": 1.0, "width": 2.6e-5, "depth": 8e-6, "depth_spread": 0.6, "curvature_spread": 1081.7, "density": 2.2, "density_spread": 1.6, "taper": 0.4, "effaced": 0.8 },
+            "color": { "sections": [{ "color": [0.67, 0.48, 0.29] }] },
+            "paling": 0.3,
+            "lift": 2e-5,
+            "fuzz": 0.35,
+            "lie": 0.6
+        }
+    },
+    "material_tufts": { "loops": { "stagger": 0.5, "spread": [1.0, 1.0], "trodden": 0.3, "looped": 1.0 }, "carpet_loops": { "base": "loops", "crimp_length": 0.0022, "reach": 1.0 } },
+    "material_weave": {
+        "velvet_ground": { "base": "poplin", "warp": { "yarn": { "diameter": 0.0002 }, "pitch": 0.0003 }, "weft": { "yarn": { "diameter": 0.00018 }, "pitch": 0.000225 } },
+        "corduroy_ground": { "base": "poplin", "warp": { "yarn": { "diameter": 0.0003 }, "pitch": 0.0005 }, "weft": { "yarn": { "diameter": 0.00025 }, "pitch": 0.00045 } },
+        "terry_ground": { "base": "poplin", "warp": { "yarn": { "diameter": 0.00035 }, "pitch": 0.00077 }, "weft": { "yarn": { "diameter": 0.00035 }, "pitch": 0.00059 } },
+        "rug_ground": {
+            "source": "Two warps to a knot of 1.54 mm and three wefts to a row of 1.72 mm, as the V&A counts them in thirteen Persian carpets of the 1500s to 1800s. Yarns are an estimate",
+            "base": "canvas",
+            "warp": { "yarn": { "color": [0.55, 0.48, 0.37], "diameter": 0.0006 }, "pitch": 0.00077, "crimp": 0.1 },
+            "weft": { "yarn": { "color": [0.5, 0.43, 0.32], "diameter": 0.0005 }, "pitch": 0.000573, "crimp": 0.9 }
+        }
+    },
+    "Sheet_stiffness": { "velvet": { "thickness": 0.0005, "relaxation": 0.0014, "softness": 0.9, "crossing": 0.002 } },
+    "Sheet_crease": { "velvet_fold": { "source": "Folds of the CC0 velvet ikat of Bukhara, Cleveland Museum of Art 2006.153, which dip over 0.4 to 0.5 mm. The angle was fitted to that by strands drawn one by one", "angle": 0.8, "radius": 0.0002, "taper": 0.008, "band": 0.001 } },
     "synonyms": { "material_pile": ["plush"] },
     "material_pile": {
         "velvet": {
@@ -90,7 +114,7 @@
         "berber": {
             "source": "Bundles 8.8 mm apart, strands of 0.2 to 0.3 mm that keep their width, tones and yellow flecks on 3 in 100 read from the CC0 scan polyhaven.com/a/dirty_carpet",
             "yarn": { "fiber": "bulked_wool", "color": [0.062, 0.052, 0.041], "melange": [{ "color": [0.15, 0.115, 0.078], "share": 0.18 }], "dyeing": "flecks", "diameter": 0.0052, "twist": 20.0, "unevenness": 0.085, "reach": 0.0045, "drift": 3.5, "looseness": 0.35, "shade": 0.17, "wander": 0.045 },
-            "tufts": { "base": "loops", "pitch": [0.0078, 0.0078], "scatter": 0.35, "strands": 240, "spread": [1.35, 1.35], "gathering": 0.3, "disorder": 0.14, "unevenness": 0.12, "height_spread": 0.12, "trodden": 0.45, "reach": 1.1, "turn": 0.9, "crimp": 0.9, "crimp_length": 0.0022, "bow": 1.2, "compression": 0.15 },
+            "tufts": { "base": "carpet_loops", "pitch": [0.0078, 0.0078], "scatter": 0.35, "strands": 240, "spread": [1.35, 1.35], "gathering": 0.3, "disorder": 0.14, "unevenness": 0.12, "height_spread": 0.12, "trodden": 0.45, "reach": 1.1, "turn": 0.9, "crimp": 0.9, "bow": 1.2, "compression": 0.15 },
             "nap": { "direction": -1.2, "lean": 0.15, "disorder": 0.45, "strokes": 0.25, "stroke_length": 0.12, "stroke_width": 0.045, "length": 0.0062, "clump": 0.0088, "hollow": 0.6, "cover": 1.0, "seed": 7 },
             "hairs": { "base": "wool", "strands": { "length": 0.005, "width": 0.0001, "depth": 4e-5, "density": 0.065, "curvature_spread": 844.0 }, "color": { "sections": [{ "color": [0.21, 0.17, 0.12] }] }, "paling": 0.14, "lift": 0.0005, "fuzz": 0.25, "lie": 0.52 },
             "matted": 0.1,
@@ -107,26 +131,7 @@
         "cut_and_loop": {
             "source": "Woollen yarn of R 1000 tex at 3/16 inch after Wools of New Zealand, table 1. The drawing is an example",
             "yarn": { "base": "carpet_wool", "color": [0.3, 0.31, 0.29], "melange": [{ "color": [0.2, 0.2, 0.19], "share": 0.3 }], "diameter": 0.0025, "plies": 2, "ply_press": 0.4, "ply_twist": -110.0, "twist": 160.0, "reach": 0.008, "looseness": 0.3, "shade": 0.06 },
-            "tufts": {
-                "base": "loops",
-                "stagger": 0.0,
-                "pitch": [0.0048, 0.0044],
-                "scatter": 0.12,
-                "strands": 60,
-                "spread": [1.1, 1.15],
-                "gathering": 0.6,
-                "disorder": 0.12,
-                "unevenness": 0.05,
-                "height_spread": 0.06,
-                "level": 0.9,
-                "droop": 0.4,
-                "trodden": 0.5,
-                "reach": 1.0,
-                "turn": 0.15,
-                "crimp": 0.7,
-                "crimp_length": 0.0022,
-                "bow": 0.5
-            },
+            "tufts": { "base": "carpet_loops", "stagger": 0.0, "pitch": [0.0048, 0.0044], "scatter": 0.12, "strands": 60, "spread": [1.1, 1.15], "gathering": 0.6, "disorder": 0.12, "unevenness": 0.05, "height_spread": 0.06, "level": 0.9, "droop": 0.4, "trodden": 0.5, "turn": 0.15, "crimp": 0.7, "bow": 0.5 },
             "nap": { "direction": -1.57, "lean": 0.12, "disorder": 0.12, "strokes": 0.12, "stroke_length": 0.2, "stroke_width": 0.08, "length": 0.0055, "clump": 0.009, "hollow": 0.5, "cover": 1.0, "seed": 7 },
             "carving": {
                 "figure": {
@@ -145,7 +150,7 @@
             "seed": 5
         },
         "knotted_rug": {
-            "source": "Knots of 1.54 by 1.72 mm in the vase carpet of the 1600s, V&A O67317 (api.vam.ac.uk/v2/object/O67317), and coarse wool of 36 micrometers (ncbi.nlm.nih.gov/pmc/articles/PMC6853137). Dyes, drawing, pile length and yarn are an estimate",
+            "source": "Knots of 1.54 by 1.72 mm in the vase carpet of the 1600s, V&A O67317 (api.vam.ac.uk/v2/object/O67317), and coarse wool of 36 micrometers (ncbi.nlm.nih.gov/pmc/articles/PMC6853137). All its warps are depressed, and how far, dyes, drawing, pile length and yarn are an estimate",
             "yarn": { "fiber": { "base": "wool", "diameter": 3.6e-5 }, "color": [0.23, 0.03, 0.026], "diameter": 0.0012, "twist": 200.0, "unevenness": 0.1, "reach": 0.006, "drift": 4.0, "looseness": 0.3, "shade": 0.09, "wander": 0.05 },
             "tufts": { "pitch": [0.00154, 0.00172], "scatter": 0.3, "strands": 44, "spread": [1.3, 1.3], "gathering": 0.85, "disorder": 0.15, "unevenness": 0.03, "height_spread": 0.06, "level": 0.9, "droop": 0.5, "trodden": 0.4, "crimp": 0.7, "crimp_length": 0.0015, "bow": 0.6 },
             "nap": { "direction": -1.57, "lean": 0.5, "disorder": 0.15, "strokes": 0.2, "stroke_length": 0.2, "stroke_width": 0.06, "length": 0.0072, "clump": 0.0049, "hollow": 0.5, "cover": 0.98, "seed": 7 },
@@ -156,10 +161,10 @@
                         "figures": [
                             { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.26, 0.0], "[1]": [0.0, 0.26], "[2]": [0.0, 0.0] } }, "second": [2.0, 1.0, 3.0, 0.0] } },
                             { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.0, -0.0] } }, "first": [0.028438, 0.034937, 2.0, 0.0] } },
-                            { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.0, -0.0] } }, "first": [0.047938, 0.047938, 2.0, 0.2034] } },
+                            { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.0, -0.0] } }, "first": [0.047938, 0.047938, 2.0, 0.7966] } },
                             { "base": "joined" },
                             { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.26, 0.0], "[1]": [0.0, 0.26], "[2]": [0.13, 0.13] } }, "second": [2.0, 1.0, 12.0, 0.0] } },
-                            { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.0, -0.0] } }, "first": [0.098312, 0.098312, 2.0, 0.1322] } },
+                            { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.0, -0.0] } }, "first": [0.098312, 0.098312, 2.0, 0.8678] } },
                             { "base": "joined" },
                             { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.084824, -0.035135] } }, "first": [0.011375, 0.011375, 2.0, 0.0] } },
                             { "base": "joined" },
@@ -183,8 +188,7 @@
             "hairs": { "base": "wool", "strands": { "density": 0.02 }, "fuzz": 0.25 },
             "rows": { "runs": [{ "dye": 1, "count": 1 }] },
             "dyes": [{ "color": [0.52, 0.42, 0.27] }],
-            "knot": 0.0014,
-            "knot_gap": 0.0006,
+            "knot": { "height": 0.0014, "gap": 0.0006, "sunk": 0.6 },
             "seed": 5
         },
         "felt": {
@@ -192,15 +196,7 @@
             "yarn": { "fiber": "wool", "color": [0.62, 0.41, 0.23], "melange": [{ "color": [0.75, 0.57, 0.36], "share": 0.25 }], "diameter": 0.00026, "reach": 0.012, "drift": 5.3, "shade": 0.12, "wander": 0.06 },
             "tufts": { "pitch": [0.0005, 0.0005], "stagger": 0.5, "scatter": 0.9, "strands": 100, "spread": [1.5, 1.5], "gathering": 0.3, "disorder": 0.9, "unevenness": 0.1, "height_spread": 0.3, "droop": 1.0, "trodden": 0.3, "crimp": 3.0, "crimp_length": 0.0004, "bow": 4.0, "compression": 0.4 },
             "nap": { "lean": 1.1, "disorder": 0.7, "length": 0.0011, "clump": 0.0018, "hollow": 0.2, "cover": 0.9, "seed": 9 },
-            "hairs": {
-                "base": "wool",
-                "strands": { "length": 0.003, "length_spread": 1.0, "width": 2.6e-5, "depth": 8e-6, "depth_spread": 0.6, "curvature_spread": 1081.7, "density": 2.2, "density_spread": 1.6, "taper": 0.4, "effaced": 0.8 },
-                "color": { "sections": [{ "color": [0.67, 0.48, 0.29] }] },
-                "paling": 0.3,
-                "lift": 2e-5,
-                "fuzz": 0.35,
-                "lie": 0.6
-            },
+            "hairs": "matted",
             "seed": 5
         }
     }

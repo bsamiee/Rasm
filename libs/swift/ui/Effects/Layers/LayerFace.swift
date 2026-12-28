@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout
@@ -7,7 +8,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LayerRibs: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerRibs: Equatable, Sendable {
     public static let reeded: [field_section_corner] = []
 
     public static func shouldered(_ share: Float) -> [field_section_corner] {
@@ -31,7 +32,7 @@ public import SwiftUI
     public var skew: Angle = .zero
 }
 
-@MemberwiseInit(.public) public struct LayerFace: Editable, Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerFace: Editable, Equatable, Sendable {
     public static let plain = Self()
 
     public var ribs: LayerRibs = LayerRibs()

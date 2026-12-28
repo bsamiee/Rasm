@@ -137,60 +137,6 @@ struct Layer_ray {
     auto variance() const -> float { return 0.5F * (metal::length_squared(across) + metal::length_squared(up)); }
 };
 
-// --- [GROOVES]
-
-static inline auto groove_turns(const thread effect_foil_relief& relief, const float2 point, const float pixel, const uint seed) -> float {
-    const float radius = metal::length(point);
-    const float2 place = point * relief.grain;
-    const float2 turned = point * rotation(relief.angle);
-    const auto wavy = [&](const auto phase, const auto rate) { return metal::cos(phase) * sinc(pixel * rate / math_tau); };
-    const auto waved = [&] {
-        const float around = relief.arms * metal::precise::atan2(point.y, point.x) + relief.winding * metal::log2(metal::max(radius, FLT_MIN)) + math_tau * relief.circles * radius;
-        const float along = metal::length(float2(relief.arms, relief.winding * M_LOG2E_F + math_tau * relief.circles * radius)) / metal::max(radius, pixel);
-        const float3 wave = wavy(float3(turned * float2(relief.lines), around), float3(float2(relief.lines), along));
-        return wave.x * wave.y * wave.z * metal::exp(-relief.fading * radius) * metal::saturate(safe_div(radius, relief.core, 1.0F));
-    };
-    const auto cracked = [&] {
-        const auto found = Cells<>{{}, 1.0F, 0.0F}(placed(place).branched(seed));
-        return 0.5F * (place.x + found.first.from.x) + M_SQRT1_2_F * (metal::length(found.other.from) - metal::length(found.first.from));
-    };
-    const auto tiled = [&] {
-        const float2 scaled = turned * float2(relief.tiles);
-        const float2 skewed(scaled.x + scaled.y, scaled.x - scaled.y);
-        const float2 cell = metal::floor(skewed);
-        const float sharpness = 1.0F / metal::max(pixel * (relief.tiles.x + relief.tiles.y), FLT_MIN);
-        const float2 covered = metal::clamp(0.5F + (0.5F - metal::abs(skewed - cell - 0.5F)) * sharpness, 0.0F, metal::saturate(sharpness));
-        return covered.x * covered.y * (unit_draws(int4(int2(cell), 0, 0), seed).x - 0.5F);
-    };
-    const float woven = (relief.waves != 0.0F ? relief.waves * waved() : 0.0F) + (relief.crossed != 0.0F ? relief.crossed * wavy(turned.y * relief.cross_lines, relief.cross_lines) : 0.0F);
-    return woven + (relief.tiled != 0.0F ? relief.tiled * tiled() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * perlin_noise(place, seed) : 0.0F)
-           + (relief.facets != 0.0F ? relief.facets * cracked() : 0.0F);
-}
-
-[[gnu::always_inline]] static inline auto groove_light(const thread effect_layer_foil& foil, const metal::float3x3 frame, const float angle, const Layer_ray ray) -> float3 {
-    constexpr float faintest = 3.5F;
-    constexpr float sharpest = 0x1p-16F;
-    const auto grooves = rotation(angle);
-    const float3 path = (ray.toward + float3(0.0F, 0.0F, 1.0F)) * frame;
-    const float2 across = path.xy * grooves;
-    const float2 wide = (ray.across * frame).xy * grooves;
-    const float2 tall = (ray.up * frame).xy * grooves;
-    const float slopes = path.z * foil.roughness * foil.roughness;
-    const float2 variance = metal::max(0.5F * slopes * slopes + wide * wide + tall * tall, sharpest);
-    const float shared = (wide.x * wide.y + tall.x * tall.y) / variance.y;
-    const float along = metal::sqrt(variance.y);
-    const auto split = [&] {
-        const float spread = metal::sqrt(metal::max(variance.x - shared * shared * variance.y, sharpest));
-        const float2 hues = metal::saturate(float2(foil.hues));
-        const float2 seen = metal::mix(float2(visible_light.shortest), float2(visible_light.longest), float2(hues.x, metal::max(hues.x, hues.y)));
-        const metal_spectral_quadrature range{seen.x, metal::max(seen.y, metal::nextafter(seen.x, INFINITY)), visible_light.count, visible_light.offset, visible_light.averaging};
-        const float3 received = observed(Diffraction{foil.grating, range, across.x - shared * across.y, spread, path.z, effect_layer_foil_orders}, illuminant_d65).received;
-        const float aligned = normal_density(across.y / along) / along;
-        return metal::max(transform(rec709_gamut.from_xyz) * received, 0.0F) * (aligned / observed(visible_light, illuminant_d65).received.y) * ray.irradiance;
-    };
-    return metal::abs(across.y) < faintest * along ? split() : float3(0.0F);
-}
-
 // --- [LIGHT]
 
 template <typename Layer, typename Read>
@@ -205,17 +151,73 @@ struct Layer_finish {
 
     auto shows() const -> bool { return record.body.light.lamps > 0U && (foiled() || flaked()); }
 
+    // --- [GROOVES]
+
+    static auto turned(const thread effect_foil_relief& relief, const float2 point, const float pixel, const uint seed) -> float {
+        const float radius = metal::length(point);
+        const float2 place = point * relief.grain;
+        const float2 leaned = point * rotation(relief.angle);
+        const auto wavy = [&](const auto phase, const auto rate) { return metal::cos(phase) * sinc(pixel * rate / math_tau); };
+        const auto waved = [&] {
+            const float around = relief.arms * metal::precise::atan2(point.y, point.x) + relief.winding * metal::log2(metal::max(radius, FLT_MIN)) + math_tau * relief.circles * radius;
+            const float along = metal::length(float2(relief.arms, relief.winding * M_LOG2E_F + math_tau * relief.circles * radius)) / metal::max(radius, pixel);
+            const float3 wave = wavy(float3(leaned * float2(relief.lines), around), float3(float2(relief.lines), along));
+            return wave.x * wave.y * wave.z * metal::exp(-relief.fading * radius) * metal::saturate(safe_div(radius, relief.core, 1.0F));
+        };
+        const auto cracked = [&] {
+            const auto found = Cells<>{{}, 1.0F, 0.0F}(placed(place).branched(seed));
+            return 0.5F * (place.x + found.first.from.x) + M_SQRT1_2_F * (metal::length(found.other.from) - metal::length(found.first.from));
+        };
+        const auto tiled = [&] {
+            const float2 scaled = leaned * float2(relief.tiles);
+            const float2 skewed(scaled.x + scaled.y, scaled.x - scaled.y);
+            const float2 cell = metal::floor(skewed);
+            const float sharpness = 1.0F / metal::max(pixel * (relief.tiles.x + relief.tiles.y), FLT_MIN);
+            const float2 covered = metal::clamp(0.5F + (0.5F - metal::abs(skewed - cell - 0.5F)) * sharpness, 0.0F, metal::saturate(sharpness));
+            return covered.x * covered.y * (unit_draws(int4(int2(cell), 0, 0), seed).x - 0.5F);
+        };
+        const float woven = (relief.waves != 0.0F ? relief.waves * waved() : 0.0F) + (relief.crossed != 0.0F ? relief.crossed * wavy(leaned.y * relief.cross_lines, relief.cross_lines) : 0.0F);
+        return woven + (relief.tiled != 0.0F ? relief.tiled * tiled() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * perlin_noise(place, seed) : 0.0F)
+               + (relief.facets != 0.0F ? relief.facets * cracked() : 0.0F);
+    }
+
+    [[gnu::always_inline]] static auto split(const thread effect_layer_foil& foil, const metal::float3x3 frame, const float angle, const Layer_ray ray) -> float3 {
+        constexpr float faintest = 3.5F;
+        constexpr float sharpest = 0x1p-16F;
+        const auto grooves = rotation(angle);
+        const float3 path = (ray.toward + float3(0.0F, 0.0F, 1.0F)) * frame;
+        const float2 across = path.xy * grooves;
+        const float2 wide = (ray.across * frame).xy * grooves;
+        const float2 tall = (ray.up * frame).xy * grooves;
+        const float slopes = path.z * foil.roughness * foil.roughness;
+        const float2 variance = metal::max(0.5F * slopes * slopes + wide * wide + tall * tall, sharpest);
+        const float shared = (wide.x * wide.y + tall.x * tall.y) / variance.y;
+        const float along = metal::sqrt(variance.y);
+        const auto parted = [&] {
+            const float spread = metal::sqrt(metal::max(variance.x - shared * shared * variance.y, sharpest));
+            const float2 hues = metal::saturate(float2(foil.hues));
+            const float2 seen = metal::mix(float2(visible_light.shortest), float2(visible_light.longest), float2(hues.x, metal::max(hues.x, hues.y)));
+            const metal_spectral_quadrature range{seen.x, metal::max(seen.y, metal::nextafter(seen.x, INFINITY)), visible_light.count, visible_light.offset, visible_light.averaging};
+            const float3 received = observed(Diffraction{foil.grating, range, across.x - shared * across.y, spread, path.z, effect_layer_foil_orders}, illuminant_d65).received;
+            const float aligned = normal_density(across.y / along) / along;
+            return metal::max(transform(rec709_gamut.from_xyz) * received, 0.0F) * (aligned / observed(visible_light, illuminant_d65).received.y) * ray.irradiance;
+        };
+        return metal::abs(across.y) < faintest * along ? parted() : float3(0.0F);
+    }
+
     [[gnu::always_inline]] auto grooved(const metal::float3x3 frame, const device metal_light* const lamps, const float3 point) const -> float3 {
         const effect_layer_foil foil = record.foil;
         const float2 place = (at.site.position - at.site.bounds.xy - float2(foil.center)) / foil.span;
-        const float angle = math_tau * (foil.turn + groove_turns(foil.relief, place, at.site.pixel / foil.span, foil.seed));
+        const float angle = math_tau * (foil.turn + turned(foil.relief, place, at.site.pixel / foil.span, foil.seed));
         const float3 sent = fold(Steps<effect_layer_most_lamps>(record.body.light.lamps), float3(0.0F), [&](const uint index, const float3 held) {
             const Layer_ray ray = Layer_ray::of(lamps + index, point);
-            const float3 crossed = foil.crossing > 0.0F ? foil.crossing * groove_light(foil, frame, angle + M_PI_2_F, ray) : float3(0.0F);
-            return held + groove_light(foil, frame, angle, ray) + crossed;
+            const float3 crossed = foil.crossing > 0.0F ? foil.crossing * split(foil, frame, angle + M_PI_2_F, ray) : float3(0.0F);
+            return held + split(foil, frame, angle, ray) + crossed;
         });
         return foil.strength * sent;
     }
+
+    // --- [FLAKES]
 
     [[gnu::always_inline]] auto sparkled(const metal::float3x3 frame, const device metal_light* const lamps, const float3 point) const -> float4 {
         const effect_layer_flake flake = record.flake;

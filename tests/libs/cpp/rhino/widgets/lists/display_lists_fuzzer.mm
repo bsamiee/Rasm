@@ -64,7 +64,7 @@ auto characters(FuzzedDataProvider& input) -> std::optional<Mismatch> {
     const auto [first, count] = list.singular;
     const auto selected = std::uint64_t{first} + count <= units.size() ? std::optional{std::span{units}.subspan(first, count)} : std::nullopt;
     return compare(list, selected, values::Rhino_error::out_of_range, [&list](const Rows& rows, std::span<const std::uint16_t> expected) {
-        return std::ranges::equal(values::view_of(text_of(rows, list.singular)), expected) ? std::nullopt : std::optional{Mismatch::text};
+        return std::ranges::equal(values::wide_view(text_of(rows, list.singular)), expected) ? std::nullopt : std::optional{Mismatch::text};
     });
 }
 

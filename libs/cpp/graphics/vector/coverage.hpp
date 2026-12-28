@@ -227,7 +227,7 @@ struct Winding_counts {
         return fold(Steps<capacity>(depth), beyond, [&](const uint plane, const uint4 held) { return held | (planes[plane] ^ (0U - ((offset >> plane) & 1U))); });
     }
 
-    auto filled(const vector_fill_rule rule) const -> uint4 { return rule == vector_fill_rule_evenodd ? planes[0U] ^ (0U - (base & 1U)) : differing(0); }
+    auto filled(const vector_fill_rule rule) const -> uint4 { return rule == vector_fill_rule_even_odd ? planes[0U] ^ (0U - (base & 1U)) : differing(0); }
 };
 
 struct Sample_group {
@@ -256,7 +256,7 @@ struct Tile_outlines {
 
     [[gnu::noinline]] auto counted(const vector_tile tile, const float2 pixel, const uint group, const vector_fill_rule rule, const thread Pixel_winding* const measured = nullptr) const
         -> Sample_group {
-        const uint varying = measured != nullptr ? measured->unsettled : rule == vector_fill_rule_evenodd ? 1U : tile.count;
+        const uint varying = measured != nullptr ? measured->unsettled : rule == vector_fill_rule_even_odd ? 1U : tile.count;
         const uint depth = metal::numeric_limits<uint>::digits - metal::clz(metal::max(varying, 1U));
         Winding_counts counts{{}, uint4(uint(tile.backdrop)), depth};
         const float4 y = Pixel_samples::down(group);

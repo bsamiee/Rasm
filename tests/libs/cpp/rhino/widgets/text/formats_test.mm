@@ -87,7 +87,7 @@ TEST_CASE("Rounding an elapsed time carries into minutes and hours without leavi
     const auto expected = std::format(L"{}{}:{:02}:{:02}.{}", parts.is_negative() ? L"-" : L"", parts.hours().count(), parts.minutes().count(), parts.seconds().count(), parts.subseconds().count());
     const auto rows = rows_of({.kind = rhino_format_kind_split, .pieces = clock_pieces});
     const auto actual = format(rows, rows.formats.front(), std::chrono::duration<double>{elapsed}.count(), std::nullopt);
-    CHECK(values::view_of(actual) == expected);
+    CHECK(values::wide_view(actual) == expected);
 }
 
 TEST_CASE("A measurement without a value or past what can be rounded shows the unset text", "[rhino][format]") {
@@ -95,7 +95,7 @@ TEST_CASE("A measurement without a value or past what can be rounded shows the u
     CAPTURE(value);
     const auto rows = rows_of({.kind = rhino_format_kind_split, .pieces = clock_pieces});
     const auto actual = format(rows, rows.formats.front(), value, std::nullopt);
-    CHECK(values::view_of(actual) == L"unset");
+    CHECK(values::wide_view(actual) == L"unset");
 }
 
 TEST_CASE("A leading minus applies to every unit of a mixed measure", "[rhino][format]") {
@@ -137,7 +137,7 @@ TEST_CASE("Regular graduations write as many decimals as their step has", "[rhin
     CAPTURE(step, value);
     const auto rows = rows_of({.kind = rhino_format_kind_number, .digits = -1});
     const auto actual = tick_writer_of(rows, {.step = step}, std::nullopt)({.value = value, .index = 0.0});
-    CHECK(values::view_of(actual) == std::format(L"{:.{}f}", value, digits));
+    CHECK(values::wide_view(actual) == std::format(L"{:.{}f}", value, digits));
 }
 
 TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduations", "[rhino][format]") {
@@ -152,7 +152,7 @@ TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduati
     const double angle = ON_RadiansFromDegrees(value);
     REQUIRE(ON_TextContent::FormatAngleMeasurement(angle, &dimstyle, nullptr, expected));
     const auto actual = tick_writer_of(rows, {.step = ON_RadiansFromDegrees(units)}, std::nullopt)({.value = angle, .index = 0.0});
-    CHECK(values::view_of(actual) == values::view_of(expected));
+    CHECK(values::wide_view(actual) == values::wide_view(expected));
 }
 
 TEST_CASE_METHOD(test::Headless_document, "Fractional labels retain the denominator of a binary step in displayed units", test::Headless_document::tags) {
@@ -171,7 +171,7 @@ TEST_CASE_METHOD(test::Headless_document, "Fractional labels retain the denomina
     auto rows = rows_of({.kind = rhino_format_kind_length, .digits = -1});
     rows.formats.front().dimension = 1;
     const ON_wString label = tick_writer_of(rows, {.step = step * scale}, *document())({.value = value * scale, .index = 0.0});
-    CHECK(values::view_of(label).contains(fraction));
+    CHECK(values::wide_view(label).contains(fraction));
     const auto parsed = parse(rows, rows.formats.front(), label, *document());
     REQUIRE(parsed.has_value());
     CHECK_THAT(*parsed, Catch::Matchers::WithinAbs(rounded * scale, ON_ZERO_TOLERANCE));
@@ -183,7 +183,7 @@ TEST_CASE("Only regularly spaced item labels wrap at the ends of the scale", "[r
     auto rows = rows_of({.kind = rhino_format_kind_item, .digits = -1, .items = metals});
     rows.scalars = {{.constant = 1.0}};
     const auto actual = tick_writer_of(rows, {.step = 1.0, .marks = marks}, std::nullopt)({.value = 912.0, .index = index});
-    CHECK(values::view_of(actual) == expected);
+    CHECK(values::wide_view(actual) == expected);
 }
 
 }

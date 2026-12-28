@@ -64,6 +64,8 @@ typedef struct SUBJECT(age) material_pitting {
     float largest PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius at which a pit stops") USUAL(0.0001F, 0.003F);
     float cleared PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share washed out of a pit, the rest standing over it as a blister of product at 0");
     float chloride PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 1500.0F, "Sea salt settling at which pits form at half their full rate, 0 in any air") USUAL(30.0F, 600.0F);
+    float sulfur PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 300.0F, "Sulfur dioxide settling at which a pit reaches half that radius where salt is scarce, 0 in any air")
+        USUAL(10.0F, 100.0F);
 } material_pitting;
 
 typedef struct SUBJECT(age) material_streaking {
@@ -91,6 +93,7 @@ typedef struct SUBJECT(age) material_corrosion_system {
         USUAL(-1.0F, 3.0F);
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the metal rain dissolved that settles again where it soaked or ran") USUAL(0.0F, 0.6F);
     float crevice PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Gap between two pieces, or depth of a pool, that stays wet") USUAL(0.0001F, 0.004F);
+    uint32_t reserved;
     material_streaking streaking MEANING("Tracks running water cuts into the crust");
 } material_corrosion_system;
 
@@ -116,10 +119,10 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_protective_paint {
     STAGE
 } material_protective_paint;
 
-static_assert(sizeof(material_corrodibility) == 88U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 48U);
+static_assert(sizeof(material_corrodibility) == 88U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 52U);
 static_assert(sizeof(material_corrosion_system)
               == sizeof(material_corrodibility) + (1U + material_corrosion_products) * sizeof(material_corrosion_product) + sizeof(material_fronts) + sizeof(material_crust) + sizeof(material_pitting)
-                     + sizeof(material_detachment) + sizeof(material_streaking) + 20U);
+                     + sizeof(material_detachment) + sizeof(material_streaking) + 24U);
 static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + sizeof(shading_climate) + 12U);
 
 #ifdef __METAL_VERSION__
@@ -227,11 +230,12 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
 // --- [MORPHOLOGY]
 
 [[gnu::always_inline]] static inline auto pitted(
-    const material_corrosion_system& system, const Surface_state held, const Corrosion_balance spent, const Dual<2> age, const float vigor, const Corrosion_layers under) -> Corrosion_layers {
+    const material_corrosion_system& system, const Surface_state held, const Corrosion_balance spent, const Dual<2> age, const float vigor, const float fed, const Corrosion_layers under)
+    -> Corrosion_layers {
     constexpr float heaped = 0.35F;
     const material_pitting pitting = system.pitting;
     const Front pit = system.attack.within(pitting.sites, 5U)(held, age * vigor);
-    const auto [extent, inward] = sample_front_extent(pit, pitting.largest);
+    const auto [extent, inward] = material_crust::mound(pit, pitting.largest * fed);
     const Dual<2> rim = saturate(1.0F - abs(inward - 0.5F * pitting.width) * (2.0F / pitting.width)) * pit.covered;
     const Dual<2> deep = extent * pitting.depth;
     const Dual<2> loss = deep * domed(inward);
@@ -320,7 +324,7 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
         const Corrosion_layers mounded{spent.loss, 0.0F, {spent.film, since.value, crust.layer.mottle, 0.0F}, crust.layer};
         const float vigor = taken_up(climate.chloride, system.pitting.chloride);
         const bool pits = metal::min3(system.pitting.depth, system.pitting.sites.spacing, system.pitting.sites.speed) * vigor > 0.0F;
-        const Corrosion_layers dug = pits ? pitted(system, held, spent, since, vigor, mounded) : mounded;
+        const Corrosion_layers dug = pits ? pitted(system, held, spent, since, vigor, 1.0F - (1.0F - vigor) * (1.0F - taken_up(climate.sulfur, system.pitting.sulfur)), mounded) : mounded;
         const Corrosion_layers broken = metal::min(system.shedding.age, dug.outer.depth.value) > 0.0F ? shed(system, held, spent, since.value, air.first_year, dug) : dug;
         const bool runs = metal::min3(system.streaking.tracks.sites.spacing, system.streaking.run.length, system.streaking.run.width) * air.washing > 0.0F;
         const Corrosion_layers made = runs ? streaked(system.streaking, held, since, broken) : broken;

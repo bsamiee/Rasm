@@ -84,7 +84,7 @@ internal import Synchronization
     private func plan(
         of light: any MTLTexture, drivenBy drives: [any MTLTexture], at time: Double, _ step: SimulationStep, into picture: any MTLTexture, on stream: Pass.Plan.Stream?
     ) -> Pass.Plan {
-        Pass.Plan(
+        unsafe Pass.Plan(
             imaging_video_plan, record(over: light, at: time, step), size: SIMD2(light.width, light.height), reading: reading(light, drivenBy: drives).mapValues { .texture($0) },
             writing: [.seen: .texture(picture)], stream: stream, step: step.index, library: .imaging)
     }

@@ -237,9 +237,9 @@ typedef struct rhino_watch {
 } rhino_watch;
 
 typedef struct rhino_watch_callbacks {
-    rhino_status (*on)(void* context, const rhino_event* event);
-    void (*_Nullable released)(void* context);
-    void* context;
+    rhino_status (*on)(void* _Nullable context, const rhino_event* event);
+    void (*_Nullable released)(void* _Nullable context);
+    void* _Nullable context;
 } rhino_watch_callbacks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

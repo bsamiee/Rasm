@@ -35,7 +35,6 @@
 #include "rhino/identities.hpp"
 #include "rhino/pixels.hpp"
 #include "rhino/text.hpp"
-#include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/interaction/drags.hpp"
 #include "rhino/widgets/interaction/events.hpp"
@@ -432,7 +431,7 @@ extern "C" rhino_status rhino_gumball_frames_read(const rhino_gumball_placement*
                                                 : resolve(subjects).transform([](const rhino_gumball_placed_frame& row) static { return std::vector{row}; });
                 });
             };
-            return values::require_main_thread().and_then([&] { return values::document_of(requested.document); }).and_then([&](const CRhinoDoc& document) {
+            return values::document_of(requested.document).and_then([&](const CRhinoDoc& document) {
                 return require(requested.scale_axes <= all_axes && vector_of(requested.scale_distance).IsValid()
                                    && (requested.scale_mode == nullptr || (*requested.scale_mode >= 0 && *requested.scale_mode <= axes + 1))
                                    && (requested.reference_index == nullptr || *requested.reference_index < requested.subject_count),
@@ -1404,9 +1403,8 @@ auto Drag_options::run(CRhinoDoc& document, const CRhinoGumball& base, std::span
     const auto outcome = steps ? stepped() : whole();
     return feedback.status().and_then([&outcome] { return outcome; }).and_then([&](const rhino_gumball_drag& ended) {
         values::Text_rows units;
-        return decode_optional(command, [&units](const ON_wString& label) { return units.try_view(label); }).transform([&](const auto& row) {
-            values::deliver(command_text, row);
-            return ended;
+        return decode_optional(command, [&units](const ON_wString& label) { return units.try_view(label); }).and_then([&](const auto& row) {
+            return values::answer(command_text, row).transform([&ended] { return ended; });
         });
     });
 }
@@ -1470,7 +1468,7 @@ extern "C" rhino_status rhino_gumball_drag_run(const rhino_gumball* gumball, rhi
     return values::boundary(
         borrowed(drag),
         [command_text](const rhino_gumball& requested) {
-            return values::require_main_thread().and_then([&] { return values::document_of(requested.document); }).and_then([&](CRhinoDoc& document) {
+            return values::document_of(requested.document).and_then([&](CRhinoDoc& document) {
                 const auto uvn = borrowed(requested.uvn);
                 const auto stepped = borrowed(requested.steps);
                 const auto directed = [&](CRhinoGumballFrame frame) { return (uvn ? set_directions(frame, *uvn) : all<values::Rhino_error>()).transform([&] { return std::move(frame); }); };

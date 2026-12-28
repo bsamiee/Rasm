@@ -334,10 +334,9 @@ auto acquire(const std::shared_ptr<List>& list, std::optional<std::uint32_t> par
     return authority;
 }
 
-auto authority_for(const std::shared_ptr<List>& list, std::uint64_t hold) -> std::optional<std::shared_ptr<Authority>> {
-    const auto& registered = list->captures;
-    const auto found = registered.find(hold);
-    const auto owned = found == registered.end() ? nullptr : found->second.lock();
+auto authority_for(const List& list, std::uint64_t hold) -> std::optional<std::shared_ptr<Authority>> {
+    const auto found = list.captures.find(hold);
+    const auto owned = found == list.captures.end() ? nullptr : found->second.lock();
     return owned && owned->active() ? std::optional{owned} : std::nullopt;
 }
 
