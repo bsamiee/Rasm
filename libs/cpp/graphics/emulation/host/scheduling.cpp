@@ -269,7 +269,7 @@ namespace {
 
 class Recorder final : public Schedule {
 public:
-    Recorder(Queue::State& state, const Submission& submission)
+    Recorder(Queue::State& state [[clang::lifetimebound]], const Submission& submission [[clang::lifetimebound]])
         : state_{state}, submission_{submission} {}
 
     auto wait() -> std::expected<void, Failure> override { return {}; }
