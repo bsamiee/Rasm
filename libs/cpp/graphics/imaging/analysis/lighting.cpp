@@ -169,7 +169,7 @@ auto unit(auto way) -> decltype(way) {
 
 auto packed(simd_float3 held) -> packed_float3 { return {held.x, held.y, held.z}; }
 
-auto placed(packed_float3 held) -> simd_float3 { return simd_make_float3(held.x, held.y, held.z); }
+auto unpacked(packed_float3 held) -> simd_float3 { return simd_make_float3(held.x, held.y, held.z); }
 
 auto within_degrees(std::span<const Knot> knots, float at) -> float {
     const auto above = std::ranges::upper_bound(knots, at, {}, &Knot::at);
@@ -255,7 +255,7 @@ auto faces_of(const Light_weights& light, std::span<const float> facings) -> std
         const auto across = simd_make_float2(along(index % side), -along(index / side));
         const auto squared = simd_length_squared(across);
         const auto color = simd_make_float3(texel[0], texel[1], texel[2]);
-        return Facing{.way = simd_make_float3(2.0F * across, 1.0F - squared) / (1.0F + squared), .color = color, .light = simd_dot(color, placed(light.rgb)), .weight = texel[3] / total};
+        return Facing{.way = simd_make_float3(2.0F * across, 1.0F - squared) / (1.0F + squared), .color = color, .light = simd_dot(color, unpacked(light.rgb)), .weight = texel[3] / total};
     }) | std::ranges::to<std::vector>();
     const auto mean = weighed(faces, &Facing::light);
     return faces | std::views::transform([mean](Facing face) {
@@ -353,7 +353,7 @@ auto joined(const Way& picture, const Shaded& shape) -> Way {
 // --- [WARMTH]
 
 auto chromaticity(const metal_packed_float3x3& to_xyz, simd_float4 color) -> simd_float2 {
-    const simd_float3 mixed = color.x * placed(to_xyz.c0) + color.y * placed(to_xyz.c1) + color.z * placed(to_xyz.c2);
+    const simd_float3 mixed = color.x * unpacked(to_xyz.c0) + color.y * unpacked(to_xyz.c1) + color.z * unpacked(to_xyz.c2);
     const auto total = simd_dot(mixed, simd_make_float3(1.0F, 15.0F, 3.0F));
     return simd_make_float2(over(4.0F * mixed.x, total), over(6.0F * mixed.y, total));
 }
