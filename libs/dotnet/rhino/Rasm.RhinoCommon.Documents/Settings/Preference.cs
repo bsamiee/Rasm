@@ -220,8 +220,7 @@ public static class Preference {
             .Uninterrupted);
 
     public static IO<IO<Unit>> Exchange(IO<Unit> write, IO<Unit> restore)
-        => write.Map(_ => restore) | @catch(error => restore.Uninterrupted
-            .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<IO<Unit>>(error));
+        => Scopes.Restoring(write.Map(_ => restore), restore);
 
     public static IO<Unit> Hold(params Seq<IO<IO<Unit>>> swaps) => Scopes.Acquired(Swap(swaps), static restore => restore).Map(unit).Scoped();
 

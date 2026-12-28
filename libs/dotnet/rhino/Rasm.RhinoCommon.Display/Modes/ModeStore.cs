@@ -77,7 +77,7 @@ internal static class ModeStore {
     internal static IO<ModeTable> Rows(DisplayModeDescription draft)
         => (Native.Available
             ? Read(draft, static read => IO.pure(read.Rows))
-            : Scoped(file => Export(draft, file).Bind(_ => IO.lift(() => ModeTable.Parse(File.ReadAllText(file.To())).Rows)))).OnMainThread;
+            : Scoped(file => Exported(draft, file))).OnMainThread;
 
     internal static IO<ViewportStyle> Style(DisplayModeDescription draft) => Shown(draft).Map(static shown => shown.Style);
 
@@ -240,8 +240,7 @@ internal static class ModeStore {
     private static IO<T> Installed<T>(Guid id, Guid basis, bool exists, bool persistent, Func<DisplayModeDescription, IO<T>> body)
         => exists ? DisplayModes.With(id, body) :
             (IO.lift(() => Native.Value<Unit>(id, _ => DisplayNative.rhino_display_mode_copy(basis, id, persistent)))
-             >> DisplayModes.With(id, body).Catch(error =>
-                 Delete(id).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))).OnMainThread.Uninterrupted;
+             >> Scopes.Restoring(DisplayModes.With(id, body), Delete(id))).OnMainThread.Uninterrupted;
 
     internal static IO<Unit> Delete(Guid id)
         => IO.lift(() => Fault.Unless(DisplayModeDescription.DeleteDisplayMode(id), RhinoReason.Declined, id)).OnMainThread;
@@ -255,8 +254,10 @@ internal static class ModeStore {
     // --- [FILES]
 
     internal static IO<Unit> Export(DisplayModeDescription mode, FilePath file)
-        => Calls.Accepted(() => DisplayModeDescription.ExportToFile(mode, file.To())) >> IO.lift(() =>
-            File.WriteAllText(file.To(), ModeTable.Parse(File.ReadAllText(file.To())).Rows.Named(mode.EnglishName).Rendered(mode.Id), Encoding.UTF8));
+        => Exported(mode, file).Bind(rows => IO.lift(() => File.WriteAllText(file.To(), rows.Rendered(mode.Id), Encoding.UTF8)));
+
+    private static IO<ModeTable> Exported(DisplayModeDescription mode, FilePath file)
+        => Calls.Accepted(() => DisplayModeDescription.ExportToFile(mode, file.To())) >> IO.lift(() => ModeTable.Parse(File.ReadAllText(file.To())).Rows.Named(mode.EnglishName));
 
     private static IO<ModeTable> Imported(Guid id, Option<ModeTable> before, ModePatch patch)
         => Scoped(file => DisplayModes.Catalog.Bind(catalog => {
@@ -264,18 +265,15 @@ internal static class ModeStore {
             IO<Unit> Load(ModeTable rows)
                 => from written in IO.lift(() => File.WriteAllText(file.To(), rows.Rendered(id), Encoding.UTF8))
                    from imported in IO.lift(() => Conversions.Present(DisplayModeDescription.ImportFromFile(file.To())).ToFin(Fault.Of(RhinoReason.Declined, id)))
-                   from matched in IO.lift(Fault.Unless(imported == id, RhinoReason.Mismatched, (id, imported)))
-                       .Catch(error => when(!installed.Contains(imported), Delete(imported)).As()
-                           .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<Unit>(error))
+                   from matched in Scopes.Restoring(IO.lift(Fault.Unless(imported == id, RhinoReason.Mismatched, (id, imported))), when(!installed.Contains(imported), Delete(imported)).As())
                    select matched;
 
-            IO<Unit> RestorePrior() => Existing(id).Bind(current => current == before ? unitIO : before.Match(Some: Load, None: () => Delete(id)));
-
-            return (from loaded in Load(patch.Table)
-                    from applied in Keys(id)
-                    from accepted in IO.lift(patch.Verify(id, applied))
-                    select applied)
-                .Catch(error => RestorePrior().MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error)).As().Uninterrupted;
+            return Scopes.Restoring(
+                from loaded in Load(patch.Table)
+                from applied in DisplayModes.With(id, Rows)
+                from accepted in IO.lift(patch.Verify(id, applied))
+                select applied,
+                Existing(id).Bind(current => current == before ? unitIO : before.Match(Some: Load, None: () => Delete(id)))).Uninterrupted;
         })).OnMainThread;
 
     private static IO<T> Scoped<T>(Func<FilePath, IO<T>> body)

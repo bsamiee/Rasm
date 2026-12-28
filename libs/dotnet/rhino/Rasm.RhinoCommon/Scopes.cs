@@ -122,6 +122,9 @@ public static class Scopes {
             from changed in IO.lift(() => layered.Add(layer))
             select unit).OnMainThread;
 
+    public static IO<T> Restoring<T>(IO<T> change, IO<Unit> restore)
+        => change | @catch(error => restore.Uninterrupted.MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error));
+
     public static IO<T> Retained<T>(T live, IO<T> acquire) where T : class
         => IO.env.Bind(environment => acquire.Scoped(Some(environment)).Bind(value =>
             !ReferenceEquals(value, live) && value is IDisposable owned and not CommonObject { IsDocumentControlled: true }
