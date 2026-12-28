@@ -20,7 +20,7 @@ from rasm.addons.operators.operator import Draw, OperatorType
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.operators import OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.materials.designs.baking import bake_material_design, bake_shader_nodes, export_material_atlas, export_material_textures, import_material_atlas, receiving_maps
+from rasm.materials.designs.baking import bake_materials, export_material_atlas, export_material_textures, import_material_atlas, receiving_maps
 from rasm.materials.designs.commands import (
     add_design_step,
     edit_material_design,
@@ -72,8 +72,7 @@ class DesignRows(msgspec.Struct, frozen=True):
             open_material_design,
             save_material_design,
             edit_material_design,
-            bake_material_design,
-            bake_shader_nodes,
+            bake_materials,
             export_material_textures,
             export_material_atlas,
             import_material_atlas,
@@ -170,13 +169,13 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
         layout.label_multiline(text=message)
     row = layout.row(align=True)
     if tree is None:
-        press(row, bake_shader_nodes, "Bake Shader Nodes")
+        press(row, bake_materials, "Bake Shader Nodes")
     else:
         row.prop(design, "use_live", icon="PLAY")
-        press(row, bake_material_design, "Draft", draft=True)
-        press(row, bake_material_design, "Bake")
-        press(row, bake_material_design, "Next Sample", advance=True)
-        press(layout, bake_material_design, "Bake Every Object", use_wearers=True)
+        press(row, bake_materials, "Draft", draft=True)
+        press(row, bake_materials, "Bake")
+        press(row, bake_materials, "Next Sample", advance=True)
+        press(layout, bake_materials, "Bake Every Object", use_wearers=True)
 
 
 def _bake_settings(layout: bpy.types.UILayout, context: bpy.types.Context, design: MaterialDesign, /) -> None:

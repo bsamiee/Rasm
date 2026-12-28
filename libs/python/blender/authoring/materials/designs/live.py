@@ -44,11 +44,10 @@ class LiveDesigns:
 
     addon: Addon
     message: str = ""
-    _object: int | None = None
+    _object: int = -1
     _edited: bool = False
     _changed: set[int] = field(default_factory=set)
     _noticed: bool = False
-    _opened: bool = False
     _deaf: bool = False
     _quiet: float = 0.0
     _bake: ObjectBake | None = None
@@ -63,9 +62,8 @@ class LiveDesigns:
         item, changed = bpy.context.active_object, {update.id.original: update.is_updated_geometry for update in depsgraph.updates if update.id is not None}
         if self._deaf:
             return Ok(None)
-        opened, self._opened = self._opened, True
-        uid = None if item is None else item.session_uid
-        activated, self._object = uid != self._object, uid
+        uid = 0 if item is None else item.session_uid
+        opened, activated, self._object = self._object >= 0, uid != self._object, uid
         designs = () if item is None else _live_designs(item)
         reshaped = item is not None and any(changed.get(block, False) for block in (item, item.data) if block is not None)
         edited = bool(designs) and (reshaped or any(design.material in changed or not design.reads.isdisjoint(changed) for design in designs))
