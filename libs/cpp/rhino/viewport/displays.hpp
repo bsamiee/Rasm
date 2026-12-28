@@ -3,6 +3,7 @@
 #include <boost/scope/scope_exit.hpp>
 #include <rhinoSdkChannelAttributes.h>
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -73,6 +74,10 @@ struct Clipping {
     auto with(const ON_UUID& id, const ON_PlaneEquation& removed) const -> Clipping;
 
     auto without(const ON_UUID& id) const -> Clipping;
+
+    auto cutting(const CRhinoObject& object) const -> Clipping;
+
+    auto same_planes(const Clipping& other) const -> bool { return std::ranges::equal(planes, other.planes, {}, &ON_ClippingPlaneInfo::m_plane_id, &ON_ClippingPlaneInfo::m_plane_id); }
 
     auto apply(CRhinoDisplayPipeline& pipeline) const -> void;
 };
@@ -264,11 +269,15 @@ auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double;
 
 auto whole_port_of(const CRhinoDisplayPipeline& pipeline, const ON_4iRect& port) -> ON_4iRect;
 
-auto clip_to(CRhinoDisplayPipeline& pipeline, const ON_PlaneEquation& kept, std::invocable auto drawn) -> void {
+auto draw_clipped(CRhinoDisplayPipeline& pipeline, const Clipping& clipping, std::invocable auto drawn) -> void {
     const auto prior = Clipping::of(pipeline);
     const boost::scope::scope_exit restored{[&] noexcept { values::contain([&] { prior.apply(pipeline); }); }};
-    prior.with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()).apply(pipeline);
+    clipping.apply(pipeline);
     std::invoke(drawn);
+}
+
+auto clip_to(CRhinoDisplayPipeline& pipeline, const ON_PlaneEquation& kept, std::invocable auto drawn) -> void {
+    draw_clipped(pipeline, Clipping::of(pipeline).with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()), std::move(drawn));
 }
 
 auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -> std::vector<bool>;

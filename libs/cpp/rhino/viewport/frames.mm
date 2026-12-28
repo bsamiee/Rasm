@@ -420,6 +420,16 @@ extern "C" rhino_status rhino_frame_draw_captured(CRhinoDisplayPipeline* pipelin
 
 // --- [CLIPPING]
 
+namespace {
+
+auto only(const Clipping& clipping, std::predicate<const ON_ClippingPlaneInfo&> auto kept) -> Clipping {
+    Clipping next{.enabled = clipping.enabled};
+    std::ranges::for_each(clipping.planes | std::views::filter(kept), [&next](const ON_ClippingPlaneInfo& plane) { next.planes.Append(plane); });
+    return next;
+}
+
+}
+
 auto Clipping::of(const CRhinoDisplayPipeline& pipeline) -> Clipping {
     return borrowed(pipeline.Engine())
         .transform([](const CRhinoDisplayEngine& engine) static { return Clipping{.planes = engine.ClippingPlanes(), .enabled = engine.UseClipPlanes() || engine.ClipPlaneCount() == 0}; })
@@ -437,10 +447,15 @@ auto Clipping::with(const ON_UUID& id, const ON_PlaneEquation& removed) const ->
 }
 
 auto Clipping::without(const ON_UUID& id) const -> Clipping {
-    Clipping next{.enabled = enabled};
-    std::ranges::for_each(
-        planes | std::views::filter([&id](const ON_ClippingPlaneInfo& plane) { return plane.m_plane_id != id; }), [&next](const ON_ClippingPlaneInfo& plane) { next.planes.Append(plane); });
-    return next;
+    return only(*this, [&id](const ON_ClippingPlaneInfo& plane) { return plane.m_plane_id != id; });
+}
+
+auto Clipping::cutting(const CRhinoObject& object) const -> Clipping {
+    return only(*this, [&object](const ON_ClippingPlaneInfo& plane) {
+        return borrowed(CRhinoClippingPlaneObject::Cast(CRhinoObject::FromId(object.DocumentRuntimeSerialNumber(), plane.m_plane_id)))
+            .transform([&object](const CRhinoClippingPlaneObject& held) { return held.ObjectParticipatesWithClippingPlane(&object); })
+            .value_or(true);
+    });
 }
 
 auto Clipping::apply(CRhinoDisplayPipeline& pipeline) const -> void {
@@ -449,6 +464,7 @@ auto Clipping::apply(CRhinoDisplayPipeline& pipeline) const -> void {
         engine.SetClippingPlanes(planes);
         pipeline.EnableClippingPlanes(enabled);
     });
+    std::ranges::for_each(borrowed(pipeline.m_pChannelAttrs), [this](CChannelAttributes& attributes) { attributes.m_ClippingPlanes = planes; });
 }
 
 auto Side::of(const rhino_view_side& side) -> std::expected<Side, values::Rhino_error> {
