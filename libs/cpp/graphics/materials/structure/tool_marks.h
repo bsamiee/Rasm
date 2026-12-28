@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -91,7 +92,10 @@ typedef struct material_tool_marks {
     float bridging PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length over which the tool stays straight, spanning shorter hollows and following longer ones, 0 reaching everywhere as acid does")
         USUAL(0.001F, 0.2F);
 #ifdef __METAL_VERSION__
-    auto over(const struct Worked_relief met, const struct Surface_location at, const uint32_t seed, const float film = 0.0F, const float sinking = 1.0F) const -> struct Worked_face;
+    auto over(const struct Worked_relief met, const struct Surface_location at, const uint32_t seed, const float film = 0.0F, const float sinking = 1.0F, const Pattern_period period = {}) const
+        -> struct Worked_face;
+
+    auto steps() const -> Pattern_steps;
 #endif
 } material_tool_marks;
 
@@ -103,11 +107,32 @@ ROWS(material_tool_marks);
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 
+struct Tool_frame {
+    metal::float2x2 stated MEANING("Takes a place on the tile to its place in the frame of the steps as stated");
+    int2 count MEANING("Times each step is taken before the tile comes round, 0 where it never does") = 0;
+
+    static auto fitted(const Pattern_steps steps, const Pattern_period period) -> Tool_frame {
+        const auto crossed = [&]() -> Tool_frame {
+            const Repeating_lattice tile = repeating(steps, period);
+            return {tile.stated, int2(int(shared_step(uint2(metal::abs(int2(tile.steps[0].x, tile.steps[1].x))))), tile.rows())};
+        };
+        const auto lined = [&]() -> Tool_frame {
+            const Repeating_lines lines = repeating_lines(steps.along.x, period, steps.angle);
+            return {lines.stated, int2(lines.count, 0)};
+        };
+        const bool closing = metal::any(period.length > 0.0F) && steps.along.x > 0.0F;
+        return !closing ? Tool_frame{metal::transpose(rotation(steps.angle))} : steps.up.y > 0.0F ? crossed() : lined();
+    }
+
+    static auto wrapped(const float index, const int count) -> int { return Repeating_lines{metal::float2x2(1.0F), count}.wrapped(int(index)); }
+};
+
 struct Tool_path {
     Strand_guide guide;
     Strand_guide trailing;
     Dual<2> level;
     uint key;
+    int2 cuts MEANING("Cuts of either set that differ before the tile comes round, 0 where they never do") = 0;
 };
 
 struct Edge_marks {
@@ -184,6 +209,28 @@ static inline auto undulating(const Strand_guide lay, const material_waviness wa
     return wave.amplitude > 0.0F ? undulating(lay, wave.wavelength, wave.stretch, field) * wave.amplitude : Dual<2>(0.0F);
 }
 
+[[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const float wavelength, const float stretch, const uint field, const Pattern_period period)
+    -> Dual<2> {
+    const float angle = stretch == 1.0F ? 0.0F : direction;
+    const auto repeated = [&] {
+        const Repeating_lattice tile = repeating(metal::float2x2(float2(wavelength * stretch, 0.0F), float2(0.0F, wavelength)), period, angle);
+        const metal::float2x2 axes = metal::transpose(tile.inverse);
+        const int2 taken = metal::abs(tile.steps[0]) + metal::abs(tile.steps[1]);
+        const int area = metal::abs(tile.steps[0].x * tile.steps[1].y - tile.steps[0].y * tile.steps[1].x);
+        const int2 columns = metal::abs(int2(tile.steps[0].x, tile.steps[1].x));
+        const int2 rows = metal::abs(int2(tile.steps[0].y, tile.steps[1].y));
+        const int2 alone = metal::any(taken == 0) ? taken : int2(0);
+        const int2 cells = area > 0 ? area / int2(shared_step(uint2(rows)), shared_step(uint2(columns))) : alone;
+        const Dual_vector<2, 2> point{{{plane_axis(at, axes[0]), plane_axis(at, axes[1])}}};
+        return gradient_noise(field)(placed(float2(0.0F), 1.0F).tiled(cells).moved(point));
+    };
+    return metal::any(period.length > 0.0F) ? repeated() : undulating(straight_guide(at, angle), wavelength, stretch, field);
+}
+
+[[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const material_waviness wave, const uint field, const Pattern_period period) -> Dual<2> {
+    return wave.amplitude > 0.0F ? undulating(at, direction, wave.wavelength, wave.stretch, field, period) * wave.amplitude : Dual<2>(0.0F);
+}
+
 static inline auto grain_width(const float mesh) -> float { return mesh > 0.0F ? 0.0427F * metal::powr(mesh, -1.222F) : 0.0F; }
 
 // --- [CONTACT]
@@ -215,20 +262,39 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
     return {at.point - heading * (turns * lay.repeat), at.dx, at.dy};
 }
 
-[[gnu::always_inline]] static inline auto tool_path(const material_lay lay, const Surface_location at, const uint field) -> Tool_path {
-    const Strand_guide feed = straight_guide(at, lay.direction);
-    const auto leaning = [&](const float2 middle, const uint key) -> Dual<2> {
-        const float4 draw = unit_draws(key, field, 0U, 1U);
-        const float2 heading = bearing(math_tau * draw.x);
-        return (plane_axis(at, heading) - metal::dot(middle, heading)) * (lay.tilt * metal::sqrt(draw.y));
+MEANING("Steps the cuts, lanes or spots of a tool come round at. A set of cuts alone steps across the lay, in a frame a quarter turn from it")
+
+static inline auto tool_steps(const material_cut cut, const material_lay lay) -> Pattern_steps {
+    const float set = cut.feed * float(metal::max(cut.teeth, 1U));
+    const float lane = lay.sweep > 0.0F ? lay.pitch : 0.0F;
+    const auto crossed = [&]() -> Pattern_steps {
+        const float2 half_angle = bearing(0.5F * cut.crossing);
+        const float2 side = 0.5F * set / half_angle.yx;
+        return {side, float2(-side.x, side.y), lay.direction};
     };
+    const auto single = [&](const float step) -> Pattern_steps { return {float2(step, 0.0F), float2(0.0F), lay.direction + M_PI_2_F}; };
+    const auto arced = [&]() -> Pattern_steps { return set > 0.0F ? Pattern_steps{float2(set, 0.0F), float2(0.0F, lane), lay.direction} : single(lane); };
+    const auto ruled = [&]() -> Pattern_steps { return set * cut.crossing > 0.0F ? crossed() : single(set); };
+    return lay.spot > 0.0F ? Pattern_steps{float2(lay.pitch, 0.0F), float2(0.0F, lay.pitch), 0.0F} : lay.sweep > 0.0F ? arced() : ruled();
+}
+
+inline auto material_tool_marks::steps() const -> Pattern_steps { return share > 0.0F ? tool_steps(cut, lay) : Pattern_steps{}; }
+
+[[gnu::always_inline]] static inline auto tool_path(const material_lay lay, const Surface_location at, const uint field, const Pattern_period period = {}, const material_cut cut = {}) -> Tool_path {
+    const auto leaning = [&](const Surface_location own, const uint key) -> Dual<2> {
+        const float4 draw = unit_draws(key, field, 0U, 1U);
+        return lay.tilt > 0.0F ? plane_axis(own, bearing(math_tau * draw.x)) * (lay.tilt * metal::sqrt(draw.y)) : Dual<2>();
+    };
+    const auto beside = [](const Surface_location from, const float2 middle) -> Surface_location { return {from.point - float3(middle, 0.0F), from.dx, from.dy, from.curvature}; };
     const auto spotted = [&]() -> Tool_path {
         constexpr uint widest = 2U * (material_spot_overlap + 1U) + 1U;
-        const float2 origin = metal::floor((at.point.xy - lay.center) / lay.pitch);
-        const float radius = metal::min(lay.spot, float(material_spot_overlap) * lay.pitch);
-        const uint side = 2U * Steps<material_spot_overlap + 1>(metal::ceil(radius / lay.pitch + lay.wander)).count + 1U;
-        const auto key = [&](const float2 cell) { return pcg(uint3(as_type<uint2>(int2(cell)), field)); };
-        const auto middle = [&](const float2 cell) { return lay.center + lay.pitch * (cell + 0.5F + (lay.wander > 0.0F ? lay.wander * (2.0F * unit_draws(key(cell)).yz - 1.0F) : float2(0.0F))); };
+        const Lattice_repeat repeat = Lattice_repeat::fitted(period, float2(lay.pitch));
+        const float least = metal::min(repeat.pitch.x, repeat.pitch.y);
+        const float2 origin = metal::floor((at.point.xy - lay.center) / repeat.pitch);
+        const float radius = metal::min(lay.spot, float(material_spot_overlap) * least);
+        const uint side = 2U * Steps<material_spot_overlap + 1>(metal::ceil(radius / least + lay.wander)).count + 1U;
+        const auto key = [&](const float2 cell) { return pcg(uint3(as_type<uint2>(int2(repeat.wrapped(cell))), field)); };
+        const auto middle = [&](const float2 cell) { return lay.center + repeat.pitch * (cell + 0.5F + (lay.wander > 0.0F ? lay.wander * (2.0F * unit_draws(key(cell)).yz - 1.0F) : float2(0.0F))); };
         const float2 top = fold(
             Steps<widest * widest>(side * side),
             float2(-INFINITY),
@@ -241,24 +307,32 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
         const float2 center = middle(cell);
         const uint own = key(cell).x;
         const Strand_guide turning = round_guide(at, center);
-        return {turning, turning, lay.tilt > 0.0F ? leaning(center, own) : Dual<2>(), own};
-    };
-    const auto laned = [&]() -> Tool_path {
-        const float lane = lay.pitch > 0.0F ? metal::floor(feed.across.value / lay.pitch) : 0.0F;
-        const uint key = branch(field, as_type<uint>(int(lane)));
-        const float2 heading = bearing(lay.direction);
-        const float2 middle = lay.sweep * unit_draws(key).x * heading + lay.pitch * (lane + 0.5F) * float2(-heading.y, heading.x);
-        const Surface_location local{at.point - float3(middle, 0.0F), at.dx, at.dy};
-        return {arc_guide(local, lay.direction - M_PI_2_F, lay.sweep), arc_guide(local, lay.direction + M_PI_2_F, lay.sweep), lay.tilt > 0.0F ? leaning(middle, key) : Dual<2>(), key};
+        return {turning, turning, leaning(beside(at, center), own), own};
     };
     const auto turned = [&]() -> Tool_path {
         const Strand_guide turning = round_guide(at, lay.center);
         return {turning, turning, Dual<2>(0.0F), field};
     };
-    const Tool_path path = lay.spot > 0.0F ? (lay.pitch > 0.0F ? spotted() : turned()) : lay.sweep > 0.0F ? laned() : Tool_path{feed, feed, Dual<2>(0.0F), field};
+    const auto led = [&]() -> Tool_path {
+        const Pattern_steps steps = tool_steps(cut, lay);
+        const Tool_frame frame = Tool_frame::fitted(steps, period);
+        const metal::float2x2 axes = metal::transpose(frame.stated);
+        const Dual<2> first = plane_axis(at, axes[0]);
+        const Dual<2> second = plane_axis(at, axes[1]);
+        const Strand_guide feed = steps.angle == lay.direction ? Strand_guide{first, second, false} : Strand_guide{-second, first, false};
+        const int2 cuts = int(metal::max(cut.teeth, 1U)) * (steps.up.x < 0.0F ? frame.count : frame.count.xx);
+        const auto laned = [&]() -> Tool_path {
+            const float lane = lay.pitch > 0.0F ? metal::floor(feed.across.value / lay.pitch) : 0.0F;
+            const uint key = branch(field, as_type<uint>(Tool_frame::wrapped(lane, cut.feed > 0.0F ? frame.count.y : frame.count.x)));
+            const Surface_location local = beside(feed.location(), float2(lay.sweep * unit_draws(key).x, lay.pitch * (lane + 0.5F)));
+            return {arc_guide(local, -M_PI_2_F, lay.sweep), arc_guide(local, M_PI_2_F, lay.sweep), leaning(local, key), key, cuts};
+        };
+        return lay.sweep > 0.0F ? laned() : Tool_path{feed, feed, Dual<2>(0.0F), field, cuts};
+    };
+    const Tool_path path = lay.spot > 0.0F ? (lay.pitch > 0.0F ? spotted() : turned()) : led();
     const auto strayed = [&]() -> Tool_path {
-        const Dual<2> stray = undulating(feed, lay.waver, branch(path.key, 2U));
-        return {path.guide.steered(stray), path.trailing.steered(stray), path.level, path.key};
+        const Dual<2> stray = undulating(at, lay.direction, lay.waver, branch(path.key, 2U), period);
+        return {path.guide.steered(stray), path.trailing.steered(stray), path.level, path.key, path.cuts};
     };
     return lay.waver.amplitude > 0.0F ? strayed() : path;
 }
@@ -279,7 +353,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
     const float tip = cut.tip();
     const float ridge = cut.ridge();
     const uint sets = cut.crossing > 0.0F ? 2U : 1U;
-    const float teeth = float(metal::min(cut.teeth, uint(material_cutter_teeth)));
+    const uint teeth = metal::min(cut.teeth, uint(material_cutter_teeth));
     const auto guide_of = [&](const uint set) -> Strand_guide {
         const auto turned = rotation(float(sets - 1U) * (float(set) - 0.5F) * cut.crossing);
         const Strand_guide lead = path.guide;
@@ -291,13 +365,14 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
         const uint set = index / (3U * runs);
         const Strand_guide guide = guide_of(set);
         const float line = metal::floor(guide.across.value / cut.feed) + float(index / runs % 3U) - 1.0F;
-        const uint own = as_type<uint>(int(line));
+        const int whole = Tool_frame::wrapped(line, set == 1U ? path.cuts.y : path.cuts.x);
+        const uint own = as_type<uint>(whole);
         const Dual<2> side = guide.across - (line + 0.5F) * cut.feed;
         const auto edged = [&](const Dual<2> beside) { return (sqrt(squared(beside) + tip * tip) - tip) * cut.flank; };
         const auto toothed = [&] {
-            const auto turned = [&](const float count) { return count > 0.0F ? line - count * metal::floor(line / count) : line; };
-            const float runout = cut.runout > 0.0F ? cut.runout * unit_draws(as_type<uint>(int(turned(teeth))), set, path.key).x : 0.0F;
-            return edged(side) + (runout - (cut.interval > 0U && turned(float(cut.interval)) < 0.5F ? cut.proud : 0.0F));
+            const auto turned = [&](const uint count) { return Tool_frame::wrapped(float(whole), int(count)); };
+            const float runout = cut.runout > 0.0F ? cut.runout * unit_draws(as_type<uint>(turned(teeth)), set, path.key).x : 0.0F;
+            return edged(side) + (runout - (cut.interval > 0U && turned(cut.interval) == 0 ? cut.proud : 0.0F));
         };
         const auto stroked = [&] {
             const Dual<2> run = guide.along / cut.stroke + unit_draws(own, set, path.key, 1U).x;
@@ -440,12 +515,13 @@ inline auto material_scratch_pattern::scored() const -> material_strands {
 
 // --- [PASSES]
 
-[[gnu::always_inline]] inline auto material_tool_marks::over(const Worked_relief met, const Surface_location at, const uint seed, const float film, const float sinking) const -> Worked_face {
+[[gnu::always_inline]] inline auto material_tool_marks::over(
+    const Worked_relief met, const Surface_location at, const uint seed, const float film, const float sinking, const Pattern_period period) const -> Worked_face {
     constexpr float finest = 1.0e-7F;
     const bool cutting = cut.feed > 0.0F;
     const bool grinding = grit.active();
     const bool leaning = lay.tilt > 0.0F && (lay.spot > 0.0F ? lay.pitch > 0.0F : lay.sweep > 0.0F);
-    const Tool_path path = cutting || grinding || leaning ? tool_path(lay, at, seed) : Tool_path{.key = seed};
+    const Tool_path path = cutting || grinding || leaning ? tool_path(lay, at, seed, period, cut) : Tool_path{.key = seed};
     const auto returning = with<&material_scratch_pattern::grooves>(grit, with<&material_strands::repeat>(grit.grooves, metal::max(lay.repeat, grit.grooves.repeat)));
     const material_strands scoring = grit.scored();
     const float ridge = cutting ? cut.ridge() + cut.runout : 0.0F;

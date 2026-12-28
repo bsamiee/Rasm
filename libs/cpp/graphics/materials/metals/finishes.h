@@ -23,8 +23,10 @@ typedef struct ROLE(finish, 0.1F) material_metal_finish {
     float etch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grain relief the pass leaves open, 0 smearing the grains under");
     uint32_t seed SEED("Draw of the pass");
 #ifdef __METAL_VERSION__
-    auto over(const struct Finished_face met, const struct Surface_location at, const float film) const -> struct Finished_face;
+    auto over(const struct Finished_face met, const struct Surface_location at, const float film, const Pattern_period period) const -> struct Finished_face;
     auto through(const struct Surface_state coated, const struct Surface_state ground, const float thickness) const -> struct Surface_state;
+
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{tool.steps()}}; }
 #endif
     STAGE
 } material_metal_finish;
@@ -42,7 +44,9 @@ typedef struct ROLE(finish, 0.1F) material_parting_line {
 #ifdef __METAL_VERSION__
     auto rise() const -> float { return width > 0.0F ? height : 0.0F; }
 
-    auto flash(const struct Surface_location at) const -> Dual<2>;
+    auto flash(const struct Surface_location at, const Pattern_period period) const -> Dual<2>;
+
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{Pattern_steps{float2(rise() > 0.0F ? pitch : 0.0F, 0.0F), float2(0.0F), direction + M_PI_2_F}}}; }
 #endif
     STAGE
 } material_parting_line;
@@ -114,7 +118,7 @@ struct Worked_metal {
 
 // --- [PASS]
 
-[[gnu::always_inline]] inline auto material_metal_finish::over(const Finished_face met, const Surface_location at, const float film) const -> Finished_face {
+[[gnu::always_inline]] inline auto material_metal_finish::over(const Finished_face met, const Surface_location at, const float film, const Pattern_period period) const -> Finished_face {
     struct Striking {
         float depth = 0.0F;
         float size = 0.0F;
@@ -124,7 +128,7 @@ struct Worked_metal {
 
     constexpr float finest = 1.0e-7F;
     constexpr float patch_stretch = 3.0F;
-    const Worked_face contact = tool.over(met.relief, at, seed, film);
+    const Worked_face contact = tool.over(met.relief, at, seed, film, 1.0F, period);
     const Striking blows = fold(Steps<material_mark_causes>(dents.count), Striking{}, [&](const uint index, const Striking held) -> Striking {
         const device material_marks& cause = dents.first[index];
         const float narrowing = metal::exp2(cause.stretch);
@@ -148,7 +152,7 @@ struct Worked_metal {
 
     const auto mottled = [&] {
         const float stretch = metal::mix(1.0F, patch_stretch, tool.grit.alignment() * metal::abs(metal::cos(tool.grit.grooves.crossing)));
-        const Dual<2> patches = undulating(straight_guide(at, tool.lay.direction + tool.grit.grooves.orientation), mottle_size, stretch, branch(seed, 16U)) * mottle;
+        const Dual<2> patches = undulating(at, tool.lay.direction + tool.grit.grooves.orientation, mottle_size, stretch, branch(seed, 16U), period) * mottle;
         return metal::saturate(roughness * metal::exp2(patches.value + 2.0F * M_LN2_F * patches.variance));
     };
     const float smooth = mottle > 0.0F && mottle_size > 0.0F ? mottled() : roughness;
@@ -172,7 +176,7 @@ struct Worked_metal {
         .relief = contact.relief.marked(bare, 0.0F, blows.raised * tool.share, blows.depth * tool.share, blows.size),
         .form = fold(Steps<material_rows_limit>(waves.count),
             met.form,
-            [&](const uint index, const Dual<2> sum) { return sum + undulating(straight_guide(at, tool.lay.direction), waves.first[index], branch(seed, 32U + index)); }),
+            [&](const uint index, const Dual<2> sum) { return sum + undulating(at, tool.lay.direction, waves.first[index], branch(seed, 32U + index), period); }),
         .metal = met.metal,
         .bare = met.bare,
         .conductor = mix(met.conductor, met.bare.mapped([&](const float4 band) { return metal::powr(band, deepening); }), area),
@@ -189,11 +193,11 @@ struct Worked_metal {
 
 inline auto material_metal_finish::operator()(const Surface_state held) const -> Surface_state {
     const float grain = held.surface.roughness * held.surface.roughness * held.surface.conductor.a;
-    return tool.share > 0.0F ? over(Finished_face::of(held, grain), held.stock, held.surface.film_thickness * 1.0e-6F).applied(held) : held;
+    return tool.share > 0.0F ? over(Finished_face::of(held, grain), held.stock, held.surface.film_thickness * 1.0e-6F, held.period).applied(held) : held;
 }
 
 [[gnu::always_inline]] inline auto material_metal_finish::through(const Surface_state coated, const Surface_state ground, const float thickness) const -> Surface_state {
-    const Finished_face made = over(Finished_face::of(ground.with<&Surface_state::recess>(Dual<2>()), 0.0F), coated.stock, thickness);
+    const Finished_face made = over(Finished_face::of(ground.with<&Surface_state::recess>(Dual<2>()), 0.0F), coated.stock, thickness, coated.period);
     const float dulled = 1.0F - made.untouched;
     const float opened = 1.0F - made.intact;
     const auto dull = [&](const float held) { return mixed_roughness(held, metal::max(held, roughness), dulled); };
@@ -208,17 +212,17 @@ inline auto material_metal_finish::operator()(const Surface_state held) const ->
 
 // --- [PARTING_LINE]
 
-inline auto material_parting_line::flash(const Surface_location at) const -> Dual<2> {
+inline auto material_parting_line::flash(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto flashed = [&] {
-        const Strand_guide line = straight_guide(at, direction);
-        const Dual<2> across = line.across - offset + undulating(Strand_guide{line.across, line.along, false}, waver, seed);
+        const Dual<2> beside = plane_axis(at, metal::transpose(Tool_frame::fitted(spacings()[0], period).stated)[0]);
+        const Dual<2> across = beside - offset + undulating(at, direction + M_PI_2_F, waver, seed, period);
         return Crease_profile{.width = 0.5F * width, .repeat = pitch}(across)*height;
     };
     return rise() > 0.0F ? flashed() : Dual<2>();
 }
 
 inline auto material_parting_line::operator()(const Surface_state held) const -> Surface_state {
-    const Dual<2> standing = flash(held.stock);
+    const Dual<2> standing = flash(held.stock, held.period);
     return held.with<&Surface_state::recess>(held.recess + (rise() - standing)).raised(standing);
 }
 
@@ -227,11 +231,11 @@ inline auto material_parting_line::operator()(const Surface_state held) const ->
 [[gnu::always_inline]] inline auto material_finish::worked(const Surface_state held, const float grain) const -> Worked_metal {
     const float film = held.surface.film_thickness * 1.0e-6F;
     const Finished_face met = Finished_face::of(held, grain);
-    const Dual<2> cast = met.relief.height + parting.flash(held.stock).without_unresolved_variance();
+    const Dual<2> cast = met.relief.height + parting.flash(held.stock, held.period).without_unresolved_variance();
     const Finished_face stock = with<&Finished_face::relief>(met, met.relief.marked(cast, 0.0F, parting.rise(), parting.rise(), parting.width));
     const Finished_face made = fold(Steps<material_rows_limit>(passes.count), stock, [&](const uint index, const Finished_face before) -> Finished_face {
         const material_metal_finish pass = passes.first[index];
-        return pass.tool.share > 0.0F ? pass.over(before, held.stock, film) : before;
+        return pass.tool.share > 0.0F ? pass.over(before, held.stock, film, held.period) : before;
     });
     return {made.applied(held), made.open};
 }
