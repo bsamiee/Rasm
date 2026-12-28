@@ -14,7 +14,7 @@
         },
         "satin_copper": {
             "synonyms": ["brushed copper"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, fitted to 0.67",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "copper" },
@@ -92,7 +92,7 @@
         },
         "satin_bronze": {
             "synonyms": ["brushed bronze"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, fitted to 0.67",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "bronze" },
@@ -105,7 +105,7 @@
         },
         "cast_bronze": {
             "synonyms": ["gunmetal casting"],
-            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Fitted to 16",
+            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "bronze" },
@@ -117,7 +117,7 @@
         },
         "hairline_steel": {
             "synonyms": ["No. 4 long grain", "HL stainless"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Fitted to 0.33",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Simulated at 0.33",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "stainless_steel" },
@@ -139,7 +139,7 @@
         },
         "satin_steel": {
             "synonyms": ["brushed stainless", "No. 4 stainless"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, fitted to 0.67",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "stainless_steel" },
@@ -175,7 +175,7 @@
         },
         "grit_blasted_steel": {
             "synonyms": ["sandblasted steel", "Sa 2 1/2 steel"],
-            "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Fitted to 60",
+            "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -213,7 +213,7 @@
         },
         "rolled_steel": {
             "synonyms": ["mill finish steel", "2B stainless"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Fitted to 0.17",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "ferritic_steel" },
@@ -225,7 +225,7 @@
         },
         "cast_iron": {
             "synonyms": ["sand-cast iron", "gray iron"],
-            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Fitted to 16",
+            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "iron" },
@@ -236,7 +236,7 @@
         },
         "milled_aluminum": {
             "synonyms": ["face-milled aluminum"],
-            "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, fitted to 1.2 with the runout",
+            "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, simulated at 1.3 with the runout",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "aluminum" },
@@ -254,7 +254,7 @@
         },
         "rolled_aluminum": {
             "synonyms": ["mill finish aluminum"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Fitted to 0.17",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "aluminum" },
@@ -276,7 +276,7 @@
         },
         "satin_nickel": {
             "synonyms": ["brushed nickel"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, fitted to 0.67",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "nickel" },
@@ -302,7 +302,7 @@
         },
         "anodized_titanium": {
             "synonyms": ["blue titanium"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, fitted to 0.67",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "titanium" },
@@ -322,9 +322,26 @@
                 { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 }
             ]
         },
+        "planished_gold": {
+            "synonyms": ["smoothed gold", "raised gold vessel"],
+            "source": "Cleveland Museum of Art 2015.7, a gold beaker of Peru, 900 to 1100: no mark of the hammer on its plain rim, and slow waves in the wall. Sizes assumed",
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_alloy", "base": "gold" },
+                {
+                    "stage": "material_metal_finish",
+                    "base": "hammer",
+                    "waves": [{ "amplitude": 0.0002, "wavelength": 0.025, "stretch": 1.0 }],
+                    "dents": [{ "name": "blows", "size": 0.014, "depth": 0.004 }],
+                    "seed": 390,
+                    "name": "hammer"
+                },
+                { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 7e-5, "bridging": 0.1 }, "seed": 391, "name": "buff" }
+            ]
+        },
         "satin_silver": {
             "synonyms": ["brushed silver"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, fitted to 0.67",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "silver" },
@@ -344,7 +361,7 @@
         },
         "rolled_zinc": {
             "synonyms": ["mill finish zinc", "bright zinc sheet"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Fitted to 0.17",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "zinc" },
@@ -366,7 +383,7 @@
         },
         "red_anodized_aluminum": {
             "synonyms": ["red anodizing"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, fitted to 0.67",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "aluminum" },
@@ -377,7 +394,7 @@
         },
         "gold_anodized_aluminum": {
             "synonyms": ["champagne anodizing"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Fitted to 0.33",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Simulated at 0.33",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "aluminum" },
@@ -388,7 +405,7 @@
         },
         "enameled_steel": {
             "synonyms": ["porcelain enamel", "vitreous enamel"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Fitted to 0.17",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -398,7 +415,7 @@
         },
         "hot_rolled_steel": {
             "synonyms": ["mill scale steel", "black iron"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Fitted to 0.17",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -429,7 +446,7 @@
         },
         "cherry_red_steel": {
             "synonyms": ["red-hot steel"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Fitted to 0.17",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -440,7 +457,7 @@
         },
         "scratched_red_enamel": {
             "synonyms": ["chipped red paint"],
-            "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Fitted to 60",
+            "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -451,7 +468,7 @@
         },
         "scuffed_blue_plate": {
             "synonyms": ["scuffed painted steel"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Fitted to 0.17",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -481,7 +498,7 @@
         },
         "weld_tinted_stainless": {
             "synonyms": ["heat-affected stainless"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, fitted to 0.67",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "stainless_steel" },
@@ -492,7 +509,7 @@
         },
         "ground_hot_rolled_steel": {
             "synonyms": ["ground mill scale"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Fitted to 0.17",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -589,7 +606,7 @@
         },
         "bright_annealed_steel": {
             "synonyms": ["BA stainless", "2R stainless"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2R cold rolled and bright annealed, Ra 0.05 to 0.1 um. Fitted to 0.07",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2R cold rolled and bright annealed, Ra 0.05 to 0.1 um. Simulated at 0.07",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "stainless_steel" },
@@ -611,7 +628,7 @@
         },
         "honed_steel": {
             "synonyms": ["plateau-honed cylinder"],
-            "source": "ASME B46.1, honing with a cross hatch, Ra 0.05 to 0.4 um. A plateau hone, fitted to 0.25",
+            "source": "ASME B46.1, honing with a cross hatch, Ra 0.05 to 0.4 um. A plateau hone, simulated at 0.28",
             "width": 0.05,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -621,7 +638,7 @@
         },
         "rotary_ground_steel": {
             "synonyms": ["Blanchard ground steel"],
-            "source": "ASME B46.1, grinding, Ra 0.1 to 1.6 um. A segmented wheel crossing back over its own arcs, fitted to 0.37",
+            "source": "ASME B46.1, grinding, Ra 0.1 to 1.6 um. A segmented wheel crossing back over its own arcs, simulated at 0.36",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -631,7 +648,7 @@
         },
         "shot_peened_steel": {
             "synonyms": ["peened steel"],
-            "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Fitted to 4",
+            "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8",
             "width": 0.05,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
