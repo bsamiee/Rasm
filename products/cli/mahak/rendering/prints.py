@@ -16,8 +16,8 @@ from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.subjects.designs import Design
 from rasm.mahak.subjects.sources import Provenance, Route
-from rasm.rasters.color.processors import REC709_SCENE, space_processor
-from rasm.rasters.files.images import ImageFile, read_file
+from rasm.rasters.color.processors import REC709_SCENE
+from rasm.rasters.files.images import read_file
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.fields import Finite, Name, Positive
 from rasm.records.hashes import content_hash, file_hash
@@ -53,11 +53,8 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
     def read(self, path: Path, /) -> Outcome[NDArray[numpy.float16]]:
         """Reads it as four channels, one to be printed as linear Rec.709 over its coverage."""
         config = PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
-
-        def linear(image: ImageFile, /) -> Outcome[ImageFile]:
-            return space_processor(config, image.colorspace, REC709_SCENE).map(lambda convert: image.transformed(convert, REC709_SCENE))
-
-        return read_file(path, config).bind(linear if self.role == "picture" else Ok).map(lambda image: image.rgba().astype(numpy.float16))
+        light = read_file(path, config).bind(lambda image: image.converted(config, REC709_SCENE) if self.role == "picture" else Ok(image))
+        return light.map(lambda image: image.rgba().astype(numpy.float16))
 
 
 class Sheet(msgspec.Struct, frozen=True, kw_only=True):

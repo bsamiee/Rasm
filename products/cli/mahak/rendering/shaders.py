@@ -145,7 +145,7 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
         case _ if strangers:
             return Error(Fault.of(Reason.ABSENT, "the material library", member=f"stage {', '.join(sorted(strangers))}"))
         case _:
-            folders = sorted({unit.parent for unit, held in listed.items() if held & records.keys()})
+            folders = sorted({source.materials / "fields", *(unit.parent for unit, held in listed.items() if held & records.keys())})
     with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
         own = Path(scratch)
         shutil.copy(Path(__file__).with_name("plate.cpp"), own)
