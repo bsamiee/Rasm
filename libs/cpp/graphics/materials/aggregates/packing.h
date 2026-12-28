@@ -214,8 +214,11 @@ typedef struct SUBJECT(relief) material_exposure {
         "Share of the particles a break runs around, each whole on the side that holds its middle and a socket on the other. 0 cuts all of them, as a saw, a grind and strong paste do")
         USUAL(0.0F, 0.9F);
     float residue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a particle that keeps a film of the binder where water or a break bared it, which wear clears") USUAL(0.0F, 0.9F);
-    float proud PARAMETER(
-        parameter_unit_one, 0.0F, 1.0F, "How far the tops of the particles stand at heights of their own, as in a bed nothing pressed, the finer ones down in the gaps the recess leaves open. 0 where a form, a roller or feet set them in one plane");
+    float proud PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "How far the tops of the particles stand at heights of their own, as in a bed nothing pressed, the finer ones down in the gaps the recess leaves open. 0 where a form, a roller or feet set "
+        "them in one plane");
 #ifdef __METAL_VERSION__
     auto section(const Surface_location form) const -> Surface_location { return form.moved(form.normal(), -cut); }
 #endif
@@ -330,7 +333,8 @@ private:
     static constexpr constant metal::float3x3 rising = metal::float3x3(float3(0.525731112F, 0.0F, 0.850650808F), float3(0.850650808F, 0.525731112F, 0.0F), float3(0.0F, 0.850650808F, 0.525731112F));
     static constexpr constant metal::float3x3 falling =
         metal::float3x3(float3(-0.525731112F, 0.0F, 0.850650808F), float3(0.850650808F, -0.525731112F, 0.0F), float3(0.0F, 0.850650808F, -0.525731112F));
-    static constexpr constant uint most_visits MEANING("Steps after which the search of one size ends whatever it met, past what any mix asks for. It goes from the top down, so the deepest are left out") = 2048U;
+    static constexpr constant uint most_visits
+        MEANING("Steps after which the search of one size ends whatever it met, past what any mix asks for. It goes from the top down, so the deepest are left out") = 2048U;
     static constexpr constant float seat_depth MEANING("Depth over half its width a particle beds into the one that holds it") = 0.15F;
     static constexpr constant float crowding MEANING("Most of a volume particles fill") = 0.9F;
 
@@ -748,7 +752,8 @@ struct material_packing::Window {
     }
 
     template <typename State, typename Rich, typename Sight, typename Step>
-    MEANING("Those a column meets, one layer of cells after another from the top down to the depth still in sight past what was met") auto through(const material_packing& stock, const State initial, const Rich rich, const Sight sight, const Step step) const -> State;
+    MEANING("Those a column meets, one layer of cells after another from the top down to the depth still in sight past what was met") auto through(
+        const material_packing& stock, const State initial, const Rich rich, const Sight sight, const Step step) const -> State;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -1188,9 +1193,7 @@ template <typename Rich, typename... Around>
         const auto ranked = [&](const Pair& so, const Site site, const Shape& form) { return summit(site, form) < -sight(so) ? so : intersected(so, site, form); };
         const auto searched = [&] {
             const float sunk = sinking(grains.sizes);
-            const Window window{
-                grains, normal, base, lattice_at(cut.point, 1.0F / grains.pitch), cut, removed.value - metal::max(sunk, 0.0F), metal::max(-sunk, 0.0F), beside, exposure.proud
-            };
+            const Window window{grains, normal, base, lattice_at(cut.point, 1.0F / grains.pitch), cut, removed.value - metal::max(sunk, 0.0F), metal::max(-sunk, 0.0F), beside, exposure.proud};
             const Pair made = window.through(bed, Pair{}, [&](const Surface_location there) { return rich(there) * (1.0F / richest); }, sight, ranked);
             const Seen candidate{made.first, made.runner_up, held.first, support};
             const Seen adjacent{made.runner_up, made.first, held.first, support};
