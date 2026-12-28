@@ -639,13 +639,13 @@ struct material_packing::Particle {
 
 struct material_packing::Shape {
     metal::float3x3 frame;
+    metal::float3x3 turned MEANING("Axes its faces are cut along, in that frame");
+    metal::float3x4 facets MEANING("How much nearer the middle each face was cut");
     float3 radii;
     float exponent;
     float swell;
     float extent;
-    float height;
-    float3 turn;
-    uint3 chances;
+    float height MEANING("Of its highest point over its middle, along the normal it was shaped for");
 
     static auto oriented(const float3 draw, const float alignment) -> metal::float3x3 {
         const float side = 2.0F * draw.x - 1.0F;
@@ -657,19 +657,14 @@ struct material_packing::Shape {
         return metal::float3x3(aside * turn.x + across * turn.y, across * turn.x - aside * turn.y, pole);
     }
 
-    auto formed(const Site site, const material_particle_shape outline) const -> Particle {
-        const auto span = [&](const uint depths, const uint draws) {
-            const float4 cut = outline.facets + outline.facets_spread * (2.0F * metal::unpack_unorm4x8_to_float(depths) - 1.0F);
-            const float4 chosen = metal::select(float4(0.0F), cut, metal::unpack_unorm4x8_to_float(draws) < outline.breakage);
-            return 1.0F / metal::clamp(1.0F - chosen, 0.01F, 1.0F);
-        };
-        const auto cuts = [&] { return metal::float3x4(span(site.depths.x, chances.x), span(site.depths.y, chances.y), span(site.depths.z, chances.z)); };
-        const metal::float3x4 facets = outline.breakage > 0.0F ? cuts() : metal::float3x4(float4(1.0F), float4(1.0F), float4(1.0F));
+    MEANING("Farthest its whole body reaches along a way, none of its faces cut") auto reach(const float3 way) const -> float { return extent * metal::length(radii * (way * frame)); }
+
+    auto formed(const Site site) const -> Particle {
         const float3 scale = 1.0F / (radii * swell);
         const metal::float3x3 axes(frame[0] * scale.x, frame[1] * scale.y, frame[2] * scale.z);
         const float4 high = metal::max3(facets[0], facets[1], facets[2]);
         const float steepest = scale.z * metal::powr(3.0F, 1.0F / exponent) * metal::max(metal::max(high.x, high.y), metal::max(high.z, high.w));
-        return {metal::transpose(axes * oriented(turn, 0.0F)), site.center, metal::transpose(facets), exponent, extent / swell, steepest};
+        return {metal::transpose(axes * turned), site.center, metal::transpose(facets), exponent, extent / swell, steepest};
     }
 };
 
@@ -777,16 +772,43 @@ struct material_packing::Window {
 
 // --- [SHAPE]
 
-inline auto material_packing::shaped(const Site site, const float3 normal) const -> Shape {
+[[gnu::always_inline]] inline auto material_packing::shaped(const Site site, const float3 normal) const -> Shape {
+    constexpr float beside = 0.4472136F;
     const uint4 chances = pcg(site.depths + 1U);
     const float4 form = unit_draws(pcg(site.depths));
     const float3 drawn = shape.proportions(float3(form.xy, unit_draws(chances).w));
-    const float3 radii = site.breadth * float3(1.0F / drawn.x, 1.0F, drawn.y);
-    const metal::float3x3 frame = Shape::oriented(site.lean, site.alignment);
+    const auto span = [&](const uint depths, const uint draws) {
+        const float4 cut = shape.facets + shape.facets_spread * (2.0F * metal::unpack_unorm4x8_to_float(depths) - 1.0F);
+        const float4 chosen = metal::select(float4(0.0F), cut, metal::unpack_unorm4x8_to_float(draws) < shape.breakage);
+        return 1.0F / metal::clamp(1.0F - chosen, 0.01F, 1.0F);
+    };
+    const auto cuts = [&] { return metal::float3x4(span(site.depths.x, chances.x), span(site.depths.y, chances.y), span(site.depths.z, chances.z)); };
     const float exponent = corner_exponent(drawn.z);
     const float swell = facet_growth() * facet_swell(exponent);
-    const float extent = swell * facet_extent(exponent);
-    return {frame, radii, exponent, swell, extent, extent * metal::length(radii * (normal * frame)), form.zwx, chances.xyz};
+    const Shape whole{
+        .frame = Shape::oriented(site.lean, site.alignment),
+        .turned = Shape::oriented(form.zwx, 0.0F),
+        .facets = shape.breakage > 0.0F ? cuts() : metal::float3x4(float4(1.0F), float4(1.0F), float4(1.0F)),
+        .radii = site.breadth * float3(1.0F / drawn.x, 1.0F, drawn.y),
+        .exponent = exponent,
+        .swell = swell,
+        .extent = swell * facet_extent(exponent),
+        .height = 0.0F
+    };
+
+    const metal::float3x3 facing = Particle::components((whole.radii * swell * (normal * whole.frame)) * whole.turned);
+    const metal::float4x3 planes = metal::transpose(whole.facets);
+    const float3 rises = metal::abs(facing[1]);
+    const float3 falls = metal::abs(facing[2]);
+    const auto greatest = [](const float3 held) { return metal::max3(held.x, held.y, held.z); };
+    const auto total = [](const float3 held) { return held.x + held.y + held.z; };
+    const auto pair = [&](const float3 held) { return total(held) - metal::min3(held.x, held.y, held.z); };
+    const float nearest = metal::max(metal::max(total(rises), total(falls)), metal::max(pair(rises) + greatest(falls), greatest(rises) + pair(falls)));
+    const float shared = nearest * beside / (1.0F + 2.0F * beside);
+    const float3 up = metal::max(rises - shared, 0.0F) / metal::select(planes[0], planes[1], facing[1] > 0.0F);
+    const float3 down = metal::max(falls - shared, 0.0F) / metal::select(planes[2], planes[3], facing[2] > 0.0F);
+    const float corner = (total(up) + total(down)) / (1.0F - beside);
+    return with<&Shape::height>(whole, metal::min(whole.reach(normal), corner));
 }
 
 // --- [GRADES]
@@ -928,7 +950,7 @@ template <typename State, typename Rich, typename Sight, typename Step>
                     const auto touching = [&](const Site site, const float slack) {
                         const float3 delta = offset(site.center, 0.0F, open);
                         const float distance = metal::length_squared(delta);
-                        return distance <= form.extent * metal::length(form.radii * (delta * form.frame)) + metal::sqrt(distance) * slack;
+                        return distance <= form.reach(delta) + metal::sqrt(distance) * slack;
                     };
                     const auto settled = [&] {
                         const Site site = rested(grade.strayed > 0.0F ? yielded(cell, center, size, limit) : center);
@@ -1051,13 +1073,10 @@ template <typename Rich, typename... Around>
     const float shadow = metal::sqrt(metal::mix(thin * broad, slender, upright));
     const float leaning = tall * tall / shadow;
     const float outlined = 1.5F * shadow * usual.x / usual.y;
-    const float exponent = corner_exponent(usual.z);
-    const float slack = 0.5F * tall * metal::max(facet_growth() * facet_swell(exponent) * facet_extent(exponent) - 1.0F, 0.0F);
 
     const float spread = metal::max(exposure.proud, 0.01F);
     const auto sinking = [&](const material_grading::Sizes& sizes) { return drift(sizes.halvings) + exposure.proud * metal::fdim(metal::min(exposure.recess, grading.coarsest()), sizes.coarse); };
-    const auto topmost = [&](const material_grading::Sizes& sizes) { return metal::max(sinking(sizes), 0.0F) + slack * sizes.diameter(); };
-    const auto portion = [&](const material_grading::Sizes& sizes, const float3 below) { return (under + below - topmost(sizes)) / (tall * sizes.diameter()); };
+    const auto portion = [&](const material_grading::Sizes& sizes, const float3 below) { return (under + below - metal::max(sinking(sizes), 0.0F)) / (tall * sizes.diameter()); };
     const auto staggered = [&](const auto law, const float3 share) {
         const float3 within = law(share - 0.5F * spread);
         return within + (law(share) - within) / spread;
@@ -1115,7 +1134,7 @@ template <typename Rich, typename... Around>
         const float3 standing = metal::min(drop - reached.depth / metal::max(reached.area, FLT_MIN), bare);
         const float3 kept = metal::mix(standing, float3(size * standing_height), debonding);
         const float3 rise = metal::mix(kept, float3(-size * metal::mix(1.0F / 3.0F, standing_height, debonding)), neighboring(losing));
-        const float uncovered = metal::clamp(entered.value - topmost(grains.sizes), 0.0F, bare.x);
+        const float uncovered = metal::clamp(entered.value - metal::max(sinking(grains.sizes), 0.0F), 0.0F, bare.x);
         const float bared = metal::mix((2.0F - exposure.proud) * uncovered / (tall * size), 2.0F * standing_height, debonding);
         const float domed = reached.area.x - level_cut.x * (1.0F - debonding);
         return Revealed{
@@ -1234,12 +1253,12 @@ template <typename Rich, typename... Around>
             return visible ? before(found, so.first) ? Pair{found, so.first} : Pair{so.first, found} : so;
         };
         const Shape foundation = constrained ? bed.shaped(held.first.site, normal) : Shape{};
-        const Particle coarser = constrained ? foundation.formed(held.first.site, shape) : Particle{};
+        const Particle coarser = constrained ? foundation.formed(held.first.site) : Particle{};
         const bool supported = !flat && loosening && held.first.distance < 0.0F && held.first.attached;
         const float closest = grains.film + 0.5F * seat_depth * grains.sizes.fine * grains.girth;
         const Dual<2> support = !supported ? Dual<2>(FLT_MAX) : held.first.top <= closest ? Dual<2>() : debonding > 0.0F && held.first.top == base ? washed : -crest(held.first, foundation, coarser);
         const auto intersected = [&](const Pair& so, const Site site, const Shape& form) {
-            const Particle body = form.formed(site, shape);
+            const Particle body = form.formed(site);
             const Placement place = placement(site);
             const Grip bond = loosening && !flat ? grip(site, place, form.height, support) : Grip{};
             const bool unbroken = bond.kept > 0.0F && !bond.split;
@@ -1299,7 +1318,7 @@ template <typename Rich, typename... Around>
     const auto sampled = [&](const Seen& seen) -> Drawn {
         const Site site = seen.first.site;
         const Shape form = bed.shaped(site, normal);
-        const Particle body = form.formed(site, shape);
+        const Particle body = form.formed(site);
         const Grade grains = grades[site.grade];
         const float climb = fillet(grains);
         const float seat = seen.first.seat;
@@ -1317,7 +1336,7 @@ template <typename Rich, typename... Around>
         const Dual<2> own = touch == seat ? outline : touch > 0.0F ? Dual<2>() : on_face(body.gauge<true>(normal, touch).edge, place.plane + face);
         const auto parted = [&](const Hit& other, const float part) {
             const auto adjacent = [&] {
-                const Particle grain = bed.shaped(other.site, normal).formed(other.site, shape);
+                const Particle grain = bed.shaped(other.site, normal).formed(other.site);
                 return on_face(grain.gauge<true>(normal, touch).edge, placement(other.site).plane + face);
             };
             return other.distance < INFINITY ? own * (1.0F - part) - adjacent() * part + grains.film * part : Dual<2>(-FLT_MAX);
@@ -1348,9 +1367,9 @@ template <typename Rich, typename... Around>
         const Dual<2> vacancy = lost ? cover.share : Dual<2>();
         const auto bottom = [&] {
             const Dual<2> shift = centroid_shift(nearest, place.plane - washed, width_of(outline));
-            const float limit = metal::max(base, form.height - metal::dot(site.center, normal));
+            const float limit = metal::max(base, form.reach(normal) - metal::dot(site.center, normal));
             const float below = body.crossing(normal, limit, base, shift.value);
-            const auto dome = [&] { return below == limit ? place.center - form.height : crossing(body.gauge<true>(normal, below).skin, place.plane, below, shift); };
+            const auto dome = [&] { return below == limit ? place.center - form.reach(normal) : crossing(body.gauge<true>(normal, below).skin, place.plane, below, shift); };
             return below == base ? -washed : dome();
         };
         const Dual<2> top = !lost ? face : vacancy.value > 0.0F ? bottom() : binder;
