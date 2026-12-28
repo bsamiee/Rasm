@@ -248,7 +248,7 @@ internal static class PromptOptions {
                    range = new Interval(Conversions.Unset(low), Conversions.Unset(high)),
                    format = format,
                };
-               return PlugInNative.rhino_number_option_add((CRhinoGet*)Prompt.Pointer(getter), &option, added);
+               return PlugInNative.rhino_number_option_add((CRhinoGet*)getter.NonConstPointer(), &option, added);
            })), getter, value))
            select (Option: index, Then: based(() => value[0]));
 

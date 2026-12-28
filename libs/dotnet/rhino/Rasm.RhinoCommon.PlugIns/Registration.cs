@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.PlugIns.HostViews;
 using Rasm.Traversals;
 using Rhino.Display;
@@ -52,13 +51,10 @@ public closed record Registration {
                    from prior in s_userData.Exchange(registered => registered.TryAdd(id))
                    from registered in unless(prior.Contains(id),
                        IO.lift(() => {
-                           RegisterNative(owner: null, name, typeof(T).GUID, id);
+                           UnsafeNativeMethods.ON_UserData_RegisterCustomUserData(name, typeof(T).GUID, id);
                            UserData.RegisterType(typeof(T));
                        }) | @catch(error => s_userData.Exchange(held => held.Remove(id)).Bind(_ => IO.fail<Unit>(error)))).As()
                    select unit).Uninterrupted.OnMainThread);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ON_UserData_RegisterCustomUserData")]
-    private static extern void RegisterNative([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, string name, Guid type, Guid classId);
 
     public static Registration CustomObject<T>() where T : RhinoObject, new() => new Direct(static _ => use(static () => new T()).Map(unit).Bracket());
 

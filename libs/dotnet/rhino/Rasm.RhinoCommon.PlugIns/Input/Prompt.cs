@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Runtime.CompilerServices;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -12,7 +11,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.PlugIns.Input;
 
@@ -314,9 +312,4 @@ public static class Prompt {
 
     [Description("A request made from what the document holds once it is asked")]
     public static Request<TAnswer> Opened<TAnswer>(Func<RhinoDoc, IO<Request<TAnswer>>> open) => new OpenedRequest<TAnswer>(open);
-
-    internal static nint Pointer(GetBaseClass getter) => getter is GetPoint point ? Interop.NativeNonConstPointer(point) : BorrowedPointer(getter);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "NonConstPointer")]
-    private static extern nint BorrowedPointer(GetBaseClass getter);
 }

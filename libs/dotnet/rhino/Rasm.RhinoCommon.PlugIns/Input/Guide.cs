@@ -107,7 +107,7 @@ public sealed record Guide {
 
     internal static unsafe Fin<Unit> Configured(GetBaseClass getter, rhino_getter_settings settings, params Seq<GeometryBase> held) {
         Fin<Unit> set = Native.Available
-            ? PlugInNative.rhino_getter_configure((CRhinoGet*)Prompt.Pointer(getter), &settings).ToFin(getter.GetType(), unit)
+            ? PlugInNative.rhino_getter_configure((CRhinoGet*)getter.NonConstPointer(), &settings).ToFin(getter.GetType(), unit)
             : Fault.Of(RhinoReason.Unavailable, getter.GetType());
         GC.KeepAlive(getter);
         GC.KeepAlive(held);

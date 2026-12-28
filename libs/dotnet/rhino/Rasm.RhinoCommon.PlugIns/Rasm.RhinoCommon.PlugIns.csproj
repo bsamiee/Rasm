@@ -54,13 +54,14 @@
         <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.UserData.RegisterType" />
         <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveReader..ctor" />
         <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveWriter.NonConstPointer" />
+        <Publicize Include="RhinoCommon:Rhino.Input.Custom.GetBaseClass.NonConstPointer" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManager" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerExtension" />
+        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerImageUsage" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNode" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeCommand" />
-        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeQuickAccessProperty" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeDropTarget" />
-        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerImageUsage" />
+        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeQuickAccessProperty" />
         <Publicize Include="RhinoCommon:Rhino.PlugIns.FileImportPlugIn.MakeReferenceTableName" />
         <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.AskUserForLicense" />
         <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.GetLicense" />
@@ -74,6 +75,7 @@
         <Publicize Include="RhinoCommon:Rhino.Runtime.Skin.HasBootSplash" />
         <Publicize Include="RhinoCommon:Rhino.Runtime.Skin.OpenNewDocument" />
         <Publicize Include="RhinoCommon:Rhino.Runtime.Skin.SetBootSplashProgress" />
+        <Publicize Include="RhinoCommon:UnsafeNativeMethods.ON_UserData_RegisterCustomUserData" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
