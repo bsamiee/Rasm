@@ -2,10 +2,12 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
+import dataclasses
 from functools import partial
 from itertools import starmap
 from pathlib import Path
 import secrets
+from types import MappingProxyType
 from typing import Annotated, Final, override, Self
 
 import bpy
@@ -16,6 +18,7 @@ import numpy
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import bpy_type, PropertyCollection
 from rasm.materials.designs.controls import list_lengths, outline
 from rasm.materials.designs.nodes import (
@@ -224,8 +227,8 @@ class DesignTree(MeasuredTree):
         pointers = _Pointers()
         return self._placed(design, self._read(design.library, pointers.supplied, whole=True).to_option().to_optional(), pointers)
 
-    def edit(self, library: MaterialLibrary, change: Mapping[str, object] | Callable[[Design], Outcome[Design]], /) -> Outcome[bool]:
-        """Changes the design by places and values, or through its own operations, and brings the nodes to the result in one step.
+    def edit(self, library: MaterialLibrary, places: Mapping[str, object] = MappingProxyType({}), /, *, change: Callable[[Design], Outcome[Design]] = Ok) -> Outcome[bool]:
+        """Changes the design through its own operations, then by places and values, and brings the nodes to the result in one step.
 
         A picture is stated by a Blender image or an attribute of a mesh too, which its node then points to. A shared design the
         change reaches changes for every material that lays it.
@@ -236,7 +239,7 @@ class DesignTree(MeasuredTree):
         pointers = _Pointers()
 
         def changed(design: Design, /) -> Outcome[Design]:
-            return design.edited({place: pointers.stated(value) for place, value in change.items()}) if isinstance(change, Mapping) else change(design)
+            return change(design).bind(lambda held: held.edited({place: pointers.stated(value) for place, value in places.items()}))
 
         return self._read(library, pointers.supplied, whole=True).bind(lambda before: changed(before).bind(lambda after: self._placed(after, before, pointers)))
 
@@ -278,7 +281,7 @@ class DesignTree(MeasuredTree):
             found, name = nodes.get(place), wiring.names[place]
             label = {} if not name or (found is not None and live.names[found] == name) else {"label": name}
             if isinstance(held, Laying):
-                members = {**label, "node_tree": trees[held.chain], "times": held.times, "counter": held.counter}
+                members = {**label, "node_tree": IdName.of(trees[held.chain]), "times": held.times, "counter": held.counter}
                 return Ok(Node(kind=_registered(GroupNode), members=members))
             before = None if found is None else stood.get(found)
             content = (
@@ -389,7 +392,7 @@ class DesignTree(MeasuredTree):
         def freed(socket: FieldSocket, /) -> None:
             seq.iter(self.links.remove)(tuple(link for link in self.links if link.to_socket == socket))
             if isinstance(socket, ControlSocket) and isinstance(node, StageNode) and not control.endswith("]"):
-                node.hide(control)
+                node.drop_socket(control)
 
         return _inlet(node, control).map(freed)
 
@@ -426,7 +429,7 @@ class _Pointers:
                 return word
             case bpy.types.Attribute():
                 return value.name
-            case (bpy.types.Object() as source, bool() as relative):
+            case (bpy.types.Object() as source, bool(relative)):
                 self.strokes.append((source, relative))
                 return [{"position": [0.0, 0.0, 0.0], "from": len(self.strokes)}]
             case Mapping():
@@ -452,7 +455,7 @@ class _Pointers:
             match held:
                 case [{"from": int(index)}] if 0 < index <= len(self.strokes):
                     return Ok(self.strokes[index - 1])
-                case list() as rows if rows:
+                case list(rows) if rows:
                     return draw_strokes(rows, name, unit, scope).map(lambda item: (item, True))
                 case _:
                     return Ok("")
@@ -462,7 +465,8 @@ class _Pointers:
         return shown.map(lambda held: {path: found for path, found in held.items() if found})
 
 
-class _Writer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+@dataclasses.dataclass(slots=True, eq=False, kw_only=True)
+class _Writer:
     """Writes trees as the text of one design. `whole` keeps every shared design in one chain with every step named, for an edit that comes back to the nodes.
 
     A field without the picture or curve it reads waits: the controls that follow it hold their own values. `given`
@@ -473,7 +477,7 @@ class _Writer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     titles: Mapping[DesignTree, str]
     supplied: Mapping[tuple[StageNode, str], object]
     whole: bool
-    chains: dict[str, object] = msgspec.field(default_factory=dict)
+    chains: dict[str, object] = dataclasses.field(default_factory=dict)
 
     def document(self, tree: DesignTree, /) -> dict[str, object]:
         """States a tree as a design, with a chain for every shared design it lays."""
