@@ -28,7 +28,7 @@
         "name": "polyhaven-old-linoleum-flooring-01",
         "reference": "Old Linoleum Flooring 01_Poly Haven",
         "width": 1.9900001287460327,
-        "source": "Pressed ochre octagons with worn traffic lanes and darker sheltered areas.",
+        "source": "Ochre linoleum printed with concentric discs inside square tiles, worn along the traffic lanes.",
         "formed": [
             {
                 "stage": "material_units",
@@ -42,7 +42,7 @@
                     0.0015
                 ],
                 "depth": 0.0002,
-                "bond": "octagon",
+                "bond": "stack",
                 "tolerance": {
                     "thickness": 0
                 }
@@ -68,6 +68,59 @@
                         "base": "vdi_18"
                     }
                 ]
+            },
+            {
+                "stage": "material_adjustment",
+                "property": "base",
+                "operation": "over",
+                "value": [
+                    0.123,
+                    0.064,
+                    0.026,
+                    1
+                ],
+                "share": {
+                    "field": "discs",
+                    "knots": [
+                        [
+                            -0.046,
+                            0.33
+                        ],
+                        [
+                            -0.042,
+                            0
+                        ],
+                        [
+                            -0.011,
+                            0
+                        ],
+                        [
+                            -0.009,
+                            0.28
+                        ],
+                        [
+                            -0.006,
+                            0.31
+                        ],
+                        [
+                            -0.005,
+                            0
+                        ],
+                        [
+                            -0.002,
+                            0
+                        ],
+                        [
+                            0,
+                            0.33
+                        ],
+                        [
+                            0.002,
+                            0
+                        ]
+                    ],
+                    "blend": "linear"
+                }
             },
             {
                 "stage": "material_fading",
@@ -145,6 +198,50 @@
                     0
                 ],
                 "past": "held"
+            },
+            "discs": {
+                "stage": "field_shape",
+                "depth": 1,
+                "figures": [
+                    {
+                        "base": "tiled",
+                        "shape": {
+                            "frame": {
+                                "rows": {
+                                    "[0]": [
+                                        0.1675,
+                                        0
+                                    ],
+                                    "[1]": [
+                                        0,
+                                        0.1675
+                                    ],
+                                    "[2]": [
+                                        0.08375,
+                                        0.08375
+                                    ]
+                                }
+                            },
+                            "second": [
+                                1,
+                                0,
+                                1,
+                                0
+                            ]
+                        }
+                    },
+                    {
+                        "base": "oval",
+                        "shape": {
+                            "first": [
+                                0.053,
+                                0.053,
+                                2,
+                                0
+                            ]
+                        }
+                    }
+                ]
             }
         }
     }

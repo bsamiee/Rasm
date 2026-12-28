@@ -5,9 +5,59 @@
         "width": 1,
         "source": "Width estimated for a meter of lake ice",
         "formed": [
-            { "stage": "material_solid", "base": "black_ice" },
-            { "stage": "material_ice_bubbles", "base": "scattered" },
-            { "stage": "material_backing", "base": "lake_water" }
+            {
+                "stage": "material_solid",
+                "base": "black_ice",
+                "zoning": {
+                    "share": 0.002
+                },
+                "clefts": [
+                    {
+                        "cracks": {
+                            "network": {
+                                "spacing": 0.33,
+                                "length": 0.63,
+                                "aperture": 0.0019,
+                                "bend": 0.21,
+                                "turn": 0.47
+                            }
+                        },
+                        "air": 0.88,
+                        "fraying": 0.28,
+                        "groove": 0.00064
+                    },
+                    {
+                        "base": "healed_crack",
+                        "cracks": {
+                            "network": {
+                                "attitude": {
+                                    "strike": 1.91,
+                                    "lean": 0.36
+                                },
+                                "spacing": 0.136,
+                                "length": 0.22,
+                                "depth": 0.115,
+                                "share": 0.47,
+                                "turn": 0.88,
+                                "aperture": 0.00085,
+                                "branches": 3,
+                                "branch_angle": 0.57,
+                                "branch_length": 0.64
+                            }
+                        },
+                        "air": 0.8,
+                        "groove": 0.00028
+                    }
+                ]
+            },
+            {
+                "stage": "material_ice_bubbles",
+                "base": "scattered"
+            },
+            {
+                "stage": "material_backing",
+                "base": "lake_water"
+            }
         ]
     }
 ]

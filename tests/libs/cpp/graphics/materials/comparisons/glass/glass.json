@@ -53,8 +53,34 @@
             {
                 "stage": "material_glass",
                 "base": "hammered",
-                "sheet": { "faces": [{ "figures": [{ "pitch": [0.00175, 0.00175], "depth": 0.00021, "scatter": 1, "spread": 0.5, "rounding": 0.29 }] }] },
-                "trails": { "threads": { "base": "glass_threads", "width": 0.0022, "depth": 0.0007, "pitch": 0.075 }, "sway": 0.00074, "reach": 0.05 }
+                "sheet": {
+                    "faces": [
+                        {
+                            "figures": [
+                                {
+                                    "pitch": [
+                                        0.00135,
+                                        0.00135
+                                    ],
+                                    "depth": 0.00021,
+                                    "scatter": 1,
+                                    "spread": 0.5,
+                                    "rounding": 0.29
+                                }
+                            ]
+                        }
+                    ]
+                },
+                "trails": {
+                    "threads": {
+                        "base": "glass_threads",
+                        "width": 0.0022,
+                        "depth": 0.0007,
+                        "pitch": 0.075
+                    },
+                    "sway": 0.003,
+                    "reach": 0.034
+                }
             }
         ]
     },
@@ -82,9 +108,27 @@
         "width": 0.3,
         "thickness": 0.006,
         "formed": [
-            { "stage": "material_glass", "base": "float" },
-            { "stage": "material_fingerprints", "base": "hand", "spacing": 0.028, "share": 0.9, "slide": 0.7, "disorder": 1.2, "unevenness": 0.5, "thickness": 1e-6 },
-            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.05 } }
+            {
+                "stage": "material_glass",
+                "base": "float"
+            },
+            {
+                "stage": "material_fingerprints",
+                "base": "hand",
+                "spacing": 0.028,
+                "share": 0.96,
+                "slide": 0.15,
+                "disorder": 1.2,
+                "unevenness": 0.26,
+                "thickness": 0.0000023
+            },
+            {
+                "stage": "material_scratches",
+                "base": "wiping",
+                "strokes": {
+                    "density": 0.05
+                }
+            }
         ]
     },
     { "name": "raindrop-obscure", "reference": "Obscure Raindrop Glass_10241_Poliigon", "width": 0.3, "thickness": 0.004, "formed": [{ "stage": "material_glass", "base": "raindrop" }] },
@@ -94,7 +138,28 @@
         "width": 0.3,
         "thickness": 0.006,
         "source": "Width estimated in the reference study",
-        "formed": [{ "stage": "material_glass", "base": "prismatic", "roller": { "base": "pyramid", "figure": { "pitch": [0.013258, 0.013258], "turn": 0.785398, "crossing": 2, "depth": 0.00026, "fillet": 0.00075 } } }]
+        "formed": [
+            {
+                "stage": "material_glass",
+                "base": "prismatic",
+                "roller": {
+                    "base": "pyramid",
+                    "figure": {
+                        "pitch": [
+                            0.013258,
+                            0.013258
+                        ],
+                        "turn": 0.785398,
+                        "crossing": 2,
+                        "depth": 0.00095,
+                        "fillet": 0.00038
+                    }
+                },
+                "sheet": {
+                    "matrix": "low_iron_glass"
+                }
+            }
+        ]
     },
     {
         "name": "teardrop",
@@ -103,11 +168,106 @@
         "thickness": 0.004,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.004 } },
-            { "stage": "material_stamping", "base": "teardrop", "shapes": { "rows": { "spacing": [0.01875, 0.009375], "angle": 1.5708, "stagger": 0.5 }, "extent": [0.0165, 0.008], "turn": 0, "alternate": [0, 0] }, "section": "dome", "gauge": 0.00031, "worn": 0, "traffic": 0 }
+            {
+                "stage": "material_glass",
+                "base": "float",
+                "sheet": {
+                    "thickness": 0.004,
+                    "matrix": "low_iron_glass"
+                }
+            },
+            {
+                "stage": "material_stamping",
+                "base": "teardrop",
+                "shapes": {
+                    "rows": {
+                        "spacing": [
+                            0.01875,
+                            0.009375
+                        ],
+                        "angle": 1.5708,
+                        "stagger": 0.5
+                    },
+                    "extent": [
+                        0.0165,
+                        0.008
+                    ],
+                    "turn": 0,
+                    "alternate": [
+                        0,
+                        0
+                    ]
+                },
+                "section": "dome",
+                "gauge": 0.00073,
+                "worn": 0,
+                "traffic": 0
+            }
         ]
     },
-    { "name": "lines-inverted-vertical", "reference": "Glass Inverted Lines - Vertical_Textures", "width": 0.3, "thickness": 0.008, "formed": [{ "stage": "material_glass", "base": "fluted", "roller": { "figure": { "pitch": [0.009375, 0], "depth": -0.0011 } } }] },
-    { "name": "lines-vertical", "reference": "Glass Lines - Vertical_Textures", "width": 0.3, "thickness": 0.004, "source": "Width estimated in the reference study", "formed": [{ "stage": "material_glass", "base": "reeded", "roller": { "figure": { "pitch": [0.009375, 0], "depth": 0.00062 } } }] },
-    { "name": "frosted", "reference": "Glass Frosted_Textures", "width": 0.3, "thickness": 0.006, "source": "Width estimated in the reference study", "formed": [{ "stage": "material_glass", "base": "acid_etched" }] }
+    {
+        "name": "lines-inverted-vertical",
+        "reference": "Glass Inverted Lines - Vertical_Textures",
+        "width": 0.3,
+        "thickness": 0.008,
+        "formed": [
+            {
+                "stage": "material_glass",
+                "base": "fluted",
+                "roller": {
+                    "figure": {
+                        "pitch": [
+                            0.009375,
+                            0
+                        ],
+                        "depth": -0.0011
+                    }
+                },
+                "sheet": {
+                    "matrix": "low_iron_glass"
+                }
+            }
+        ]
+    },
+    {
+        "name": "lines-vertical",
+        "reference": "Glass Lines - Vertical_Textures",
+        "width": 0.3,
+        "thickness": 0.004,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            {
+                "stage": "material_glass",
+                "base": "reeded",
+                "roller": {
+                    "figure": {
+                        "pitch": [
+                            0.009375,
+                            0
+                        ],
+                        "depth": 0.00062
+                    }
+                },
+                "sheet": {
+                    "matrix": "low_iron_glass"
+                }
+            }
+        ]
+    },
+    {
+        "name": "frosted",
+        "reference": "Glass Frosted_Textures",
+        "width": 0.3,
+        "thickness": 0.006,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            {
+                "stage": "material_glass",
+                "base": "acid_etched",
+                "sheet": {
+                    "matrix": "low_iron_glass"
+                }
+            }
+        ]
+    }
 ]
