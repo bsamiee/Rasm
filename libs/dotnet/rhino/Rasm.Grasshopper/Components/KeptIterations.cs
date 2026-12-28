@@ -133,12 +133,13 @@ internal sealed class KeptIterations {
         return Signalled();
     }
 
-    internal Unit Superseded()
-        => _step.Value.Exists(step => !_state.Value.Latest.Holds(step.Entry)) ? ignore(Session.StartAsync(Retired)) : unit;
-
-    private IO<Unit> Retired
-        => _step.Exchange(held => held.Filter(step => _state.Value.Latest.Holds(step.Entry)))
-            .Bind(prior => prior.Filter(step => !_state.Value.Latest.Holds(step.Entry)).Traverse(static step => step.Cancel).As().Map(static _ => unit));
+    internal Unit Superseded() {
+        bool Outdated((KeptIteration Entry, IO<Unit> Cancel) step) => !_state.Value.Latest.Holds(step.Entry);
+        return _step.Value.Exists(Outdated)
+            ? ignore(Session.StartAsync(_step.Exchange(held => held.Filter(step => !Outdated(step)))
+                .Bind(prior => prior.Filter(Outdated).Traverse(static step => step.Cancel).As().Map(static _ => unit))))
+            : unit;
+    }
 
     private Unit Signalled() => ignore(_due.Writer.TryWrite(unit));
 

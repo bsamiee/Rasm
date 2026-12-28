@@ -98,9 +98,10 @@ public sealed class KeptIterationTests {
             let formed = Formed(graph.Component)
             from second in Changed(graph, Garden.TreeFromList(after))
             let again = Formed(graph.Component)
+            let last = formed.Values.Fold(0, int.Max)
             from observed in IO.lift(() => {
                 Assert.Equal(after.Where(static panel => panel is not 0).Order(), again.Keys.Order());
-                Assert.All(again.AsIterable(), row => Assert.Equal(formed.Find(row.Key), Some(row.Value).Filter(count => count <= formed.Values.Max())));
+                Assert.All(again.AsIterable(), row => Assert.Equal(formed.Find(row.Key), Some(row.Value).Filter(count => count <= last)));
                 Assert.Equal(after.Count(static panel => panel is 0), second.Messages.Count(static row => row.Message.Level is MessageLevel.Error));
             })
             select unit).Bracket());
