@@ -72,5 +72,5 @@ internal static unsafe class ColorSteps {
     }
 
     private static imaging_color_function Named(ColorStep step, PinnedMemory pins)
-        => step.Brought.Map(brought => new imaging_color_function { name = (sbyte*)pins.Text(brought.Function), alpha = brought.Alpha }).IfNone(default(imaging_color_function));
+        => step.Brought.Map(brought => new imaging_color_function { name = pins.Text(brought.Function), alpha = brought.Alpha }).IfNone(default(imaging_color_function));
 }
