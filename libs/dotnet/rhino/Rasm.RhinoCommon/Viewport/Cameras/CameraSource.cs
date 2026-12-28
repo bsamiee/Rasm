@@ -38,29 +38,29 @@ public closed record CameraSource {
             .Distinct(static _ => unit, static view => view).Signal().Feed);
     }
 
-    internal static IO<CameraView> Read(RhinoDoc doc, ViewportRef row)
+    public static IO<CameraView> Read(RhinoDoc doc, ViewportRef row)
         => use(() => new ViewInfo(row.Viewport)).Bind(view =>
-            IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view)))));
+            IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view))))).Bracket();
 
     public IO<CameraView> Read(RhinoDoc doc)
         => (this switch {
             Port { Target: var target } => Viewports.With(doc, target, row => Read(doc, row)),
             Stored { View: var view } => IO.lift(() => Viewed(view, doc)),
-            Projected { Projection: var projection, Pixels: var pixels } => IO.lift(() => Viewed(projection, pixels, doc.ModelUnits, None)),
+            Projected { Projection: var projection, Pixels: var pixels } => IO.lift(() => Viewed(projection, pixels, doc.ModelUnits)),
             Named { View: var name, Identity: var id } => id.Match(
                 Some: found => NamedViews.Read(doc, found, name, view => IO.lift(() => Viewed(view, doc))),
                 None: () => NamedViews.Read(doc, name, view => IO.lift(() => Viewed(view, doc)))),
             Supplied { Camera: var camera } => camera(doc),
         }).OnMainThread;
 
-    internal static Fin<CameraView> Viewed(ViewInfo view, RhinoDoc doc) {
+    public static Fin<CameraView> Viewed(ViewInfo view, RhinoDoc doc) {
         ViewportInfo camera = view.Viewport;
         Size pixels = camera.ScreenPort.Size;
         LengthUnit unit = view.ViewType is ViewType.PageView ? doc.PageUnits : doc.ModelUnits;
         return Viewed(camera, pixels is { Width: > 0, Height: > 0 } ? pixels : view.RenderingSize, unit, Some(FocalBlur.Of(view)));
     }
 
-    internal static Fin<CameraView> Viewed(ViewportInfo camera, Size pixels, LengthUnit unit, Option<FocalBlur> blur)
+    public static Fin<CameraView> Viewed(ViewportInfo camera, Size pixels, LengthUnit unit, Option<FocalBlur> blur = default)
         => from pose in CameraPose.Of(camera)
            from window in FrustumWindow.Read(camera)
            select new CameraView(pose, window, pixels, unit) { Blur = blur };

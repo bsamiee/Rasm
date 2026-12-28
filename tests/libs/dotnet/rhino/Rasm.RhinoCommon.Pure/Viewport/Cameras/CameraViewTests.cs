@@ -78,6 +78,21 @@ public sealed class CameraViewTests {
         Assert.Equal(new FrustumWindow(-3.5d, 6.5d, -2d, 1d, 1d, 50d), s_view.Sized(stretched.Pixels).ThrowIfFail().Window);
     }
 
+    [Fact]
+    public void ASubjectKeptInTheShotStaysInsideEveryFormatAroundTheSameCenter()
+        => Gen.Float[0f, 1f].Array[4].Select(Gen.Int[1, 4_000], Gen.Int[1, 4_000]).Sample(static (edges, width, height) => {
+            UnitRect kept = new(UnitPoint.Clamped(new(float.Min(edges[0], edges[1]), float.Min(edges[2], edges[3]))),
+                UnitPoint.Clamped(new(float.Max(edges[0], edges[1]), float.Max(edges[2], edges[3]))));
+            FrustumWindow source = s_view.Window;
+
+            FrustumWindow sized = s_view.Sized(new System.Drawing.Size(width, height), kept).ThrowIfFail().Window;
+
+            Seq(kept.Low.X, kept.High.X).Iter(x => Assert.InRange(double.Lerp(source.Left, source.Right, (float)x), sized.Left - 1e-6, sized.Right + 1e-6));
+            Seq(kept.Low.Y, kept.High.Y).Iter(y => Assert.InRange(double.Lerp(source.Top, source.Bottom, (float)y), sized.Bottom - 1e-6, sized.Top + 1e-6));
+            Assert.Equal(source.Left + source.Right, sized.Left + sized.Right, 1e-6 * sized.Width);
+            Assert.Equal((double)width / height, sized.Aspect, 1e-6 * width / height);
+        });
+
     [Theory]
     [InlineData(0, 3)]
     [InlineData(5, -1)]

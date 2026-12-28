@@ -32,15 +32,15 @@ public sealed record JobFrame(Option<SequenceNumber> Number, Option<NodaTime.Dur
         => sequence.Kind switch {
             AnimationKind.Sun { Place: var place, North: var north, Window: var window } => IO.lift(Of(window, frameRate, [SunSite.Located(place, north)])),
             AnimationKind.Orbit or AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough or AnimationKind.Keyframes =>
-                sequence.Resolve(doc, opening).Bind(track => IO.lift(Of(track, frameRate))),
+                sequence.Resolve(doc, frameRate, opening).Bind(static frames => IO.lift(Of(frames))),
         };
 
-    public static Fin<Seq<JobFrame>> Of(CameraTrack track, double frameRate = 24d)
-        => toSeq(Enumerable.Range(0, track.Count)).Traverse(index => At(track, index, frameRate)).As();
+    public static Fin<Seq<JobFrame>> Of(CameraSequence sequence)
+        => toSeq(Enumerable.Range(0, sequence.Count)).Traverse(index => At(sequence, index)).As();
 
-    public static Fin<JobFrame> At(CameraTrack track, int index, double frameRate)
-        => from frame in Numbered(index, frameRate)
-           from camera in track.Frame(index)
+    public static Fin<JobFrame> At(CameraSequence sequence, int index)
+        => from frame in Numbered(index, sequence.Rate)
+           from camera in sequence.Frame(index)
            select frame with { Camera = Some(camera) };
 
     private static Fin<JobFrame> Numbered(int index, double frameRate)

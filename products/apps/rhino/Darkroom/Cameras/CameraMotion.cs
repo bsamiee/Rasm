@@ -96,22 +96,22 @@ internal static class CameraMotion {
         => Choice(doc, key, choices[0], choices, static option => new Item<(string Caption, Func<T, IO<TResult>> Work)>(Wording.Write(LocalText.Culture, option.Caption)))
             .Map(static option => option.Work);
 
-    private static IO<AnimationPath> Rail(RhinoDoc doc, bool target)
+    private static IO<CameraPath> Rail(RhinoDoc doc, bool target)
         => Offered(doc, target ? "Camera.TargetPath" : "Camera.EyePath", [
                ("Camera.DrawPath", _ => Prompt.Of(Wording.Write(LocalText.Culture, target ? "Camera.DrawAimRail" : "Camera.DrawEyeRail"),
                    ShapeRequest.Polyline(static getter => getter.MinPointCount = 2), polyline => Viewports.With(doc, new ViewportTarget.Active(), row => IO.lift(() =>
                        Fault.Unless(Viewports.SpaceIn(row.Viewport).Equals(Space.Model) && polyline.IsValid, RhinoReason.Invalid, Wording.Write(LocalText.Culture, "Camera.ModelPath"))
-                           .Map<AnimationPath>(_ => new AnimationPath.FromPoints(toSeq(polyline.IsClosed ? polyline.Take(polyline.Count - 1) : polyline)) { Smooth = true, Closed = polyline.IsClosed })))).Ask(doc)),
+                           .Map<CameraPath>(_ => new CameraPath.FromPoints(toSeq(polyline.IsClosed ? polyline.Take(polyline.Count - 1) : polyline)) { Smooth = true, Closed = polyline.IsClosed })))).Ask(doc)),
                ("Camera.LinkCurve", _ => Prompt.Of(Wording.Write(LocalText.Culture, target ? "Camera.ChooseAimRail" : "Camera.ChooseRail"),
                    new ObjectRequest(ObjectType.Curve) {
                        PreSelect = true, DeselectAllBeforePostSelect = false,
                        Filter = Some<GetObjectGeometryFilter>(static (owner, geometry, _) => owner is CurveObject
                            && owner.Attributes.Space is ActiveSpace.ModelSpace && geometry is Curve),
                    }, static picks => IO.lift(Fault.Unless(picks.Count is 1, RhinoReason.Mismatched, (ObjectType.Curve, picks.Count))
-                       .Map<AnimationPath>(_ => new AnimationPath.FromCurve(picks[0].ObjectId)))).Ask(doc)),
-               .. target ? Seq<(string Caption, Func<Unit, IO<AnimationPath>> Work)>(("Camera.AimPoint", _ => Prompt.Of(Wording.Write(LocalText.Culture, "AddView.CameraTarget"),
+                       .Map<CameraPath>(_ => new CameraPath.FromCurve(picks[0].ObjectId)))).Ask(doc)),
+               .. target ? Seq<(string Caption, Func<Unit, IO<CameraPath>> Work)>(("Camera.AimPoint", _ => Prompt.Of(Wording.Write(LocalText.Culture, "AddView.CameraTarget"),
                    new PointRequest { Guide = new() { Elevator = ElevatorMode.FromPlane } },
-                   pick => ModelPoint(doc, pick).Map<AnimationPath>(static point => new AnimationPath.FromPoints([point]))).Ask(doc))) : [],
+                   pick => ModelPoint(doc, pick).Map<CameraPath>(static point => new CameraPath.FromPoints([point]))).Ask(doc))) : [],
            ]).Bind(operation => Picking(doc, operation(unit)));
 
     private static IO<Point3d> ModelPoint(RhinoDoc doc, PointPick pick)
@@ -240,11 +240,11 @@ internal static class CameraMotion {
     private static string CueCaption(string name, int frame, double rate, string key)
         => Wording.Write(LocalText.Culture, key, ("name", name), ("time", CueFormat.Write(s_cueTime, frame / rate)));
 
-    private static View PathRow(Workspace workspace, QueuedRender entry, AnimationPath path, bool target, Func<AnimationPath, AnimationKind> kind) {
+    private static View PathRow(Workspace workspace, QueuedRender entry, CameraPath path, bool target, Func<CameraPath, AnimationKind> kind) {
         RhinoDoc doc = workspace.Document;
         string title = target ? "Camera.TargetPath" : "Camera.EyePath";
-        IO<Unit> Changed(AnimationPath next) => ChangedKind(workspace, entry, kind(next));
-        IO<Unit> EditLinked(AnimationPath.FromCurve path)
+        IO<Unit> Changed(CameraPath next) => ChangedKind(workspace, entry, kind(next));
+        IO<Unit> EditLinked(CameraPath.FromCurve path)
             => IO.lift(() => path.Find(doc).Bind(curve => Fault.Unless(curve.EnableEditPointGrips() || curve.EnableGrips(Guid.Empty),
                 RhinoReason.Declined, path.CurveId)).Map(_ => {
                     RhinoApp.SetFocusToMainWindow(doc);
@@ -254,23 +254,23 @@ internal static class CameraMotion {
 
         return PanelLayout.Section(Wording.Write(LocalText.Culture, title), [
             new View.Text(path switch {
-                AnimationPath.FromPoints { Points.Count: 1 } => Wording.Write(LocalText.Culture, "Camera.FixedPoint"),
-                AnimationPath.FromPoints points => Wording.Write(LocalText.Culture, "Camera.PointCount", ("count", points.Points.Count)),
-                AnimationPath.FromCurve => Wording.Write(LocalText.Culture, "Camera.LinkedCurve"),
-                AnimationPath.FromSamples => Wording.Write(LocalText.Culture, "Camera.RecordedPath"),
+                CameraPath.FromPoints { Points.Count: 1 } => Wording.Write(LocalText.Culture, "Camera.FixedPoint"),
+                CameraPath.FromPoints points => Wording.Write(LocalText.Culture, "Camera.PointCount", ("count", points.Points.Count)),
+                CameraPath.FromCurve => Wording.Write(LocalText.Culture, "Camera.LinkedCurve"),
+                CameraPath.FromSamples or CameraPath.AboveGround => Wording.Write(LocalText.Culture, "Camera.RecordedPath"),
             }) { Role = TypeRole.Note },
             new View.Flex(PhysicalAxis.Horizontal, [
                 CameraRows.Button("Camera.ReplacePath", CameraNavigation.Start(doc, title, Rail(doc, target).Bind(Changed))),
-                .. path is AnimationPath.FromPoints { Points.Count: 1 } ? [] : Seq(CameraRows.Button("Camera.ReversePath",
+                .. path is CameraPath.FromPoints { Points.Count: 1 } ? [] : Seq(CameraRows.Button("Camera.ReversePath",
                     CameraNavigation.Start(doc, title, Changed(path.ReversedPath())))),
                 .. path switch {
-                    AnimationPath.FromPoints => Seq(CameraRows.Button("Camera.EditOnModel", ShowModel(workspace, entry))),
-                    AnimationPath.FromCurve linked => Seq(CameraRows.Button("Camera.EditLinkedCurve",
+                    CameraPath.FromPoints => Seq(CameraRows.Button("Camera.EditOnModel", ShowModel(workspace, entry))),
+                    CameraPath.FromCurve linked => Seq(CameraRows.Button("Camera.EditLinkedCurve",
                         CameraNavigation.Start(doc, "Camera.EditLinkedCurve", ShowModel(workspace, entry) >> EditLinked(linked)))),
-                    AnimationPath.FromSamples => [],
+                    CameraPath.FromSamples or CameraPath.AboveGround => [],
                 },
             ]) { Gap = Gap.Inner },
-            .. path is AnimationPath.FromPoints { Points.Count: > 1 } drawn ? Seq(
+            .. path is CameraPath.FromPoints { Points.Count: > 1 } drawn ? Seq(
                 PanelLayout.Setting(Wording.Write(LocalText.Culture, "Camera.Interpolation"), drawn.Smooth, [false, true],
                     smooth => Wording.Write(LocalText.Culture, smooth ? "Camera.PathSmooth" : "Camera.PathStraight"), smooth => Changed(drawn with { Smooth = smooth })),
                 Points(workspace, entry, drawn, target, Changed)) : [],
@@ -280,7 +280,7 @@ internal static class CameraMotion {
     private static IO<Unit> ShowModel(Workspace workspace, QueuedRender entry)
         => CameraNavigation.Stop(workspace.Document) >> Workspace.Write(workspace.Document, view => view with { Entry = Some(entry.Id), ShowViewport = true });
 
-    private static View.Opening Points(Workspace workspace, QueuedRender entry, AnimationPath.FromPoints path, bool target, Func<AnimationPath, IO<Unit>> change) {
+    private static View.Opening Points(Workspace workspace, QueuedRender entry, CameraPath.FromPoints path, bool target, Func<CameraPath, IO<Unit>> change) {
         Lst<Point3d> points = toList(path.Points);
         int last = points.Count - 1;
         bool closed = points[0] == points[last];
@@ -289,12 +289,12 @@ internal static class CameraMotion {
             new Lazy<View>(() => new View.Flex(PhysicalAxis.Vertical, toSeq(points).Take(closed ? last : points.Count).Map<View>((point, index) => {
                 string label = Wording.Write(LocalText.Culture, "Camera.Point", ("index", index + 1));
                 int slot = index + 1;
-                AnimationPath.FromPoints inserted = path with { Points = toSeq(points.Insert(slot, point)) };
-                IO<Unit> Place(string key, int at, AnimationPath.FromPoints proposed) {
-                    Fin<AnimationPath.FromPoints> Moved(Point3d position) => proposed.Moved(at, position, workspace.Document.ModelAbsoluteTolerance);
+                CameraPath.FromPoints inserted = path with { Points = toSeq(points.Insert(slot, point)) };
+                IO<Unit> Place(string key, int at, CameraPath.FromPoints proposed) {
+                    Fin<CameraPath.FromPoints> Moved(Point3d position) => proposed.Moved(at, position, workspace.Document.ModelAbsoluteTolerance);
                     return CameraNavigation.Start(workspace.Document, key, Picking(workspace.Document, Prompt.Of(Wording.Write(LocalText.Culture, "Camera.PlacePoint"), new PointRequest {
                         Base = Some(point), Guide = new() { Elevator = ElevatorMode.FromPlane },
-                    }.Previewed(move => CameraGuides.RailGuide(Moved(move.At).IfFail(proposed).Points, at, target)), pick => ModelPoint(workspace.Document, pick).Bind(position => IO.lift(Moved(position).Map<AnimationPath>(static moved => moved)).OnMainThread))
+                    }.Previewed(move => CameraGuides.RailGuide(Moved(move.At).IfFail(proposed).Points, at, target)), pick => ModelPoint(workspace.Document, pick).Bind(position => IO.lift(Moved(position).Map<CameraPath>(static moved => moved)).OnMainThread))
                     .Ask(workspace.Document)).Bind(change));
                 }
 
@@ -329,10 +329,10 @@ internal static class CameraMotion {
         => kind is AnimationKind.Keyframes keys ? keys.Cues.Count : 2;
 
     private static IO<Unit> Validated(RhinoDoc doc, QueuedRender entry, CameraView camera, AnimationSeries series)
-        => from track in entry.Track(doc, series, camera)
-           let checks = int.Min(track.Count, int.CreateChecked(double.Ceiling(Math.Tau / RhinoMath.DefaultAngleTolerance)))
+        => from motion in entry.Motion(doc, series, camera)
+           let checks = int.Min(motion.Count, int.CreateChecked(double.Ceiling(Math.Tau / RhinoMath.DefaultAngleTolerance)))
            from valid in IO.lift(toSeq(Enumerable.Range(0, checks)).Traverse(index =>
-               track.Frame((int)((long)index * (track.Count - 1) / int.Max(1, checks - 1))).Bind(entry.OutputCamera)).As())
+               motion.Frame((int)((long)index * (motion.Count - 1) / int.Max(1, checks - 1))).Bind(entry.OutputCamera)).As())
            select unit;
 
     internal static IO<Unit> Changed(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraView> current = default)

@@ -1,9 +1,8 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Pixels;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 

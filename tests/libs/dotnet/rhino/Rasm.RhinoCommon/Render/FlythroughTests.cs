@@ -20,7 +20,7 @@ public sealed class FlythroughTests(Fixtures fixtures) {
         Point3d start = new(3, 4, 1);
         Point3d corner = new(6, 4, 1);
         Point3d end = new(x, y, z);
-        AnimationKind.Flythrough flight = new(new AnimationPath.FromPoints([start, corner, end]));
+        AnimationKind.Flythrough flight = new(new CameraPath.FromPoints([start, corner, end]));
         Seq<JobFrame> shots = await RhinoHost.RunAsync((
             from view in RhinoHost.View(doc, nameof(FlythroughTests), DefinedViewportProjection.Perspective, new Size(320, 200))
             let sequence = new AnimationSequence(flight, 3, view.MainViewport.Name, None, None, AnimationQuality.Draft)

@@ -56,7 +56,7 @@ internal static class QueuePlanning {
             bool sideBySide = !wide && context.Width >= minimum;
             float available = float.Max(context.Theme.Control, layout.Height - minimum);
             float mapWidth = float.Min(sideBySide ? context.Width / 2f : context.Width, available * (float)KeyPlanSnapshot.Aspect);
-            View camera = new CameraPlan(workspace) {
+            View camera = new KeyPlan(workspace) {
                 Hover = form.State.Hovered,
                 BoxSizing = new BoxSizing(PanelInterface.Fixed(mapWidth), Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) },
             };

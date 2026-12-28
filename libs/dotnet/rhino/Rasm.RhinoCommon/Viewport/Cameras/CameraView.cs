@@ -8,6 +8,7 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
@@ -20,7 +21,7 @@ public sealed record FrustumWindow(double Left, double Right, double Bottom, dou
 
     public double Aspect => Height is 0d ? 0d : Width / Height;
 
-    internal bool IsValid
+    public bool IsValid
         => Width is > 0d and < double.PositiveInfinity && Height is > 0d and < double.PositiveInfinity
         && RhinoMath.IsValidDouble(Near) && RhinoMath.IsValidDouble(Far) && Far > Near;
 
@@ -266,7 +267,16 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
         };
     }
 
-    internal Fin<CameraView> WithPose(CameraPose pose)
+    public Fin<CameraView> Upright(Vector3d up)
+        => from lens in Pose.Lens switch {
+            CameraLens.Perspective(var radians) => new CameraLens.TwoPoint(radians, up),
+            CameraLens.TwoPoint shifted => shifted with { Up = up },
+            CameraLens.Parallel => Fin.Fail<CameraLens.TwoPoint>(Fault.Of(RhinoReason.Unsupported, Pose.Lens)),
+        }
+           from level in (this with { Pose = Pose with { Lens = lens } }).Aimed(Pose.Frame.Origin, Pose.Target)
+           select level;
+
+    public Fin<CameraView> WithPose(CameraPose pose)
         => Pose.Lens.Paired(pose.Lens, static (start, end) => end.Extent / start.Extent,
             static (start, end) => double.Tan(end.Radians) / double.Tan(start.Radians),
             static (start, end) => double.Tan(end.Radians) / double.Tan(start.Radians))
@@ -278,9 +288,8 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
         return from depth in Fault.Unless(nextDepth > 0d, RhinoReason.Invalid, nextDepth)
                let previous = TargetDepth > 0d ? (Pose.Target - Pose.Frame.Origin) * Pose.Frame.YAxis / TargetDepth : 0d
                let shift = Window.Near * ((aimed.Target - aimed.Frame.Origin) * aimed.Frame.YAxis / nextDepth - previous)
-               let window = Window with { Bottom = Window.Bottom + shift, Top = Window.Top + shift }
-               from framed in Fault.Unless(window.IsValid, RhinoReason.Invalid, window)
-               select this with { Pose = aimed, Window = window };
+               from framed in (this with { Pose = aimed }).Reframed(Window with { Bottom = Window.Bottom + shift, Top = Window.Top + shift })
+               select framed;
     }
 
     // --- [FRUSTUM]
@@ -346,14 +355,22 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
             };
     }
 
-    public Fin<CameraView> Sized(Size pixels)
-        => from valid in Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels)
-           from measured in Fault.Unless(Window.IsValid, RhinoReason.Invalid, Window)
-           let aspect = (double)pixels.Width / pixels.Height
-           let side = double.Min(Window.Width, Window.Height)
-           let window = pixels == Pixels ? Window : Window.Sized(side * double.Max(1d, aspect), side * double.Max(1d, 1d / aspect))
-           from framed in Fault.Unless(window.IsValid, RhinoReason.OutOfRange, window)
-           select this with { Pixels = pixels, Window = window };
+    public Fin<CameraView> Sized(Size pixels, Option<UnitRect> kept = default) {
+        return from valid in Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels)
+               from measured in Fault.Unless(Window.IsValid, RhinoReason.Invalid, Window)
+               let aspect = (double)pixels.Width / pixels.Height
+               let side = double.Min(Window.Width, Window.Height)
+               let window = pixels == Pixels ? Window : Window.Sized(side * double.Max(1d, aspect), side * double.Max(1d, 1d / aspect))
+               from framed in Fault.Unless(window.IsValid, RhinoReason.OutOfRange, window)
+               from held in kept.Map(area => Widened(window, area)).Filter(static scale => scale > 1d)
+                   .Traverse(scale => Reframed(window.Expanded(scale))).As()
+               select held.IfNone(() => this with { Window = window }) with { Pixels = pixels };
+
+        double Widened(FrustumWindow window, UnitRect area)
+            => double.Max(Reach(area.Low.X, area.High.X) * Window.Width / window.Width, Reach(area.Low.Y, area.High.Y) * Window.Height / window.Height);
+
+        static double Reach(Fraction low, Fraction high) => 2d * double.Max(0.5d - (float)low, (float)high - 0.5d);
+    }
 
     public Fin<CameraView> Conformed(CameraView format) => In(format.Unit).Sized(format.Pixels);
 
@@ -409,9 +426,30 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
     public Fin<Unit> Write(RhinoViewport viewport)
         => CameraPose.Edit(viewport, Projected).Map(_ => Blur.Iter(blur => Focus(viewport, blur)));
 
-    public IO<Seq<Guid>> Write(RhinoDoc doc, ViewportSet viewports, Redraw redraw)
-        => Viewports.Edit(doc, viewports, row => IO.lift(() => Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id)
-            .Bind(_ => In(Viewports.Units(doc, Some(row.Viewport))).Write(row.Viewport))), redraw);
+    public IO<Seq<Guid>> Write(RhinoDoc doc, ViewportSet viewports, Option<Redraw> redraw = default, bool record = false)
+        => Written(doc, viewports, _ => IO.pure(this), redraw, record);
+
+    public static IO<Seq<Guid>> Edit(RhinoDoc doc, ViewportSet viewports, Func<CameraView, Fin<CameraView>> change, Option<Redraw> redraw = default, bool record = false)
+        => Written(doc, viewports, row => CameraSource.Read(doc, row).Bind(shown => IO.lift(change(shown))), redraw, record);
+
+    private static IO<Seq<Guid>> Written(RhinoDoc doc, ViewportSet viewports, Func<ViewportRef, IO<CameraView>> camera, Option<Redraw> redraw, bool record)
+        => Viewports.Edit(doc, viewports, row =>
+            from view in camera(row)
+            from placed in IO.lift(() => view.Fitted(doc, row).Bind(fitted => fitted.Placed(doc, row, record)))
+            from drawn in when(redraw.IsNone, IO.lift(row.View.Redraw)).As()
+            select placed, redraw.IfNone(static () => new Redraw.Silent()));
+
+    internal Fin<CameraView> Fitted(RhinoDoc doc, ViewportRef row) => In(Viewports.Units(doc, row.Viewport)).Sized(row.Viewport.Size);
+
+    internal unsafe Fin<Unit> Placed(RhinoDoc doc, ViewportRef row, bool record)
+        => Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id).Bind(_ => {
+            using ViewportInfo projection = new(row.Viewport);
+            return Projected(projection)
+                .Bind(_ => row.View is not RhinoPageView && Native.Available
+                    ? HostNative.rhino_viewport_camera_set(doc.RuntimeSerialNumber, row.Viewport.Id, (void*)Interop.NativeNonConstPointer(projection), record).ToFin(row.Viewport.Id, unit)
+                    : CameraPose.Applied(row.Viewport, projection, record))
+                .Map(_ => Blur.Iter(blur => Focus(row.Viewport, blur)));
+        });
 
     public IO<T> Within<T>(RhinoDoc doc, ViewportTarget target, IO<T> body)
         => IO.env.Bind(scope => Viewports.With(doc, target, row => IO.lift(() => In(Viewports.Units(doc, Some(row.Viewport)))).OnMainThread

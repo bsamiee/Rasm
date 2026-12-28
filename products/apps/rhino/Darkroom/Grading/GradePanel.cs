@@ -297,7 +297,7 @@ internal static class GradePanel {
                 .. workspace.Picture.Frame.Map<View>(frame => new View.Text(Wording.Write(LocalText.Culture, "Picture.Dimensions",
                     ("width", frame.Extent.Width), ("height", frame.Extent.Height))) { Role = TypeRole.Note }).ToSeq(),
             ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
-            new CameraPlan(workspace) {
+            new KeyPlan(workspace) {
                 Hover = hover,
                 Behavior = Behavior.None with {
                     Part = new Part.Press(_ => Workspace.Write(workspace.Document, static view => view with { Wall = new WallState.Every(view.Wall.Seen) })),

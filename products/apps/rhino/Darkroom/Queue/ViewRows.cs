@@ -324,17 +324,15 @@ internal static class ViewRows {
     internal static IO<Unit> Land(RhinoDoc doc, CameraView camera, Option<Guid> viewport = default)
         => (from shown in FinishingPanel.Interface.Show(doc)
             from mount in shown.Session.Mounted
-            from port in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
-                static row => IO.pure((row.Target, Redraw: new Redraw.View(row.View))))
-            let target = port.Target
+            from target in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
+                static row => IO.pure(row.Target))
             let timing = PanelInterface.Move
             from here in new CameraSource.Port(target).Read(doc)
             from destination in IO.lift(camera.In(here.Unit).Sized(here.Pixels))
             from moved in destination.SameProjection(here) ? unitIO : mount.Theme.Motion == MotionLevel.Full
-                ? new CameraMove(target, destination, timing.Length,
-                    share => timing.Easing.At(Fraction.Clamped((float)share)).Map(static at => at.Progress).IfNone(share),
-                    port.Redraw) { Clock = DarkroomPlugIn.Clock }.Drive(doc).Bind(static motion => motion.Completed)
-                : destination.Write(doc, target, port.Redraw).Map(unit)
+                ? new CameraMove(target, start => CameraTrack.Between(start, destination, timing.Length, timing.Easing)) { Clock = DarkroomPlugIn.Clock }
+                    .Drive(doc).Bind(static motion => motion.Completed)
+                : destination.Write(doc, target).Map(unit)
             select unit).Bracket().OnMainThread;
 
     internal static IO<Unit> Select(Workspace workspace, QueuedRender entry)

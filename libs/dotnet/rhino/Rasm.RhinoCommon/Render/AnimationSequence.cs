@@ -1,11 +1,11 @@
 using System.Text.Json.Serialization;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Styling;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rhino;
@@ -35,54 +35,6 @@ public sealed partial class AnimationQuality {
     }
 }
 
-public closed record AnimationPath {
-    public sealed record FromCurve(Guid CurveId) : AnimationPath {
-        public bool Reversed { get; init; }
-
-        public Fin<CurveObject> Find(RhinoDoc doc)
-            => Optional(doc.Objects.FindId(CurveId) as CurveObject)
-                .Filter(static curve => curve.Attributes.Space is ActiveSpace.ModelSpace)
-                .ToFin(Fault.Of(RhinoReason.Missing, CurveId));
-    }
-
-    public sealed record FromPoints(Seq<Point3d> Points) : AnimationPath {
-        public bool Smooth { get; init; }
-        public bool Closed { get; init; }
-
-        public bool IsClosed => Closed || (Points.Count > 2 && Points[0] == Points[^1]);
-
-        public Seq<Point3d> Vertices => Points.Count > 2 && Points[0] == Points[^1] ? Points.Take(Points.Count - 1).Strict() : Points;
-
-        internal Seq<Point3d> Path => IsClosed ? Vertices + Vertices.Head.ToSeq() : Vertices;
-
-        public Fin<FromPoints> Moved(int index, Point3d destination, double tolerance)
-            => from present in Conversions.Within(index, Vertices.Count)
-               let changed = this with { Points = Vertices.Map((point, at) => at == index ? destination : point).Strict(), Closed = IsClosed }
-               from valid in Fault.Unless(destination.IsValid && tolerance is >= 0d and < double.PositiveInfinity && changed.Path.Zip(changed.Path.Skip(1))
-                   .ForAll(pair => pair.First.DistanceTo(pair.Second) > tolerance), RhinoReason.Invalid, destination)
-               select changed;
-
-        internal static Fin<Curve> Interpolated(Seq<Point3d> vertices)
-            => Fault.Unless(vertices.ForAll(static point => point.IsValid), RhinoReason.Invalid, vertices).Bind(_ =>
-                Optional(Curve.CreateInterpolatedCurve(vertices, 3,
-                    vertices[0] == vertices[^1] ? CurveKnotStyle.ChordPeriodic : CurveKnotStyle.Chord))
-                    .ToFin(Fault.Of(RhinoReason.Invalid, vertices)));
-    }
-
-    public sealed record FromSamples(Seq<Point3d> Positions) : AnimationPath;
-
-    public AnimationPath ReversedPath()
-        => this switch {
-            FromCurve curve => curve with { Reversed = !curve.Reversed },
-            FromPoints points => points with { Points = points.Vertices.Rev().Strict(), Closed = points.IsClosed },
-            FromSamples samples => samples with { Positions = samples.Positions.Rev().Strict() },
-        };
-
-    internal static Option<AnimationPath> Read(Guid curve, Func<Point3d[]> points)
-        => Conversions.Present(curve).Map<AnimationPath>(static id => new FromCurve(id))
-            || (points() is { Length: > 0 } positions ? Some<AnimationPath>(new FromSamples(toSeq(positions))) : None);
-}
-
 [method: JsonConstructor]
 public sealed record CameraCue(Guid Occurrence, Guid View) {
     public CameraCue(Guid view) : this(Guid.NewGuid(), view) { }
@@ -101,16 +53,17 @@ public closed record AnimationKind {
     public sealed record Turntable(Seq<Point3d> Camera, Seq<Point3d> Target) : AnimationKind {
         public static Fin<Turntable> Around(Point3d eye, Point3d target, int frames, Option<Vector3d> axis = default)
             => from valid in Fault.Unless(frames > 0 && frames <= System.Array.MaxLength, RhinoReason.OutOfRange, frames)
-               from turn in CameraTrack.Rotation(eye, target, axis.IfNone(Vector3d.ZAxis))
-               select new Turntable(toSeq(Range(0, frames)).Map(frame => turn(frame * double.Tau / frames) * eye).Strict(), toSeq(Enumerable.Repeat(target, frames)));
+               from rail in CameraRail.Around(eye, target, axis.IfNone(Vector3d.ZAxis), double.Tau)
+               from eyes in toSeq(Range(0, frames)).Traverse(frame => rail.At((double)frame / frames)).As()
+               select new Turntable(eyes.Strict(), toSeq(Enumerable.Repeat(target, frames)));
     }
 
-    public sealed record CameraAndTarget(AnimationPath Camera, AnimationPath Target) : AnimationKind;
+    public sealed record CameraAndTarget(CameraPath Camera, CameraPath Target) : AnimationKind;
 
-    public sealed record Flythrough(AnimationPath Path) : AnimationKind {
+    public sealed record Flythrough(CameraPath Path) : AnimationKind {
         public Option<double> LookAhead { get; init; }
 
-        public Option<AnimationPath> RecordedTargets { get; init; }
+        public Option<CameraPath> RecordedTargets { get; init; }
     }
 
     public sealed record Keyframes(Seq<CameraCue> Cues) : AnimationKind {
@@ -126,25 +79,30 @@ public closed record AnimationKind {
 
     public sealed record Sun(GeoCoordinate Place, Angle North, SunWindow Window) : AnimationKind;
 
-    internal static Fin<Option<AnimationKind>> Read(AnimationProperties held)
-        => held.CaptureType switch {
+    internal static Fin<Option<AnimationKind>> Read(AnimationProperties held) {
+        return held.CaptureType switch {
             AnimationProperties.CaptureTypes.None => Option<AnimationKind>.None,
             AnimationProperties.CaptureTypes.Turntable => (held.CameraPoints, held.TargetPoints) switch {
                 ( { Length: > 0 } camera, { Length: > 0 } target) => Some<AnimationKind>(new Turntable(toSeq(camera), toSeq(target))),
                 _ => Option<AnimationKind>.None,
             },
             AnimationProperties.CaptureTypes.Path =>
-                from camera in AnimationPath.Read(held.CameraPathId, () => held.CameraPoints)
-                from target in AnimationPath.Read(held.TargetPathId, () => held.TargetPoints)
+                from camera in Path(held.CameraPathId, held.CameraPoints)
+                from target in Path(held.TargetPathId, held.TargetPoints)
                 select (AnimationKind)new CameraAndTarget(camera, target),
             AnimationProperties.CaptureTypes.Flythrough =>
-                AnimationPath.Read(held.CameraPathId, () => held.CameraPoints).Map<AnimationKind>(path => new Flythrough(path) {
-                    RecordedTargets = path is AnimationPath.FromSamples ? AnimationPath.Read(Guid.Empty, () => held.TargetPoints) : None,
+                Path(held.CameraPathId, held.CameraPoints).Map<AnimationKind>(path => new Flythrough(path) {
+                    RecordedTargets = path is CameraPath.FromSamples ? Path(Guid.Empty, held.TargetPoints) : None,
                 }),
             AnimationProperties.CaptureTypes.DaySunStudy or AnimationProperties.CaptureTypes.SeasonalSunStudy =>
                 SunWindow.Read(held).Bind(window => window.Traverse(sun => GeoCoordinate.From(held.Latitude, held.Longitude)
                     .Map(place => (AnimationKind)new Sun(place, Angle.FromDegrees(Quantities.Exact(held.NorthAngle)), sun))).As()),
         };
+
+        static Option<CameraPath> Path(Guid curve, Point3d[] points)
+            => Conversions.Present(curve).Map<CameraPath>(static id => new CameraPath.FromCurve(id))
+                || (points is { Length: > 0 } ? Some<CameraPath>(new CameraPath.FromSamples(toSeq(points))) : None);
+    }
 }
 
 public sealed record AnimationOutput(FolderPath Folder, FileExtension Extension, NamePart Name) {
@@ -155,6 +113,10 @@ public sealed record AnimationOutput(FolderPath Folder, FileExtension Extension,
 }
 
 public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<string> ViewportName, Option<Guid> DisplayMode, Option<AnimationOutput> Output, AnimationQuality Quality) {
+    private static readonly NodaTime.Duration s_whole = NodaTime.Duration.FromSeconds(1);
+
+    public int Count => Kind is AnimationKind.Sun sun ? sun.Window.Frames.Count : Frames;
+
     public AnimationSequence Canonical()
         => Kind is AnimationKind.Keyframes keys
             ? this with { Kind = keys with { Cues = Canonical(keys, Frames) } }
@@ -163,58 +125,63 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
     private static Seq<CameraCue> Canonical(AnimationKind.Keyframes keys, int frames)
         => keys.Schedule(frames).Match(
             Succ: schedule => schedule.Map((row, index) => row.Cue.Indexed(index) with {
-                Station = Some(CameraTrack.Progress(frames, closed: false, row.Frame)),
+                Station = Some(Share(row.Frame, frames)),
                 Departure = index == schedule.Count - 1 ? None : row.Cue.Departure,
             }).Strict(),
             Fail: _ => keys.Cues.Map(static (cue, index) => cue.Indexed(index)).Strict());
 
+    private static double Share(int frame, int frames) => (double)frame / int.Max(1, frames - 1);
+
     // --- [RESOLUTION]
 
-    public IO<CameraTrack> Resolve(RhinoDoc doc, Option<CameraView> opening = default)
-        => Kind switch {
-            AnimationKind.Keyframes keyframes =>
-                from schedule in IO.lift(keyframes.Schedule(Frames))
-                from views in NamedViews.Read(doc, keyframes.Cues.Map(static cue => cue.View),
-                    view => new CameraSource.Stored(view).Read(doc)).OnMainThread
-                let keys = views.Zip(keyframes.Cues, static (view, cue) => new CameraKeyframe(view) { Departure = cue.Departure }).Strict()
-                from track in IO.lift(CameraTrack.Through(keys, Frames, keyframes.Interpolation, opening,
-                    schedule.Map(static cue => cue.Frame), schedule))
-                select track,
-            AnimationKind.Orbit or AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough or AnimationKind.Sun =>
-                opening.Match(Some: IO.pure, None: () => new CameraSource.Port(ViewportName.Match<ViewportTarget>(
-                    Some: static name => new ViewportTarget.Named(name), None: static () => new ViewportTarget.Active())).Read(doc))
-                    .Bind(camera => IO.lift(() => Resolved(doc, camera)).OnMainThread),
-        };
+    public IO<CameraSequence> Resolve(RhinoDoc doc, double frameRate, Option<CameraView> opening = default) {
+        return from valid in IO.lift(Fault.Unless(Count > 0 && frameRate is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (Count, frameRate)))
+               from track in Kind is AnimationKind.Keyframes keyframes ? Keyed(keyframes) : Moved()
+               from sequence in IO.lift(track.Lasting(NodaTime.Duration.FromSeconds((track.IsClosed ? Count : Count - 1) / frameRate)).Bind(timed => timed.Sequence(frameRate)))
+               select sequence;
 
-    private Fin<CameraTrack> Resolved(RhinoDoc doc, CameraView opening) {
-        LengthUnit units = opening.Unit;
-        double scale = LengthUnit.Scale(doc.ModelUnits, in units);
-        return Kind switch {
-            AnimationKind.Sun sun => new CameraTrack(sun.Window.Frames.Count, closed: false, _ => opening),
-            AnimationKind.Orbit orbit => opening.Aimed(opening.Pose.Frame.Origin, orbit.Pivot * scale)
-                .Bind(camera => CameraTrack.Orbit(camera, orbit.Pivot * scale, orbit.Axis, orbit.Sweep, Frames)),
-            AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough =>
-                Fault.Unless(Frames > 0, RhinoReason.OutOfRange, Frames).Bind(_ => Path(doc)).Map(rails => rails.Track(opening, Frames, scale)),
-            AnimationKind.Keyframes => Fault.Of(RhinoReason.Unsupported, Kind),
-        };
+        IO<CameraTrack> Moved()
+            => from camera in opening.Match(Some: IO.pure, None: () => new CameraSource.Port(ViewportName.Match<ViewportTarget>(
+                   Some: static name => new ViewportTarget.Named(name), None: static () => new ViewportTarget.Active())).Read(doc))
+               from track in IO.lift(() => Moving(doc, camera.In(doc.ModelUnits)).Map(moving => moving.Map(view => view.In(camera.Unit)))).OnMainThread
+               select track;
+
+        IO<CameraTrack> Keyed(AnimationKind.Keyframes keyframes)
+            => from schedule in IO.lift(keyframes.Schedule(Frames))
+               from views in NamedViews.Read(doc, keyframes.Cues.Map(static cue => cue.View), view => new CameraSource.Stored(view).Read(doc)).OnMainThread
+               let keys = views.Zip(schedule, (view, row) => new CameraKeyframe(view) { Departure = row.Cue.Departure, Station = Some(Share(row.Frame, Frames)) }).Strict()
+               from track in IO.lift(CameraTrack.Through(keys, s_whole, keyframes.Interpolation, opening))
+               select track;
     }
 
-    private Fin<CameraPath> Path(RhinoDoc doc) {
-        Fin<CameraPath> Pair(AnimationPath camera, AnimationPath target) => CameraPath.Pair(CameraRail.Read(doc, camera), CameraRail.Read(doc, target));
+    private Fin<CameraTrack> Moving(RhinoDoc doc, CameraView opening)
+        => Kind switch {
+            AnimationKind.Sun or AnimationKind.Keyframes => CameraTrack.Still(opening, s_whole),
+            AnimationKind.Orbit orbit => opening.Aimed(opening.Pose.Frame.Origin, orbit.Pivot)
+                .Bind(camera => CameraTrack.Orbit(camera, orbit.Pivot, orbit.Axis, orbit.Sweep, s_whole)),
+            AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough =>
+                Rails(doc).Bind(rails => CameraTrack.Along(opening, rails.Eye, rails.Aim, s_whole)),
+        };
+
+    private Fin<(CameraRail Eye, CameraRail Aim)> Rails(RhinoDoc doc) {
         return Kind switch {
-            AnimationKind.Turntable orbit =>
-                from eyes in CameraRail.Keyed(orbit.Camera, doc.ModelAbsoluteTolerance)
-                from targets in CameraRail.Keyed(orbit.Target, doc.ModelAbsoluteTolerance)
-                select new CameraPath(Closed: true, share => (eyes(share), targets(share))),
+            AnimationKind.Turntable orbit => Pair(new CameraPath.FromSamples(orbit.Camera) { Closed = true }, new CameraPath.FromSamples(orbit.Target) { Closed = true }),
             AnimationKind.CameraAndTarget rails => Pair(rails.Camera, rails.Target),
-            AnimationKind.Flythrough flight => flight.RecordedTargets.Match(
-                Some: target => Pair(flight.Path, target),
-                None: () => from rail in CameraRail.Read(doc, flight.Path)
-                            from moving in Fault.Unless(rail.Length > doc.ModelAbsoluteTolerance, RhinoReason.Invalid, flight.Path)
-                            from sampler in rail.Flight(Frames, flight.LookAhead)
-                            select sampler),
+            AnimationKind.Flythrough { RecordedTargets.IsSome: true } flight => flight.RecordedTargets.ToFin(Fault.Of(RhinoReason.Missing, Kind)).Bind(target => Pair(flight.Path, target)),
+            AnimationKind.Flythrough flight =>
+                from rail in flight.Path.Rail(doc)
+                let ahead = flight.LookAhead.IfNone(1d / Frames)
+                from moving in Fault.Unless(rail.Length > doc.ModelAbsoluteTolerance && Frames >= 2 && ahead is > 0d and < 1d, RhinoReason.Invalid, (flight.Path, ahead, Frames))
+                from eye in rail.IsClosed ? rail : rail.Part(0d, 1d - ahead)
+                from aim in rail.IsClosed ? rail.Ahead(ahead * rail.Length) : rail.Part(ahead, 1d)
+                select (eye, aim),
             AnimationKind.Keyframes or AnimationKind.Orbit or AnimationKind.Sun => Fault.Of(RhinoReason.Unsupported, Kind),
         };
+
+        Fin<(CameraRail Eye, CameraRail Aim)> Pair(CameraPath eye, CameraPath aim)
+            => from eyes in eye.Rail(doc)
+               from aims in aim.Rail(doc)
+               select (eyes, aims);
     }
 
     // --- [PERSISTENCE]
@@ -263,18 +230,20 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
     private IO<(Point3d Eye, Point3d Target)[]> NativeFrames(RhinoDoc doc)
         => Kind switch {
             AnimationKind.Sun => IO.pure(System.Array.Empty<(Point3d Eye, Point3d Target)>()),
-            AnimationKind.Orbit => Resolve(doc).Bind(track => IO.lift(track.Sample().Map(frames =>
+            AnimationKind.Orbit => Resolve(doc, frameRate: 1d).Bind(sequence => IO.lift(sequence.Frames().Map(frames =>
                 frames.Map(view => view.In(doc.ModelUnits).Pose).Map(static pose => (pose.Frame.Origin, pose.Target)).ToArray()))),
-            AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough => IO.lift(() => Path(doc).Bind(rails =>
+            AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough => IO.lift(() => Rails(doc).Bind(rails =>
                 toSeq(Enumerable.Range(0, Frames)).Traverse(index => Sampled(doc, rails, index)).As().Map(static samples => samples.ToArray()))),
             AnimationKind.Keyframes => IO.fail<(Point3d Eye, Point3d Target)[]>(Fault.Of(RhinoReason.Unsupported, Kind)),
         };
 
-    private Fin<(Point3d Eye, Point3d Target)> Sampled(RhinoDoc doc, CameraPath rails, int index)
-        => from frame in rails.At(CameraTrack.Progress(Frames, rails.Closed, index))
-           from valid in Fault.Unless(frame.Eye.IsValid && frame.Target.IsValid
-               && frame.Eye.DistanceTo(frame.Target) > doc.ModelAbsoluteTolerance, RhinoReason.Invalid, frame, index)
-           select frame;
+    private Fin<(Point3d Eye, Point3d Target)> Sampled(RhinoDoc doc, (CameraRail Eye, CameraRail Aim) rails, int index) {
+        double share = rails.Eye.IsCyclic && rails.Aim.IsCyclic ? (double)index / Frames : Share(index, Frames);
+        return from eye in rails.Eye.At(share)
+               from target in rails.Aim.At(share)
+               from valid in Fault.Unless(eye.DistanceTo(target) > doc.ModelAbsoluteTolerance, RhinoReason.Invalid, (eye, target), index)
+               select (eye, target);
+    }
 
-    private static Guid CurveId(AnimationPath path) => path is AnimationPath.FromCurve { Reversed: false } linked ? linked.CurveId : Guid.Empty;
+    private static Guid CurveId(CameraPath path) => path is CameraPath.FromCurve { Reversed: false } linked ? linked.CurveId : Guid.Empty;
 }
