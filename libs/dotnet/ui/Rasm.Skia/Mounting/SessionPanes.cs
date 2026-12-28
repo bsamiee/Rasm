@@ -133,7 +133,7 @@ internal sealed class SessionPanes<TState>(
         return layout.Panel.Switch(
             (Declared: declared, Actions: actions, Edge: (Func<PanelState, Seq<PaneContent>>)Edge, Panel: (Func<Place, Seq<PaneContent>, Seq<PaneContent>>)Panel),
             docked: static held => held.Panel(held.Declared.ToolsAt, held.Edge(PanelState.Docked)),
-            undocked: static held => held.Panel(new Place.Floating(UnitPoint.Center) { Movable = true }, []),
+            undocked: static held => held.Panel(held.Declared.UndockedAt, []),
             collapsed: static held => (held.Declared.Tools.IsEmpty, held.Declared.Collapses) switch {
                 (true, _) => held.Actions,
                 (false, true) => held.Edge(PanelState.Collapsed) + held.Actions,

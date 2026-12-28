@@ -24,6 +24,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Option<Key> Start { get => field || Tools.Head.Map(static tool => tool.Key); init; }
     public SessionLayout InitialLayout => new(Start.IfNone(Slots.Tools));
     public Place ToolsAt { get; init; } = new Place.Panel();
+    public Place.Floating UndockedAt { get; init; } = new(UnitPoint.Center) { Movable = true };
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
     public Arrangement Switcher { get; init; } = new Arrangement.Icons();
     public Side SwitcherSide { get; init; } = Side.Top;
