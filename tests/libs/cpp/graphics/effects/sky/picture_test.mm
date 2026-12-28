@@ -107,7 +107,7 @@ TEST_CASE("A body sends its whole light to an environment drawn in halves that m
         const auto view = scene.view;
         const test::metal::Operation_stage stage{down, down};
         const auto arriving = [&](std::uint32_t half) {
-            scene.view = shading_camera_part(view, {static_cast<float>(half * down), 0, down, down}, down, down);
+            scene.view = shading_camera_part(view, packed_float4{static_cast<float>(half * down), 0, down, down}, down, down);
             const auto drawn = stage.picture(effect_sky_plan, scene, effect_sky_role_picture);
             return std::ranges::fold_left(std::views::indices(down * down), 0.0, [&](double held, std::uint32_t at) {
                 const auto row = at / down;

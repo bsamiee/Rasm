@@ -66,7 +66,7 @@ TEST_CASE("The cut of an open mesh fills where its curve closes, whichever faces
     const auto name = stage.texels<std::array<std::uint32_t, 2>>(names);
     scene.each_pixel(stage.texels(places), [&](std::uint32_t column, std::uint32_t row, const std::array<float, 4>& place) {
         const auto at = (row * scene.side) + column;
-        const auto [object, material, cut] = viewport_identity_unpacked({name[at][0], name[at][1]});
+        const auto [object, material, cut] = viewport_identity_unpacked(simd_uint2{name[at][0], name[at][1]});
         CAPTURE(column, row);
         CHECK(std::array{object, material, cut} == std::array{wall.identity.object, wall.identity.material, wall.identity.cut});
         CHECK_THAT(-place[2], Catch::Matchers::WithinAbs(wall.depth, 1e-5));

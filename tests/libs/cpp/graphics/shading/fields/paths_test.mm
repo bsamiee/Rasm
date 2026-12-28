@@ -29,7 +29,9 @@ struct Edge {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto rectangle(simd_double2 low, simd_double2 high) -> std::vector<simd_double2> { return {low, {high.x, low.y}, high, {low.x, high.y}}; }
+auto rectangle(std::array<double, 2> low, std::array<double, 2> high) -> std::vector<simd_double2> {
+    return {simd_double2{low[0], low[1]}, simd_double2{high[0], low[1]}, simd_double2{high[0], high[1]}, simd_double2{low[0], high[1]}};
+}
 
 auto outline(std::span<const simd_double2> corners) -> std::vector<Edge> {
     return std::views::indices(corners.size()) | std::views::transform([&](std::size_t at) {

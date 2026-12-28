@@ -149,8 +149,8 @@ TEST_CASE("A site kilometers out keeps every stray, stroke and width wherever it
             [&](float x, float y) { return std::array{static_cast<float>(10234 + double{x} - from.x), static_cast<float>(-7011 + double{y} - from.y), static_cast<float>(40 - from.z), 1.0F}; });
         return marked(scene, {.marks = marks, .scene = {from.x, from.y, from.z}, .visible = 3.2}, {lines(family)}, {places}, {sheet});
     };
-    const auto before = drawn({10235.3, -7011.7, 50.4});
-    scene.each_pixel(drawn({10231.9, -7006.6, 49.1}), [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) {
+    const auto before = drawn(simd_double3{10235.3, -7011.7, 50.4});
+    scene.each_pixel(drawn(simd_double3{10231.9, -7006.6, 49.1}), [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) {
         CAPTURE(x, y);
         CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(before[(y * scene.side) + x][3], 4e-3));
     });

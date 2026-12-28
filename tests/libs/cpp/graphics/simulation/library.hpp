@@ -191,10 +191,16 @@ struct Fluid {
 
 constexpr auto ball(packed_float3 center, float radius) -> simulation_shape { return {.radius = radius, .center = center, .extent = {.x = radius, .y = radius, .z = radius}}; }
 
-inline auto given(const simulation_shape& shape, simulation_matter matter, float rate, packed_float2 active, simulation_supply supply = simulation_supply_toward) -> simulation_fluid_source {
+inline auto given(const simulation_shape& shape, simulation_matter matter, float rate, std::array<float, 2> active, simulation_supply supply = simulation_supply_toward) -> simulation_fluid_source {
     const auto paced = [rate](float value) { return value > 0.0F ? rate : 0.0F; };
     matter.color = {1.0F, 1.0F, 1.0F};
-    return {.shape = shape, .matter = matter, .rates = {.temperature = paced(matter.temperature), .fuel = paced(matter.fuel), .smoke = paced(matter.smoke)}, .supply = supply, .active = active};
+    return {
+        .shape = shape,
+        .matter = matter,
+        .rates = {.temperature = paced(matter.temperature), .fuel = paced(matter.fuel), .smoke = paced(matter.smoke)},
+        .supply = supply,
+        .active = {active[0], active[1]}
+    };
 }
 
 inline auto plume(simulation_solver solver, bool blocked, std::uint32_t cells = 32U) -> Setting {

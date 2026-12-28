@@ -52,7 +52,7 @@ TEST_CASE("Local tone without a change returns every pixel exactly", "[gpu][filt
             const float light = gray * (x < side / 2U ? 0.125F : 8.0F);
             return std::array{light, light, 0.5F * gray, 0.5F};
         });
-        CHECK(toned(stage, scene, 2.0F, {0.0F, 0.0F}) == stage.texels(scene));
+        CHECK(toned(stage, scene, 2.0F, packed_float2{0.0F, 0.0F}) == stage.texels(scene));
     }
 }
 
@@ -67,7 +67,7 @@ TEST_CASE("Shadows and highlights take half of their lift at its reach, evenly u
             const float light = gray * std::exp2(stops(x));
             return std::array{light, light, light, 1.0F};
         });
-        const auto actual = toned(stage, scene, reach, {2.0F, lift});
+        const auto actual = toned(stage, scene, reach, packed_float2{2.0F, lift});
         std::ranges::for_each(std::views::indices(side), [&](std::uint32_t x) {
             CAPTURE(x);
             const float gained = std::log2(actual[side / 2U * side + x][1] / gray) - stops(x);

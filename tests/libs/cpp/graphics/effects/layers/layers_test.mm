@@ -129,7 +129,7 @@ TEST_CASE("An outline or a layer that covers half a pixel holds half the color o
 // --- [GLASS]
 
 TEST_CASE("Smoked glass dims a white page alike in its layer and behind a clear one", "[gpu][layers]") {
-    const auto smoked = pane({0.5F, 0.5F, 0.5F, 1});
+    const auto smoked = pane(simd_float4{0.5F, 0.5F, 0.5F, 1});
     const auto within = at(drawn(smoked, even({1, 1, 1, 1})), side / 2U, side / 2U);
     const auto over = at(drawn(smoked, even({})), side / 2U, side / 2U);
     REQUIRE(within[0] < 0.6);

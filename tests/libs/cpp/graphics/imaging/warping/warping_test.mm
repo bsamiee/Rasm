@@ -223,7 +223,7 @@ TEST_CASE("The bound of a tile holds what its pixels read through each kind of m
 
 TEST_CASE("A part of the result that shows nothing reads nothing, whatever map follows", "[warp]") {
     const auto moment = chained(shifted(-20, 0, warp_edge_black), shifted(3));
-    const auto reach = imaging_warp_reach(&clamped, moment.data(), moment.size(), {64.0F, 64.0F}, {.low = {0.0F, 0.0F}, .high = {8.0F, 64.0F}});
+    const auto reach = imaging_warp_reach(&clamped, moment.data(), moment.size(), packed_float2{64.0F, 64.0F}, {.low = {0.0F, 0.0F}, .high = {8.0F, 64.0F}});
     CHECK(reach.source.high.x < reach.source.low.x);
     CHECK((std::array{reach.farthest.x, reach.farthest.y} == std::array{0.0F, 0.0F}));
 }
