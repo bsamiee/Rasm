@@ -6,6 +6,6 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_mud);
-MATERIAL_STAGE(material_rammed_earth);
+MATERIAL_STAGE(material_rammed_earth, &material_rammed_earth::form, &material_rammed_earth::ties, &material_rammed_earth::settlement);
 
 MATERIAL_SPACINGS(material_rammed_earth);
