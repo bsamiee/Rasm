@@ -152,7 +152,7 @@ def bent(values: Expr, gamma: Expr, black: Input, white: Input, /) -> Expr:
     return vector_math("MULTIPLY_ADD", vector_math("MULTIPLY", vector_math("SIGN", share), vector_math("POWER", vector_math("ABSOLUTE", share), 1.0 / gamma)), span, black)
 
 
-def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights: Zone, whites: Zone, contrast: Input) -> Outcome[Expr]:
+def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights: Zone, whites: Zone, contrast: Input[float]) -> Outcome[Expr]:
     """`GradingToneTransform` in `GRADING_LIN` style on OCIO's log stop axis: zone chain per channel with master placement, then S-contrast."""
     zones = tuple((zone.master, zone.adjustments) for zone in (midtones, highlights, whites, shadows, blacks))
     whites_start, whites_end = (tone_highlights(edge, highlights.master, highlights.start, highlights.width) for edge in (whites.start, math("ADD", whites.start, whites.width)))
@@ -189,7 +189,7 @@ def tone_segment(value: Expr | float, start: Expr | float, end: Expr | float, le
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_inverse")
-def tone_inverse(value: Expr, start: Expr, end: Expr, level: Expr, start_slope: Expr | float, end_slope: Expr | float) -> Expr:
+def tone_inverse(value: Input[float], start: Expr, end: Expr, level: Expr, start_slope: Expr | float, end_slope: Expr | float) -> Expr:
     """Stable root of quadratic piece."""
     span, constant = end - start, level - value
     linear = start_slope * span
@@ -198,7 +198,7 @@ def tone_inverse(value: Expr, start: Expr, end: Expr, level: Expr, start_slope: 
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_pivot")
-def tone_pivot(value: Expr, low: Expr, high: Expr, low_slope: Expr | float, high_slope: Expr | float, reverse: Expr) -> Expr:
+def tone_pivot(value: Input[float], low: Expr, high: Expr, low_slope: Expr | float, high_slope: Expr | float, reverse: Expr) -> Expr:
     """Forward and inverse quadratic pairs joined at pivot midpoint."""
     middle, knee = math("MULTIPLY_ADD", high - low, 0.5, low), math("MULTIPLY_ADD", low_slope + high_slope, -0.5, 2.0)
     crest = tone_segment(middle, low, middle, low, low_slope, knee)
@@ -210,27 +210,27 @@ def tone_pivot(value: Expr, low: Expr, high: Expr, low_slope: Expr | float, high
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_slope")
-def tone_slope(adjustment: Expr) -> Expr:
+def tone_slope(adjustment: Input[float]) -> Expr:
     """OCIO end slope symmetric about adjustment one."""
     return math("MAXIMUM", 1.0 - abs(adjustment - 1.0), 0.01)
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_highlights")
-def tone_highlights(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
+def tone_highlights(value: Input[float], adjustment: Input[float], start: Input[float], width: Input[float]) -> Expr:
     """Highlight pivot pair with minimum gap."""
-    pivot = start + width
-    return tone_pivot(value, math("MINIMUM", start, pivot - 0.01), pivot, 1.0, tone_slope(adjustment), adjustment < 1.0)
+    pivot = math("ADD", start, width)
+    return tone_pivot(value, math("MINIMUM", start, pivot - 0.01), pivot, 1.0, tone_slope(adjustment), math("LESS_THAN", adjustment, 1.0))
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_shadows")
-def tone_shadows(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
+def tone_shadows(value: Input[float], adjustment: Input[float], start: Input[float], width: Input[float]) -> Expr:
     """Shadow pivot pair with minimum gap."""
-    pivot = start - width
-    return tone_pivot(value, pivot, math("MAXIMUM", start, pivot + 0.01), tone_slope(adjustment), 1.0, adjustment > 1.0)
+    pivot = math("SUBTRACT", start, width)
+    return tone_pivot(value, pivot, math("MAXIMUM", start, pivot + 0.01), tone_slope(adjustment), 1.0, math("GREATER_THAN", adjustment, 1.0))
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_midtones")
-def tone_midtones(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
+def tone_midtones(value: Expr, adjustment: Input[float], start: Input[float], width: Input[float]) -> Expr:
     """Equal-area midtone curve between linear-style endpoints."""
     low, high = -5.5, 7.5
     extent = math("MINIMUM", math("MAXIMUM", width, 0.01), 12.35)
@@ -252,7 +252,7 @@ def tone_midtones(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Ex
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_whites")
-def tone_whites(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
+def tone_whites(value: Expr, adjustment: Input[float], start: Input[float], width: Input[float]) -> Expr:
     """White compression and inverse expansion with quadratic HDR extension."""
     end, slope = start + width, tone_slope(adjustment)
     mean = slope + 1.0
@@ -267,7 +267,7 @@ def tone_whites(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_blacks")
-def tone_blacks(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
+def tone_blacks(value: Expr, adjustment: Input[float], start: Input[float], width: Input[float]) -> Expr:
     """Black compression and inverse expansion from shadow-derived start."""
     low, slope = start - width, tone_slope(adjustment)
     mean = slope + 1.0
@@ -279,7 +279,7 @@ def tone_blacks(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_contrast")
-def tone_contrast(value: Expr, contrast: Expr) -> Expr:
+def tone_contrast(value: Expr, contrast: Input[float]) -> Expr:
     """S-contrast with independent positive and negative shoulders."""
     steep = 1.0 / math("MULTIPLY_ADD", math("MINIMUM", contrast, 1.99), -0.8125, 1.8125)
     gain = switch(contrast > 1.0, math("MULTIPLY_ADD", math("MAXIMUM", contrast, 0.01), 0.71875, 0.28125), steep)

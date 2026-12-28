@@ -44,7 +44,7 @@ class Saving(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(Saving, invoke=Popup.dialog(), options=frozenset())
+@Operator.of(Saving, invoke=Popup[Saving].dialog(), options=frozenset())
 def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
     """Save active effect to user asset library."""
     chosen = call.properties

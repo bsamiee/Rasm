@@ -10,7 +10,7 @@ from expression import Some
 import msgspec
 
 from rasm.datablocks.rna.availability import find_struct
-from rasm.nodes.expressions.values import clamp, Expr, Input, math
+from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input, math
 from rasm.nodes.expressions.zones import Closure
 from rasm.nodes.settings.curves import CurvePoints, Handle
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
@@ -31,7 +31,7 @@ def curve(shape: Input[CurvePoints], value: Input, /) -> Expr:
     """Passes a value or a color through a curve, whether the closure of its socket or the points themselves."""
     match shape:
         case Expr():
-            held = {"Value": value}
+            held = {"Value": value if isinstance(value, Expr) else elementwise("ADD", value, 0.0)}
             return Closure(value=shape, arguments=held, results=held)(held)["Value"]
         case CurvePoints(closure_type="FLOAT_CURVE"):
             return Expr(kind=bpy.types.ShaderNodeFloatCurve, inputs=(("Factor", 1.0), ("Value", value)), content=Some(shape))
