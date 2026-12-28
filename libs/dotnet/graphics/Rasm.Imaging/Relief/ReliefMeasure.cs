@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Relief;
@@ -21,12 +22,9 @@ public closed record ReliefSource {
     public sealed record Heights([property: Range(0, 3)] int Channel = 0) : ReliefSource;
 
     [Description("Unit normals, y up, with 1 in alpha where there is a surface. The heights are found from them")]
-    public sealed record Normals : ReliefSource {
-        [Description("Passes that settle the heights")][Range(0, 256)] public int Passes { get; init; } = 8;
-        [Description("Share of the disagreement each pass removes")][Range(0f, 1f)] public float Relaxation { get; init; } = 0.8f;
-
-        public Relief_relaxation Parameters() => new() { relaxation = Relaxation, passes = (uint)Passes };
-    }
+    public sealed record Normals(
+        [property: Description("Cycles that settle the heights. 0 takes what the slopes add up to, which is exact where the normals are of one surface. 2 settle a picture with noise, and the charts of a mesh")]
+        [property: Range(0, 32), Usual(0, 4)] int Cycles = 2) : ReliefSource;
 }
 
 [Description("Mesh a picture lies on, baked to pictures of its size")]
