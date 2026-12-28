@@ -18,6 +18,7 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/fields/lowering.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -87,7 +88,7 @@ typedef struct imaging_selection {
     const void* _Nullable fields MEANING("Chain whose first result is the selection, as field_graph_lower writes it with imaging_key_type as its first added type. Null selects everything");
 } imaging_selection;
 
-[[gnu::nothrow]] MEANING("Type of imaging_key, for the graph of the fields a selection joins") const struct field_type* imaging_key_type(void);
+[[gnu::nothrow]] MEANING("Type of imaging_key, for the graph of the fields a selection joins") const field_type* imaging_key_type(void);
 
 [[gnu::nothrow]] MEANING("Pass that prepares a selection as a matte, once for everything that follows it") size_t
     imaging_selection_plan(const imaging_selection* selection, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
