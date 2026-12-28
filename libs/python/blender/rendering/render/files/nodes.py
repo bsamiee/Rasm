@@ -7,12 +7,12 @@ from itertools import count
 from typing import ClassVar, NotRequired, override, TYPE_CHECKING, TypedDict
 
 import bpy
-from expression import Error, Ok, option, try_downcast
+from expression import Error, identity, Ok, option, try_downcast
 from expression.collections import seq
 from idprop.types import IDPropertyGroup
 import msgspec
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
@@ -128,13 +128,14 @@ class FileItems(ItemSettings, frozen=True, kw_only=True):
 
         items = output.file_output_items
 
-        def relink() -> Outcome[None]:
-            wanted = tuple((source, target, muted) for out, inlet, muted in before for source in out.socket().to_option().to_list() for target in inlet.socket().to_option().to_list())
-            return set_links(tree, wanted).map(lambda _: None)
+        def edited() -> Outcome[None]:
+            before = tuple((SocketAddress.of(source), SocketAddress.of(target), muted) for source, target, muted in link_rows(tree))
 
-        try:
+            def relink() -> Outcome[None]:
+                wanted = tuple((source, target, muted) for out, inlet, muted in before for source in out.socket().to_option().to_list() for target in inlet.socket().to_option().to_list())
+                return set_links(tree, wanted).map(lambda _: None)
+
             with ExitStack() as rollback:
-                before = tuple((SocketAddress.of(source), SocketAddress.of(target), muted) for source, target, muted in link_rows(tree))
                 rollback.callback(lambda: unwrap(relink()))
                 staged = accumulated(_prepared(output, rollback, matched.get(key), item) for key, item in self.items.items())
                 return commit(
@@ -144,8 +145,8 @@ class FileItems(ItemSettings, frozen=True, kw_only=True):
                     .map(lambda _: seq.iter(lambda index: items.remove(items[index]))(range(len(items) - 1, len(self.items) - 1, -1))),
                     rollback,
                 )
-        except (KeyError, ReferenceError, RuntimeError, TypeError, ValueError) as error:
-            return Error(Fault.of(BlenderReason.REFUSED, output, error))
+
+        return bpy_call(output, edited).bind(identity)
 
     def _commit(self, output: bpy.types.CompositorNodeOutputFile, namespace: str, saved: Mapping[str, ItemBinding], initial: tuple[str, ...], rollback: ExitStack, staged: Mapping[str, str]) -> None:
         items = output.file_output_items

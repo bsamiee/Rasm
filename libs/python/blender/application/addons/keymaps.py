@@ -13,7 +13,7 @@ from typing import Literal, Protocol, Required, runtime_checkable, TYPE_CHECKING
 
 from bl_keymap_utils import keymap_hierarchy, platform_helpers
 import bpy
-from expression import Error, Ok, Option, option
+from expression import Error, identity, Ok, Option, option
 from expression.extra.result import catch
 import rna_keymap_ui
 
@@ -22,6 +22,7 @@ from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind, Pop
 from rasm.addons.operators.operator import OperatorType
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
@@ -216,11 +217,7 @@ def tool_keymap(name: str, space: "rna_enums.SpaceTypeItems", rows: tuple[Row, .
                 case _:
                     return Ok(None)
 
-        try:
-            result = context_member(bpy.context, bpy.types.WindowManager).to_option().map(lambda manager: installed(manager.keyconfigs)).default_value(Ok(None))
-        except (RuntimeError, TypeError) as error:
-            result = Error(Fault.of(Reason.FAILED, name, error))
-        yield result
+        yield context_member(bpy.context, bpy.types.WindowManager).to_option().map(lambda manager: bpy_call(name, installed, manager.keyconfigs).bind(identity)).default_value(Ok(None))
 
 
 def _added(keymap: bpy.types.KeyMap, row: Row, /, owned: ExitStack | None = None) -> Outcome[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]]:
