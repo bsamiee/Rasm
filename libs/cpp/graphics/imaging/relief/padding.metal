@@ -65,7 +65,7 @@ template <typename Channel>
         const float2 back = safe_div(float2(wedge(offset, down), wedge(right, offset)), float2(wedge(right, down)));
         return there.covered[index] || there.shares[index] == 0.0F ? Covered_texels{} : near_side.around(float2(pixel) + back);
     });
-    const float4 returned = lanes_of<4, float>([&](const int index) { return safe_div(there.shares[index], here[index].total()); });
+    const float4 returned = lanes_of<4, float>([&](const int index) { return safe_div(there.shares[index], here[uint(index)].total()); });
     const float across = there.total();
     const float whole = across + metal::dot(there.shares, float4(returned > 0.0F));
     const float own_share = near_side.covers(pixel) ? metal::saturate(read_or(coverage, pixel, float4(1.0F))[settings.channel & 3U]) : 0.0F;
@@ -81,7 +81,7 @@ template <typename Channel>
         if constexpr (metal::is_same_v<Channel, float>) {
             const float4 nearest = source.read(near_side.nearest(pixel));
             const float4 beyond = there.sum(far_sources[plane]) / across;
-            const float4 beside = unrolled<0, 4>(float4(0.0F), [&](const int index, const float4 sum) { return returned[index] > 0.0F ? sum + returned[index] * here[index].sum(source) : sum; });
+            const float4 beside = unrolled<0, 4>(float4(0.0F), [&](const int index, const float4 sum) { return returned[index] > 0.0F ? sum + returned[index] * here[uint(index)].sum(source) : sum; });
             return lanes_of<4, float>([&](const int channel) {
                 const imaging_carried_lane lane = lanes[channel];
                 const auto joined = [&](const float carried_value) { return metal::mix((across * carried_value + beside[channel]) / whole, own[channel], own_share); };
