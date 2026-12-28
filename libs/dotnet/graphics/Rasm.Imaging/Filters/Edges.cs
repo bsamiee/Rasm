@@ -84,7 +84,7 @@ public sealed record Outlines(params Seq<ContourLine> Lines) : ImageFilter {
     [Description("Light under the lines where no picture lies there")] public Vector4 Paper { get; init; }
     [Description("Picture under the lines")] public Option<Picture> Under { get; init; }
     [Description("Share of that picture that stays")][Range(0d, 1d)] public float Kept { get; init; } = 1f;
-    [Description("Size of the whole picture and the first pixel of this part in it. The lens is that of the whole")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    [Description("Size of the whole picture and the first pixel of this part in it. The lens is that of the whole")] public Option<(PixelExtent Extent, System.Drawing.Point Origin)> Window { get; init; }
 }
 
 [SmartEnum<string>]
