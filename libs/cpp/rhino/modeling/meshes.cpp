@@ -282,36 +282,35 @@ auto deliver_meshes(Boolean_output& output, bool accepted, const rhino_rows& rec
     return values::deliver(receiver, rows, std::span{meshes});
 }
 
-auto create_boolean(const ON_SimpleArray<const ON_Mesh*>& first,
+auto create_boolean(const rhino_mesh_boolean& request,
+    const ON_SimpleArray<const ON_Mesh*>& first,
     const ON_SimpleArray<const ON_Mesh*>& second,
-    const rhino_mesh_boolean& request,
     const rhino_rows& meshes,
-    std::optional<const rhino_rows&> facts,
-    std::optional<const rhino_rows&> notes) -> std::expected<rhino_mesh_boolean_outcome, values::Rhino_error> {
+    const rhino_rows& facts,
+    const rhino_rows& log) -> std::expected<rhino_mesh_boolean_outcome, values::Rhino_error> {
     Boolean_output output;
+    const bool reports = facts.receive != nullptr;
     const MxBooleanOptions options{
-        .m_open_cut_ends = facts ? &output.open_cut_ends : nullptr,
-        .m_unmerged_output_pairs = facts ? &output.unmerged_pairs : nullptr,
+        .m_open_cut_ends = reports ? &output.open_cut_ends : nullptr,
+        .m_unmerged_output_pairs = reports ? &output.unmerged_pairs : nullptr,
         .m_open_outputs_of_closed_inputs = &output.open,
-        .m_failed_input_pairs = facts ? &output.failed_pairs : nullptr,
+        .m_failed_input_pairs = reports ? &output.failed_pairs : nullptr,
         .m_complete_open_cuts = request.completes_open_cuts,
         .m_resolve_self_intersections = request.resolves_self_intersections
     };
-    auto log = notes ? std::optional<ON_TextLog>{std::in_place, output.log} : std::nullopt;
+    auto notes = log.receive != nullptr ? std::optional<ON_TextLog>{std::in_place, output.log} : std::nullopt;
     const auto publish = [&](bool accepted) {
         const auto outcome = !accepted ? rhino_mesh_boolean_outcome_declined : output.changed ? rhino_mesh_boolean_outcome_changed : rhino_mesh_boolean_outcome_unchanged;
-        values::Text_rows text;
+        values::Text_rows texts;
         return require(outcome != rhino_mesh_boolean_outcome_changed || output.sources.Count() == output.meshes.items.Count(), values::Rhino_error::failed)
-            .and_then([&] { return decode_optional(notes, [&](const rhino_rows&) { return text.try_view(output.log); }); })
-            .and_then([&](std::optional<rhino_text> body) {
-                std::ranges::for_each(facts, [&](const rhino_rows& receiver) { values::deliver(receiver, facts_of(output, accepted)); });
-                std::ranges::for_each(body, [&notes](const rhino_text& held) { values::deliver(*notes, std::array{held}); });
-                return deliver_meshes(output, accepted, meshes);
-            })
+            .and_then([&] { return texts.try_view(output.log); })
+            .and_then([&log](const rhino_text& written) { return values::answer(log, written); })
+            .and_then([&] { return values::answer(facts, facts_of(output, accepted)); })
+            .and_then([&] { return deliver_meshes(output, accepted, meshes); })
             .transform([outcome] { return outcome; });
     };
     return all(values::positive(request.tolerance), require(ON_IsValid(request.overlap_tolerance) && request.overlap_tolerance >= 0.0, values::Rhino_error::out_of_range))
-        .and_then([&] { return combine(first, second, request, options, log ? std::optional<ON_TextLog&>{*log} : std::nullopt, output); })
+        .and_then([&] { return combine(first, second, request, options, notes ? std::optional<ON_TextLog&>{*notes} : std::nullopt, output); })
         .and_then(publish);
 }
 
@@ -321,8 +320,7 @@ extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* bool
     return values::boundary(
         borrowed(outcome),
         [&](const rhino_mesh_boolean& request, const rhino_rows& receiver) {
-            return build_from([&](const ON_SimpleArray<const ON_Mesh*>& first,
-                                  const ON_SimpleArray<const ON_Mesh*>& second) { return create_boolean(first, second, request, receiver, values::receiver_of(facts), values::receiver_of(log)); },
+            return build_from([&](const ON_SimpleArray<const ON_Mesh*>& first, const ON_SimpleArray<const ON_Mesh*>& second) { return create_boolean(request, first, second, receiver, facts, log); },
                 values::elements_of(request.first, request.first_count).and_then(pieces_of<ON_Mesh>),
                 values::elements_of(request.second, request.second_count).and_then(pieces_of<ON_Mesh>));
         },
@@ -334,16 +332,16 @@ extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* bool
 
 namespace {
 
-auto read_laplacian(const ON_Mesh& mesh, std::span<const double> field, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto laplacian_of(const ON_Mesh& mesh, std::span<const double> field) -> std::expected<ON_SimpleArray<double>, values::Rhino_error> {
     const auto count = mesh.Topology().TopVertexCount();
     return require(std::cmp_equal(field.size(), count) && std::ranges::all_of(field, [](double value) static { return ON_IsValid(value); }), values::Rhino_error::mismatched)
         .and_then([field] { return values::simple_array_of(field); })
         .and_then([&](ON_SimpleArray<double> samples) {
             return require(RhinoApplyTopologyLaplacianToScalar(mesh, samples), values::Rhino_error::declined)
                 .and_then([&] { return require(samples.Count() == count, values::Rhino_error::mismatched); })
-                .transform([&] {
+                .transform([&samples] {
                     std::ranges::replace_if(samples, [](double sample) static { return !ON_IsValid(sample); }, std::numeric_limits<double>::quiet_NaN());
-                    values::deliver(receiver, samples);
+                    return std::move(samples);
                 });
         });
 }
@@ -351,8 +349,7 @@ auto read_laplacian(const ON_Mesh& mesh, std::span<const double> field, const rh
 }
 
 extern "C" rhino_status rhino_mesh_laplacian_read(const ON_Geometry* mesh, const double* _Nullable input, size_t count, rhino_rows samples) noexcept {
-    return values::boundary([=](const rhino_rows& receiver) { return build_from(std::bind_back(read_laplacian, std::cref(receiver)), piece_of<ON_Mesh>(mesh), values::elements_of(input, count)); },
-        values::receiver_of(samples));
+    return values::boundary(samples, [=] { return build_from(laplacian_of, piece_of<ON_Mesh>(mesh), values::elements_of(input, count)); });
 }
 
 // --- [PROXIMITY]

@@ -80,9 +80,21 @@ typedef struct rhino_undo_records {
 
 // --- [UNDO]
 
-[[gnu::nothrow]] rhino_status rhino_undo_records_read(uint32_t document, rhino_undo_records* records);
-
 [[gnu::nothrow]] rhino_status rhino_undo_records_cull(uint32_t document, uint32_t kept, size_t budget, rhino_undo_records* records);
+
+// --- [SNAPSHOTS]
+
+[[gnu::nothrow]] rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, ON_3dmView* view);
+
+[[gnu::nothrow]] rhino_status rhino_snapshot_data_read(uint32_t document, rhino_text name, rhino_uuid client, rhino_rows bytes);
+
+[[gnu::nothrow]] rhino_status rhino_snapshot_data_write(uint32_t document, rhino_text name, rhino_uuid client, const uint8_t* _Nullable bytes, size_t count);
+
+[[gnu::nothrow]] rhino_status rhino_snapshot_client_partial_restore_set(uint32_t document, rhino_text name, rhino_uuid client, const bool* _Nullable partial, bool* held);
+
+[[gnu::nothrow]] rhino_status rhino_snapshot_temporary_save(rhino_session* session, uint32_t document, rhino_handle* handle);
+
+[[gnu::nothrow]] rhino_status rhino_snapshot_temporary_restore(rhino_session* session, rhino_handle handle);
 
 #pragma clang assume_nonnull end
 
