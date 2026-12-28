@@ -63,7 +63,7 @@ type _Queue = dict[Hashable, _Work]
 
 
 class Scheduler(AbstractContextManager["Scheduler"]):
-    """Owns a main-loop queue in the GUI and synchronous work in background, refused while the operation that reached it locks the interface."""
+    """Owns a main-loop queue in the GUI and synchronous work in background, refused while the operation that reached it locks the interface and held back while somebody draws a stroke."""
 
     __slots__ = ("_background", "_listeners", "_lock", "_on_fault", "_queue", "_scope", "_timers")
 
@@ -114,7 +114,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         """Call a step on the main loop until it returns `None`, waiting the seconds it returns between calls.
 
         Asking for an equal step while it runs changes nothing, and once it stopped starts it again. A refusal is logged and stops it, as does the add-on's release.
-        No call is made while Blender renders or locks its interface, unless `rendering` asks for it, and none in background, where no main loop runs.
+        No call is made while Blender renders, locks its interface or draws a stroke, unless `rendering` asks for it, and none in background, where no main loop runs.
         A step that is not `persistent` ends when another file loads.
         """
 
@@ -246,8 +246,10 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
 
 def _blocked() -> bool:
+    """Whether Blender renders, locks its interface or draws a stroke, as a brush holds the evaluated object from its first point to its last and a change evaluates it anew."""
     manager = bpy.context.window_manager
-    return bool(manager and manager.is_interface_locked) or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW")
+    drawing = any("stroke" in operator.properties.bl_rna.properties for window in open_windows() for operator in window.modal_operators)
+    return drawing or bool(manager and manager.is_interface_locked) or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW")
 
 
 def _discarded(*works: _Work) -> tuple[Fault, ...]:

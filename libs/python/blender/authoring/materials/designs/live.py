@@ -236,10 +236,9 @@ class LiveDesigns:
         return formed if len(held) == 1 and (not in_place or self._written.get(item.session_uid, formed) == formed) else ""
 
     def _occupied(self) -> bool:
-        """Whether a job runs, the scene plays, somebody draws a stroke or the mesh is being edited. Reading an object evaluates it anew, and a brush holds what was evaluated before its stroke."""
-        item, manager = bpy.context.active_object, bpy.context.window_manager
-        drawing = manager is not None and any("stroke" in operator.properties.bl_rna.properties for window in manager.windows for operator in window.modal_operators)
-        return JOBS[self.addon].running is not None or self.addon.scheduler.playing or drawing or (item is not None and item.mode == "EDIT" and isinstance(item.data, bpy.types.Mesh))
+        """Whether a job runs, the scene plays or the mesh is being edited."""
+        item = bpy.context.active_object
+        return JOBS[self.addon].running is not None or self.addon.scheduler.playing or (item is not None and item.mode == "EDIT" and isinstance(item.data, bpy.types.Mesh))
 
     # --- [LIFECYCLE]
 
