@@ -25,9 +25,11 @@ struct Resized_axis {
     uint32_t whole MEANING("Pixels of the whole result");
     int32_t first MEANING("Texel of the picture given on which the region starts");
     uint32_t texels MEANING("Texels of the region");
+    uint32_t mirrored MEANING("1 to start from the last pixel of the whole result");
+    uint32_t transposed MEANING("1 where the picture read lies with its rows and columns exchanged");
 };
 
-static_assert(sizeof(Resized_axis) == 48U);
+static_assert(sizeof(Resized_axis) == 56U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

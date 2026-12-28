@@ -23,8 +23,11 @@ extension imaging_noise {
 }
 
 extension imaging_extremum {
-    public func plan(of picture: any MTLTexture, into extreme: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_extremum_plan, self, reading: [imaging_extremum_role.picture: .texture(picture)], writing: [.extreme: .texture(extreme)], library: .imaging)
+    public func plan(of picture: any MTLTexture, table: (any MTLTexture)? = nil, into extreme: any MTLTexture) -> Pass.Plan {
+        var sized = self
+        (sized.columns, sized.rows) = (UInt32(clamping: table?.width ?? 0), UInt32(clamping: table?.height ?? 0))
+        let reading: [imaging_extremum_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .table: table.map { .texture($0) }]
+        return Pass.Plan(unsafe imaging_extremum_plan, sized, reading: reading, writing: [.extreme: .texture(extreme)], library: .imaging)
     }
 }
 
