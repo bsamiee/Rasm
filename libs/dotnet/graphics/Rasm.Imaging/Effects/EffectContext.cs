@@ -240,9 +240,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         Encoding.AppendDigest(written);
         Display.Encoding.AppendDigest(written);
         return written
-            .Rows(toSeq(Images.AsIterable().OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Digest))
-            .Rows(toSeq(Luts.AsIterable().OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(RuntimeHelpers.GetHashCode(file.Value)))
-            .Rows(toSeq(Clips.AsIterable().OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Key(0)));
+            .Rows(toSeq(Enumerable.OrderBy(Images.AsIterable(), static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Digest))
+            .Rows(toSeq(Enumerable.OrderBy(Luts.AsIterable(), static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(RuntimeHelpers.GetHashCode(file.Value)))
+            .Rows(toSeq(Enumerable.OrderBy(Clips.AsIterable(), static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Key(0)));
     }
 
     // --- [WHOLE_PICTURE]
