@@ -1,6 +1,6 @@
 """Colors that follow the working space of a file, and those whose numbers mean the same in any."""
 
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass
 from functools import cache, partial
@@ -119,7 +119,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config, /) -> Outcome[T]:
-    """Converts every color a record or a tuple of records holds between two working spaces, its color ramps included, except those marked `Unmanaged`.
+    """Converts every color a record, or a tuple or mapping of records, holds between two working spaces, its color ramps included, except those marked `Unmanaged`.
 
     Returns:
         The same record with its colors in the target and their opacity kept, or the fault of a space the configuration lacks.
@@ -133,6 +133,8 @@ def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config
 
         rows = accumulated(map(member, parts(value, annotation))).map(dict[str, object])
         match value:
+            case Mapping() as held:
+                return accumulated(walked(cpu, inner).map(lambda turned, key=key: (key, turned)) for key, inner in held.items()).map(dict)
             case msgspec.Struct() as record:
                 return rows.map(lambda changes: msgspec.structs.replace(record, **changes))
             case tuple() as members:
