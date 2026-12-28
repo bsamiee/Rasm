@@ -301,7 +301,6 @@ struct Particle_site {
     float3 center;
     float breadth;
     uint grade;
-    uint rank;
     float alignment;
     float3 lean MEANING("Draws of its pole, its bearing and its turn around the pole");
     float setback = 0.0F;
@@ -492,13 +491,10 @@ struct Particle_grade {
     auto resolved(const Dual<2> depth, const Dual<2> margin) const -> Dual<2> {
         const Dual<2> radius = (half_length(opening) + margin) / pitch;
         const Dual<2> travel = radius + (depth + film) / pitch;
-        const Dual<2> width = 2.0F * radius;
-        const Dual<2> domain = frequency_clamp((width + travel) / float(particle_span - 1U));
-        const Dual<2> rows = squared(width + 2.0F + M_SQRT1_2_F * travel);
-        const Dual<2> sparse = saturate((float(particle_visits) / rows - 2.0F) / float(particle_span));
-        const Dual<2> side = width + 7.0F / 3.0F + metal::rsqrt(3.0F) * travel;
-        const Dual<2> dense = frequency_clamp(squared(side) * side / float(particle_visits));
-        return domain * mix(sparse, 1.0F, dense);
+        const Dual<2> reach = radius + M_SQRT1_2_F;
+        const Dual<2> rows = squared(2.0F * radius + 2.0F + M_SQRT1_2_F * travel);
+        const Dual<2> visits = 2.0F * rows + M_PI_F * squared(reach) * (travel + 4.0F / 3.0F * reach);
+        return frequency_clamp((2.0F * radius + travel) / float(particle_span - 1U)) * frequency_clamp(visits / float(particle_visits));
     }
 
     auto inverse_volume(const float draw, const float limit) const -> float { return draw < limit ? metal::mix(inverse_cubes.x, inverse_cubes.y, draw / limit) : INFINITY; }
@@ -537,7 +533,6 @@ struct Particle_window {
     float raised MEANING("Height over that plane from which those that came up to it were gathered");
     float margin;
     float proud;
-    uint retained;
 
     auto words(const int3 cell, const uint field) const -> uint4 { return pcg(uint4(as_type<uint3>(origin.neighbor(cell)), field)); }
 
@@ -909,9 +904,6 @@ template <typename State, typename Rich, typename Step>
 inline auto Particle_window::through(const material_packing& stock, const State initial, const Rich rich, const Step step) const -> State {
     struct Row {
         int3 first;
-        uint start;
-        uint shift;
-        uint width;
         uint count;
     };
 
@@ -949,21 +941,14 @@ inline auto Particle_window::through(const material_packing& stock, const State 
             const float2 ends = top.x - normal.x * depths + side * metal::sqrt(metal::max(0.0F, squared - y * y - z * z));
             const int first = int(metal::floor(metal::max(low.x, ends.x)));
             const int last = int(metal::floor(metal::min(high.x, ends.y)));
-            const uint width = uint(metal::max(last - first + 1, 0));
-            const int3 cell(first, row);
-            const uint3 start = as_type<uint3>(origin.neighbor(cell));
-            return Row{cell, start.x, mixed_cell(cell_root(grade.field), start.yz), width, metal::min(width, retained)};
+            return Row{int3(first, row), uint(metal::max(last - first + 1, 0))};
         };
         return metal::length_squared(offset + normal.yz * nearest) <= squared ? crossed() : Row{};
     };
     const float diagonal = 0.5F * metal::length(float3(grade.pitch));
     const float outer = reach + diagonal;
     const auto visit = [&](const Row row, const uint index, const State& held) {
-        const auto reverse = [](const uint bits) { return metal::reverse_bits(bits) >> metal::clz(particle_span - 1U); };
-        const bool sparse = retained < row.width;
-        const uint offset = sparse ? ((reverse(index) ^ row.shift) - row.start) & (particle_span - 1U) : index;
-        const uint rank = sparse ? index : reverse((row.start + offset) ^ row.shift);
-        const int3 cell = row.first + int3(int(offset), 0, 0);
+        const int3 cell = row.first + int3(int(index), 0, 0);
         const float3 middle = relative(float3(cell) + 0.5F);
         const auto sampled = [&] {
             const float4 draw = unit_draws(words(cell, grade.field));
@@ -979,15 +964,15 @@ inline auto Particle_window::through(const material_packing& stock, const State 
                     const uint4 depths = words(cell, ~grade.field);
                     const float3 own = unit_draws(depths.w, 3U).xyz;
                     const float3 lean = lanes_of<3, float>([&](const int lane) { return stock.clustering.alike(own[lane], at.shifted(center), branch(stock.seed, leans + uint(lane))); });
-                    return placed(stock, {depths, center, 0.5F * size, grade.index, rank, lie, lean}, held, step);
+                    return placed(stock, {depths, center, 0.5F * size, grade.index, lie, lean}, held, step);
                 };
                 return size > 0.0F && distance < limit * limit ? stood() : held;
             };
             return distance < reach * reach ? sized() : held;
         };
-        return offset < row.width && rank < retained && metal::dot(middle, normal) < highest + diagonal && metal::length_squared(column.offset(middle, lift)) <= outer * outer ? sampled() : held;
+        return metal::dot(middle, normal) < highest + diagonal && metal::length_squared(column.offset(middle, lift)) <= outer * outer ? sampled() : held;
     };
-    return fold_groups(Steps<particle_visits>(rows.count() * (retained + 1U)), rows.count(), initial, opened, visit);
+    return fold_groups(Steps<particle_visits>(rows.count() * (particle_span + 1U)), rows.count(), initial, opened, visit);
 }
 
 // --- [EXPOSURE]
@@ -1088,7 +1073,7 @@ template <typename Rich, typename... Around>
     };
 
     struct Revealed {
-        metal::array<float2, material_packing_grades> drawn MEANING("Particles searched in each row of cells, and the share of their outline the pixel resolves") = {};
+        metal::array<float, material_packing_grades> drawn MEANING("Share of the particles' outline the search and the pixel resolve") = {};
         Particle_fines fines;
         Dual<2> resolved;
         Dual<2> area;
@@ -1103,28 +1088,25 @@ template <typename Rich, typename... Around>
         const Crossed own = crossed(grains.sizes);
         const Dual<2> shown = own.area + own.chords * (remaining * visible_depth);
         const Dual<2> clear_share = clarity(grains);
-        const Dual<2> found = clear_share.value > 0.0F ? counted(grains) : Dual<2>();
+        const Dual<2> seen = clear_share.value > 0.0F ? counted(grains) * clear_share : Dual<2>();
         const float size = grains.sizes.diameter();
-        const float count = found.value * float(particle_span);
-        const float partial = metal::fract(count);
-        const float retained = clear_share.value * clear_share.value * (metal::floor(count) + partial * partial) / float(particle_span);
         const Dual<2> stands = min(max(wash.depth, 0.0F), 0.5F * size) * (1.0F - debonding) + size * standing_height * debonding;
         const Dual<2> rise = mix(stands, -size * metal::mix(socket_height, standing_height, debonding), losing);
-        const Dual<2> fine = shown * (1.0F - found * clear_share);
+        const Dual<2> fine = shown * (1.0F - seen);
         const float dome = domed(metal::mix(max(wash.depth, 0.0F).value / size, standing_height, debonding)) + losing.value * domed(losing.value);
         const auto entered_with = [&] {
             Revealed next = held;
-            next.drawn[index] = float2(count, clear_share.value);
+            next.drawn[index] = seen.value;
             next.fines.shares[index] = fine;
             return next;
         };
         return with<&Revealed::resolved, &Revealed::area, &Revealed::relief, &Revealed::narrow, &Revealed::section, &Revealed::power>(entered_with(),
-            held.resolved + shown * (found * clear_share),
+            held.resolved + shown * seen,
             held.area + fine,
             held.relief + fine * rise,
             held.narrow + fine.value / size,
             held.section + grains.sizes.share * size * size,
-            held.power + shown.value * (1.0F - retained) * dome);
+            held.power + shown.value * (1.0F - seen.value * seen.value) * dome);
     });
     const Dual<2> fine_area = revealed.area;
     const auto fines = with<&Particle_fines::breadth>(revealed.fines, safe_div(fine_area.value, revealed.narrow, INFINITY));
@@ -1194,6 +1176,9 @@ template <typename Rich, typename... Around>
     const auto centroid_shift = [&](const Particle_contact& section, const Dual<2>& rise, const Dual<2>& width) {
         return Particle_cover<Dual<2>>::centroid(on_face(section.edge, rise), width) * on_face(section.magnitude, rise);
     };
+    const auto crest = [&](const Hit& hit, const Particle_shape& form, const Particle& body, const Placement& place, const auto shift) {
+        return hit.top == -summit(hit.site, form) ? place.center + place.height : crossing(body.gauge<true>(column.below(hit.top)).skin, place.plane, hit.top, hit.filtered ? shift() : Dual<2>());
+    };
 
     struct Grip {
         float kept = 1.0F;
@@ -1224,7 +1209,7 @@ template <typename Rich, typename... Around>
         };
 
         const Particle_grade grains = grades(index);
-        const float2 drawn = revealed.drawn[index];
+        const float visibility = revealed.drawn[index];
         const float beside = margin(grains) + pixel.value;
         const float climb = fillet(grains);
         const bool constrained = held.first.distance < INFINITY;
@@ -1251,14 +1236,12 @@ template <typename Rich, typename... Around>
                 const Dual<2> rise = place.plane + resting(section, place.plane, other.seat);
                 return centroid_shift(section, rise, projected(section, rise));
             };
-            return debonding > 0.0F && other.top == column.depth  ? washed
-                   : other.top == -summit(other.site, foundation) ? -(place.center + place.height)
-                                                                  : -crossing(coarser.gauge<true>(column.below(other.top)).skin, place.plane, other.top, other.filtered ? shift() : Dual<2>());
+            return debonding > 0.0F && other.top == column.depth ? washed : -crest(other, foundation, coarser, place, shift);
         };
         const float closest = grains.film + 0.5F * particle_seating * grains.sizes.fine * grains.girth;
         const Dual<2> support = !supported ? Dual<2>(FLT_MAX) : held.first.top <= closest ? Dual<2>() : supporting_depth();
         const float clearance = constrained && flat ? grains.film - coarser.gauge(float3(0.0F)).distance() : -INFINITY;
-        const auto intersected = [&](const Pair& so, const Particle_site site, const Particle_shape& form, const float visibility) {
+        const auto intersected = [&](const Pair& so, const Particle_site site, const Particle_shape& form) {
             const Particle body = form.formed(site, shape);
             const Placement place = placement(site, form);
             const Grip bond = loosening ? grip(site, place, support) : Grip{};
@@ -1293,9 +1276,8 @@ template <typename Rich, typename... Around>
             };
             const auto raised = [&] {
                 const float ceiling = metal::min(cutoff, so.runner_up.order);
-                const float visibility = metal::saturate(drawn.x - float(site.rank)) * drawn.y;
                 const float lift = visibility * (metal::max(summit(site, form) - binder.value, 0.0F) + climb);
-                return lift < -ceiling ? so : intersected(so, site, form, visibility);
+                return lift < -ceiling ? so : intersected(so, site, form);
             };
             return flat ? sliced() : raised();
         };
@@ -1304,7 +1286,7 @@ template <typename Rich, typename... Around>
             const Surface_column path{normal, metal::min(column.depth, horizon)};
             const float sunk = drift(grains.sizes.halvings);
             const float held_behind = removed.value - metal::max(sunk, 0.0F);
-            const Particle_window window{grains, path, lattice_at(cut.point, 1.0F / grains.pitch), cut, held_behind, metal::max(-sunk, 0.0F), beside, exposure.proud, uint(metal::ceil(drawn.x))};
+            const Particle_window window{grains, path, lattice_at(cut.point, 1.0F / grains.pitch), cut, held_behind, metal::max(-sunk, 0.0F), beside, exposure.proud};
             const Pair made = window.through(*this, Pair{}, [&](const Surface_location there) { return rich(there) * (1.0F / richest); }, ranked);
             const Seen candidate{made.first, made.runner_up, held.first, support};
             const Seen adjacent{made.runner_up, made.first, held.first, support};
@@ -1317,7 +1299,7 @@ template <typename Rich, typename... Around>
     };
     const bool exposed = removed.value > 0.0F || column.depth > 0.0F;
     const auto open = [&](const Contacts& pair) { return pair.front.first.order > (flat ? 0.0F : metal::min(0.0F, binder.value)); };
-    const Contacts contacts = fold(grades.rounds(), Contacts{}, [&](const uint index, const Contacts& pair) { return exposed && revealed.drawn[index].x > 0.0F ? graded(index, pair) : pair; }, open);
+    const Contacts contacts = fold(grades.rounds(), Contacts{}, [&](const uint index, const Contacts& pair) { return exposed && revealed.drawn[index] > 0.0F ? graded(index, pair) : pair; }, open);
 
     const bool crossing_faces = contacts.back.first.order < metal::min(0.0F, contacts.front.first.order + half_pixel.value) && (contacts.front.first.top > 0.0F || contacts.back.first.top > 0.0F);
 
@@ -1345,13 +1327,9 @@ template <typename Rich, typename... Around>
         const Dual<2> span_at_face = flat || lost ? Dual<2>() : projected(nearest, contact_level);
         const float3 touch = column.below(seen.first.top);
         const bool seated = seen.first.top == seat;
-        const Particle_contact contact = seated ? nearest : body.gauge<true>(touch);
-        const Dual<2> face = seated                   ? rest
-                             : seen.first.top == 0.0F ? Dual<2>()
-                             : seen.first.top == -summit(site, form)
-                                 ? place.center + place.height
-                                 : crossing(contact.skin, place.plane, seen.first.top, seen.first.filtered ? centroid_shift(nearest, contact_level, span_at_face) : Dual<2>());
-        const Dual<2> own = seated ? outline : seen.first.top > 0.0F ? Dual<2>() : on_face(contact.edge, place.plane + face);
+        const auto inset = [&] { return centroid_shift(nearest, contact_level, span_at_face); };
+        const Dual<2> face = seated ? rest : seen.first.top == 0.0F ? Dual<2>() : crest(seen.first, form, body, place, inset);
+        const Dual<2> own = seated ? outline : seen.first.top > 0.0F ? Dual<2>() : on_face(body.gauge<true>(touch).edge, place.plane + face);
         const auto parted = [&](const Hit& other, const float part) {
             const auto adjacent = [&] {
                 const Particle_shape neighbor = particle_shape(*this, other.site, normal);
@@ -1378,7 +1356,7 @@ template <typename Rich, typename... Around>
         const Dual<2> meeting = max(1.0F - abs(bounds - wall) * (1.0F / rounding), 0.0F);
         const Dual<2> edge = max(bounds, wall) + squared(meeting) * (0.25F * rounding) + crack;
         const Dual<2> width = flat || lost ? length(gradient(edge.without_unresolved_variance())) : span_at_face;
-        const Dual<2> visible = saturate(counted(grains) * float(particle_span) - float(site.rank)) * clarity(grains);
+        const Dual<2> visible = counted(grains) * clarity(grains);
         const float blend = shape.fading * site.breadth;
         const auto covered = [&](const Dual<2>& reached) {
             return Particle_cover<Dual<2>>::over(reached + 0.5F * blend, blend > 0.0F ? length(width, Dual<2>(blend)) : width, visible, bond.loose, crack, climb, opened);
