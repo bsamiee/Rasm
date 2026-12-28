@@ -23,7 +23,7 @@ namespace Darkroom;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class DarkroomWords {
+internal static class Wording {
     private sealed record SettingWords(Effect Prior, QuantityFormat Format) : EffectReader<Option<string>> {
         public override Option<string> Read<T>(Effect<T> effect)
             => Prior is Effect<T> old
@@ -41,7 +41,7 @@ internal static class DarkroomWords {
                 : None;
     }
 
-    public static Messages Catalog { get; } = Messages.Of(typeof(DarkroomWords).Assembly);
+    public static Messages Catalog { get; } = Messages.Of(typeof(Wording).Assembly);
 
     public static string Write(CultureInfo culture, string key, params Seq<(string Name, MessageValue Value)> args) => Catalog.Write(culture, key, args);
 
@@ -103,10 +103,10 @@ internal static class DarkroomWords {
                     EffectStage stage when stage == EffectStage.SceneLight => "Refusal.Stage.Light",
                     _ => "Refusal.Stage.Border",
                 })),
-            Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.Duplicate) => Seq(Write(culture, "Refusal.Look.Duplicate")),
-            Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.Included) => Seq(Write(culture, "Refusal.Look.Included")),
-            Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.NoStudioFolder) => Seq(Write(culture, "Refusal.Look.NoStudio")),
-            Fault<DarkroomReason> { Reason: var reason, Subject: Guid look } when reason == Some(DarkroomReason.MissingLook) =>
+            Fault<FinishingReason> { Reason: var reason } when reason == Some(FinishingReason.Duplicate) => Seq(Write(culture, "Refusal.Look.Duplicate")),
+            Fault<FinishingReason> { Reason: var reason } when reason == Some(FinishingReason.Included) => Seq(Write(culture, "Refusal.Look.Included")),
+            Fault<FinishingReason> { Reason: var reason } when reason == Some(FinishingReason.NoStudioFolder) => Seq(Write(culture, "Refusal.Look.NoStudio")),
+            Fault<FinishingReason> { Reason: var reason, Subject: Guid look } when reason == Some(FinishingReason.MissingLook) =>
                 Seq(Write(culture, "Refusal.Look.Missing", ("look", look.ToString("D", culture)))),
             Fault<SkiaReason> { Reason: var reason, Subject: var subject } when reason == Some(SkiaReason.Unfit) && subject is not null =>
                 Seq(Write(culture, "Refusal.Drop.Unfit", ("file", string.Create(format.Culture, $"{subject}")))),

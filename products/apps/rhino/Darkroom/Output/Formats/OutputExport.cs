@@ -77,19 +77,19 @@ internal closed record OutputExport {
     // --- [RUNS]
 
     public IO<Unit> Run(RhinoDoc doc)
-        => EffectList.State<DarkroomEffect, EffectChain>(doc).Bind(stack => this switch {
+        => EffectList.State<GradeEffect, EffectChain>(doc).Bind(stack => this switch {
             Legend { Choice: var choice } => Printed(doc, stack, choice),
             Lut or StMap or Reference =>
-                from extension in IO.lift(Extension.ToFin(Fault.Of(DarkroomReason.Missing, this)))
+                from extension in IO.lift(Extension.ToFin(Fault.Of(FinishingReason.Missing, this)))
                 from document in IO.lift(() => Conversions.Present(doc.Path).Traverse(static path => FilePath.From(path)).As()).OnMainThread
-                from entered in Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Export.FilePrompt"),
+                from entered in Prompt.Of(Wording.Write(LocalText.Culture, "Export.FilePrompt"),
                     new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] })) {
                         Default = document.Bind(path => new Stem.DocumentName().Of(Some(path)).ToOption().Map(stem => path.Folder[stem, extension].To())),
                     }).Ask(doc)
                 from path in IO.lift(FilePath.From(Path.HasExtension(entered.Value) ? entered.Value : entered.Value + extension.To())
                     .Bind(path => Fault.Unless(path.Extension == Some(extension), RhinoReason.Mismatched, extension).Map(_ => path)))
                 from written in FilePublication.Write(path, stream => Encoded(doc, stack, stream, report: Some<Func<Seq<string>, IO<Unit>>>(
-                    static effects => IO.lift(() => RhinoApp.WriteLine(DarkroomWords.LutOmitted(effects, LocalText.Culture))).OnMainThread)), FileWriteMode.Overwrite)
+                    static effects => IO.lift(() => RhinoApp.WriteLine(Wording.LutOmitted(effects, LocalText.Culture))).OnMainThread)), FileWriteMode.Overwrite)
                 select written,
         });
 
@@ -124,7 +124,7 @@ internal closed record OutputExport {
                 from frame in choice.Rendered(extent)
                 from written in Exr(doc, stream, frame, ExrChannels.Rgb, choice.Described)
                 select written,
-            Legend => IO.fail<Unit>(Fault.Of(DarkroomReason.Missing, this)),
+            Legend => IO.fail<Unit>(Fault.Of(FinishingReason.Missing, this)),
         };
 
     private static IO<Unit> Exr(RhinoDoc doc, Stream stream, PixelFrame pixels, ExrChannels channels, Func<FileMetadata, FileMetadata> described,
@@ -147,7 +147,7 @@ internal closed record OutputExport {
 
     internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent, Option<Rectangle> window = default)
         => from projection in IO.lift(view.Imaging.Bind(static camera =>
-               camera.Rectilinear.ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear)))))
+               camera.Rectilinear.ToFin(Fault.Of(FinishingReason.Missing, nameof(Projection.Rectilinear)))))
            let lenses = Lenses(stack)
            from valid in IO.lift(Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix is 1f), RhinoReason.Unsupported, nameof(LensProfile)))
            let region = window.IfNone(() => new Rectangle(System.Drawing.Point.Empty, view.Pixels))
@@ -173,7 +173,7 @@ internal closed record OutputExport {
            select coordinates;
 
     private static IO<EffectGraph> LutGraph(RhinoDoc doc, EffectChain stack)
-        => from run in DarkroomEffect.Definition.Run(Some(doc), stack)
+        => from run in GradeEffect.Definition.Run(Some(doc), stack)
            from extent in Framed(doc)
            from context in run.Context(extent)
            from graph in stack.Graph(new PixelPass.Frame(), context, run.Files)
@@ -182,7 +182,7 @@ internal closed record OutputExport {
     private static Seq<string> Omitted(EffectGraph graph) => graph.Omitted.Map(static effect => effect.Kind.Name).Distinct().Strict();
 
     private static IO<Unit> Printed(RhinoDoc doc, EffectChain stack, LegendChoice choice)
-        => from run in DarkroomEffect.Definition.Run(Some(doc), stack)
+        => from run in GradeEffect.Definition.Run(Some(doc), stack)
            from bands in choice.Bands(stack.Formation, run)
            from printed in IO.lift(() => bands.Iter(static band => RhinoApp.WriteLine(LocalText.Of(
                "{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnMainThread
@@ -204,7 +204,7 @@ internal closed record OutputExport {
             Seq<Property<TChoice>> properties = Property.Derived<TChoice>();
             Preference<TChoice> stored = run.Stored(properties, fallback);
             return from held in stored.Read
-                   from chosen in (Stages.Edit(held, DarkroomWords.Write(LocalText.Culture, promptKey), static choice => choice)
+                   from chosen in (Stages.Edit(held, Wording.Write(LocalText.Culture, promptKey), static choice => choice)
                        with { Properties = properties }).Ask(run.Document)
                    from kept in stored.Write(chosen)
                    from ran in export(chosen).Run(run.Document)

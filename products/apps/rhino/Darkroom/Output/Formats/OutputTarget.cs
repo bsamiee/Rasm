@@ -120,8 +120,8 @@ internal closed partial record OutputTarget {
 
     public string Title(CultureInfo culture)
         => this switch {
-            Layered => DarkroomWords.Write(culture, "Files.Format.Layered"),
-            GainMap { Container: var container } => DarkroomWords.Write(culture,
+            Layered => Wording.Write(culture, "Files.Format.Layered"),
+            GainMap { Container: var container } => Wording.Write(culture,
                 container == GainMapContainer.Heic ? "Files.Format.HeicGainMap" : "Files.Format.JpegGainMap"),
             Targa => nameof(Targa),
             Png or Tiff or Exr or Dng or Jpeg or Heic or Bmp => GetType().Name.ToUpperInvariant(),
@@ -187,7 +187,7 @@ internal closed partial record OutputTarget {
         => Encoder(print, stack, density, Some(printUnit)).Map<BlobSource>(encoded => new BlobSource.Writer(stream => encoded.Encode(print.Frame, stream)));
 
     private Fin<FrameSave.Encoded> Encoder(FramePrint print, EffectChain stack, Option<double> density, Option<UnitSystem> printUnit)
-        => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), DarkroomReason.ColorDepth, BitDepth)
+        => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), FinishingReason.ColorDepth, BitDepth)
            from extension in Extension
            from camera in print.Window.Map(print.Camera.Cropped).IfNone(() => print.Camera)
            select new FrameSave.Encoded(extension, (_, stream) => Metadata(print.Document, Some(camera), density, printUnit)
@@ -247,7 +247,7 @@ internal closed partial record OutputTarget {
     }
 
     private static IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(FramePrint print, EffectChain stack, OutputDepth depth, Option<DisplayDevice> display = default)
-        => DarkroomEffect.Definition.Run(Some(print.Document), stack)
+        => GradeEffect.Definition.Run(Some(print.Document), stack)
             .Bind(run => (run with {
                 Time = print.Time,
                 Camera = print.Camera,

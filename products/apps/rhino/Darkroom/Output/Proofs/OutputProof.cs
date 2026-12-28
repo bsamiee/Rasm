@@ -103,27 +103,27 @@ internal closed record OutputProof(FilePath Path) {
         Read read => read.Publication.Bind(publication => publication.Locate(plan, Path)),
     };
 
-    internal static IO<Unit> Open(DarkroomState room, FilePath path) => Inspect(room, path);
+    internal static IO<Unit> Open(Workspace workspace, FilePath path) => Inspect(workspace, path);
 
-    internal static IO<Unit> Open(DarkroomState room, DeliveryPlan plan, PlannedFile file)
-        => file.Receipt.Map(receipt => Inspect(room, file.Destination, Some(new PublishedFile(plan.Key, file.Identity, plan.Folder, receipt))))
+    internal static IO<Unit> Open(Workspace workspace, DeliveryPlan plan, PlannedFile file)
+        => file.Receipt.Map(receipt => Inspect(workspace, file.Destination, Some(new PublishedFile(plan.Key, file.Identity, plan.Folder, receipt))))
             .IfNone(unitIO);
 
-    internal static IO<Unit> Retry(DarkroomState room, Read proof) => Inspect(room, proof.Path, proof.Publication);
+    internal static IO<Unit> Retry(Workspace workspace, Read proof) => Inspect(workspace, proof.Path, proof.Publication);
 
-    private static IO<Unit> Inspect(DarkroomState room, FilePath path, Option<PublishedFile> publication = default)
-        => IO.lift(() => s_inspectors.GetOrCreateValue(room.Document)).Bind(inspector =>
+    private static IO<Unit> Inspect(Workspace workspace, FilePath path, Option<PublishedFile> publication = default)
+        => IO.lift(() => s_inspectors.GetOrCreateValue(workspace.Document)).Bind(inspector =>
             IO.lift(() => inspector.Start()).Bind(source => {
                 Reading pending = new(path, Guid.CreateVersion7(), publication);
-                Option<Read> prior = room.View.OutputProof.Bind(proof => proof is Read opened && opened.Path == path && opened.Publication == publication
+                Option<Read> prior = workspace.View.OutputProof.Bind(proof => proof is Read opened && opened.Path == path && opened.Publication == publication
                     ? Some(opened) : None);
-                IO<Unit> inspection = ReadFile(room.Document, pending, prior, LocalText.Culture, source.Token);
+                IO<Unit> inspection = ReadFile(workspace.Document, pending, prior, LocalText.Culture, source.Token);
                 return IO.lift(() => ignore(Session.StartAsync(inspection, nameof(OutputProof)).ContinueWith(
                     _ => inspector.Finish(source), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default)));
             }).Uninterrupted);
 
     private static IO<Unit> ReadFile(RhinoDoc doc, Reading pending, Option<Read> prior, CultureInfo culture, CancellationToken token)
-        => from announced in DarkroomState.Write(doc, view => token.IsCancellationRequested ? view : view with { OutputProof = Some<OutputProof>(pending) })
+        => from announced in Workspace.Write(doc, view => token.IsCancellationRequested ? view : view with { OutputProof = Some<OutputProof>(pending) })
            from started in Session.Detached(IO.liftVAsync(async scope => {
                using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, scope.Token);
                return await ReadInspection(pending.Path, pending.Publication, culture).RunAsync(linked.Token).ConfigureAwait(false);
@@ -137,7 +137,7 @@ internal closed record OutputProof(FilePath Path) {
                        where next.Sheets.Exists(sheet => sheet.Source == held.Sheet && held.Channel.ForAll(channel =>
                            sheet.Components.Exists(component => string.Equals(component.Name, channel, StringComparison.Ordinal))))
                        select held
-           from adopted in DarkroomState.Write(doc, view => view.OutputProof == Some<OutputProof>(pending) ? view with {
+           from adopted in Workspace.Write(doc, view => view.OutputProof == Some<OutputProof>(pending) ? view with {
                OutputProof = Conversions.Present<OutputProof>(!token.IsCancellationRequested,
                    new Read(pending.Path, pending.Request, pending.Publication, result) { Focus = focus }),
            } : view)
@@ -165,27 +165,27 @@ internal closed record OutputProof(FilePath Path) {
             inspector?.Cancel();
         });
 
-    internal static IO<Unit> Select(DarkroomState room, DeliveryPlan plan, PlannedFile file, bool inspectWritten = true)
+    internal static IO<Unit> Select(Workspace workspace, DeliveryPlan plan, PlannedFile file, bool inspectWritten = true)
         => (inspectWritten && file.Receipt.IsSome,
-            room.View.OutputProof.Exists(proof => (proof is Reading or Read { Result.IsSucc: true }) && proof.Locate(plan) == Some(file))) switch {
+            workspace.View.OutputProof.Exists(proof => (proof is Reading or Read { Result.IsSucc: true }) && proof.Locate(plan) == Some(file))) switch {
                 (true, true) => unitIO,
-                (true, false) => Open(room, plan, file),
-                _ => Cancel(room.Document) >> Plan(room, file),
+                (true, false) => Open(workspace, plan, file),
+                _ => Cancel(workspace.Document) >> Plan(workspace, file),
             };
 
-    internal static IO<Unit> Plan(DarkroomState room, PlannedFile file, Option<(LayerKey Layer, float Exposure)> focus = default)
-        => DarkroomState.Write(room.Document, view => view.OutputProof == room.View.OutputProof ? view with {
+    internal static IO<Unit> Plan(Workspace workspace, PlannedFile file, Option<(LayerKey Layer, float Exposure)> focus = default)
+        => Workspace.Write(workspace.Document, view => view.OutputProof == workspace.View.OutputProof ? view with {
             OutputProof = Some<OutputProof>(new Planned(file.Destination, file.Identity) { Focus = focus }),
         } : view);
 
     internal static IO<Unit> SetFocus(RhinoDoc doc, Read proof, Func<Option<Detail>, Option<Detail>> change)
-        => DarkroomState.Write(doc, view => view.OutputProof.Map(current => current is Read live && live.Request == proof.Request
+        => Workspace.Write(doc, view => view.OutputProof.Map(current => current is Read live && live.Request == proof.Request
             ? live with { Focus = change(live.Focus) } : current).Map(next => view with { OutputProof = Some(next) }).IfNone(view));
 
     internal static IO<Unit> Close(RhinoDoc doc)
-        => Cancel(doc) >> DarkroomState.Write(doc, static view => view with { OutputProof = None });
+        => Cancel(doc) >> Workspace.Write(doc, static view => view with { OutputProof = None });
 
-    internal static IO<Unit> Back(Func<Func<DarkroomView, DarkroomView>, IO<Unit>> write)
+    internal static IO<Unit> Back(Func<Func<WorkspaceView, WorkspaceView>, IO<Unit>> write)
         => write(static view => view with {
             OutputProof = view.OutputProof.Bind(static proof => proof switch {
                 Planned { Focus.IsSome: true } plan => Some<OutputProof>(plan with { Focus = None }),

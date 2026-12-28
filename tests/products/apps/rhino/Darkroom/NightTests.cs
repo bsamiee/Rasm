@@ -73,7 +73,7 @@ public sealed class NightTests(Fixtures fixtures) {
             from state in QueueRun.Reading.Read(doc)
             select (result, state)).OnMainThread);
 
-        Expect.FailedReason(start, DarkroomReason.NoActiveEntries);
+        Expect.FailedReason(start, FinishingReason.NoActiveEntries);
         Assert.True(refused.Work.IsNone);
     }
 

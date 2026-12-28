@@ -66,7 +66,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
            from parts in job.DeliverOnComplete ? IO.lift(job.Output.Parts)
                : IO.pure(Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)>())
            from targeted in IO.lift(Fault.Unless(!job.DeliverOnComplete || !job.Output.Targets.IsEmpty || job.Output.ExportLut || job.Output.ExportStMap,
-               DarkroomReason.Unplanned, nameof(OutputCapture.Targets)))
+               FinishingReason.Unplanned, nameof(OutputCapture.Targets)))
            from naming in parts.IsEmpty ? IO.pure(Option<Func<QueuedRender, Fin<FileOutput>>>.None) :
                job.Output.Scoped(doc, current.Looks, grade.ActiveLook, grade.Stack, job.Date, job.Origin).Map(static names => Some(names.Name))
            let pending = job.Entries.Map((entry, index) => (Entry: entry, Index: index, Look: (entry.Look, Frozen: job.Grades.Find(entry.Id))))
@@ -114,7 +114,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
                from recovered in found.Flatten().Traverse(generation => Record(generation).Map(_ => parts.Map(part =>
                    new StagedFile(part.Parts, part.Extension, path =>
                        (from frame in use(KeptFrames.Find(doc, generation, KeptSize.Print)
-                           .Bind(found => IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, generation)))))
+                           .Bind(found => IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, generation)))))
                         from print in IO.lift(frame.Print)
                         from staged in IO.lift(part.Target.Staged(print, stack, part.Parts, entry.PrintDensity))
                         from written in staged.Write(path)

@@ -41,7 +41,7 @@ namespace Darkroom;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal static class DarkroomInterface {
+internal static class PanelInterface {
     private static readonly PlugInReference.Named s_materials = new("MaterialStudio");
     private static readonly StyleRole s_search = new();
     private static readonly StyleRole s_render = new(StyleRole.Button);
@@ -57,7 +57,7 @@ internal static class DarkroomInterface {
 
     internal static Key KeyOf(Guid id) => new Key.Named(id.ToString("D"));
 
-    internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(DarkroomReason.Missing, key);
+    internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(FinishingReason.Missing, key);
 
     private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
         => IO.lift(static () => InstalledPlugIns.Identity(s_materials).ToOption()).OnMainThread.Bind(plugIn => plugIn.Match(
@@ -65,11 +65,11 @@ internal static class DarkroomInterface {
                 .Bind(_ => CommandInvocation.Execute(document, s_materials.Name))
                 .Bind(static result => IO.lift(result.ToFin(s_materials))),
             None: () => Contents.ShowMaterials(document)
-                >> Notify(document, DarkroomWords.Write(culture, "Picture.InstallMaterials", ("package", s_materials.Name)))));
+                >> Notify(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", s_materials.Name)))));
 
     internal static IO<Unit> InspectMaterials(RhinoDoc document, Seq<Guid> ids, CultureInfo culture)
         => IO.lift(() => ids.Filter(id => document.RenderMaterials.Find(id) is not null).Strict()).OnMainThread.Bind(found => found switch {
-            [] => Notify(document, DarkroomWords.Write(culture, "Part.MissingMaterials")),
+            [] => Notify(document, Wording.Write(culture, "Part.MissingMaterials")),
             _ => Contents.ShowMaterials(document, found),
         });
 
@@ -89,8 +89,8 @@ internal static class DarkroomInterface {
         RowHeight = Some<Func<int, Metric>>(static span => new Metric.Points(span is 1 ? 55f : 92f)),
     };
 
-    internal static Rasm.Skia.Interfaces.Operation<DarkroomState> Find { get; } = Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Search"),
-        static room => DarkroomPanel.Interface.Show(room.Document, expand: true).Bind(static shown => shown.Session.Show(static session => {
+    internal static Rasm.Skia.Interfaces.Operation<Workspace> Find { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Picture.Search"),
+        static workspace => FinishingPanel.Interface.Show(workspace.Document, expand: true).Bind(static shown => shown.Session.Show(static session => {
             SessionLayout look = session.Layout with { Tool = Picture };
             return session with {
                 Layout = look with { Queries = look.Queries.TryAdd(look.Query, "") },
@@ -99,40 +99,40 @@ internal static class DarkroomInterface {
             };
         }))) with {
         Keys = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
-        Shown = static room => !room.RenderingPreview && room.View.Naming.IsNone,
+        Shown = static workspace => !workspace.RenderingPreview && workspace.View.Naming.IsNone,
     };
 
-    public static Interface<DarkroomState> Definition { get; } = new(
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Render"), RenderRows.Render) {
+    public static Interface<Workspace> Definition { get; } = new(
+        new Tool<Workspace>(Wording.Write(LocalText.Culture, "Files.Layer.Render"), RenderRows.Render) {
             Key = Render,
         },
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Look"), EffectGallery.Groups) {
+        new Tool<Workspace>(Wording.Write(LocalText.Culture, "Picture.Look"), EffectGallery.Groups) {
             Key = Picture,
         },
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Views.CountTitle"), QueuePlanning.Groups) {
+        new Tool<Workspace>(Wording.Write(LocalText.Culture, "Views.CountTitle"), QueuePlanning.Groups) {
             Key = Views, Actions = [ViewRows.Settings],
         },
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Title"), FileRows.Groups) {
+        new Tool<Workspace>(Wording.Write(LocalText.Culture, "Files.Title"), FileRows.Groups) {
             Key = Files, Actions = [FileRows.Export, FileRows.Marked],
         }) {
         Start = Some(Picture),
         Panel = Some(Panel),
         Panes = [
-            DarkroomPanes.Files, DarkroomPanes.Wall, DarkroomPanes.Tiles, DarkroomPanes.Title,
-            DarkroomPanes.Words, DarkroomPanes.Corner, DarkroomPanes.Loupe, Filmstrip.Pane, DarkroomPanes.Focus,
+            Overlays.Files, Overlays.Wall, Overlays.Tiles, Overlays.Title,
+            Overlays.Words, Overlays.Corner, Overlays.Loupe, Filmstrip.Pane, Overlays.Focus,
         ],
         Switcher = new Arrangement.Tabs(),
         SearchArrangement = Some<Arrangement>(Gallery),
-        Messages = DarkroomWords.Catalog,
+        Messages = Wording.Catalog,
         Commands = [
             Find,
-            Row.Of(static (DarkroomState room) => room.View.Plain) with { Keys = Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None }) },
-            Row.Of(static (DarkroomState room) => room.View.Loupe) with { Keys = Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option }) },
+            Row.Of(static (Workspace workspace) => workspace.View.Plain) with { Keys = Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None }) },
+            Row.Of(static (Workspace workspace) => workspace.View.Loupe) with { Keys = Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option }) },
         ],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/') { Modifiers = KeyModifiers.None }),
-        Cancel = static (room, session, unhide) => room.Cancelled(session, unhide, change => DarkroomState.Write(room.Document, change)),
-        Dropped = Some<Func<DarkroomState, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (room, files) =>
-            files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(room.Taking)),
+        Cancel = static (workspace, session, unhide) => workspace.Cancelled(session, unhide, change => Workspace.Write(workspace.Document, change)),
+        Dropped = Some<Func<Workspace, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (workspace, files) =>
+            files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(workspace.Taking)),
         Theme = static host => host with {
             Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(s_dock),
             Metrics = host.Metrics with { Control = 30f, Stated = [(Gap.Row, 0f), (Gap.Inner, 3f), (Gap.Group, 10f), (Gap.Float, 8f), (Gap.Inset, 6f)] },
@@ -149,7 +149,7 @@ internal static class DarkroomInterface {
             },
             Tiers = host.Tiers.Map((tier, style) => tier == Tier.Strip || tier == Tier.Tag || tier == Tier.Card
                 ? style with {
-                    Backdrop = DarkroomPanes.Glass,
+                    Backdrop = Overlays.Glass,
                     Surface = Some(new Unicolour(ColourSpace.Rgb, 24d / byte.MaxValue)),
                     LightSurface = Some(new Unicolour(ColourSpace.Rgb, 252d / byte.MaxValue)),
                     LightOpacity = Fraction.Create(0.62f),
@@ -162,18 +162,18 @@ internal static class DarkroomInterface {
 
     // --- [PANEL]
 
-    private static View Panel(SessionView session, Tool<DarkroomState> page, Option<View> tabs, Option<TextField> search, Form<DarkroomState> form) {
+    private static View Panel(SessionView session, Tool<Workspace> page, Option<View> tabs, Option<TextField> search, Form<Workspace> form) {
         SKSize size = session.Stage.Panel.Map(static panel => panel.Frame.Size).IfNone(session.Stage.Bounds.Size);
         CultureInfo culture = form.State.Format.Culture;
         bool look = page.Key == Picture;
         bool finding = search.Exists(static entry => entry.Value.Value.IsSome);
-        Option<Angle> accent = form.State.Targets.Head.Bind(static room => room.Picture.Accent)
+        Option<Angle> accent = form.State.Targets.Head.Bind(static workspace => workspace.Picture.Accent)
             .Filter(_ => !form.State.Held.Exists(static key => key.Within(LightPoint.Warmth.Key)
                 || key.Within(LightPoint.Kelvin.Key) || key.Within(LightPoint.Tint.Key)));
-        bool layers = look && !finding && form.State.Targets.Head.Exists(static room =>
-            !room.RenderingPreview && !room.Walking && room.Picture.Frame.IsSome && room.View.Held<PictureTool.Layers>().IsSome);
-        bool field = look && !layers && form.State.Targets.Head.Exists(room => !room.RenderingPreview && room.View.Naming.IsNone
-            && (finding || room.Picture.Frame.IsSome));
+        bool layers = look && !finding && form.State.Targets.Head.Exists(static workspace =>
+            !workspace.RenderingPreview && !workspace.Walking && workspace.Picture.Frame.IsSome && workspace.View.Held<PictureTool.Layers>().IsSome);
+        bool field = look && !layers && form.State.Targets.Head.Exists(workspace => !workspace.RenderingPreview && workspace.View.Naming.IsNone
+            && (finding || workspace.Picture.Frame.IsSome));
         bool across = size.Width >= 560f && (session.Stage.PanelAxis == Some(PhysicalAxis.Horizontal)
             || (session.Panel == PanelState.Undocked && size.Width > size.Height));
         PhysicalAxis axis = across ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
@@ -186,20 +186,20 @@ internal static class DarkroomInterface {
             .. header.IsEmpty ? [] : Seq(Rule(PhysicalAxis.Horizontal)),
             .. search.Filter(_ => field).Map(entry => SearchEntry(culture, entry, form.State)).ToSeq(),
         ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
-        View body = form.State.Targets.Head.Map(room => ViewportStyleEditor.Body(room, layout, form).IfNone(() => page.Key switch {
-            var key when key == Views => QueuePlanning.Body(room, layout, form),
-            var key when key == Files => FileRows.Body(room, layout, form),
-            _ when room.RenderingPreview => RenderPanel(room, form.State, look ? new Form<DarkroomState>(form.State, new Group<DarkroomState>(RenderRows.Rendering(room, culture))) {
+        View body = form.State.Targets.Head.Map(workspace => ViewportStyleEditor.Body(workspace, layout, form).IfNone(() => page.Key switch {
+            var key when key == Views => QueuePlanning.Body(workspace, layout, form),
+            var key when key == Files => FileRows.Body(workspace, layout, form),
+            _ when workspace.RenderingPreview => RenderPanel(workspace, form.State, look ? new Form<Workspace>(form.State, new Group<Workspace>(RenderRows.Rendering(workspace, culture))) {
                 Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures,
             } : form),
-            _ when !look => RenderPanel(room, form.State, new View.Flex(PhysicalAxis.Vertical,
-                room.Picture.Frame.IsSome ? form : EmptyPicture(room, form.State, look: false),
-                Form.Button(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Picture.Materials"), room => OpenMaterials(room.Document, culture)), form.State),
-                new SceneLightPanel(room, form).Drawn()) { Gap = Gap.Group }),
-            _ when finding && room.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
-            _ when room.Picture.Frame.IsNone => RenderPanel(room, form.State, EmptyPicture(room, form.State, look: true)),
-            _ when layers => new EffectLayers(room, form).Grown(),
-            _ => GradePanel.Of(room, form, axis),
+            _ when !look => RenderPanel(workspace, form.State, new View.Flex(PhysicalAxis.Vertical,
+                workspace.Picture.Frame.IsSome ? form : EmptyPicture(workspace, form.State, look: false),
+                Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Picture.Materials"), workspace => OpenMaterials(workspace.Document, culture)), form.State),
+                new SceneLightPanel(workspace, form).Drawn()) { Gap = Gap.Group }),
+            _ when finding && workspace.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
+            _ when workspace.Picture.Frame.IsNone => RenderPanel(workspace, form.State, EmptyPicture(workspace, form.State, look: true)),
+            _ when layers => new EffectLayers(workspace, form).Grown(),
+            _ => GradePanel.Of(workspace, form, axis),
         })).IfNone(static () => new View.Layers());
         return new View.Flex(PhysicalAxis.Vertical, rail, body with { Key = page.Key }) {
             Gap = Gap.Group,
@@ -208,16 +208,16 @@ internal static class DarkroomInterface {
         }.Grown();
     }
 
-    private static View.Flex SearchEntry(CultureInfo culture, TextField search, Snapshot<DarkroomState> state) {
-        string prompt = DarkroomWords.Write(culture, "Picture.Search");
-        string dismiss = DarkroomWords.Write(culture, "Picture.CloseSearch");
+    private static View.Flex SearchEntry(CultureInfo culture, TextField search, Snapshot<Workspace> state) {
+        string prompt = Wording.Write(culture, "Picture.Search");
+        string dismiss = Wording.Write(culture, "Picture.CloseSearch");
         Sizing.Fixed close = new(new Metric.Controls(0.75f));
         return new View.Flex(PhysicalAxis.Horizontal, [
             search with {
                 Spoken = search.Spoken with { Shortcut = Find.Keys },
                 Value = search.Value with { Name = prompt, Domain = new Domain<string>.Text(new TextRules { Placeholder = prompt }) },
                 Submitted = Some<Func<string, IO<Unit>>>(text => state.Targets.Head
-                    .Map(room => EffectGallery.Submit(room, search.Value, text, culture)).IfNone(unitIO)),
+                    .Map(workspace => EffectGallery.Submit(workspace, search.Value, text, culture)).IfNone(unitIO)),
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
             },
             .. search.Value.Value.Map<View>(_ => new View.Layers {
@@ -227,7 +227,7 @@ internal static class DarkroomInterface {
                 Behavior = Behavior.None with {
                     Help = new View.Text(dismiss),
                     Part = new Part.Press(_ => search.Value.Write(EditPhase.Cancel, "") >> state.Targets.Head
-                        .Map(room => DarkroomState.Write(room.Document, static view => view with { Preview = None })).IfNone(unitIO)),
+                        .Map(workspace => Workspace.Write(workspace.Document, static view => view with { Preview = None })).IfNone(unitIO)),
                 },
             }).ToSeq(),
         ]) {
@@ -237,22 +237,22 @@ internal static class DarkroomInterface {
         };
     }
 
-    private static View.Flex EmptyPicture(DarkroomState room, Snapshot<DarkroomState> state, bool look) {
+    private static View.Flex EmptyPicture(Workspace workspace, Snapshot<Workspace> state, bool look) {
         CultureInfo culture = state.Format.Culture;
         return new View.Flex(PhysicalAxis.Vertical, [
-            new View.Text(look ? DarkroomWords.Write(culture, "Picture.Empty") : DarkroomPanes.CameraName(room)) {
+            new View.Text(look ? Wording.Write(culture, "Picture.Empty") : Overlays.CameraName(workspace)) {
                 Role = TypeRole.Title,
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             },
-            new View.Text(DarkroomWords.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
-            .. look ? Seq(Form.Button(Find with { Name = DarkroomWords.Write(culture, "Picture.Browse"), Icon = DarkroomPanes.IconFor("Looks") }, state))
+            new View.Text(Wording.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
+            .. look ? Seq(Form.Button(Find with { Name = Wording.Write(culture, "Picture.Browse"), Icon = Overlays.IconFor("Looks") }, state))
                 : [],
         ]) { Gap = Gap.Inset };
     }
 
-    private static View RenderPanel(DarkroomState room, Snapshot<DarkroomState> state, View content) {
+    private static View RenderPanel(Workspace workspace, Snapshot<Workspace> state, View content) {
         CultureInfo culture = state.Format.Culture;
-        Option<Rasm.Skia.Interfaces.Operation<DarkroomState>> next = Conversions.Present(room.Run.InProgress || room.CanRender, RenderRows.Primary(room, culture));
+        Option<Rasm.Skia.Interfaces.Operation<Workspace>> next = Conversions.Present(workspace.Run.InProgress || workspace.CanRender, RenderRows.Primary(workspace, culture));
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(PhysicalAxis.Vertical, content).Grown(),
             .. next.Map(operation => {
@@ -352,11 +352,11 @@ internal static class DarkroomInterface {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
-public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPanel>(document), IDefined<HostView.Panel> {
-    internal static RhinoInterface<DarkroomState> Interface { get; } =
-        new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Mounted) {
+public sealed class FinishingPanel(RhinoDoc document) : DefinedPanel<FinishingPanel>(document), IDefined<HostView.Panel> {
+    internal static RhinoInterface<Workspace> Interface { get; } =
+        new(typeof(FinishingPanel), PanelInterface.Definition, Workspace.Mounted) {
             Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Layers),
-            Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of, ModelRequirements = WidgetNeeds.Keys,
+            Clock = DarkroomPlugIn.Clock, Model = ViewportHandles.Of, ModelRequirements = WidgetNeeds.Keys,
             Observe = static (doc, shown) => Scopes.Released(OutputProof.Cancel(doc)) >> DeliveryReading.Observe(doc, shown),
         };
 
@@ -366,10 +366,10 @@ public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPane
 
     internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Show(run.Document, expand: true).Map(unit)));
 
-    internal static IO<Unit> Page(DarkroomState room, Key page, Func<DarkroomView, DarkroomView>? change = null)
-        => from shown in Interface.Show(room.Document, expand: true)
-           from closed in DarkroomState.Write(room.Document, view => {
-               DarkroomView closed = (room with { View = view }).ShutWall().View;
+    internal static IO<Unit> Page(Workspace workspace, Key page, Func<WorkspaceView, WorkspaceView>? change = null)
+        => from shown in Interface.Show(workspace.Document, expand: true)
+           from closed in Workspace.Write(workspace.Document, view => {
+               WorkspaceView closed = (workspace with { View = view }).ShutWall().View;
                return change is null ? closed : change(closed);
            })
            from opened in shown.Session.Show(state => state with { Layout = state.Layout with { Tool = page } })

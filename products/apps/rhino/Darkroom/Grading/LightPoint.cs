@@ -50,36 +50,36 @@ internal static class LightPoint {
     private static readonly ColorBinding s_gold = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d, 236d / 255d, 200d / 255d));
     private static readonly ColorBinding s_clear = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0d));
     private static readonly ColorBinding s_caught = new ColorBinding.Inherit(new ThemeKey.Setting(ColorSetting.Of(static () => SmartTrackSettings.ActivePointColor)), []);
-    private static readonly TimingCurve s_motion = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160d), DarkroomInterface.Move.Easing);
+    private static readonly TimingCurve s_motion = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160d), PanelInterface.Move.Easing);
     private static readonly Effect s_haze = Basis<Fog>() switch {
         Effect<Fog> { State: Fog.Depth depth } fog => fog with { State = depth with { Density = depth.Density with { Value = 0f } } },
-        var fog => Fault.Of(DarkroomReason.Missing, fog.Kind.Name).Throw<Effect>(),
+        var fog => Fault.Of(FinishingReason.Missing, fog.Kind.Name).Throw<Effect>(),
     };
 
     // --- [PROPERTIES]
 
-    public static Property<DarkroomState, float> Light { get; } =
+    public static Property<Workspace, float> Light { get; } =
         Base<SceneExposure, float>(Effect.Setting(static (SceneExposure state) => state.Stops)) with { Name = nameof(Light) };
 
-    public static Property<DarkroomState, Wacton.Unicolour.Temperature> Warmth { get; } =
+    public static Property<Workspace, Wacton.Unicolour.Temperature> Warmth { get; } =
         Base<WhiteBalance, Wacton.Unicolour.Temperature>(Effect.Setting(static (WhiteBalance state) => state.White)) with { Name = nameof(Warmth) };
 
-    internal static Property<DarkroomState, double> Kelvin { get; } = Base<WhiteBalance, double>(
+    internal static Property<Workspace, double> Kelvin { get; } = Base<WhiteBalance, double>(
         Effect.Setting(Property.Of(static (WhiteBalance balance) => balance.White.Cct,
             static (balance, kelvin) => balance with { White = new Wacton.Unicolour.Temperature(kelvin, balance.White.Duv) }))) with { Name = Warmth.Name };
 
-    internal static Property<DarkroomState, double> Tint { get; } = Base<WhiteBalance, double>(
+    internal static Property<Workspace, double> Tint { get; } = Base<WhiteBalance, double>(
         Effect.Setting(Property.Of(static (WhiteBalance balance) => balance.White.Duv,
             static (balance, duv) => balance with { White = new Wacton.Unicolour.Temperature(balance.White.Cct, duv) })));
 
-    public static Property<DarkroomState, float> Haze { get; } = Prepared(
+    public static Property<Workspace, float> Haze { get; } = Prepared(
         Property.Of(static (Fog.Depth state) => state.Density.Value).Under<Effect>(
             static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None,
-            static (effect, depth) => effect is Effect<Fog> fog ? fog with { State = depth } : Fault.Of(DarkroomReason.Missing, effect.Id)),
+            static (effect, depth) => effect is Effect<Fog> fog ? fog with { State = depth } : Fault.Of(FinishingReason.Missing, effect.Id)),
         DepthFog,
         s_haze) with { Name = nameof(Haze) };
 
-    public static Property<DarkroomState, Fraction> Glow { get; } = Prepared(
+    public static Property<Workspace, Fraction> Glow { get; } = Prepared(
         Property.Of(static (Effect effect) => effect.Mix, static (effect, mix) => effect is Effect<Bloom> { State.Strength: 0f } bloom && mix > 0f
             ? bloom with { Mix = mix, State = bloom.State with { Strength = Bloom.Default.Strength } }
             : effect with { Mix = mix })
@@ -89,7 +89,7 @@ internal static class LightPoint {
 
     public static bool IsJudgingKey(Key key) => key.Within(Light.Key) || key.Within(Warmth.Key) || key.Within(Kelvin.Key) || key.Within(Tint.Key);
 
-    internal static Property<DarkroomState, TValue> Base<T, TValue>(Property<Effect, TValue> setting) where T : class, IEffect<T> where TValue : notnull
+    internal static Property<Workspace, TValue> Base<T, TValue>(Property<Effect, TValue> setting) where T : class, IEffect<T> where TValue : notnull
         => Prepared(setting, static stack => stack.Base<T>(), Basis<T>());
 
     private static Effect Basis<T>() where T : class, IEffect<T> => EffectCatalog.Standard.Kinds.First(static kind => kind is EffectKind<T>).First;
@@ -97,82 +97,82 @@ internal static class LightPoint {
     private static Option<Effect> DepthFog(EffectChain stack)
         => stack.Effects.Find(static effect => effect is Effect<Fog> { State: Fog.Depth, Plain: true });
 
-    private static Property<DarkroomState, TValue> Prepared<TValue>(Property<Effect, TValue> setting, Func<EffectChain, Option<Effect>> first, Effect basis,
+    private static Property<Workspace, TValue> Prepared<TValue>(Property<Effect, TValue> setting, Func<EffectChain, Option<Effect>> first, Effect basis,
         bool editsMix = false)
         where TValue : notnull {
-        Option<Effect> Read(DarkroomState room) => first(room.Stack) || Some(basis);
-        Fin<DarkroomState> Apply(DarkroomState room, Effect next) {
+        Option<Effect> Read(Workspace workspace) => first(workspace.Stack) || Some(basis);
+        Fin<Workspace> Apply(Workspace workspace, Effect next) {
             Effect active = next with { On = true, Mix = next.Mix is 0f && !editsMix ? 1f : next.Mix };
-            return first(room.Stack).Match(
-                Some: held => room.Stack.Applied(new EffectEdit.Replace(active with { Id = held.Id })),
-                None: () => room.Stack.TryInsert(active, Enumerable.InfiniteSequence(0, 1).Select(index => index is 0 ? basis.Id : Guid.CreateVersion7()))
-                    .Map(static inserted => inserted.Stack)).Map(stack => room with { Stack = stack });
+            return first(workspace.Stack).Match(
+                Some: held => workspace.Stack.Applied(new EffectEdit.Replace(active with { Id = held.Id })),
+                None: () => workspace.Stack.TryInsert(active, Enumerable.InfiniteSequence(0, 1).Select(index => index is 0 ? basis.Id : Guid.CreateVersion7()))
+                    .Map(static inserted => inserted.Stack)).Map(stack => workspace with { Stack = stack });
         }
 
-        return setting.Under<DarkroomState>(Read, Apply) with {
-            Default = Some<Func<DarkroomState, Option<TValue>>>(room => setting.Read(LookLibrary.Basis(room.BaseLook, first(room.Stack).IfNone(basis)))),
+        return setting.Under<Workspace>(Read, Apply) with {
+            Default = Some<Func<Workspace, Option<TValue>>>(workspace => setting.Read(LookLibrary.Basis(workspace.BaseLook, first(workspace.Stack).IfNone(basis)))),
         };
     }
 
     // --- [COMMANDS]
 
-    internal static Seq<Command<DarkroomState>> Actions(CultureInfo culture) => [
-        Sampled(DarkroomWords.Write(culture, "Light.SetMiddleGray"), Light,
-            static room => Read(room).Bind(read => ExposureAt(room, -read.Stops)).Map(static stops => (float)stops)),
-        Sampled(DarkroomWords.Write(culture, "Light.BalanceSample"), Warmth, static room => Neutral(room, Read(room)).Map(static balance => balance.White)),
+    internal static Seq<Command<Workspace>> Actions(CultureInfo culture) => [
+        Sampled(Wording.Write(culture, "Light.SetMiddleGray"), Light,
+            static workspace => Read(workspace).Bind(read => ExposureAt(workspace, -read.Stops)).Map(static stops => (float)stops)),
+        Sampled(Wording.Write(culture, "Light.BalanceSample"), Warmth, static workspace => Neutral(workspace, Read(workspace)).Map(static balance => balance.White)),
         SceneLighting.AimAtSample,
     ];
 
-    private static Command<DarkroomState> Sampled<T>(string label, Property<DarkroomState, T> field, Func<DarkroomState, Option<T>> read) where T : notnull
-        => Row.Change<DarkroomState>(label, state => read(state).Map(value => field.Written(state, value)).IfNone(state)) with {
+    private static Command<Workspace> Sampled<T>(string label, Property<Workspace, T> field, Func<Workspace, Option<T>> read) where T : notnull
+        => Row.Change<Workspace>(label, state => read(state).Map(value => field.Written(state, value)).IfNone(state)) with {
             Shown = state => read(state).IsSome,
         };
 
-    private static Option<FrameSample> Read(DarkroomState room)
-        => room.Picture.Sample(room.View.Spot).Filter(static sample => sample.SceneRgb.IsSome);
+    private static Option<FrameSample> Read(Workspace workspace)
+        => workspace.Picture.Sample(workspace.View.Spot).Filter(static sample => sample.SceneRgb.IsSome);
 
-    private static Option<WhiteBalance> Neutral(DarkroomState state, Option<FrameSample> sample)
+    private static Option<WhiteBalance> Neutral(Workspace state, Option<FrameSample> sample)
         => sample.Filter(static read => float.IsFinite(read.Stops)).Bind(static read => read.SceneRgb)
             .Bind(rgb => WhiteBalance.Neutral(rgb, state.Picture.Working).ToOption());
 
     // --- [DRAWING]
 
-    public static Widget Of(WidgetState<DarkroomState> room, GradedFrame frame, UnitPoint at) {
+    public static Widget Of(WidgetState<Workspace> workspace, GradedFrame frame, UnitPoint at) {
         Rectangle3d sheet = frame.Camera.Sheet;
         Plane plane = sheet.Plane with { Origin = sheet.PointAt(at) };
-        DarkroomState state = room.Value;
+        Workspace state = workspace.Value;
         Option<FrameSample> sample = frame.At(at);
-        QuantityFormat format = RhinoQuantities.Of(room.Document);
-        Bound<UnitPoint> spot = room.Of(static state => state.View.Spot);
+        QuantityFormat format = RhinoQuantities.Of(workspace.Document);
+        Bound<UnitPoint> spot = workspace.Of(static state => state.View.Spot);
         Handle center = sheet.Point(spot).Gripped(static part => part with {
             Primitives = [new Primitive.Grip(ScalarPoint.Origin)],
             Readout = None,
             Style = GripStyle(s_white, 4.2d) with { PickboxRadius = 11d },
         });
         Scalar pixels = new Scalar.PointAt(center.Grip);
-        Handle light = Arrow(room, Light with { Domain = current => new Domain<float>.Measured(ToneScope.ExposureScale(Light.Domain(current))) },
+        Handle light = Arrow(workspace, Light with { Domain = current => new Domain<float>.Measured(ToneScope.ExposureScale(Light.Domain(current))) },
             plane, plane.YAxis, pixels, ArrowLength, 46d, ExposureMarks(state, sample), s_ground, s_white);
-        Readout exposure = sample.Filter(read => room.Holds(Light) && read.SceneRgb.IsSome)
-            .Map(read => (Readout)DarkroomWords.Write(format.Culture, "Light.NowReads", ("stops", Stops(format, read.Stops + ExposureGain(state)))))
+        Readout exposure = sample.Filter(read => workspace.Holds(Light) && read.SceneRgb.IsSome)
+            .Map(read => (Readout)Wording.Write(format.Culture, "Light.NowReads", ("stops", Stops(format, read.Stops + ExposureGain(state)))))
             .IfNone(new Readout());
         Option<WhiteBalance> neutral = Neutral(state, sample);
-        string balance = DarkroomWords.Write(format.Culture, "Light.BalanceSample");
-        Option<StateEdit> white = neutral.Map(target => room.Press(balance, current => Warmth.Written(current, target.White)));
-        Handle warmth = Arrow(room, Kelvin, plane, plane.XAxis, pixels, ArrowLength, 46d / 900d, BalanceMarks(neutral),
+        string balance = Wording.Write(format.Culture, "Light.BalanceSample");
+        Option<StateEdit> white = neutral.Map(target => workspace.Press(balance, current => Warmth.Written(current, target.White)));
+        Handle warmth = Arrow(workspace, Kelvin, plane, plane.XAxis, pixels, ArrowLength, 46d / 900d, BalanceMarks(neutral),
             new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0.56d, 0.8d, 1d)),
             new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d, 0.8d, 0.38d)))
             .Gripped(grip => grip with {
                 Secondary = white,
                 Tooltip = white.Map(_ => balance),
             });
-        Option<Widget> haze = frame.Channels.Exists(static channel => channel == GuideRole.Depth.Channel) ? Some<Widget>(Arrow(room, Haze, plane,
+        Option<Widget> haze = frame.Channels.Exists(static channel => channel == GuideRole.Depth.Channel) ? Some<Widget>(Arrow(workspace, Haze, plane,
             HazeDirection(frame.Camera, plane.Origin, sample.Bind(static read => read.Distance)), pixels, ArrowLength - 10d, 190d,
             (from read in sample
              from distance in read.Distance
              from fog in (DepthFog(state.Stack) || Some(s_haze)).Bind(static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None)
              from half in fog.HalfGone(distance).ToOption()
              select Mark(half.Density.Value, "Light.HalfGone")).ToSeq(), s_clear, s_mist)) : None;
-        Bound<Fraction> mix = room.Of(Glow);
+        Bound<Fraction> mix = workspace.Of(Glow);
         Handle glow = Handles.Radius(mix, plane, ShortRadius, LongRadius, dashedBelow: Some<Scalar>(0.005d));
         Widget ring = new(((Widget)glow).Parts.Map(part => part.Input is PartInput.Hold
             ? part with {
@@ -194,11 +194,11 @@ internal static class LightPoint {
                 Width = Some<Scalar>(3.4d), Halo = Some<WidgetPaint>(s_casing), HaloWidth = 2.4d, Transition = s_motion,
                 States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Width = Some<Scalar>(5d) })),
             }))));
-        Widget spotPick = DarkroomModel.PickSurface(room, frame, new Key.Named(nameof(DarkroomView.Spot)), nameof(DarkroomView.Spot), static (current, point)
+        Widget spotPick = ViewportHandles.PickSurface(workspace, frame, new Key.Named(nameof(WorkspaceView.Spot)), nameof(WorkspaceView.Spot), static (current, point)
             => current with { View = current.View with { Spot = point } });
         return spotPick + instruments + (Widget)center
             + sample.Filter(static read => read.SceneRgb.IsSome)
-                .Map(read => Reading(room, format, plane, read, mix, (1d - hovered) * (1d - pressed), white)).IfNone(Widget.Empty);
+                .Map(read => Reading(workspace, format, plane, read, mix, (1d - hovered) * (1d - pressed), white)).IfNone(Widget.Empty);
     }
 
     private static Widget Faded(Widget widget, Scalar opacity) => widget with {
@@ -210,15 +210,15 @@ internal static class LightPoint {
     private static Scalar Active(Widget hand, WidgetStyleState state) => hand.Parts.Filter(static part => part.Input is PartInput.Hold).Fold((Scalar)0d, (seen, part) => seen.Max(part.In(state)));
 
     private static Handle Arrow<T>(
-        WidgetState<DarkroomState> room, Property<DarkroomState, T> property, Plane plane, Vector3d along, Scalar pixels,
+        WidgetState<Workspace> workspace, Property<Workspace, T> property, Plane plane, Vector3d along, Scalar pixels,
         double length, double pace, Seq<Landmark> marks, ColorBinding low, ColorBinding high) where T : notnull {
-        Scale scale = property.Domain(room.Value) is Domain<T>.Measured measured ? measured.Scale : Scale.Free;
+        Scale scale = property.Domain(workspace.Value) is Domain<T>.Measured measured ? measured.Scale : Scale.Free;
         Interval normal = scale.Usual.Map(static usual => new Interval(usual.Low, usual.High)).IfNone(() => new Interval(scale.Low.At, scale.High.At));
         Scale linear = scale with {
             Curve = new ScaleCurve.Linear(),
             Landmarks = toSeq(marks.Filter(mark => normal.IncludesParameter(mark.At)).DistinctBy(static mark => mark.At)).Strict(),
         };
-        Bound<T> bound = room.Of(property with { Domain = _ => new Domain<T>.Measured(linear) });
+        Bound<T> bound = workspace.Of(property with { Domain = _ => new Domain<T>.Measured(linear) });
         Scalar At(double number) => (length + (number - bound.Initial()) * pace) * pixels;
         Plane axis = new(plane.Origin, along);
         Handle hand = Handles.Of(new Drag(new Rasm.RhinoCommon.Widgets.Interaction.Motion.Translate(bound, axis, Axes.Z) {
@@ -262,25 +262,25 @@ internal static class LightPoint {
         => new(new ReadoutRun.Field(bound, notation) { Weight = Font.FontWeight.Semibold }, new ReadoutRun.Text($"  {bound.Name}"));
 
     private static string Stops(QuantityFormat format, double stops)
-        => double.IsNegativeInfinity(stops) ? DarkroomWords.Write(format.Culture, "Light.Black") : format.Write(CoverageControls.Stops, stops);
+        => double.IsNegativeInfinity(stops) ? Wording.Write(format.Culture, "Light.Black") : format.Write(CoverageControls.Stops, stops);
 
-    private static double ExposureGain(DarkroomState room)
-        => room.Stack.Base<SceneExposure>().Map(static effect => effect is Effect<SceneExposure> { Runs: true } exposure
+    private static double ExposureGain(Workspace workspace)
+        => workspace.Stack.Base<SceneExposure>().Map(static effect => effect is Effect<SceneExposure> { Runs: true } exposure
             ? exposure.Mix is 1f ? exposure.State.Stops
                 : SpecialFunctions.Log1p(exposure.Mix * SpecialFunctions.Expm1(exposure.State.Stops * Constants.Ln2)) / Constants.Ln2
             : 0d).IfNone(0d);
 
-    private static Widget Reading(WidgetState<DarkroomState> widget, QuantityFormat format, Plane plane,
+    private static Widget Reading(WidgetState<Workspace> widget, QuantityFormat format, Plane plane,
         FrameSample sample, Bound<Fraction> mix, Scalar opacity, Option<StateEdit> balance) {
-        DarkroomState room = widget.Value;
-        Seq<string> details = sample.Object.Bind(id => DarkroomWords.OwnerName(room.Document, id)).ToSeq()
-            + sample.Material.Bind(id => DarkroomWords.OwnerName(room.Document, id)).ToSeq()
+        Workspace workspace = widget.Value;
+        Seq<string> details = sample.Object.Bind(id => Wording.OwnerName(workspace.Document, id)).ToSeq()
+            + sample.Material.Bind(id => Wording.OwnerName(workspace.Document, id)).ToSeq()
             + sample.Distance.Map(distance => widget.Units.Format(distance)).ToSeq();
         Readout reading = new(new ReadoutRun.Text("■  ") { Accent = 1d, Size = Some<Scalar>(11d) },
             new ReadoutRun.Text(Stops(format, sample.Stops)) { Weight = Font.FontWeight.Semibold });
         Readout surface = details.IsEmpty ? new() : new(new ReadoutRun.Text($"\n{string.Join($"{format.Culture.TextInfo.ListSeparator} ", details)}"));
-        Readout prior = room.Run.Running ? $"\n{DarkroomWords.Write(format.Culture, "Light.PassOld", ("view", room.Now.Label))}" : new Readout();
-        Option<string> neutral = balance.Map(_ => DarkroomWords.Write(format.Culture, "Light.BalanceSample"));
+        Readout prior = workspace.Run.Running ? $"\n{Wording.Write(format.Culture, "Light.PassOld", ("view", workspace.Now.Label))}" : new Readout();
+        Option<string> neutral = balance.Map(_ => Wording.Write(format.Culture, "Light.BalanceSample"));
         Readout correction = neutral.Map<Readout>(static label => $"\n{label}").IfNone(new Readout());
         Scalar radius = ShortRadius + (LongRadius - ShortRadius) * mix.Number();
         Unicolour color = sample.Color.ConvertToConfiguration(Gamut.StandardRgb.Configuration).MapToRgbGamut();
@@ -297,22 +297,22 @@ internal static class LightPoint {
         };
     }
 
-    private static Option<double> ExposureAt(DarkroomState room, double delta) {
-        double mix = room.Stack.Base<SceneExposure>().Map(static effect => (double)effect.Mix).Filter(static share => share > 0d).IfNone(1d);
+    private static Option<double> ExposureAt(Workspace workspace, double delta) {
+        double mix = workspace.Stack.Base<SceneExposure>().Map(static effect => (double)effect.Mix).Filter(static share => share > 0d).IfNone(1d);
         return Some(mix is 1d ? delta : SpecialFunctions.Log1p(SpecialFunctions.Expm1(delta * Constants.Ln2) / mix) / Constants.Ln2).Filter(stops => double.IsFinite(stops)
-            && (Light.Domain(room) is not Domain<float>.Measured measured || (stops >= measured.Scale.Low.At && stops <= measured.Scale.High.At)));
+            && (Light.Domain(workspace) is not Domain<float>.Measured measured || (stops >= measured.Scale.Low.At && stops <= measured.Scale.High.At)));
     }
 
-    private static Seq<Landmark> ExposureMarks(DarkroomState room, Option<FrameSample> sample)
+    private static Seq<Landmark> ExposureMarks(Workspace workspace, Option<FrameSample> sample)
         => [Mark(SceneExposure.Default.Stops, "Light.AsRendered"),
-            .. sample.Filter(static read => read.SceneRgb.IsSome).Bind(read => ExposureAt(room, -read.Stops)).Map(static at => Mark(at, "Light.MiddleGray")).ToSeq(),
-            .. room.Picture.HighlightStops.Bind(at => ExposureAt(room, ScopeKind.BurnStops - at)).Map(static at => Mark(at, "Light.NoBurn")).ToSeq()];
+            .. sample.Filter(static read => read.SceneRgb.IsSome).Bind(read => ExposureAt(workspace, -read.Stops)).Map(static at => Mark(at, "Light.MiddleGray")).ToSeq(),
+            .. workspace.Picture.HighlightStops.Bind(at => ExposureAt(workspace, ScopeKind.BurnStops - at)).Map(static at => Mark(at, "Light.NoBurn")).ToSeq()];
 
     private static Seq<Landmark> BalanceMarks(Option<WhiteBalance> neutral)
         => [Mark(WhiteBalance.Default.White.Cct, "Light.AsRendered"), Mark(3200d, "Light.Tungsten"),
             .. neutral.Map(static balance => Mark(balance.White.Cct, "Light.Neutral")).ToSeq()];
 
-    private static Landmark Mark(double at, string key) => new(at, DarkroomWords.Write(LocalText.Culture, key));
+    private static Landmark Mark(double at, string key) => new(at, Wording.Write(LocalText.Culture, key));
 
     private static Vector3d HazeDirection(CameraView camera, Point3d origin, Option<UnitsNet.Length> distance) {
         Vector3d forward = -camera.Pose.Frame.ZAxis;

@@ -203,11 +203,11 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     // --- [SOURCES]
 
-    public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view)
+    public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<WorkspaceView> view)
         => s_readings.GetValue(doc, target => Reading(target, view, PictureCache.Of(target)));
 
-    private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<DarkroomView> view, PictureCache cache) {
-        StateSource<EffectChain> stacks = StackEffect.Of<DarkroomEffect>(doc);
+    private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<WorkspaceView> view, PictureCache cache) {
+        StateSource<EffectChain> stacks = StackEffect.Of<GradeEffect>(doc);
         StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraSource.Live(doc, new ViewportTarget.Active());
         Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
         Ref<Option<Owned<(KeptGeneration Kept, Option<GradedFrame> Frame)>>> comparison =
@@ -250,7 +250,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         IO<Option<GradedFrame>> OpenLive(DocumentMark mark, RenderSession session, EffectChain stack, bool final, bool completed)
             => from source in IO.lift(() => session.Document.IfNone(doc)).OnMainThread
                from stamp in source.Equals(doc) ? mark.Stamp : DocumentEvents.Stamp(source)
-               from run in DarkroomEffect.Definition.Run(Some(source), stack)
+               from run in GradeEffect.Definition.Run(Some(source), stack)
                from camera in session.Camera
                from opened in GradedFrame.Open(run with { Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
                    session, camera, Some(stamp))
@@ -276,7 +276,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             select opened;
 
         IO<PictureReading> read =
-            from shown in view.Read.Map(static views => views.Head.IfNone(static () => new DarkroomView()))
+            from shown in view.Read.Map(static views => views.Head.IfNone(static () => new WorkspaceView()))
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
             let displayed = shown.ViewportComparison.IsSome ? stack : shown.DisplayGrade(stack)
             from held in atomicIO(() => slot.Value.Map(static owned => owned.Value))

@@ -22,7 +22,7 @@ namespace Darkroom.Grading;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal static class DarkroomCommands {
+internal static class GradeCommands {
     private sealed record Settings(RhinoDoc Document) : EffectReader<IO<(Effect Effect, string Said)>> {
         public override IO<(Effect Effect, string Said)> Read<T>(Effect<T> effect) {
             Key state = Property.Of(static (Effect<T> entry) => entry.State).Key;
@@ -33,9 +33,9 @@ internal static class DarkroomCommands {
                 .. Property.Derived<Effect<T>>().Filter(property => property.Key.Within(state)),
             ];
             return controls.IsEmpty
-                ? IO.fail<(Effect Effect, string Said)>(Error.New(DarkroomWords.Write(LocalText.Culture, "Command.NoSettings", ("name", effect.Kind.Name))))
+                ? IO.fail<(Effect Effect, string Said)>(Error.New(Wording.Write(LocalText.Culture, "Command.NoSettings", ("name", effect.Kind.Name))))
                 : new Stages<Effect<T>, (Effect Effect, string Said)>(effect, _ =>
-                    Menu<StageStep<Effect<T>, (Effect, string)>>(DarkroomWords.Write(LocalText.Culture, "Command.Set"))) {
+                    Menu<StageStep<Effect<T>, (Effect, string)>>(Wording.Write(LocalText.Culture, "Command.Set"))) {
                     Properties = controls,
                     Changed = static (current, commit) => IO.lift(commit.Change(current))
                         .Map<StageStep<Effect<T>, (Effect Effect, string Said)>>(next => new StageStep<Effect<T>, (Effect Effect, string Said)>.Done((next, commit.Name))),
@@ -45,7 +45,7 @@ internal static class DarkroomCommands {
 
     public static Seq<CommandDefinition> All { get; }
 
-    static DarkroomCommands() {
+    static GradeCommands() {
         All = [
         new("DarkroomEffect", new CommandInput.Document(static run => Worked(run, "Command.Effect",
             ("Add", from kind in Chosen(run.Document, "Command.Which", EffectCatalog.Standard.Kinds, static kind => kind.Name)
@@ -57,7 +57,7 @@ internal static class DarkroomCommands {
             ("Set", Set(run)),
             ("Preset", Preset(run)),
             ("Where", Editing(run, static (doc, _, effect) => Where(doc).Map<EffectEdit>(where => new EffectEdit.Replace(effect with { Where = where })))),
-            ("Move", Editing(run, static (doc, stack, effect) => Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Command.Position"),
+            ("Move", Editing(run, static (doc, stack, effect) => Prompt.Of(Wording.Write(LocalText.Culture, "Command.Position"),
                 new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(1d, stack.Effects.Count))) {
                     Default = stack.Effects.Map(static (entry, index) => (entry.Id, Position: index + 1)).Find(row => row.Id == effect.Id).Map(static row => row.Position),
                 }).Ask(doc).Map<EffectEdit>(entered => new EffectEdit.Move(effect.Id, entered.Value - 1))))))),
@@ -70,7 +70,7 @@ internal static class DarkroomCommands {
                 static (command, library, look) => ReadStack(command.Document)
                     .Bind(stack => Edited(command, library, new LookEdit.Updated(look.Id, stack))))),
             ("Place", Looking(run, WritableLooks, static (command, library, look) => Chosen(command.Document, "Command.Place",
-                library.SavePlaces.Filter(place => place != look.Place), static place => DarkroomWords.Place(place, LocalText.Culture))
+                library.SavePlaces.Filter(place => place != look.Place), static place => Wording.Place(place, LocalText.Culture))
                 .Bind(place => Edited(command, library, new LookEdit.Moved(look.Id, place))))),
             ("Rename", Looking(run, WritableLooks, static (command, library, look) =>
                 Named(command.Document, Some(look.Name)).Bind(name => when(!string.Equals(name, look.Name, StringComparison.Ordinal),
@@ -87,14 +87,14 @@ internal static class DarkroomCommands {
             => from target in Target(run.Document)
                from looks in LookLibrary.Read(run.Document)
                from look in Chosen(run.Document, "Command.WhichLook", looks.Fitting(target.Effect.Kind), LookChoice)
-               from applied in LookLibrary.Apply(run.Document, look, target.Effect.Id, DarkroomWords.AppliedLook(look.Name, LocalText.Culture))
+               from applied in LookLibrary.Apply(run.Document, look, target.Effect.Id, Wording.AppliedLook(look.Name, LocalText.Culture))
                select applied;
 
         static IO<Unit> Kept(CommandRun run)
             => from current in LookLibrary.ReadWithGrade(run.Document)
                let id = Guid.CreateVersion7()
                from name in Named(run.Document)
-               from place in Chosen(run.Document, "Command.Place", current.Looks.SavePlaces, static place => DarkroomWords.Place(place, LocalText.Culture))
+               from place in Chosen(run.Document, "Command.Place", current.Looks.SavePlaces, static place => Wording.Place(place, LocalText.Culture))
                from kept in Edited(run, current.Looks, new LookEdit.Saved(new Look.Stack(id, name, place, current.Grade.Stack)))
                select kept;
 
@@ -117,7 +117,7 @@ internal static class DarkroomCommands {
         => Target(run.Document).Bind(target => edit(run.Document, target.Stack, target.Effect).Bind(changed => Written(run, target.Stack, changed)));
 
     private static IO<Coverage> Where(RhinoDoc doc) {
-        IO<Seq<ObjRef>> Find(string key, Option<SelectionScope> scope = default) => Prompt.Of(DarkroomWords.Write(LocalText.Culture, key),
+        IO<Seq<ObjRef>> Find(string key, Option<SelectionScope> scope = default) => Prompt.Of(Wording.Write(LocalText.Culture, key),
             new ObjectRequest(ObjectType.AnyObject) { End = new SelectionEnd.OnEnter(), Scope = scope }).Ask(doc);
 
         return Chosen(doc, "Command.Where", [
@@ -134,9 +134,9 @@ internal static class DarkroomCommands {
 
     private static IO<Unit> Written(CommandRun run, EffectChain before, EffectEdit edit, Option<string> text = default)
         => from next in IO.lift(() => Applied(before, edit))
-           from name in text.Map(static value => IO.pure(value)).IfNone(() => IO.lift(() => DarkroomWords.Undo(edit, before, run.Document, RhinoQuantities.Of(run.Document))).OnMainThread)
+           from name in text.Map(static value => IO.pure(value)).IfNone(() => IO.lift(() => Wording.Undo(edit, before, run.Document, RhinoQuantities.Of(run.Document))).OnMainThread)
            from committed in when(next != before,
-               run.Commit(name, StackEffect.Of<DarkroomEffect>(run.Document).Write(new Commit<EffectChain>(name,
+               run.Commit(name, StackEffect.Of<GradeEffect>(run.Document).Write(new Commit<EffectChain>(name,
                    current => Fault.Unless(current == before, RhinoReason.Mismatched, name).Map(_ => next))))
                >> CommandRun.Tell(name)).As()
            select unit;
@@ -147,7 +147,7 @@ internal static class DarkroomCommands {
                 ? before.Find(id).Map<Error>(effect => fault with { Subject = effect.Kind.Stage }).ToSeq()
                 : []).As().Head.IfNone(error));
 
-    private static IO<EffectChain> ReadStack(RhinoDoc doc) => EffectList.State<DarkroomEffect, EffectChain>(doc);
+    private static IO<EffectChain> ReadStack(RhinoDoc doc) => EffectList.State<GradeEffect, EffectChain>(doc);
 
     // --- [LOOKS]
 
@@ -160,19 +160,19 @@ internal static class DarkroomCommands {
            select applied;
 
     private static IO<Unit> AppliedLook(CommandRun run, LookLibrary _, Look look)
-        => LookLibrary.Apply(run.Document, look, DarkroomWords.AppliedLook(look.DisplayName(LocalText.Culture), LocalText.Culture));
+        => LookLibrary.Apply(run.Document, look, Wording.AppliedLook(look.DisplayName(LocalText.Culture), LocalText.Culture));
 
     internal static IO<Unit> Export(RhinoDoc doc, Look look)
         => from file in LookFile(doc, FileChoice.Save)
            from written in LookStorage.Export(file, look)
-           from said in CommandRun.Tell(DarkroomWords.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
+           from said in CommandRun.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
            select unit;
 
     private static IO<FilePath> LookFile(RhinoDoc doc, FileChoice choice) {
         string suffix = $".{CodecKind.Json.Key}";
-        string prompt = DarkroomWords.Write(LocalText.Culture, choice == FileChoice.Open ? "Look.Import" : "Look.Export");
+        string prompt = Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Look.Import" : "Look.Export");
         return from entered in Prompt.Of(prompt, new ValueRequest<string>(new Domain<string>.File(new FileRules(choice) {
-            Kinds = [(DarkroomWords.Write(LocalText.Culture, "Command.WhichLook"), [suffix])],
+            Kinds = [(Wording.Write(LocalText.Culture, "Command.WhichLook"), [suffix])],
         }))).Ask(doc)
                let path = choice == FileChoice.Save && !Path.HasExtension(entered.Value) ? entered.Value + suffix : entered.Value
                from file in IO.lift(FilePath.From(path))
@@ -182,14 +182,14 @@ internal static class DarkroomCommands {
     }
 
     private static IO<Unit> Edited(CommandRun run, LookLibrary library, LookEdit edit)
-        => LookStorage.Edit(run.Document, edit, DarkroomWords.Undo(edit, library, LocalText.Culture));
+        => LookStorage.Edit(run.Document, edit, Wording.Undo(edit, library, LocalText.Culture));
 
     private static string LookChoice(Look look)
-        => DarkroomWords.Write(LocalText.Culture, "Command.LookChoice", ("name", look.DisplayName(LocalText.Culture)),
-            ("place", DarkroomWords.Place(look.Place, LocalText.Culture)));
+        => Wording.Write(LocalText.Culture, "Command.LookChoice", ("name", look.DisplayName(LocalText.Culture)),
+            ("place", Wording.Place(look.Place, LocalText.Culture)));
 
     private static IO<string> Named(RhinoDoc doc, Option<string> current = default)
-        => Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Command.Name"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
+        => Prompt.Of(Wording.Write(LocalText.Culture, "Command.Name"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
             Default = current,
             Entry = TextEntry.Literal,
         }).Ask(doc).Map(static entered => entered.Value.Trim());
@@ -197,16 +197,16 @@ internal static class DarkroomCommands {
     // --- [PROMPTS]
 
     private static IO<Unit> Worked(CommandRun run, string prompt, params Seq<(string Verb, IO<Unit> Work)> commands)
-        => (Selected(run.Document, DarkroomWords.Write(LocalText.Culture, prompt), commands).Flatten()
+        => (Selected(run.Document, Wording.Write(LocalText.Culture, prompt), commands).Flatten()
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
-                error => IO.lift(() => DarkroomWords.Refusal(error, RhinoQuantities.Of(run.Document), LocalText.Culture)).OnMainThread
+                error => IO.lift(() => Wording.Refusal(error, RhinoQuantities.Of(run.Document), LocalText.Culture)).OnMainThread
                     .Bind(CommandRun.Tell) >> IO.fail<Unit>(error)))
             .OnMainThread;
 
     private static IO<T> Chosen<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
         => items.IsEmpty
-            ? IO.fail<T>(Error.New(DarkroomWords.Write(LocalText.Culture, "Command.Empty")))
-            : IO.lift(() => Choices(items, named)).Bind(commands => Selected(doc, DarkroomWords.Write(LocalText.Culture, prompt), commands));
+            ? IO.fail<T>(Error.New(Wording.Write(LocalText.Culture, "Command.Empty")))
+            : IO.lift(() => Choices(items, named)).Bind(commands => Selected(doc, Wording.Write(LocalText.Culture, prompt), commands));
 
     private static Seq<(string Name, T Item)> Choices<T>(Seq<T> items, Func<T, string> named) where T : notnull {
         Seq<(T Item, string Name, Option<string> Word)> labels = items.Map(item => {
@@ -215,7 +215,7 @@ internal static class DarkroomCommands {
         }).Strict();
         bool distinct = labels.Choose(static label => label.Word).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase).Count == labels.Count;
         return labels.Map((label, index) => (
-            label.Word.Filter(_ => distinct).IfNone(() => DarkroomWords.Write(LocalText.Culture, "Command.Select", ("name", label.Name), ("position", index + 1))),
+            label.Word.Filter(_ => distinct).IfNone(() => Wording.Write(LocalText.Culture, "Command.Select", ("name", label.Name), ("position", index + 1))),
             label.Item));
     }
 

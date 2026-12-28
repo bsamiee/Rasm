@@ -3,26 +3,26 @@ namespace Darkroom;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
-internal sealed partial class DarkroomReason : IFaultReason {
-    public static readonly DarkroomReason Missing = new("not found");
-    public static readonly DarkroomReason MissingLook = new("render look unavailable");
-    public static readonly DarkroomReason LookChannels = new("render channels unavailable");
-    public static readonly DarkroomReason LookOwner = new("look's object or material is unavailable in this document");
-    public static readonly DarkroomReason ColorDepth = new("file format has no such color depth");
-    public static readonly DarkroomReason Included = new("included looks stay as published");
-    public static readonly DarkroomReason NoStudioFolder = new("no studio looks folder is set");
-    public static readonly DarkroomReason Duplicate = new("another look holds this name here");
-    public static readonly DarkroomReason Address = new("not an absolute URI");
-    public static readonly DarkroomReason ProcessId = new("not a process id");
-    public static readonly DarkroomReason NoActiveEntries = new("render queue has no entry turned on");
-    public static readonly DarkroomReason Unplanned = new("entry cannot be planned");
-    public static readonly DarkroomReason NoAnimation = new("document has no animation");
-    public static readonly DarkroomReason Edited = new("untitled document has unsaved edits");
-    public static readonly DarkroomReason Unattended = new("linked block update style stops unattended renders");
-    public static readonly DarkroomReason Uncopied = new("file outside the document copy");
-    public static readonly DarkroomReason Refused = new("server refused the request");
-    public static readonly DarkroomReason Busy = new("work under way holds it");
-    public static readonly DarkroomReason Request = new("request failed");
+internal sealed partial class FinishingReason : IFaultReason {
+    public static readonly FinishingReason Missing = new("not found");
+    public static readonly FinishingReason MissingLook = new("render look unavailable");
+    public static readonly FinishingReason LookChannels = new("render channels unavailable");
+    public static readonly FinishingReason LookOwner = new("look's object or material is unavailable in this document");
+    public static readonly FinishingReason ColorDepth = new("file format has no such color depth");
+    public static readonly FinishingReason Included = new("included looks stay as published");
+    public static readonly FinishingReason NoStudioFolder = new("no studio looks folder is set");
+    public static readonly FinishingReason Duplicate = new("another look holds this name here");
+    public static readonly FinishingReason Address = new("not an absolute URI");
+    public static readonly FinishingReason ProcessId = new("not a process id");
+    public static readonly FinishingReason NoActiveEntries = new("render queue has no entry turned on");
+    public static readonly FinishingReason Unplanned = new("entry cannot be planned");
+    public static readonly FinishingReason NoAnimation = new("document has no animation");
+    public static readonly FinishingReason Edited = new("untitled document has unsaved edits");
+    public static readonly FinishingReason Unattended = new("linked block update style stops unattended renders");
+    public static readonly FinishingReason Uncopied = new("file outside the document copy");
+    public static readonly FinishingReason Refused = new("server refused the request");
+    public static readonly FinishingReason Busy = new("work under way holds it");
+    public static readonly FinishingReason Request = new("request failed");
 
     public string Message { get; }
 }

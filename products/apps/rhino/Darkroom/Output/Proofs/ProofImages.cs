@@ -51,7 +51,7 @@ internal static class ProofImages {
 
     internal static LivePicture CoordinatePreview(DeliveryPlan plan, PlannedFile.Auxiliary file)
         => Displayed(new ItemPicture.Live((plan.Key, file), size => Mapped(
-            from camera in IO.lift(file.Camera.ToFin(Fault.Of(DarkroomReason.Missing, nameof(CameraView))))
+            from camera in IO.lift(file.Camera.ToFin(Fault.Of(FinishingReason.Missing, nameof(CameraView))))
             from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
             from grade in IO.lift(file.LensFrame.Map(frame => plan.Grade(frame.Entry)).IfNone(() => plan.Stack))
             from pixels in OutputExport.Coordinates(camera, grade, extent, file.Region)
@@ -82,12 +82,12 @@ internal static class ProofImages {
             }),
             var format when format == Some(s_tif) || format == Some(s_tiff) => Rasm.Imaging.Files.ImageFile.Document.Sources(path).Map(layers => layers.IsEmpty
                 ? Flat(path, culture)
-                : new OutputProof.Sheet(new OutputProof.SheetSource.Picture(), DarkroomWords.Write(culture, "Files.Layer.Composite"),
+                : new OutputProof.Sheet(new OutputProof.SheetSource.Picture(), Wording.Write(culture, "Files.Layer.Composite"),
                     Rasm.Imaging.Files.ImageFile.Read(path.To())).Cons(layers.Map((source, index) => {
                         string label = string.Join(" / ", source.Path);
                         return Seq(new OutputProof.Sheet(new OutputProof.SheetSource.Document(index, source.Path), label, source.Pixels)) + source.Mask.Map(mask =>
                             new OutputProof.Sheet(new OutputProof.SheetSource.Document(index, source.Path, Mask: true),
-                                DarkroomWords.Write(culture, "Files.Layer.Mask", ("layer", label)), mask,
+                                Wording.Write(culture, "Files.Layer.Mask", ("layer", label)), mask,
                                 Some<DisplayMapping>(new DisplayMapping.Scalar(ChannelSource.InputAlpha, Some(s_unit))))).ToSeq();
                     }).Flatten()).Strict()),
             _ => IO.pure(Flat(path, culture)),
@@ -96,9 +96,9 @@ internal static class ProofImages {
     private static OutputProof.Sheet ExrSheet(FilePath path, ExrPlane plane, bool multipart, bool coordinates, CultureInfo culture) {
         Option<string> name = plane.Name;
         string label = string.Join(" / ", (Conversions.Present(multipart,
-            DarkroomWords.Write(culture, "Files.Proof.Part", ("part", plane.Part + 1))).ToSeq()
+            Wording.Write(culture, "Files.Proof.Part", ("part", plane.Part + 1))).ToSeq()
             + plane.PartName.Filter(part => plane.Layer.Exists(layer => !string.Equals(part, layer, StringComparison.Ordinal))).ToSeq())
-            .Add(name.IfNone(() => plane.Channels is [var only] ? only : DarkroomWords.Write(culture, "Files.Layer.Picture"))));
+            .Add(name.IfNone(() => plane.Channels is [var only] ? only : Wording.Write(culture, "Files.Layer.Picture"))));
         DisplayMapping mapping = coordinates && plane.Components is { Count: 4 } components
             && components.ToHashSet(StringComparer.Ordinal).SetEquals(["R", "G", "B", "A"]) ? s_coordinates : DisplayMapping.For(plane);
         IO<PixelFrame> ReadChannel(Option<string> channel) => Rasm.Imaging.Files.ImageFile.ReadPlane(path.To(), plane, channel);
@@ -111,11 +111,11 @@ internal static class ProofImages {
     }
 
     internal static string SheetNote(OutputProof.Sheet sheet, CultureInfo culture, Option<DisplayMapping> mapping = default)
-        => string.Join(" · ", sheet.Extent.Map(size => DarkroomWords.Write(culture, "Frame.Pixels", ("w", size.Width), ("h", size.Height))).ToSeq()
-            .Add(sheet.Deep ? DarkroomWords.Write(culture, "Files.Proof.Deep") : MappingNote(mapping || sheet.Mapping, culture)));
+        => string.Join(" · ", sheet.Extent.Map(size => Wording.Write(culture, "Frame.Pixels", ("w", size.Width), ("h", size.Height))).ToSeq()
+            .Add(sheet.Deep ? Wording.Write(culture, "Files.Proof.Deep") : MappingNote(mapping || sheet.Mapping, culture)));
 
     internal static string MappingNote(Option<DisplayMapping> mapping, CultureInfo culture)
-        => DarkroomWords.Write(culture, mapping.Map(static display => display switch {
+        => Wording.Write(culture, mapping.Map(static display => display switch {
             DisplayMapping.Distance { Reciprocal: true } => "Files.Proof.InverseDistance",
             DisplayMapping.Distance => "Files.Proof.Distance",
             DisplayMapping.Normal => "Files.Proof.Normal",
@@ -129,7 +129,7 @@ internal static class ProofImages {
         }).IfNone("Files.Proof.Display"));
 
     private static Seq<OutputProof.Sheet> Flat(FilePath path, CultureInfo culture) => Seq(new OutputProof.Sheet(new OutputProof.SheetSource.Picture(),
-        DarkroomWords.Write(culture, "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
+        Wording.Write(culture, "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
 
     internal static IO<Rasm.Skia.Media.ImageSource> Mapped(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
         => (from opened in frame

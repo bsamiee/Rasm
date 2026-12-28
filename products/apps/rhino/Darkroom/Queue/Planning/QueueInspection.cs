@@ -34,9 +34,9 @@ internal static class QueueInspection {
 
     internal static IO<bool> Visible(RhinoDoc doc) => Of(doc).ValueIO.Map(static state => state.Visible);
 
-    internal static IO<Unit> Observe(RhinoDoc doc, ShownInterface<DarkroomState> panel) {
+    internal static IO<Unit> Observe(RhinoDoc doc, ShownInterface<Workspace> panel) {
         Atom<Observation> cache = Of(doc);
-        static bool Demanded(SessionState state) => !state.Hidden && state.Layout.Tool == DarkroomInterface.Views
+        static bool Demanded(SessionState state) => !state.Hidden && state.Layout.Tool == PanelInterface.Views
             && state.Layout.Panel != PanelState.Closed && state.Layout.Panel != PanelState.Collapsed;
 
         IO<Unit> Update(SessionState state)
@@ -63,7 +63,7 @@ internal static class QueueInspection {
                         from found in QueueChecks.Measured(plan, job, target, settings, otherBusy ? Seq(StandardCheck.RhinoIdle) : [])
                         select new Reading(job, target, settings, otherBusy, found.Findings, found.RequiredBytes))
                        | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(new Reading(job, target, settings, otherBusy,
-                           new RenderFindings([new RenderFinding(CheckGrade.Refusal, error) { Job = error.FoldM(leaf => leaf is Fault<DarkroomReason> fault ? fault.Index.ToSeq() : Seq<int>()).As().Head }]), 0L))))
+                           new RenderFindings([new RenderFinding(CheckGrade.Refusal, error) { Job = error.FoldM(leaf => leaf is Fault<FinishingReason> fault ? fault.Index.ToSeq() : Seq<int>()).As().Head }]), 0L))))
                from stored in rows.SwapMaybeIO(current => Conversions.Present(
                    current.Revision == prior.Revision && current.Measured != Some(measured), current with { Measured = Some(measured) }))
                select (measured.Findings, measured.Bytes);

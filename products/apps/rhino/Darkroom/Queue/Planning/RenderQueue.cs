@@ -58,8 +58,8 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
                 from held in Read(doc)
                 from next in IO.lift(commit.Change(held))
                 from label in held.Output == next.Output
-                    ? IO.pure(DarkroomWords.Undo(held, next, None, commit.Name))
-                    : EffectList.State<DarkroomEffect, EffectChain>(doc).Map(stack => DarkroomWords.Undo(held, next, Some(stack), commit.Name))
+                    ? IO.pure(Wording.Undo(held, next, None, commit.Name))
+                    : EffectList.State<GradeEffect, EffectChain>(doc).Map(stack => Wording.Undo(held, next, Some(stack), commit.Name))
                 from committed in Commits.Commit(doc, label, RenderSettingsSource.Dictionary(doc).Save(s_codec, next), echo: true)
                 select unit);
 
@@ -90,7 +90,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     public static IO<QueuedRender> AddedAnimation(RhinoDoc doc, AnimationProperties.CaptureTypes kind, QueuedRender draft)
         => from found in AnimationSequence.Read(doc, Some(kind))
-           from sequence in IO.lift(() => found.ToFin(Fault.Of(DarkroomReason.NoAnimation, doc.Name))).OnMainThread
+           from sequence in IO.lift(() => found.ToFin(Fault.Of(FinishingReason.NoAnimation, doc.Name))).OnMainThread
            from added in AddedAnimation(doc, sequence, draft)
            select added;
 
@@ -105,7 +105,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
            select added;
 
     internal static IO<QueuedRender> Add(RhinoDoc doc, QueuedRender entry)
-        => from added in Of(doc).Write(new Commit<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry)))
+        => from added in Of(doc).Write(new Commit<RenderQueue>(Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry)))
            from current in Read(doc)
            select current.Equivalent(entry).IfNone(entry);
 
@@ -119,7 +119,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     public RenderQueue Duplicated(Guid id)
         => Entries.Find(entry => entry.Id == id).Map(entry => {
             string name = Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{entry.Label} {number}"))
-                .Prepend(DarkroomWords.Write(LocalText.Culture, "Views.Copy", ("view", entry.Label)))
+                .Prepend(Wording.Write(LocalText.Culture, "Views.Copy", ("view", entry.Label)))
                 .First(label => !Entries.Exists(other => string.Equals(other.Label, label, StringComparison.OrdinalIgnoreCase)));
             QueuedRender copy = entry with { Id = Guid.CreateVersion7(), Name = Some(name) };
             return this with { Entries = Entries.Bind(held => held.Id == id ? Seq(held, copy) : Seq(held)) };

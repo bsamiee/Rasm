@@ -29,25 +29,25 @@ namespace Darkroom.Grading.Masks;
 internal static class CoverageControls {
     internal static Unicolour Outline { get; } = new(ColourSpace.Rgb, 1d);
     private static readonly Unicolour s_shade = new(ColourSpace.Rgb, 0d);
-    internal static Notation.Number Stops { get; } = new(1) { Signed = true, Suffix = DarkroomWords.Write(LocalText.Culture, "Light.Stops") };
+    internal static Notation.Number Stops { get; } = new(1) { Signed = true, Suffix = Wording.Write(LocalText.Culture, "Light.Stops") };
     internal static Scale LightStops { get; } = new Scale(Stops).Within(ScopeKind.Stops.Low, ScopeKind.Stops.High) with { Step = 0.1d };
     internal static Scale DistanceScale { get; } = Scale.Length.Above(0d);
     internal static CoverageSource.Ramp DefaultRamp { get; } = new(new UnitLine(Inside(UnitPoint.Top), Inside(UnitPoint.Bottom)));
 
-    internal static Command<DarkroomState> Done { get; } = Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Pill.Done"), static room =>
-        DarkroomState.Write(room.Document, static view => view with { Tool = None, Preview = None }));
+    internal static Command<Workspace> Done { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Pill.Done"), static workspace =>
+        Workspace.Write(workspace.Document, static view => view with { Tool = None, Preview = None }));
 
-    internal static Display<DarkroomState> Title(string key, string label, Option<string> detail)
-        => Row.Show<DarkroomState>(key, _ => new View.Flex(PhysicalAxis.Horizontal,
+    internal static Display<Workspace> Title(string key, string label, Option<string> detail)
+        => Row.Show<Workspace>(key, _ => new View.Flex(PhysicalAxis.Horizontal,
             Seq<View>(new View.Text(label) { Role = TypeRole.Label }) + detail.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note }).ToSeq()) {
             Align = UnitPoint.Center,
             Gap = Gap.Inner,
             Style = new(StyleRole.Button),
         });
 
-    internal static Fin<IO<Unit>> Leaving(DarkroomState room, Guid id, Func<Effect, Fin<Effect>> edit)
-        => room.Stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id)).Bind(edit).Map(next =>
-            room.Apply(new EffectEdit.Replace(next)) >> DarkroomState.Write(room.Document, static view => view with { Tool = None, Preview = None }));
+    internal static Fin<IO<Unit>> Leaving(Workspace workspace, Guid id, Func<Effect, Fin<Effect>> edit)
+        => workspace.Stack.Find(id).ToFin(Fault.Of(FinishingReason.Missing, id)).Bind(edit).Map(next =>
+            workspace.Apply(new EffectEdit.Replace(next)) >> Workspace.Write(workspace.Document, static view => view with { Tool = None, Preview = None }));
 
     private static UnitPoint Inside(UnitPoint at) => UnitPoint.Clamped(System.Numerics.Vector2.Lerp(UnitPoint.Center.Vector, at.Vector, (float)Fraction.Half));
 
@@ -123,7 +123,7 @@ internal static class CoverageControls {
         Bound<UnitsNet.Length> distance = span.Focused(pair => Optional(first ? pair.Near : pair.Far).Filter(static at => double.IsFinite(at.Meters.ToDouble())),
             (pair, value) => first ? (value, pair.Far) : (pair.Near, value)) with {
             Key = new Key.Named(first ? nameof(CoverageSource.Distance.Near) : nameof(CoverageSource.Distance.Far)).Under(span.Key),
-            Name = first ? DarkroomWords.Write(LocalText.Culture, "Part.Near") : DarkroomWords.Write(LocalText.Culture, "Part.Far"),
+            Name = first ? Wording.Write(LocalText.Culture, "Part.Near") : Wording.Write(LocalText.Culture, "Part.Far"),
             Domain = new Domain<UnitsNet.Length>.Measured(DistanceScale.Within(range.Min, range.Max)),
         };
         double at = distance.Value.Map(length => Quantities.As(length, unit)).IfNone(range.Min);

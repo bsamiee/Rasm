@@ -33,13 +33,13 @@ internal static class GradeTrack {
             Spoken = Accessible.Derived with { LabelledBy = caption.Key || Some(bound.Key.Caption()) },
             Neutral = bound.Default.Bind(static value => Domain.Number(value)),
             Band = band,
-            Thumb = new BoxSizing(DarkroomInterface.Fixed(2f), DarkroomInterface.Fixed(height)),
+            Thumb = new BoxSizing(PanelInterface.Fixed(2f), PanelInterface.Fixed(height)),
             Behind = [new View.Mark(new Figure.Region { Second = band }) { Style = new(s_bed) }],
             Presentation = Some<Func<(View Track, View Entry), View>>(parts => new View.Flex(PhysicalAxis.Vertical,
                 new View.Flex(PhysicalAxis.Horizontal, caption.Stretched(PhysicalAxis.Horizontal) with { Key = caption.Key || Some(bound.Key.Caption()) }, parts.Entry) {
                     Align = UnitPoint.Leading, Gap = Gap.Inner,
                 }.Stretched(PhysicalAxis.Horizontal),
-                parts.Track with { BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(height)) }) {
+                parts.Track with { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(height)) }) {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 Gap = Gap.Inner,
                 Style = new(None) { Rules = proof ? s_proofTrack : s_numericTrack },
@@ -48,17 +48,17 @@ internal static class GradeTrack {
     }
 
     private static StyleSheet TrackStyle(bool proof) => new([
-        (s_bed, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.145f)))) }),
-        (StyleRole.Grid, TrackLine(DarkroomInterface.Inked(Fraction.Create(proof ? 0.16f : 0.27f)))),
-        (StyleRole.Needle, TrackLine(DarkroomInterface.Inked(Fraction.Create(proof ? 0.80f : 0.67f)))),
+        (s_bed, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(PanelInterface.Inked(Fraction.Create(0.145f)))) }),
+        (StyleRole.Grid, TrackLine(PanelInterface.Inked(Fraction.Create(proof ? 0.16f : 0.27f)))),
+        (StyleRole.Needle, TrackLine(PanelInterface.Inked(Fraction.Create(proof ? 0.80f : 0.67f)))),
         (StyleRole.Handle, TrackLine(new ColorValue.Ground()) with {
-            Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.MaxValue))),
+            Fills = Seq<Material>(new Material.Solid(PanelInterface.Inked(Fraction.MaxValue))),
             States = [(StyleState.Hovered, ViewStyle.Unpainted with {
                 Fills = Seq<Material>(new Material.Solid(new ColorValue.Hue(PaletteHue.Mark))),
             })],
         }),
         (StyleRole.Span, ViewStyle.Unpainted with {
-            Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(proof ? 0.15f : 0.55f)))),
+            Fills = Seq<Material>(new Material.Solid(PanelInterface.Inked(Fraction.Create(proof ? 0.15f : 0.55f)))),
         }),
     ]);
 
@@ -67,9 +67,9 @@ internal static class GradeTrack {
         Lengths = [(StyleLength.Stroke, new Metric.Stems(1f))],
     };
 
-    internal static Field<DarkroomState, T> WithSamples<T>(Property<DarkroomState, T> property, bool pictured = true) where T : notnull
+    internal static Field<Workspace, T> WithSamples<T>(Property<Workspace, T> property, bool pictured = true) where T : notnull
         => new(property) {
-            Steps = Conversions.Present<(int, Func<DarkroomState, Option<ItemPicture>>)>(pictured, (ProofSteps, static stepped =>
+            Steps = Conversions.Present<(int, Func<Workspace, Option<ItemPicture>>)>(pictured, (ProofSteps, static stepped =>
                 EffectRows.Patch(stepped, stepped.Stack, EffectScale.Broad, stepped.View.Spot))),
         };
 }

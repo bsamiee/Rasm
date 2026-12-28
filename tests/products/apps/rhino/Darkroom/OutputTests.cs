@@ -75,7 +75,7 @@ public sealed class OutputTests(Fixtures fixtures) {
         Assert.Equal(Seq(own.Name, active.Name, match.Name).Map(static name => new Stem.Literal(NamePart.From(name).ThrowIfFail())),
             files.Map(static file => Assert.IsType<Stem.Literal>(file.Stem)));
         Assert.All(files, static file => Assert.Equal(NamePart.Create("Roof"), Assert.Single(file.Scope)));
-        Expect.FailedReason(view.Stack(deleted, match.Effects), DarkroomReason.MissingLook);
+        Expect.FailedReason(view.Stack(deleted, match.Effects), FinishingReason.MissingLook);
     }
 
     [Fact]

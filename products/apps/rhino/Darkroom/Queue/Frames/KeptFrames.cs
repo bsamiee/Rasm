@@ -52,7 +52,7 @@ internal static class KeptFrames {
 
     internal static IO<KeptGeneration> Capture(TakeFrame take, Guid entry, int side, EffectChain grade, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default)
         => (from captured in stamp.Map(IO.pure).IfNone(() => DocumentEvents.Stamp(take.Document))
-            from run in DarkroomEffect.Definition.Run(Some(take.Document), grade)
+            from run in GradeEffect.Definition.Run(Some(take.Document), grade)
             from frame in use(GradedFrame.Open(run, take, Some(captured)))
             from kept in Save(entry, take.Moment.Number.IfNone(SequenceNumber.MinValue), frame, side, Some(captured), attempt)
             select kept).Bracket();
@@ -194,7 +194,7 @@ internal static class KeptFrames {
 
     internal static IO<Option<GradedFrame>> Find(RhinoDoc doc, KeptGeneration kept, KeptSize size)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(path =>
-            DarkroomEffect.Definition.Run(Some(doc), EffectChain.Empty).Bind(run => GradedFrame.Read(run, path))).As());
+            GradeEffect.Definition.Run(Some(doc), EffectChain.Empty).Bind(run => GradedFrame.Read(run, path))).As());
 
     public static IO<Option<GradedFrame>> Find(RhinoDoc doc, Guid entry, int moment, KeptSize size, bool previous = false)
         => At(entry, moment, previous).Bind(found => found.Traverse(kept => Find(doc, kept, size)).As().Map(static read => read.Flatten()));
@@ -236,7 +236,7 @@ internal static class KeptFrames {
     public static IO<Option<(string Filename, ReadOnlyMemory<byte> Picture)>> PhonePicture(RhinoDoc doc, KeptGeneration print, EffectChain stack)
         => Find(doc, print, KeptSize.Picture).Bind(found => found.Traverse(frame =>
             (from kept in use(() => frame)
-             from run in DarkroomEffect.Definition.Run(Some(doc), stack)
+             from run in GradeEffect.Definition.Run(Some(doc), stack)
              from pixels in kept.Proxy(1280, proxy => (run with { Depth = Some(OutputDepth.UInt8), Camera = Some(kept.Camera) }).Rendered(proxy))
              from codec in IO.lift(RasterCodec.Jpeg.Validated(82, JpegColor.Ratio420))
              from metadata in OutputTarget.Metadata(doc, Some(frame.Camera))

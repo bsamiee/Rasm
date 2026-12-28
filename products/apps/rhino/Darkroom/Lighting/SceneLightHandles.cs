@@ -20,8 +20,8 @@ namespace Darkroom.Lighting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record SceneLightHandles(WidgetState<DarkroomState> State, LightState Lamp, Plane View) {
-    internal static Widget Of(WidgetState<DarkroomState> state)
+internal sealed record SceneLightHandles(WidgetState<Workspace> State, LightState Lamp, Plane View) {
+    internal static Widget Of(WidgetState<Workspace> state)
         => (from lamp in SceneLighting.Focused(state.Value)
             from viewport in Optional(state.Document.Views.ActiveView?.ActiveViewport)
             where lamp.Editable && SceneLighting.CanEdit(state.Value) && lamp.Spec.Shape.Center.IsSome
@@ -91,17 +91,17 @@ internal sealed record SceneLightHandles(WidgetState<DarkroomState> State, Light
         System.Drawing.Color color = SceneLighting.Hue(Lamp);
         WidgetPaint tint = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B))
             .With(new ColorModifier.Legible(new ThemeKey.Ground(), 3d));
-        Key address = new Key.Named(key).Under(DarkroomInterface.KeyOf(Lamp.Id));
+        Key address = new Key.Named(key).Under(PanelInterface.KeyOf(Lamp.Id));
         double tolerance = State.Units.Tolerances.Absolute;
         Option<LightPlacement> placed = plan(Lamp.Spec.Shape, tolerance);
-        Bound<Point3d> bound = State.Of(new Property<DarkroomState, Point3d>(address, label, room =>
-            room.SceneLights.Find(lamp => lamp.Id == Lamp.Id && lamp.Editable).Map(_ => point)) {
-            Write = Some<Func<DarkroomState, Point3d, Fin<DarkroomState>>>((room, changed) =>
-                from lamp in room.SceneLights.Find(light => light.Id == Lamp.Id && light.Editable).ToFin(Fault.Of(RhinoReason.Missing, Lamp.Id))
+        Bound<Point3d> bound = State.Of(new Property<Workspace, Point3d>(address, label, workspace =>
+            workspace.SceneLights.Find(lamp => lamp.Id == Lamp.Id && lamp.Editable).Map(_ => point)) {
+            Write = Some<Func<Workspace, Point3d, Fin<Workspace>>>((workspace, changed) =>
+                from lamp in workspace.SceneLights.Find(light => light.Id == Lamp.Id && light.Editable).ToFin(Fault.Of(RhinoReason.Missing, Lamp.Id))
                 from placement in plan(lamp.Spec.Shape, tolerance).ToFin(Fault.Of(RhinoReason.Unavailable, address))
                 from solved in placement.At(changed)
-                select room with {
-                    SceneLights = room.SceneLights.Map(light => light.Id == lamp.Id ? light with { Spec = light.Spec with { Shape = solved } } : light).Strict(),
+                select workspace with {
+                    SceneLights = workspace.SceneLights.Map(light => light.Id == lamp.Id ? light with { Spec = light.Spec with { Shape = solved } } : light).Strict(),
                 }),
         });
         return Handles.Of(new Drag(new Motion.Translate(bound, Plane.WorldXY, Axes.XYZ)) {
