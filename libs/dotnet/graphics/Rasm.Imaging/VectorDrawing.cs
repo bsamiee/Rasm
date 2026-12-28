@@ -24,10 +24,15 @@ public readonly union VectorInk(VectorPaint, VectorStroke) {
 }
 
 public sealed record VectorMeshPoint(Complex Position, Unicolour Color) {
-    [Description("Control point of the edge to the point before it in the row")] public Complex Leading { get; init; } = Position;
-    [Description("Control point of the edge to the point above")] public Complex Top { get; init; } = Position;
-    [Description("Control point of the edge to the point after it in the row")] public Complex Trailing { get; init; } = Position;
-    [Description("Control point of the edge to the point below")] public Complex Bottom { get; init; } = Position;
+    private readonly Option<Complex> _leading;
+    private readonly Option<Complex> _top;
+    private readonly Option<Complex> _trailing;
+    private readonly Option<Complex> _bottom;
+
+    [Description("Control point of the edge to the point before it in the row")] public Complex Leading { get => _leading.IfNone(Position); init => _leading = value; }
+    [Description("Control point of the edge to the point above")] public Complex Top { get => _top.IfNone(Position); init => _top = value; }
+    [Description("Control point of the edge to the point after it in the row")] public Complex Trailing { get => _trailing.IfNone(Position); init => _trailing = value; }
+    [Description("Control point of the edge to the point below")] public Complex Bottom { get => _bottom.IfNone(Position); init => _bottom = value; }
 }
 
 public closed record VectorPaint {
