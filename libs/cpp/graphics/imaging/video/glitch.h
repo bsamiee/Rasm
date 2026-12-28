@@ -16,7 +16,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Glitch_limit : uint32_t { glitch_limit_smear = 64U } Glitch_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Glitch_limit : uint32_t { glitch_limit_smear = 64U } Glitch_limit;
 
 typedef struct Glitch {
     metal_scatter_parameters blocks MEANING("Damaged blocks over the frame, in short sides of it from its center. Gain is the strength of their damage");

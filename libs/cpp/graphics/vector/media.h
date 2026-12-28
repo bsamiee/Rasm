@@ -17,7 +17,7 @@
 
 // --- [PAGE]
 
-typedef enum vector_page_space : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) vector_page_space : uint32_t {
     vector_page_space_drawing MEANING("Under the drawing, in its units, and moved with it"),
     vector_page_space_view MEANING("On the screen, in pixels, while a model turns under it"),
     vector_page_space_stroke MEANING("Along each stroke and across it, in units of the drawing")

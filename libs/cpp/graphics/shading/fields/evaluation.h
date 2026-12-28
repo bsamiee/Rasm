@@ -38,7 +38,10 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum field_kind : uint32_t { field_kind_none, FIELD_KINDS(FIELD_KIND) field_kind_added MEANING("Number of the first type a library adds after these") } field_kind;
+typedef enum __attribute__((enum_extensibility(closed))) field_kind : uint32_t {
+    field_kind_none,
+    FIELD_KINDS(FIELD_KIND) field_kind_added MEANING("Number of the first type a library adds after these")
+} field_kind;
 
 typedef struct field_follower {
     uint32_t knots MEANING("Points of its answer, 0 to pass the field through");

@@ -21,7 +21,7 @@ constexpr constant float squircle_extent = 1.52866495F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum metal_distance_field_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) metal_distance_field_code : uint32_t {
     metal_distance_field_code_empty,
     metal_distance_field_code_ellipse,
     metal_distance_field_code_box,
@@ -42,7 +42,7 @@ typedef enum metal_distance_field_code : uint32_t {
     metal_distance_field_code_morph
 } metal_distance_field_code;
 
-typedef enum metal_field_limit : uint32_t { metal_field_limit_stack = 8U, metal_field_limit_instructions = 1024U } metal_field_limit;
+typedef enum __attribute__((enum_extensibility(closed))) metal_field_limit : uint32_t { metal_field_limit_stack = 8U, metal_field_limit_instructions = 1024U } metal_field_limit;
 
 typedef struct metal_field_program_parameters {
     uint32_t count;

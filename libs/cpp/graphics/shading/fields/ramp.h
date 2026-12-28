@@ -12,14 +12,14 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum field_ramp_shape : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_ramp_shape : uint32_t {
     field_ramp_shape_linear MEANING("Way from the start toward the end"),
     field_ramp_shape_radial MEANING("Distance from the start to any side"),
     field_ramp_shape_conic MEANING("Turn about the start, from 0 on the way to the end round to 1"),
     field_ramp_shape_time MEANING("Seconds since it begins")
 } field_ramp_shape;
 
-typedef enum field_repeat : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_repeat : uint32_t {
     field_repeat_continued MEANING("Runs on past both ends"),
     field_repeat_held MEANING("Stays at its ends"),
     field_repeat_repeated MEANING("Starts over"),

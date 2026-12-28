@@ -31,7 +31,7 @@ PRESET float imaging_blur_least_rest = 0.85F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Imaging_blur_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Imaging_blur_role : uint32_t {
     imaging_blur_role_scene MEANING("Picture to blur, linear and premultiplied"),
     imaging_blur_role_share MEANING("Share of the reach at each place, in red. All of it where absent"),
     imaging_blur_role_opening MEANING("Picture whose alpha draws the opening"),
@@ -39,13 +39,13 @@ typedef enum Imaging_blur_role : uint32_t {
     imaging_blur_role_picture MEANING("The blurred picture, linear and premultiplied")
 } Imaging_blur_role;
 
-typedef enum Imaging_blur_edge : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Imaging_blur_edge : uint32_t {
     imaging_blur_edge_transparent MEANING("Nothing lies beyond the picture, so its border fades"),
     imaging_blur_edge_clamp MEANING("The border goes on beyond the picture"),
     imaging_blur_edge_normalize MEANING("What lies beyond the picture is left out of the mean")
 } Imaging_blur_edge;
 
-typedef enum Imaging_blur_opening : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Imaging_blur_opening : uint32_t {
     imaging_blur_opening_even MEANING("Falls off from the middle by softness"),
     imaging_blur_opening_lens MEANING("Light that meets the blades of a lens over a flat picture. A picture with depth takes the defocus of camera/defocus.h"),
     imaging_blur_opening_picture MEANING("Shape the alpha of a second picture draws")
