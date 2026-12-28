@@ -2,15 +2,46 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using Metal;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Textures;
+using Rasm.RhinoCommon.Capture;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Viewport.Cameras;
+using Rhino;
+using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Frames;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum<string>]
+public sealed partial class RenderGuide {
+    public static readonly RenderGuide Depth = new(nameof(Depth), PlaneRole.Depth, RenderWindow.StandardChannels.DistanceFromCamera);
+    public static readonly RenderGuide Normal = new(nameof(Normal), PlaneRole.Normal, RenderWindow.StandardChannels.NormalXYZ);
+    public static readonly RenderGuide Albedo = new(nameof(Albedo), PlaneRole.Albedo, RenderWindow.StandardChannels.AlbedoRGB);
+    public static readonly RenderGuide ObjectId = new(nameof(ObjectId), PlaneRole.ObjectId, RenderWindow.StandardChannels.ObjectIds);
+    public static readonly RenderGuide MaterialId = new(nameof(MaterialId), PlaneRole.MaterialId, RenderWindow.StandardChannels.MaterialIds);
+
+    public PlaneRole Plane { get; }
+    public RenderChannel.Standard Channel { get; }
+
+    private RenderGuide(string name, PlaneRole plane, RenderWindow.StandardChannels channel)
+        : this(JsonNamingPolicy.KebabCaseLower.ConvertName(name), plane, new RenderChannel.Standard(channel)) { }
+
+    public static Option<RenderGuide> For(PlaneRole plane) => toSeq(Items).Find(guide => guide.Plane == plane);
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -72,5 +103,61 @@ public static class FramePlanes {
             => from size in frame.Size
                from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                select PixelStream.Declared(extent, content) with { Read = region => frame.Plane(channel, content, region) };
+    }
+}
+
+[SupportedOSPlatform("macos")]
+public static class PixelUploads {
+    extension(PixelView view) {
+        public Fin<TextureLease> Upload(TexturePool textures)
+            => textures.Leased(new TextureShape(PixelExtent.Validated(view.Size.Width, view.Size.Height).ThrowIfFail(), view.Format.Map(
+                rgba32f: MTLPixelFormat.RGBA32Float, rgba16f: MTLPixelFormat.RGBA16Float,
+                rgba8: MTLPixelFormat.RGBA8Unorm, bgra8: MTLPixelFormat.BGRA8Unorm), MTLTextureUsage.ShaderRead),
+                view.Bytes.AsSpan2D(0, view.Size.Height, view.Size.Width * view.Format.Bytes, view.Stride - view.Size.Width * view.Format.Bytes), view.BottomUp);
+    }
+}
+
+public static class CameraViewImaging {
+    extension(CameraView view) {
+        public Fin<Camera> Imaging {
+            get {
+                CameraView metric = view.In(LengthUnit.Meters);
+                Rectangle3d sheet = metric.SheetAt(1d);
+                Vector2 center = new((float)sheet.X.Mid, (float)sheet.Y.Mid);
+                Vector2 size = new((float)sheet.X.Length, (float)sheet.Y.Length);
+                return from toWorld in metric.Map(CoordinateSystem.Camera, CoordinateSystem.World)
+                       from extent in PixelExtent.Validated(metric.Pixels.Width, metric.Pixels.Height)
+                       let signs = Vector2.CopySign(Vector2.One, size)
+                       from window in ViewWindow.Validated(center * signs, size * signs)
+                       let lens = metric.Pose.Lens is CameraLens.Parallel ? (Rasm.Imaging.Cameras.Projection)new Rasm.Imaging.Cameras.Projection.Orthographic(extent, window) : new Rasm.Imaging.Cameras.Projection.Rectilinear(extent, window)
+                       from focus in metric.Blur.Filter(static blur => blur.Mode is ViewInfoFocalBlurModes.Manual)
+                           .Traverse(blur => metric.Pose.Lens.Focal(metric.Window.Aspect)
+                               .Bind(focal => focal.Traverse(length => new LensFocus { FocalLength = length, Distance = UnitsNet.Length.FromMeters(blur.Distance), FNumber = (float)blur.Aperture }.On(lens).Focusing).As()))
+                           .As().Map(static found => found.Bind(static value => value))
+                       let basis = MemoryMarshal.Cast<float, Matrix4x4>(toWorld.ToFloatArray(rowDominant: false))[0]
+                       select new Camera(Matrix4x4.CreateScale(signs.X, signs.Y, 1f) * basis, lens, focus);
+            }
+        }
+    }
+}
+
+[SupportedOSPlatform("macos")]
+public static class ViewTileImaging {
+    extension(ViewTile tile) {
+        public IO<(PixelFrame Frame, CapturedTone Tone)> Frame(Gamut gamut)
+            => from size in IO.lift(PixelExtent.Validated(tile.Area.Width, tile.Area.Height))
+               from extent in IO.lift(PixelExtent.Validated(tile.FrameSize.Width, tile.FrameSize.Height))
+               from read in tile.Light(static (light, tone) => (Samples: light.ToArray(), Tone: tone))
+               let alpha = read.Tone.BitDepth is 32 ? AlphaConvention.Associated : AlphaConvention.Straight
+               select (new PixelFrame(tile.Area.Location, size, extent, new PixelContent.Colors(alpha, ColorEncoding.Linear(gamut)),
+                   block => read.Samples.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))), read.Tone);
+    }
+}
+
+public static class EffectGuides {
+    extension(EffectChain stack) {
+        public Seq<RenderGuide> Guides => stack.Needs.RequestedGuides.Choose(RenderGuide.For).Strict();
+        public Seq<RenderChannel> Channels => stack.Guides.Map<RenderChannel>(static guide => guide.Channel);
+        internal bool Runs => stack.Effects.Exists(static effect => effect.Runs) || stack.Unread.Exists(static effect => effect.Runs);
     }
 }
