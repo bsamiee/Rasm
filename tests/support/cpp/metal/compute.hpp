@@ -30,7 +30,7 @@
 #include <variant>
 #include <vector>
 
-#include "metal/buffer.hpp"
+#include "buffer.hpp"
 
 namespace test::metal {
 

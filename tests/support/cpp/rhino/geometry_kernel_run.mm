@@ -11,8 +11,8 @@
 #include <optional>
 #include <utility>
 
-#include "rhino/geometry_kernel.hpp"
-#include "rhino/headless_document.hpp"
+#include "geometry_kernel.hpp"
+#include "headless_document.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

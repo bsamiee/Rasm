@@ -19,7 +19,7 @@
 #include <limits>
 #endif
 
-#include "bench/ledger.h"
+#include "ledger.h"
 
 namespace bench {
 
