@@ -139,9 +139,17 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
         linear = space_processor(config, image.colorspace, PyOpenColorIO.ROLE_SCENE_LINEAR)
         return combined(self.converted().bind(_pictorial), linear).bind(partial(_graded, image, catalog, config, namespace, frame))
 
-    def matches[C: LayerStack | StackLayer | Entry](self: "Look[C]", content: C, /) -> Outcome[bool]:
-        """Whether a stack, a layer or an effect read from the open file holds the values of the look."""
-        return self.converted().map(lambda own: stored(own) == stored(content))
+    def matches(self, content: T, /) -> Outcome[bool]:
+        """Whether a finish read from the open file holds the values of the look. An effect of a scene goes without its name, as that is another one where the scene had it already."""
+
+        def shown(held: Finish) -> object:
+            match held:
+                case SceneLook(effects=effects, stack=stack, enables=enables):
+                    return tuple(map(stored, effects.values())), None if stack is None or not stack.layers else (stored(stack), enables)
+                case _:
+                    return stored(held)
+
+        return self.converted().map(lambda own: shown(own) == shown(content))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
