@@ -188,7 +188,7 @@ public sealed class SolutionTests {
             Tree<double> totals = Garden.TreeFromList(pairs.Select(static pair => (double)(pair.Item1 + pair.Item2)));
             (double[] direct, double[] named) = await RhinoHost.RunAsync((
                 from wired in DocumentSolutions.Solve<Subtraction>([totals, costs])
-                from expected in IO.lift(wired.Output<double>())
+                from expected in IO.lift(wired.Output<double>(cancellationToken: TestContext.Current.CancellationToken))
                 from graph in Definition.With<Subtraction>()
                 let gross = new Listen { UserName = "total", ClusterInput = true }
                 let cost = new Listen { UserName = "cost", ClusterInput = true }

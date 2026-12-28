@@ -40,8 +40,8 @@ public sealed class HostValueTests {
                 [new(0, 0, 0), new(0, 0, 20)], [new(0, 0, 0), new(0, 0, 20)], [new(0, 12, 0), new(0, 12, 20)],
                 [new(8, 0, 0), new(8, 0, 20)], [new(8, 0, 0), new(8, 0, 20)], [new(8, 12, 0), new(8, 12, 20)],
             ])])])
-            from sampled in IO.lift(solved.Output<Point3d>())
-            from enlarged in IO.lift(solved.Output<Cage>(1))
+            from sampled in IO.lift(solved.Output<Point3d>(cancellationToken: TestContext.Current.CancellationToken))
+            from enlarged in IO.lift(solved.Output<Cage>(1, TestContext.Current.CancellationToken))
             from observed in IO.lift(() => {
                 RhinoHost.PointsClose(new Point3d(2, 3, 15), Assert.Single(sampled.AllItems), ModelGrid.Model.Absolute);
                 Cage cage = Assert.Single(enlarged.AllItems);
@@ -56,7 +56,7 @@ public sealed class HostValueTests {
             from solved in DocumentSolutions.Solve<ReverseRotation>([Garden.TreeFromList([
                 Transform.Scale(Point3d.Origin, 2), Transform.Rotation(double.Pi / 2, Vector3d.ZAxis, Point3d.Origin),
             ])])
-            from reversed in IO.lift(solved.Output<Transform>())
+            from reversed in IO.lift(solved.Output<Transform>(cancellationToken: TestContext.Current.CancellationToken))
             from observed in IO.lift(() => {
                 (IDocumentObject Object, Message Message) problem = Assert.Single(solved.Report.Messages, static row => row.Message.Level is MessageLevel.Error);
                 Assert.Same(solved.Component, problem.Object);

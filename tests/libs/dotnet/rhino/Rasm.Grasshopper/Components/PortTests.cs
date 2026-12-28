@@ -139,7 +139,7 @@ public sealed class PortTests {
     public Task ADelegateRestrictsBothInputsToTextEvenWhenItsMethodAcceptsAnyObject()
         => RhinoHost.RunAsync((
             from solved in DocumentSolutions.Solve<MatchingText>([Garden.TreeFromList(["A", "B"]), Garden.TreeFromList(["A", "b"])])
-            from matches in IO.lift(solved.Output<bool>())
+            from matches in IO.lift(solved.Output<bool>(cancellationToken: TestContext.Current.CancellationToken))
             from observed in IO.lift(() => {
                 Assert.All(solved.Component.Parameters.Inputs, static input => Assert.IsType<IParameter<string>>(input, exactMatch: false));
                 Assert.Equal([true, false], matches.AllItems);
@@ -150,7 +150,7 @@ public sealed class PortTests {
     public Task ARejectedFrameStopsOnlyItsIterationAndLeavesSignedGridCountsAlone()
         => RhinoHost.RunAsync((
             from solved in DocumentSolutions.Solve<Spacing>([Garden.TreeFromList([3, 0, 4]), Garden.TreeFromList([-2, 19, -7])])
-            from gaps in IO.lift(solved.Output<int>())
+            from gaps in IO.lift(solved.Output<int>(cancellationToken: TestContext.Current.CancellationToken))
             from observed in IO.lift(() => {
                 Assert.Equal([-5, -11], gaps.NonNullItems);
                 Assert.Contains(nameof(Frame), Assert.Single(Definition.Messages(solved.Report, MessageLevel.Error)).Text, StringComparison.Ordinal);
@@ -164,7 +164,7 @@ public sealed class PortTests {
             from source in IO.lift(static () => Garden.TreeFromArrays(Paths.CreateConsecutive(2, new Grasshopper2.Data.Path(4), 0),
                 [[2], [0, -3]], [[MetaData.Empty], [MetaData.Empty, new(("Piece", 17))]], [[false], [true, false]]))
             from solved in DocumentSolutions.Solve<Quantities>([source])
-            from output in IO.lift(solved.Output<int>())
+            from output in IO.lift(solved.Output<int>(cancellationToken: TestContext.Current.CancellationToken))
             from observed in IO.lift(() => {
                 Assert.Equal(source.Paths, output.Paths);
                 Assert.Equal([4, 6], output.NonNullItems);
@@ -251,7 +251,7 @@ public sealed class PortTests {
             double distance = await RhinoHost.RunAsync((
                 from solved in DocumentSolutions.Solve<Reach>([Garden.ITreeEmpty(), Garden.TreeFromList([point])])
                 from inspected in IO.lift(() => Assert.True(solved.Component.Parameters.Output(1).State.Data.Tree() is null or { ItemCount: 0 }))
-                from length in IO.lift(solved.Output<double>())
+                from length in IO.lift(solved.Output<double>(cancellationToken: TestContext.Current.CancellationToken))
                 select Assert.Single(length.AllItems)).Bracket());
             Assert.Equal(double.Sqrt(point.X * point.X + point.Y * point.Y + point.Z * point.Z), distance, tolerance: ModelGrid.Model.Absolute);
         });
@@ -309,7 +309,7 @@ public sealed class PortTests {
         => RhinoHost.RunAsync((
             from solved in DocumentSolutions.Solve<Reciprocal>([Garden.TreeFromList([0d, 4d, 0d, -2d])])
             from valid in IO.lift(solved.Report.Valid())
-            from output in IO.lift(solved.Output<double>())
+            from output in IO.lift(solved.Output<double>(cancellationToken: TestContext.Current.CancellationToken))
             from observed in IO.lift(() => {
                 Twig<double> reciprocals = Assert.Single(output.AllTwigs);
                 Assert.Equal([true, false, true, false], Enumerable.Range(0, reciprocals.LeafCount).Select(reciprocals.NullAt));

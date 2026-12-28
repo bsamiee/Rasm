@@ -86,7 +86,7 @@ public sealed class SolvingTests {
     public Task AWholeSolutionUsesOneOriginAcrossBranchesAndReturnsEachOffsetToItsOwnSite()
         => Gen.Int[-5000, 5000].Select(Gen.Int[1, 1000], Gen.Int[1, 1000]).SampleAsync(static async (origin, rise, fall) => {
             Tree<int> stations = Garden.TreeFromArrays([[origin, origin + rise], [origin - fall]]);
-            Tree<int> offsets = await RhinoHost.RunAsync(DocumentSolutions.Solve<ThreeOffsets>([stations]).Bind(static solved => IO.lift(solved.Output<int>())).Bracket());
+            Tree<int> offsets = await RhinoHost.RunAsync(DocumentSolutions.Solve<ThreeOffsets>([stations]).Bind(static solved => IO.lift(solved.Output<int>(cancellationToken: TestContext.Current.CancellationToken))).Bracket());
             Assert.Equal(stations.Paths, offsets.Paths);
             Assert.Equal<int[]>([[0, rise], [-fall]], offsets.AllTwigs.Select(static twig => twig.NonNullItems.ToArray()));
         });
