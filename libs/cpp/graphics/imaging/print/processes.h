@@ -485,12 +485,12 @@ static inline auto exposed_edge(const device Print_plate& plate,
     const auto cut = [&](const float2 at) {
         const Screen_mesh mesh = screen.mesh;
         const auto stepped = [&] {
-            const float2 thread = bearing(mesh.angle);
-            const float along = metal::dot(at, thread) / mesh.pitch;
+            const float2 direction = bearing(mesh.angle);
+            const float along = metal::dot(at, direction) / mesh.pitch;
             const float2 beside = 0.5F * mesh.pitch * bearing(mesh.facing);
             const float own = tone(at);
             const bool facing = tone(at + beside) < tone(at - beside);
-            return metal::mix(own, tone(at + (metal::floor(along) + 0.5F - along) * mesh.pitch * thread), facing ? 1.0F : mesh.both);
+            return metal::mix(own, tone(at + (metal::floor(along) + 0.5F - along) * mesh.pitch * direction), facing ? 1.0F : mesh.both);
         };
         return mesh.pitch > 0.0F ? stepped() : tone(at);
     };
