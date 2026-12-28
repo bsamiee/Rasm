@@ -1,6 +1,6 @@
 """Settings of a log: the levels its loggers pass, and the rotation and retention of its file."""
 
-__lazy_modules__ = ("logging", "msgspec", "structlog.stdlib", "structlog.typing", f"{__package__}.files", f"{__package__}.logs")
+__lazy_modules__ = ("logging", "msgspec", "structlog.stdlib", "structlog.typing", f"{__package__}.logs")
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field, fields
@@ -14,8 +14,7 @@ import msgspec
 from structlog.stdlib import BoundLogger, NAME_TO_LEVEL
 from structlog.typing import Processor
 
-from rasm.telemetry.files import RotatedFile
-from rasm.telemetry.logs import formatter
+from rasm.telemetry.logs import formatter, RotatedFile
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

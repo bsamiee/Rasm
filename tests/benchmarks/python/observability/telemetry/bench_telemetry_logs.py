@@ -59,7 +59,7 @@ _OUTPUT = (
 
 
 class _Line(msgspec.Struct, frozen=True, kw_only=True):
-    """Fields of one JSON log line the oracles read."""
+    """Fields of one JSON log line the cases compare."""
 
     body: str
     severity_text: str

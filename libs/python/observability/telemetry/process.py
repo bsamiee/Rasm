@@ -26,6 +26,7 @@ from opentelemetry.propagators._envcarrier import EnvironmentGetter
 from opentelemetry.sdk.environment_variables import OTEL_CONFIG_FILE
 from opentelemetry.sdk.logs import LoggerProvider, LogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.semconv._incubating.attributes.cpu_attributes import CpuModeValues
 from opentelemetry.semconv._incubating.metrics.process_metrics import PROCESS_CPU_TIME, PROCESS_MEMORY_USAGE
@@ -34,9 +35,8 @@ from structlog.dev import ConsoleRenderer
 from structlog.stdlib import add_log_level, BoundLogger, ExtraAdder, LoggerFactory, ProcessorFormatter
 
 from rasm.telemetry.crashes import captured
-from rasm.telemetry.exceptions import unhandled
-from rasm.telemetry.logs import formatter, leveled, logger, PROCESSORS
-from rasm.telemetry.resources import service_resource
+from rasm.telemetry.logs import formatter, leveled, logger, PROCESSORS, unhandled
+from rasm.telemetry.package import service_resource
 from rasm.telemetry.settings import LogSettings
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -56,6 +56,7 @@ def instrument_process(
     version: str = "",
     settings: LogSettings | None = None,
     packages: Iterable[str] = (),
+    export: bool = True,
     span_processors: Sequence[SpanProcessor] = (),
     log_record_processors: Sequence[LogRecordProcessor] = (),
     metrics: Mapping[str, Sequence[str] | None] = _USAGE,
@@ -76,6 +77,7 @@ def instrument_process(
         version: Service version of each signal.
         settings: Levels and rotation of the log. The `LOG_*` variables decide when omitted.
         packages: Further loggers logging at the settings' level. Every logger named nowhere logs from `WARNING`.
+        export: Whether signals can leave the process. Without it no variable and no processor given here applies, and spans still give log lines and child processes their ids.
         span_processors: Processors receiving spans in place of the endpoint's exporter.
         log_record_processors: Processors receiving log records in place of the endpoint's exporter.
         metrics: Metrics of the process an exporter receives, in the configuration `SystemMetricsInstrumentor` takes. CPU time and memory by default.
@@ -86,8 +88,7 @@ def instrument_process(
     """
     chosen, log = LogSettings() if settings is None else settings, logger(service)
     with _loggers(sink, chosen, service, version, packages) as apply, captured(sink, service, chosen.files), ExitStack() as stack:
-        measured = _providers(stack, service, version, span_processors, log_record_processors, shutdown_timeout)
-        if measured:
+        if _providers(stack, service_resource(service, version), span_processors, log_record_processors, shutdown_timeout, export=export):
             _measure(stack, metrics)
         stack.callback(context.detach, context.attach(propagate.extract(os.environ, context.get_current(), getter=EnvironmentGetter())))
         stack.enter_context(unhandled(log))
@@ -98,22 +99,27 @@ def instrument_process(
 # --- [SIGNALS]
 
 
-def _providers(stack: ExitStack, service: str, version: str, span_processors: Sequence[SpanProcessor], log_record_processors: Sequence[LogRecordProcessor], shutdown_timeout: timedelta, /) -> bool:
+def _providers(
+    stack: ExitStack, resource: Resource, span_processors: Sequence[SpanProcessor], log_record_processors: Sequence[LogRecordProcessor], shutdown_timeout: timedelta, /, *, export: bool
+) -> bool:
     """Installs the providers the environment configures until the stack closes, and tells whether one exports metrics."""
     readers = (trace.get_tracer_provider, metrics.get_meter_provider, get_logger_provider)
     previous = tuple(read() for read in readers)
     propagator, diagnostic = propagate.get_global_textmap(), logging.getLogger(_SDK_NAMESPACE)
     level = diagnostic.level
-    exported = _endpoint_exporters("METRICS")
+    exported = _endpoint_exporters("METRICS") if export else []
     try:
-        OpenTelemetryConfigurator().configure(
-            trace_exporter_names=[] if span_processors else _endpoint_exporters("TRACES"),
-            metric_exporter_names=exported,
-            log_exporter_names=[] if log_record_processors else _endpoint_exporters("LOGS"),
-            resource_attributes=dict(service_resource(service, version).attributes),
-            span_processors=span_processors,
-            log_record_processors=log_record_processors,
-        )
+        if export:
+            OpenTelemetryConfigurator().configure(
+                trace_exporter_names=[] if span_processors else _endpoint_exporters("TRACES"),
+                metric_exporter_names=exported,
+                log_exporter_names=[] if log_record_processors else _endpoint_exporters("LOGS"),
+                resource_attributes=dict(resource.attributes),
+                span_processors=span_processors,
+                log_record_processors=log_record_processors,
+            )
+        else:
+            trace.set_tracer_provider(TracerProvider(resource=resource))
     finally:
         if propagate.get_global_textmap() is not propagator:
             stack.callback(propagate.set_global_textmap, propagator)
@@ -121,7 +127,7 @@ def _providers(stack: ExitStack, service: str, version: str, span_processors: Se
             stack.callback(diagnostic.setLevel, level)
         installed = (read() for read, before in zip(readers, previous, strict=True) if read() is not before)
         stack.callback(_shutdown, shutdown_timeout, *(provider.shutdown for provider in installed if isinstance(provider, TracerProvider | MeterProvider | LoggerProvider)))
-    return bool(exported) or _stated("OTEL_METRICS_EXPORTER") not in {"", "none"} or bool(_stated(OTEL_CONFIG_FILE))
+    return export and (bool(exported) or _stated("OTEL_METRICS_EXPORTER") not in {"", "none"} or bool(_stated(OTEL_CONFIG_FILE)))
 
 
 def _stated(name: str, /) -> str:

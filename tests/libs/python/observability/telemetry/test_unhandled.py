@@ -7,6 +7,7 @@ import gc
 import io
 import sys
 import threading
+from types import ModuleType
 
 import msgspec
 from opentelemetry.sdk.trace import TracerProvider
@@ -29,6 +30,12 @@ def _raised(error: BaseException, /) -> BaseException:
 
 def _fail() -> None:
     raise LookupError("no frame")
+
+
+def _end_a_thread() -> None:
+    thread = threading.Thread(target=_fail)
+    thread.start()
+    thread.join()
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -83,29 +90,26 @@ def test_process_hook_records_the_package_and_passes_everything_on(
     assert held == [type(error)]
 
 
-def test_an_exception_ending_a_thread_is_one_error_entry(
-    recorded: Callable[[str], AbstractContextManager[TracerProvider]], entries: Callable[[], Iterator[dict[str, object]]], held: list[type[BaseException]], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "owner,hook,work,expected", [(threading, "excepthook", _end_a_thread, ("ERROR", "no frame", "LookupError")), (sys, "unraisablehook", _Collected, ("ERROR", "finalizer failed", "ValueError"))]
+)
+def test_an_exception_no_caller_can_catch_is_one_error_entry(
+    recorded: Callable[[str], AbstractContextManager[TracerProvider]],
+    entries: Callable[[], Iterator[dict[str, object]]],
+    held: list[type[BaseException]],
+    monkeypatch: pytest.MonkeyPatch,
+    owner: ModuleType,
+    hook: str,
+    work: Callable[[], object],
+    expected: tuple[str, str, str],
 ) -> None:
-    """An exception ending a thread writes an `ERROR` entry and reaches the thread hook held before."""
-    monkeypatch.setattr(threading, "excepthook", lambda arguments: held.append(arguments.exc_type))
+    """An exception that ends a thread or that a finalizer raises writes an `ERROR` entry and reaches the hook held before."""
+    monkeypatch.setattr(owner, hook, lambda arguments: held.append(arguments.exc_type))
     with recorded(__name__):
-        thread = threading.Thread(target=_fail)
-        thread.start()
-        thread.join()
-    assert [(line["severity_text"], line["event_name"]) for line in entries()] == [("ERROR", "LookupError")]
-    assert held == [LookupError]
-
-
-def test_an_unraisable_exception_is_one_error_entry(
-    recorded: Callable[[str], AbstractContextManager[TracerProvider]], entries: Callable[[], Iterator[dict[str, object]]], held: list[type[BaseException]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An exception a finalizer raises writes an `ERROR` entry and reaches the unraisable hook held before."""
-    monkeypatch.setattr(sys, "unraisablehook", lambda arguments: held.append(arguments.exc_type))
-    with recorded(__name__):
-        _Collected()
+        work()
         gc.collect()
-    assert [(line["severity_text"], line["body"]) for line in entries()] == [("ERROR", "finalizer failed")]
-    assert held == [ValueError]
+    assert [(line["severity_text"], line["body"], line["event_name"]) for line in entries()] == [expected]
+    assert [kind.__name__ for kind in held] == [expected[-1]]
 
 
 def test_an_exception_leaving_the_scope_is_recorded_and_raised(recorded: Callable[[str], AbstractContextManager[TracerProvider]], entries: Callable[[], Iterator[dict[str, object]]]) -> None:
