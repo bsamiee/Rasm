@@ -25,7 +25,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/vectors.h"
 #include "ground.h"
-#include "ground.hpp"
 #include "trees.hpp"
 
 namespace graphics::simulation {
@@ -57,11 +56,17 @@ struct Site {
 };
 
 class Passage {
+    static constexpr std::array axes{simd_int3{1, 0, 0}, simd_int3{0, 1, 0}, simd_int3{0, 0, 1}};
+
+    static auto around(simd_int3 cell) {
+        return std::views::indices(27UZ) | std::views::transform([cell](std::size_t number) { return cell + cell_of(number, simd_make_int3(3, 3, 3)) - 1; });
+    }
+
 public:
     Passage() = default;
 
     Passage(const Ground& ground, std::span<const simd_float3> targets)
-        : ways_(ground.stated() && !targets.empty() ? ground.cells() : 0UZ, unreached) {
+        : ways_(ground.walled() && !targets.empty() ? ground.total() : 0UZ, unreached) {
         std::vector<bool> settled(ways_.size());
         std::priority_queue<Front, std::vector<Front>, std::greater<>> fronts;
         const auto offer = [&](std::size_t row, float way) {
@@ -69,13 +74,9 @@ public:
             ways_[row] = shorter ? way : ways_[row];
             std::ranges::for_each(std::views::indices(shorter ? 1 : 0), [&](int) { fronts.push({.way = way, .row = row}); });
         };
-        const auto open_rows = [&](simd_int3 cell, std::int32_t reach, const auto& visit) {
-            const auto span = (2 * reach) + 1;
-            std::ranges::for_each(std::views::indices(span * span * span), [&](std::int32_t index) {
-                const auto next = cell + simd_make_int3((index % span) - reach, (index / span % span) - reach, (index / (span * span)) - reach);
-                const auto row = ground.openness(next) > 0.0F ? ground.row(next) : std::nullopt;
-                std::ranges::for_each(std::views::repeat(row.value_or(0UZ), row ? 1 : 0), [&](std::size_t found) { visit(found, next); });
-            });
+        const auto open_row = [&](simd_int3 cell, const auto& visit) {
+            const auto row = ground.openness(cell) > 0.0F ? ground.row(cell) : std::nullopt;
+            std::ranges::for_each(std::views::repeat(row.value_or(0UZ), row ? 1 : 0), visit);
         };
         const auto settled_way = [&](simd_int3 cell) { return ground.row(cell).transform([&](std::size_t row) { return settled[row] ? ways_[row] : unreached; }).value_or(unreached); };
         const auto solved = [&](simd_int3 cell, float slowness) {
@@ -85,13 +86,11 @@ public:
                 float second{};
                 float way{unreached};
             };
-            auto sides = std::array{0UZ, 1UZ, 2UZ} | std::views::transform([&](std::size_t axis) {
-                const auto unit = simd_make_int3(axis == 0U ? 1 : 0, axis == 1U ? 1 : 0, axis == 2U ? 1 : 0);
-                return std::pair{ground.flat() && axis == 2U ? unreached : std::min(settled_way(cell - unit), settled_way(cell + unit)), 1.0F / (ground.pitch(axis) * ground.pitch(axis))};
-            }) | std::ranges::to<std::vector>();
+            const auto side = [&](std::size_t axis) { return std::pair{std::min(settled_way(cell - axes[axis]), settled_way(cell + axes[axis])), 1.0F / (ground.side[axis] * ground.side[axis])}; };
+            std::array sides{side(0U), side(1U), side(2U)};
             std::ranges::sort(sides);
-            return std::ranges::fold_left(sides, Sum{}, [&](const Sum& held, const auto& side) {
-                const auto [way, weight] = side;
+            return std::ranges::fold_left(sides, Sum{}, [&](const Sum& held, const auto& next_side) {
+                const auto [way, weight] = next_side;
                 const auto shifted = [&] {
                     const Sum next{.weight = held.weight + weight, .first = held.first + (weight * way), .second = held.second + (weight * way * way)};
                     const auto root = std::max((next.first * next.first) - (next.weight * (next.second - (slowness * slowness))), 0.0F);
@@ -100,18 +99,18 @@ public:
                 return way < held.way ? shifted() : held;
             }).way;
         };
-        std::ranges::for_each(targets | std::views::take(ways_.empty() ? 0UZ : targets.size()),
-            [&](simd_float3 target) { open_rows(ground.cell(target), 1, [&](std::size_t row, simd_int3 cell) { offer(row, simd_length(ground.middle(cell) - target)); }); });
+        std::ranges::for_each(targets | std::views::take(ways_.empty() ? 0UZ : targets.size()), [&](simd_float3 target) {
+            std::ranges::for_each(around(ground.cell(target)), [&](simd_int3 cell) { open_row(cell, [&](std::size_t row) { offer(row, simd_length(ground.middle(cell) - target)); }); });
+        });
         const auto march = [&] {
             const auto front = fronts.top();
             fronts.pop();
             const bool first = !settled[front.row];
             settled[front.row] = true;
-            const auto cell = ground.cell(front.row);
-            std::ranges::for_each(std::views::indices(first ? 6 : 0), [&](std::int32_t side) {
-                const auto turn = side % 2 == 0 ? 1 : -1;
-                const auto next = cell + simd_make_int3(side / 2 == 0 ? turn : 0, side / 2 == 1 ? turn : 0, side / 2 == 2 ? turn : 0);
-                open_rows(next, 0, [&](std::size_t row, simd_int3 at) { offer(row, settled[row] ? unreached : solved(at, 1.0F / ground.openness(at))); });
+            const auto cell = cell_of(front.row, ground.counts);
+            std::ranges::for_each(std::views::indices(first ? 6U : 0U), [&](std::uint32_t side) {
+                const auto next = side % 2U == 0U ? cell + axes[side / 2U] : cell - axes[side / 2U];
+                open_row(next, [&](std::size_t row) { offer(row, settled[row] ? unreached : solved(next, 1.0F / ground.openness(next))); });
             });
         };
         iterate(fronts.size(), [&](std::size_t left) -> std::optional<std::size_t> {
@@ -123,10 +122,8 @@ public:
     auto stated() const -> bool { return !ways_.empty(); }
 
     auto operator()(const Ground& ground, simd_float3 place) const -> float {
-        const auto cell = ground.cell(place);
-        return std::ranges::fold_left(std::views::indices(27) | std::views::transform([&](std::int32_t index) {
-            const auto next = cell + simd_make_int3((index % 3) - 1, (index / 3 % 3) - 1, (index / 9) - 1);
-            return ground.row(next).transform([&](std::size_t row) { return ways_[row] + simd_length(ground.middle(next) - ground.laid(place)); }).value_or(unreached);
+        return std::ranges::fold_left(around(ground.cell(place)) | std::views::transform([&](simd_int3 cell) {
+            return ground.row(cell).transform([&](std::size_t row) { return ways_[row] + simd_length(ground.middle(cell) - place); }).value_or(unreached);
         }),
             unreached,
             std::ranges::min);
@@ -147,15 +144,11 @@ class Leader {
 public:
     explicit Leader(const simulation_discharge_scene& scene)
         : asked_{scene.parameters}, ground_{scene.ground, asked_.step}, draws_{asked_.seed} {
-#pragma clang unsafe_buffer_usage begin
-        const std::span tips{scene.tips, scene.tip_count};
-        const std::span targets{scene.targets, scene.target_count};
-#pragma clang unsafe_buffer_usage end
-        targets_.assign_range(targets | std::views::transform([&](packed_float3 target) { return ground_.laid(placed(target)); }));
+        targets_.assign_range(scheduling::listed(scene.targets, scene.target_count) | std::views::transform([&](packed_float3 target) { return ground_.within(target); }));
         passage_ = Passage{ground_, targets_};
         wanted_ = std::min<std::size_t>(asked_.strikes, targets_.size());
-        std::ranges::for_each(
-            tips, [&](const simulation_growth_tip& tip) { add({.place = ground_.laid(placed(tip.position)), .distance = 0.0F, .arrival = tip.time}, unit(ground_.laid(placed(tip.heading)))); });
+        std::ranges::for_each(scheduling::listed(scene.tips, scene.tip_count),
+            [&](const simulation_growth_tip& tip) { add({.place = ground_.within(tip.position), .distance = 0.0F, .arrival = tip.time}, unit(ground_.laid(placed(tip.heading)))); });
     }
 
     auto grow() -> std::vector<Grown> {
@@ -268,22 +261,19 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto grown(const simulation_discharge_scene& scene) -> std::expected<std::vector<field_branch_station>, scheduling_refusal> {
+auto grown(const simulation_discharge_scene& scene) -> std::expected<Stations, scheduling_refusal> {
     const auto& asked = scene.parameters;
-    return within("parameters.step", double{asked.step}, least_normal, greatest_finite)
-        .and_then([&] { return bounded(scene.ground, asked.step); })
-        .and_then([&] {
-            return every(within("parameters.speed", double{asked.speed}, least_normal, greatest_finite),
-                within("parameters.duration", double{asked.duration}, 0.0, unlimited),
-                within("parameters.exponent", double{asked.exponent}, 0.0, 16.0),
-                within("parameters.pull", double{asked.pull}, 0.0, 64.0),
-                within("parameters.least", double{asked.least}, 0.0, greatest_finite));
-        })
-        .and_then([&] { return within("parameters.strikes", asked.strikes, 1.0, double{1U << 16U}); })
-        .and_then([&] { return within("parameters.most", asked.most, 1.0, double{1U << 18U}); })
-        .and_then([&] { return within("tip_count", static_cast<double>(scene.tip_count), 1.0, double{asked.most}); })
-        .and_then([&] { return bounded(asked.girth); })
-        .transform([&] { return rowed(Leader{scene}.grow(), asked.girth, asked.least); });
+    return every(within("parameters.step", asked.step, least_normal, greatest_finite),
+        bounded(scene.ground, asked.step, asked.girth),
+        within("parameters.speed", asked.speed, least_normal, greatest_finite),
+        within("parameters.duration", asked.duration, 0.0, unlimited),
+        within("parameters.exponent", asked.exponent, 0.0, 16.0),
+        within("parameters.pull", asked.pull, 0.0, 64.0),
+        within("parameters.least", asked.least, 0.0, greatest_finite),
+        within("parameters.strikes", asked.strikes, 1.0, 1U << 16U),
+        within("parameters.most", asked.most, 1.0, 1U << 18U),
+        within("tip_count", scene.tip_count, 1.0, asked.most))
+        .transform([&] { return rowed(Leader{scene}.grow(), scene.ground.domain.origin, asked.girth, asked.least); });
 }
 
 }
@@ -293,5 +283,5 @@ auto grown(const simulation_discharge_scene& scene) -> std::expected<std::vector
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto simulation_discharge_grow(const simulation_discharge_scene* scene, field_branch_station* stations, std::size_t capacity, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::simulation::written([&] { return graphics::simulation::grown(*scene); }, stations, capacity, refusal);
+    return graphics::scheduling::stated([&] { return graphics::simulation::grown(*scene); }, stations, capacity * sizeof(field_branch_station), refusal);
 }

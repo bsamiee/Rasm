@@ -1,18 +1,14 @@
 #include "branches.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <limits>
 #include <numbers>
 #include <optional>
 #include <ranges>
-#include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -22,7 +18,6 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/vectors.h"
 #include "ground.h"
-#include "ground.hpp"
 #include "trees.hpp"
 
 namespace graphics::simulation {
@@ -73,9 +68,7 @@ public:
           kept_{asked_.persistence > 0.0F ? std::exp(-asked_.step / asked_.persistence) : 0.0F},
           sources_{ground_, asked_.reach},
           pieces_{ground_, asked_.meeting == simulation_branch_meeting_joined ? std::max(asked_.reach, 2.0F * asked_.step) : 2.0F * asked_.step} {
-#pragma clang unsafe_buffer_usage begin
-        tips_.assign_range(std::span{scene.tips, scene.tip_count});
-#pragma clang unsafe_buffer_usage end
+        tips_.assign_range(scheduling::listed(scene.tips, scene.tip_count));
         std::ranges::stable_sort(tips_, {}, &simulation_growth_tip::time);
     }
 
@@ -101,21 +94,17 @@ private:
     auto sow(std::uint32_t generation) -> void {
         scale_ = std::ldexp(1.0F, static_cast<int>(asked_.generations - 1U - generation));
         const auto spacing = scale_ * asked_.spacing;
-        const auto count = [&](std::size_t axis) {
-            const auto wanted = ground_.size()[axis] / spacing;
-            return axis == 2U && ground_.flat() ? 1U : static_cast<std::uint32_t>(std::max(ground_.repeats(axis) ? std::round(wanted) : std::ceil(wanted), 1.0F));
-        };
-        const std::array counts{count(0U), count(1U), count(2U)};
-        const auto pitch = Ground::lanes([&](std::size_t axis) { return ground_.repeats(axis) ? ground_.size()[axis] / static_cast<float>(counts[axis]) : spacing; });
-        const auto drawn = [&](std::uint32_t index) {
-            const auto x = index % counts[0];
-            const auto y = index / counts[0] % counts[1];
-            const auto z = index / (counts[0] * counts[1]);
-            const auto draw = [&](std::uint32_t lane) { return draws_(x, y, z, generation, lane); };
-            const auto at = ground_.laid(pitch * simd_make_float3(static_cast<float>(x) + draw(0U), static_cast<float>(y) + draw(1U), static_cast<float>(z) + draw(2U)));
+        const auto wanted = ground_.laid(ground_.size() / spacing);
+        const auto counts = simd_max(simd_int(__builtin_elementwise_ceil(wanted + (0.5F * simd_float(ground_.repeating)))), simd_make_int3(1, 1, 1));
+        const auto pitch = spacing + (simd_float(ground_.repeating) * (spacing - (ground_.size() / simd_float(counts))));
+        const auto drawn = [&](std::int32_t number) {
+            const auto cell = cell_of(static_cast<std::size_t>(number), counts);
+            const auto key = simd_uint(cell);
+            const auto draw = [&](std::uint32_t lane) { return draws_(+key.x, +key.y, +key.z, generation, lane); };
+            const auto at = ground_.laid(pitch * (simd_float(cell) + simd_make_float3(draw(0U), draw(1U), draw(2U))));
             return Place{.at = at, .opens = draw(3U) < ground_.openness(at) ? ground_.opening(at) : std::numeric_limits<float>::infinity()};
         };
-        places_.assign_range(std::views::indices(counts[0] * counts[1] * counts[2]) | std::views::transform(drawn));
+        places_.assign_range(std::views::indices(counts.x * counts.y * counts.z) | std::views::transform(drawn));
         std::erase_if(places_, [](const Place& place) static { return !std::isfinite(place.opens); });
         live_.assign_range(std::views::indices(static_cast<std::uint32_t>(places_.size())));
         sources_ = Buckets{ground_, scale_ * asked_.reach};
@@ -148,7 +137,7 @@ private:
     auto sprout(float now) -> void {
         const auto due = std::ranges::subrange(tips_.begin() + static_cast<std::ptrdiff_t>(started_), std::ranges::upper_bound(tips_, now, {}, &simulation_growth_tip::time));
         std::ranges::for_each(due, [&](const simulation_growth_tip& tip) {
-            add({.place = ground_.laid(placed(tip.position)), .distance = 0.0F, .arrival = tip.time},
+            add({.place = ground_.within(tip.position), .distance = 0.0F, .arrival = tip.time},
                 {.heading = unit(ground_.laid(placed(tip.heading))), .name = Draws::keyed(draws_.field, static_cast<std::uint32_t>(started_++))});
         });
     }
@@ -301,28 +290,23 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto grown(const simulation_branch_scene& scene) -> std::expected<std::vector<field_branch_station>, scheduling_refusal> {
+auto grown(const simulation_branch_scene& scene) -> std::expected<Stations, scheduling_refusal> {
     const auto& asked = scene.parameters;
     const auto& size = scene.ground.domain.size;
-    return within("parameters.step", double{asked.step}, least_normal, greatest_finite)
-        .and_then([&] { return bounded(scene.ground, asked.step); })
-        .and_then([&] {
-            const auto share = double{size.x} * double{size.y} / double{most_places};
-            return within("parameters.spacing", double{asked.spacing}, size.z < asked.step ? std::sqrt(share) : std::cbrt(share * double{size.z}), greatest_finite);
-        })
-        .and_then([&] {
-            return every(within("parameters.clearance", double{asked.clearance}, double{asked.step} / 2.0, greatest_finite),
-                within("parameters.reach", double{asked.reach}, double{asked.clearance}, greatest_finite),
-                within("parameters.speed", double{asked.speed}, least_normal, greatest_finite),
-                within("parameters.duration", double{asked.duration}, 0.0, unlimited),
-                within("parameters.persistence", double{asked.persistence}, 0.0, greatest_finite),
-                within("parameters.generations", asked.generations, 1.0, 8.0),
-                within("parameters.forking", double{asked.forking}, 0.0, 1.0));
-        })
-        .and_then([&] { return within("parameters.most", asked.most, 1.0, double{1U << 22U}); })
-        .and_then([&] { return within("tip_count", static_cast<double>(scene.tip_count), 1.0, double{asked.most}); })
-        .and_then([&] { return bounded(asked.girth); })
-        .transform([&] { return rowed(Colonization{scene}.grow(), asked.girth, 0.0F); });
+    const auto share = double{size.x} * double{size.y} / most_places;
+    return every(within("parameters.step", asked.step, least_normal, greatest_finite),
+        bounded(scene.ground, asked.step, asked.girth),
+        within("parameters.spacing", asked.spacing, size.z < asked.step ? std::sqrt(share) : std::cbrt(share * double{size.z}), greatest_finite),
+        within("parameters.clearance", asked.clearance, asked.step / 2.0F, greatest_finite),
+        within("parameters.reach", asked.reach, asked.clearance, greatest_finite),
+        within("parameters.speed", asked.speed, least_normal, greatest_finite),
+        within("parameters.duration", asked.duration, 0.0, unlimited),
+        within("parameters.persistence", asked.persistence, 0.0, greatest_finite),
+        within("parameters.generations", asked.generations, 1.0, 8.0),
+        within("parameters.forking", asked.forking, 0.0, 1.0),
+        within("parameters.most", asked.most, 1.0, 1U << 22U),
+        within("tip_count", scene.tip_count, 1.0, asked.most))
+        .transform([&] { return rowed(Colonization{scene}.grow(), scene.ground.domain.origin, asked.girth, 0.0F); });
 }
 
 }
@@ -332,5 +316,5 @@ auto grown(const simulation_branch_scene& scene) -> std::expected<std::vector<fi
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto simulation_branches_grow(const simulation_branch_scene* scene, field_branch_station* stations, std::size_t capacity, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::simulation::written([&] { return graphics::simulation::grown(*scene); }, stations, capacity, refusal);
+    return graphics::scheduling::stated([&] { return graphics::simulation::grown(*scene); }, stations, capacity * sizeof(field_branch_station), refusal);
 }
