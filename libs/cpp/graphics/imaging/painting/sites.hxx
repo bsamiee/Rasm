@@ -19,6 +19,7 @@
 #include <limits>
 #include <ranges>
 
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
@@ -223,17 +224,15 @@ template <typename Work>
 auto placed(Work work, const scheduling_request& request) -> Work {
     const bool part = work.whole.x != 0U && work.whole.y != 0U;
     work.origin = part ? work.origin : shading_kernel_origin{};
-    work.whole = part ? work.whole : shading_kernel_origin{.x = request.width, .y = request.height};
+    work.whole = scheduling::whole_of(work, request);
     return work;
 }
 
 template <typename Work>
 auto lies_in_whole(const Work& work, const scheduling_request& request, std::uint32_t guides) -> std::expected<void, scheduling_refusal> {
     const bool moves = scheduling::includes(request.held, guides + imaging_guide_motion);
-    return scheduling::every(scheduling::sized(request, std::numeric_limits<std::uint16_t>::max()),
-        scheduling::within("origin.x", work.origin.x, 0.0, static_cast<double>(work.whole.x) - request.width),
-        scheduling::within("origin.y", work.origin.y, 0.0, static_cast<double>(work.whole.y) - request.height),
-        scheduling::within("course.motion.span", moves ? std::abs(double{work.course.motion.span}) : 1.0, scheduling::least_normal, scheduling::greatest_finite));
+    return scheduling::every(
+        scheduling::sized(request, std::numeric_limits<std::uint16_t>::max()), scheduling::inside_whole(work, request), motion_span(work.course.motion, moves, "course.motion.span"));
 }
 
 inline auto fitted(std::uint32_t pixels, float pitch) -> std::uint32_t {

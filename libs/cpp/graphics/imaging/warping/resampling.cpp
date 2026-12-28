@@ -18,6 +18,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/imaging/records.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -425,13 +426,22 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, std::
     const auto finished = request.wanted == 0U ? 1U : request.wanted & planes;
     const auto located = [&] { return every(within("sampling.region.right", region.right, region.left + 1.0, farthest), within("sampling.region.bottom", region.bottom, region.top + 1.0, farthest)); };
     const auto fits = [](std::span<const std::byte> map, std::uint32_t row) static {
+        const auto code = loaded<imaging_warp_map>(map).kind;
         const auto kind = kind_of(map);
         const auto rows = kind && kind->row != 0UZ ? loaded<imaging_warp_rows>(map).count : 0U;
         const auto size = kind ? kind->size : 0UZ;
         const auto room = kind && kind->row != 0UZ ? (map.size() - std::min(map.size(), first_row)) / kind->row : 0UZ;
-        return every(within("moments.maps.kind", std::to_underlying(loaded<imaging_warp_map>(map).kind), 0, known_kinds.size() - 1UZ, row),
+        const auto motion = [&] {
+            const auto movement = loaded<imaging_warp_motion>(map);
+            return motion_span(movement.field, movement.plane.handle != 0U, "moments.maps.field.span", row);
+        };
+        return every(within("moments.maps.kind", std::to_underlying(code), 0, known_kinds.size() - 1UZ, row),
             within("moments.maps.bytes", map.size(), size, map.size(), row),
-            within("moments.maps.count", rows, 0, std::min(room, std::size_t{imaging_warp_most_rows}), row));
+            within("moments.maps.count", rows, 0, std::min(room, std::size_t{imaging_warp_most_rows}), row),
+            code == imaging_warp_map_kind_motion ? motion() : std::expected<void, scheduling_refusal>{});
+    };
+    const auto recalled = [&](const imaging_warp_frame& frame, std::uint32_t row) {
+        return motion_span(frame.field, sampling.frames > 1U && row % sampling.frames != 0U && frame.motion.handle != 0U, "frames.field.span", row);
     };
     return every(scheduling::sized(request),
         within_limits(warp, warp.sampling, warp.placement),
@@ -444,6 +454,7 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, std::
         scheduling::each_row(chains | std::views::transform(&Chain::maps) | std::views::join, fits),
         within("plane_count", borrowed(warp.contents, warp.plane_count).size(), std::bit_width(finished), imaging_warp_most_planes),
         within("frame_count", borrowed(warp.frames, warp.frame_count).size(), warp.plane_count * sampling.frames, warp.plane_count * sampling.frames),
+        scheduling::each_row(borrowed(warp.frames, warp.frame_count), recalled),
         within("placement.moment", warp.placement.moment, 0, sampling.moments - 1.0),
         request.wanted >> imaging_warp_role_places != 0U ? located() : std::expected<void, scheduling_refusal>{},
         request.wanted >> imaging_warp_role_regions != 0U ? within_limits(warp, warp.regions) : std::expected<void, scheduling_refusal>{});
@@ -490,7 +501,7 @@ auto planned(const imaging_warp& warp, const scheduling_request& request) -> std
         const auto known = sampling.region.right > sampling.region.left && sampling.region.bottom > sampling.region.top;
         const auto frames = borrowed(warp.frames, warp.frame_count);
         const auto recalled = sampling.frames > 1U && std::ranges::any_of(frames, [](const imaging_warp_frame& frame) static { return frame.motion.handle != 0U; });
-        const auto reach = known && !recalled ? reach_of(sampling, chains, request) : scheduling::everywhere;
+        const auto reach = known && !recalled && !follows ? reach_of(sampling, chains, request) : scheduling::everywhere;
         const auto traced = [&](const char* function, std::span<const Resource> outputs, std::array<std::uint32_t, 2> grid, float weight, Record settings, std::uint32_t contents = 0U) {
             plan.update({.function = function, .grid = {grid[0], grid[1], 1U}, .cut = scheduling_axis_flags_all, .weight = weight},
                 outputs,

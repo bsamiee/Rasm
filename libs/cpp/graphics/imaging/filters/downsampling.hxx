@@ -25,6 +25,7 @@ template <typename Sample>
 #else
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <ranges>
 #include <vector>
@@ -67,6 +68,19 @@ inline auto spread_levels(scheduling::Resource first, std::uint32_t count, std::
     std::ranges::for_each(std::views::indices(joins) | std::views::reverse,
         [&](std::uint32_t level) { levels[level].joined = join(level, levels[level].known, level + 1U < count ? levels[level + 1U].joined : scheduling::Resource::none); });
     return levels;
+}
+
+inline auto spread_light(scheduling::Plan& plan, scheduling::Resource first, const scheduling_resource& content, float widest = 0.0F) -> std::vector<Spread> {
+    const auto levels = halvings(content);
+    const auto available = static_cast<std::uint32_t>(levels.size());
+    const auto to_middle = static_cast<std::uint32_t>(std::bit_width(static_cast<std::uint32_t>(std::ceil(0.5F * widest)) + 1U));
+    const auto count = widest > 0.0F ? std::min(available, to_middle) : available;
+    const auto gather = [&](std::uint32_t level, scheduling::Resource finer) {
+        return plan.run({.function = "imaging_spread_reduced"}, levels[level], {.resources = {finer}, .reach = {scheduling::around(2U)}});
+    };
+    return spread_levels(first, count, count - 1U, gather, [&](std::uint32_t level, scheduling::Resource fine, scheduling::Resource coarse) {
+        return plan.run({.function = "imaging_spread_joined"}, levels[level], {.resources = {fine, coarse}, .reach = {scheduling::around(1U), scheduling::around(1U)}});
+    });
 }
 
 inline auto downsampled(

@@ -1,7 +1,6 @@
 #include "repair.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +10,7 @@
 #include <vector>
 
 #include "downsampling.hxx"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/motion.h"
@@ -57,10 +57,16 @@ struct Found {
 
 auto carried(const imaging_picture_repair& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& search = settings.search;
-    const auto stated = static_cast<double>(imaging_repair_most_donors - settings.searches);
+    const auto stated = static_cast<double>(imaging_repair_most_donors) - settings.searches;
+    const auto movement = [&](const imaging_repair_donor& donor, std::uint32_t row) {
+        const auto role = row == 1U ? imaging_repair_role_first_motion : imaging_repair_role_second_motion;
+        return motion_span(donor.motion, row <= settings.repair.donors && scheduling::includes(request.held, role), "repair.donor.motion.span", row);
+    };
     return sized(request).and_then([&] { return every(supplies(request, imaging_repair_role_picture, "picture"), supplies(request, imaging_repair_role_holes, "holes")); }).and_then([&] {
         return every(within_limits(settings, settings.repair.black, settings.widest, settings.rounds, search.radius, settings.grain),
+            within("searches", settings.searches, 0.0, 1.0),
             within("repair.donors", settings.repair.donors, 0.0, stated),
+            scheduling::each_row(settings.repair.donor, movement),
             within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001));
     });
 }
@@ -72,18 +78,6 @@ auto compared(const Donors& donors, Resource picture, Resource holes) -> Reads {
     reads.resources.append_range(donors.images);
     reads.reach.append_range(donors.reach);
     return reads;
-}
-
-auto spread_out(Plan& plan, const Donors& donors, Resource picture, Resource holes, const scheduling_resource& content, float widest) -> std::vector<Spread> {
-    const auto levels = halvings(content);
-    const auto to_middle = static_cast<std::uint32_t>(std::bit_width(static_cast<std::uint32_t>(std::ceil(0.5F * widest)) + 1U));
-    const auto available = static_cast<std::uint32_t>(levels.size());
-    const auto count = widest > 0.0F ? std::min(available, to_middle) : available;
-    const auto first = plan.run({.function = "imaging_repair_differences"}, content, compared(donors, picture, holes));
-    const auto gather = [&](std::uint32_t level, Resource finer) { return plan.run({.function = "imaging_spread_reduced"}, levels[level], {.resources = {finer}, .reach = {around(2U)}}); };
-    return spread_levels(first, count, count - 1U, gather, [&](std::uint32_t level, Resource fine, Resource coarse) {
-        return plan.run({.function = "imaging_spread_joined"}, levels[level], {.resources = {fine, coarse}, .reach = {around(1U), around(1U)}});
-    });
 }
 
 // --- [PATCHES]
@@ -171,8 +165,12 @@ auto planned(const imaging_picture_repair& settings, const scheduling_request& r
         const Donors alone{.repair = smooth, .images = {}, .reach = {}};
         const auto grain = settings.grain.amount > 0.0F || plan.wants(imaging_repair_role_noise) ? grain_sizes(plan, settings.grain, picture) : Resource::none;
         const imaging_repair_grain_pass laid{.amount = settings.grain.amount, .seed = settings.search.seed, .origin = settings.origin};
+        const auto spread_out = [&](const Donors& donors, Resource source, Resource marks) {
+            const auto first = plan.run({.function = "imaging_repair_differences"}, differences, compared(donors, source, marks));
+            return spread_light(plan, first, differences, settings.widest);
+        };
         const auto repaired = [&](const Donors& donors, Resource source, Resource marks, Resource before, bool last) {
-            const auto spread = spread_out(plan, donors, source, marks, differences, settings.widest);
+            const auto spread = spread_out(donors, source, marks);
             auto reads = compared(donors, source, marks);
             reads.resources.resize(2U + 2U * std::size_t{imaging_repair_most_donors});
             reads.resources.append_range(std::vector{spread.front().joined, before, last && settings.grain.amount > 0.0F ? grain : Resource::none});
@@ -193,9 +191,8 @@ auto planned(const imaging_picture_repair& settings, const scheduling_request& r
         };
         const auto searched = [&] {
             const imaging_repair_donor beside{.motion = shading_motion_field_displacement(1.0F), .seconds = 1.0F, .offset = {0.0F, 0.0F}, .evidence = imaging_repair_evidence_copied};
-            const auto [places, across_hole] = plan.holds(imaging_repair_role_places)
-                                                   ? Found{.places = plan.supplied(imaging_repair_role_places), .reach = around(1U)}
-                                                   : found_places(plan, settings, spread_out(plan, alone, picture, holes, differences, settings.widest), differences);
+            const auto [places, across_hole] = plan.holds(imaging_repair_role_places) ? Found{.places = plan.supplied(imaging_repair_role_places), .reach = around(1U)}
+                                                                                      : found_places(plan, settings, spread_out(alone, picture, holes), differences);
             auto repair = settings.repair;
             repair.donor[1] = repair.donor[0];
             repair.donor[0] = beside;

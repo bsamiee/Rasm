@@ -13,6 +13,7 @@
 
 #include "graphics/imaging/analysis/structure_tensor.hxx"
 #include "graphics/imaging/filters/distance_transform.hxx"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "sites.hxx"
@@ -23,10 +24,8 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::halved;
 using scheduling::includes;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -77,7 +76,7 @@ auto divided(Plan& plan, Resource darkness, Resource sites, const scheduling_res
 auto carried(const imaging_stipple& stipple, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     return every(within_limits(stipple, stipple.dots, stipple.rounds, stipple.stretch, stipple.dark_stretch, stipple.stretch_power, stipple.joining),
         within("greatest_radius", stipple.greatest_radius, stipple.least_radius, 1.0),
-        within("motion.span", includes(request.held, imaging_stipple_role_motion) ? std::abs(double{stipple.motion.span}) : 1.0, least_normal, greatest_finite));
+        motion_span(stipple.motion, includes(request.held, imaging_stipple_role_motion)));
 }
 
 auto planned(const imaging_stipple& stipple, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

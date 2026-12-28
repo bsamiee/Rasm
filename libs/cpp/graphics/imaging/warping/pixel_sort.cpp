@@ -10,6 +10,7 @@
 
 #include "data/parameters/parameter.h"
 #include "graphics/imaging/analysis/sorting.hxx"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
@@ -123,11 +124,12 @@ auto sort_lines(Plan& plan, const imaging_sort& sort, imaging_sort_frame frame, 
 }
 
 auto planned(const imaging_sort& sort, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within_limits(sort, sort.spans.margin, sort.spans.angle, sort.hold, sort.interval).transform([&] {
+    const bool follows = sort.motion != nullptr;
+    const auto path = follows ? motion_span(*sort.motion, scheduling::includes(request.held, imaging_sort_role_motion)) : std::expected<void, scheduling_refusal>{};
+    return scheduling::every(within_limits(sort, sort.spans.margin, sort.spans.angle, sort.hold, sort.interval), path).transform([&] {
         Plan plan{request, imaging_sort_role_picture};
         const auto any = plan.picture(scheduling_format_any);
         const auto asked = [&](imaging_sort_role role, const scheduling_resource& content) { return plan.wants(role) ? plan.result(role, content) : Resource::none; };
-        const bool follows = sort.motion != nullptr;
         const imaging_sort_frame frame{
             .origin = sort.origin,
             .width = request.width,
@@ -142,7 +144,7 @@ auto planned(const imaging_sort& sort, const scheduling_request& request) -> std
             .scene = plan.required(imaging_sort_role_scene, any),
             .mask = plan.supplied(imaging_sort_role_mask, any),
             .shares = plan.supplied(imaging_sort_role_share, any),
-            .motion = plan.supplied(imaging_sort_role_motion, plane(scheduling_format_any, 0U, 0U)),
+            .motion = follows ? plan.supplied(imaging_sort_role_motion, plane(scheduling_format_any, 0U, 0U)) : Resource::none,
             .outputs = {asked(imaging_sort_role_moves, plan.picture(scheduling_format_rg32_float)), asked(imaging_sort_role_picture, any)},
             .reach = reach_of(sort.spans, frame.follows)
         };

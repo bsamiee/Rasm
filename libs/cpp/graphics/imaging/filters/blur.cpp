@@ -14,6 +14,7 @@
 #include "data/parameters/vectors.h"
 #include "downsampling.hxx"
 #include "graphics/imaging/camera/lens.h"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/motion.h"
@@ -262,7 +263,7 @@ auto planned(const imaging_path_blur_work& work, const scheduling_request& reque
     const bool follows = blur.shutter.seconds > 0.0F && plan.holds(imaging_blur_role_motion);
     const auto diagonal = frame.pixel * std::hypot(static_cast<float>(request.width), static_cast<float>(request.height));
     const auto farthest = follows ? std::min(blur.reach, diagonal) : 0.0F;
-    return carried(frame, blur.softness, "blur.travel", double{imaging_path_blur_length(blur, farthest)}).transform([&] {
+    return every(carried(frame, blur.softness, "blur.travel", double{imaging_path_blur_length(blur, farthest)}), motion_span(motion, follows)).transform([&] {
         const auto held = pictures(plan, request, frame, blur.edge, blur.steadiness, 0.0F);
         auto path = blur;
         path.shutter.seconds = follows ? blur.shutter.seconds : 0.0F;

@@ -23,6 +23,7 @@
 #include "graphics/imaging/analysis/stripes.hxx"
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/color/dither.hxx"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/imaging/records.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -388,7 +389,7 @@ auto carried(const Shop& shop, const scheduling_request& request) -> std::expect
         within("rows", proof.rows, 1.0, shading_grid_longest_side),
         within("process.size", std::min(shop.proof.process.size.x, shop.proof.process.size.y), least_normal, greatest_finite),
         within_limits(proof, proof.slack),
-        within("motion.span", includes(request.held, imaging_print_role_motion) ? std::abs(double{proof.motion.span}) : 1.0, least_normal, greatest_finite))
+        motion_span(proof.motion, includes(request.held, imaging_print_role_motion)))
         .and_then([&] {
             const auto& head = proof.head;
             return head.marks.resolution.x > 0.0F ? within_limits(proof, head.errors, head.sizes).and_then([&] { return passes_on(head.errors); }) : accepted;

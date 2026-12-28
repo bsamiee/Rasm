@@ -6,6 +6,7 @@
 #include <expected>
 #include <limits>
 
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/visits.hxx"
@@ -41,9 +42,11 @@ auto fitted(const imaging_glitch_settings& glitch, std::uint32_t width, std::uin
 auto accepted(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - imaging_glitch_role_followed;
     const auto& glitch = asked.glitch;
-    return every(within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures), within_limits(glitch, glitch.aspect, glitch.blocks.levels, glitch.stops, glitch.smear)).and_then([&] {
-        return fitted(glitch, request.width, request.height);
-    });
+    return every(scheduling::sized(request),
+        motion_span(glitch.motion, scheduling::includes(request.held, imaging_glitch_role_motion)),
+        within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures),
+        within_limits(glitch, glitch.aspect, glitch.blocks.levels, glitch.stops, glitch.smear))
+        .and_then([&] { return fitted(glitch, request.width, request.height); });
 }
 
 auto planned(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

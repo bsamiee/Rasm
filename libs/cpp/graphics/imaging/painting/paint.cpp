@@ -21,6 +21,7 @@
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hxx"
 #include "graphics/imaging/filters/downsampling.hxx"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/primitives.h"
@@ -333,7 +334,7 @@ auto carried(const imaging_paint_work& work, const scheduling_request& request) 
         supplies(request, imaging_paint_role_painted_before, "painted_before", holds(imaging_paint_role_ground_before)),
         supplies(request, imaging_paint_role_ground_before, "ground_before", holds(imaging_paint_role_painted_before)),
         within("sheet.pixel", work.sheet.pixel, least_normal, greatest_finite),
-        within("motion.span", holds(imaging_paint_role_motion) ? std::abs(double{work.motion.span}) : 1.0, least_normal, greatest_finite))
+        motion_span(work.motion, holds(imaging_paint_role_motion)))
         .and_then([&] { return each_row(borrowed(work.media, work.medium_count), mixed); })
         .and_then([&] { return each_row(borrowed(work.steps, work.step_count), done); });
 }

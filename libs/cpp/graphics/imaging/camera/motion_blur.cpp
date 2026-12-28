@@ -12,10 +12,10 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
 #include "exposure.h"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
-#include "motion_blur.hxx"
 
 namespace graphics::imaging {
 
@@ -23,7 +23,6 @@ namespace {
 
 using data::outcomes::borrowed;
 using scheduling::any_size;
-using scheduling::around;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::greatest_finite;
@@ -32,8 +31,6 @@ using scheduling::Plan;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::texels;
-using scheduling::whole_of;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -45,7 +42,11 @@ constexpr packed_float4x4 still_camera{.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F,
 
 auto accepted(const imaging_motion_blur_scene& scene, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& blur = scene.blur;
-    return every(within_limits(scene, blur.taps, blur.reach, blur.shutter.seconds),
+    return every(scheduling::sized(request),
+        scheduling::supplies(request, imaging_motion_blur_role_scene, "scene"),
+        within_limits(scene, blur.taps, blur.reach, blur.shutter.seconds, blur.discontinuity),
+        motion_span(blur.motion, scheduling::includes(request.held, imaging_motion_blur_role_motion), "blur.motion.span"),
+        within("blur.light.y", blur.light.y, 0.0, 1.0),
         inside_whole(scene, request),
         within("blur.light", blur.light.x, 0.0, blur.light.y),
         within("blur.poses", blur.poses, 0.0, scene.poses != nullptr ? greatest_finite : 0.0));
@@ -65,21 +66,16 @@ auto turned_away(const packed_float4x4& pose, const imaging_motion_tiles& tiles)
 }
 
 auto read_around(const imaging_motion_blur_scene& scene, const imaging_motion_tiles& tiles) -> std::vector<Reach> {
-    constexpr float filter = 2.0F;
     const auto away =
         std::ranges::fold_left(borrowed(scene.poses, scene.blur.poses) | std::views::transform([&](const packed_float4x4& pose) { return turned_away(pose, tiles); }), 0.0F, std::ranges::max);
-    const auto followed = around(texels(away + tiles.reach + filter));
-    return scene.blur.motion.moment == 0.0F ? std::vector{followed, followed, around(texels(away + static_cast<float>(tiles.tile))), followed} : std::vector<Reach>{};
+    return scene.blur.motion.moment == 0.0F ? motion_reach(tiles, away) : std::vector<Reach>{};
 }
 
 auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(scene, request).transform([&] {
         Plan plan{request, imaging_motion_blur_role_picture};
         const auto any = plan.picture(scheduling_format_any);
-        const auto whole = whole_of(scene, request);
-        auto tiles = imaging_motion_tiled(imaging_shutter_span(scene.blur.shutter, scene.blur.light), scene.blur.reach * static_cast<float>(std::min(whole.x, whole.y)), request.width, request.height);
-        tiles.origin = scene.origin;
-        tiles.whole = whole;
+        const auto tiles = motion_tiles(scene, request, imaging_shutter_span(scene.blur.shutter, scene.blur.light), scene.blur.reach);
         const auto motion = plan.supplied(imaging_motion_blur_role_motion, any_size(any));
         const auto choices = motion != Resource::none ? motion_choices(plan, scene.blur.motion, tiles, motion) : Resource::none;
         plan.output({.function = "imaging_motion_blur_expose", .weight = static_cast<float>(scene.blur.taps)},

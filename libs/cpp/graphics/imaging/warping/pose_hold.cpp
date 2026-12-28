@@ -19,7 +19,6 @@ namespace graphics::imaging {
 
 namespace {
 
-using scheduling::around;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::forgetting;
@@ -31,19 +30,9 @@ using scheduling::Resource;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto ground(Plan& plan, Resource picture, Resource timing) -> Resource {
-    const auto levels = halvings(plan.picture(scheduling_format_rgba32_float));
-    const auto count = static_cast<std::uint32_t>(levels.size());
-    const auto first = plan.run({.function = "imaging_pose_ground"}, levels.front(), {.resources = {picture, timing}});
-    return spread_levels(
-        first,
-        count,
-        count - 1U,
-        [&](std::uint32_t level, Resource finer) { return plan.run({.function = "imaging_spread_reduced"}, levels[level], {.resources = {finer}, .reach = {around(2U)}}); },
-        [&](std::uint32_t level, Resource fine, Resource coarse) {
-            return plan.run({.function = "imaging_spread_joined"}, levels[level], {.resources = {fine, coarse}, .reach = {around(1U), around(1U)}});
-        })
-        .front()
-        .joined;
+    const auto content = plan.picture(scheduling_format_rgba32_float);
+    const auto first = plan.run({.function = "imaging_pose_ground"}, content, {.resources = {picture, timing}});
+    return spread_light(plan, first, content).front().joined;
 }
 
 auto planned(const imaging_pose_hold& hold, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -52,6 +41,7 @@ auto planned(const imaging_pose_hold& hold, const scheduling_request& request) -
         scheduling::supplies(request, imaging_pose_role_picture, "picture"),
         scheduling::supplies(request, imaging_pose_role_objects, "objects"),
         scheduling::within_limits(hold, hold.count),
+        scheduling::within("poses", poses.size(), hold.count, hold.count),
         scheduling::each_row(poses, [](const imaging_pose& pose, std::uint32_t row) static { return scheduling::entry_within_limits<&imaging_pose_hold::poses>(pose, row); }))
         .transform([&] {
             Plan plan{request, imaging_pose_role_shown};

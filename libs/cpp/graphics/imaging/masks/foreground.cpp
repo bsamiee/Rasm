@@ -16,6 +16,7 @@
 #include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/guided.hxx"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 
@@ -141,6 +142,9 @@ auto planned(const imaging_foreground& settings, const scheduling_request& reque
     const bool gathers = includes(request.wanted, imaging_foreground_role_light) || includes(request.wanted, imaging_foreground_role_mask);
     return every(scheduling::sized(request, settings.halvings == 0U ? double{shading_grid_longest_side} : double{shading_grid_longest_side} * double{shading_grid_longest_side}),
         scheduling::inside_whole(settings, request),
+        motion_span(settings.motion,
+            includes(request.held, imaging_foreground_role_motion) && !includes(request.held, imaging_foreground_role_coverage)
+                && (kept_share(settings) > 0.0F || includes(request.held, imaging_foreground_role_previous))),
         scheduling::within("halvings", settings.halvings, resumes || coarse || gathers ? 1.0 : 0.0, std::bit_width(static_cast<std::uint32_t>(shading_grid_longest_side)) - 1U),
         supplies(request, imaging_foreground_role_front, "front", resumes),
         supplies(request, imaging_foreground_role_back, "back", resumes),

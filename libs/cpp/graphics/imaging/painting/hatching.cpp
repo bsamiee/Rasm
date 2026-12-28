@@ -1,7 +1,6 @@
 #include "hatching.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -14,6 +13,7 @@
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hxx"
 #include "graphics/imaging/analysis/structure_tensor.h"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 
@@ -25,8 +25,6 @@ using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::entry_within_limits;
 using scheduling::every;
-using scheduling::greatest_finite;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -37,9 +35,8 @@ using scheduling::within_limits;
 
 auto carried(const imaging_hatching_work& work, std::span<const imaging_hatch_layer> layers, bool moves) -> std::expected<void, scheduling_refusal> {
     const auto& course = work.hatching.course;
-    return every(within("layer_count", work.layer_count, 0.0, imaging_hatch_most_layers),
-        within_limits(work, course.smoothing, course.faint),
-        within("hatching.course.motion.span", moves ? std::abs(double{course.motion.span}) : 1.0, least_normal, greatest_finite))
+    return every(
+        within("layer_count", work.layer_count, 0.0, imaging_hatch_most_layers), within_limits(work, course.smoothing, course.faint), motion_span(course.motion, moves, "hatching.course.motion.span"))
         .and_then([&] {
             return each_row(layers, [](const imaging_hatch_layer& layer, std::uint32_t row) static {
                 return entry_within_limits<&imaging_hatching_work::layers>(layer, row, layer.spacing, layer.pitch, layer.patch, layer.turning, layer.wander);

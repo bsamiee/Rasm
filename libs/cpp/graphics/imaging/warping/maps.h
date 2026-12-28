@@ -234,6 +234,39 @@ struct Warp_place {
     auto stretched(const float2 within) const -> metal::float2x2 { return stretch + 2.0F * metal::float2x2(bend[0] * within.x, bend[1] * within.y); }
 };
 
+// --- [ATTITUDES]
+
+struct Warp_attitude {
+    metal::float3x3 turn = metal::float3x3(1.0F);
+    metal::float2x2 settled = metal::float2x2(1.0F);
+    float range = 1.0F;
+
+    auto turned(const metal::float2x2 stretch) const -> metal::float3x3 {
+        const metal::float2x2 bent = stretch * settled;
+        const float side = metal::determinant(bent) < 0.0F ? -1.0F : 1.0F;
+        const float2 first = safe_normalize(bent[0] + side * float2(bent[1].y, -bent[1].x));
+        const float2 heading = metal::all(first == 0.0F) ? float2(1.0F, 0.0F) : first;
+        const float2 upright = side * float2(-heading.y, heading.x);
+        return metal::float3x3(float3(heading.x, -heading.y, 0.0F), float3(-upright.x, upright.y, 0.0F), float3(0.0F, 0.0F, 1.0F)) * turn;
+    }
+
+    [[gnu::always_inline]] auto through(const imaging_warp_lens lens, const float2 pixel, const Warp_place before, const Warp_place after) const -> Warp_attitude {
+        const float3 seen = direction(lens.output, pixel);
+        const float4 taken(lens.turn);
+        const metal::float3x3 turning(rotated(taken, float3(1.0F, 0.0F, 0.0F)), rotated(taken, float3(0.0F, 1.0F, 0.0F)), rotated(taken, float3(0.0F, 0.0F, 1.0F)));
+        const float area = metal::determinant(after.stretch);
+        const metal::float2x2 back(float2(after.stretch[1].y, -after.stretch[0].y), float2(-after.stretch[1].x, after.stretch[0].x));
+        const Warp_attitude passed{turning * turned(before.stretch), back * safe_div(1.0F, area), range * view_depth(lens.output, seen) / view_depth(lens.input, rotated(taken, seen))};
+        return present(seen) && after.coverage > 0.0F ? passed : *this;
+    }
+};
+
+template <size_t Sites>
+struct Warp_walk {
+    metal::array<Warp_point, Sites> sites;
+    Warp_attitude attitude;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PLACES]
@@ -293,39 +326,6 @@ static inline auto warp_sites(const float2 start, const float2 pixel) -> metal::
     const float2 half_way = 0.5F * pixel;
     return {{start, start - float2(half_way.x, 0.0F), start + float2(half_way.x, 0.0F), start - float2(0.0F, half_way.y), start + float2(0.0F, half_way.y)}};
 }
-
-// --- [ATTITUDES]
-
-struct Warp_attitude {
-    metal::float3x3 turn = metal::float3x3(1.0F);
-    metal::float2x2 settled = metal::float2x2(1.0F);
-    float range = 1.0F;
-
-    auto turned(const metal::float2x2 stretch) const -> metal::float3x3 {
-        const metal::float2x2 bent = stretch * settled;
-        const float side = metal::determinant(bent) < 0.0F ? -1.0F : 1.0F;
-        const float2 first = safe_normalize(bent[0] + side * float2(bent[1].y, -bent[1].x));
-        const float2 heading = metal::all(first == 0.0F) ? float2(1.0F, 0.0F) : first;
-        const float2 upright = side * float2(-heading.y, heading.x);
-        return metal::float3x3(float3(heading.x, -heading.y, 0.0F), float3(-upright.x, upright.y, 0.0F), float3(0.0F, 0.0F, 1.0F)) * turn;
-    }
-
-    [[gnu::always_inline]] auto through(const imaging_warp_lens lens, const float2 pixel, const Warp_place before, const Warp_place after) const -> Warp_attitude {
-        const float3 seen = direction(lens.output, pixel);
-        const float4 taken(lens.turn);
-        const metal::float3x3 turning(rotated(taken, float3(1.0F, 0.0F, 0.0F)), rotated(taken, float3(0.0F, 1.0F, 0.0F)), rotated(taken, float3(0.0F, 0.0F, 1.0F)));
-        const float area = metal::determinant(after.stretch);
-        const metal::float2x2 back(float2(after.stretch[1].y, -after.stretch[0].y), float2(-after.stretch[1].x, after.stretch[0].x));
-        const Warp_attitude passed{turning * turned(before.stretch), back * safe_div(1.0F, area), range * view_depth(lens.output, seen) / view_depth(lens.input, rotated(taken, seen))};
-        return present(seen) && after.coverage > 0.0F ? passed : *this;
-    }
-};
-
-template <size_t Sites>
-struct Warp_walk {
-    metal::array<Warp_point, Sites> sites;
-    Warp_attitude attitude;
-};
 
 // --- [PROJECTIVE_MAPS]
 
