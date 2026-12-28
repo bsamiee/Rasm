@@ -45,14 +45,15 @@ typedef struct metal_surface_properties {
     simd_float2 fuzz_lean;
     simd_float4 metamerism;
     float haze_within;
-    float reserved[3];
+    float reserved;
+    simd_float2 haze_lean;
 } metal_surface_properties;
 
 static_assert(sizeof(metal_surface_properties) == 352U && alignof(metal_surface_properties) == 16U);
 static_assert(__builtin_offsetof(metal_surface_properties, anisotropy) == 72U && __builtin_offsetof(metal_surface_properties, transmission) == 96U);
 static_assert(__builtin_offsetof(metal_surface_properties, coat) == 176U && __builtin_offsetof(metal_surface_properties, emission) == 256U);
 static_assert(__builtin_offsetof(metal_surface_properties, haze_anisotropy) == 88U && __builtin_offsetof(metal_surface_properties, fluorescence_band) == 304U
-              && __builtin_offsetof(metal_surface_properties, metamerism) == 320U);
+              && __builtin_offsetof(metal_surface_properties, metamerism) == 320U && __builtin_offsetof(metal_surface_properties, haze_lean) == 344U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -299,7 +300,8 @@ struct Highlight {
         const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
         const auto matte = [&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); };
         const auto colored = carrying(matte);
-        const auto edged = carrying([&](const thread metal_surface_properties& at) { return metallic(at) * at.conductor_weight + matte(at) * at.haze.a * at.haze_within; });
+        const auto flashing = [&](const thread metal_surface_properties& at) { return matte(at) * at.haze.a * at.haze_within; };
+        const auto edged = carrying([&](const thread metal_surface_properties& at) { return metallic(at) * at.conductor_weight + flashing(at); });
         const float flash = colored.mean(first.haze.a * first.haze_within, second.haze.a * second.haze_within);
         const metal::float2x3 colors(reflectance(first), reflectance(second));
         const metal::float2x3 scattered(first.haze.rgb * first.haze.a, second.haze.rgb * second.haze.a);
@@ -408,6 +410,7 @@ struct Highlight {
             .fuzz_lean = fuzzed.mean(first.fuzz_lean, second.fuzz_lean),
             .metamerism = colored.mean(first.metamerism, second.metamerism),
             .haze_within = safe_div(flash, flash + mirrored.mean(first.haze.a * (1.0F - first.haze_within), second.haze.a * (1.0F - second.haze_within))),
+            .haze_lean = carrying(flashing).mean(first.haze_lean, second.haze_lean),
         };
     };
     return share <= 0.0F ? first : share >= 1.0F ? second : blended();

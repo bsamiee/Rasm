@@ -672,7 +672,11 @@ struct Base {
         return {
             .tint = surface.specular.rgb,
             .buried = kept * body.reflected * float(passage.walked),
-            .flash = {.color = flashed * surface.haze.rgb * (opaque + leaf.reflected + body.reflected), .edge = float3(surface.edge), .axis = float3(0.0F, 0.0F, 1.0F), .index = surface.ior},
+            .flash =
+                {.color = flashed * surface.haze.rgb * (opaque + leaf.reflected + body.reflected),
+                    .edge = float3(surface.edge),
+                    .axis = safe_normalize(float3(surface.haze_lean, metal::sqrt(metal::saturate(1.0F - metal::length_squared(surface.haze_lean))))),
+                    .index = surface.ior},
             .depth = surface.transmission_depth > 0.0F ? medium.extinction() * thickness : tint_depth() * metal::mix(0.5F, 1.0F, walled),
             .indices = metal::select(indices, 1.0F / indices, bool4(within)),
             .conductor = {surface.conductor.rgb, float3(surface.edge)},
