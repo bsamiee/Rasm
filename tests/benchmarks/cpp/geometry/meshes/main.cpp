@@ -20,7 +20,6 @@
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
 #include "data/parameters/vectors.h"
-#include "geometry/meshes/atlas.h"
 #include "geometry/meshes/curvature.h"
 #include "geometry/meshes/drainage.h"
 #include "geometry/meshes/openness.h"
@@ -198,14 +197,13 @@ auto brush_case(benchmark::State& state) -> void {
     constexpr Ground ground{.rise = 0.25F, .wave = 0.1F};
     const std::array solids{ground.solid(cells_of(state))};
     const mesh_openness sky{.toward = {.z = 1.0F}, .spread = 0.5F * std::numbers::pi_v<float>, .reach = 0.0F, .error = 0.02F, .space = mesh_space_raster};
-    const auto look = [&](const Bake& bake, const mesh_window& window, std::vector<float>& received) {
+    const auto look = [&](const Bake& bake, const mesh_window& window, std::span<float> received) {
         const auto places = test::meshes::charted(*bake.charts.atlas, window, *bake.stage.scene);
-        received.resize(std::size_t{window.width} * window.height);
         return mesh_openness_measure(&places, &sky, nullptr, nullptr, nullptr, received.data());
     };
-    std::vector<float> painted;
+    std::vector<float> painted(std::size_t{under.width} * under.height);
     const auto error = [&](const Bake& bake) {
-        std::vector<float> whole;
+        std::vector<float> whole(std::size_t{bake.side} * bake.side);
         verify(state, mesh_status_done, look(bake, bake.whole(), whole));
         return mean(std::views::indices(painted.size()) | std::views::transform([&](std::size_t index) {
             const auto row = under.y + index / under.width;

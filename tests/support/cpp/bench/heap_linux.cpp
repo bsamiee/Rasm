@@ -69,19 +69,19 @@ auto stack_from(std::uintptr_t caller) noexcept -> bench::Call_stack {
 auto interval() noexcept -> std::optional<std::uint64_t> { return Tracing::walking ? std::nullopt : bench::open_interval(); }
 
 extern "C" {
-static auto changed(std::optional<std::uint64_t> began, void* taken, std::size_t released, const void* caller) noexcept -> void {
+static auto changed(std::optional<std::uint64_t> began, void* const taken, std::size_t released, const void* const caller) noexcept -> void {
     std::ranges::for_each(began, [=](std::uint64_t open) noexcept {
         const bench::Saved_errno saved;
         bench::record(open, {.taken = malloc_usable_size(taken), .released = released}, taken == nullptr ? bench::Call_stack{} : stack_from(std::bit_cast<std::uintptr_t>(caller)));
     });
 }
 
-static auto allocated(void* const block [[clang::lifetimebound]], const void* caller) noexcept -> void* {
+static auto allocated(void* const block [[clang::lifetimebound]], const void* const caller) noexcept -> void* {
     changed(interval(), block, 0U, caller);
     return block;
 }
 
-static auto release(void* block) noexcept -> void {
+static auto release(void* const block) noexcept -> void {
     changed(interval(), nullptr, malloc_usable_size(block), nullptr);
     system_free(block);
 }
@@ -115,14 +115,14 @@ auto aligned_alloc(std::size_t alignment, std::size_t size) noexcept -> void* {
     return valid ? allocated(system_memalign(alignment, size), __builtin_return_address(0)) : nullptr;
 }
 
-auto posix_memalign(void** block, std::size_t alignment, std::size_t size) noexcept -> int {
+auto posix_memalign(void** const block, std::size_t alignment, std::size_t size) noexcept -> int {
     const bool valid = alignment >= sizeof(void*) && std::has_single_bit(alignment);
     auto* const made = valid ? allocated(system_memalign(alignment, size), __builtin_return_address(0)) : nullptr;
     std::ranges::fill_n(block, made != nullptr ? 1 : 0, made);
     return made != nullptr ? 0 : valid ? ENOMEM : EINVAL;
 }
 
-auto realloc(void* block, std::size_t size) noexcept -> void* {
+auto realloc(void* const block, std::size_t size) noexcept -> void* {
     const auto began = interval();
     const auto held = malloc_usable_size(block);
     auto* const made = system_realloc(block, size);
@@ -130,15 +130,15 @@ auto realloc(void* block, std::size_t size) noexcept -> void* {
     return made;
 }
 
-auto free(void* block) noexcept -> void { release(block); }
+auto free(void* const block) noexcept -> void { release(block); }
 
-auto free_sized(void* block, std::size_t) noexcept -> void { release(block); }
+auto free_sized(void* const block, std::size_t) noexcept -> void { release(block); }
 
-auto free_aligned_sized(void* block, std::size_t, std::size_t) noexcept -> void { release(block); }
+auto free_aligned_sized(void* const block, std::size_t, std::size_t) noexcept -> void { release(block); }
 
 // --- [CONTENTION]
 
-auto pthread_mutex_lock(pthread_mutex_t* mutex) noexcept -> int {
+auto pthread_mutex_lock(pthread_mutex_t* const mutex) noexcept -> int {
     const int tried = pthread_mutex_trylock(mutex);
     Tracing::contended.fetch_add(tried == EBUSY ? 1U : 0U, std::memory_order_relaxed);
     return tried == EBUSY ? system_mutex_lock(mutex) : tried;
