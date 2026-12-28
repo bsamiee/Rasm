@@ -43,7 +43,10 @@ struct MaterialInspector: View {
                 ForEach(known, id: \.name) { held in Text(verbatim: held.name).tag(String?.some(held.name)) }
             }
             known.first { held in held.name == variant }.map { held in
-                Toggle(isOn: Binding(get: { held.isApproved }, set: { isApproved in commit(.approve(variant: held.name, isApproved)) })) { Text("Approved", bundle: .module) }
+                Toggle(isOn: Binding(get: { held.approvedAt != nil }, set: { approved in commit(.approve(variant: held.name, at: approved ? .now : nil)) })) {
+                    Text("Approved", bundle: .module)
+                    held.approvedAt.map { date in Text(date, format: .dateTime) }
+                }
             }
             HStack {
                 TextField(text: $name) { Text("New variant", bundle: .module) }

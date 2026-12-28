@@ -10,6 +10,8 @@ public struct Design: Equatable, Sendable {
         case copy(String, to: String)
         case move(String, to: String)
         case remove(String)
+
+        public static func approve(variant name: String, at date: Date?) -> Self { .write("variants.\(name).approved", date?.timeIntervalSince1970 ?? 0) }
     }
 
     public struct Picture: Hashable, Sendable {
@@ -99,7 +101,11 @@ extension Design {
         switch edit {
         case .write(let place, let value): try setting(place, to: value, knowing: catalog)
         case .copy(let source, let place): try changed(at: place, knowing: catalog) { _ throws(RenderingError) in try content.setting(stated(at: source), at: place) }
-        case .move(let source, let place): try changed(at: place, knowing: catalog) { _ throws(RenderingError) in try content.setting(nil, at: source)?.setting(stated(at: source), at: place) }
+        case .move(let source, let place):
+            try changed(at: place, knowing: catalog) { _ throws(RenderingError) in
+                try requireOpen(source)
+                return try content.setting(nil, at: source)?.setting(stated(at: source), at: place)
+            }
         case .remove(let place): try changed(at: place, knowing: catalog) { _ throws(RenderingError) in try content.setting(nil, at: place) }
         }
     }
@@ -118,6 +124,10 @@ extension Design {
 extension Design {
     public var variants: [String] { (content["variants"]?.entries ?? [:]).keys.sorted() }
 
+    public func approval(of variant: String) -> Date? {
+        content["variants"]?[variant]?["approved"]?.double.flatMap { seconds in seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil }
+    }
+
     public func keeping(_ changed: Self, asVariant name: String) throws(RenderingError) -> Self {
         try requireOpen("variants.\(name)")
         let edits = changed.changes(from: self).filter { place, _ in !place.hasPrefix("variants") }
@@ -134,7 +144,7 @@ extension Design {
         let steps = place.split(separator: ".")
         let isVariant = steps.count > 1 && steps[0] == "variants" && steps.dropFirst(2).first != "approved"
         try RenderingError.require(
-            !isVariant || content["variants"]?[String(steps[1])]?["approved"] != .bool(true), .approved, at: place,
+            !isVariant || approval(of: String(steps[1])) == nil, .approved, at: place,
             stating: "The variant \(steps[1]) is approved, and takes no edit until that is cleared")
     }
 }

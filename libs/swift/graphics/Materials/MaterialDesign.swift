@@ -23,7 +23,7 @@ internal import Synchronization
 
     public struct Variant: Hashable, Sendable {
         public let name: String
-        public let isApproved: Bool
+        public let approvedAt: Date?
     }
 
     private struct Compiled: Sendable { weak var program: MaterialProgram? }
@@ -75,7 +75,8 @@ internal import Synchronization
             let file = path.isEmpty ? nil : FieldPicture.file(URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).absoluteURL, holds: isColor ? .color : .data)
             return unsafe Image(place: String(cString: image.place), path: path, isColor: isColor, picture: held[path] ?? file)
         }
-        variants = unsafe UnsafeBufferPointer(start: graph.variants, count: graph.variant_count).map { variant in unsafe Variant(name: String(cString: variant.name), isApproved: variant.approved != 0)
+        variants = unsafe UnsafeBufferPointer(start: graph.variants, count: graph.variant_count).map { variant in
+            unsafe Variant(name: String(cString: variant.name), approvedAt: variant.approved > 0 ? Date(timeIntervalSince1970: variant.approved) : nil)
         }
         (self.library, self.directory, self.held) = (library, directory, held)
         unsafe self.handle = handle
@@ -496,7 +497,7 @@ extension MaterialDesign {
         // --- [VARIANTS]
 
         public static func take(variant name: String, at place: String = "") -> Self { Self(place: place, kind: .variant, content: .text(name)) }
-        public static func approve(variant name: String, _ isApproved: Bool = true) -> Self { write("variants.\(name)", ["approved": isApproved]) }
+        public static func approve(variant name: String, at date: Date?) -> Self { write("variants.\(name)", ["approved": date?.timeIntervalSince1970 ?? 0]) }
         public func within(variant name: String) -> Self { Self(place: "variants.\(name).\(place)", kind: kind, content: content) }
 
         // --- [LOWERING]
