@@ -1,7 +1,5 @@
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Globalization;
-using System.Xml;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
@@ -15,6 +13,7 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.FileIO;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Capture;
@@ -106,16 +105,27 @@ public static class Captures {
             }
             select written).Bracket();
 
+    public static IO<Unit> Print(RhinoDoc doc, IterableNE<PageSource> pages, PageText text, string printer, int copies = 1)
+        => (from valid in IO.lift(Fault.Unless(copies > 0, RhinoReason.OutOfRange, copies))
+            from planned in Paged(doc, pages)
+            from present in IO.lift(Fault.Unless(!planned.IsEmpty, RhinoReason.Missing, printer))
+            from settings in planned.MapM(page => page.Decorated(text))
+            from printed in Calls.Accepted(() => ViewCapture.SendToPrinter(printer, [.. settings], copies)).OnMainThread
+            select printed).Bracket();
+
     public static IO<Seq<T>> Each<T>(RhinoDoc doc, PictureSource source, Func<Bitmap, Option<double>, IO<T>> body)
         => source.Shots(doc).Bind(shots => shots.MapM(shot => shot.Bind(taken => body(taken.Bitmap, taken.Density)).Bracket())).Bracket();
 
     private static IO<(FileExtension Extension, Seq<Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>> Items)> Planned(RhinoDoc doc, CaptureOutput output)
         => output switch {
             CaptureOutput.Pdf pdf => IO.pure((FileExtension.Create(".pdf"), Seq(Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
-                PdfSource.Written(doc, pdf, stream))))),
+                from file in Calls.Of(static () => FilePdf.Create()).OnMainThread
+                from added in pdf.Pages.IterM(page => page.Added(doc, file, pdf).OnMainThread)
+                from written in IO.lift(() => file.Write(stream)).OnMainThread
+                select written)))),
             CaptureOutput.Svg svg => Paged(doc, svg.Pages).Map(pages => (FileExtension.Create(".svg"),
                 pages.Map(page => Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
-                    page.Drawn(Drawing, svg.Text).Bind(xml => IO.lift(() => xml.Save(stream))))))),
+                    page.Decorated(svg.Text).Bind(settings => Calls.Of(() => ViewCapture.CaptureToSvg(settings)).OnMainThread).Bind(xml => IO.lift(() => xml.Save(stream))))))),
             CaptureOutput.Pictures pictures =>
                 from encode in IO.lift(pictures.Encoder)
                 from shots in pictures.Sources.MapM(source => source.Shots(doc))
@@ -124,13 +134,6 @@ public static class Captures {
             CaptureOutput.Video video => IO.pure((video.Extension,
                 Seq(Right<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(staged => video.Source.Recorded(doc, staged, video.Settings))))),
         };
-
-    private static IO<XmlDocument> Drawing(ViewCaptureSettings settings)
-        => from drawn in Calls.Of(() => ViewCapture.CaptureToSvg(settings)).OnMainThread
-           from root in IO.lift(() => Conversions.Required(drawn.DocumentElement))
-           from sized in IO.lift(() => Seq((Side: "width", Dots: settings.MediaSize.Width), (Side: "height", Dots: settings.MediaSize.Height)).Iter(side =>
-               root.SetAttribute(side.Side, string.Create(CultureInfo.InvariantCulture, $"{UnitsNet.Length.FromInches(side.Dots / settings.Resolution).DtpPoints.ToDouble()}pt"))))
-           select drawn;
 
     private static IO<Unit> Streamed(Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>> item, FileExtension extension, Stream stream)
         => item.Match(
