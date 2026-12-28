@@ -115,7 +115,7 @@ internal closed record OutputTarget {
             _ => kind.GetType() == GetType(),
         }).IfNone(this);
 
-    private ImageFormat Container
+    private ImageFormat FileFormat
         => this switch {
             Png => ImageFormat.Png,
             Tiff or Layered => ImageFormat.Tiff,
@@ -128,7 +128,7 @@ internal closed record OutputTarget {
             Targa => ImageFormat.Targa,
         };
 
-    public Fin<FileExtension> Extension => FileExtension.From(Container.Extension);
+    public Fin<FileExtension> Extension => FileExtension.From(FileFormat.Extension);
 
     public string Title(CultureInfo culture)
         => this switch {
@@ -146,15 +146,16 @@ internal closed record OutputTarget {
         => Property.Derived(this).Filter(setting => setting.Settable && !s_unlisted.Contains(setting.Key) && setting.Key != this switch {
             Exr { HasLayers: false } => (Key)new Key.Named(nameof(Exr.Mattes)),
             Exr { ExtraLayers: false } => new Key.Named(nameof(Exr.ExtraLayers)),
-            Png or Tiff or Exr or Dng or Layered or Jpeg or Heic or GainMap or Bmp or Targa => new Key.Path([]),
+            GainMap => new Key.Named(nameof(GainMap.Container)),
+            Png or Tiff or Exr or Dng or Layered or Jpeg or Heic or Bmp or Targa => new Key.Path([]),
         });
 
     public Seq<OutputDepth> OfferedDepths
         => this switch {
-            Tiff => Container.Depths.Filter(static depth => depth != OutputDepth.Bit).Strict(),
+            Tiff => FileFormat.Depths.Filter(static depth => depth != OutputDepth.Bit).Strict(),
             Layered => Rasm.Imaging.Files.ImageFile.Document.Depths,
             GainMap => [OutputDepth.UInt16],
-            Png or Exr or Dng or Jpeg or Heic or Bmp or Targa => Container.Depths,
+            Png or Exr or Dng or Jpeg or Heic or Bmp or Targa => FileFormat.Depths,
         };
 
     public OutputDepth BitDepth
