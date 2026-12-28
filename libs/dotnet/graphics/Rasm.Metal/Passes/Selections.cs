@@ -39,7 +39,7 @@ internal static class Selections {
         Picture canvas, Seq<Mask> masks, metal_pixel_alpha alpha, Option<Picture> before = default, ReadOnlyMemory<byte> record = default) {
         Option<Field> selected = masks.Fold(before.Map(static held => Field.Of(Some(held))), (held, mask) => Some(Joined(held, mask, alpha)));
         int half = masks.Count / 2;
-        return selected.Map(field => FieldRecord.Ordered(field.Shown.Record).Count > ShadingTypes.field_steps_limit && half > 0
+        return selected.Map(field => Field.Ordered(field.Shown).Count > ShadingTypes.field_steps_limit && half > 0
             ? Chain(canvas, masks.Skip(half), alpha, Some<Picture>(new Picture.Masked(canvas, masks.Take(half).Strict()) { Before = before }), record)
             : masks.Bind(static mask => Keys(mask.Key)).TraverseM(static key => Fault.Unless(key.Softness is >= 0f and < float.PositiveInfinity, ImagingReason.Range, key)).As()
                 .Bind(_ => new FieldGraph(field) { Added = (Measured(), 1) }.Lowered(record))).IfNone(() => new FieldChain<Picture>(record, default, []));

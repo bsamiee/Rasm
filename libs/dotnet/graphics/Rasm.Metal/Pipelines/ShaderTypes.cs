@@ -242,7 +242,7 @@ public static partial class ShaderTypes {
     internal static Fin<FieldChain<Picture>> Followed(this ProceduralField.DamagedSignal source, PixelExtent extent) {
         ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_glitch>([new() { glitch = source.Parameters() }]).ToArray();
         return Populations.Followed(new FieldGraph { Extent = new Vector2(extent.Width, extent.Height), Time = (float)source.Blocks.Time }, source.Blocks,
-            FieldRecord.Offset(static (ref Glitch held) => ref held.blocks)).Lowered(record);
+            Field.Offset(static (ref Glitch held) => ref held.blocks)).Lowered(record);
     }
 
     private static Glitch Parameters(this ProceduralField.DamagedSignal source)

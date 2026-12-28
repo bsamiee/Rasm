@@ -232,8 +232,8 @@ internal static class Starfields {
         Starfield sky = field.Settings;
         PointScatter stars = field.Stars.Elements;
         FieldGraph places = field.Stars.Clusters.Fold(
-            Populations.Followed(new FieldGraph { Time = (float)stars.Time }, stars, FieldRecord.Offset(static (ref effect_star_field held) => ref held.stars)),
-            static (graph, clusters) => Populations.Followed(graph, clusters.Places, FieldRecord.Offset(static (ref effect_star_field held) => ref held.clusters)));
+            Populations.Followed(new FieldGraph { Time = (float)stars.Time }, stars, Field.Offset(static (ref effect_star_field held) => ref held.stars)),
+            static (graph, clusters) => Populations.Followed(graph, clusters.Places, Field.Offset(static (ref effect_star_field held) => ref held.clusters)));
         Field gas = sky.Nebula.Drawn(stars.Seed.Use(3u), sky.Placement, extent);
         return places with {
             Controls = places.Controls

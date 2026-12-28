@@ -24,41 +24,13 @@ public closed record FieldPart(int Offset) {
     [Description("Numbers of a type side by side that follow a field, at every place or once for the whole")]
     public sealed record Following(int Offset, Field Field, Type Number, int Lanes, bool Once) : FieldPart(Offset);
 
-    [Description("Record whose four numbers this one reads")]
-    public sealed record Reading(int Offset, FieldRecord Record) : FieldPart(Offset);
+    [Description("Field whose four numbers the record reads")]
+    public sealed record Reading(int Offset, Field Field) : FieldPart(Offset);
 
     [Description("Picture or volume it reads. None is the picture under what the field is drawn for")]
     public sealed record Showing(int Offset, Option<Picture> Picture) : FieldPart(Offset);
 
     public sealed record Listing(int Offset, ReadOnlyMemory<byte> Rows, int Count) : FieldPart(Offset);
-}
-
-[Description("A field as its kernel reads it: a record, and what members of it take from elsewhere")]
-public sealed class FieldRecord {
-    internal FieldRecord(Type type, ReadOnlyMemory<byte> bytes, Seq<FieldPart> parts) => (Type, Bytes, Parts) = (type, bytes, parts);
-
-    public Type Type { get; }
-    public ReadOnlyMemory<byte> Bytes { get; }
-    public Seq<FieldPart> Parts { get; }
-
-    [Description("Bytes before a member in its record")]
-    public static int Offset<TRecord, TMember>(FieldMember<TRecord, TMember> member) where TRecord : unmanaged where TMember : unmanaged {
-        TRecord record = default;
-        return (int)Unsafe.ByteOffset(ref Unsafe.As<TRecord, byte>(ref record), ref Unsafe.As<TMember, byte>(ref member(ref record)));
-    }
-
-    [Description("Records with all they read, each once and after what it reads itself")]
-    public static Seq<FieldRecord> Ordered(params Seq<FieldRecord> records) {
-        return records.Fold(Seq<FieldRecord>(), Visited);
-
-        static Seq<FieldRecord> Visited(Seq<FieldRecord> held, FieldRecord record)
-            => held.Exists(one => ReferenceEquals(one, record)) ? held
-                : record.Parts.Choose(static part => part switch {
-                    FieldPart.Following { Field.Record: var followed } => Some(followed),
-                    FieldPart.Reading { Record: var read } => Some(read),
-                    FieldPart.Showing or FieldPart.Listing => None,
-                }).Fold(held, Visited).Add(record);
-    }
 }
 
 // --- [FIELDS]
@@ -68,9 +40,17 @@ public sealed class FieldRecord {
 public class Field {
     private const float NearestLight = 1f / 1024f;
 
-    private protected Field(FieldRecord record, FieldLane lane) => (Record, Lane) = (record, lane);
+    private protected Field(Type record, ReadOnlyMemory<byte> bytes, Seq<FieldPart> parts, FieldLane lane) => (Source, Record, Bytes, Parts, Lane) = (this, record, bytes, parts, lane);
 
-    public FieldRecord Record { get; }
+    private Field(Field held, FieldLane lane) => (Source, Record, Bytes, Parts, Lane) = (held.Source, held.Record, held.Bytes, held.Parts, lane);
+
+    [Description("Field that made the record, which stands for it wherever other numbers of it are read")]
+    public Field Source { get; }
+
+    [Description("Type of the record a kernel reads")]
+    public Type Record { get; }
+    public ReadOnlyMemory<byte> Bytes { get; }
+    public Seq<FieldPart> Parts { get; }
     public FieldLane Lane { get; }
 
     [Description("Curve the numbers go through")]
@@ -113,32 +93,32 @@ public class Field {
 
     // --- [NUMBERS]
 
-    public Field X => new(Worked.Record, FieldLane.X);
+    public Field X => new(Worked, FieldLane.X);
 
     [Description("Rank of a noise, the share of the area below its level. Share of a way, what the figures of a shape carry, and the kind of a piece")]
-    public Field Y => new(Worked.Record, FieldLane.Y);
+    public Field Y => new(Worked, FieldLane.Y);
 
     [Description("Phase of a noise and width of a shape")]
-    public Field Z => new(Worked.Record, FieldLane.Z);
+    public Field Z => new(Worked, FieldLane.Z);
 
     [Description("Alpha of a color, the draw of a noise and the share of a pixel a shape covers")]
-    public Field W => new(Worked.Record, FieldLane.W);
+    public Field W => new(Worked, FieldLane.W);
 
     [Description("All four numbers side by side")]
-    public Field Each => new(Worked.Record, FieldLane.Each);
+    public Field Each => new(Worked, FieldLane.Each);
 
-    public Field Luminance => new(Worked.Record, FieldLane.Luminance);
+    public Field Luminance => new(Worked, FieldLane.Luminance);
 
     [Description("This field as a record of its own that holds what it shows, for a reader of all four numbers")]
     public Field Shown => field ??= Lane is FieldLane.Each && Response.IsNone ? this : Of(new field_value()).Following(static (ref field_value held) => ref held.value, this);
 
     [Description("One number of it, which of a color is its light")]
-    internal Field Single => Lane is FieldLane.Each ? new(Record, FieldLane.Luminance) { Response = Response } : this;
+    internal Field Single => Lane is FieldLane.Each ? new(this, FieldLane.Luminance) { Response = Response } : this;
 
     private Field Worked => Response.IsNone ? this : Shown;
 
     private Option<Vector4> Plain
-        => Record.Type == typeof(field_value) && Record.Parts.IsEmpty && Lane is FieldLane.Each && Response.IsNone ? Some(MemoryMarshal.Read<field_value>(Record.Bytes.Span).value) : None;
+        => Record == typeof(field_value) && Parts.IsEmpty && Lane is FieldLane.Each && Response.IsNone ? Some(MemoryMarshal.Read<field_value>(Bytes.Span).value) : None;
 
     // --- [RESPONSES]
 
@@ -184,7 +164,7 @@ public class Field {
            let over = ramp.Over.ToSeq().Bind(color => Seq(colors[^1] with { At = 1d }, new Knot<Vector4>(1d, Light(color))))
            select new Response<Vector4>((under + colors + over).Strict()) { Blend = ResponseBlend.Linear };
 
-    private static Field Answered(Field read, Response<Vector4> response) => new(read.Record, read.Lane) { Response = Some(response) };
+    private static Field Answered(Field read, Response<Vector4> response) => new(read, read.Lane) { Response = Some(response) };
 
     private static Response<Vector4> Vectors<T>(Response<T> response, Func<T, Vector4> lanes) where T : notnull
         => new(response.Knots.Map(knot => new Knot<Vector4>(knot.At, lanes(knot.Value))).Strict()) { Blend = response.Blend, Measure = response.Measure };
@@ -251,9 +231,9 @@ public class Field {
             RecordField<field_combination> started = Of(new field_combination {
                 operation = operation, first_lane = (field_lane)left.Lane, second_lane = (field_lane)right.Lane, mask_lane = (field_lane)mask.Map(static read => read.Lane).IfNone(FieldLane.X),
                 other = plain.IfNone(Vector4.Zero), share = share, softness = softness,
-            }).Reading(static (ref field_combination joined) => ref joined.first, left.Record);
-            RecordField<field_combination> both = plain.IsSome ? started : started.Reading(static (ref field_combination joined) => ref joined.second, right.Record);
-            return mask.Fold(both, static (joined, read) => joined.Reading(static (ref field_combination combination) => ref combination.mask, read.Record));
+            }).Reading(static (ref field_combination joined) => ref joined.first, left.Source);
+            RecordField<field_combination> both = plain.IsSome ? started : started.Reading(static (ref field_combination joined) => ref joined.second, right.Source);
+            return mask.Fold(both, static (joined, read) => joined.Reading(static (ref field_combination combination) => ref combination.mask, read.Source));
         }
     }
 
@@ -264,7 +244,28 @@ public class Field {
 
     [Description("Pictures it shows, itself or through a field it reads")]
     public Seq<Picture> Pictures
-        => FieldRecord.Ordered(Record).Bind(static step => step.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Picture : None)).Distinct().Strict();
+        => Ordered(this).Bind(static step => step.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Picture : None)).Distinct().Strict();
+
+    // --- [ORDER]
+
+    [Description("Bytes before a member in its record")]
+    public static int Offset<TRecord, TMember>(FieldMember<TRecord, TMember> member) where TRecord : unmanaged where TMember : unmanaged {
+        TRecord record = default;
+        return (int)Unsafe.ByteOffset(ref Unsafe.As<TRecord, byte>(ref record), ref Unsafe.As<TMember, byte>(ref member(ref record)));
+    }
+
+    [Description("Sources of fields and of all they read, each once and after what it reads itself")]
+    public static Seq<Field> Ordered(params Seq<Field> fields) {
+        return fields.Fold(Seq<Field>(), Visited);
+
+        static Seq<Field> Visited(Seq<Field> held, Field field)
+            => held.Exists(one => ReferenceEquals(one, field.Source)) ? held
+                : field.Parts.Choose(static part => part switch {
+                    FieldPart.Following { Field: var followed } => Some(followed),
+                    FieldPart.Reading { Field: var read } => Some(read),
+                    FieldPart.Showing or FieldPart.Listing => None,
+                }).Fold(held, Visited).Add(field.Source);
+    }
 }
 
 [Description("A field by its record, whose members can follow other fields, read them, show a picture or hold rows")]
@@ -272,29 +273,26 @@ public sealed class RecordField<TRecord> : Field where TRecord : unmanaged {
     private readonly TRecord _record;
 
     internal RecordField(TRecord record, Seq<FieldPart> parts)
-        : base(new FieldRecord(typeof(TRecord), MemoryMarshal.AsBytes(new ReadOnlySpan<TRecord>(in record)).ToArray(), parts),
-            record is field_value or field_picture or field_combination ? FieldLane.Each : FieldLane.X) => _record = record;
+        : base(typeof(TRecord), MemoryMarshal.AsBytes(new ReadOnlySpan<TRecord>(in record)).ToArray(), parts, record is field_value or field_picture or field_combination ? FieldLane.Each : FieldLane.X) => _record = record;
 
     [Description("The field with numbers of its record following another, at every place or once for the whole. One number alone follows the light of a color")]
     public RecordField<TRecord> Following<TNumber>(FieldMember<TRecord, TNumber> member, Field field, bool once = false) where TNumber : unmanaged {
         int lanes = Unsafe.SizeOf<TNumber>() / sizeof(float);
-        return With(new FieldPart.Following(FieldRecord.Offset(member), lanes is 1 ? field.Single : field,
+        return With(new FieldPart.Following(Offset(member), lanes is 1 ? field.Single : field,
             typeof(TNumber) == typeof(uint) || typeof(TNumber) == typeof(int) ? typeof(TNumber) : typeof(float), lanes, once));
     }
 
     public RecordField<TRecord> Reading(FieldMember<TRecord, uint> member, Field field)
-        => Reading(member, (field is { Lane: FieldLane.X, Response.IsNone: true } ? field : field.Shown).Record);
-
-    internal RecordField<TRecord> Reading(FieldMember<TRecord, uint> member, FieldRecord record) => With(new FieldPart.Reading(FieldRecord.Offset(member), record));
+        => With(new FieldPart.Reading(Offset(member), field is { Lane: FieldLane.X, Response.IsNone: true } ? field : field.Shown));
 
     public RecordField<TRecord> Showing<TSlot>(FieldMember<TRecord, TSlot> member, Option<Picture> picture) where TSlot : unmanaged
-        => With(new FieldPart.Showing(FieldRecord.Offset(member), picture));
+        => With(new FieldPart.Showing(Offset(member), picture));
 
     public RecordField<TRecord> Listing<TRows, TRow>(FieldMember<TRecord, TRows> member, params ReadOnlySpan<TRow> rows) where TRows : unmanaged where TRow : unmanaged
-        => With(new FieldPart.Listing(FieldRecord.Offset(member), MemoryMarshal.AsBytes(rows).ToArray(), rows.Length));
+        => With(new FieldPart.Listing(Offset(member), MemoryMarshal.AsBytes(rows).ToArray(), rows.Length));
 
     [Description("The field with its own record changed")]
-    public RecordField<TRecord> With(Func<TRecord, TRecord> change) => new(change(_record), Record.Parts);
+    public RecordField<TRecord> With(Func<TRecord, TRecord> change) => new(change(_record), Parts);
 
-    private RecordField<TRecord> With(FieldPart part) => new(_record, Record.Parts.Add(part));
+    private RecordField<TRecord> With(FieldPart part) => new(_record, Parts.Add(part));
 }

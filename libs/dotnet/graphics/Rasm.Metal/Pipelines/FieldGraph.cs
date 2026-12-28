@@ -38,7 +38,7 @@ internal sealed record FieldControl(Field Field, int Offset, int Lanes) {
     internal parameter_scalar Scalar { get; init; }
 
     internal static FieldControl Of<TRecord, TNumber>(FieldMember<TRecord, TNumber> member, Field field) where TRecord : unmanaged where TNumber : unmanaged
-        => new(field, FieldRecord.Offset(member), Unsafe.SizeOf<TNumber>() / sizeof(float));
+        => new(field, Field.Offset(member), Unsafe.SizeOf<TNumber>() / sizeof(float));
 }
 
 [Description("Fields a caller reads itself, by their numbers from 1, and fields that numbers of its record follow")]
@@ -66,8 +66,8 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
     private unsafe Fin<FieldChain<Picture>> Chained(ReadOnlyMemory<byte> record) {
         List<object> held = [];
         List<Picture> sources = [];
-        Seq<FieldRecord> results = Results.Map(static field => field.Shown.Record).Strict();
-        List<FieldRecord> fields = [.. FieldRecord.Ordered(results + Controls.Map(static control => control.Field.Record))];
+        Seq<Field> results = Results.Map(static field => field.Shown).Strict();
+        List<Field> fields = [.. Field.Ordered(results + Controls.Map(static control => control.Field))];
         byte[] answered = Pinned(record.Span);
         field_graph graph = new() {
             fields = Rows(toSeq(fields).Map(Node)), field_count = (nuint)fields.Count,
@@ -88,11 +88,11 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
         return Fault.Unless(lowered.refusal is field_refusal.none, MetalReason.Invalid, (lowered.refusal, lowered.field, lowered.reason, lowered.entry, lowered.part))
             .Map(_ => new FieldChain<Picture>(answered, chain, toSeq(slots).Map(slot => sources[(int)(nint)slot.texture - 1]).Strict()));
 
-        uint Number(FieldRecord field) => (uint)fields.IndexOf(field) + 1u;
+        uint Number(Field field) => (uint)fields.IndexOf(field.Source) + 1u;
 
-        field_node Node(FieldRecord field) {
+        field_node Node(Field field) {
             byte[] bytes = Pinned(field.Bytes.Span);
-            Linked<FieldPart.Reading>().Iter(read => MemoryMarshal.Write(bytes.AsSpan(read.Offset), Number(read.Record)));
+            Linked<FieldPart.Reading>().Iter(read => MemoryMarshal.Write(bytes.AsSpan(read.Offset), Number(read.Field)));
             Linked<FieldPart.Showing>().Iter(shown => shown.Picture.Iter(picture => {
                 sources.Add(picture);
                 MemoryMarshal.Write(bytes.AsSpan(shown.Offset), (nint)sources.Count);
@@ -106,7 +106,7 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
                 Scalar = part.Number == typeof(uint) ? parameter_scalar.uint32 : part.Number == typeof(int) ? parameter_scalar.int32 : parameter_scalar.float32,
             }).Map(Control).Strict();
             return new() {
-                type = (uint)(s_kinds.TryGetValue(field.Type, out field_kind kind) ? kind : field_kind.added), record = Address(bytes), controls = Rows(controls), control_count = (uint)controls.Count,
+                type = (uint)(s_kinds.TryGetValue(field.Record, out field_kind kind) ? kind : field_kind.added), record = Address(bytes), controls = Rows(controls), control_count = (uint)controls.Count,
             };
 
             Seq<TPart> Linked<TPart>() where TPart : FieldPart => field.Parts.Choose(static part => part is TPart linked ? Some(linked) : None);
@@ -114,7 +114,7 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
 
         field_control Control(FieldControl control)
             => new() {
-                field = Number(control.Field.Record), lane = control is { Lanes: 1, Field.Lane: FieldLane.Each } ? field_lane.x : (field_lane)control.Field.Lane,
+                field = Number(control.Field), lane = control is { Lanes: 1, Field.Lane: FieldLane.Each } ? field_lane.x : (field_lane)control.Field.Lane,
                 reach = control.Reach, offset = (uint)control.Offset, lanes = (uint)control.Lanes, scalar = control.Scalar,
                 response = control.Field.Response.Map(curve => new field_response {
                     blend = curve.Blend.Map(smooth: field_blend.smooth, linear: field_blend.linear, step: field_blend.step, pigment: field_blend.pigment, perceptual: field_blend.perceptual),
@@ -197,7 +197,7 @@ internal static class FollowedNumbers {
     extension(FieldGraph graph) {
         [Description("The graph with a number of a record that varies with a picture")]
         internal FieldGraph Following<TRecord>(VaryingNumber number, FieldMember<TRecord, float> member, int start = 0, field_reach reach = field_reach.texel) where TRecord : unmanaged
-            => number.Followed.Fold(graph, (held, follows) => held with { Controls = held.Controls.Add(FieldControl.Of(member, follows) with { Offset = start + FieldRecord.Offset(member), Reach = reach }) });
+            => number.Followed.Fold(graph, (held, follows) => held with { Controls = held.Controls.Add(FieldControl.Of(member, follows) with { Offset = start + Field.Offset(member), Reach = reach }) });
     }
 
     extension<TSource>(BoundRecord<TSource> record) where TSource : notnull {
@@ -205,6 +205,6 @@ internal static class FollowedNumbers {
         internal Fin<BoundRecord<TSource>> Following<TRecord>(VaryingNumber number, Func<Picture, TSource> source, FieldMember<TRecord, float> member, FieldMember<TRecord, uint> start)
             where TRecord : unmanaged
             => number.Followed.IsNone ? record : new FieldGraph().Following(number, member).Lowered(record.Bytes)
-                .Map(chain => chain.Behind(record.Handles, source, Some(FieldRecord.Offset(start))));
+                .Map(chain => chain.Behind(record.Handles, source, Some(Field.Offset(start))));
     }
 }
