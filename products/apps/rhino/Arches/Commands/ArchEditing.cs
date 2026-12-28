@@ -15,7 +15,6 @@ using Rasm.Geometry.Statics;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -147,9 +146,9 @@ internal static class ArchEditing {
                }).Ask(doc))
                from changed in moved.ObjectTransform.Filter(static transform => !transform.IsIdentity).Traverse(transform =>
                    from accepted in GumballFrames.Resolve(doc, subjects, placement)
-                   from placed in Commits.Commit(doc, name, ObjectEdits.Transform(doc,
+                   from placed in WallOpening.Following(doc, name, ObjectEdits.Transform(doc,
                        new ObjectTarget.Serials(accepted.Subjects.Choose(static subject => subject.RuntimeSerial)), transform,
-                       deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)), new Redraw.AllViews())
+                       deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)))
                    select placed).As()
                select unit;
     }

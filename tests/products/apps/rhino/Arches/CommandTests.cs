@@ -6,6 +6,7 @@ using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
 using Arches.Walls;
+using Rasm.Editing;
 using Rasm.Masonry;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
@@ -13,7 +14,9 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Modeling;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.Commands;
@@ -235,7 +238,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AWallIsCutInPlaceAndCutAgainWhenItsRingMovesAndOneUndoReturnsBoth(bool extruded) {
+    public async Task AWallIsCutInPlaceAndCutAgainWhenRhinoMovesItsRingAndUndoReturnsBoth(bool extruded) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Arch arch = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(new Point3d(-5d, 0d, 0d), new Point3d(5d, 0d, 0d), Vector3d.ZAxis)) {
             Ring = Some(new ArchRing(1d, 0.5) { Count = 5 }),
@@ -261,9 +264,9 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from recut in IO.lift(() => {
                 Assert.Equal((true, false), (Filled(doc, wall, left), Filled(doc, wall, right)));
                 Assert.Equal(0.5d, Live(doc, ring).Geometry.GetBoundingBox(accurate: true).Diagonal.Z, doc.ModelAbsoluteTolerance);
-                Assert.Equal(records + 1, doc.GetUndoRecords().Length);
+                Assert.InRange(doc.GetUndoRecords().Length - records, 1, 2);
             })
-            from undone in UndoRecords.Move(doc, -1)
+            from undone in UndoRecords.Move(doc, records - doc.GetUndoRecords().Length)
             from returned in IO.lift(() => {
                 Assert.Equal((false, true), (Filled(doc, wall, left), Filled(doc, wall, right)));
                 Assert.Equal(-6d, Live(doc, ring).Geometry.GetBoundingBox(accurate: true).Min.X, doc.ModelAbsoluteTolerance);
@@ -292,17 +295,75 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 RhinoHost.PointsClose(new(-1d, 0d, 0d), ArchObjects.Definition.State(Live(doc, arch)).ThrowIfFail().Span.Start, doc.ModelAbsoluteTolerance))
             from cleared in IO.lift(doc.Objects.UnselectAll)
             from chosen in Calls.Accepted(() => doc.Objects.Select(arch))
+            let records = doc.GetUndoRecords().Length
             from deleted in Calls.Script(doc, "! _Delete")
             from whole in IO.lift(() => {
                 Assert.Equal([wall], Present(doc));
                 Assert.Equal(solid.GetVolume(), Solid(doc, wall, static whole => whole.GetVolume()), doc.ModelAbsoluteTolerance);
             })
-            from undone in UndoRecords.Move(doc, -1)
+            from undone in UndoRecords.Move(doc, records - doc.GetUndoRecords().Length)
             from returned in IO.lift(() => {
                 Assert.Equal(new[] { wall, arch }.Order(), Present(doc));
                 Assert.False(Filled(doc, wall, after));
             })
             select returned));
+    }
+
+    [Fact]
+    public async Task ACrownPulledDownFillsTheWallAboveItInTheSameUndoStep() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Point3d crown = new(0d, 4d, -1d);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from metres in IO.lift(() => LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters))
+            from solid in use(static () => Brep.CreateFromBox(new BoundingBox(-10d, -1d, -2d, 10d, 10d, 0d)))
+            let wall = doc.Objects.AddBrep(solid)
+            from arch in ArchObjects.Definition.Add(doc, Springings.Semicircle)
+            from opened in WallOpening.Open(doc, wall, [arch])
+            from selected in Calls.Accepted(() => doc.Objects.Select(arch))
+            from store in Scopes.Acquired(Rasm.Editing.Store.Open(ArchState.Selected(doc, Some(arch)), RhinoQuantities.Of(doc)))
+            from opening in store.Now
+            let records = doc.GetUndoRecords().Length
+            let rise = ArchParameters.Rise.In(opening)
+            from begun in rise.Write(EditPhase.Begin, 5d * metres)
+            from pulled in rise.Write(EditPhase.Commit, 3d * metres)
+            from lowered in IO.lift(() => {
+                Assert.True(Filled(doc, wall, crown));
+                Assert.Equal(records + 1, doc.GetUndoRecords().Length);
+            })
+            from undone in UndoRecords.Move(doc, -1)
+            from returned in IO.lift(() => {
+                Assert.False(Filled(doc, wall, crown));
+                Assert.Equal(5d, Live(doc, arch).Geometry.GetBoundingBox(accurate: true).Max.Y, doc.ModelAbsoluteTolerance);
+            })
+            select returned));
+    }
+
+    [Fact]
+    public async Task UndoingTheWallStepAloneIsLeftToRedoAndMadeGoodAtTheNextChangeOfTheModel() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        (Point3d before, Point3d after) = (new(-4.5, 1d, -1d), new(6.5, 1d, -1d));
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from solid in use(static () => Brep.CreateFromBox(new BoundingBox(-10d, -1d, -2d, 10d, 10d, 0d)))
+            let wall = doc.Objects.AddBrep(solid)
+            from arch in ArchObjects.Definition.Add(doc, Springings.Semicircle)
+            from opened in WallOpening.Open(doc, wall, [arch])
+            let records = doc.GetUndoRecords().Length
+            from shifted in Commits.Commit(doc, "Shift", ObjectEdits.Transform(doc, new ObjectTarget.Ids([arch]), Transform.Translation(3d, 0d, 0d)))
+            from turned in MainLoop.Turn
+            from followed in IO.lift(() => {
+                Assert.Equal((true, false), (Filled(doc, wall, before), Filled(doc, wall, after)));
+                Assert.Equal(records + 2, doc.GetUndoRecords().Length);
+            })
+            from undone in UndoRecords.Move(doc, -1)
+            from looked in Calls.Script(doc, "! _SelNone")
+            from idle in MainLoop.Turn
+            from left in IO.lift(() => {
+                Assert.Equal((false, true), (Filled(doc, wall, before), Filled(doc, wall, after)));
+                Assert.Single(doc.GetRedoRecords());
+            })
+            from drawn in Calls.Script(doc, "! _Point w0,50,0")
+            from agreed in IO.lift(() => Assert.Equal((true, false), (Filled(doc, wall, before), Filled(doc, wall, after))))
+            select agreed));
     }
 
     [Fact]

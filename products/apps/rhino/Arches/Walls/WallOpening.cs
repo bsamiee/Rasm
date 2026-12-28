@@ -121,10 +121,12 @@ internal static class WallOpening {
 
     public static IO<Unit> Update(RhinoDoc doc, Seq<Guid> walls, bool again = false)
         => Commits.Commit(doc, "Wall opening",
+            from prior in WallChanges.In(doc).ValueIO
             from present in IO.lift(() => walls.Distinct().Choose(id => Live(doc, id)).Strict())
             from claimed in present.IterM(wall => Claimed(doc, wall))
             from followed in Followed(doc, present)
             from cut in present.IterM(wall => Recut(doc, wall, again))
+            from settled in WallChanges.In(doc).SwapIO(_ => prior.Settled(walls))
             select unit, new Redraw.Silent()).OnMainThread;
 
     private static IO<Unit> Linked(RhinoDoc doc, RhinoObject owner, Func<Seq<Guid>, Seq<Guid>> change)
@@ -195,29 +197,44 @@ internal static class WallOpening {
 
     // --- [FOLLOWING]
 
+    public static IO<T> Following<T>(RhinoDoc doc, string name, IO<T> edit, bool echo = false)
+        => Commits.Commit(doc, name,
+            from value in edit
+            from settled in Settled(doc)
+            select value, new Redraw.AllViews(Deferred: true), echo);
+
     public static IO<Unit> Follow(RhinoDoc doc) {
-        uint serial = doc.RuntimeSerialNumber;
-        return from touched in atomIO(HashSet<Guid>())
-               from marked in (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc)).Subscribe(args =>
-                   ignore(Optional(args.TheObject).Filter(found => !doc.UndoActive && !doc.RedoActive && !found.IsInstanceDefinitionGeometry)
-                       .Bind(Touched).Iter(ids => ignore(touched.Swap(held => held.TryAddRange(ids))))))
-               let settled = from walls in IO.lift(() => touched.Value)
-                             from updated in when(!walls.IsEmpty, Update(doc, toSeq(walls))
-                                 | @catch(static error => error.IsExpected && !error.IsCancellation,
-                                     static error => Notice.Tell($"The wall keeps its last opening. {error.Message}"))).As()
-                             from cleared in touched.SwapIO(static _ => HashSet<Guid>())
-                             select unit
-               from following in (DocumentEvents.UndoRedone.In(doc).Choose(static args => Conversions.Present(args.IsBeforeEndRecording, unit))
-                   + HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
-                       .Choose(args => Conversions.Present(args.DocumentRuntimeSerialNumber == serial && !doc.UndoRecordingIsActive, unit)))
-                   .Within(_ => settled)
+        Atom<WallChanges> changes = WallChanges.In(doc);
+        return from standing in ObjectTarget.All.Every(Walls).In(doc)
+               from opened in changes.SwapMaybeIO(held => held.Reverted(standing.Filter(static wall => CutWall.Of(wall).IsSome).Map(static wall => wall.Id).Strict()))
+               from shaped in (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectUndeleted.In(doc)).Subscribe(change =>
+                   ignore(Optional(change.TheObject).Filter(static found => !found.IsInstanceDefinitionGeometry)
+                       .Iter(found => Mark(WallsOf(found), doc.UndoActive || doc.RedoActive))))
+               from styled in DocumentEvents.AttributesChanged.In(doc).Subscribe(change =>
+                   ignore(Conversions.Present(!change.RhinoObject.IsInstanceDefinitionGeometry, WallsOf(change.RhinoObject)).Filter(static walls => !walls.IsEmpty)
+                       .Iter(walls => Mark(walls, doc.UndoActive || doc.RedoActive || doc.GetRedoRecords().Length > 0))))
+               from ended in RhinoCommands.Events.In(doc)
+                   .Choose(static notice => Conversions.Present(notice.Result.IsSome && notice.Stack.ForAll(notice.Command.Id.Equals), unit)).Within(_ => Settled(doc))
+               from idle in HostEvent.Of(changes).PerTurn().Within(_ => IO.lift(Command.InCommand).Bind(busy => busy ? unitIO : Settled(doc)))
                select unit;
+
+        void Mark(Seq<Guid> walls, bool reverted) => ignore(changes.SwapMaybe(held => reverted ? held.Reverted(walls) : held.Changed(walls)));
     }
 
-    private static Option<Seq<Guid>> Touched(RhinoObject found)
-        => !found.Geometry.HasUserData ? None
-            : ArchObjects.Definition.Codec.Read(found.Geometry).ToOption().Flatten().Map(static arch => arch.Walls).Filter(static walls => !walls.IsEmpty)
-                || CutWall.Of(found).Map(_ => Seq(found.Id));
+    private static IO<Unit> Settled(RhinoDoc doc)
+        => from held in WallChanges.In(doc).ValueIO
+           let walls = toSeq(held.Touched)
+           from settled in walls.IsEmpty ? unitIO : Settled(doc, walls) >> WallChanges.In(doc).SwapIO(_ => held.Settled(walls)).Map(unit)
+           select settled;
+
+    private static IO<Unit> Settled(RhinoDoc doc, Seq<Guid> walls)
+        => Update(doc, walls) | @catch(static error => error.IsExpected && !error.IsCancellation, error => walls is [_]
+            ? Notice.Tell($"The wall keeps its last opening. {error.Message}") : walls.IterM(wall => Settled(doc, [wall])));
+
+    private static Seq<Guid> WallsOf(RhinoObject found)
+        => !found.Geometry.HasUserData ? []
+            : ArchObjects.Definition.Codec.Read(found.Geometry).ToOption().Flatten().Map(static arch => arch.Walls).IfNone([])
+                + CutWall.Of(found).Map(_ => found.Id).ToSeq();
 
     // --- [EDITS]
 
