@@ -2,7 +2,7 @@
 
 from functools import partial
 
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 from rasm.testing.bench import BenchmarkFixture, counted, traced
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

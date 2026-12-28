@@ -19,7 +19,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.creation import acquire_object
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.units import length_scale
+from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.groups.functions import node_group

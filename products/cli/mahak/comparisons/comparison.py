@@ -24,7 +24,7 @@ from rasm.rasters.files.images import write_codes
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

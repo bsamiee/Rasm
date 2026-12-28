@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import Error, Ok
 
-from rasm.datablocks.animation.actions import animation_data, slot_action
+from rasm.datablocks.animation.curves import animation_data, slot_action
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome
 from rasm.records.transactions import commit

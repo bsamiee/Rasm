@@ -24,7 +24,7 @@ from rasm.mahak.subjects.captures import Provenance, Route
 from rasm.mahak.subjects.designs import Design
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

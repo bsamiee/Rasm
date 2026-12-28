@@ -14,8 +14,8 @@ import msgspec
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
 from rasm.mahak.judging.responses import Usage
-from rasm.records.enums import FieldEnum
 from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

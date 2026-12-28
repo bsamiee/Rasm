@@ -32,7 +32,7 @@ from rasm.typography.metrics import VerticalMetrics
 lazy from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 lazy from rasm.records.files import atomic_write, read_bytes, RecordFile
 lazy from rasm.records.hashes import content_hash, file_hash
-lazy from rasm.records.traversal import reachable
+lazy from rasm.records.iterables import reachable
 lazy from rasm.typography import approvals, checks, fontspector
 lazy from rasm.typography.approvals import ShapingTests
 lazy from rasm.typography.builds import Build, built

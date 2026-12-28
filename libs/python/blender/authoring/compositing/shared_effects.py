@@ -28,7 +28,7 @@ from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 from rasm.records.trees import Node
 from rasm.render.compositor_effects import COLOR_INPUT, Enabled
 from rasm.render.sets.locks import ENTRY_LOCKS

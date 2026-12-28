@@ -4,8 +4,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from functools import partial
 from itertools import starmap
 
-from rasm.records.mappings import grouped
-from rasm.records.traversal import reachable
+from rasm.records.iterables import grouped, reachable
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

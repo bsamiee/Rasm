@@ -13,7 +13,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
-from rasm.datablocks.rna.units import length_scale
+from rasm.datablocks.rna.values import length_scale
 from rasm.materials.designs.baking import active_design, designed_material, MaterialDesign
 from rasm.materials.designs.nodes import ControlSocket, OutputNode, StageNode
 from rasm.materials.designs.trees import DesignTree, new_design_tree

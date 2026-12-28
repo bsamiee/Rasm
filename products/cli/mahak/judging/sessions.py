@@ -22,7 +22,7 @@ from rasm.mahak.views.shots import CROP, WHOLE
 from rasm.rasters.files.images import write_codes
 from rasm.records.faults import completed, Outcome
 from rasm.records.hashes import content_hash
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

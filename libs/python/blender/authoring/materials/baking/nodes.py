@@ -18,7 +18,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import struct_at
-from rasm.datablocks.rna.units import length_scale
+from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.positions import evaluate_as_rendered, SurfaceDomain

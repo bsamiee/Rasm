@@ -38,7 +38,7 @@ from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
 from rasm.records.faults import combined, completed, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

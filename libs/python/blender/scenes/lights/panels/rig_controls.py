@@ -29,7 +29,7 @@ from rasm.addons.settings.presets import Preset
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.objects.selection import active_object
+from rasm.datablocks.ids.scopes import active_object
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write

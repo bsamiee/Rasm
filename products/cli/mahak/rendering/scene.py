@@ -34,7 +34,7 @@ from rasm.nodes.trees.editing import emptied
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
 from rasm.rasters.files.buffers import by_rows
 from rasm.records.faults import Outcome
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.programs import Raster, Tile

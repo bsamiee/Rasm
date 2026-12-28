@@ -17,9 +17,8 @@ from rasm.blend_files.interchange.usd import UsdHookFactory
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator, operator_idname, OperatorFunction, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.limits import storable_text
 from rasm.datablocks.rna.structs import rna_definition
-from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.values import storable_text, Value
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, completed, Fault, Faults, Outcome, Reason
 from rasm.records.transactions import commit, unwrap

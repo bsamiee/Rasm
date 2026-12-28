@@ -19,7 +19,7 @@ from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.units import length_scale
+from rasm.datablocks.rna.values import length_scale
 from rasm.materials.forming.chains import insert_node, remove_node, surface_nodes, surface_socket
 from rasm.materials.forming.placement import displace, place_processes, rain_on, update_processes, vary_by_object
 from rasm.materials.forming.processes import Process, summary

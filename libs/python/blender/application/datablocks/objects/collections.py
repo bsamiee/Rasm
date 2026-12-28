@@ -19,8 +19,8 @@ from rasm.datablocks.rna.structs import BpyStruct, is_collection, RnaOwner
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.iterables import reachable
 from rasm.records.transactions import commit
-from rasm.records.traversal import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

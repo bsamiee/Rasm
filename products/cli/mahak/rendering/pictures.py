@@ -30,7 +30,7 @@ from rasm.mahak.views.windows import placed
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, read_bytes
 from rasm.records.hashes import content_hash
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

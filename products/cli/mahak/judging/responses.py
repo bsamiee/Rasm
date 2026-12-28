@@ -8,7 +8,7 @@ import msgspec
 from rasm.mahak.comparisons.pairs import Position
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, scaled, Severity
 from rasm.mahak.views.frames import Frame
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

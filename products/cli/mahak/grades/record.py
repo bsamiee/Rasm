@@ -18,7 +18,7 @@ from rasm.mahak.views.coverage import listed
 from rasm.mahak.views.frames import Side
 from rasm.records.faults import Outcome
 from rasm.records.files import RecordFile
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

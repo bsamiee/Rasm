@@ -11,8 +11,7 @@ import msgspec
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.ids.scopes import Scenes
-from rasm.datablocks.objects.selection import scope_objects
+from rasm.datablocks.ids.scopes import Scenes, scope_objects
 from rasm.datablocks.rna.writes import write
 from rasm.materials.surfaces.closures import bsdf
 from rasm.materials.surfaces.outputs import install_surface
@@ -21,9 +20,9 @@ from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.trees.editing import emptied
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import NonNegative, Unit
+from rasm.records.iterables import reachable
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
