@@ -456,9 +456,9 @@ struct Sight {
     float down;
     float blur;
 
-    auto footprint(const imaging_display_face face, const imaging_display_viewing view) const -> Footprint {
-        const float2 sharp = step * view.photosite;
-        return {point + 0.5F * float2(face.size), metal::sqrt(sharp * sharp + blur * blur)};
+    auto footprint(const float2 size, const float photosite) const -> Footprint {
+        const float2 sharp = step * photosite;
+        return {point + 0.5F * size, metal::sqrt(sharp * sharp + blur * blur)};
     }
 
     auto upright() const -> float { return metal::saturate(metal::dot(toward, normal)); }
@@ -638,7 +638,7 @@ struct Raster {
     [[gnu::always_inline]] auto light(const imaging_display_viewing view, const Sight sight, const Read landed_at, const Older older, const float3 glow, const Masked mask) const -> float3 {
         const auto screen = &display->screen;
         const float2 size = screen->face.size;
-        const Footprint seen = sight.footprint(screen->face, view);
+        const Footprint seen = sight.footprint(size, view.photosite);
         const float height = metal::max(seen.extent.y, FLT_EPSILON * size.y);
         const float lines = float(display->beam.lines.count);
         const uint passes = imaging_raster_fields(display->beam.lines);
@@ -698,7 +698,7 @@ template <typename Display, typename Masked, typename Read, typename Zones>
     const bool indexed = screen->layout.indexed != 0U;
     const float2 size = screen->face.size;
     const float2 tile = float2(1.0F, screen->layout.aspect) * screen->pitch;
-    const Footprint seen = sight.footprint(screen->face, view);
+    const Footprint seen = sight.footprint(size, view.photosite);
     const float upright = sight.upright();
     const float washed = cells->wash * (1.0F - upright * upright);
     const imaging_display_backlight backlight = cells->backlight;

@@ -77,7 +77,7 @@ struct Separation {
     template <typename Tones>
     auto stacked(const Tones tones) const -> float3 {
         const float cover = covered(tones);
-        const Printed_light light = fold(Steps<imaging_plate_limit_count>(job.count), Laid_inks{}, [&](const uint index, const Laid_inks held) {
+        const Printed_light light = fold(Steps<imaging_plate_limit_count>(job.count), Laid_inks{}, [&](const uint index, const Laid_inks& held) __attribute__((always_inline)) {
             const device imaging_print_plate& plate = job.plates[index];
             const float2 laid = film(index, tone(index, tones, cover));
             const Laid_ink ink = laid_ink(plate, solved_ink(inks, index), held.near, laid.x, laid.y);
@@ -329,10 +329,10 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> inks [[texture(1)]], const device imaging_print_process& process [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint combination = position.y * output.get_width() + position.x;
-    const auto over = [&](const uint index, const Laid_inks held) {
+    const auto over = [&](const uint index, const Laid_inks& held) __attribute__((always_inline)) {
         const device imaging_print_plate& plate = print_plates(process)[index];
         const bool printed = index < 32U && ((combination >> index) & 1U) != 0U;
-        const auto laid = [&] {
+        const auto laid = [&]() __attribute__((always_inline)) {
             const Laid_ink ink = laid_ink(plate, solved_ink(inks, index), held.near, 1.0F - plate.press.land, 1.0F);
             return Laid_inks{ink_over(held.light, ink, ink, 0.0F), ink.wet};
         };
