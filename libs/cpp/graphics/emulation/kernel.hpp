@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 #include "image.hpp"
@@ -40,7 +41,7 @@ struct Threads {
 };
 
 struct Kernel {
-    const char* name;
+    std::string_view name;
     bool grouped;
     std::array<std::uint32_t, 3U> group;
     void (*run)(const Bindings& bindings, const Threads& threads);
@@ -48,7 +49,7 @@ struct Kernel {
 };
 
 struct Registration {
-    Registration(const char* name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, const Threads& threads));
+    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, const Threads& threads));
 
     Registration(Registration&&) = delete;
 
@@ -57,10 +58,10 @@ struct Registration {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto kernel_named(std::string_view name) -> const Kernel*;
+auto kernel_named(std::string_view name) -> std::optional<const Kernel&>;
 
-[[nodiscard]] auto run(const Kernel& kernel, const Bindings& bindings) -> bool;
+auto run(const Kernel& kernel, const Bindings& bindings) -> bool;
 
-[[nodiscard]] auto dispatch(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers = 0U) -> bool;
+auto dispatch(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers = 0U) -> bool;
 
 }

@@ -260,8 +260,8 @@ extern "C" auto surface_form(const surface* held, const surface_window* window, 
                 .buffers = {&caliper, &count, asked.data(), values},
                 .grid = {window->columns, window->rows, 1U}
             };
-            return graphics::emulation::dispatch(*graphics::emulation::kernel_named("print_texels"), bindings) ? std::expected<void, std::string>{}
-                                                                                                               : std::unexpected{std::string{"the texels of the print were not read"}};
+            const auto kernel = graphics::emulation::kernel_named("print_texels");
+            return kernel && graphics::emulation::dispatch(*kernel, bindings) ? std::expected<void, std::string>{} : std::unexpected{std::string{"the texels of the print were not read"}};
         });
     });
 }
