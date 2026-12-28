@@ -1,6 +1,6 @@
 """A comparison before anything is drawn: what stands beside a subject, and what is left to draw of both."""
 
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 import copy
 from functools import partial
 from itertools import chain, starmap
@@ -46,9 +46,8 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
             return await (await machine()).abind(lambda renderer: renderer.drawn(drawing, windows))
 
         def kept(drawn: tuple[Evidence, ...], /) -> Outcome[Comparison]:
-            made = grouped(zip((side for side, _ in self.drawings), drawn, strict=True))
-            sides = {side: Evidence.joined(made[side]) if side in made else self.captured[side] for side in self.described}
-            return self.comparison.assembled(sides).bind(Comparison.exposed).map(Comparison.measured).bind(Comparison.written)
+            made = zip((side for side, _ in self.drawings), drawn, strict=True)
+            return self.comparison.assembled(both(self.captured, made)).bind(Comparison.exposed).map(Comparison.measured).bind(Comparison.written)
 
         evidence = completed(await gathered(*starmap(shown, self.drawings.values())))
         return await to_thread.run_sync(evidence.bind, kept)
@@ -61,6 +60,12 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def both(captured: Mapping[Side, Evidence], made: Iterable[tuple[Side, Evidence]], /) -> Mapping[Side, Evidence]:
+    """Stands the pictures of a captured side beside those of one made of pieces, the candidate first."""
+    sides = {**captured, **{side: Evidence.joined(pieces) for side, pieces in grouped(made).items()}}
+    return {side: sides[side] for side in Side if side in sides}
 
 
 def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], selection: Selection, /, *, study: str, home: Path, reference: str | None = None) -> Outcome[Prepared]:
@@ -83,9 +88,9 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
         views, opposite = tuple(view for view in medium.views if view in (selection.view or View)), tuple(frame for evidence in captured.values() for frame, _ in evidence.frames)
 
         def windows(side: Side, name: str, drawing: Drawing, piece: tuple[int, int], /) -> Iterator[Window]:
-            both = (drawing, *(other for own, held in surfaces.items() if own is not side for other in held.values()))
-            spans = tuple(zip(*(own.bounds for own in both if own.bounds is not None), strict=True))
-            bounds, texel = (min(spans[0]), min(spans[1])) if spans else None, max(own.texel for own in both) if len(both) > 1 else 0.0
+            shown = (drawing, *(other for own, held in surfaces.items() if own is not side for other in held.values()))
+            spans = tuple(zip(*(own.bounds for own in shown if own.bounds is not None), strict=True))
+            bounds, texel = (min(spans[0]), min(spans[1])) if spans else None, max(own.texel for own in shown) if len(shown) > 1 else 0.0
             asked = planned(side, views, selection.seed, lights=lights, bounds=bounds, texel=texel, thickness=crossed, pixels=selection.pixels, opposite=opposite, piece=piece)
             for window in asked:
                 follows = named(drawing.name, drawing_code(), window)
@@ -93,7 +98,7 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
                 yield copy.replace(window, frames=tuple(frames))
 
         drawings = {(side, name): (own, tuple(windows(side, name, own, (at, len(held))))) for side, held in surfaces.items() for at, (name, own) in enumerate(held.items())}
-        foreseen = grouped(
+        foreseen = (
             (side, Evidence(frames=tuple((frame, Path()) for window in shown for frame in window.frames), identity=own.name, provenance=own.provenance)) for (side, _), (own, shown) in drawings.items()
         )
         stages = (stage for item in subjects.values() if isinstance(item.source, Design) for stage in item.source.document.stages)
@@ -133,7 +138,7 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
             anchor=own.anchor,
             missing=own.missing,
         )
-        return comparison.assembled({side: captured[side] if side in captured else Evidence.joined(foreseen[side]) for side in subjects}).map(known)
+        return comparison.assembled(both(captured, foreseen)).map(known)
 
     def opposed(beside: Mapping[Side, Subject], /) -> Outcome[Prepared]:
         """Goes on in the medium of both sides, which one can state for the other."""
@@ -150,7 +155,11 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
                 return Error(Fault.of(Reason.INVALID, subject.name, f"It is a {medium} and its reference a {others[0]}"))
 
     near = copy.replace(catalog, medium=subject.medium, width=subject.width or catalog.width)
-    if reference is None and not subject.reference:
-        return opposed({})
-    other = near.subject(reference) if reference is not None else copy.replace(near, folder=subject.folder).subject(subject.reference).map_error(partial(owned, subject.name))
+    match reference, subject.reference:
+        case str(word), _:
+            other = near.subject(word)
+        case _, "":
+            return opposed({})
+        case _, own:
+            other = copy.replace(near, folder=subject.folder).subject(own).map_error(partial(owned, subject.name))
     return other.bind(lambda held: opposed({Side.REFERENCE: held}))

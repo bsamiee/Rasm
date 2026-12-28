@@ -70,9 +70,8 @@ class Catalog(Lookup, frozen=True, kw_only=True):
 
     def listed(self, place: Place, /) -> tuple[Outcome[Subject], ...]:
         """Recognizes a folder with a list or a manifest in it, or a file that is no picture."""
-        alone = place.path.is_file() and not pictures(place.files)
-        files = place.files if alone else tuple(filter(Path.is_file, (place.path / name for name in (LIST, MANIFEST))))
-        return self.entries(read_bytes(files[0]), copy.replace(place, path=files[0])) if files else ()
+        documents = (path for path in (place.path, place.path / LIST, place.path / MANIFEST) if path.is_file() and not pictures((path,)))
+        return next((self.entries(read_bytes(path), copy.replace(place, path=path)) for path in documents), ())
 
     def nested(self, place: Place, /) -> tuple[Outcome[Subject], ...]:
         """Takes a folder nothing else recognizes for the lists in it, else for the only folder in it, else for the documents below it."""

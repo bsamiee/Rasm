@@ -150,7 +150,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     @property
     def lacking(self) -> tuple[str, ...]:
         """What it needs before a judge can complete a grade of it."""
-        least, apart = FEWEST if self.real_reference else CONTESTS, ", unless each shows a piece of its own, as `#pieces` behind a folder says" if len(self.beside) > self.independent else ""
+        (least, _), apart = self.claim, ", unless each shows a piece of its own, as `#pieces` behind a folder says" if len(self.beside) > self.independent else ""
         few = (f"{self.independent} of the {least} independent samples a claim takes{apart}",) if self.pairs and self.anchor is None and self.independent < least else ()
         shown = self.coverage.lacking if Side.REFERENCE in self.origins else ("something real or made to stand beside, as `--reference` names it",)
         return (*shown, *few, *filter(None, (self.missing,)), *self.omitted)
@@ -164,6 +164,11 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     def real_reference(self) -> bool:
         """Whether the reference is the real thing, straight off an instrument."""
         return self.opposite.route.recorded
+
+    @property
+    def claim(self) -> tuple[int, int]:
+        """The fewest independent samples a claim takes, and the most test pairs that are shown for it."""
+        return (FEWEST, TRIALS) if self.real_reference else (CONTESTS, CONTESTS)
 
     @cached_property
     def views(self) -> tuple[tuple[Frame, ...], ...]:
@@ -228,7 +233,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         shuffled = sorted(mixed(draw, distinct), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP)
         samples = tuple(tuple(frame.specimen for frame in side) for side in zip(*shuffled, strict=True))
         ranked = sorted((max(side[:at].count(side[at]) for side in samples), at) for at in range(len(shuffled)))
-        chosen = tuple(shuffled[at] for rank, at in ranked if alone or not rank)[: TRIALS if real else CONTESTS]
+        chosen = tuple(shuffled[at] for rank, at in ranked if alone or not rank)[: self.claim[1]]
         tests = tuple(both if draw.integers(2) else both[::-1] for both in starmap(partial(Pair.both, Role.TEST), chosen))
 
         photographs = tuple((view[-1],) for view in self.views if real and alone and view[-1].channel is None)
