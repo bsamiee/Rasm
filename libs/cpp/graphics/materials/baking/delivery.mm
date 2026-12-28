@@ -110,7 +110,7 @@ auto Delivery::write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> 
     settings.words = reduction;
     const auto samples = reduction * reduction;
     const auto step = stages.side / reduction;
-    const id<MTLBuffer> partials = samples > material_reduction_texels ? stages.scratch_buffer("reduced area " + std::to_string(reduction), sizeof(Material_area) * step * step) : nil;
+    const id<MTLBuffer> partials = samples > material_reduction_texels ? stages.scratch_buffer("reduced area " + std::to_string(reduction), sizeof(Reduced_area) * step * step) : nil;
     std::ranges::for_each(std::views::indices((samples + material_reduction_texels - 1U) / material_reduction_texels), [&](std::uint32_t index) {
         auto window = settings;
         window.word = index * material_reduction_texels;
@@ -202,7 +202,8 @@ auto Delivery::padded(const Output& output) -> std::optional<Padded_output> {
         Output formed = output;
         formed.base = whole.first;
         formed.planes = output.planes | std::views::transform([&](const Plane& plane) { return blank(plane, target(plane.texture.pixelFormat)); }) | std::ranges::to<std::vector>();
-        const Plane coverage{*stages.program->library, {.texture = (__bridge void*)target(MTLPixelFormatR32Float), .lanes = {{.property = material_property_coverage}}}};
+        Plane coverage{*stages.program->library, {.texture = (__bridge void*)target(MTLPixelFormatR32Float), .lanes = {{.property = material_property_coverage}}}};
+        coverage.lanes.formed = 1U;
         formed.planes.push_back(coverage);
         const auto below = inner.end().y;
         const std::array borders{

@@ -114,7 +114,7 @@ static inline auto surface_steps(const metal::texture2d<float, metal::access::re
             const auto delta = [&](const uint2 neighbor, const float sign) {
                 const float4 sample = positions.read(neighbor);
                 const float3 offset = sample.xyz - point.xyz;
-                const bool joined = metal::any(offset != 0.0F) && sample.w > 0.0F && present(sample) && connected(neighbor);
+                const bool joined = metal::any(offset != 0.0F) && sample.w != 0.0F && present(sample) && connected(neighbor);
                 return joined ? float4(sign * offset, sign) : float4(0.0F);
             };
             const uint2 next = pixel + axis;
@@ -123,7 +123,7 @@ static inline auto surface_steps(const metal::texture2d<float, metal::access::re
         };
         return {point.xyz, step(uint2(1U, 0U)).xyz, step(uint2(0U, 1U)).xyz};
     };
-    return point.w > 0.0F && present(point) ? sampled() : Surface_location{};
+    return point.w != 0.0F && present(point) ? sampled() : Surface_location{};
 }
 
 namespace shading {

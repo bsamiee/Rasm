@@ -37,8 +37,10 @@ typedef struct material_placement {
 
 typedef struct material_domain {
     material_placement placement;
-    void* _Nullable positions MEANING("Texture of points in meters with coverage in alpha, null for a plane");
-    void* _Nullable charts MEANING("Integer texture naming the chart of each texel, null where all texels join");
+    void* _Nullable positions MEANING(
+        "Texture of points in meters with coverage in alpha, null for a plane. Past the border of a chart it can hold the point the surface goes on at with an alpha below 0. That texel is formed too "
+        "and reports a coverage of 0, so both sides of a seam agree near and far");
+    void* _Nullable charts MEANING("Integer texture naming the chart of each texel and of those it goes on in, null where all texels join");
     void* _Nullable slots MEANING("Integer texture naming the material of each texel, so several programs share one texture of positions. Null forms every covered texel");
     uint32_t width;
     uint32_t height;
