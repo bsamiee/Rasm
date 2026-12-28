@@ -12,7 +12,7 @@ namespace Rasm.Metal.Frames;
 public sealed record FrameTextures(IMTLTexture Read, IMTLTexture Write, FrozenDictionary<GuideRole, IMTLTexture> Guides) {
     public Option<UInt128> Content { get; init; }
     public Option<Rectangle> Region { get; init; }
-    public GpuPace Pace { get; init; } = GpuPace.Default;
+    public GpuPace Pace { get; init; } = GpuPace.Shared;
     public FrozenDictionary<GuideRole, UInt128> GuideContents { get; init; } = FrozenDictionary<GuideRole, UInt128>.Empty;
 
     internal bool Writable(IMTLDevice device)

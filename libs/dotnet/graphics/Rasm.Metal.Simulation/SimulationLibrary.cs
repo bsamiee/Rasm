@@ -24,7 +24,7 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
     // --- [OPENING]
 
     public static IO<SimulationLibrary> Open(IMTLDevice device, Option<GpuPace> pace = default, params Seq<string> shaderLibraries)
-        => IO.lift(() => Opened(device, pace.IfNone(GpuPace.Default), shaderLibraries))
+        => IO.lift(() => Opened(device, pace.IfNone(GpuPace.Shared), shaderLibraries))
             .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error);
 
     private static Fin<SimulationLibrary> Opened(IMTLDevice device, GpuPace pace, Seq<string> paths) {

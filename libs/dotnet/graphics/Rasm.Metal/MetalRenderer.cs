@@ -156,7 +156,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         };
 
     private IO<CommandStream> Opened(Option<GpuPace> pace = default)
-        => IO.lift(() => Retained().Bind(_ => Try.lift(() => Started(pace.IfNone(GpuPace.Default))).Run().MapFail(error => {
+        => IO.lift(() => Retained().Bind(_ => Try.lift(() => Started(pace.IfNone(GpuPace.Shared))).Run().MapFail(error => {
             ignore(ReleaseStream());
             return error;
         })));

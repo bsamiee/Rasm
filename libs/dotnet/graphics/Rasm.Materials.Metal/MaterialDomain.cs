@@ -50,5 +50,5 @@ public sealed record MaterialBaking(material_placement Placement) {
     public UnitsNet.Length Feather { get; init; }
     public MaterialGiven Given { get; init; } = new();
     public MaterialPasses Passes { get; init; } = new();
-    public GpuPace Pace { get; init; } = GpuPace.Default;
+    public GpuPace Pace { get; init; } = GpuPace.Shared;
 }

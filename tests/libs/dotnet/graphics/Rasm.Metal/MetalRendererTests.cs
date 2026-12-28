@@ -226,7 +226,7 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
         MetalRenderer renderer = MetalRenderer.For(host.Device).Run();
 
-        Assert.Equal(Paced(GpuPace.Unrested), Paced(GpuPace.Validated(NodaTime.Duration.FromNanoseconds(1), 1d).ThrowIfFail()));
+        Assert.Equal(Paced(GpuPace.Frame), Paced(GpuPace.Validated(NodaTime.Duration.FromNanoseconds(1), 1d).ThrowIfFail()));
 
         Vector4[] Paced(GpuPace pace) {
             using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.RGBA32Float, usage);
