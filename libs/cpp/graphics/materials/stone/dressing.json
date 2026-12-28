@@ -12,7 +12,7 @@
         "wire_sawn": { "base": "disc_sawn", "source": "An estimate", "blades": ["wire_saw"], "bruising": 0.6 },
         "flamed": {
             "source": "studies/evidence/masonry/stone.md, flamed_relief: bumps 9 to 13 mm apart, 0.35 mm high and 0.68 mm from lowest to highest on granite, 0.14 mm in deviation, shared here by the burst and by crystals of 3 mm. Bruising is an estimate",
-            "breaking": { "amplitude": 0.0001, "wavelength": 0.012, "hurst": 0.8, "ductility": 0.2 },
+            "breaking": { "amplitude": 0.0001, "wavelength": 0.007, "hurst": 0.8, "ductility": 0.2 },
             "depth": 0.002,
             "splitting": 0.12,
             "bruising": 1.2,
@@ -21,8 +21,8 @@
         },
         "split": {
             "base": "flamed",
-            "source": "studies/evidence/masonry/stone.md, rockfaced_blocks and split_relief: 4 mm RMS once the bulge of the block is taken off, 80 mm from wave to wave, exponent 0.76, and a root mean square slope of 0.35 up close. Depth clears that relief",
-            "breaking": { "amplitude": 0.004, "wavelength": 0.12, "hurst": 0.76, "ductility": 0.1 },
+            "source": "studies/evidence/masonry/stone.md, rockfaced_blocks and split_relief: 4 mm RMS once the bulge of the block is taken off, an exponent of 0.76 and heights that differ by 1.8, 4.5 and 5.9 mm at 8, 32 and 64 mm, and a root mean square slope of 0.35 up close. Depth clears that relief",
+            "breaking": { "amplitude": 0.004, "wavelength": 0.065, "hurst": 0.76, "ductility": 0.1 },
             "depth": 0.012,
             "splitting": 0.35,
             "bruising": 0.6,
@@ -38,8 +38,8 @@
             "place": { "share": 1.0 },
             "seed": 6
         },
-        "fine_bush_hammered": { "base": "bush_hammered", "blows": [{ "share": 2.0, "size": 0.0038, "least": 1.0, "depth": 0.21, "spread": 0.5, "easing": 1.0, "ridge": 5e-5, "seed": 6 }] },
-        "coarse_bush_hammered": { "base": "bush_hammered", "blows": [{ "share": 2.0, "size": 0.0089, "least": 1.0, "depth": 0.18, "spread": 0.5, "easing": 1.0, "ridge": 5e-5, "seed": 6 }] },
+        "fine_bush_hammered": { "base": "bush_hammered", "blows": { "[0]": { "size": 0.0038, "depth": 0.21 } } },
+        "coarse_bush_hammered": { "base": "bush_hammered", "blows": { "[0]": { "size": 0.0089, "depth": 0.18 } } },
         "pointed": {
             "base": "bush_hammered",
             "source": "studies/evidence/masonry/stone.md, point_marks: pits 12.5 to 25 mm apart by the rule of the trade, 6 to 13 mm left standing. A point set upright shatters granite, so crystals part as in a split face",
