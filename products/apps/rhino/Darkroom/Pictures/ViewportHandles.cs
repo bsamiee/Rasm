@@ -328,7 +328,7 @@ internal static class ViewportHandles {
                 CompareSide.Model => Wording.Write(culture, "Pill.Model"),
                 CompareSide.Channel channel => CompareControls.ChannelName(channel.Source, culture).IfNone(() => Wording.Write(culture, "Pill.Model")),
             };
-            return new PictureDivider(sheet, Keyed<FrameKey.Line>().Of(static key => key.Across)) { Labels = (name, side) }.In(workspace);
+            return sheet.Divider(workspace, Keyed<FrameKey.Line>().Of(static key => key.Across), (name, side));
         }
 
         Widget Light(FrameKey.Light light) {
@@ -357,11 +357,8 @@ internal static class ViewportHandles {
         UnitRect bounds = tool.Ratio.Area(camera.Pixels).IfNone(UnitRect.Unit);
         Bound<UnitRect> crop = workspace.Of(Property.Of(static (Workspace state) => state.View.Region)
             .Mapped(value => value.IfNone(bounds), static value => Some(value)));
-        return new PictureCrop(camera.Sheet, tool.Ratio is FrameRatio.Whole ? Bound.ReadOnly(crop.Key, crop.Name, bounds) : crop) {
-            Pixels = new Vector2(camera.Pixels.Width, camera.Pixels.Height),
-            Proportion = tool.Ratio.Aspect,
-            Guides = tool.SafeFrames ? SafeAreas(workspace.Document, camera.Pixels) : [],
-        };
+        return camera.Sheet.Crop(tool.Ratio is FrameRatio.Whole ? Bound.ReadOnly(crop.Key, crop.Name, bounds) : crop, new Vector2(camera.Pixels.Width, camera.Pixels.Height),
+            tool.Ratio.Aspect, tool.SafeFrames ? SafeAreas(workspace.Document, camera.Pixels) : []);
     }
 
     private static Seq<UnitRect> SafeAreas(RhinoDoc doc, System.Drawing.Size pixels) {

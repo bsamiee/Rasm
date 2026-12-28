@@ -33,8 +33,8 @@ internal static class CompareControls {
         Seq<Row<Workspace>> channels = present.Choose(channel =>
             ChannelName(channel, culture).Map(label => Sided(label, new CompareSide.Channel(channel))));
         Seq<(string Label, FrameKey Key)> axes = [
-            ("Compare.LeftRight", compare.By is FrameKey.Line vertical && PictureDivider.IsVertical(vertical.Across) ? vertical : new FrameKey.Line(new UnitLine(UnitPoint.Bottom, UnitPoint.Top))),
-            ("Compare.TopBottom", compare.By is FrameKey.Line horizontal && !PictureDivider.IsVertical(horizontal.Across)
+            ("Compare.LeftRight", compare.By is FrameKey.Line vertical && vertical.Across.IsUpright ? vertical : new FrameKey.Line(new UnitLine(UnitPoint.Bottom, UnitPoint.Top))),
+            ("Compare.TopBottom", compare.By is FrameKey.Line horizontal && !horizontal.Across.IsUpright
                 ? horizontal : new FrameKey.Line(new UnitLine(UnitPoint.Leading, UnitPoint.Trailing))),
             ("Pill.Light", compare.By is FrameKey.Light ? compare.By : new FrameKey.Light()),
             .. workspace.Picture.Frame.Bind(static frame => frame.DepthRange)

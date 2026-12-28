@@ -102,11 +102,7 @@ internal static class CoverageControls {
     }
 
     internal static Widget Distances(GradedFrame frame, Bound<(UnitsNet.Length Near, UnitsNet.Length Far)> span, Func<UnitsNet.Length, bool, string> label)
-        => new DepthSpan(frame.Camera, span) {
-            Names = (Wording.Write(LocalText.Culture, "Part.Near"), Wording.Write(LocalText.Culture, "Part.Far")),
-            Label = label,
-            Farthest = frame.DepthRange.Map(static range => range.Far),
-        };
+        => frame.Camera.Depths(span, (Wording.Write(LocalText.Culture, "Part.Near"), Wording.Write(LocalText.Culture, "Part.Far")), label, frame.DepthRange.Map(static range => range.Far));
 
     internal static double StopsAt(float light) => double.Clamp(Metering.Stops(light), LightStops.Low.At, LightStops.High.At);
 }

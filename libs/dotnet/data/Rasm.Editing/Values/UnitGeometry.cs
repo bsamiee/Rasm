@@ -28,6 +28,8 @@ public readonly record struct UnitPoint(Fraction X, Fraction Y) : IInterpolated<
 }
 
 public readonly record struct UnitLine(UnitPoint From, UnitPoint To) : IInterpolated<UnitLine> {
+    public bool IsUpright => float.Abs(To.Vector.Y - From.Vector.Y) >= float.Abs(To.Vector.X - From.Vector.X);
+
     public UnitPoint At(Fraction at) => From.Interpolate(To, at);
 
     public Option<UnitLine> Toward(UnitLine to, float progress)
