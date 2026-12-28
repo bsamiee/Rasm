@@ -35,7 +35,7 @@ One store owns every trigger and account state change, views call it and provide
 - Opening the menu reads accounts due on the 3-minute schedule. Inactive accounts follow the menu schedule after it closes
 - Each account keeps its earliest current window reset after its last attempt
 - Missed resets are due when the account can read again, even after a failed active store read
-- Relay retries a timeout, a reply without rate limits or a Codex internal error after 3 minutes. A second consecutive failure dims the reading and moves retries to the 30-minute interval. An earlier window reset can bring the next retry forward after the 3-minute rest
+- Relay retries a timeout, a reply without rate limits or a Codex internal error after 3 minutes. A second consecutive failure moves retries to the 30-minute interval. An earlier window reset can bring the next retry forward after the 3-minute rest
 - Scheduled reads run while a display is awake and the network is reachable, and one read of due accounts follows once both hold again
 - Relay queues stale readings first in each batch, reads up to 2 accounts at a time and stops each saved account's `codex app-server` after its read
 - Store watches compare the login before taking a turn and skip Relay's own file writes
@@ -68,7 +68,7 @@ Claude stores are Claude Code config directories, each with an account file and 
 - Usage reads starting on a token expiring within 10 minutes run under a 180-second limit, every other read under 60 seconds
 - Cancel and quit signal a running usage read only while its token expires over 10 minutes out, and a canceled queued read starts no `claude`
 - `limits` rows are the usage endpoint reply or Claude Code's snapshot under 60 seconds old, and a reply without `limits` means the fetch failed
-- Print-mode runs fill a missing account entry from Claude Code's profile fetch
+- When Claude Code fills a missing account entry during a usage read, Relay uses that same report after matching the account and organization
 - Switches read their stores once under lock, and run usage once and retry only for a store missing its account entry
 - Reads finding no login or a blanked one beside an account entry repeat under Claude Code's locks before they count
 - Keychain items trust `/usr/bin/security` alone, reads and writes go through the `security` CLI, never Security framework calls
@@ -176,7 +176,7 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Active accounts show a status dot at the threshold in `usage.alert` (0.95)
 - Tool tip and accessibility value of the status item name the active account with the highest current use, or what needs attention
 - Check All Usage Now (Command-R) and a pull on the cards read usage whatever its age
-- Gauges dim after a failed usage read, a timeout or a reply without rate limits after its second in a row
+- A failed usage read marks the previous reading stale immediately. Only a successful read makes usage current again
 - Stale readings stay dim after relaunch and show the age of the last successful read
 - After a failed check, the card shows the cause and any scheduled retry time, then shows progress during the next check
 - Current windows past their reset display Reset and an empty meter. Previous readings keep their last value and never block a current window
