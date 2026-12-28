@@ -392,14 +392,11 @@ inline auto material_finish::worked(const Surface_state held, const Dual<2> wave
     const float removed = held.surface.conductor.a > 0.0F ? (1.0F - contact.intact) * metal::min(held.oxide, 1.0F - held.surface.conductor.a) : 0.0F;
     const float4 conductor = held.surface.conductor + float4(0.0F, 0.0F, 0.0F, removed);
     const float reflected = held.surface.conductor_weight * (conductor.a > 0.0F ? 1.0F - abrasion.loss * (1.0F - contact.untouched.value) : 1.0F);
-    const auto surface = with<&metal_surface_properties::roughness,
+    const auto surface = hazed(with<&metal_surface_properties::roughness,
         &metal_surface_properties::anisotropy,
-        &metal_surface_properties::haze,
-        &metal_surface_properties::haze_spread,
-        &metal_surface_properties::haze_crossing,
         &metal_surface_properties::conductor,
         &metal_surface_properties::conductor_weight,
-        &metal_surface_properties::film_weight>(held.surface, smooth, float2(0.0F), haze, haze_spread, 0.0F, conductor, reflected, held.surface.film_weight * contact.intact);
+        &metal_surface_properties::film_weight>(held.surface, smooth, float2(0.0F), conductor, reflected, held.surface.film_weight * contact.intact), haze, haze_spread);
     const auto crossed = [&] {
         const float share = safe_div(contact.area.y, contact.area.x + contact.area.y);
         const auto pass = [&](const float3 spread, const float area) { return roughened(surface, machined.spread + safe_div(spread, float3(area)), at); };

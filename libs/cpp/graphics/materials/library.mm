@@ -286,7 +286,7 @@ auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, M
            && pixel_type(texture.pixelFormat) == value && value != MTLDataTypeNone && (texture.usage == MTLTextureUsageUnknown || (texture.usage & usage) == usage);
 }
 
-auto Library::rows(id<MTLTexture> _Nullable texture, std::uint32_t mask, MTLTextureUsage usage) const -> bool {
+auto Library::rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool {
     return texture == nil
                ? mask == 0U
                : mask != 0U && std::bit_width(mask) <= material_texel_rows && accepts(texture, usage, MTLDataTypeFloat, MTLTextureType2DArray)
@@ -468,8 +468,7 @@ auto Library::controls(const Record_definition& stage, std::span<const material_
         case material_field_kind_property:
             return field.lane < lanes(field.property);
         case material_field_kind_identity:
-            return field.property == material_property_element || field.property == material_property_constituent || field.property == material_property_part
-                   || field.property == material_property_region;
+            return material_property_is_identity(field.property);
         case material_field_kind_cavity:
         case material_field_kind_curvature:
             return field.radius > 0.0F && field.lane < sizeof(packed_float4) / sizeof(float);

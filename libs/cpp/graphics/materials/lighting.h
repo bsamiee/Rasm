@@ -1,9 +1,9 @@
 #pragma once
 
-#include "graphics/shading/surfaces/fiber.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/fiber.h"
 #include "texel.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -74,8 +74,7 @@ typedef struct material_part {
     DEVICE_POINTER(material_strand_point) points MEANING("Control points of Catmull-Rom strands");
     DEVICE_POINTER(uint32_t) indices MEANING("Corners of each triangle, or the first control point of each segment");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size of the surface the maps cover");
-    uint32_t varying MEANING("Bit of every row of the texel the maps hold, in the order of their slices");
-    uint32_t reserved;
+    uint64_t varying MEANING("Bit of every row of the texel the maps hold, in the order of their slices");
     metal_fiber fiber MEANING("How light crosses each strand, unused by triangles");
 } material_part;
 

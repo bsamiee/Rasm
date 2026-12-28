@@ -215,11 +215,7 @@ inline auto material_polymer::operator()(const Surface_state held) const -> Surf
         host, float4(float3(color), 1.0F), float4(host.conductor.rgb, 0.0F), float4(float3(color), scattered), float4(float3(radius), 0.0F));
     const auto cleared = with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth, &metal_surface_properties::scattering, &metal_surface_properties::dispersion>(
         filled, float4(float3(tint), clearness), depth, float4(float3(cloudiness), 0.0F), dispersion);
-    return held.with<&Surface_state::surface>(with<&metal_surface_properties::ior,
-        &metal_surface_properties::roughness,
-        &metal_surface_properties::haze,
-        &metal_surface_properties::haze_spread,
-        &metal_surface_properties::diffuse_roughness>(cleared, ior, roughness, haze, haze_spread, diffuse_roughness));
+    return held.with<&Surface_state::surface>(hazed(with<&metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(cleared, ior, roughness, diffuse_roughness), haze, haze_spread));
 }
 
 inline auto material_granules::operator()(const Surface_state held) const -> Surface_state {
@@ -427,7 +423,7 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
         const float share = whitening * (yield_strain > 0.0F ? smootherstep(yield_strain, 2.0F * yield_strain, strain) : float(strain > 0.0F));
         const auto host = formed.surface;
         const auto white = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::transmission, &metal_surface_properties::haze>(
-            host, float4(metal::sqrt(host.base.rgb), 1.0F), float4(metal::sqrt(host.base.rgb), 1.0F), float4(host.transmission.rgb, 0.0F), 1.0F);
+            host, float4(metal::sqrt(host.base.rgb), 1.0F), float4(metal::sqrt(host.base.rgb), 1.0F), float4(host.transmission.rgb, 0.0F), float4(1.0F));
         return formed.replaced(white, share, formed.constituent);
     };
     return skin * whitening > 0.0F ? strained() : formed;

@@ -20,7 +20,7 @@ struct Seen_texel {
 static inline auto row_at(const device material_part& part, const float2 place, const uint row) -> float4 {
     constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
     const uint slice = material_row_slice(part.varying, row);
-    return (part.varying >> row & 1U) != 0U ? part.rows.sample(tiled, place / float2(part.extent), slice, metal::level(0.0F)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
+    return (part.varying >> row & 1UL) != 0UL ? part.rows.sample(tiled, place / float2(part.extent), slice, metal::level(0.0F)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
 }
 
 static inline auto filter_slope_covariance(const device material_part& part, const float2 place, const uint row, const float2 mean) -> float3 {
@@ -36,7 +36,7 @@ static inline auto filter_slope_covariance(const device material_part& part, con
         const float yy = metal::dot(weight, y * y);
         return float3(xx + yy, xx - yy, 2.0F * metal::dot(weight, x * y));
     };
-    return (part.varying >> row & 1U) != 0U ? gathered() : float3(0.0F);
+    return (part.varying >> row & 1UL) != 0UL ? gathered() : float3(0.0F);
 }
 
 template <uint... Row>

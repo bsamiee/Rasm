@@ -277,15 +277,17 @@ inline auto Abraded::finished(const metal_surface_properties surface) const -> m
             &metal_surface_properties::roughness,
             &metal_surface_properties::anisotropy,
             &metal_surface_properties::haze,
-            &metal_surface_properties::haze_spread,
+            &metal_surface_properties::haze_roughness,
+            &metal_surface_properties::haze_anisotropy,
             &metal_surface_properties::coat_roughness>(surface,
             scratched(surface.base),
             scratched(surface.subsurface),
             surface.subsurface_radius / float4(float3(1.0F + pale * bare), 1.0F),
             core,
             surface.anisotropy * (1.0F - bare),
-            metal::mix(surface.haze, matte, bare),
-            metal::mix(surface.haze_spread, (groove - core) / (1.0F - core), bare),
+            metal::mix(surface.haze, float4(float3(1.0F), matte), bare),
+            metal::mix(surface.haze_roughness, groove, bare),
+            surface.haze_anisotropy * (1.0F - bare),
             metal::sqrt(metal::sqrt(metal::mix(fourth(film), fourth(groove), matte))));
         return phase_mixed(surface, face, share);
     };

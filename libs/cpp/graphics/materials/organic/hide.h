@@ -741,8 +741,8 @@ inline auto material_reptile::operator()(const Surface_state held) const -> Surf
         const float edged = shading * metal::exp(-metal::max(member.edge.value, 0.0F) / (metal::max(rim, FLT_EPSILON) * narrow));
         const float shade = metal::exp(variety * scale.seen.value * normal_quantile(member.draw.w));
         const float3 tone = tinted(marking.band > 0.0F ? marked(float3(plate.color)) : float3(plate.color), float3(shade)) * ((1.0F - edged) * (1.0F - stain * cleft.value));
-        const auto horn = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::haze, &metal_surface_properties::haze_spread>(
-            plate.surface(held.surface), float4(tone, 1.0F), float4(tone, plate.scattering), haze, haze_spread);
+        const auto horn = hazed(with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(
+            plate.surface(held.surface), float4(tone, 1.0F), float4(tone, plate.scattering)), haze, haze_spread);
         const Dual<2> relief = mix(plate.relief, hinge.relief, scale.bare) + scale.height + ((ridge + sense - lined.depth) * scale.face - cleft * slit) * scale.seen;
         return held.raised(relief).with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(
             phase_mixed(horn, hinge.surface(held.surface), scale.bare.value),

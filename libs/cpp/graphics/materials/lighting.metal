@@ -44,8 +44,8 @@ using shading::wavelength_lanes;
 constexpr constant uint shaded_rows = __builtin_offsetof(material_texel, pores) / sizeof(float4);
 constexpr constant uint glint_row = material_property_glint_density / 4U;
 constexpr constant uint covariance_row = material_property_slope_covariance / 4U;
-constexpr constant uint opacity_row = material_property_opacity / 4U;
-constexpr constant uint opacity_lane = material_property_opacity % 4U;
+constexpr constant uint opacity_row = material_property_geometry_opacity / 4U;
+constexpr constant uint opacity_lane = material_property_geometry_opacity % 4U;
 constexpr constant uint certain_bounces = 3U;
 constexpr constant float shortest_step = 0x1p-18F;
 

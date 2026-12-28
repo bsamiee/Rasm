@@ -45,7 +45,7 @@ typedef struct material_lighting {
 typedef struct material_maps {
     material_texel uniform_texel MEANING("Rows every texel shares");
     void* _Nullable rows MEANING("Array texture of baked rows, null for a uniform surface");
-    uint32_t row_mask MEANING("Bit of every row the array holds, as in material_bake");
+    uint64_t row_mask MEANING("Bit of every row the array holds, as in material_bake");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size of the surface the maps cover");
     material_program* _Nullable program MEANING("Material the scene bakes over the extent, in place of given rows");
     packed_float2 corner PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where on the material's endless surface that bake starts");

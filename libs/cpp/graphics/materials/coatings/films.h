@@ -277,15 +277,13 @@ static inline auto shade_film(const thread material_film& film, const Pigment la
     const float surface = metal::mix(1.0F, film.ior, bound);
     const float3 body = layer.over(Band_spectrum::reflecting(ground)).mapped([&](const float4 within) { return saunderson_external(within, surface); }).color();
     const auto face = roughened(dielectric_surface(body, 1.0F - (1.0F - film.roughness) * (1.0F - starved) * bound), spread, bare.site);
-    const auto veil = with<&metal_surface_properties::diffuse_roughness,
+    const auto veil = hazed(with<&metal_surface_properties::diffuse_roughness,
         &metal_surface_properties::specular,
         &metal_surface_properties::ior,
-        &metal_surface_properties::haze,
-        &metal_surface_properties::haze_spread,
         &metal_surface_properties::opacity,
         &metal_surface_properties::thickness,
         &metal_surface_properties::thin_wall>(
-        face, chalked, float4(float3(1.0F), bound), film.ior, film.haze * bound, film.haze_spread, bare.surface.opacity, bare.surface.thickness, bare.surface.thin_wall);
+        face, chalked, float4(float3(1.0F), bound), film.ior, bare.surface.opacity, bare.surface.thickness, bare.surface.thin_wall), film.haze * bound, film.haze_spread);
     const auto seen_through = [&] {
         const float3 passed = metal::max(layer.absorption.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); }).color(), 0.0F);
         const auto lacquered =

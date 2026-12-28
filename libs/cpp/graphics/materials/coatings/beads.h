@@ -74,13 +74,13 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
     const auto apply_beads = [&] {
         const Bead_sample found = boolean_fold<2>(
             Boolean_model{.share = share, .size = size, .levels = metal::min(halvings, uint(material_bead_sizes)) + 1U}, held.stock, seed, Bead_sample{}, sample_bead, combine_bead_sizes);
-        const auto returned = with<&metal_surface_properties::conductor,
-            &metal_surface_properties::conductor_weight,
-            &metal_surface_properties::edge,
-            &metal_surface_properties::roughness,
-            &metal_surface_properties::haze,
-            &metal_surface_properties::haze_spread,
-            &metal_surface_properties::retroreflection>(held.surface, float4(surface_color(held.surface), 1.0F), 1.0F, packed_float3(1.0F), cone, skirt, skirt_spread, 1.0F);
+        const auto returned = hazed(with<&metal_surface_properties::conductor,
+                                        &metal_surface_properties::conductor_weight,
+                                        &metal_surface_properties::edge,
+                                        &metal_surface_properties::roughness,
+                                        &metal_surface_properties::retroreflection>(held.surface, float4(surface_color(held.surface), 1.0F), 1.0F, packed_float3(1.0F), cone, 1.0F),
+            skirt,
+            skirt_spread);
         return held.raised(found.rise).replaced(overlaid(returned, float3(1.0F), ior, metal::mix(1.0F, roughness, metal::saturate(found.seen / share)), size), found.cover, held.constituent + 1U);
     };
     return size * share > 0.0F ? apply_beads() : held;

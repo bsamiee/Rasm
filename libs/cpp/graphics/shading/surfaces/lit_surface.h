@@ -151,7 +151,8 @@ struct Lit_surface {
         const auto base = framed(relief.base.mean);
         const auto coat = framed(relief.coat.mean);
         return {
-            .surface = with<&metal_surface_properties::anisotropy, &metal_surface_properties::coat_anisotropy>(surface, surface.anisotropy * upward, surface.coat_anisotropy * upward),
+            .surface = with<&metal_surface_properties::anisotropy, &metal_surface_properties::haze_anisotropy, &metal_surface_properties::coat_anisotropy, &metal_surface_properties::fuzz_lean>(
+                surface, surface.anisotropy * upward, surface.haze_anisotropy * upward, surface.coat_anisotropy * upward, surface.fuzz_lean * upward),
             .frame = base,
             .coat_frame = coat,
             .outward = outward,
@@ -177,7 +178,7 @@ struct Lit_surface {
     }
 
     auto is_clear_pane() const -> bool {
-        const float covered = metal::max3(surface.coat.a, surface.fuzz.a, surface.film_weight) + surface.haze + surface.conductor.a;
+        const float covered = metal::max3(surface.coat.a, surface.fuzz.a, surface.film_weight) + surface.haze.a + surface.conductor.a;
         return covered <= 0.0F && metal::min(surface.thin_wall, surface.transmission.a) >= 1.0F && variance() <= clearest_variance;
     }
 

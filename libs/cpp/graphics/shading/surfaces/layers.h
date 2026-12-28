@@ -479,8 +479,8 @@ struct Base {
             .facets =
                 {
                     .core = Microfacets::rough(surface.roughness, surface.anisotropy, detail),
-                    .broad = Microfacets::rough(metal::mix(surface.roughness, 1.0F, surface.haze_spread), (1.0F - 2.0F * surface.haze_crossing) * surface.anisotropy, detail),
-                    .haze = surface.haze,
+                    .broad = Microfacets::rough(surface.haze_roughness, surface.haze_anisotropy, detail),
+                    .haze = surface.haze.a,
                 },
             .interface = interface,
             .conducting = surface.conductor.a,
