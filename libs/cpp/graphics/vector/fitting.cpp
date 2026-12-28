@@ -468,8 +468,6 @@ struct Run {
 
     auto duration() const -> double { return costs.back(); }
 
-    auto length() const -> double { return lengths.back(); }
-
     auto at(double share) const -> Reached {
         const auto cost = duration() * way_at(share);
         const auto after = std::clamp(std::ranges::upper_bound(costs, cost) - costs.begin(), std::ptrdiff_t{1}, std::ssize(costs) - 1);
@@ -527,7 +525,7 @@ private:
 
     auto way_at(double share) const -> double {
         constexpr auto fifths = 5U;
-        const auto pace = [&](std::size_t index) { return double{hand.pace[std::min<std::size_t>(index, fifths)]}; };
+        const auto pace = [&](std::size_t index) { return double{std::span{hand.pace}[std::min<std::size_t>(index, fifths)]}; };
         const auto grown = [&](std::size_t index, double part) { return part * (pace(index) + 0.5 * part * (pace(index + 1U) - pace(index))); };
         const auto before = [&](std::size_t count) { return std::ranges::fold_left(std::views::indices(count), 0.0, [&](double sum, std::size_t index) { return sum + grown(index, 1); }); };
         const auto place = share * fifths;
@@ -654,7 +652,7 @@ auto redrawn(Written_path held, const Drawn_contour& contour) -> Written_path {
     constexpr auto followed = 0.1;
     const auto length = contour.length();
     const auto tolerance = std::max({followed * double{hand.wobble} / contour.unit, followed * double{hand.bow} * length, 1e-6 * length, double{std::numeric_limits<float>::min()}});
-    const std::span ringed{places.data(), places.size() - (contour.closed && places.size() > 3U ? 1U : 0U)};
+    const auto ringed = std::span{places}.first(places.size() - (contour.closed && places.size() > 3U ? 1U : 0U));
     auto fitted = strays ? fitted_through({.places = ringed, .corners = corners, .tolerance = tolerance, .corner = 0.5, .closed = contour.closed}) : Fitted_contour{};
     fitted.distances.append_range(std::views::repeat(fitted.length, strays && ringed.size() < places.size() ? 1 : 0));
     held.made.samples.append_range(std::views::indices(moments.size()) | std::views::transform([&](std::size_t index) {
@@ -695,7 +693,7 @@ auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_r
     });
     const auto kept = [&](Path_record record) {
         record.verbs.assign_range(scheduling::listed(paths.verbs, paths.verb_count));
-        record.points.assign_range(scheduling::listed(paths.points, paths.point_count));
+        record.points.assign_range(std::views::counted(paths.points, static_cast<std::ptrdiff_t>(paths.point_count)));
         record.weights.assign_range(scheduling::listed(paths.weights, paths.weight_count));
         return record;
     };
@@ -767,7 +765,7 @@ extern "C" auto vector_paths_fit(const packed_float2* points,
     void* _Nullable storage,
     std::size_t size,
     scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
-    const auto places = graphics::scheduling::listed(points, count);
+    const auto places = std::views::counted(points, static_cast<std::ptrdiff_t>(count));
     const auto held = graphics::scheduling::listed(samples, count);
     return graphics::scheduling::stated(
         [&] { return graphics::vector::seen(places, held, *smoothing).transform([&] { return graphics::vector::fitted(places, held, *smoothing); }); }, storage, size, refusal);
