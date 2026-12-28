@@ -104,6 +104,7 @@ internal sealed record Workbench {
     public Repairing Repair { get; init; } = new();
     public Option<PickedUnit> Picked { get; init; }
     public Option<CellPen<string>> Pen { get; init; }
+    public GraphView Graph { get; init; } = new();
     public Laying Laying { get; init; } = new();
     public HashSet<Key> Locked { get; init; } = [];
     public Option<LotColors> Colors { get; init; }
@@ -128,6 +129,7 @@ internal sealed record Workbench {
         Repair = Repair with { Chosen = None },
         Picked = None,
         Pen = None,
+        Graph = Graph.Rested,
         Laying = Laying.Rested(),
     };
 

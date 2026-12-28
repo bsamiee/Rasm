@@ -178,8 +178,8 @@ public sealed class MaterialEdit {
 
     internal static MaterialEdit Field(string name, MaterialRecord record, Option<MaterialPreset> preset = default) => StageStart.Of(record, preset).At($"fields.{name}", None, None, None);
 
-    [Description("Lays the stages of another design here, with the fields and chains they use")]
-    public static MaterialEdit Lay(MaterialDesign part, StageList? list = null) => Of(new Change.Laid((list ?? StageList.Formed).Place, part));
+    [Description("Lays the stages of another design at the end of a list, or in front of the stage at a place, with the fields and chains they use")]
+    public static MaterialEdit Lay(MaterialDesign part, StageList? list = null, Option<string> place = default) => Of(new Change.Laid(place.IfNone(() => (list ?? StageList.Formed).Place), part));
 
     [Description("Lays a listed chain, or one of the design, a number of times. Fields of the design can take the place of its own, and one can count the passes")]
     public static MaterialEdit Chain(string chain, Option<string> name = default, StageList? list = null, Option<string> on = default,

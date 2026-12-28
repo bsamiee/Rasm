@@ -59,6 +59,8 @@ public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups)
     public ToolSearch<TState> Search { get; init; } = new();
     [Description("Content in place of the form of the groups, which it receives with the search applied. It scrolls by itself")]
     public Option<Func<Form<TState>, View>> Drawn { get; init; }
+    [Description("Room a panel over the view takes while the tool is open, in place of the width all tools share")]
+    public Option<Sizing> Width { get; init; }
 
     public Key SearchField => new Key.Named(nameof(Search)).Under(Key);
 
@@ -68,6 +70,7 @@ public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups)
             Shown = outer => scope.Read(outer).Exists(Shown),
             Heading = Heading.Map<Func<TOuter, Heading>>(heading => outer => scope.Read(outer).Map(heading).IfNone(() => new Heading(Name))),
             Search = Search.Under(scope),
+            Width = Width,
             Drawn = Drawn.Map<Func<Form<TOuter>, View>>(draw => form => draw(form is Form<TState> own ? own : new Form<TState>(scope.In(form.State), Groups) {
                 Filter = form.Filter, Results = form.Results,
             })),

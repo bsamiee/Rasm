@@ -191,7 +191,7 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
         static Seq<Vector2> Corners(ICurve curve)
             => curve is Curve { Segments: { Count: > 1 } segments } ? toSeq(segments).Init.Map(static segment => new Vector2((float)segment.End.X, (float)segment.End.Y)) : [];
 
-        static FloatingPort Free(Vector2 at) => new(null, new(at.X, at.Y));
+        static FloatingPort Free(Vector2 at) => new(curve: null, new(at.X, at.Y));
     }
 
     private bool IsClear(Seq<Vector2> line, Option<Vector2> pointer)

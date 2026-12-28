@@ -40,6 +40,14 @@ public sealed record GraphSchema {
 public sealed record Port(Key Key, Key Type) {
     public Option<string> Name { get; init; }
 
+    [Description("What it belongs to among the inputs of its node, as a list of them shows it")]
+    public Option<string> Section { get; init; }
+
+    public Option<string> Help { get; init; }
+
+    [Description("Whether its node always takes something here. A wire that ends here goes to another node or gives way to another wire, and is never just taken off")]
+    public bool Required { get; init; }
+
     [Description("Whether wires both start and end here")]
     public bool Bidirectional { get; init; }
 
@@ -90,6 +98,9 @@ public sealed record GraphNode(Key Key, string Title) {
 
     [Description("The layer it takes in a layered layout")]
     public Option<int> Rank { get; init; }
+
+    [Description("What it is one of, by which whoever keeps the graph makes the thing a new node stands for")]
+    public Option<Key> Kind { get; init; }
 
     public Option<Icon> Icon { get; init; }
     public HashSet<StyleState> States { get; init; }
@@ -193,6 +204,19 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     internal Option<Slot> SlotAt(Key identity) => Nodes.Bind(static node => node.Slots).Find(slot => slot.Key.Identity == identity);
 
+    [Description("Whether a wire can be taken off with nothing in its place")]
+    internal bool IsLoose(Wire wire) => FindPort(wire.To).ForAll(static port => !port.Required);
+
+    [Description("Whether a node has ports for the wire or port it is to go on")]
+    internal bool Fits(GraphNode node, Option<Key> at) {
+        return at.Bind(FindWire).Map(wire => FindPort(wire.From).Exists(Takes) && FindPort(wire.To).Exists(Gives))
+            .IfNone(() => at.Bind(SlotAt).ForAll(slot => (slot.Emits && Takes(slot.Port)) || (slot.Receives && Gives(slot.Port))));
+
+        bool Takes(Port from) => node.Slots.Exists(slot => slot.Receives && Schema.Accepts(from, slot.Port).IsSucc);
+
+        bool Gives(Port to) => node.Slots.Exists(slot => slot.Emits && Schema.Accepts(slot.Port, to).IsSucc);
+    }
+
     internal uint TypeOrdinal(Key type) => Held.Types.Find(type).IfNone(0u);
 
     // --- [WIRES]
@@ -233,11 +257,13 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     // --- [NODES]
 
-    [Description("Adds a node. At a wire it goes between the two ends and into the frame both are in, at a port it is joined to that")]
+    [Description("Adds a node. At a wire it goes between the two ends and into the frame both are in, at a port it is joined to that, and at a node it goes on it, below whatever was there first")]
     public Fin<Graph> Added(GraphNode node, Option<Key> at = default) {
         Graph grown = this with { Nodes = Nodes.Add(node) };
         return Fault.Unless(FindNode(node.Key).IsNone, GraphReason.Repeated, node.Title).Bind(_ => (at.Bind(FindWire).Map(Between)
-            || at.Bind(SlotAt).Map(slot => grown.Joined(slot.Key, node))).IfNone(grown));
+            || at.Bind(SlotAt).Map(slot => grown.Joined(slot.Key, node))
+            || at.Bind(FindNode).Bind(below => below.Slots.Find(slot => slot.Emits && node.Slots.Exists(taker => taker.Receives && Schema.Accepts(slot.Port, taker.Port).IsSucc)))
+                .Map(slot => ConnectedTo(slot.Key).Find(wire => wire.From == slot.Key && Fits(node, wire.Identity)).Map(Between).IfNone(() => grown.Joined(slot.Key, node)))).IfNone(grown));
 
         Fin<Graph> Between(Wire wire)
             => (grown with {
@@ -249,6 +275,10 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
     private Fin<Graph> Joined(PortKey port, GraphNode node)
         => node.Slots.FoldWhile(Fin.Fail<Graph>(Fault.Of(GraphReason.Mismatch, node.Title)),
             (found, slot) => found | Connected(port, slot.Key), static step => step.State.IsFail);
+
+    [Description("Shows another input on a node")]
+    public Graph With(Key node, Port input)
+        => FindPort(new PortKey(node, input.Key)).IsSome ? this : this with { Nodes = Nodes.Map(held => held.Key == node ? held with { Inputs = held.Inputs.Add(input) } : held).Strict() };
 
     [Description("Drops nodes with their wires, wires, and frames, which leave their nodes")]
     public Graph Without(params Seq<Key> keys) {

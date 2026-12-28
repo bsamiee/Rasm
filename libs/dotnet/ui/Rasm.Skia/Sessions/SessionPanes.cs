@@ -150,7 +150,7 @@ internal sealed class SessionPanes<TState>(
                 Layout = arranged,
                 Query = Some(query),
             }) {
-                Width = arranged.Width,
+                Width = current.Bind(static tool => tool.Width).Filter(_ => arranged.Place is Place.Floating).IfNone(arranged.Width),
                 Height = Covering(arranged),
                 WhileHeld = declared.WhileHeld,
             }, layout, current.Map(static tool => tool.Name), snapshot.Format));
