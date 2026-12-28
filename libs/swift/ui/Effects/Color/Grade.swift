@@ -1,5 +1,6 @@
 internal import ConcurrencyExtras
 internal import EffectsLayout
+internal import Encoding
 public import Imaging
 internal import ImagingLayout
 public import Rendering
@@ -9,13 +10,13 @@ internal import SwiftUI
 
 public struct Grade: DrawnEffect {
     private enum Steps: Equatable, Sendable {
-        case stated([AuthoredRecord])
+        case stated([ColorStep], drawn: [AuthoredRecord])
         case following(ConcurrencyExtras.AnyHashableSendable, @Sendable (EffectFrame) -> [ColorStep])
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             let still = EffectFrame(size: CGSize(width: 1, height: 1))
             return switch (lhs, rhs) {
-            case (.stated(let left), .stated(let right)): left == right
+            case (.stated(let left, _), .stated(let right, _)): left == right
             case (.following(let left, let held), .following(let right, let steps)): left == right && held(still) == steps(still)
             case (.stated, .following), (.following, .stated): false
             }
@@ -26,7 +27,7 @@ public struct Grade: DrawnEffect {
     public let drivers: EffectDriver
     public let authoredColors: [EffectColor]
 
-    public init(_ steps: [ColorStep]) { (self.steps, drivers, authoredColors) = (.stated(Self.records(of: steps)), [], []) }
+    public init(_ steps: [ColorStep]) { (self.steps, drivers, authoredColors) = (.stated(steps, drawn: Self.records(of: steps)), [], []) }
 
     public init<Value: Hashable & Sendable>(
         following value: Value, drivers: EffectDriver = [], colors: [EffectColor] = [], _ steps: @escaping @Sendable (Value, EffectFrame) -> [ColorStep]
@@ -51,9 +52,26 @@ public struct Grade: DrawnEffect {
     public func draws(in frame: EffectFrame) -> [EffectDraw] {
         let records =
             switch steps {
-            case .stated(let records): records
+            case .stated(_, let records): records
             case .following(_, let steps): Self.records(of: steps(frame))
             }
         return records.isEmpty ? [.unchanged] : records.map { record in EffectDraw(authored: record) }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Grade: Codable {
+    private enum CodingKeys: CodingKey { case steps }
+
+    public init(from decoder: any Decoder) throws(any Error) { self.init(try decoder.container(keyedBy: CodingKeys.self).decode(forKey: .steps, as: [ColorStep].self)) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        switch steps {
+        case .stated(let steps, _):
+            var stated = encoder.container(keyedBy: CodingKeys.self)
+            try stated.encode(steps, forKey: .steps)
+        case .following: throw RenderingError.refused(.init(.unfit, at: "steps", stating: "Code works out the steps of this grade for each frame, so no design states them"))
+        }
     }
 }
