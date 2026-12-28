@@ -595,9 +595,9 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
             const float2 outward = (u.value * path.heading + v.value * float2(-path.heading.y, path.heading.x)) / metal::max(shown, FLT_EPSILON);
             return past > 0.0F ? Yarn_flank{resolved * (squash * radius * (dome - level)).value, (resolved * radius.value * away) * outward} : Yarn_flank{};
         };
-        const Skin_scale scale = yarn.skin.at(distance, path.key, round, metal::length(distance.slope * footprint));
+        const Skin_scale skin = yarn.skin.at(distance, path.key, round, metal::length(distance.slope * footprint));
         return {
-            .height = standing + scale.rise,
+            .height = standing + skin.rise,
             .cover = coverage.value,
             .edge = coverage.slope,
             .fibers = fibers,
@@ -612,7 +612,7 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
             .slub_color = safe_div(slub.color, float3(slub.share)),
             .streak = yarn.streaks > 0.0F ? Strand_sway::drawn(branch(path.key, 5U + ply.index), distance.value / streaks.pitch.x, int(streaks.count.x)).value.x : 0.0F,
             .shade = changes.value.z,
-            .bared = scale.bared,
+            .bared = skin.bared,
             .along = path.along.value,
             .radius = path.radius,
             .fiber = yarn.fiber.diameter,
