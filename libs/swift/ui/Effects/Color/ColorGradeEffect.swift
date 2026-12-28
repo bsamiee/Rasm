@@ -168,12 +168,9 @@ public enum ColorGradeEffect: Sendable {
         public var range: ClosedRange<Float> = -9...6
 
         private var tone: Local_tone {
-            let spacing = edge > .ulpOfOne ? edge : .ulpOfOne
-            let references = min(max(2, ((range.upperBound - range.lowerBound) / spacing).rounded(.up) + 1), 64)
-            return Local_tone(
-                light: .init(Gamut.sRGB.luminanceWeights), pivot: log2(0.18), contrast: SIMD2(1, 1), lift: .zero, reach: 2,
-                detail: SIMD2(1 - min(max(shadows, 0), 1), 1 - min(max(highlights, 0), 1)), edge: spacing, noise: max(noise, 0), first_reference: range.lowerBound,
-                reference_spacing: (range.upperBound - range.lowerBound) / (references - 1), references: UInt32(references), levels: 0, base: 0, equalization: .init(), haze: .init())
+            Local_tone(
+                light: .init(Gamut.sRGB.luminanceWeights), pivot: log2(0.18), contrast: SIMD2(1, 1), lift: .zero, reach: 2, detail: SIMD2(1 - min(max(shadows, 0), 1), 1 - min(max(highlights, 0), 1)),
+                edge: max(.ulpOfOne, edge), noise: max(noise, 0), darkest: range.lowerBound, brightest: range.upperBound, equalization: .init(), haze: .init())
         }
 
         public func draw(in _: EffectFrame) -> EffectDraw {
@@ -293,8 +290,8 @@ public enum ColorGradeEffect: Sendable {
                     kind: .rectilinear, upright: 1, width: UInt32(max(1, frame.bounds.size.width / frame.context.pixelLength)),
                     height: UInt32(max(1, frame.bounds.size.height / frame.context.pixelLength)), across: .clamp, down: .clamp,
                     center: SIMD2((0.5 - Float(center.x)) * window.x, (Float(center.y) - 0.5) * window.y), size: window, has_distortion: 0, distortion: .init(), sweep: 0, focal_ratio: 0,
-                    panini: .zero, alpha: 0), focus: .init(), pupil: Lens_pupil(iris: Aperture(roundness: 1).record, axial_color: 0, spherical: 0, coma: 0, astigmatism: 0, barrel: held(barrel, 0...1), swirl: 0),
-                exposure: .init())
+                    panini: .zero, alpha: 0), focus: .init(),
+                pupil: Lens_pupil(iris: Aperture(roundness: 1).record, axial_color: 0, spherical: 0, coma: 0, astigmatism: 0, barrel: held(barrel, 0...1), swirl: 0), exposure: .init())
             let record = Lens_vignette(color: .init(), lens: lens, opacity: held(strength, 0...1) * light.w, strength: Float(max(0, reach)), highlights: held(highlights, 0...1))
             let table = ColorDrawing.Table([[SIMD4(light.x, light.y, light.z, 1)]])
             return ColorDrawing(

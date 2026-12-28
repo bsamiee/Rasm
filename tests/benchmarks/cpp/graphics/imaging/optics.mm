@@ -573,22 +573,24 @@ auto local_tone_workload(const Compute_harness& harness, const benchmark::State&
     constexpr NSUInteger slices = (references / 4U) + 1U;
     const auto levels = std::views::iota(1U, base + 1U) | std::views::transform([&](std::uint32_t level) { return reduced(extent, level); }) | std::ranges::to<std::vector>();
     const std::vector<float> gains(base, 0.4F);
-    const Local_tone tone{
-        .light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
-        .pivot = std::log2(0.18F),
-        .contrast = {1.0F, 1.0F},
-        .lift = {1.5F, -2.0F},
-        .reach = 2.0F,
-        .detail = {1.0F, 1.0F},
-        .edge = 1.0F,
-        .noise = 0.02F,
-        .first_reference = -9.0F,
-        .reference_spacing = 1.0F,
+    const Local_tone_pass pass{
+        .tone =
+            {.light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+                .pivot = std::log2(0.18F),
+                .contrast = {1.0F, 1.0F},
+                .lift = {1.5F, -2.0F},
+                .reach = 2.0F,
+                .detail = {1.0F, 1.0F},
+                .edge = 1.0F,
+                .noise = 0.02F,
+                .darkest = -9.0F,
+                .brightest = 6.0F,
+                .equalization = {},
+                .haze = {}},
         .references = references,
         .levels = base,
         .base = base,
-        .equalization = {},
-        .haze = {}
+        .veil = 0U
     };
     const auto stored = [&](const Extent& size) { return harness.texture(size.size(), MTLPixelFormatRGBA16Float, sampled_usage | MTLTextureUsageShaderWrite, {}, {.slices = slices}); };
     return lift(
@@ -608,7 +610,7 @@ auto local_tone_workload(const Compute_harness& harness, const benchmark::State&
             };
             return Gpu_workload{.frames = {frame(first), frame(second)}, .output = output};
         },
-        harness.upload(std::views::single(tone)),
+        harness.upload(std::views::single(pass)),
         harness.upload(gains),
         data::outcomes::traverse(levels | std::views::transform(stored)),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),

@@ -34,10 +34,10 @@ internal import MemberwiseInit
             }
         }
 
-        fileprivate func record(sharing level: Int) -> ImagingLayout.Haze {
+        fileprivate var record: ImagingLayout.Haze {
             .init(
-                air: .init(air ?? .one), measured_air: air == nil ? 1 : 0, strength: strength, minimum_transmission: minimumTransmission, air_tolerance: airTolerance, veil_level: UInt32(level),
-                veil_power: veilPower, spread: spread, selectivity: selectivity, smoothness: smoothness, clipping: clipping)
+                air: .init(air ?? .one), strength: strength, minimum_transmission: minimumTransmission, air_tolerance: airTolerance, veil_power: veilPower, spread: spread, selectivity: selectivity,
+                smoothness: smoothness, clipping: clipping)
         }
 
         fileprivate func share(like target: any MTLTexture) throws(RenderingError) -> (texture: (any MTLTexture)?, pass: Pass?) {
@@ -75,8 +75,8 @@ internal import MemberwiseInit
         let intervals = ((range.upperBound - range.lowerBound) / edge).rounded(.up)
         let most = Int(local_tone_levels)
         try RenderingError.require(
-            short >= 8 && edge > 0 && intervals < Float(local_tone_references) && reach > 0 && noise >= 0 && pivot > 0 && gains.allSatisfy(\.isFinite) && (base.map { (0...most).contains($0) } ?? true)
-                && [edge, reach, noise, pivot].allSatisfy(\.isFinite) && [contrast, lift, detail].allSatisfy { $0.x.isFinite && $0.y.isFinite }, .parameters)
+            short >= 8 && edge > 0 && intervals >= 1 && intervals < Float(local_tone_references) && reach > 0 && noise >= 0 && pivot > 0 && gains.allSatisfy(\.isFinite)
+                && (base.map { (0...most).contains($0) } ?? true) && [edge, reach, noise, pivot].allSatisfy(\.isFinite) && [contrast, lift, detail].allSatisfy { $0.x.isFinite && $0.y.isFinite }, .parameters)
         try RenderingError.require(equalization?.fits(target) ?? true, .parameters)
         try RenderingError.require(
             haze.map { haze in
@@ -90,15 +90,14 @@ internal import MemberwiseInit
         let shared = min(last, shapes ? base ?? min(halvings - 1, 2 + halvings / 2) : 0)
         let read = min(last, max(shared, gains.lastIndex { $0 != 0 }.map { $0 + 1 } ?? 0))
         let veiled = clearing.map { min(last, $0.shared(among: halvings)) } ?? 0
-        let references = max(2, Int(intervals) + 1)
-        let record = Local_tone(
-            light: .init(luminance), pivot: log2(pivot), contrast: contrast, lift: lift, reach: reach, detail: detail, edge: edge, noise: noise, first_reference: range.lowerBound,
-            reference_spacing: edge, references: UInt32(references), levels: UInt32(read), base: UInt32(shared), equalization: equalization ?? .init(),
-            haze: clearing?.record(sharing: veiled) ?? .init())
-        let settings = Pass.Argument.value(record)
+        let references = Int(intervals) + 1
+        let tone = Local_tone(
+            light: .init(luminance), pivot: log2(pivot), contrast: contrast, lift: lift, reach: reach, detail: detail, edge: edge, noise: noise, darkest: range.lowerBound, brightest: range.upperBound,
+            equalization: equalization ?? .init(), haze: clearing?.record ?? .init())
+        let settings = Pass.Argument.value(Local_tone_pass(tone: tone, references: UInt32(references), levels: UInt32(read), base: UInt32(shared), veil: UInt32(veiled)))
         let share = try clearing?.share(like: target)
         let side = Int(airlight_side)
-        let sky = record.haze.measured_air == 0 ? nil : try ImageGPU.surface(target, width: side, height: side, format: .rgba16Float)
+        let sky = try clearing.flatMap { haze throws(RenderingError) in haze.air == nil ? try ImageGPU.surface(target, width: side, height: side, format: .rgba16Float) : nil }
         let cells = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: side, height: side, depth: 1))
         let areas = shapes ? equalization.map { Int($0.columns * $0.rows) } : nil
         let curves = try areas.map { count throws(RenderingError) in try ImageGPU.surface(source, width: Int(tone_curve_bins), height: count, format: .r32Float) }
