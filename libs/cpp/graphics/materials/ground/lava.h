@@ -35,6 +35,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
     field_response color COLOR("Color of the skin, by the years since it went cold. That of the crust where it holds no point") FOLLOWS(parameter_unit_year, 0.0F, 1000000.0F);
     float refolding PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Wavelength of the second set of ropes over that of the first, which it folded, 0 for none") USUAL(2.5F, 4.0F);
     float drag PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance the middle of a flow carried its ropes ahead of its sides") USUAL(0.0F, 0.3F);
+    float crossflow PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Lateral displacement of the streams where the moving sheet turns across its earlier course") USUAL(0.0F, 0.3F);
     float lobe PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of one stream within the sheet, across which its ropes bow") USUAL(0.2F, 2.0F);
     float core PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature of the melt under the skin") USUAL(293.0F, 1450.0F);
     float cooling PARAMETER(parameter_unit_second, 0.0F, 1.0e9F, "Time since the oldest skin met the air, which sets how deep it has set and cracked and how hot it looks") USUAL(10.0F, 1.0e6F);
@@ -58,13 +59,17 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
     const Surface_location at = substrate.stock;
     const Heap_reach reach = toe.reach(0.0F);
     const float2 heading = bearing(folds.direction);
-    const Surface_location sheet_flow = at.mapped([&](const float3 step) { return float3(step.xy * rotation(heading), 0.0F); }, 1.0F);
+    const Surface_location course = at.mapped([&](const float3 step) { return float3(step.xy * rotation(heading), 0.0F); }, 1.0F);
     const float smallest = toes.share > 0.0F ? metal::max(folds.wavelength, reach.width * toes.least) : folds.wavelength;
+    const float3 transverse(-heading.y, heading.x, 0.0F);
+    const auto diverted = [&] { return rough<6U>(course, float3(lobe, 4.0F * lobe, lobe), swell.hurst, branch(seed, 5U), smallest) * crossflow; };
+    const Dual<2> drift = lobe * crossflow > 0.0F ? diverted() : Dual<2>();
+    const Surface_location sheet_flow = course.moved(float3(0.0F, -1.0F, 0.0F), drift);
     const auto carried = [&] { return rough<6U>(sheet_flow, float3(4.0F * lobe, lobe, lobe), swell.hurst, branch(seed, 1U), smallest); };
     const Dual<2> stream = lobe * drag > 0.0F ? carried() : Dual<2>();
-    const float3 transverse(-heading.y, heading.x, 0.0F);
     const auto strayed = [&] { return rough<6U>(sheet_flow, float3(lobe, 4.0F * lobe, lobe), swell.hurst, branch(seed, 4U), smallest); };
-    const Surface_location bed = at.moved(float3(-drag * heading, 0.0F), stream).moved(transverse, toes.share * lobe * drag > 0.0F ? strayed() * drag : Dual<2>());
+    const Dual<2> offset = toes.share * lobe * drag > 0.0F ? strayed() * drag : Dual<2>();
+    const Surface_location bed = at.moved(float3(-drag * heading, 0.0F), stream).moved(transverse, offset - drift);
     const auto section = [&](const Heaped& piece) {
         const float advance = toe.width > 0.0F ? metal::mix(metal::saturate(toe.width), 1.0F, piece.size) : 1.0F;
         const auto form = with<&material_piece::length, &material_piece::width>(toe, toe.length * advance, toe.width / advance);
