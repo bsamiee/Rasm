@@ -59,13 +59,47 @@ internal import SwiftUI
         return EffectDraw(effect_glare(glare: glare, from: 1, meters: depth.isEmpty ? -1 : 0), members: members, reach: .square(Float(reach)), dithers: true, refusals: refusals)
     }
 
+    // --- [TEXTURES]
+
+    private var fields: [imaging_glare_role: Following] {
+        let stated: [imaging_glare_role: Following?] = [.coverage: from, .distance: cause.depth, .dirt: dirt.follows]
+        return stated.compactMapValues(\.self)
+    }
+
+    private func plan(
+        in frame: EffectFrame, stored encoding: shading_color_encoding = .init(), size: SIMD2<Int>? = nil, over whole: SIMD2<Int>? = nil, halved halvings: Int = 0,
+        reading: [imaging_glare_role: Pass.Plan.Resource?], writing: [imaging_glare_role: Pass.Plan.Resource] = [:]
+    ) -> Pass.Plan {
+        let (glare, causes, _, _) = record(in: frame, stored: encoding)
+        let part = frame.part ?? (.init(), whole.map { size in metal_grid_origin(size) } ?? .init())
+        return glare.held.plan(size: size, by: causes, reading: reading, halved: halvings, from: part.origin, in: part.whole, writing: writing)
+    }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        let read: [imaging_glare_role] = [.scene] + Array(fields.keys) + (frame.held == nil ? [] : [.far])
+        return try plan(in: frame, size: frame.pixels, halved: frame.held?.halvings ?? 0, reading: .expected(read)).reach
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let (glare, causes, _, _) = record(in: frame, stored: frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding)
-        let read = try [from, cause.depth, dirt.follows].map { field throws(RenderingError) in try field.map { field throws(RenderingError) in try graph.picture(of: field, over: textures, in: frame) }
+        let encoding = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding
+        let read = try fields.mapValues { field throws(RenderingError) in try graph.picture(of: field, over: textures, in: frame) }
+        let far = try frame.survey.map { survey throws(RenderingError) in
+            try textures.standing(Self.self, [imaging_glare_role.far: .rgba16Float], size: survey.small, in: graph).mapValues { texture in Pass.Plan.Resource.texture(texture) }
         }
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(glare.held.plan(of: input, by: causes, from: read[0], distance: read[1], dirt: read[2], into: output))]
+            input, output, _ throws(RenderingError) in
+            let light = read.merging([.scene: input]) { _, light in light }.mapValues { texture in Pass.Plan.Resource?.some(.texture(texture)) }
+            let picture: [imaging_glare_role: Pass.Plan.Resource] = [.picture: .texture(output)]
+            return switch (frame.survey, far) {
+            case (let survey?, let far?) where survey.isTaken:
+                [
+                    .plan(plan(in: frame.covering(survey.size), stored: encoding, over: survey.size, halved: survey.halvings, reading: light, writing: far)),
+                    .plan(plan(in: frame, stored: encoding, reading: light, writing: picture))
+                ]
+            case (let survey?, let far?): [.plan(plan(in: frame, stored: encoding, halved: survey.halvings, reading: light.merging(far.mapValues(Optional.some)) { _, far in far }, writing: picture))]
+            case (nil, _), (_, nil): [.plan(plan(in: frame, stored: encoding, reading: light, writing: picture))]
+            }
         }
     }
 }

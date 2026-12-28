@@ -120,7 +120,7 @@
             "base": "floated",
             "source": "studies/evidence/masonry/cement.md, Cement render, undercoat of 9 to 13 mm, crazed in pieces of 12 to 40 mm at most 3 mm deep. Hardness is an estimate",
             "mix": { "matrix": { "body": { "color": [0.33, 0.31, 0.285], "hardness": 0.45 }, "seed": 145 } },
-            "drying": { "base": "gripped_coat", "pattern": { "network": { "seed": 146 }, "filling": { "body": { "color": [0.28, 0.255, 0.225] } } }, "loss": 0.0025 },
+            "cracks": { "base": "gripped_coat", "depth": 0.003, "pattern": { "network": { "seed": 146 }, "filling": { "body": { "color": [0.28, 0.255, 0.225] } } }, "loss": 0.0025 },
             "thickness": 0.01
         },
         "rough_cast": {
@@ -200,7 +200,7 @@
         "checked_lime": {
             "base": "tadelakt",
             "source": "studies/evidence/masonry/cement.md, Crack spacing, pieces 3.6 thicknesses apart where the backing grips",
-            "drying": { "base": "gripped_coat", "pattern": { "network": { "seed": 123 }, "filling": { "body": { "color": [0.28, 0.255, 0.225] } } }, "curl": 0.2 },
+            "cracks": { "base": "gripped_coat", "depth": 0.0, "pattern": { "network": { "seed": 123 }, "filling": { "body": { "color": [0.28, 0.255, 0.225] } } }, "curl": 0.2 },
             "tear": 0.0016
         },
         "marmorino_fine": {
@@ -229,7 +229,7 @@
             },
             "fibers": { "base": "chopped_straw", "strands": { "orientation_spread": 1.1 } },
             "tool": { "base": "trowel", "pass": [0.4, 0.18], "swing": 1.4, "feather": 0.025, "bead": 0.0004, "load": 0.25, "stipple": [0.16, 0.1], "relief": 0.0014, "hurst": 1.0, "burnish": 0.12, "darkening": -0.05, "seed": 152 },
-            "drying": { "base": "gripped_coat", "pattern": { "network": { "spread": 0.85, "seed": 153 } }, "loss": 0.008, "curl": 0.1 },
+            "cracks": { "base": "gripped_coat", "depth": 0.0, "pattern": { "network": { "spread": 0.85, "seed": 153 } }, "loss": 0.008, "curl": 0.1 },
             "thickness": 0.04,
             "leveling": 0.85,
             "struck": 0.4,
@@ -241,14 +241,14 @@
             "source": "studies/evidence/masonry/cement.md, Mud plaster in two coats, the first of 20 mm at most, straw cut 20 to 50 mm at 35 to 70 kg to the cubic meter. Munsell 10YR 6/3",
             "mix": { "matrix": { "body": { "color": [0.388, 0.278, 0.169] }, "seed": 155 } },
             "fibers": "long_straw",
-            "drying": { "pattern": { "network": { "seed": 156 } }, "loss": 0.018, "curl": 0.3 },
+            "cracks": { "pattern": { "network": { "seed": 156 } }, "loss": 0.018, "curl": 0.3 },
             "thickness": 0.018
         },
         "tile_adhesive": {
             "base": "cement_render",
             "source": "Thin bed combed with square notches of 10 mm, its sand too fine to see. The film left under the ribs and its color are estimates",
             "mix": { "matrix": { "relief": 5e-5, "pitch": 0.004, "seed": 191 }, "aggregate": { "packing": { "volume": 0.0 } }, "exposure": { "recess": 0.0 } },
-            "drying": { "loss": 0.0 },
+            "cracks": { "loss": 0.0 },
             "tool": "notched_trowel",
             "thickness": 0.0005,
             "leveling": 1.0,
@@ -287,13 +287,13 @@
         "pebbledash": {
             "base": "cement_render",
             "source": "studies/evidence/masonry/cement.md, Pebbledash, stone of 6 to 14 mm thrown on wet mortar and left bare",
-            "coats": { "undercoat": { "drying": { "loss": 0.0 } }, "finish": { "mix": { "matrix": { "body": { "color": [0.4, 0.375, 0.335] } } }, "drying": { "loss": 0.0 } } },
+            "coats": { "undercoat": { "cracks": { "loss": 0.0 } }, "finish": { "mix": { "matrix": { "body": { "color": [0.4, 0.375, 0.335] } } }, "cracks": { "loss": 0.0 } } },
             "dash": "thrown_pebbles"
         },
         "rough_cast": {
             "source": "studies/evidence/masonry/cement.md, Cement render, undercoat of 9 to 13 mm, then a mix with stone of 6 to 14 mm thrown at it",
             "coats": [
-                { "name": "undercoat", "base": "cement_render", "drying": { "loss": 0.0 } },
+                { "name": "undercoat", "base": "cement_render", "cracks": { "loss": 0.0 } },
                 { "name": "finish", "base": "rough_cast" }
             ]
         },
@@ -338,7 +338,7 @@
             "source": "studies/evidence/masonry/cement.md, Stucco on masonry of 9.5, 3.2 and 3.2 mm",
             "coats": [
                 { "name": "undercoat", "base": "floated", "mix": { "matrix": { "body": { "color": [0.415, 0.392, 0.364] } } }, "thickness": 0.0095 },
-                { "name": "brown", "base": "cement_render", "mix": { "matrix": { "seed": 84 } }, "drying": { "loss": 0.0 }, "thickness": 0.0032, "leveling": 1.0, "waves": { "amplitude": 0.0 } },
+                { "name": "brown", "base": "cement_render", "mix": { "matrix": { "seed": 84 } }, "cracks": { "loss": 0.0 }, "thickness": 0.0032, "leveling": 1.0, "waves": { "amplitude": 0.0 } },
                 {
                     "name": "finish",
                     "mix": {
@@ -407,33 +407,34 @@
             "source": "studies/evidence/masonry/cement.md, Mud plaster in two coats, straw cut 20 to 50 mm",
             "coats": [
                 { "name": "undercoat", "base": "mud_render" },
-                { "name": "finish", "base": "kahgel", "mix": { "matrix": { "seed": 157 } }, "thickness": 0.008, "leveling": 1.0, "drying": { "pattern": { "network": { "seed": 158 } }, "loss": 0.006 } }
+                { "name": "finish", "base": "kahgel", "mix": { "matrix": { "seed": 157 } }, "thickness": 0.008, "leveling": 1.0, "cracks": { "pattern": { "network": { "seed": 158 } }, "loss": 0.006 } }
             ]
         },
         "fallen_render": {
             "base": "three_coat_lime",
+            "synonyms": ["drummy render", "hollow plaster", "blown plaster", "delaminated render"],
             "coats": {
-                "undercoat": { "detachment": "old_render", "drums": "drummy" },
-                "float": { "detachment": { "base": "old_render", "fronts": { "sites": { "speed": 0.006 } }, "seed": 163 } },
-                "finish": { "detachment": { "base": "old_render", "fronts": { "sites": { "speed": 0.008, "delay": 30.0 } }, "edge": 0.8, "crumbling": 0.001, "seed": 164 } }
+                "undercoat": { "loss": "old_render", "blisters": "drummy" },
+                "float": { "loss": { "base": "old_render", "fronts": { "sites": { "speed": 0.006 } }, "seed": 163 } },
+                "finish": { "loss": { "base": "old_render", "fronts": { "sites": { "speed": 0.008, "delay": 30.0 } }, "edge": 0.8, "crumbling": 0.001, "seed": 164 } }
             }
         },
         "mended_render": {
             "base": "fallen_render",
             "source": "An old lime render patched in cement ten years ago, harder and grayer than what it mends. An estimate",
-            "coats": [{ "name": "undercoat" }, { "name": "float" }, { "name": "finish" }, { "name": "mend", "base": "cement_render", "drying": { "loss": 0.0015 }, "mix": { "matrix": { "seed": 179 } }, "tool": { "seed": 179 }, "waves": { "amplitude": 0.0 }, "thickness": 0.02, "mended": 10.0, "lap": 0.03 }]
+            "coats": [{ "name": "undercoat" }, { "name": "float" }, { "name": "finish" }, { "name": "mend", "base": "cement_render", "cracks": { "loss": 0.0015 }, "mix": { "matrix": { "seed": 179 } }, "tool": { "seed": 179 }, "waves": { "amplitude": 0.0 }, "thickness": 0.02, "mended": 10.0, "lap": 0.03 }]
         },
         "fallen_kahgel": {
             "base": "kahgel",
             "source": "Half of the coat gone in forty years, and more where the wall behind it is soft. Its speeds aim at that and were never drawn. Straw ties the last flakes past the edge",
-            "coats": { "undercoat": { "detachment": { "base": "old_render", "fronts": { "sites": { "spacing": 0.8, "speed": 0.011, "delay": 20.0 } }, "age": 40.0, "seed": 174 }, "drums": "drummy" } }
+            "coats": { "undercoat": { "loss": { "base": "old_render", "fronts": { "sites": { "spacing": 0.8, "speed": 0.011, "delay": 20.0 } }, "age": 40.0, "seed": 174 }, "blisters": "drummy" } }
         },
         "mended_kahgel": {
             "base": "fallen_kahgel",
             "source": "The same wall mended in its tenth year with earth from another pit, which stayed where it was laid while the coat around it went on falling. The color of that earth is Munsell 10YR 6/3 of studies/evidence/masonry/cement.md, its lap an estimate",
             "coats": [
                 { "name": "undercoat" },
-                { "name": "mend", "base": "kahgel", "mix": { "matrix": { "body": { "color": [0.388, 0.278, 0.169] }, "seed": 176 } }, "fibers": { "aging": 0.2 }, "tool": { "seed": 177 }, "waves": { "amplitude": 0.0 }, "drying": { "pattern": { "network": { "seed": 178 } } }, "mended": 30.0, "lap": 0.05 }
+                { "name": "mend", "base": "kahgel", "mix": { "matrix": { "body": { "color": [0.388, 0.278, 0.169] }, "seed": 176 } }, "fibers": { "aging": 0.2 }, "tool": { "seed": 177 }, "waves": { "amplitude": 0.0 }, "cracks": { "pattern": { "network": { "seed": 178 } } }, "mended": 30.0, "lap": 0.05 }
             ]
         },
         "tile_adhesive": { "coats": [{ "name": "undercoat", "base": "tile_adhesive" }] },

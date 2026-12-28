@@ -6,6 +6,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/value_scale.h"
 #ifndef __METAL_VERSION__
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus

@@ -108,9 +108,9 @@ struct Lamp {
         return {direction, metal::clamp(light.direction.w, 0.0F, metal::max(direction.z, 0.0F)), light.shadow * share};
     }
 
-    static auto leaving(const effect_transition_light& light, const float progress) -> Lamp {
+    MEANING("Lamp whose shadow goes with the sheet that casts it") static auto leaving(const effect_transition_scene& scene, const float progress) -> Lamp {
         constexpr float fading = 0.2F;
-        return of(light, metal::smoothstep(0.0F, fading, 1.0F - progress));
+        return of(scene.light, metal::smoothstep(0.0F, fading, 1.0F - progress) * (1.0F - faded(scene.camera.dissolve.leaving, progress, 0.0F)));
     }
 
     auto travel(const float height) const -> float { return height / metal::max(direction.z, FLT_EPSILON); }
@@ -292,6 +292,7 @@ template <typename Pictures>
     const float rest = -away - form.apothem;
     const float wall = rest - form.swing;
     const float highest = rest + form.swing + settings.lift;
+    const float overhang = 0.5F * (form.swing * metal::sin(metal::min(1.5F * settings.turn, 0.5F * M_PI_F)) / half_size.x - 1.0F);
     const auto placed = [&](const float2 cell) -> Prism {
         const float2 home = rotation(heading) * ((2.0F * cell + 1.0F - count) * half_size);
         const float delay = stagger > 0.0F ? stagger * field(with<&Transition_location::uv>(at, at.frame_uv(home))) : 0.0F;
@@ -300,7 +301,7 @@ template <typename Pictures>
     };
     const auto along = [&](const Ray ray, const float2 ends) -> Cell_path {
         const auto cell = [&](const float height) { return 0.5F * (place_at(ray, height) * rotation(heading) / half_size + count); };
-        return {cell(ends.x), cell(ends.y), count, 0.5F * (form.swing / half_size.x - 1.0F)};
+        return {cell(ends.x), cell(ends.y), count, overhang};
     };
     const auto visible = [&](const Ray ray, const float2 ends) {
         const auto path = along(ray, ends);
@@ -371,7 +372,7 @@ template <typename Pictures>
 
 template <typename Pictures>
 [[gnu::always_inline]] static inline auto drawn(const effect_transition_scene& scene, const effect_transition_panels& settings, const Transition_location at, const Pictures pictures) -> float4 {
-    const Lamp lamp = Lamp::leaving(scene.light, at.progress);
+    const Lamp lamp = Lamp::leaving(scene, at.progress);
     const float2 heading = bearing(settings.angle);
     const float2 whole = extent_along(heading, at.half_size());
     const bool swinging = settings.swing > 0.0F;

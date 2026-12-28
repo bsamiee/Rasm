@@ -4,6 +4,8 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public protocol FieldNumber {}
+
 public protocol FieldRows {
     associatedtype Row: BitwiseCopyable
 
@@ -18,102 +20,125 @@ public struct RecordRows: Equatable, Sendable {
 
     public init(bytes: Data = Data()) { self.init(bytes, []) }
 
-    public init<Row: BitwiseCopyable>(_ rows: [Row]) {
+    public init<Row: BitwiseCopyable>(_ rows: [Row]) { self.init(rows.withUnsafeBytes { bytes in unsafe Data(bytes) }, of: RecordLayout(of: Row.self), named: String(describing: Row.self)) }
+
+    internal init(_ rows: Data, of layout: RecordLayout, named name: String) {
         var held = rows
-        let refusals = RecordLayout(of: Row.self).hold(&held)
-        self.init(held.withUnsafeBytes { bytes in unsafe Data(bytes) }, refusals)
+        let refusals = unsafe held.withUnsafeMutableBytes { rows in unsafe layout.hold(rows: rows, named: name) }
+        self.init(held, refusals)
     }
 
     public static func + (left: Self, right: Self) -> Self { Self(left.bytes + right.bytes, left.refusals + right.refusals) }
 }
 
 public struct AuthoredRecord: Equatable, Sendable {
-    package enum Content: Equatable, Sendable {
-        case field(Field)
-        case picture(FieldPicture)
-        case rows(Data, count: Int)
-
-        internal var refusals: [RenderingError.Refusal] {
-            switch self {
-            case .field(let field): field.refusals
-            case .picture, .rows: []
-            }
-        }
-    }
-
     package struct Member: Equatable, Sendable {
+        package enum Content: Equatable, Sendable {
+            case field(Field)
+            case picture(FieldPicture)
+            case rows(RecordRows, count: Int)
+            case following(Following, lanes: Int, scalar: parameter_scalar)
+        }
+
+        package struct Row: Equatable, Sendable {
+            package let list: Int
+            package let index: Int
+        }
+
         package let offset: Int
         package let content: Content
+        package let row: Row?
+
+        internal init(offset: Int, _ content: Content, in row: Row? = nil) { (self.offset, self.content, self.row) = (offset, content, row) }
+
+        internal func moved(by start: Int) -> Self {
+            Self(offset: row == nil ? offset + start : offset, content, in: row.map { row in Row(list: row.list + start, index: row.index) })
+        }
+
+        internal func placed(in row: Row?) -> Self { Self(offset: offset, content, in: row) }
+
+        package var read: Field? {
+            switch content {
+            case .field(let field): field
+            case .following(let following, _, _): following.field
+            case .picture, .rows: nil
+            }
+        }
+
+        package var isMoving: Bool {
+            switch content {
+            case .picture(let picture): picture.isMoving
+            case .field, .following, .rows: read?.isMoving == true
+            }
+        }
+
+        fileprivate var refusals: [RenderingError.Refusal] {
+            switch content {
+            case .rows(let rows, _): rows.refusals
+            case .field, .following, .picture: read?.refusals ?? []
+            }
+        }
     }
 
     package let name: String
     package let layout: RecordLayout
     package let bytes: Data
     package let members: [Member]
-    package let controls: [FieldControl]
     package let refusals: [RenderingError.Refusal]
+    private let own: [RenderingError.Refusal]
+
+    private init(_ name: String, _ layout: RecordLayout, _ bytes: Data, _ members: [Member], own: [RenderingError.Refusal]) {
+        (self.name, self.layout, self.bytes, self.members, self.own) = (name, layout, bytes, members, own)
+        refusals = own + members.flatMap(\.refusals)
+    }
+
+    internal init(name: String, layout: RecordLayout, stating bytes: Data, _ members: [Member], refusals: [RenderingError.Refusal] = []) {
+        var held = bytes
+        let own = unsafe held.withUnsafeMutableBytes { record in unsafe layout.hold(in: record, at: name) }
+        self.init(name, layout, held, members, own: own + refusals)
+    }
 
     public init<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = []) {
-        var held = record
-        layout = RecordLayout(of: Record.self)
-        refusals = layout.hold(&held) + members.flatMap(\.refusals)
-        name = String(describing: Record.self)
-        bytes = withUnsafeBytes(of: held) { bytes in unsafe Data(bytes) }
-        self.members = members.compactMap(\.part.member)
-        controls = members.compactMap(\.part.control)
+        let bytes = withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }
+        self.init(name: String(describing: Record.self), layout: RecordLayout(of: Record.self), stating: bytes, members.map(\.part))
     }
 
-    internal init(name: String, layout: RecordLayout, bytes: Data, members: [Member], controls: [FieldControl], refusals: [RenderingError.Refusal]) {
-        (self.name, self.layout, self.bytes, self.members, self.controls, self.refusals) = (name, layout, bytes, members, controls, refusals)
-    }
+    private func with(bytes: Data? = nil, members: [Member]? = nil) -> Self { Self(name, layout, bytes ?? self.bytes, members ?? self.members, own: own) }
 
-    package func driven(by control: FieldControl) -> Self { Self(name: name, layout: layout, bytes: bytes, members: members, controls: controls + [control], refusals: refusals + control.following.field.refusals) }
+    package func adding(_ member: Member) -> Self { with(members: members + [member]) }
+
+    package func adding<Record: BitwiseCopyable>(_ member: FieldMember<Record>) -> Self { adding(member.part) }
 
     package func setting<Record: BitwiseCopyable, Value: BitwiseCopyable>(_ member: KeyPath<Record, Value>, to value: Value) -> Self {
-        let place = MemoryLayout<Record>.place(of: member)
-        let stated = withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) }
-        return Self(name: name, layout: layout, bytes: bytes.prefix(place) + stated + bytes.dropFirst(place + stated.count), members: members, controls: controls, refusals: refusals)
+        var bytes = bytes
+        bytes.store(value, at: MemoryLayout<Record>.place(of: member))
+        return with(bytes: bytes)
     }
 
-    package func holding<Record: BitwiseCopyable>(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self {
-        Self(name: name, layout: layout, bytes: bytes, members: members + [Member(offset: MemoryLayout<Record>.place(of: member), content: .field(field))], controls: controls, refusals: refusals + field.refusals)
-    }
-
-    package func followed(by rows: RecordRows) -> Self { rows.bytes.isEmpty ? self : followed(by: Self(name: name, layout: layout, bytes: rows.bytes, members: [], controls: [], refusals: rows.refusals)) }
+    package func followed(by rows: RecordRows) -> Self { rows.bytes.isEmpty ? self : followed(by: Self(name, layout, rows.bytes, [], own: rows.refusals)) }
 
     package func followed(by next: Self) -> Self {
         let start = RecordArena.aligned(bytes.count)
-        return Self(
-            name: name, layout: layout, bytes: bytes + Data(count: start - bytes.count) + next.bytes, members: members + next.members.map { member in Member(offset: member.offset + start, content: member.content) },
-            controls: controls + next.controls.map { control in control.moved(by: start) }, refusals: refusals + next.refusals)
+        return Self(name, layout, bytes + Data(count: start - bytes.count) + next.bytes, members + next.members.map { member in member.moved(by: start) }, own: own + next.own)
     }
 
     internal func showing(_ content: FieldPicture) -> Self {
-        let shown = members.map { member in
-            switch member.content {
-            case .picture(let picture) where picture.source == .content: Member(offset: member.offset, content: .picture(content))
-            case .field, .picture, .rows: member
-            }
-        }
-        return Self(name: name, layout: layout, bytes: bytes, members: shown, controls: controls, refusals: refusals)
+        with(
+            members: members.map { member in
+                switch member.content {
+                case .picture(let picture) where picture.source == .content: Member(offset: member.offset, .picture(content), in: member.row)
+                case .field, .following, .picture, .rows: member
+                }
+            })
     }
 
-    internal var reads: [Field] { fields + controls.map(\.following.field) }
-
-    package var fields: [Field] {
-        members.compactMap { member in
-            switch member.content {
-            case .field(let field): field
-            case .picture, .rows: nil
-            }
-        }
-    }
+    package var reads: [Field] { members.compactMap(\.read) }
 
     package var pictures: [FieldPicture] {
         members.compactMap { member in
             switch member.content {
             case .picture(let picture): picture
-            case .field, .rows: nil
+            case .field, .following, .rows: nil
             }
         }
     }
@@ -124,86 +149,51 @@ public protocol FieldFollower: Editable {
     var members: [FieldMember<Record>] { get set }
 }
 
-public struct FieldMember<Record: BitwiseCopyable>: Equatable, Sendable {
-    fileprivate enum Part: Equatable, Sendable {
-        case member(AuthoredRecord.Member)
-        case control(FieldControl)
-
-        var member: AuthoredRecord.Member? {
-            switch self {
-            case .member(let member): member
-            case .control: nil
-            }
-        }
-
-        var control: FieldControl? {
-            switch self {
-            case .control(let control): control
-            case .member: nil
-            }
-        }
-    }
-
-    fileprivate let part: Part
-    fileprivate let refusals: [RenderingError.Refusal]
-
-    package var offset: Int {
-        switch part {
-        case .member(let member): member.offset
-        case .control(let control): control.offset
-        }
-    }
-
-    package var isMoving: Bool {
-        switch (part.member?.content, part.control) {
-        case (.field(let field)?, _): field.isMoving
-        case (.picture(let picture)?, _): picture.isMoving
-        case (.rows?, _), (nil, nil): false
-        case (nil, let control?): control.following.field.isMoving
-        }
-    }
-}
+public struct FieldMember<Record: BitwiseCopyable>: Equatable, Sendable { package let part: AuthoredRecord.Member }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FieldMember {
-    public static func field(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self {
-        Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .field(field))), refusals: field.refusals)
+    private init(_ content: AuthoredRecord.Member.Content, at member: PartialKeyPath<Record>) { part = AuthoredRecord.Member(offset: MemoryLayout<Record>.place(of: member), content) }
+
+    public static func field(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self { Self(.field(field), at: member) }
+
+    @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self { unsafe Self(.picture(picture), at: member) }
+
+    public static func rows<Rows: FieldRows>(_ rows: [Rows.Row], at member: KeyPath<Record, Rows>) -> Self { Self(.rows(RecordRows(rows), count: rows.count), at: member) }
+
+    public static func varying<Number: FieldNumber>(_ member: KeyPath<Record, Number>, following: Following) -> Self {
+        let start = MemoryLayout<Record>.place(of: member)
+        return Self(part: RecordLayout(of: Record.self).member(over: start..<(start + MemoryLayout<Number>.size), following: following))
     }
 
-    @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self {
-        unsafe Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .picture(picture))), refusals: [])
+    public static func varying<Rows: FieldRows, Number: FieldNumber>(_ member: KeyPath<Rows.Row, Number>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) -> Self {
+        Self(part: FieldMember<Rows.Row>.varying(member, following: following).part.placed(in: AuthoredRecord.Member.Row(list: MemoryLayout<Record>.place(of: rows), index: index)))
     }
+}
 
-    public static func rows<Rows: FieldRows>(_ rows: [Rows.Row], at member: KeyPath<Record, Rows>) -> Self {
-        let held = RecordRows(rows)
-        return Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .rows(held.bytes, count: rows.count))), refusals: held.refusals)
+extension RecordLayout {
+    internal func member(over place: Range<Int>, following: Following) -> AuthoredRecord.Member {
+        let lanes = lanes(in: place)
+        let limits = lanes.first?.limits ?? -.infinity ... .infinity
+        return AuthoredRecord.Member(offset: place.lowerBound, .following(following.held(to: limits), lanes: lanes.count, scalar: lanes.first?.number ?? parameter_scalar_float32))
     }
-
-    public static func control(_ control: FieldControl) -> Self { Self(part: .control(control), refusals: control.following.field.refusals) }
-
-    public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { control(FieldControl(member, following: following)) }
 }
 
 extension FieldMember: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
-        let (name, layout) = (String(describing: Record.self), RecordLayout(of: Record.self))
-        let read = try layout.read(JSONValue(from: decoder), as: name, by: DesignParts.of(decoder.userInfo))
-        switch (read.members.first, read.controls.first) {
-        case (let member?, _): self.init(part: .member(member), refusals: read.refusals)
-        case (nil, let control?): self.init(part: .control(control), refusals: read.refusals + control.following.field.refusals)
-        case (nil, nil): throw RenderingError.refused(.init(.missing, at: name, stating: "This member of \(name) states no field, picture or list, and no number that follows one"))
+        let name = String(describing: Record.self)
+        switch try RecordLayout(of: Record.self).read(JSONValue(from: decoder), as: name, by: DesignParts.of(decoder.userInfo)).members.first {
+        case let member?: part = member
+        case nil: throw RenderingError.refused(.init(.missing, at: name, stating: "This member of \(name) states no field, picture or list, and no number that follows one"))
         }
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let alone = AuthoredRecord(
-            name: String(describing: Record.self), layout: RecordLayout(of: Record.self), bytes: Data(count: MemoryLayout<Record>.size), members: [part.member].compactMap(\.self),
-            controls: [part.control].compactMap(\.self), refusals: refusals)
-        switch try alone.stated(by: DesignParts.of(encoder.userInfo)) {
-        case let stated where stated.isEmpty: throw RenderingError.refused(.init(.unfit, at: alone.name, stating: "A number in a row of \(alone.name) is stated with its list, and not alone"))
-        case let stated: try JSONValue.object(stated).encode(to: encoder)
-        }
+        let name = String(describing: Record.self)
+        let stated = try RecordLayout(of: Record.self).stated(Data(count: MemoryLayout<Record>.size), [part], of: name, by: DesignParts.of(encoder.userInfo))
+        try RenderingError.require(stated.entries?.isEmpty == false, .unfit, at: name, stating: "A number in a row of \(name) is stated with its list, and not alone")
+        try stated.encode(to: encoder)
     }
 }
 
@@ -219,6 +209,25 @@ extension MemoryLayout where T: BitwiseCopyable {
         }
     }
 }
+
+extension Data {
+    internal mutating func store(_ value: some BitwiseCopyable, at offset: Int) { Swift.withUnsafeBytes(of: value) { bytes in unsafe replaceSubrange(offset..<(offset + bytes.count), with: bytes) } }
+}
+
+// --- [NUMBERS]
+
+extension Float: FieldNumber {}
+extension Float16: FieldNumber {}
+extension Int32: FieldNumber {}
+extension UInt8: FieldNumber {}
+extension UInt16: FieldNumber {}
+extension UInt32: FieldNumber {}
+extension SIMD2: FieldNumber where Scalar: FieldNumber {}
+extension SIMD3: FieldNumber where Scalar: FieldNumber {}
+extension SIMD4: FieldNumber where Scalar: FieldNumber {}
+extension packed_float3: FieldNumber {}
+
+// --- [ROWS]
 
 extension field_figure_rows: @unsafe FieldRows {}
 extension field_knot_rows: @unsafe FieldRows {}

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "downsampling.h"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
 #pragma clang assume_nonnull begin

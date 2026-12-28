@@ -268,7 +268,7 @@ inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
     const float total = fold(colors, 0.0F, [&](const uint index, const float sum) { return sum + weight(index); });
     const auto cut = [&] { return palette.first[weighted_index(colors, draw.x, total, weight)].medium; };
     const material_constituent chosen = (total > 0.0F ? cut() : sheet.matrix).solved();
-    const float strength = metal::exp(tint_spread * normal_quantile(draw.y)) * (bleed > 0.0F ? 1.0F - 0.5F * metal::exp(metal::min(held.edge.value, 0.0F) / bleed) : 1.0F);
+    const float strength = metal::exp(tint_spread * normal_quantile(draw.y)) * (1.0F - 0.5F * bordering(held, -min(held.edge, 0.0F), bleed).value);
     return strength != 1.0F ? chosen.attenuating(float3(chosen.absorption) * strength, float3(chosen.scattering), chosen.asymmetry) : chosen;
 }
 
@@ -393,7 +393,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const float facing = 0.5F * metal::mix(cone, 1.0F, lost);
         const float2 half_extent = float3(held.unit.half_extent).xy;
         const float gathered = metal::all(metal::isfinite(half_extent)) && reach > 0.0F ? half_extent.x * half_extent.y / ((half_extent.x + half_extent.y) * reach) : 0.0F;
-        const float edging = (1.0F - 2.0F * facing) * gathered * metal::exp(safe_div(metal::min(held.edge.value, 0.0F), reach, -INFINITY));
+        const float edging = (1.0F - 2.0F * facing) * gathered * bordering(held, -min(held.edge, 0.0F), reach).value;
         const float strongest = metal::max3(color.x, color.y, color.z);
         const float returned = yield * band.x / emission * -expm1(-absorption * surface.thickness) * (facing + edging) * strongest;
         return with<&metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(surface, float4(float3(color) / strongest, metal::saturate(returned)), float2(band));

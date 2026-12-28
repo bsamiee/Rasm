@@ -92,9 +92,8 @@ struct Drawn_line {
 struct Rip_place {
     float inside;
     float bare;
-    float2 toward;
     float left;
-    float lift;
+    float3 lip;
 };
 
 struct Fastened {
@@ -212,7 +211,7 @@ static inline auto rubbed(const Paper_rubbing rubbing, const float2 point, const
 // --- [MARKS]
 
 static inline auto stained(const Paper_marks marks, const float2 point, const float texel, const uint field, const Marked_sheet held) -> Marked_sheet {
-    const Mark_cover found = scattered(marks.scattered, point, texel, field, marks.rim_width);
+    const Mark_cover found = scattered(marks.scattered, point, texel, field, Dried_rim{marks.rim_width, marks.rim_inset});
     const float water = marks.water * found.covered;
     return {
         held.relief + marks.height * float3(found.level, found.slope),
@@ -309,7 +308,8 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
 // --- [RIPS]
 
 template <typename Rip, typename Path>
-static inline auto ripped(const Rip rip, const uint row, const Path path, const float2 point, const float2 grain, const float fiber, const float texel, const uint field) -> Rip_place {
+static inline auto ripped(const Rip rip, const uint row, const Path path, const float2 point, const float2 grain, const float fastened_by, const float fiber, const float texel, const uint field)
+    -> Rip_place {
     const float4 whole = path.read(uint2(rip_table_steps + rip_table_runs, row));
     const auto searched = [&](const uint run, const Polyline_nearest held) {
         const float4 bound = path.read(uint2(rip_table_steps + run, row));
@@ -338,28 +338,25 @@ static inline auto ripped(const Rip rip, const uint row, const Path path, const 
     const float passed = metal::saturate(safe_div(found.run, whole.x));
     const float gap = opened ? 0.5F * rip.opening * metal::sqrt((1.0F - passed) * (whole.z > 0.0F ? 4.0F * passed : 1.0F)) : 0.0F;
     const float inward = found.side * whole.y;
-    const float edge = (opened ? distance - gap : -inward * distance) - fiber;
+    const float pinned = opened ? -INFINITY : 2.0F * rip.core - fastened_by;
+    const float edge = metal::max(opened ? distance - gap : -inward * distance, pinned) - fiber;
     const float uneven = metal::exp2(1.2F * roughened(point, 6.0F * metal::max(rip.core, texel), texel, branch(field, 0U)));
     const float slant = opened ? 0.5F + 0.5F * found.side : 1.0F;
     const float core = rip.core * uneven * slant + metal::abs(fiber);
     const auto split = [&] {
         const float2 along(metal::dot(point, grain), wedge(grain, point));
         const float patches = roughened(along / float2(4.0F, 1.0F), 2.0F * metal::max(rip.straying, rip.core), texel, branch(field, 1U));
-        return share_below(rip.splitting, patches, texel / metal::max(rip.straying, rip.core));
+        return texel * (share_below(rip.splitting, patches, texel / metal::max(rip.straying, rip.core)) - 0.5F);
     };
-    const auto followed = [&] {
-        const float beyond = rip.ply * metal::exp2(1.2F * roughened(point, 3.0F * metal::max(rip.ply, texel), texel, branch(field, 2U)));
-        return shape_coverage(-(edge + beyond), metal::max(texel, metal::abs(fiber)));
-    };
-    const bool past = !opened && edge < 0.0F;
-    const float remains = metal::max(past && rip.splitting > 0.0F ? split() : 0.0F, past && rip.ply > 0.0F ? followed() : 0.0F);
+    const auto followed = [&] { return edge + rip.ply * metal::exp2(1.2F * roughened(point, 3.0F * metal::max(rip.ply, texel), texel, branch(field, 2U))); };
     const float2 toward = safe_normalize(found.offset) * (opened ? 1.0F : -inward);
+    const float reach = metal::max(4.0F * rip.core, 8.0F * texel);
+    const float lifted = edge > 0.0F ? rip.lift * (0.4F + 0.6F * slant) * uneven * metal::saturate(-pinned / reach) * metal::exp(-edge / reach) : 0.0F;
     return {
-        remains > 0.0F ? metal::mix(edge, metal::abs(edge), remains) : edge,
-        remains > 0.0F ? 1.0F : 1.0F - shape_coverage(core - edge, metal::max(texel, metal::abs(fiber))),
-        toward,
-        remains > 0.0F ? 0.45F : metal::mix(0.35F, 1.0F, metal::smoothstep(0.0F, metal::max(core, texel), edge)),
-        (1.0F - remains) * rip.lift * (0.4F + 0.6F * slant) * uneven
+        !opened && edge < 0.5F * texel ? metal::max3(edge, rip.splitting > 0.0F ? split() : edge, rip.ply > 0.0F ? followed() : edge) : edge,
+        1.0F - shape_coverage(core - edge, metal::max(texel, metal::abs(fiber))),
+        metal::mix(!opened && (edge < 0.0F || rip.ply > 0.0F) ? 0.45F : 0.35F, 1.0F, metal::smoothstep(0.0F, metal::max(core, texel), edge)),
+        lifted * float3(1.0F, -toward / reach)
     };
 }
 
@@ -388,15 +385,9 @@ template <typename Paths>
     });
     const Sheet_cut parted = fold(Steps<paper_limit_rips>(rows.sheet->rips.count), trimmed, [&](const uint index, const Sheet_cut held) {
         const Paper_rip rip = rows.rips()[index];
-        const Rip_place place = ripped(rip, index, paths, point, grain, 0.5F * fray, texel, branch(field, 8U + index));
-        const float kept = rip.action == rip_action_removed ? metal::max(place.inside, 2.0F * rip.core - fastened_by + fray) : place.inside;
-        const float reach = metal::max(4.0F * rip.core, 8.0F * texel);
-        const float lifted = place.inside > 0.0F ? place.lift * metal::exp(-place.inside / reach) : 0.0F;
-        return with<&Sheet_cut::inside, &Sheet_cut::bare, &Sheet_cut::left, &Sheet_cut::lip>(held,
-            metal::min(held.inside, kept),
-            metal::max(held.bare, kept > place.inside ? 0.0F : place.bare),
-            metal::min(held.left, place.left),
-            held.lip + lifted * float3(1.0F, -place.toward / reach));
+        const Rip_place place = ripped(rip, index, paths, point, grain, fastened_by, 0.5F * fray, texel, branch(field, 8U + index));
+        return with<&Sheet_cut::inside, &Sheet_cut::bare, &Sheet_cut::left, &Sheet_cut::lip>(
+            held, metal::min(held.inside, place.inside), metal::max(held.bare, place.bare), metal::min(held.left, place.left), held.lip + place.lip);
     });
 
     const float gaps = float(metal::max(sheet.punches.count, 1U) - 1U);

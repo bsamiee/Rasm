@@ -19,6 +19,10 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/queue.h"
+#include "graphics/shading/fields/pictures.h"
+#include "graphics/shading/motion.h"
 #include "graphics/simulation/bodies.hpp"
 #include "graphics/simulation/domain.hpp"
 
@@ -149,12 +153,12 @@ auto Fluid::divided(const Scene& scene, const State& before, const Moment& momen
     return frame;
 }
 
-auto Fluid::solved(Step& step, const Scene& scene, const State& before, const simulation_fluid_step& frame) const -> std::expected<State, Failure> {
+auto Fluid::solved(Step& step, const Scene& scene, const State& before, const simulation_fluid_step& frame) -> std::expected<State, Failure> {
     std::array<field_picture_slot, simulation_fluid_picture_limit> slots{};
     const auto read = simulation_fluid_pictures_read(&frame, slots.data(), slots.size());
     auto resources = bound_after(simulation_fluid_role_pictures, std::span{slots}.first(read));
     return step.run(operation_of<simulation_fluid_plan>(frame, resources, roles(simulation_fluid_role_measures)), before.made.frames).transform([&](Results made) {
-        return State{.made = std::move(made), .scene = scene.stated, .lists = scene.lists, .step = frame};
+        return State{.made = std::move(made), .scene = scene.stated, .lists = scene.lists, .time = frame.time, .interval = frame.interval, .steps = frame.steps};
     });
 }
 
@@ -162,16 +166,16 @@ auto Fluid::blank(Step& step, const Scene& scene) const -> std::expected<State, 
 
 auto Fluid::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, Failure> { return solved(step, scene, before, divided(scene, before, step.moment)); }
 
-auto Fluid::checked(const State& state) const -> std::expected<void, Failure> {
-    return std::isfinite(state.measured(simulation_measure_crossed)) ? std::expected<void, Failure>{} : failure(Cause::diverged, "the flow grew without bound");
+auto Fluid::State::checked() const -> std::expected<void, Failure> {
+    return std::isfinite(measured(simulation_measure_crossed)) ? std::expected<void, Failure>{} : failure(Cause::diverged, "the flow grew without bound");
 }
 
 // --- [FIELDS]
 
 auto Fluid::field(const State& state, simulation_quantity quantity, double time) const -> std::expected<field_picture, Failure> {
     return valid({{.holds = quantity < +simulation_quantity_count, .reason = "is one simulation_quantity lists", .control = "quantity"}}).and_then([&] {
-        auto step = state.step;
-        step.scene = &state.scene;
+        auto step = stated(state.scene, state.time, state.interval);
+        step.steps = state.steps;
         field_picture volume{};
         const auto role = simulation_fluid_field_place(&step, quantity, &volume);
         volume.time = static_cast<float>(time);
@@ -182,7 +186,7 @@ auto Fluid::field(const State& state, simulation_quantity quantity, double time)
 auto Fluid::motion(const State& state) const -> std::expected<motion_field, Failure> {
     return required(state.made.at(simulation_fluid_role_picture), "a flow one cell deep that tracks simulation_quantity_motion has a picture of it", Cause::missing).transform([&](id<MTLTexture>) {
         const auto [across, up, _] = spacing_of(domain_, cells_);
-        return motion_field{.across = {1.0F / across, 0.0F}, .down = {0.0F, -1.0F / up}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
+        return motion_field_velocity(packed_float2{across, up});
     });
 }
 
@@ -193,7 +197,7 @@ auto Fluid::motion(const State& state) const -> std::expected<motion_field, Fail
 auto simulation_fluid_create(
     simulation_world* world, const simulation_domain* domain, const simulation_resolution* resolution, const simulation_fluid_scene* scene, simulation_fluid** fluid, void** error) noexcept
     -> scheduling_status {
-    return reported(error, [&] { return created(*world, *scene, fluid, *domain, *resolution); });
+    return created(*world, *scene, fluid, error, *domain, *resolution);
 }
 
 auto simulation_fluid_edit(simulation_fluid* fluid, const simulation_fluid_scene* scene, void** error) noexcept -> scheduling_status {

@@ -2,24 +2,36 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <format>
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "catalog.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "design.h"
+#include "fields/place.h"
+#include "fields/reading.h"
 #include "fields/surface_readings.h"
 #include "forming.h"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/preparation.h"
+#include "library.h"
+#include "slots.h"
 #include "texel.h"
 
 #pragma clang assume_nonnull begin
@@ -50,29 +62,25 @@ constexpr std::array surface_field_members<material_setting>{
     field_member{.kind = field_member_kind_surface, .offset = __builtin_offsetof(material_setting, surface), .size = 0U}
 };
 
-template <typename Record>
-constexpr auto surface_field_type(const char* name) -> field_type {
-    return {
-        .name = name,
-        .size = static_cast<std::uint32_t>(sizeof(Record)),
-        .derived = 0U,
-        .members = surface_field_members<Record>.data(),
-        .member_count = surface_field_members<Record>.size(),
-        .constant = std::is_same_v<Record, material_setting> ? material_setting_constant : nullptr,
-        .moving = nullptr,
-        .reach = nullptr,
-        .made = std::is_same_v<Record, material_setting> ? material_setting_made : nullptr
-    };
-}
-
-#define SURFACE_FIELD_TYPE(type) surface_field_type<type>(#type),
+#define SURFACE_FIELD_TYPE(type) \
+    field_type{ \
+        .name = #type, \
+        .size = static_cast<std::uint32_t>(sizeof(type)), \
+        .derived = 0U, \
+        .members = surface_field_members<type>.data(), \
+        .member_count = surface_field_members<type>.size(), \
+        .constant = std::is_same_v<type, material_setting> ? material_setting_constant : nullptr, \
+        .moving = nullptr, \
+        .reach = nullptr, \
+        .made = std::is_same_v<type, material_setting> ? material_setting_made : nullptr \
+    },
 constexpr std::array surface_field_types{SURFACE_FIELDS(SURFACE_FIELD_TYPE)};
 #undef SURFACE_FIELD_TYPE
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #define SURFACE_FIELD_KIND(type) type,
-enum class Surface_field : std::uint32_t { SURFACE_FIELDS(SURFACE_FIELD_KIND) };
+enum class Surface_field : std::uint8_t { SURFACE_FIELDS(SURFACE_FIELD_KIND) };
 #undef SURFACE_FIELD_KIND
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -86,10 +94,10 @@ auto shared_types() {
            | std::views::transform([](std::uint32_t kind) static -> const field_type& { return *field_kind_type(static_cast<field_kind>(kind)); });
 }
 
-auto making(std::string_view name) -> const field_type* _Nullable {
+auto making(std::string_view name) -> std::optional<const field_type&> {
     const auto kinds = shared_types();
     const auto found = std::ranges::find_if(kinds, [&](const field_type& type) { return type.made != nullptr && type.name == name; });
-    return found != kinds.end() ? &*found : nullptr;
+    return found != kinds.end() ? std::optional<const field_type&>{*found} : std::nullopt;
 }
 
 auto grown(Record_bytes record, const field_type& type, const field_member& member, const Part& part) -> std::expected<Record_bytes, Failure> {
@@ -119,13 +127,13 @@ auto controls_of(const auto& node) -> std::span<const field_control> { return bo
 
 // --- [LOWERING]
 
-auto lowered(const field_graph& fields, std::span<const field_control> controls, std::span<const std::uint32_t> results, const field_storage* _Nullable storage = nullptr) -> field_lowered {
+auto lowered(const field_graph& fields, std::span<const field_control> controls, std::span<const std::uint32_t> results, std::optional<const field_storage&> storage = std::nullopt) -> field_lowered {
     auto asked = fields;
     asked.controls = controls.data();
     asked.control_count = controls.size();
     asked.results = results.data();
     asked.result_count = results.size();
-    return field_graph_lower(&asked, storage);
+    return field_graph_lower(&asked, storage ? &*storage : nullptr);
 }
 
 auto accepted(const field_lowered& answer) -> std::expected<field_lowered, field_lowered> {
@@ -384,7 +392,7 @@ auto guides_in(const Definition& definition, const Record_bytes& record) -> std:
 }
 
 auto field_failure(std::span<const Node> fields, const field_lowered& answer) -> Failure {
-    const auto place = answer.field != 0U ? fields[answer.field - 1U].place : std::string{"a field"};
+    const auto place = answer.field != 0U && answer.field <= fields.size() ? fields[answer.field - 1U].place : std::string{"a field"};
     return {.cause = answer.refusal == field_refusal_memory ? Cause::out_of_memory : Cause::invalid, .message = std::format("{} {}", place, reason_of(answer)), .place = place};
 }
 
@@ -395,7 +403,7 @@ auto lowerable(const Catalog& catalog, std::span<const Node> stages, std::span<c
     const auto asked = graph_of(nodes, measurements);
     const auto fits = [&](std::span<const std::uint32_t> results) -> std::expected<void, field_lowered> {
         const field_storage nothing{};
-        const auto answer = lowered(asked, {}, results, &nothing);
+        const auto answer = lowered(asked, {}, results, nothing);
         return answer.refusal == field_refusal_picture ? std::expected<void, field_lowered>{} : accepted(answer).transform([](const field_lowered&) static {});
     };
     const auto guided = [&](const Node& node) {
@@ -410,7 +418,7 @@ auto lowerable(const Catalog& catalog, std::span<const Node> stages, std::span<c
         .transform_error([&](const field_lowered& answer) { return field_failure(fields, answer); });
 }
 
-auto settled(std::span<const field_node> fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes {
+auto settled(std::span<const field_node> fields, std::span<const field_control> controls, Record_bytes record) -> std::expected<Record_bytes, Failure> {
     const auto lists = record.links | std::views::filter([](const List_link& link) static { return link.block == 0U; }) | std::views::transform([&](const List_link& link) {
         auto& rows = record.lists[link.target - 1U];
         const auto count = count_at(record, {.offset = link.offset});
@@ -423,18 +431,16 @@ auto settled(std::span<const field_node> fields, std::span<const field_control> 
         };
     }) | std::ranges::to<std::vector>();
     const field_storage storage{.record = record.record.data(), .lists = lists.data(), .list_count = lists.size()};
-    auto asked = graph_of(fields);
-    asked.controls = controls.data();
-    asked.control_count = controls.size();
-    field_graph_lower(&asked, &storage);
-    return record;
+    return accepted(lowered(graph_of(fields), controls, {}, storage)).transform([&](const field_lowered&) { return std::move(record); }).transform_error([](const field_lowered& answer) static {
+        return field_failure({}, answer);
+    });
 }
 
 auto with_made_lists(const Definition& definition, Record_bytes record, const std::string& place) -> std::expected<Record_bytes, Failure> {
     const auto parts = parts_of(definition, record, {}, place);
     return fold(parts | std::views::reverse, std::move(record), [](Record_bytes made, const Part& part) static {
-        const auto* const type = making(part.definition->name);
-        auto members = borrowed(type != nullptr ? type->members : nullptr, type != nullptr ? type->member_count : 0UZ)
+        const auto type = making(part.definition->name);
+        auto members = (type ? borrowed(type->members, type->member_count) : std::span<const field_member>{})
                        | std::views::filter([](const field_member& member) static { return member.kind == field_member_kind_made; });
         return fold(members, std::move(made), [&](Record_bytes held, const field_member& member) { return grown(std::move(held), *type, member, part); });
     });
@@ -465,8 +471,8 @@ auto followed_record(const Followed_stage& stage, std::span<const Field_samples>
     const auto keep = [&](const auto& rows) { made.lists.emplace_back(std::from_range, std::as_bytes(std::span{rows})); };
     keep(controls);
     keep(followed);
-    std::ranges::for_each(std::views::enumerate(stage.controls), [&](const auto& numbered) {
-        const auto& [index, control] = numbered;
+    std::ranges::for_each(std::views::enumerate(stage.controls), [&](const auto& row) -> void {
+        const auto& [index, control] = row;
         const auto place = static_cast<std::size_t>(index) * sizeof(field_control) + offsetof(field_control, response.knots.first);
         made.links.insert(made.links.end(), control.response.knots.count != 0U ? 1U : 0U, List_link{.block = 1U, .offset = place, .target = made.lists.size() + 1U});
         keep(placed(control));

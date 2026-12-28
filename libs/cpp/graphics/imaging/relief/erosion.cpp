@@ -65,25 +65,27 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
     const auto positions = plan.supplied(imaging_erosion_role_positions);
     const auto charts = asked.continuations > 0U ? plan.required(imaging_erosion_role_charts, plan.picture(scheduling_format_any)) : plan.supplied(imaging_erosion_role_charts);
     const auto rows = asked.continuations > 0U ? plan.required(imaging_erosion_role_continuations, buffer(std::uint64_t{asked.continuations} * sizeof(imaging_continuation))) : Resource::none;
-    const auto pasts = charts != Resource::none ? plan.scratch(buffer(std::uint64_t{request.width} * request.height * sizeof(std::uint32_t), true)) : Resource::none;
     const auto each_past = std::views::indices(std::min(asked.continuations, 1U));
-    std::ranges::for_each(each_past, [&](std::uint32_t) {
-        plan.add({.function = "imaging_erosion_pasts", .grid = {asked.continuations, 1U, 1U}, .cut = scheduling_axis_flags_x},
-            {texture(0U, charts), storage(4U, rows), storage(5U, pasts, scheduling_access_updated)});
-    });
+    constexpr auto texels_beside = 4U;
 
-    const auto pass = [&](const char* function, std::uint32_t level, std::uint32_t count, std::span<const Resource> written, std::span<const Resource> read, scheduling_argument arrived) {
+    struct Crossing {
+        Resource pasts{};
+        Resource arrived{};
+        scheduling_access access{};
+    };
+
+    const auto pass = [&](const char* function, std::uint32_t level, std::uint32_t count, std::span<const Resource> written, std::span<const Resource> read, const Crossing& crossing) {
         const auto [width, height, _] = image(scheduling_format_any, level).extent;
-        const auto planes = std::views::concat(written, read, maps) | std::ranges::to<std::vector>();
-        std::vector arguments{storage(3U, pasts), storage(4U, rows), arrived};
+        const auto planes = std::views::concat(written, read, maps, std::views::single(charts)) | std::ranges::to<std::vector>();
+        std::vector arguments{storage(3U, crossing.pasts), storage(4U, rows), storage(5U, crossing.arrived, crossing.access)};
         std::ranges::transform(std::views::indices(static_cast<std::uint32_t>(planes.size())), std::back_inserter(arguments), [&](std::uint32_t slot) {
             return texture(slot, planes[slot], slot < written.size() ? scheduling_access_written : scheduling_access_read);
         });
-        const scheduling_pass work{.function = function, .grid = {count > 0U ? count : width, count > 0U ? 1U : height, 1U}, .cut = scheduling_axis_flags_all};
+        const scheduling_pass work{.function = function, .grid = {count > 0U ? count : width, count > 0U ? texels_beside : height, 1U}, .cut = scheduling_axis_flags_all};
         plan.add(work, std::move(arguments), {.records = {Record{asked.process}, Record{over(level)}, Record{dose}}});
     };
-    const auto begun = [&](const auto& target, const auto& coarse, std::uint32_t level) {
-        pass("imaging_erosion_begin", level, 0U, std::array{target[0], target[1], target[2]}, std::array{coarse[0], coarse[1]}, storage(5U, Resource::none));
+    const auto begun = [&](const auto& target, const auto& coarse, std::uint32_t level, Resource pasts) {
+        pass("imaging_erosion_begin", level, 0U, std::array{target[0], target[1], target[2]}, std::array{coarse[0], coarse[1]}, {.pasts = pasts});
         return std::array{target[0], target[1], target[2], coarse[3]};
     };
 
@@ -107,21 +109,41 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
         const std::array around{made(scheduling_format_rgba16_float), made(scheduling_format_rgba16_float), made(scheduling_format_rg16_float, windy)};
         const auto shares = made(scheduling_format_rgba16_float);
         const auto [width, height, _] = image(scheduling_format_any, level).extent;
-        const auto arrived = rows != Resource::none ? plan.scratch(buffer(std::uint64_t{width} * height * sizeof(Relief_crossing))) : Resource::none;
+        const auto each_texel = [&](std::size_t bytes, bool zeroed) { return rows != Resource::none ? plan.scratch(buffer(std::uint64_t{width} * height * bytes, zeroed)) : Resource::none; };
+        const auto arrived = each_texel(sizeof(Relief_crossing), false);
+        const auto nearness = each_texel(sizeof(std::uint32_t), true);
+        const auto pasts = each_texel(sizeof(std::uint32_t), true);
+        const auto beside = [&](Resource found) {
+            const scheduling_pass work{.function = "imaging_erosion_pasts", .grid = {asked.continuations, texels_beside, 1U}, .cut = scheduling_axis_flags_all};
+            const auto access = found == Resource::none ? scheduling_access_updated : scheduling_access_read;
+            plan.add(work,
+                {texture(0U, charts), storage(3U, Resource::none), storage(4U, rows), storage(5U, nearness, access), storage(7U, found, scheduling_access_updated)},
+                {.records = {Record{asked.process}, Record{over(level)}, Record{dose}, Record{std::array{width, height}}}});
+        };
         const auto held_planes = [&](const auto& held, Resource sent) { return std::array{held[0], held[1], held[2], around[0], sent, around[1], around[2], charts, held[3]}; };
-        pass("imaging_erosion_arrival", level, 0U, around, std::array{positions, charts}, storage(5U, Resource::none));
-        return std::ranges::fold_left(std::views::indices(steps(level)), begun(turns[0], coarse, level), [&](const std::array<Resource, 4U>& held, std::uint32_t step) {
+        std::ranges::for_each(each_past, [&](std::uint32_t) {
+            beside(Resource::none);
+            beside(pasts);
+        });
+        pass("imaging_erosion_arrival", level, 0U, around, std::array{positions, charts}, {.pasts = pasts});
+        return std::ranges::fold_left(std::views::indices(steps(level)), begun(turns[0], coarse, level, pasts), [&](const std::array<Resource, 4U>& held, std::uint32_t step) {
             const bool last = level == finest && step + 1U == steps(level);
             const auto& next = last ? ended : turns[(step + 1U) % 2U];
-            pass("imaging_erosion_shares", level, 0U, std::array{shares}, held_planes(held, Resource::none), storage(5U, arrived, scheduling_access_written));
-            std::ranges::for_each(
-                each_past, [&](std::uint32_t) { pass("imaging_erosion_crossed", level, asked.continuations, {}, held_planes(held, shares), storage(5U, arrived, scheduling_access_updated)); });
-            pass("imaging_erosion_step", level, 0U, std::array{next[0], next[1], next[2], last ? runoff : Resource::none, next[3]}, held_planes(held, shares), storage(5U, arrived));
+            pass("imaging_erosion_shares", level, 0U, std::array{shares}, held_planes(held, Resource::none), {.pasts = pasts, .arrived = arrived, .access = scheduling_access_written});
+            std::ranges::for_each(each_past, [&](std::uint32_t) {
+                pass("imaging_erosion_crossed", level, asked.continuations, {}, held_planes(held, shares), {.pasts = pasts, .arrived = arrived, .access = scheduling_access_updated});
+            });
+            pass("imaging_erosion_step",
+                level,
+                0U,
+                std::array{next[0], next[1], next[2], last ? runoff : Resource::none, next[3]},
+                held_planes(held, shares),
+                {.pasts = pasts, .arrived = arrived, .access = scheduling_access_read});
             return next;
         });
     };
     const auto rested = std::ranges::fold_left(levels | std::views::reverse, std::array<Resource, 4U>{}, stormed);
-    std::ranges::for_each(std::views::indices(std::min(finest, 1U)), [&](std::uint32_t level) { begun(std::array<Resource, 4U>{whole}, std::array<Resource, 4U>{rested[0]}, level); });
+    std::ranges::for_each(std::views::indices(std::min(finest, 1U)), [&](std::uint32_t level) { begun(std::array<Resource, 4U>{whole}, std::array<Resource, 4U>{rested[0]}, level, Resource::none); });
     return plan;
 }
 

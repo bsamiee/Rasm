@@ -121,9 +121,9 @@
     "material_layering": {
         "agate": {
             "folds": [
-                { "name": "major", "amplitude": 0.008, "wavelength": 0.07, "hinge": 0.09, "persistence": 0.08, "cuspation": 0.7, "roughness": 0.35, "calm": 0.4, "octaves": 3 },
-                { "name": "minor", "amplitude": 0.11, "wavelength": 0.34, "hinge": 0.4, "persistence": 0.24, "cuspation": 0.35, "roughness": 0.4, "calm": 0.2, "octaves": 3 },
-                { "name": "crenulation", "amplitude": 0.16, "wavelength": 1.3, "hinge": 1.4, "persistence": 1.4, "octaves": 1 }
+                { "name": "major", "amplitude": 0.008, "wavelength": 0.161, "hinge": 0.207, "persistence": 0.184, "cuspation": 0.7, "roughness": 0.35, "calm": 0.4, "octaves": 3 },
+                { "name": "minor", "amplitude": 0.11, "wavelength": 0.782, "hinge": 0.92, "persistence": 0.552, "cuspation": 0.35, "roughness": 0.4, "calm": 0.2, "octaves": 3 },
+                { "name": "crenulation", "amplitude": 0.16, "wavelength": 2.99, "hinge": 3.22, "persistence": 3.22, "octaves": 1 }
             ],
             "beds": { "thickness": 1.0, "extent": 10.0 },
             "laminae": { "thickness": 0.0022, "variation": 1.0, "correlation": 0.3, "extent": 22.0, "pinching": 1.0, "gradation": 0.9, "fading": 0.7, "doublings": 6, "seed": 5 },
@@ -132,7 +132,7 @@
         },
         "flowstone": {
             "base": "agate",
-            "folds": { "major": { "amplitude": 0.005, "wavelength": 0.055, "persistence": 0.045, "calm": 0.5 }, "minor": { "amplitude": 0.085, "wavelength": 0.37, "persistence": 0.32, "vergence": 0.35 }, "crenulation": { "amplitude": 0.32, "wavelength": 1.5, "persistence": 1.1, "bearing": 0.32 } },
+            "folds": { "major": { "amplitude": 0.005, "wavelength": 0.127, "persistence": 0.103, "calm": 0.5 }, "minor": { "amplitude": 0.085, "wavelength": 0.851, "persistence": 0.736, "vergence": 0.35 }, "crenulation": { "amplitude": 0.32, "wavelength": 3.45, "persistence": 2.53, "bearing": 0.32 } },
             "beds": { "thickness": 0.058, "variation": 0.73, "correlation": 0.23, "extent": 9.0, "pinching": 0.85, "gradation": 0.55, "fading": 0.5, "doublings": 4, "seed": 19 },
             "laminae": { "thickness": 0.004, "variation": 0.85, "extent": 32.0, "pinching": 1.25, "gradation": 0.65, "doublings": 5 },
             "attitude": { "lean": 0.5208 }
@@ -178,7 +178,7 @@
             "matrix": { "absorption": [48.0, 14.0, 34.0], "scattering": [420.0, 480.0, 540.0], "ior": 1.62 },
             "zoning": {
                 "layers": {
-                    "folds": [{ "name": "major", "amplitude": 0.006, "wavelength": 0.06, "hinge": 0.1, "persistence": 0.03, "roughness": 0.5, "octaves": 3 }],
+                    "folds": [{ "name": "major", "amplitude": 0.006, "wavelength": 0.138, "hinge": 0.23, "persistence": 0.069, "roughness": 0.5, "octaves": 3 }],
                     "beds": { "thickness": 0.003, "variation": 0.8, "correlation": 0.3, "extent": 15.0, "pinching": 1.4, "gradation": 0.8, "doublings": 4 },
                     "attitude": { "strike": -0.8708, "lean": 0.3708 }
                 },
@@ -229,7 +229,7 @@
             "matrix": { "absorption": [0.16, 0.34, 1.36], "scattering": [260.0, 290.0, 330.0], "ior": 1.523 },
             "zoning": {
                 "layers": {
-                    "folds": [{ "name": "major", "amplitude": 0.012, "wavelength": 0.14, "hinge": 0.2, "persistence": 0.06, "roughness": 0.55, "octaves": 4 }],
+                    "folds": [{ "name": "major", "amplitude": 0.012, "wavelength": 0.322, "hinge": 0.46, "persistence": 0.138, "roughness": 0.55, "octaves": 4 }],
                     "beds": { "thickness": 0.004, "variation": 1.1, "correlation": 0.35, "extent": 30.0, "pinching": 1.4, "gradation": 0.6, "doublings": 4 },
                     "attitude": { "strike": -1.1708, "lean": 0.1708 }
                 },

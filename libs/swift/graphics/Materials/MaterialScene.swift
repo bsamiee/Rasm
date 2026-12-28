@@ -86,12 +86,12 @@ extension MaterialSurface: Equatable {
     let handle: material_lighting
     private let edits = Mutex<UInt64>(0)
 
-    private init(_ rig: UnsafePointer<material_light_rig>?, in library: MaterialLibrary) throws(RenderingError) {
+    private init(_ rig: UnsafePointer<material_light_sources>?, in library: MaterialLibrary) throws(RenderingError) {
         self.library = library
         unsafe handle = try library.runtime.made { lighting, error in unsafe library.runtime.lighting_create(library.handle, rig, lighting, error) }
     }
 
-    @unsafe private static func rig(_ lamps: [SceneLamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_rig>? {
+    @unsafe private static func rig(_ lamps: [SceneLamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_sources>? {
         let emitters = lamps.compactMap(\.emitter)
         let places = lamps.reductions(0) { place, lamp in place + (lamp.emitter == nil ? 0 : 1) }
         func handle(_ picture: FieldPicture?) throws(RenderingError) -> metal_filtered_texture {
@@ -114,7 +114,7 @@ extension MaterialSurface: Equatable {
             record.emitter = lamp.emitter == nil ? 0 : UInt32(place + 1)
             return record
         }
-        var rig = unsafe material_light_rig()
+        var rig = unsafe material_light_sources()
         unsafe (rig.lights.first, rig.lights.count) = (arena.buffer(records), UInt32(records.count))
         unsafe (rig.masks.first, rig.masks.count) = (arena.buffer(masks), UInt32(masks.count))
         unsafe (rig.emitters.first, rig.emitters.count) = (arena.buffer(emitters), UInt32(emitters.count))
@@ -136,11 +136,15 @@ extension MaterialSurface: Equatable {
 
     public convenience init(in library: MaterialLibrary) throws(RenderingError) { try unsafe self.init(nil, in: library) }
 
+    public convenience init(_ rig: light_rig, in library: MaterialLibrary) throws(RenderingError) {
+        let placed = unsafe rig.placed()
+        try self.init(placed.lamps, in: Surroundings(backdrop: placed.surroundings, masks: placed.masks), library: library)
+    }
+
     public convenience init(_ rig: MaterialLibrary.Preset, in library: MaterialLibrary) throws(RenderingError) {
-        try unsafe RenderingError.require(rig.record.count == MemoryLayout<material_light_rig>.size, .parameters)
-        let arena = RecordArena()
-        defer { withExtendedLifetime((arena, rig)) {} }
-        try unsafe self.init(arena.stored(rig.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: material_light_rig.self) }), in: library)
+        try unsafe RenderingError.require(rig.record.count == MemoryLayout<light_rig>.size, .parameters)
+        defer { withExtendedLifetime(rig) {} }
+        try unsafe self.init(rig.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: light_rig.self) }, in: library)
     }
 
     deinit { withExtendedLifetime(library) { unsafe library.runtime.lighting_destroy(handle) } }
@@ -159,7 +163,7 @@ extension MaterialSurface: Equatable {
 
     public var lamps: [metal_light] {
         edits.withLock { _ in
-            let rig = unsafe library.runtime.lighting_rig_read(handle)
+            let rig = unsafe library.runtime.lighting_sources_read(handle)
             return unsafe Array(UnsafeBufferPointer(start: rig.lights.first, count: Int(rig.lights.count)))
         }
     }
@@ -408,7 +412,7 @@ extension MaterialSurface: Equatable {
 extension material_view: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}
 
 extension MaterialLibrary {
-    public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: material_light_rig.self)]?.presets ?? [:] }
+    public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: light_rig.self)]?.presets ?? [:] }
 
     public var drawsScenes: Bool { withExtendedLifetime(self) { unsafe runtime.scene_supported(handle) } }
 }

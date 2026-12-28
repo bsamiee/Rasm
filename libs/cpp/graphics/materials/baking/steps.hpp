@@ -47,7 +47,7 @@ struct Progress {
 
 struct Task {
     std::function<void()> run MEANING("Records passes, or adds the tasks it stands for");
-    std::function<void()> settled MEANING("Runs once the GPU ended the passes"){};
+    std::function<void()> settled MEANING("Runs once the GPU ended the passes"){[] static {}};
     std::function<void()> undone MEANING("Takes back what later calls would build on, where the GPU never ended them"){};
     double work{};
     bool expands MEANING("Its work is that of the tasks it adds"){};
@@ -68,7 +68,7 @@ struct Recorder {
     scheduling::Storing storing;
     scheduling_pace pace;
     std::function<std::expected<void, scheduling::Failure>(std::span<const scheduling::Step>)> send{};
-    std::function<std::expected<void, scheduling::Failure>()> land MEANING("Waits for the GPU, null while a caller holds the commands"){};
+    std::function<std::expected<void, scheduling::Failure>()> land MEANING("Waits for the GPU and settles what it ended, null while a caller holds the commands"){};
     std::deque<Task> tasks{};
     double queued{};
     double done{};
@@ -101,15 +101,23 @@ struct Recorder {
         return footprint(scheduling::Operation{.planner = scheduling::planner_of<Plan>, .record = &asked}, extent, given, later, wanted);
     }
 
-    static auto footprint(scheduling::Operation operation,
+    static auto footprint(const scheduling::Operation& operation,
         MTLSize extent,
         const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
         std::initializer_list<std::uint32_t> later,
         std::initializer_list<std::uint32_t> wanted) -> Held_bytes;
 
+    template <auto Plan>
+    MEANING("Work of one texel of such a run, as its plan weighs its passes") static auto weight(
+        const auto& asked, std::initializer_list<std::uint32_t> held, std::initializer_list<std::uint32_t> wanted) -> double {
+        return weight(scheduling::Operation{.planner = scheduling::planner_of<Plan>, .record = &asked}, held, wanted);
+    }
+
+    static auto weight(const scheduling::Operation& operation, std::initializer_list<std::uint32_t> held, std::initializer_list<std::uint32_t> wanted) -> double;
+
     auto image(MTLPixelFormat format, MTLSize extent) -> id<MTLTexture>;
 
-    auto wait(bool reads = false) -> void;
+    MEANING("Ends the passes so far and settles the tasks before the one that runs, so what they let go of is free. Reading asks for a GPU that answers now") auto wait(bool reads = false) -> void;
 
     template <typename Item>
     MEANING("Items the passes so far wrote, none where they failed") auto landed(id<MTLBuffer> buffer) -> std::span<const Item> {
@@ -125,7 +133,7 @@ struct Recorder {
 
     auto add(std::vector<Task> next) -> void;
 
-    MEANING("Runs tasks in batches of most work, each one ended by the GPU before the next begins. A stopped batch goes back to the front") auto advance(
+    MEANING("Runs tasks in batches of most work, each one ended by the GPU before the next begins. The tasks a refused or stopped batch had not settled go back to the front") auto advance(
         double most, id<NSObject> _Nullable backing, Progress progress) -> std::expected<void, scheduling::Failure>;
 
     MEANING("Runs every task and hands over its passes in place of running them") auto gather() -> std::expected<Gathered, scheduling::Failure>;

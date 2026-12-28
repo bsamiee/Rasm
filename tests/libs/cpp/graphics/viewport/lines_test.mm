@@ -44,7 +44,7 @@ constexpr viewport_pen_stroke unseen{.stroke = viewport_none, .beneath = viewpor
 
 struct Study {
     test::meshes::Solid solid;
-    viewport_line_flags kind;
+    viewport_line_flags kind{};
     viewport_cut cut{};
     std::vector<viewport_level> levels{};
     std::vector<Supplied> surfaces{};

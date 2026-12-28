@@ -69,7 +69,8 @@ extension RadialGauge: Ranged {
                     across: (low: ChartColumn.rows.shifted(by: -half), high: ChartColumn.rows.shifted(by: half)), up: (low: .number(rim), high: .number(rim + ticks.length)), color: .color(ticks.color),
                     count: ticks.count))
         }
-        return [ring(0, to: 1, .color(track))] + [marks].compactMap(\.self) + drawn
+        let bars: [BarLayer] = [ring(0, to: 1, .color(track))] + [marks].compactMap(\.self) + drawn
+        return bars
     }
 
     private func colored(_ lap: Int, of done: Double, over parts: Double) -> ChartChannel {

@@ -17,6 +17,8 @@
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/weather.h"
@@ -63,8 +65,18 @@ auto speed_of(effect_precipitation_kind kind, float melted) -> float {
 }
 
 auto drops_of(const effect_precipitation& look, const shading_weather_precipitation& fall, effect_precipitation_kind kind) -> shading_weather_drops {
+    const auto share = [&] {
+        switch (kind) {
+        case effect_precipitation_kind_drop:
+            return 1.0F;
+        case effect_precipitation_kind_flake:
+            return 1.0F - look.rimed;
+        case effect_precipitation_kind_graupel:
+            return look.rimed;
+        }
+    };
     auto drops = shading_weather_drops_of(fall, kind == effect_precipitation_kind_drop ? shading_weather_form_rain : shading_weather_form_snow);
-    drops.crowding *= look.count * (kind == effect_precipitation_kind_drop ? 1.0F : kind == effect_precipitation_kind_graupel ? look.rimed : 1.0F - look.rimed);
+    drops.crowding *= look.count * share();
     return drops;
 }
 
@@ -86,7 +98,6 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
     -> effect_precipitation_population {
     constexpr auto occupancy = 0.5F;
     constexpr auto most_overlapping = 3.0F;
-    constexpr auto slowest = 0.05F;
     constexpr auto least = std::numeric_limits<float>::min();
     const auto& look = scene.look;
     const auto drops = drops_of(look, falling.spell.fall, kind);
@@ -98,7 +109,7 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
     const packed_float4 stands = camera.view_to_world.rows[3];
     const std::array eye{double{stands.x}, double{stands.y}, double{stands.z}};
     const auto wind = shading_weather_wind_at(falling.spell.wind, stands.y + (speed * speed / standard_gravity));
-    const auto fallen = std::max(speed - wind.y, slowest);
+    const auto fallen = shading_weather_descent(speed, wind.y);
     const packed_float2 slant{wind.x / fallen, wind.z / fallen};
 
     const auto defocus = [&](float distance) { return 0.5F * look.aperture * std::abs((distance / look.focus) - 1.0F); };
@@ -117,7 +128,7 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
     effect_precipitation_population population{
         .cells = {},
         .place = {},
-        .velocity = {wind.x - scene.travel.x, -fallen - scene.travel.y, wind.z - scene.travel.z},
+        .velocity = {.x = wind.x - scene.travel.x, .y = -fallen - scene.travel.y, .z = wind.z - scene.travel.z},
         .slant = slant,
         .cell = cell,
         .side = side,

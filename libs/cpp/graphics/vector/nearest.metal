@@ -31,7 +31,7 @@ struct Edge_distance {
             bound,
             [](const float) { return 1.0F; },
             [&](const field_tree_leaf leaf, const uint, const float sum) {
-                const Quadratic_arc arc{float3(leaf.start).xy - corner, float3(leaf.control).xy - corner, float3(leaf.end).xy - corner};
+                const Quadratic_curve arc{float3(leaf.start).xy - corner, float3(leaf.control).xy - corner, float3(leaf.end).xy - corner};
                 const float2 low = metal::min(arc.start, arc.end);
                 const float2 high = metal::max(arc.start, arc.end);
                 const float2 turn = arc.end - arc.start;
@@ -122,7 +122,7 @@ struct Node_search {
     auto shown(const float2 one, const float2 other) const -> bool2 { return region.shown(node, region.clipped(level(), one, other), one, other); }
 
     auto nearer(const vector_segment segment, const Node_reach held) const -> Node_reach {
-        const Quadratic_arc arc{float2(segment.start), float2(segment.control), float2(segment.end)};
+        const Quadratic_curve arc{float2(segment.start), float2(segment.control), float2(segment.end)};
         const Quadratic_nearest nearest = arc.closest(point);
         const float2 corner = float2(region.tile) * float(vector_tile_side) - edge_clearance;
         const float2 place = point + nearest.offset;

@@ -12,9 +12,11 @@
 
 #include "blur.hpp"
 #include "downsampling.hpp"
+#include "graphics/imaging/camera/lens.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/motion.h"
+#include "graphics/shading/primitives.h"
 
 namespace graphics::imaging {
 
@@ -173,9 +175,9 @@ auto spread_of(double wide, double narrow, double angle) -> packed_float3 {
     const auto greater = wide * wide;
     const auto lesser = narrow * narrow;
     return {
-        static_cast<float>(greater * cosine * cosine + lesser * sine * sine),
-        static_cast<float>(greater * sine * sine + lesser * cosine * cosine),
-        static_cast<float>((greater - lesser) * cosine * sine)
+        .x = static_cast<float>(greater * cosine * cosine + lesser * sine * sine),
+        .y = static_cast<float>(greater * sine * sine + lesser * cosine * cosine),
+        .z = static_cast<float>((greater - lesser) * cosine * sine)
     };
 }
 

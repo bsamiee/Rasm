@@ -903,7 +903,8 @@ material_dyeing::operator()(
 // --- [VISIBILITY]
 
 MEANING("What shows of sections that cross in rows, each row so many strands side by side") template <uint Row = 1U, size_t Count, typename Shade>
-static inline auto composite_yarn_sections(const metal::array<Yarn_section, Count> sections, const Shade shade, const metal::float2x2 footprint, const Dual<2> mask = 1.0F) -> decltype(shade(0U)) {
+[[gnu::always_inline]] static inline auto composite_yarn_sections(const metal::array<Yarn_section, Count> sections, const Shade shade, const metal::float2x2 footprint, const Dual<2> mask = 1.0F)
+    -> decltype(shade(0U)) {
     struct Stack {
         decltype(shade(0U)) sample;
         Dual<2> weight;

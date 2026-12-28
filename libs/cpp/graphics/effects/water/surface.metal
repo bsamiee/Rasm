@@ -64,7 +64,10 @@ struct Dimmed_lamps {
 
     operator constant metal_light*() const { return rows; }
 
-    auto operator[](const uint index) const -> metal_light { return with<&metal_light::radiance>(metal_light(rows[index]), packed_float3(share * float3(rows[index].radiance))); }
+    auto operator[](const uint index) const -> metal_light {
+        const metal_light lamp = rows[index];
+        return lamp.shape == metal_light_shape_distant ? with<&metal_light::radiance>(lamp, packed_float3(share * float3(lamp.radiance))) : lamp;
+    }
 };
 
 // --- [DEPTHS]
@@ -133,6 +136,7 @@ static inline auto water_met(const thread Water_surface& surface, const constant
     constexpr float least_stride = 1e-4F;
     constexpr float steepest = 4.0F;
     const float tallest = surface.tallest();
+    const float steepness = surface.steepness();
     const float rise = metal::copysign(metal::max(metal::abs(sight.direction.y), level_sight), sight.direction.y);
     const float fall = water.level - sight.origin.y;
     const float2 ends = (fall + float2(tallest, -tallest)) / rise;
@@ -146,7 +150,7 @@ static inline auto water_met(const thread Water_surface& surface, const constant
     const float3 begun = above(first, float3(0.0F));
     const float3 side(metal::copysign(1.0F, begun.x), 1.0F, 1.0F);
     const auto next = [&](const uint index, const Crossing<float3> held) {
-        const float open = held.read.x / metal::fma(steepest, surface.steepness(), metal::abs(rise));
+        const float open = held.read.x / metal::fma(steepest, steepness, metal::abs(rise));
         const float near = held.at + metal::max3(open, metal::fma(spread.y, held.at, spread.x), least_stride);
         return metal::min(metal::max(near, near * metal::powr(last / near, 1.0F / float(water.steps - index))), last);
     };

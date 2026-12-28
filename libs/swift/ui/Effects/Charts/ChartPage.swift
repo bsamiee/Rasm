@@ -1,3 +1,4 @@
+internal import Algorithms
 public import ChartsLayout
 internal import Color
 public import CoreGraphics
@@ -104,25 +105,30 @@ extension ChartPage {
 
 extension ChartPage {
     func channels(_ channels: [ChartChannel], graph: borrowing PassGraph) throws(RenderingError) -> (records: [chart_channel], buffers: [any MTLBuffer]) {
-        let all = channels.flatMap { channel in channel.stops.map { stop in SIMD8(lowHalf: SIMD4(stop.share, 0, 0, 0), highHalf: stop.color.sRGB(in: context).faded(by: channel.opacity)) } }
-        let knots = try session.resources(of: ChartChannel.self, for: all, in: graph) { allocator throws(RenderingError) in
-            try allocator.buffer(copying: (all.isEmpty ? [.zero] : all).map { stop in field_knot(at: stop.lowHalf.x, value: stop.highHalf) }.span, label: "Chart.Knots")
+        let all = channels.flatMap { channel -> [SIMD8<Float>] in
+            channel.stops.map { stop in
+                let color: SIMD4<Float> = stop.color.sRGB(in: context).faded(by: channel.opacity)
+                return SIMD8<Float>(lowHalf: SIMD4<Float>(stop.share, 0, 0, 0), highHalf: color)
+            }
         }
-        let starts = channels.lazy.map(\.stops.count).reductions(0) { start, count in start + count }
-        let records = zip(channels, starts).map { channel, start in
+        let rows = (all.isEmpty ? [SIMD8<Float>.zero] : all).map { stop in field_knot(at: stop.lowHalf.x, value: stop.highHalf) }
+        let knots = try session.resources(of: ChartChannel.self, for: all, in: graph) { allocator throws(RenderingError) in try allocator.buffer(copying: rows.span, label: "Chart.Knots") }
+        let starts = channels.map(\.stops.count).reductions(0) { start, count in start + count }
+        let records = unsafe zip(channels, starts).map { channel, start in
             let first = unsafe UnsafePointer<field_knot>(bitPattern: UInt(knots.gpuAddress) + UInt(start * MemoryLayout<field_knot>.stride))
             let rows = unsafe field_knot_rows(first: channel.stops.isEmpty ? nil : first, count: UInt32(channel.stops.count), offset: 0)
             return unsafe chart_channel(
                 column: channel.column.measured(from: 0), ranks: metal_table_texture(handle: 0), response: field_response(knots: rows, blend: channel.blend, measure: .value), scale: channel.scale,
                 reserved: 0)
         }
-        return (records, [knots] + channels.flatMap(\.column.buffers))
+        return unsafe (records, [knots] + channels.flatMap(\.column.buffers))
     }
 
     func pass(_ vertex: String, _ fragment: String, _ corners: Pass.Draw, bindings: [Pass.Binding: Pass.Argument], constants: [Int: FunctionConstantValue] = [:], label: String) -> Pass {
         let descriptor = MTL4RenderPassDescriptor.color(target, load: .load)
         descriptor.colorAttachments[1]?.texture = numbers
-        (descriptor.colorAttachments[1]?.loadAction, descriptor.colorAttachments[1]?.storeAction) = numbers == nil ? (.dontCare, .dontCare) : (.load, .store)
+        descriptor.colorAttachments[1]?.loadAction = numbers == nil ? .dontCare : .load
+        descriptor.colorAttachments[1]?.storeAction = numbers == nil ? .dontCare : .store
         let shader = Pass.RenderShader.functions(
             vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle),
             constants: constants.merging([Int(chart_constant.identified.rawValue): .bool(isNumbered)]) { stated, _ in stated }, blendModes: [.premultipliedAlpha, .disabled])

@@ -104,7 +104,7 @@ extension MaterialMember {
         }
     }
 
-    @safe public static func rows<Row: BitwiseCopyable>(_ rows: [Row], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self { unsafe self.rows(rows.map { row in MaterialRecord(row) }, at: member) }
+    @safe public static func rows<Row: BitwiseCopyable>(_ rows: [Row], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self { self.rows(rows.map { row in MaterialRecord(row) }, at: member) }
 
     @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self {
         unsafe Self(at: member) { statement, place throws(RenderingError) in [.write(place, try statement.parts.stated(picture))] }
@@ -133,12 +133,16 @@ extension MaterialMember {
 
     // --- [VARYING]
 
-    public static func control(_ control: FieldControl) -> Self {
-        let path = RecordLayout(of: Record.self).place(of: control) ?? ""
-        return Self { statement, place throws(RenderingError) in [.write("\(place).\(path)", JSONValue.object(try control.following.stated(by: statement.parts, lanes: control.lanes)))] }
+    private static func followed(_ member: FieldMember<Record>) -> Self {
+        let path = RecordLayout(of: Record.self).path(of: member.part) ?? ""
+        return Self { statement, place throws(RenderingError) in [.write("\(place).\(path)", try member.part.stated(by: statement.parts) ?? JSONValue.null)] }
     }
 
-    public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { control(FieldControl(member, following: following)) }
+    public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { followed(.varying(member, following: following)) }
+
+    public static func varying<Rows: FieldRows>(_ member: KeyPath<Rows.Row, some FieldNumber>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) -> Self {
+        followed(.varying(member, ofRow: index, in: rows, following: following))
+    }
 
     public static func varying(
         _ member: KeyPath<Record, some FieldNumber>, following field: Field, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value, lane: field_lane = .x,
@@ -178,9 +182,9 @@ final class MaterialStatement {
 
     func lanes(at place: String) -> Int {
         let bare = place.hasPrefix("variants.") ? place.split(separator: ".", maxSplits: 2).last.map(String.init) ?? place : place
-        let standing = (design.steps + design.fields).flatMap { step in [step.place, step.name].compactMap(\.self).map { start in (start: start, stage: step.stage.name) } }
-        let stages = laid.values.map { stage in (start: stage.place, stage: stage.type) } + standing
-        let stage = stages.filter { stage in bare.hasPrefix("\(stage.start).") }.max { one, other in one.start.count < other.start.count }
+        let standing = (design.steps + design.fields).flatMap { step -> [(start: String, stage: String)] in [step.place, step.name].compactMap(\.self).map { start in (start: start, stage: step.stage.name) } }
+        let stated: [(start: String, stage: String)] = laid.values.map { stage in (start: stage.place, stage: stage.type) }
+        let stage = (stated + standing).filter { stage in bare.hasPrefix("\(stage.start).") }.max { one, other in one.start.count < other.start.count }
         return max(1, stage.flatMap { stage in design.library.parameters(along: bare.dropFirst(stage.start.count), of: stage.stage).last?.parameter.lanes } ?? 1)
     }
 

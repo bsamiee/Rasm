@@ -93,20 +93,6 @@ public import SwiftUI
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
-    public enum Position: String, Codable, Sendable {
-        case inside
-        case center
-        case outside
-
-        fileprivate var alignment: Float {
-            switch self {
-            case .inside: -1
-            case .center: 0
-            case .outside: 1
-            }
-        }
-    }
-
     private struct Drawn: DrawnEffect, UnkeptEffect {
         let outline: AlphaOutline
         let distance: FieldPicture
@@ -124,7 +110,7 @@ public import SwiftUI
 
     public var width: Varying = 2
     public var maxDistance: CGFloat = 8
-    public var position: Position = .outside
+    public var side: Float = 1
     public var alphaThreshold: Float = 0.5
     public var color: EffectColor = .theme(\.accent)
 
@@ -133,7 +119,7 @@ public import SwiftUI
     public var appliesLimit: Bool { true }
 
     private func record(range: Float = 0, margin: SIMD4<Float> = .zero) -> effect_alpha_outline {
-        effect_alpha_outline(width: Float(width.value), reach: Float(maxDistance), alignment: position.alignment, range: range, margin: margin)
+        effect_alpha_outline(width: Float(width.value), reach: Float(maxDistance), alignment: side, range: range, margin: margin)
     }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { record().refusals + (width.follows?.field.refusals ?? []) }
@@ -144,8 +130,9 @@ public import SwiftUI
         let source = try textures.content()
         let field = try graph.effectTexture(like: source, format: .r16Float, label: "Effects.AlphaOutline")
         let level = min(max(alphaThreshold, .leastNormalMagnitude), 1)
-        let shape = imaging_outline(over: Relief_domain(texelSize: SIMD2(repeating: Float(frame.context.pixelLength))), channel: source.pixelFormat.hasAlpha ? 3 : 0, level: level)
-        try graph.encode(shape.plan(of: source, into: field))
+        let points = Relief_domain(texelSize: SIMD2(repeating: Float(frame.context.pixelLength)))
+        let shape = imaging_distance_transform.edge(of: source.pixelFormat.hasAlpha ? 3 : 0, above: level, over: points)
+        try graph.encode(shape.plan(of: source, field: field))
         try Drawn(outline: self, distance: .texture(field), range: 0).encode(textures, in: frame, into: &graph)
     }
 }

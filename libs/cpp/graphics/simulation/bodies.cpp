@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <utility>
 
 #include "domain.h"
@@ -31,7 +30,7 @@ auto stand(scheduling::Plan& plan, const Body_cells& standing, const Bound_pictu
         std::max(bodies.count, 1U));
 }
 
-auto faces_plan(const Body_cells* standing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto faces_plan(const Body_cells* standing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     constexpr auto most_pictures = 63U;
     const auto planned = [&] {
         auto pictures = pictures_in(standing->bodies);

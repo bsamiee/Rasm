@@ -99,7 +99,8 @@ typedef struct SUBJECT(color) material_corium {
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bared fiber that stands in a fine fuzz") USUAL(0.0F, 0.6F);
     material_strands fibers MEANING("Bundles of fiber thick enough to see one by one, none in a bead, which stays closed where it is bared");
 #ifdef __METAL_VERSION__
-    auto beneath(const Surface_state grown, const uint seed, const Dual<2> ground = -INFINITY) const -> Surface_state;
+    template <size_t Parts = 1>
+    auto beneath(const Surface_state grown, const uint seed, const metal::array<Dual<2>, Parts> ground = {{-INFINITY}}) const -> Surface_state;
 #endif
 } material_corium;
 
@@ -397,12 +398,14 @@ MEANING("Mean of a crease over its half width, then the square of its slope over
 
 // --- [CORIUM]
 
-MEANING("Shows it wherever wear went through the layer over it, or a grinder that took those meters off") [[gnu::always_inline]] inline auto material_corium::beneath(
-    const Surface_state grown, const uint seed, const Dual<2> ground) const -> Surface_state {
+template <size_t Parts>
+MEANING("Shows it wherever wear went through the layer over it, or a grinder that took those meters off equal parts of the face") [[gnu::always_inline]] inline auto material_corium::beneath(
+    const Surface_state grown, const uint seed, const metal::array<Dual<2>, Parts> ground) const -> Surface_state {
     const auto bared = [&] {
         const Dual<2> layer = (1.0F + rough(grown.stock, reach, brownian, seed) * spread) * depth;
         const auto through = [&](const Dual<2> left) { return grown.surroundings.pierced(left, metal::sqrt(12.0F * left.variance)); };
-        const Dual<2> gone = max(through(layer), through(layer - ground));
+        const Dual<2> crowned = unrolled<0, int(Parts)>(Dual<2>(), [&](const int part, const Dual<2> held) { return held + through(layer - ground[uint(part)]) * (1.0F / float(Parts)); });
+        const Dual<2> gone = max(through(layer), crowned);
         const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(grown.stock, 0.0F, grown.period));
         const float fibrous = float(fibers.active());
         const auto matter =
@@ -412,7 +415,7 @@ MEANING("Shows it wherever wear went through the layer over it, or a grinder tha
             .with<&Surface_state::wear, &Surface_state::local_visibility>(
                 grown.wear * (1.0F - gone.value), grown.local_visibility * metal::mix(1.0F, 0.5F + 0.5F * bundles.coverage(), gone.value * fibrous));
     };
-    return depth > 0.0F && (grown.surroundings.worn.value > 0.0F || ground.value > -INFINITY) ? bared() : grown;
+    return depth > 0.0F && (grown.surroundings.worn.value > 0.0F || ground[0].value > -INFINITY) ? bared() : grown;
 }
 
 // --- [MARKINGS]

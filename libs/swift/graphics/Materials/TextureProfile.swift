@@ -117,8 +117,11 @@ extension MaterialLibrary {
         let lanes = (0..<channel.lanes).map { lane in TextureProfile.Lane(channel.property, index: lane) }
         let single = channels.values.first { other in other.lanes == 1 && other.property.rawValue == channel.property.rawValue + 3 }
         let weight = single.map(\.exchange) ?? (channel.property == .emission ? "emission_luminance" : "\(name.replacing("_color", with: ""))_weight")
-        return channel.isColor && channel.lanes == 4
-            ? [TextureProfile.File(name, Array(lanes.prefix(3)), isColor: true, depth: .sixteen), TextureProfile.File(weight, [single.map { single in TextureProfile.Lane(single.property) } ?? lanes[3]], depth: .sixteen)]
-            : [TextureProfile.File(name, lanes, isColor: channel.isColor, depth: .sixteen)]
+        switch channel.isColor && channel.lanes == 4 {
+        case true:
+            let last = single.map { single in TextureProfile.Lane(single.property) } ?? lanes[3]
+            return [TextureProfile.File(name, Array(lanes.prefix(3)), isColor: true, depth: .sixteen), TextureProfile.File(weight, [last], depth: .sixteen)]
+        case false: return [TextureProfile.File(name, lanes, isColor: channel.isColor, depth: .sixteen)]
+        }
     }
 }

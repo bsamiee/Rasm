@@ -1,4 +1,3 @@
-internal import Encoding
 public import ShadingLayout
 internal import Synchronization
 
@@ -21,7 +20,7 @@ public struct Field: Hashable, Sendable {
             var hasher = Hasher()
             hasher.combine(record.name)
             hasher.combine(record.bytes)
-            hasher.combine(record.fields)
+            hasher.combine(record.reads)
             self.record = record
             self.design = design
             hasher.combine(design.map { design in AnyHashable(design) })
@@ -71,12 +70,6 @@ extension field_stroke: FieldRecord {}
 extension field_time: FieldRecord {}
 extension field_touches: FieldRecord {}
 extension field_value: FieldRecord {}
-
-extension Field: Codable {
-    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).field(JSONValue(from: decoder)) }
-
-    public func encode(to encoder: any Encoder) throws(any Error) { try DesignParts.of(encoder.userInfo).stated(self).encode(to: encoder) }
-}
 
 // --- [SOURCES]
 

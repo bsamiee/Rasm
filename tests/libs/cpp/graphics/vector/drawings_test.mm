@@ -472,8 +472,8 @@ TEST_CASE("Radial gradients take the larger circle through each point, focus ins
     auto drawing = painted(40U,
         40U,
         {.frame = {.rows = {{static_cast<float>(unit), 0}, {0, static_cast<float>(unit)}, {-1.25F, -1.25F}}},
-            .focus = {static_cast<float>(focus.x), static_cast<float>(focus.y)},
-            .focus_radius = static_cast<float>(least),
+            .focal_point = {static_cast<float>(focus.x), static_cast<float>(focus.y)},
+            .focal_radius = static_cast<float>(least),
             .count = 2U,
             .across = metal_wrap_mode_code_clamp,
             .kind = vector_paint_kind_radial});

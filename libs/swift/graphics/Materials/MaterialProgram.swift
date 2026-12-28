@@ -100,7 +100,7 @@ public import VectorLayout
 
     @MemberwiseInit(.public) public struct Environment: @unsafe LibraryRecord, Sendable {
         public var supplies: [Supply] = []
-        public var relaxation: Relief_relaxation? = nil
+        public var cycles: UInt32? = nil
         public var exposure: Relief_sky_view? = nil
         public var weathering: Relief_erosion? = nil
         public var wash: material_wash? = nil
@@ -110,7 +110,7 @@ public import VectorLayout
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_environment {
             let passes = try unsafe material_passes(
-                relaxation: arena.stored(relaxation), exposure: arena.stored(exposure), weathering: arena.stored(weathering), wash: arena.stored(wash), grouping: arena.stored(grouping),
+                cycles: arena.stored(cycles), exposure: arena.stored(exposure), weathering: arena.stored(weathering), wash: arena.stored(wash), grouping: arena.stored(grouping),
                 outline: arena.lowered(outline, in: library), finest: finest, reserved: 0)
             let stated = try unsafe arena.lowered(supplies, in: library)
             return unsafe material_environment(supplies: stated.first, supply_count: stated.count, passes: passes)
@@ -222,11 +222,17 @@ extension MaterialProgram.Drawing: Equatable {
 extension MaterialProgram.Outline: Equatable { public static func == (one: Self, other: Self) -> Bool { one.source == other.source && identical(one.stock, other.stock) } }
 
 extension MaterialProgram.Environment: Equatable {
-    private static func same<Record: BitwiseCopyable>(_ one: Record?, _ other: Record?) -> Bool { one.map { one in other.map { other in identical(one, other) } ?? false } ?? (other == nil) }
+    private static func same<Record: BitwiseCopyable>(_ one: Record?, _ other: Record?) -> Bool {
+        switch (one, other) {
+        case (let one?, let other?): identical(one, other)
+        case (nil, nil): true
+        case (.some, nil), (nil, .some): false
+        }
+    }
 
     public static func == (one: Self, other: Self) -> Bool {
         let passes: [Bool] = [
-            same(one.relaxation, other.relaxation), same(one.exposure, other.exposure), same(one.weathering, other.weathering), same(one.wash, other.wash), same(one.grouping, other.grouping)
+            one.cycles == other.cycles, same(one.exposure, other.exposure), same(one.weathering, other.weathering), same(one.wash, other.wash), same(one.grouping, other.grouping)
         ]
         return passes.allSatisfy(\.self) && one.finest == other.finest && one.supplies == other.supplies && one.outline == other.outline
     }

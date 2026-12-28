@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/effects/ground/weather.h"
 #include "graphics/effects/seen_scene.hpp"
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"

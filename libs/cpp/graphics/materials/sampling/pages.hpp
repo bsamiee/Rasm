@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "data/outcomes/lookup.hpp"
 #include "graphics/materials/bake.h"
 #include "graphics/materials/baking/steps.hpp"
 #include "graphics/materials/baking/surveys.hpp"
@@ -87,12 +88,14 @@ struct Relief_pages {
     std::vector<Page_slot> slots{};
     std::map<Page, std::uint32_t> places MEANING("Slot of each page a slot holds"){};
     std::set<Page> needed MEANING("Pages the points of this call read, and all that measure them"){};
-    id<MTLBuffer> _Nullable listed{};
-    id<MTLBuffer> _Nullable numbers{};
+    id<MTLBuffer> listed{};
+    id<MTLBuffer> numbers{};
 
     auto maps(this auto& self) { return self.surveys | std::views::transform(&Survey_pages::maps) | std::views::join; }
 
     auto count() const -> std::size_t { return slots.size(); }
+
+    auto slot_of(const Page& page) const -> std::uint32_t { return data::outcomes::find(places, page).value_or(0U); }
 
     auto slot_bytes() const -> std::size_t;
 
@@ -111,6 +114,8 @@ struct Relief_pages {
     auto measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages) const -> void;
 
     auto mark(Page_map& map, std::span<const Page> pages) const -> void;
+
+    MEANING("Has the pages of one object prepared anew") auto drop(std::uint32_t object) -> void;
 
     auto forget() -> void;
 

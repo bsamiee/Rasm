@@ -148,12 +148,13 @@ private struct MaterialControlRow: View {
         case .numbers(let numbers) where control.parameter.kind == .color && numbers.count >= 3: color(numbers)
         case .numbers(let numbers): ForEach(numbers.indices, id: \.self) { lane in number(numbers, lane) }
         case .choice(let names) where control.parameter.flags.contains(.combined):
-            ForEach(control.parameter.cases.elements.filter { held in held.value != 0 }, id: \.key) { name, _ in
-                let isOn = Binding(get: { names.contains(name) }, set: { isOn in editing.commit(place, .write(place, isOn ? names + [name] : names.filter { held in held != name })) })
-                Toggle(isOn: isOn) { Text(verbatim: name) }
+            ForEach(control.parameter.cases.filter { choice in choice.value != 0 }, id: \.name) { choice in
+                let isOn = Binding(
+                    get: { names.contains(choice.name) }, set: { isOn in editing.commit(place, .write(place, isOn ? names + [choice.name] : names.filter { held in held != choice.name })) })
+                Toggle(isOn: isOn) { Text(verbatim: choice.title) }
             }
         case .choice(let names):
-            Picker(selection: editing.binding(names.first ?? "", at: place)) { ForEach(control.parameter.cases.keys, id: \.self) { name in Text(verbatim: name) } } label: { Text(verbatim: title) }
+            Picker(selection: editing.binding(names.first ?? "", at: place)) { ForEach(control.parameter.cases, id: \.name) { choice in Text(verbatim: choice.title) } } label: { Text(verbatim: title) }
         case .reference(let number):
             Picker(selection: editing.binding(number, at: place)) {
                 Text(verbatim: "–").tag(0)
@@ -217,7 +218,7 @@ private struct MaterialControlRow: View {
         return MaterialFollower(
             place: isWhole ? control.place : place, held: held, knots: [.init(0, ends[0]), .init(1, ends[1])], numbers: isWhole ? numbers : [numbers[lane]], editing: editing
         ) {
-            ParameterControl(parameter, titled: isSingle ? parameter.title : "\(parameter.title) \(lane + 1)", value: value) { isEditing in
+            ParameterControl(parameter.listed, titled: isSingle ? parameter.title : "\(parameter.title) \(lane + 1)", value: value) { isEditing in
                 switch isEditing {
                 case true: ()
                 case false: editing.settle()
@@ -300,7 +301,7 @@ private struct MaterialResponse: View {
         return Binding(
             get: { Double(lane.map { lane in knot.value[lane] } ?? knot.at) },
             set: { value in
-                let lanes = lane.map { lane in lanes == 1 ? SIMD4(repeating: Float(value)) : knot.value.replacing(lane, with: Float(value)) } ?? knot.value
+                let lanes: SIMD4<Float> = lane.map { lane in lanes == 1 ? SIMD4(repeating: Float(value)) : knot.value.replacing(lane, with: Float(value)) } ?? knot.value
                 let next = FieldResponse.Knot(lane == nil ? Float(value) : knot.at, lanes)
                 store(response.knots.enumerated().map { place, held in place == index ? next : held })
             })

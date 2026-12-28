@@ -6,9 +6,7 @@ public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [STYLES]
+// --- [LOOKS] ---------------------------------------------------------------------------
 
 extension SurfaceEffect where Self == LayerBody {
     public static func styles(_ styles: LayerStyle..., outline: LayerOutline = .content) -> Self { Self(outline: outline, surface: nil, styles: styles) }
@@ -29,11 +27,7 @@ extension SurfaceEffect where Self == LayerBody {
             surface: LayerSurface(profile: LayerProfile(rise: 1, width: 1.5), material: .opaque(.theme(\.canvas)), backing: LayerBacking(thickness: 0), content: .color),
             styles: [.glow(radius: 30, opacity: 0.5), .rim(width: 1.5)])
     }
-}
 
-// --- [GLASS]
-
-extension SurfaceEffect where Self == LayerBody {
     public static var clearGlass: Self {
         let profile = LayerProfile(dome: .share(0.24), feather: 1.5)
         let surface = LayerSurface(profile: profile, material: .glass(passing: SIMD3(0.86, 0.90, 0.95), dispersion: 2.5), backing: LayerBacking(thickness: .share(0.06), frost: 0.8))
@@ -66,11 +60,7 @@ extension SurfaceEffect where Self == LayerBody {
         let front = LayerFace(ribs: LayerRibs(pitch: CGSize(width: 14, height: 0), depth: 8, corners: LayerRibs.shouldered(1)))
         return Self(surface: LayerSurface(front: front, material: .glass(dispersion: 0), backing: LayerBacking(thickness: 2, distance: 8, frost: 1.5, legibility: 0.7)))
     }
-}
 
-// --- [LIQUIDS]
-
-extension SurfaceEffect where Self == LayerBody {
     public static var organicLiquidGlass: Self {
         let drop = LayerDrops(count: 1, radius: .share(0.14), orbit: .share(0.175), center: .pointer(), turnsPerSecond: SIMD2(0.223, 0.175), spreadsPerSecond: 0)
         let profile = LayerProfile(rise: 10, width: .share(0.14))
@@ -98,11 +88,7 @@ extension SurfaceEffect where Self == LayerBody {
             outline: .rounded(.even(.share(0.36)), inset: .share(0.14)), surface: LayerSurface(profile: profile, front: front, material: material, backing: LayerBacking(thickness: 16)),
             styles: [.shadow(.black, radius: 6, offset: .zero, opacity: 0.22)])
     }
-}
 
-// --- [FINISHES]
-
-extension SurfaceEffect where Self == LayerBody {
     public static func metallicCoat(_ metal: LayerMaterial = .brushedAluminum, opacity: Float = 0.45) -> Self {
         let profile = LayerProfile(dome: .share(0.07), center: .pointer())
         return Self(outline: .content, surface: LayerSurface(profile: profile, front: LayerFace(brushing: .satin), material: metal, backing: LayerBacking(thickness: 0, opacity: opacity)))

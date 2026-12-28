@@ -33,16 +33,31 @@ struct Chart_borders {
 
     auto scale() const -> float2 { return metal::is_null_texture(charts) ? float2(1.0F) : float2(texture_extent(charts)) / float2(extent); }
 
-    auto finest(const uint2 texel) const -> uint2 { return uint2(shading::sample_position(texel) * scale()); }
+    MEANING("Middle of a texel of this level in halves of a texel of the picture") auto middle(const uint2 texel) const -> uint2 {
+        return metal::is_null_texture(charts) ? 2U * texel + 1U : (2U * texel + 1U) * texture_extent(charts) / extent;
+    }
 
-    auto chart(const uint2 texel) const -> uint { return metal::is_null_texture(charts) ? 1U : charts.read(finest(texel)).x; }
+    MEANING("One of the four texels of this level whose middles lie within its width of a row") auto beside(const uint2 entry) const -> uint2 {
+        const uint2 whole = texture_extent(charts);
+        const uint2 at(rows[entry.x].at.x, rows[entry.x].at.y);
+        return ((2U * at + 1U) * extent + whole) / (2U * whole) - uint2(entry.y & 1U, entry.y >> 1U);
+    }
 
-    auto row(const uint2 texel) const -> uint { return metal::is_null_texture(charts) ? 0U : pasts[finest(texel).y * charts.get_width() + finest(texel).x]; }
+    MEANING("Row that stands for a texel past a chart, counted from 1, the closest to its middle") auto row(const uint2 texel) const -> uint {
+        return pasts != nullptr ? pasts[texel.y * extent.x + texel.x] : 0U;
+    }
+
+    auto site(const uint2 texel) const -> uint2 {
+        const uint past = row(texel);
+        return past != 0U ? uint2(rows[past - 1U].at.x, rows[past - 1U].at.y) : middle(texel) / 2U;
+    }
+
+    auto chart(const uint2 texel) const -> uint { return metal::is_null_texture(charts) ? 1U : charts.read(site(texel)).x; }
 
     auto covers(const uint2 texel) const -> bool { return metal::all(texel < extent) && chart(texel) != 0U && row(texel) == 0U; }
 
     MEANING("Where the surface goes on under a texel past a chart, in texels of this level, and the texel itself where a chart covers it") auto place(const uint2 texel) const -> imaging_continuation {
-        const uint2 own = finest(texel);
+        const uint2 own = site(texel);
         const uint past = row(texel);
         const imaging_continuation held =
             past != 0U ? rows[past - 1U] : imaging_continuation{{own.x, own.y}, packed_float2(shading::sample_position(own)), packed_float2(1.0F, 0.0F), packed_float2(0.0F, 1.0F)};
@@ -175,26 +190,44 @@ struct Level {
 
 // --- [CHARTS]
 
-[[kernel]] void imaging_erosion_pasts(metal::texture2d<uint, metal::access::read> charts [[texture(0)]], device uint* found [[buffer(5)]]) {
-    const uint index = grid_position().x;
-    found[rows[index].at.y * charts.get_width() + rows[index].at.x] = 1U + index;
+[[kernel]] void imaging_erosion_pasts(metal::texture2d<uint, metal::access::read> charts [[texture(0)]],
+    device metal::atomic_uint* nearness [[buffer(5)]],
+    constant uint2& extent [[buffer(6)]],
+    device metal::atomic_uint* found [[buffer(7)]]) {
+    const uint2 entry = grid_position();
+    const Chart_borders borders{charts, extent};
+    const uint2 texel = borders.beside(entry);
+    const auto claimed = [&] {
+        const uint2 middle = borders.middle(texel);
+        const uint2 at(rows[entry.x].at.x, rows[entry.x].at.y);
+        const uint2 away = metal::absdiff(middle, 2U * at + 1U);
+        const uint near = ~(away.x * away.x + away.y * away.y);
+        const uint place = texel.y * extent.x + texel.x;
+        const auto named = [&] {
+            const bool nearest = metal::atomic_load_explicit(&nearness[place], metal::memory_order_relaxed) == near;
+            nearest ? void(metal::atomic_fetch_max_explicit(&found[place], 1U + entry.x, metal::memory_order_relaxed)) : void();
+        };
+        const bool open = metal::all(middle / 2U == at) || charts.read(middle / 2U).x == 0U;
+        !open ? void() : found != nullptr ? named() : void(metal::atomic_fetch_max_explicit(&nearness[place], near, metal::memory_order_relaxed));
+    };
+    metal::all(texel < extent) ? claimed() : void();
 }
 
 [[kernel]] void imaging_erosion_crossed(metal::array<metal::texture2d<float, metal::access::read>, held_planes> held [[texture(0)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(7)]],
     device metal::atomic_float* arrived [[buffer(5)]]) {
     constexpr uint lanes = uint(sizeof(Relief_crossing) / sizeof(float));
-    const uint index = grid_position().x;
+    const uint2 entry = grid_position();
     const Chart_borders borders{charts, texture_extent(held[plane_state])};
-    const uint2 pixel = uint2(shading::sample_position(uint2(rows[index].at.x, rows[index].at.y)) / borders.scale());
-    const bool stands_for = metal::all(pixel < borders.extent) && borders.row(pixel) == 1U + index;
+    const uint2 pixel = borders.beside(entry);
+    const bool stands_for = metal::all(pixel < borders.extent) && borders.row(pixel) == 1U + entry.x;
     const Covered_texels there = stands_for ? borders.around(pixel) : Covered_texels{};
     const Relief_crossing gain = there.total() > 0.0F ? Level{held, borders}.exchanged(pixel, {}).gain : Relief_crossing{};
-    each(Steps<4U * lanes>(), [&](const uint entry) {
-        const uint lane = entry % lanes;
-        const float part = there.weights()[entry / lanes];
+    each(Steps<4U * lanes>(), [&](const uint index) {
+        const uint lane = index % lanes;
+        const float part = there.weights()[index / lanes];
         const auto landed = [&] {
-            const uint2 at = uint2(there.corner(int(entry / lanes)));
+            const uint2 at = uint2(there.corner(int(index / lanes)));
             const float ratio = held[plane_stance].read(pixel).w / held[plane_stance].read(at).w;
             const float brought = part / there.total() * ratio * (lane < 5U ? ratio : 1.0F) * reinterpret_cast<const thread float*>(&gain)[lane];
             metal::atomic_fetch_add_explicit(&arrived[(at.y * borders.extent.x + at.x) * lanes + lane], brought, metal::memory_order_relaxed);
@@ -274,11 +307,12 @@ struct Level {
 [[kernel]] void imaging_erosion_begin(metal::array<metal::texture2d<float, metal::access::write>, plane_runoff> made [[texture(0)]],
     metal::texture2d<float, metal::access::sample> coarse [[texture(3)]],
     metal::texture2d<float, metal::access::sample> coarse_matter [[texture(4)]],
-    metal::array<metal::texture2d<float, metal::access::sample>, imaging_erosion_role_positions> given [[texture(5)]]) {
+    metal::array<metal::texture2d<float, metal::access::sample>, imaging_erosion_role_positions> given [[texture(5)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(16)]]) {
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(made[plane_state]);
     const uint2 size = texture_extent(coarse);
-    const float2 at = shading::sample_position(pixel);
+    const float2 at(Chart_borders{charts, extent}.place(pixel).texel);
     const auto before = [&](const float2 place, const uint2 across) {
         const float lying = averaged(given[imaging_erosion_role_loose], place, across, float4(0.0F)).r;
         return float4(averaged(given[imaging_erosion_role_levels], place, across, float4(0.0F)).r - lying, lying, 0.0F, 0.0F);

@@ -312,8 +312,9 @@ private:
             scheduled_ = scheduled_ || ready;
             return ready;
         });
-        std::ranges::for_each(borrowed(due ? this : nullptr),
-            [](Queue& queue) static noexcept { dispatch_async_f(dispatch_get_main_queue(), &queue, [](void* _Nullable context) static noexcept { static_cast<Queue*>(context)->drain(); }); });
+        auto* const posted = due ? this : nullptr;
+        std::ranges::for_each(borrowed(posted),
+            [](Queue& held) static noexcept { dispatch_async_f(dispatch_get_main_queue(), &held, [](void* _Nullable context) static noexcept { static_cast<Queue*>(context)->drain(); }); });
     }
 
     auto drain() noexcept -> void {
@@ -420,12 +421,15 @@ protected:
             const auto send = [&](const Event& event) {
                 const auto notice = std::make_shared<const Notice>(listeners, event, kind, RhinoApp().IsHeadless(), values::on_main_thread());
                 const bool deferred = std::ranges::any_of(notice->recipients(false, event.document.headless.value_or(false)), &Subscription::active);
-                values::contain([&] { std::ranges::for_each(borrowed(deferred ? &queue : nullptr), [&notice](Queue& posting) { posting.post(notice); }); });
+                auto* const posting = deferred ? &queue : nullptr;
+                values::contain([&] { std::ranges::for_each(borrowed(posting), [&notice](Queue& held) { held.post(notice); }); });
                 notice->send(true, event.document.headless.value_or(true));
             };
-            std::ranges::for_each(listeners ? std::optional<Event>{std::invoke(std::move(make))} : std::nullopt, send);
+            const auto made = listeners ? std::optional<Event>{std::invoke(std::move(make))} : std::nullopt;
+            std::ranges::for_each(made, send);
         };
-        std::ranges::for_each(interested(kind) ? std::optional{raise} : std::nullopt, [this](const auto& wanted) { protect(wanted); });
+        const auto* const wanted = interested(kind) ? &raise : nullptr;
+        std::ranges::for_each(borrowed(wanted), [this](const auto& held) { protect(held); });
     }
 
     auto vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bool quiet) -> std::optional<int>;
@@ -528,7 +532,8 @@ struct Close_observer {
 
     auto notify(CRhinoDoc& closing) const noexcept -> void {
         const auto serial = closing.RuntimeSerialNumber();
-        values::contain([&] { std::ranges::for_each(borrowed(document.value_or(serial) == serial ? &closing : nullptr), std::cref(callback)); });
+        auto* const observed = document.value_or(serial) == serial ? &closing : nullptr;
+        values::contain([&] { std::ranges::for_each(borrowed(observed), std::cref(callback)); });
     }
 };
 
@@ -1059,7 +1064,7 @@ auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) 
                 return watches_.emplace(held).transform([&](rhino_handle handle) noexcept {
                     Watcher::publication.run([&] noexcept {
                         registration->adopt();
-                        std::ranges::for_each(snapshots, [](auto& snapshot) static noexcept { static_cast<void>(snapshot.first->publish(std::move(snapshot.second))); });
+                        std::ranges::for_each(snapshots, [](auto& snapshot) static noexcept { const auto _ = snapshot.first->publish(std::move(snapshot.second)); });
                     });
                     return handle;
                 });

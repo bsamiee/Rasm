@@ -27,7 +27,7 @@ internal import Synchronization
     public var guides: RowGuides = RowGuides()
 
     public var clock: SimulationClock { guides.clock }
-    public var drivers: EffectDriver { guides.drivers }
+    public var drivers: EffectDriver { guides.drivers.union(laid.values.drivers) }
 
     private var joints: EffectColor { grout ?? .light(work.setting.grout, opacity: work.setting.covering) }
 
@@ -119,7 +119,7 @@ internal import Synchronization
     public var guides: RowGuides = RowGuides()
 
     public var clock: SimulationClock { guides.clock }
-    public var drivers: EffectDriver { guides.drivers }
+    public var drivers: EffectDriver { guides.drivers.union(laid.values.drivers) }
 
     private var colors: [EffectColor] { [text ?? .light(page.text, opacity: page.inking), paper ?? .light(page.paper, opacity: page.covering)] }
 

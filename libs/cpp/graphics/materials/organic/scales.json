@@ -101,7 +101,7 @@
             "corium": "ray",
             "hinge": { "color": [0.24, 0.15, 0.07], "roughness": 0.6, "ior": 1.5 },
             "anatomy": { "heading": 0.1, "breadth": 0.02, "transition": 0.1, "flank": -0.6, "nape": 0.0, "softness": 0.7, "drift": 0.002, "region": 0.1 },
-            "scales": { "rows": { "pitch": [0.0022, 0.002], "stagger": 0.5, "irregularity": 0.55, "division": 1.0 }, "valley": 0.0004, "depth": 0.0005, "fullness": 1.0, "corner": 1.0, "dome": 0.00035, "grinding": 0.16, "spread": 0.28, "pearl": 0.5, "crown": [0.012, 0.007], "skin": 0.0001, "between": 0.95 },
+            "scales": { "rows": { "pitch": [0.0022, 0.002], "stagger": 0.5, "irregularity": 0.55, "division": 1.0 }, "valley": 0.0004, "depth": 0.0005, "fullness": 1.0, "corner": 1.0, "dome": 0.00035, "grinding": 0.3, "spread": 0.28, "pearl": 0.5, "crown": [0.012, 0.007], "skin": 0.0001, "between": 0.95 },
             "variety": 0.08,
             "seed": 5,
             "uptake": 1.0

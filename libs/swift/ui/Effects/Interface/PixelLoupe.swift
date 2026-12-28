@@ -27,7 +27,7 @@ internal import SwiftUI
     public var line: EffectLength? = nil
     public var backing: EffectColor = .clear
 
-    public var drivers: EffectDriver { lenses.reduce([]) { held, lens in held.union(lens.center.drivers).union(lens.outline.drivers) } }
+    public var drivers: EffectDriver { EffectDriver(lenses.flatMap { lens in [lens.center.drivers, lens.outline.drivers] }).union(picture?.drivers ?? []) }
     public var authoredColors: [EffectColor] { [grid, mark, backing].compactMap(\.self) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {

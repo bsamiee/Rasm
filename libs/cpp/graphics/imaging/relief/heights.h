@@ -2,6 +2,7 @@
 
 #include "domain.h"
 #include "graphics/imaging/color/measures.h"
+#include "graphics/imaging/potentials/gradients.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "sky_view.h"
@@ -20,13 +21,8 @@ extern "C" {
 
 // --- [MEASURES]
 
-typedef struct Relief_relaxation {
-    float relaxation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the disagreement removed per pass") USUAL(0.6F, 0.9F);
-    uint32_t passes PARAMETER(parameter_unit_one, 0, relief_steps, "Passes the heights take") USUAL(4, 16);
-} Relief_relaxation;
-
 typedef struct Relief_curvature {
-    float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the disc the surface is averaged over before it is measured") USUAL(0.0005F, 0.02F);
+    float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Radius of the disc the surface is averaged over before it is measured") USUAL(0.0005F, 0.02F);
 } Relief_curvature;
 
 // --- [TRANSPORT]
@@ -35,13 +31,13 @@ typedef enum __attribute__((enum_extensibility(closed))) Transport_code : uint32
 
 typedef struct Relief_downslope {
     packed_float2 drift MEANING("Slope of the mean plane downhill, 0 on a floor and (0, 1) on a wall, y down");
-    float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the disc slopes are averaged over") USUAL(0.0005F, 0.02F);
+    float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Radius of the disc slopes are averaged over") USUAL(0.0005F, 0.02F);
     float steepness PARAMETER(parameter_unit_one, 0.0F, 1.0e6F, "Slope at which half the distance is covered, 0 moving everything alike") USUAL(0.0F, 0.5F);
 } Relief_downslope;
 
 typedef struct Relief_transport {
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn from the flow, a quarter turn following contours") USUAL(-3.1415927F, 3.1415927F);
-    float distance PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Path followed where the flow has length 1, negative to carry against it") USUAL(0.001F, 0.5F);
+    float distance PARAMETER(parameter_unit_meter, -1.0e6F, 1.0e6F, "Path followed where the flow has length 1, negative to carry against it") USUAL(0.001F, 0.5F);
     float decay PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Distance over which a load falls to 1/e") USUAL(0.001F, 1.0F);
     uint32_t steps PARAMETER(parameter_unit_one, 1, relief_steps, "Samples along the path") USUAL(8, 32);
     uint32_t channel PARAMETER(parameter_unit_one, 0, 3, "Channel of the first plane that ranks texels");
@@ -53,7 +49,7 @@ typedef struct Relief_transport {
 typedef enum __attribute__((enum_extensibility(open))) imaging_relief_role : uint32_t {
     imaging_relief_role_heights MEANING("Heights in meters, NaN where the picture has none. A caller without them holds normals or levels") = 0U,
     imaging_relief_role_normals MEANING("Unit normals of those heights, y up, and 1 in alpha where there is a height. A caller without heights holds these, and the plan finds the heights: past a "
-                                        "chart by the closest slope, so no rim follows its border, and each chart at a level of its own") = 1U,
+                                        "chart by the closest slope, which counts so little that no chart follows it, and each chart at a level of its own") = 1U,
     imaging_relief_role_levels MEANING("Those heights in red at every mip level, each texel the mean of the heights under it. Holes count for nothing and are filled from the level above, so what is "
                                        "measured beside one sees no edge. A caller who wants them and holds neither heights nor normals has the heights in their first level already, and the plan "
                                        "makes the others below it") = 2U,
@@ -65,8 +61,9 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_relief_role : uin
     imaging_relief_role_flow MEANING("Way downhill to the right and down, its length from 0 on level ground toward 1 on steep ground. A caller can hold any other flow") = 7U,
     imaging_relief_role_controls MEANING("Turn of each path in radians in red, and a factor on its length in green") = 8U,
     imaging_relief_role_mesh_positions
-    MEANING("Point of a mesh in meters under each texel, and its coverage in alpha. Normals then stand in the frame of that mesh, which needs the three roles after it") = 9U,
-    imaging_relief_role_mesh_charts MEANING("Number of the chart each texel lies in. Texels of two charts are no neighbors") = 10U,
+    MEANING("Point of a mesh in meters under each texel, and its coverage in alpha. Sky, curvature and the way downhill then count in meters of the mesh, however dense its charts are, and normals "
+            "stand in its frame, which needs the three roles after it") = 9U,
+    imaging_relief_role_mesh_charts MEANING("Number of the chart each texel lies in. Texels of two charts are no neighbors, in heights found from normals too") = 10U,
     imaging_relief_role_mesh_normals MEANING("Unit normal of the mesh") = 11U,
     imaging_relief_role_mesh_tangents MEANING("Unit tangent of the mesh, and in alpha the sign of its bitangent, 0 where it has none") = 12U,
     imaging_relief_role_planes MEANING("First of 8 planes to carry along the flow, the others in the roles after it. The first is needed for any of them, and ranks texels where the highest or lowest "
@@ -77,7 +74,11 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_relief_role : uin
 
 typedef struct SUBJECT(relief) imaging_relief {
     Relief_domain domain;
-    Relief_relaxation relaxation MEANING("Passes that settle heights found from normals");
+    uint32_t cycles PARAMETER(parameter_unit_one,
+        0,
+        imaging_poisson_cycles,
+        "Cycles that settle heights found from normals. 0 takes what the slopes add up to, which is exact where the normals are of one surface. 2 settle a picture with noise, and charts to a "
+        "thousandth of their relief") USUAL(0.0F, 4.0F);
     Relief_sky_view sky_view;
     Relief_curvature curvature;
     Relief_downslope downslope;
@@ -89,10 +90,10 @@ typedef struct SUBJECT(relief) imaging_relief {
     uint32_t complete MEANING("1 where every texel holds a height, or a normal it is found from, which spares the passes that fill holes, 0 where some may be missing");
 } imaging_relief;
 
-static_assert(sizeof(Relief_relaxation) == 8U && sizeof(Relief_curvature) == 4U && sizeof(Relief_downslope) == 16U && sizeof(Relief_transport) == 24U);
+static_assert(sizeof(Relief_curvature) == 4U && sizeof(Relief_downslope) == 16U && sizeof(Relief_transport) == 24U);
 static_assert(__builtin_offsetof(Relief_downslope, radius) == 8U && __builtin_offsetof(Relief_transport, steps) == 12U);
-static_assert(sizeof(imaging_relief) == 104U && alignof(imaging_relief) == 4U);
-static_assert(__builtin_offsetof(imaging_relief, curvature) == 36U && __builtin_offsetof(imaging_relief, transport) == 56U && __builtin_offsetof(imaging_relief, region) == 84U);
+static_assert(sizeof(imaging_relief) == 100U && alignof(imaging_relief) == 4U);
+static_assert(__builtin_offsetof(imaging_relief, curvature) == 32U && __builtin_offsetof(imaging_relief, transport) == 52U && __builtin_offsetof(imaging_relief, region) == 80U);
 
 #ifndef __METAL_VERSION__
 

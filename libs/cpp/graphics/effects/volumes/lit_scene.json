@@ -28,6 +28,23 @@
             "amount": 0.001,
             "medium": { "phase": { "first": { "asymmetry": 0.75 }, "second": { "asymmetry": -0.15 }, "share": 0.1 }, "smoke": { "extinction": 320.0, "exponent": 0.15, "albedo": [0.86, 0.76, 0.6] } }
         },
+        "ash": {
+            "base": "dust",
+            "title": "Ash column",
+            "synonyms": ["volcanic ash", "eruption", "pyroclastic cloud"],
+            "source": "1.45 g of ash a square meter for an optical depth of 1 at 532 nm (Gasteiger and others 2011, doi.org/10.5194/acp-11-2209-2011). The power of size follows the contrast of an ash column at 1 to 16 pixels (NASA ISS020-E-009048, public domain). Color, amount and the other sizes are estimated",
+            "medium": { "smoke": { "extinction": 690.0, "exponent": 0.0, "albedo": [0.93, 0.91, 0.88] } },
+            "billows": { "turbulence": 400.0, "protrusion": 0.5, "roughness": 1.25, "interface": 4.0 },
+            "noise_cells": 256
+        },
+        "oil_fire": {
+            "base": "soot",
+            "title": "Smoke of an oil fire",
+            "synonyms": ["dense smoke", "burning tires"],
+            "source": "Soot as above. Billows are estimated for a fire some meters wide, with the power of size of an ash column",
+            "billows": { "turbulence": 3.0, "protrusion": 0.5, "roughness": 1.25, "interface": 0.04 },
+            "noise_cells": 256
+        },
         "wisps": {
             "base": "smoke",
             "synonyms": ["incense", "cigarette smoke", "smoke from a wick"],
@@ -53,6 +70,7 @@
             "dyeing": 1.0
         },
         "fog": { "amount": 1.0, "medium": { "code": "droplets", "droplets": { "diameter": 1e-5, "content": 5e-5, "liquid_density": 1000.0, "liquid_ior": 1.333 } }, "tint": [1.0, 1.0, 1.0], "air": 293.0, "fire": "gas" },
+        "embers": { "form": "sprites", "title": "Light of embers", "synonyms": ["sparks", "fireflies"], "amount": 1.0, "medium": { "code": "smoke" }, "air": 293.0, "fire": "gas" },
         "candle": { "base": "soot", "form": "flame", "amount": 1.0, "flame": "candle", "fire": "wax" },
         "gas_jet": { "base": "candle", "flame": "gas_jet", "fire": "gas" },
         "torch": { "base": "candle", "flame": "torch" },

@@ -59,7 +59,7 @@ extension AuthoredRecord {
     ) throws(RenderingError) -> (record: LoweredRecord, pictures: [any MTLTexture]) {
         let extent = canvas.extent.min() > 0 ? canvas.extent : SIMD2(Float(target.width), Float(target.height))
         let conditions = FieldConditions(extent: extent, time: Double(canvas.time), shutter: Double(canvas.shutter))
-        let lowered = try Result { () throws(FieldRefusal) in try self.lowered(under: conditions, types: types) }.mapError { refusal in RenderingError(refusal) }.get()
+        let lowered = try lowered(under: conditions, types: types)
         let pictures = try lowered.pictures.map { picture throws(RenderingError) in
             try RenderingError.require(picture.region == nil, .region)
             return try picture.texture(on: target.device, made: made)

@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
@@ -14,6 +15,15 @@ public import Vector
     case theme
     case even(_ radius: EffectLength)
     case each(topLeading: CGFloat = 0, topTrailing: CGFloat = 0, bottomLeading: CGFloat = 0, bottomTrailing: CGFloat = 0)
+
+    fileprivate func radii(in frame: EffectFrame) -> RectangleCornerRadii {
+        switch self {
+        case .theme: .init(even: CGFloat(frame.context.theme.cornerRadius))
+        case .even(let radius): .init(even: max(frame.points(radius), 0))
+        case .each(let topLeading, let topTrailing, let bottomLeading, let bottomTrailing):
+            .init(topLeading: topLeading, bottomLeading: bottomLeading, bottomTrailing: bottomTrailing, topTrailing: topTrailing)
+        }
+    }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct LayerDrops: Equatable, Sendable {
@@ -23,6 +33,18 @@ public import Vector
     public var center: LayerPosition = .fixed(.center)
     public var turnsPerSecond: SIMD2<Double> = SIMD2(repeating: 0.143)
     public var spreadsPerSecond: Double = 0.024
+
+    fileprivate func regions(in frame: EffectFrame) -> [effect_layer_region] {
+        let context = frame.context
+        let middle = center.point(in: frame.bounds.size, following: context.interaction)
+        let reach = frame.points(orbit) * (center.drivers.isEmpty ? 1 : 1 - Double(context.interaction.presence))
+        let turns = SIMD2(context.cycle(turnsPerSecond.x), context.cycle(turnsPerSecond.y))
+        let step = 1 / Double(max(count, 1)) + context.cycle(spreadsPerSecond)
+        return (0..<max(count, 0)).map { index in
+            let place = 2 * Double.pi * (turns + Double(index) * step)
+            return .ring(center: CGPoint(x: middle.x + reach * cos(place.x), y: middle.y + reach * sin(place.y)), radii: 0...max(frame.points(radius), 0))
+        }
+    }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct LayerBeads: Equatable, Sendable {
@@ -31,6 +53,22 @@ public import Vector
     public var gathering: Double = 3
     public var life: Double = 6
     public var seed: UInt32 = 0
+
+    fileprivate func regions(in frame: EffectFrame) -> [effect_layer_region] {
+        let size = frame.bounds.size
+        let kept = min(max(count, 0), Int(effect_layer_most_regions))
+        let part = { (value: Double) in value - value.rounded(.down) }
+        return (0..<kept).map { index in
+            let lived = life > 0 ? frame.context.time / life + part(Double(index) * 0.618_033_988_7) : 0.5
+            let place = Double(index) + Double(kept) * lived.rounded(.down) + Double(seed % 4096) * 97
+            let age = part(lived)
+            let shown = life > 0 ? min(1, 4 * age, 10 * (1 - age)) : 1
+            let share = pow(part(place * 0.414_213_562_4), max(gathering, 0))
+            let radius = shown * (Double(radii.lowerBound) + Double(radii.upperBound - radii.lowerBound) * share)
+            let center = CGPoint(x: part(0.5 + place * 0.754_877_666_2) * size.width, y: part(0.5 + place * 0.569_840_291) * size.height)
+            return .ring(center: center, radii: 0...CGFloat(max(radius, 0)))
+        }
+    }
 }
 
 @TaggedCodable(tag: "kind") public enum LayerFigure: Equatable, Sendable {
@@ -48,140 +86,7 @@ public import Vector
         let part = CGRect(origin: CGPoint(x: CGFloat(glyph % atlas.columns) * size.width, y: CGFloat(glyph / atlas.columns) * size.height), size: size)
         return .traced(.multichannel, range: .points(Double(min(frame.width / CGFloat(tile.x), frame.height / CGFloat(tile.y)))), part: part, within: frame, growth: growth)
     }
-}
 
-@TaggedCodable(tag: "kind") public enum LayerOutline: Equatable, Sendable {
-    case bounds
-    case content
-    case figures(_ figures: [LayerFigure], flow: EffectLength = 0, picture: FieldPicture? = nil)
-
-    public static let picture = Self.figures([.traced()])
-
-    public static func region(_ region: effect_layer_region) -> Self { .figures([.region(region)]) }
-
-    public static func joined(_ regions: [effect_layer_region], flow: EffectLength) -> Self { .figures(regions.map(LayerFigure.region), flow: flow) }
-
-    public static func rounded(_ corners: LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1) -> Self { .figures([.rounded(corners, inset: inset, smoothness: smoothness)]) }
-
-    public static func path(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0, flow: EffectLength = 0) -> Self {
-        .figures([.path(PathOutline(path, drawnIn: size, growth: growth))], flow: flow)
-    }
-
-    public static func shape(_ picture: FieldPicture, range: CGFloat) -> Self { .figures([range > 0 ? .traced(.level, range: .points(range)) : .traced()], picture: picture) }
-}
-
-internal struct LayerEdge: Sendable {
-    let source: effect_layer_outline_source
-    var regions: [effect_layer_region] = []
-    var sides: [effect_layer_side] = []
-    var flow: Double = 0
-    var picture: FieldPicture? = nil
-
-    var shape: effect_layer_shape { effect_layer_shape(source: source, flow: Float(flow), regions: UInt32(regions.count)) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [REGIONS]
-
-extension effect_layer_region {
-    public init(_ frame: CGRect, radii: RectangleCornerRadii = .init(), smoothness: CGFloat = 1, hole: CGFloat = 0, arc: (middle: Angle, width: Angle)? = nil, rounding: CGFloat = 0) {
-        self.init()
-        rectangle = SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height))
-        self.radii = SIMD4(Float(radii.topLeading), Float(radii.topTrailing), Float(radii.bottomLeading), Float(radii.bottomTrailing))
-        self.arc = arc.map { arc in SIMD2(Float(arc.middle.degrees / 360 + 0.25), Float(arc.width.degrees / 360)) } ?? .zero
-        self.hole = arc.map { arc in arc.width.degrees <= 0 } ?? false ? 1 : Float(hole)
-        (self.smoothness, self.rounding) = (Float(smoothness), Float(rounding))
-    }
-
-    public init(_ frame: CGRect, radius: CGFloat, smoothness: CGFloat = 1) {
-        self.init(frame, radii: .init(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius), smoothness: smoothness)
-    }
-
-    public static func ring(center: CGPoint, radii: ClosedRange<CGFloat>, arc: (middle: Angle, width: Angle)? = nil, rounding: CGFloat = 0) -> Self {
-        let outer = radii.upperBound
-        let frame = CGRect(x: center.x - outer, y: center.y - outer, width: 2 * outer, height: 2 * outer)
-        let corners = RectangleCornerRadii(topLeading: outer, bottomLeading: outer, bottomTrailing: outer, topTrailing: outer)
-        return Self(frame, radii: corners, smoothness: 0, hole: outer > 0 ? radii.lowerBound / outer : 0, arc: arc, rounding: rounding)
-    }
-
-    public var frame: CGRect { CGRect(x: CGFloat(rectangle.x), y: CGFloat(rectangle.y), width: CGFloat(rectangle.z), height: CGFloat(rectangle.w)) }
-
-    internal var isDrawable: Bool { (0..<4).allSatisfy { lane in rectangle[lane].isFinite } && min(rectangle.z, rectangle.w) > 0 && hole < 1 }
-
-    fileprivate func mirrored(in context: EffectContext) -> Self {
-        context.isRTL ? with { region in (region.radii, region.arc.x) = (SIMD4(radii.y, radii.x, radii.w, radii.z), -arc.x) } : self
-    }
-
-    fileprivate func counting(sidesFrom first: Int) -> Self { with { region in region.first_side = sides > 0 ? first_side + UInt32(first) : 0 } }
-}
-
-// --- [EDGES]
-
-extension LayerOutline {
-    private var stated: (figures: [LayerFigure], flow: EffectLength, drawing: FieldPicture?) {
-        switch self {
-        case .bounds, .content: ([], 0, nil)
-        case .figures(let figures, let flow, let picture): (figures, flow, picture)
-        }
-    }
-
-    private var source: effect_layer_outline_source {
-        switch self {
-        case .bounds: .bounds
-        case .content: .alpha
-        case .figures: .regions
-        }
-    }
-
-    internal var drawing: FieldPicture? { stated.drawing }
-
-    internal var drivers: EffectDriver { EffectDriver(stated.figures.map(\.drivers)) }
-
-    internal var liesOverPart: Bool { stated.figures.contains { figure in !figure.followsLayer } }
-
-    internal func drawn(by picture: FieldPicture) -> Self { source == .regions ? .figures(stated.figures, flow: stated.flow, picture: picture) : self }
-
-    internal func edge(in frame: EffectFrame) -> LayerEdge {
-        var edge = stated.figures.map { figure in figure.edge(in: frame) }.joined(source: source)
-        (edge.regions, edge.flow, edge.picture) = (Array(edge.regions.prefix(Int(effect_layer_most_regions))), frame.points(stated.flow), stated.drawing)
-        return edge
-    }
-}
-
-extension Collection<LayerEdge> {
-    internal func joined(source: effect_layer_outline_source) -> LayerEdge {
-        let firsts = reductions(0) { count, edge in count + edge.sides.count }
-        let regions = zip(self, firsts).flatMap { edge, first in edge.regions.map { region in region.counting(sidesFrom: first) } }
-        return LayerEdge(source: source, regions: regions, sides: flatMap(\.sides))
-    }
-}
-
-extension LayerEdge {
-    internal func rows(after head: RecordRows = RecordRows(), followedBy rest: RecordRows = RecordRows()) -> RecordRows {
-        let stride = MemoryLayout<effect_layer_side>.stride
-        let written = head.bytes.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.bytes.count
-        let place = (written + stride - 1) / stride
-        let rows = head + RecordRows(regions.map { region in region.counting(sidesFrom: place) }) + rest
-        return sides.isEmpty ? rows : rows + RecordRows(bytes: Data(count: place * stride - written)) + RecordRows(sides)
-    }
-
-    internal func widest(in frame: EffectFrame) -> EffectFrame {
-        let side = regions.map { region in min(region.rectangle.z, region.rectangle.w) }.max() ?? 0
-        return EffectFrame(size: side > 0 ? .square(side) : frame.bounds.size, context: frame.context, budget: frame.budget)
-    }
-
-    internal func placed(scaledBy scale: Float = 1, movedBy shift: SIMD2<Float>) -> Self {
-        var placed = self
-        placed.regions = regions.map { region in region.with { region in region.rectangle = scale * region.rectangle + SIMD4(lowHalf: shift, highHalf: .zero) } }
-        placed.sides = sides.map { side in effect_layer_side(corner: scale * side.corner + shift, bulge: side.bulge, opens: side.opens) }
-        return placed
-    }
-}
-
-// --- [FIGURES]
-
-extension LayerFigure {
     fileprivate var followsLayer: Bool {
         switch self {
         case .rounded(_, _, _, let part): part == nil
@@ -218,49 +123,114 @@ extension LayerFigure {
     }
 }
 
-extension LayerCorners {
-    fileprivate func radii(in frame: EffectFrame) -> RectangleCornerRadii {
-        let even = { (radius: Double) in RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius) }
-        return switch self {
-        case .theme: even(Double(frame.context.theme.cornerRadius))
-        case .even(let radius): even(max(frame.points(radius), 0))
-        case .each(let topLeading, let topTrailing, let bottomLeading, let bottomTrailing):
-            RectangleCornerRadii(topLeading: topLeading, bottomLeading: bottomLeading, bottomTrailing: bottomTrailing, topTrailing: topTrailing)
+@TaggedCodable(tag: "kind") public enum LayerOutline: Equatable, Sendable {
+    case bounds
+    case content
+    case figures(_ figures: [LayerFigure], flow: EffectLength = 0, picture: FieldPicture? = nil)
+
+    public static let picture = Self.figures([.traced()])
+
+    public static func region(_ region: effect_layer_region) -> Self { .figures([.region(region)]) }
+
+    public static func joined(_ regions: [effect_layer_region], flow: EffectLength) -> Self { .figures(regions.map(LayerFigure.region), flow: flow) }
+
+    public static func rounded(_ corners: LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1) -> Self { .figures([.rounded(corners, inset: inset, smoothness: smoothness)]) }
+
+    public static func path(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0, flow: EffectLength = 0) -> Self {
+        .figures([.path(PathOutline(path, drawnIn: size, growth: growth))], flow: flow)
+    }
+
+    public static func shape(_ picture: FieldPicture, range: CGFloat) -> Self { .figures([range > 0 ? .traced(.level, range: .points(range)) : .traced()], picture: picture) }
+
+    private var stated: (source: effect_layer_outline_source, figures: [LayerFigure], flow: EffectLength, drawing: FieldPicture?) {
+        switch self {
+        case .bounds: (.bounds, [], 0, nil)
+        case .content: (.alpha, [], 0, nil)
+        case .figures(let figures, let flow, let picture): (.regions, figures, flow, picture)
         }
+    }
+
+    internal var drawing: FieldPicture? { stated.drawing }
+
+    internal var drivers: EffectDriver { EffectDriver(stated.figures.map(\.drivers)).union(stated.drawing?.drivers ?? []) }
+
+    internal var liesOverPart: Bool { stated.figures.contains { figure in !figure.followsLayer } }
+
+    internal func drawn(by picture: FieldPicture) -> Self { stated.source == .regions ? .figures(stated.figures, flow: stated.flow, picture: picture) : self }
+
+    internal func edge(in frame: EffectFrame) -> LayerEdge {
+        var edge = stated.figures.map { figure in figure.edge(in: frame) }.joined(source: stated.source)
+        (edge.regions, edge.flow, edge.picture) = (Array(edge.regions.prefix(Int(effect_layer_most_regions))), frame.points(stated.flow), stated.drawing)
+        return edge
     }
 }
 
-extension LayerDrops {
-    fileprivate func regions(in frame: EffectFrame) -> [effect_layer_region] {
-        let context = frame.context
-        let middle = center.point(in: frame.bounds.size, following: context.interaction)
-        let reach = frame.points(orbit) * (center.drivers.isEmpty ? 1 : 1 - Double(context.interaction.presence))
-        let turns = SIMD2(context.cycle(turnsPerSecond.x), context.cycle(turnsPerSecond.y))
-        let step = 1 / Double(max(count, 1)) + context.cycle(spreadsPerSecond)
-        return (0..<max(count, 0)).map { index in
-            let place = 2 * Double.pi * (turns + Double(index) * step)
-            return .ring(center: CGPoint(x: middle.x + reach * cos(place.x), y: middle.y + reach * sin(place.y)), radii: 0...max(frame.points(radius), 0))
-        }
+internal struct LayerEdge: Sendable {
+    let source: effect_layer_outline_source
+    var regions: [effect_layer_region] = []
+    var sides: [effect_layer_side] = []
+    var flow: Double = 0
+    var picture: FieldPicture? = nil
+
+    var shape: effect_layer_shape { effect_layer_shape(source: source, flow: Float(flow), regions: UInt32(regions.count)) }
+
+    internal func rows(after head: RecordRows = RecordRows(), followedBy rest: RecordRows = RecordRows()) -> RecordRows {
+        let before = UInt32(head.bytes.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.bytes.count)
+        let placed = regions.map { region in region.with { region in region.first_side = before + region.first_side * UInt32(MemoryLayout<effect_layer_side>.stride) } }
+        return head + RecordRows(placed) + rest + RecordRows(sides)
+    }
+
+    internal func widest(in frame: EffectFrame) -> EffectFrame {
+        let side = regions.map { region in min(region.rectangle.z, region.rectangle.w) }.max() ?? 0
+        return EffectFrame(size: side > 0 ? .square(side) : frame.bounds.size, context: frame.context, budget: frame.budget)
+    }
+
+    internal func placed(scaledBy scale: Float = 1, movedBy shift: SIMD2<Float>) -> Self {
+        var placed = self
+        placed.regions = regions.map { region in region.with { region in region.rectangle = scale * region.rectangle + SIMD4(lowHalf: shift, highHalf: .zero) } }
+        placed.sides = sides.map { side in effect_layer_side(corner: scale * side.corner + shift, bulge: side.bulge, opens: side.opens) }
+        return placed
     }
 }
 
-extension LayerBeads {
-    fileprivate func regions(in frame: EffectFrame) -> [effect_layer_region] {
-        let size = frame.bounds.size
-        let kept = min(max(count, 0), Int(effect_layer_most_regions))
-        let part = { (value: Double) in value - value.rounded(.down) }
-        return (0..<kept).map { index in
-            let lived = life > 0 ? frame.context.time / life + part(Double(index) * 0.618_033_988_7) : 0.5
-            let place = Double(index) + Double(kept) * lived.rounded(.down) + Double(seed % 4096) * 97
-            let age = part(lived)
-            let shown = life > 0 ? min(1, 4 * age, 10 * (1 - age)) : 1
-            let share = pow(part(place * 0.414_213_562_4), max(gathering, 0))
-            let radius = shown * (Double(radii.lowerBound) + Double(radii.upperBound - radii.lowerBound) * share)
-            let center = CGPoint(x: part(0.5 + place * 0.754_877_666_2) * size.width, y: part(0.5 + place * 0.569_840_291) * size.height)
-            return .ring(center: center, radii: 0...CGFloat(max(radius, 0)))
-        }
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension effect_layer_region {
+    public init(_ frame: CGRect, radii: RectangleCornerRadii = .init(), smoothness: CGFloat = 1, hole: CGFloat = 0, arc: (middle: Angle, width: Angle)? = nil, rounding: CGFloat = 0) {
+        self.init()
+        rectangle = SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height))
+        self.radii = SIMD4(Float(radii.topLeading), Float(radii.topTrailing), Float(radii.bottomLeading), Float(radii.bottomTrailing))
+        self.arc = arc.map { arc in SIMD2(Float(arc.middle.degrees / 360 + 0.25), Float(arc.width.degrees / 360)) } ?? .zero
+        self.hole = arc.map { arc in arc.width.degrees <= 0 } ?? false ? 1 : Float(hole)
+        (self.smoothness, self.rounding) = (Float(smoothness), Float(rounding))
+    }
+
+    public init(_ frame: CGRect, radius: CGFloat, smoothness: CGFloat = 1) { self.init(frame, radii: .init(even: radius), smoothness: smoothness) }
+
+    public static func ring(center: CGPoint, radii: ClosedRange<CGFloat>, arc: (middle: Angle, width: Angle)? = nil, rounding: CGFloat = 0) -> Self {
+        let outer = radii.upperBound
+        let frame = CGRect(x: center.x - outer, y: center.y - outer, width: 2 * outer, height: 2 * outer)
+        return Self(frame, radii: .init(even: outer), smoothness: 0, hole: outer > 0 ? radii.lowerBound / outer : 0, arc: arc, rounding: rounding)
+    }
+
+    public var frame: CGRect { CGRect(x: CGFloat(rectangle.x), y: CGFloat(rectangle.y), width: CGFloat(rectangle.z), height: CGFloat(rectangle.w)) }
+
+    internal var isDrawable: Bool { (0..<4).allSatisfy { lane in rectangle[lane].isFinite } && min(rectangle.z, rectangle.w) > 0 && hole < 1 }
+
+    fileprivate func mirrored(in context: EffectContext) -> Self {
+        context.isRTL ? with { region in (region.radii, region.arc.x) = (SIMD4(radii.y, radii.x, radii.w, radii.z), -arc.x) } : self
     }
 }
+
+extension Collection<LayerEdge> {
+    internal func joined(source: effect_layer_outline_source) -> LayerEdge {
+        let firsts = reductions(0) { count, edge in count + edge.sides.count }
+        let regions = zip(self, firsts).flatMap { edge, first in edge.regions.map { region in region.with { region in region.first_side += UInt32(first) } } }
+        return LayerEdge(source: source, regions: regions, sides: flatMap(\.sides))
+    }
+}
+
+extension RectangleCornerRadii { fileprivate init(even radius: CGFloat) { self.init(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius) } }
 
 extension CGRect {
     fileprivate func insetBy(points: Double) -> Self { points < min(width, height) / 2 ? insetBy(dx: points, dy: points) : .null }

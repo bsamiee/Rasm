@@ -33,7 +33,7 @@ inline auto material_dye::operator()(const Surface_state held) const -> Surface_
     constexpr float ragged = 0.35F;
     const auto crept = [&] {
         const float frayed = metal::exp(ragged * rough(held.stock, 8.0F * rim_reach, brownian, branch(seed, 1U)).value);
-        return rim * metal::exp(metal::min(held.edge.value, 0.0F) / rim_reach * frayed);
+        return rim * bordering(held, -min(held.edge, 0.0F), rim_reach / frayed).value;
     };
     const float reached = (1.0F - flexing * held.wear) * (penetration > 0.0F ? metal::exp(-metal::max(held.surroundings.worn.value, 0.0F) / penetration) : 1.0F);
     const float taken = reached * (depth + (rim > 0.0F ? crept() : 0.0F)) * metal::mix(1.0F, 2.0F * held.pores.value, absorption) * uneven(held.stock, reach, mottling, seed).value;

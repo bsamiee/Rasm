@@ -149,9 +149,9 @@ extern "C" {
 
 typedef struct Scanned_picture {
     Imaging_scan scan;
+    uint32_t copies PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Copies made one from another, each a page of its own. 0 without a copier") USUAL(1.0F, 8.0F);
     Scan_key_rows keys MEANING("Ways the sheet was moved while the lamp traveled, down the scan. Copies made from the first lie still");
     const Photocopier* _Nullable copier MEANING("Drum that prints what the scan reads. Null for the scan alone");
-    uint32_t copies PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Copies made one from another, each a page of its own. 0 without a copier") USUAL(1.0F, 8.0F);
     uint32_t columns SUPPLIED("Pixels of the sheet or picture on the glass, over its whole size");
     uint32_t rows SUPPLIED("Rows of them");
 } Scanned_picture;

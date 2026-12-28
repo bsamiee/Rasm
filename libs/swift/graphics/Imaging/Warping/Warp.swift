@@ -149,7 +149,7 @@ extension ImageWarp {
     fileprivate static func followed<Record>(
         _ record: AuthoredRecord, by member: KeyPath<Record, UInt32>, behind rows: Data, reads: [any MTLTexture], under conditions: FieldConditions, on device: (any MTLDevice)?
     ) throws(RenderingError) -> Step {
-        let lowered = try Result { () throws(FieldRefusal) in try record.lowered(under: conditions) }.mapError { refusal in RenderingError(refusal) }.get()
+        let lowered = try record.lowered(under: conditions)
         try RenderingError.require(!lowered.readsContent, .requiredInput)
         let pictures =
             try device.map { device throws(RenderingError) in

@@ -476,7 +476,7 @@ template <uint Finest, typename Near, typename Far>
 
 MEANING("Mean over a pixel of a cloth whose drawing repeats, from places spread over the pixel and over that repeat alike. Tap takes the step to one in meters from the middle of the pixel, point is "
         "that middle in the frame of the repeat, 0 along an axis without one") template <uint Taps, typename Tap>
-static inline auto sample_repeating_cloth(const Dual_vector<2, 2> point, const float2 repeats, const metal::float2x2 pixel, const Tap tap) -> decltype(tap(float2(0.0F))) {
+[[gnu::always_inline]] static inline auto sample_repeating_cloth(const Dual_vector<2, 2> point, const float2 repeats, const metal::float2x2 pixel, const Tap tap) -> decltype(tap(float2(0.0F))) {
     const metal::float2x2 change = metal::transpose(metal::float2x2(point[0].slope, point[1].slope));
     const metal::float2x2 inverse = inverted(change);
     const metal::float2x2 reach = change * pixel;

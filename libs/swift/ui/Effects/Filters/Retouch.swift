@@ -45,7 +45,13 @@ extension Retouch {
 
     public var drivers: EffectDriver {
         let masks = [source, marking].compactMap(\.self).map { mask in Varying(1, follows: mask).drivers }
-        return offsets.isEmpty ? EffectDriver(masks) : .clock.union(EffectDriver(masks))
+        let given = donors.flatMap { donor -> [FieldPicture?] in
+            switch donor {
+            case .picture(let picture, _, let motion): [picture, motion]
+            case .frame, .place: []
+            }
+        }
+        return EffectDriver(masks + [given.compactMap(\.self).drivers, offsets.isEmpty ? [] : .clock])
     }
 
     public var appliesLimit: Bool { ahead > 0 }

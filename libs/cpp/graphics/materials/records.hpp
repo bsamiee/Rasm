@@ -2,18 +2,21 @@
 
 #include <glaze/json/generic_fwd.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -100,8 +103,39 @@ struct Picture {
 };
 
 struct Value {
-    std::variant<std::vector<Control>, std::vector<Record>, Picture, Guide, Response, Source> held{};
+    std::vector<Control> controls{};
+    std::vector<Record> records{};
+    std::optional<std::variant<Picture, Guide, Response, Source>> slot;
     bool stated{};
+};
+
+// --- [WALKS]
+
+struct Seat {
+    std::string place{};
+    std::uint32_t list{};
+    std::uint32_t row{};
+    std::size_t offset{};
+};
+
+template <typename Held>
+struct Placed_record {
+    Seat seat;
+    std::reference_wrapper<Held> record;
+};
+
+template <typename Held>
+struct Placed_value {
+    Seat seat;
+    std::reference_wrapper<const material_parameter> parameter;
+    std::reference_wrapper<std::conditional_t<std::is_const_v<Held>, const Value, Value>> value;
+};
+
+struct Paired_value {
+    std::string place;
+    std::reference_wrapper<const material_parameter> parameter;
+    std::reference_wrapper<Value> mine;
+    std::optional<const Value&> theirs;
 };
 
 // --- [STEPS]
@@ -147,7 +181,6 @@ struct Decoder {
     std::reference_wrapper<const Catalog> catalog;
     std::string inserted{};
     bool fields_only{};
-    bool listed{};
 
     auto step(Step& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
 
@@ -239,19 +272,60 @@ auto json_of(const field_control& control, const Source& source) -> glz::generic
 
 auto text_of(const glz::generic& value) -> std::string;
 
-// --- [REFERENCES]
+// --- [WALKING]
+
+constexpr auto nested_list = std::numeric_limits<std::uint32_t>::max();
+
+inline auto is_list(const material_parameter& parameter) -> bool { return parameter.count > 0U || parameter.kind == material_parameter_kind_rows; }
+
+auto numbered(auto& rows [[clang::lifetimebound]]) { return std::views::zip(std::views::indices(rows.size()), rows); }
+
+template <typename Held>
+auto records_in(Held& record, const Seat& seat = {}) -> std::vector<Placed_record<Held>> {
+    std::vector<Placed_record<Held>> made{{.seat = seat, .record = record}};
+    std::ranges::for_each(std::views::zip(record.definition->parameters, record.definition->parts, record.values), [&](const auto& row) -> void {
+        const auto& [parameter, part, value] = row;
+        const auto at = joined(seat.place, parameter.name);
+        const auto own = seat.offset + parameter.offset;
+        const auto list = seat.list == 0U ? static_cast<std::uint32_t>(own) + 1U : nested_list;
+        std::ranges::for_each(numbered(value.records), [&](const auto& entry) -> void {
+            const auto& [index, inner] = entry;
+            const auto place = is_list(parameter) ? indexed(at, index) : at;
+            made.append_range(records_in(inner,
+                parameter.kind == material_parameter_kind_rows ? Seat{.place = place, .list = list, .row = static_cast<std::uint32_t>(index)}
+                                                               : Seat{.place = place, .list = seat.list, .row = seat.row, .offset = own + index * part->size}));
+        });
+    });
+    return made;
+}
+
+template <typename Held>
+auto values_in(Held& record) -> std::vector<Placed_value<Held>> {
+    std::vector<Placed_value<Held>> made{};
+    std::ranges::for_each(records_in(record), [&](const Placed_record<Held>& held) {
+        auto leaves = std::views::zip(held.record.get().definition->parameters, held.record.get().values)
+                      | std::views::filter([](const auto& row) static { return is_list(std::get<0>(row)) || std::get<1>(row).records.empty(); });
+        std::ranges::for_each(leaves, [&](const auto& row) -> void {
+            const auto& [parameter, value] = row;
+            made.push_back({
+                .seat = {.place = joined(held.seat.place, parameter.name), .list = held.seat.list, .row = held.seat.row, .offset = held.seat.offset + parameter.offset},
+                .parameter = parameter,
+                .value = value,
+            });
+        });
+    });
+    return made;
+}
+
+auto pairs_in(Record& record, std::optional<const Record&> other, const std::string& place) -> std::vector<Paired_value>;
 
 auto each_step(Step& step, const std::function<void(Step&)>& visit) -> void;
 
 auto each_source(Step& step, const std::function<void(Source&)>& visit) -> void;
 
-auto each_value(Record& record, const std::function<void(const std::string&, const material_parameter&, Value&)>& visit) -> void;
+// --- [COMPARISON]
 
-auto each_pair(
-    Record& held, const Record& other, const std::string& place, const std::function<std::expected<void, Refusal>(const std::string&, const material_parameter&, Value&, const Value&)>& visit)
-    -> std::expected<void, Refusal>;
-
-auto each_control(Record& record, const std::function<void(const std::string&, const material_parameter&, Control&)>& visit) -> void;
+auto alike(const material_parameter& parameter, const Value& one, const Value& other) -> bool;
 
 // --- [BOUNDARY]
 

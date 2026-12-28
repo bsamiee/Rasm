@@ -99,11 +99,11 @@ extension MaterialProgram {
 
     private static func bytes(of tile: metal_surface_tile, holding lanes: [(place: UInt32, values: [Float])]) -> Data {
         let (cells, count) = (Int(tile.columns * tile.rows), lanes.count)
-        let held = [Float16](unsafeUninitializedCapacity: cells * count) { held, filled in
+        let held = unsafe [Float16](unsafeUninitializedCapacity: cells * count) { held, filled in
             lanes.enumerated().forEach { index, lane in (0..<cells).forEach { cell in unsafe held[cell * count + index] = Float16(lane.values[min(cell, lane.values.count - 1)]) } }
             filled = cells * count
         }
-        let parts = [withUnsafeBytes(of: tile) { bytes in unsafe Data(bytes) }, lanes.map(\.place).withUnsafeBytes { bytes in unsafe Data(bytes) }, held.withUnsafeBytes { bytes in unsafe Data(bytes) }]
+        let parts: [Data] = [withUnsafeBytes(of: tile) { bytes in unsafe Data(bytes) }, lanes.map(\.place).withUnsafeBytes { bytes in unsafe Data(bytes) }, held.withUnsafeBytes { bytes in unsafe Data(bytes) }]
         return parts.reduce(Data()) { whole, part in whole + part }
     }
 }

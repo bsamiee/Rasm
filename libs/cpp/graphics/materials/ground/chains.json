@@ -229,6 +229,15 @@
                 }
             ]
         },
+        "raveled_gravel": {
+            "width": 2.0,
+            "synonyms": ["stones kicked out of a path", "loose stones on rolled gravel"],
+            "source": "studies/evidence/masonry/ground.md [03]: wheels throw stones above 20 mm. Each left its socket in the bed. How many came out is a choice, as on old asphalt",
+            "stages": [
+                { "stage": "material_bed", "base": "compacted_gravel", "stones": { "exposure": { "gap": 0.0001, "hold": 0.16, "hold_spread": 0.1, "loosening": 0.1 } } },
+                { "stage": "material_litter", "base": "stray_gravel" }
+            ]
+        },
         "worn_asphalt": {
             "width": 2.0,
             "synonyms": ["old asphalt", "weathered road"],

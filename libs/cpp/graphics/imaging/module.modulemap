@@ -19,5 +19,7 @@ module ImagingLayout {
     exclude header "filters/resizing.hpp"
     exclude header "masks/foreground.hpp"
     exclude header "painting/sites.hpp"
+    exclude header "potentials/gradients.hpp"
+    exclude header "potentials/multigrid.hpp"
     export *
 }

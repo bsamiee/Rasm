@@ -107,7 +107,7 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
                     finished,
                     {.resources = {picture, table}, .records = {Record{extremum.radius}}, .reach = {reach, Reach{}}});
             };
-            tabled ? under_table() : in_lines();
+            plan.deliver(imaging_extremum_role_extreme, tabled ? under_table() : in_lines());
             return plan;
         });
 }

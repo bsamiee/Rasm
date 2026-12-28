@@ -72,7 +72,9 @@ TEST_CASE("Sunlight comes through the air in the color and strength of its spect
         double v;
     };
 
-    const auto expected = GENERATE(Seen{0.5, 4343, 0.3381, 0.5442}, Seen{6, 41545, 0.2372, 0.5208}, Seen{60, 112804, 0.2071, 0.4799});
+    const auto expected = GENERATE(Seen{.elevation = 0.5, .illuminance = 4343, .u = 0.3381, .v = 0.5442},
+        Seen{.elevation = 6, .illuminance = 41545, .u = 0.2372, .v = 0.5208},
+        Seen{.elevation = 60, .illuminance = 112804, .u = 0.2071, .v = 0.4799});
     CAPTURE(expected.elevation);
     auto scene = clear_day(64U, 32U);
     scene.bodies[0].direction = toward(expected.elevation);
@@ -108,8 +110,9 @@ TEST_CASE("A body sends its whole light to an environment drawn in halves that m
             scene.view = shading_camera_part(view, {static_cast<float>(half * down), 0, down, down}, down, down);
             const auto drawn = stage.picture(effect_sky_plan, scene, effect_sky_role_picture);
             return std::ranges::fold_left(std::views::indices(down * down), 0.0, [&](double held, std::uint32_t at) {
+                const auto row = at / down;
                 const auto turn = 2 * std::numbers::pi * ((((at % down) + (half * down) + 0.5) / across) - 0.5);
-                const auto rise = std::numbers::pi * (0.5 - (((at / down) + 0.5) / down));
+                const auto rise = std::numbers::pi * (0.5 - ((row + 0.5) / down));
                 const auto facing = (std::sin(rise) * double{body.y}) - (std::cos(turn) * std::cos(rise) * double{body.z});
                 return held + (luminance(drawn[at]) * std::max(facing, 0.0) * std::cos(rise) * 2 * std::numbers::pi * std::numbers::pi / (across * down));
             });
@@ -128,14 +131,15 @@ TEST_CASE("Sun and sky share the light on level ground as sun photometers find l
             double share;
         };
 
-        const auto day = GENERATE(Day{13.6, 1.45}, Day{26, 3.13}, Day{45, 4.84}, Day{64, 5.85});
+        const auto day = GENERATE(Day{.elevation = 13.6, .share = 1.45}, Day{.elevation = 26, .share = 3.13}, Day{.elevation = 45, .share = 4.84}, Day{.elevation = 64, .share = 5.85});
         CAPTURE(day.elevation);
         auto scene = clear_day(across, down);
         scene.discs = 0;
         scene.bodies[0].direction = toward(day.elevation);
         const auto drawn = test::metal::Operation_stage{across, down}.picture(effect_sky_plan, scene, effect_sky_role_picture);
         const auto sky = std::ranges::fold_left(std::views::indices(across * down / 2U), 0.0, [&](double held, std::uint32_t at) {
-            const auto rise = std::numbers::pi * (0.5 - (((at / across) + 0.5) / down));
+            const auto row = at / across;
+            const auto rise = std::numbers::pi * (0.5 - ((row + 0.5) / down));
             return held + (luminance(drawn[at]) * std::sin(rise) * std::cos(rise) * 2 * std::numbers::pi * std::numbers::pi / (across * down));
         });
         CHECK_THAT(luminance(sunlight(scene)) * double{scene.bodies[0].direction.y} / sky, WithinRel(day.share, 0.15));

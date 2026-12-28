@@ -4,12 +4,12 @@
 #include <objc/objc.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "delivery.h"
@@ -76,7 +76,7 @@ struct Delivery {
 
     Stages& stages;
     id<MTLBuffer> _Nullable range{};
-    std::map<std::pair<std::uint64_t, std::uint32_t>, id<MTLTexture>> row_tiles{};
+    std::map<std::array<std::uint64_t, 2U>, id<MTLTexture>> row_tiles MEANING("By the mask of their rows and their side"){};
 
     auto begin(const Output& output) -> void;
 

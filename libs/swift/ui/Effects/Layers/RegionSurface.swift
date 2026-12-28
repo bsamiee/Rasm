@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import CoreGraphics
+internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency internal import QuartzCore
 internal import Rendering
@@ -7,30 +8,20 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct RegionSurface: View {
+@MemberwiseInit(.public) public struct RegionSurface: View {
     private struct Drawing: Equatable, Sendable {
         let groups: [RegionGroup]
         let size: CGSize
         let part: CGRect?
     }
 
-    @Environment(\.surfaceEffectContext) private var context
-    @Environment(\.layoutDirection) private var direction
+    @Init(.ignore) @Environment(\.surfaceEffectContext) private var context
+    @Init(.ignore) @Environment(\.layoutDirection) private var direction
 
-    private let groups: [RegionGroup]
-    private let effects: ImageEffectChain?
-    private let configuration: MetalSurfaceConfiguration
-    private let onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)?
-
-    public init(
-        _ groups: [RegionGroup], effects: ImageEffectChain? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(),
-        onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)? = nil
-    ) {
-        self.groups = groups
-        self.effects = effects
-        self.configuration = configuration
-        self.onPresentation = onPresentation
-    }
+    @Init(.public, label: "_") private let groups: [RegionGroup]
+    @Init(.public, default: nil) private let effects: ImageEffectChain?
+    @Init(.public, default: MetalSurfaceConfiguration()) private let configuration: MetalSurfaceConfiguration
+    @Init(.public, default: nil) private let onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)?
 
     public var body: some View {
         GeometryReader { proxy in
@@ -44,19 +35,18 @@ public struct RegionSurface: View {
     private func parts(of size: CGSize) -> [CGRect?] {
         let (whole, drawn) = (CGRect(origin: .zero, size: size), groups.filter(\.isDrawable))
         let splits = effects == nil && onPresentation == nil && !drawn.isEmpty
-        let hole = splits ? drawn.reduce(whole) { hole, group in hole.intersection(self.hole(of: group)) }.insetBy(dx: 2, dy: 2).integral : .null
+        let emptied = { (hole: CGRect, group: RegionGroup) -> CGRect in
+            let inset = hole.isNull ? -1 : group.opening(in: context)
+            return inset < 0 ? .null : hole.intersection(group.frame.insetBy(dx: inset, dy: inset))
+        }
+        let hole = splits ? drawn.reduce(whole, emptied).insetBy(dx: 2, dy: 2).integral : .null
         return 2 * hole.width * hole.height > whole.width * whole.height ? whole.strips(around: hole) : [nil]
-    }
-
-    private func hole(of group: RegionGroup) -> CGRect {
-        let inset = CGFloat(group.opening(in: EffectFrame(bounds: group.frame, context: context)))
-        return inset < 0 ? .null : group.frame.insetBy(dx: inset, dy: inset)
     }
 
     private func surface(over part: CGRect?, of size: CGSize) -> some View {
         let drivers = RegionSheet(groups: groups).drivers.union(effects?.drivers ?? [])
         let program: MetalSurfaceProgram<Drawing> = .encoder { [effects] graph, drawing throws(RenderingError) in
-            let (state, shown, target) = (drawing.state, drawing.frame, drawing.drawable.texture)
+            let (state, shown, target) = (drawing.state, drawing.frame, drawing.target)
             let sheet = RegionSheet(groups: state.groups).settled(in: shown.context)
             let frame = EffectFrame(bounds: CGRect(origin: .zero, size: state.size), context: shown.context, budget: shown.budget, canvas: state.part)
             switch effects {

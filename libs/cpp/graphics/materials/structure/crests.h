@@ -89,14 +89,14 @@ private:
         auto integral(const float x) const -> float4 {
             const auto [trough, wide, climb, a] = flank(x);
             const float b = sharpness;
-            const auto filled = [&](const float p) { return p * p * float2(a / 2.0F + b * p / 3.0F, p * (a * a / 3.0F + p * (a * b / 2.0F + b * b * p / 5.0F))); };
+            const auto filled = [&, a = a](const float p) { return p * p * float2(a / 2.0F + b * p / 3.0F, p * (a * a / 3.0F + p * (a * b / 2.0F + b * b * p / 5.0F))); };
             return float4(trough * filled(top) + wide * filled(climb), climb * (a + b * climb), climb > 0.0F ? (a + 2.0F * b * climb) / wide : 0.0F);
         }
 
         auto steepness(const float x) const -> float {
             const auto [trough, wide, climb, a] = flank(x);
             const float b = sharpness;
-            const auto climbed = [&](const float p) { return p * (a * a + p * (2.0F * a * b + p * (4.0F * b * b / 3.0F))); };
+            const auto climbed = [&, a = a](const float p) { return p * (a * a + p * (2.0F * a * b + p * (4.0F * b * b / 3.0F))); };
             return trough * climbed(top) / (lee * (1.0F - lee)) + climbed(climb) / wide;
         }
 

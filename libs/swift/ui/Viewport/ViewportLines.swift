@@ -89,7 +89,7 @@ extension ViewportLines {
         let (view, clip) = (try camera.view(of: picture), try camera.matrix.columns)
         let extent = SIMD2(Float(picture.width), Float(picture.height))
         func reach(in space: vector_width_space) -> Float { pens.filter { pen in pen.style.space == space }.map(\.reach).reduce(0, max) }
-        let (margin, wide, step) = (reach(in: .pixels) / pixel + 2, reach(in: .path), spacing / pixel)
+        let (margin, wide, step) = (reach(in: .pixels) / pixel + 2, reach(in: .user), spacing / pixel)
         let samples = try samples(through: camera, over: extent, beyond: margin, aside: 2 * wide / view.camera.lens.size, every: step)
         let isFading = pens.contains { pen in (pen.sketch?.fading ?? 0) > 0 }
         let stations = isFading ? 8 : 0

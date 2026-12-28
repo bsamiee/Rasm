@@ -111,6 +111,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
 
         const Dual<2> amplitude = face.standing * (relief * (1.0F - covered * skin.leveling));
         const Surface_state laid = held.with<&Surface_state::surface,
+                                           &Surface_state::color_ior,
                                            &Surface_state::pores,
                                            &Surface_state::pore_depth,
                                            &Surface_state::moisture,
@@ -120,6 +121,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
                                            &Surface_state::constituent_breadth,
                                            &Surface_state::constituent_cleavage,
                                            &Surface_state::wear>(dry,
+                                           1.0F,
                                            face.openness * porosity * (1.0F - covered * skin.burnish),
                                            Dual<2>(),
                                            max(held.moisture.field(), moisture),

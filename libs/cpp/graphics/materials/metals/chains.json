@@ -275,7 +275,24 @@
                 { "stage": "material_engraving", "base": "champleve", "name": "cells", "figure": { "rows": { "spacing": [0.01, 0.005], "stagger": 0.5 }, "extent": [0.0069, 0.0069], "corner": 0.0006, "turn": 0.785398, "sides": 4 } },
                 { "stage": "material_filling", "base": "blue_enamel" },
                 { "stage": "material_engraving", "base": "champleve", "name": "eyes", "figure": { "rows": { "spacing": [0.01, 0.005], "stagger": 0.5 }, "extent": [0.0024, 0.0024] }, "seed": 404 },
-                { "stage": "material_filling", "base": "turquoise_enamel" },
+                { "stage": "material_filling", "base": "turquoise_enamel", "name": "glass" },
+                {
+                    "stage": "material_mixture",
+                    "name": "aged_glass",
+                    "share": {
+                        "field": { "stage": "material_reading", "property": "base_metalness" },
+                        "knots": [
+                            [0.0, 1.0],
+                            [0.5, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "contrast": 1.0,
+                    "with": [
+                        { "stage": "material_spots", "base": "enamel_pores", "on": "glass" },
+                        { "stage": "material_fractures", "base": "enamel_cracks" }
+                    ]
+                },
                 { "stage": "material_abrasion", "base": "carried", "years": 200.0 },
                 { "stage": "material_engraving", "base": "champleve", "name": "loss", "figure": { "rows": { "spacing": [0.06, 0.06], "margin": [0.035, 0.025] }, "extent": [0.0069, 0.0069], "corner": 0.0006, "turn": 0.785398, "sides": 4 }, "roughness": 0.7, "seed": 405 },
                 { "stage": "material_filling", "base": "soiled_bed" }
@@ -309,6 +326,22 @@
                     ]
                 },
                 { "stage": "material_abrasion", "base": "carried", "years": 50.0 }
+            ]
+        },
+        "tinned_lining": {
+            "synonyms": ["tin-lined copper", "tinned pan", "retinned copper"],
+            "source": "Lining of a copper pan or a bowl of brass, on any metal. Years of use are a choice",
+            "width": 0.12,
+            "stages": [
+                {
+                    "stage": "material_layer",
+                    "base": "tinning",
+                    "with": [
+                        { "stage": "material_alloy", "base": "tin" },
+                        { "stage": "material_metal_finish", "base": "wiped" }
+                    ]
+                },
+                { "stage": "material_abrasion", "base": "handled", "years": 18.0, "name": "scoured" }
             ]
         },
         "crest_screws": {

@@ -9,28 +9,19 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @safe public final class MaterialLibrary: Sendable {
-    public struct Parameter: Identifiable, ListedParameter {
-        public let name: String
-        public let title: String
-        public let meaning: String
-        public let subject: String
-        public let kind: material_parameter_kind
+    @dynamicMemberLookup public struct Parameter: Identifiable, Sendable {
+        public let listed: RecordParameter
         public let part: String?
-        public let unit: parameter_unit
-        public let code: String
         public let scalar: parameter_scalar
         public let offset: Int
         public let lanes: Int
         public let count: Int
-        public let limits: ClosedRange<Double>
-        public let usual: ClosedRange<Double>
-        public let cases: OrderedDictionary<String, Int64>
         public let flags: material_parameter_flags
 
-        public var id: String { name }
-        public var isWhole: Bool { ![parameter_scalar_float32, parameter_scalar_float16].contains(scalar) }
-        public var isSeed: Bool { flags.contains(.seed) }
+        public var id: String { listed.name }
         var width: Int { Int(parameter_scalar_size(scalar)) }
+
+        public subscript<Value>(dynamicMember member: KeyPath<RecordParameter, Value>) -> Value { listed[keyPath: member] }
     }
 
     public struct Preset: Sendable {
@@ -100,7 +91,7 @@ public import ShadingLayout
 
     public var device: any MTLDevice { queue.device }
 
-    public convenience init(
+    @safe public convenience init(
         folder: URL, queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil, memory: scheduling_memory = unsafe scheduling_memory()
     ) throws(RenderingError) {
         let adjacent = folder.appending(component: "lib\(Self.name).dylib")
@@ -115,7 +106,7 @@ public import ShadingLayout
             memory: memory)
     }
 
-    public init(
+    @safe public init(
         binary: URL, shaders: [(library: URL, listing: URL)], queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil,
         memory: scheduling_memory = unsafe scheduling_memory()
     ) throws(RenderingError) {
@@ -194,18 +185,38 @@ public import ShadingLayout
 
 extension MaterialLibrary.Parameter {
     fileprivate init(_ record: material_parameter) {
-        name = unsafe String(cString: record.name)
-        title = unsafe String(cString: record.title)
-        meaning = unsafe String(cString: record.meaning)
-        subject = unsafe String(cString: record.subject)
+        let subject = unsafe String(cString: record.subject)
         part = unsafe record.part.map { name in unsafe String(cString: name) }
-        code = unsafe String(cString: record.code)
-        (kind, unit, scalar) = unsafe (record.kind, record.unit, record.scalar)
+        (scalar, flags) = unsafe (record.scalar, material_parameter_flags(rawValue: record.flags))
         (offset, lanes, count) = unsafe (Int(record.offset), Int(record.lanes), Int(record.count))
-        limits = unsafe record.least...max(record.least, record.most)
-        usual = unsafe record.usual_least...max(record.usual_least, record.usual_most)
-        cases = unsafe OrderedDictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: record.cases, count: record.case_count).map { held in unsafe (String(cString: held.name), held.value) })
-        flags = unsafe material_parameter_flags(rawValue: record.flags)
+        let cases = unsafe UnsafeBufferPointer(start: record.cases, count: record.case_count).map { held in
+            let name = unsafe String(cString: held.name)
+            return unsafe RecordParameter.Case(name: name, title: name, meaning: nil, value: held.value)
+        }
+        listed = unsafe RecordParameter(
+            name: String(cString: record.name), title: String(cString: record.title), meaning: String(cString: record.meaning), subject: subject.isEmpty ? nil : subject,
+            kind: RecordParameter.Kind(record.kind), unit: record.unit, code: String(cString: record.code), isWhole: ![parameter_scalar_float32, parameter_scalar_float16].contains(record.scalar),
+            isSeed: flags.contains(.seed), limits: record.least...max(record.least, record.most), usual: record.usual_least...max(record.usual_least, record.usual_most), cases: cases)
+    }
+}
+
+extension RecordParameter.Kind {
+    fileprivate init(_ kind: material_parameter_kind) {
+        self =
+            switch kind {
+            case .number: .number
+            case .color: .color
+            case .choice: .choice
+            case .entry: .entry
+            case .surface: .surface
+            case .field: .field
+            case .word: .word
+            case .part: .part
+            case .picture: .picture
+            case .guide: .guide
+            case .response: .response
+            case .rows: .rows
+            }
     }
 }
 
@@ -233,7 +244,7 @@ extension MaterialLibrary.Stage {
         presets = unsafe OrderedDictionary(
             uniqueKeysWithValues: UnsafeBufferPointer(start: record.presets, count: record.preset_count).map { preset in unsafe (String(cString: preset.name), MaterialLibrary.Preset(preset)) })
         parameters = unsafe OrderedDictionary(
-            uniqueKeysWithValues: UnsafeBufferPointer(start: record.parameters, count: record.parameter_count).map(MaterialLibrary.Parameter.init).map { parameter in (parameter.name, parameter) })
+            uniqueKeysWithValues: UnsafeBufferPointer(start: record.parameters, count: record.parameter_count).map(MaterialLibrary.Parameter.init).map { parameter in (parameter.id, parameter) })
     }
 }
 

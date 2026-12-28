@@ -44,8 +44,7 @@ TEST_CASE("A normal map gives back the heights it was made from, on a tile of an
         return std::array{static_cast<float>(-right / length), static_cast<float>(down / length), static_cast<float>(1.0 / length), 1.0F};
     });
     const imaging_relief relief{
-        .domain = {.texel_size = {static_cast<float>(pitch[0]), static_cast<float>(pitch[1])}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic},
-        .relaxation = {.relaxation = 0.8F, .passes = 8U}
+        .domain = {.texel_size = {static_cast<float>(pitch[0]), static_cast<float>(pitch[1])}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic}, .cycles = 2U
     };
     const auto found = stage.picture(imaging_relief_plan, relief, imaging_relief_role_heights, {{.role = imaging_relief_role_normals, .object = normals}});
     const auto mean = std::ranges::fold_left(found | std::views::transform([](const auto& texel) static { return double{texel[0]}; }), 0.0, std::plus{}) / (width * height);

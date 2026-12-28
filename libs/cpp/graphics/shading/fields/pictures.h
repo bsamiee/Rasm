@@ -279,7 +279,7 @@ template <typename Read>
     const float2 stated = float3(extent).xy;
     const bool whole = metal::any(stated <= 0.0F);
     const Field_site within = place(read.placed(at, whole ? field_basis_frame : place.basis));
-    const float2 stretch = whole ? fitted_scale(fit, read.extent(), size) : 1.0F / stated;
+    const float2 stretch = whole ? float2(picture_fitted_scale(fit, packed_float2(read.extent()), packed_float2(size))) : 1.0F / stated;
     const float2 middle = whole ? 0.5F * (1.0F - stretch) : float2(0.0F);
     return {within.point.xy * stretch + middle, metal::float2x2(within.dx.xy * stretch, within.dy.xy * stretch)};
 }

@@ -37,7 +37,7 @@ public import SwiftUI
     }
     public var authoredColors: [EffectColor] { lamps.map(\.tint) }
 
-    private func flares(in frame: EffectFrame, scale pixels: CGFloat = 1) -> [ImageFlare] {
+    private func flares(in frame: EffectFrame, scale pixels: CGFloat = 1, from corner: SIMD2<Float> = .zero) -> [ImageFlare] {
         let size = frame.bounds.size
         let unit = Float(frame.points(scale)) / Float(max(1, min(size.width, size.height)))
         let shown = lamps.prefix(Int(imaging_lamp_limit))
@@ -56,7 +56,8 @@ public import SwiftUI
             drawn.lamps = lamps.map { lamp in
                 let (place, color) = (lamp.position.point(in: size, following: frame.context.interaction), lamp.tint.sRGB(in: frame.context))
                 let light = lamp.intensity * color.w * SIMD3(color.x * seen.light.x, color.y * seen.light.y, color.z * seen.light.z)
-                var source = imaging_lamp(at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: light, radius: unit * (lamp.radius ?? seen.radius))
+                var source = imaging_lamp(
+                    at: CGPoint(x: pixels * (place.x + CGFloat(corner.x)), y: pixels * (place.y + CGFloat(corner.y))), light: light, radius: unit * (lamp.radius ?? seen.radius))
                 source.measured = lamp.measured
                 return source
             }
@@ -77,14 +78,47 @@ public import SwiftUI
             reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true, refusal: flares.contains(where: \.readsTextures) ? .textureInputs : nil)
     }
 
+    // --- [TEXTURES]
+
+    private func traced(in frame: EffectFrame) -> [ImageFlare] {
+        let flares = flares(in: frame, scale: 1 / frame.context.pixelLength, from: frame.margin.lowHalf).map(\.held)
+        let isTraced = flares.contains { flare in flare.readsTextures || frame.survey != nil && flare.lamps.contains { lamp in lamp.measured > 0 } }
+        return isTraced ? flares : []
+    }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        let flares = traced(in: frame)
+        switch (flares.isEmpty, frame.held) {
+        case (true, _): return try reach(of: draws(in: frame), in: frame)
+        case (false, nil): return .whole
+        case (false, let survey?):
+            let reaches = try flares.map { flare throws(RenderingError) in
+                try flare.plan(size: frame.pixels, reading: .expected([.scene, .before]), halved: survey.halvings).reach
+            }
+            return reaches.reduce(PictureWindows.Reach.none, +)
+        }
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let flares = flares(in: frame, scale: 1 / frame.context.pixelLength).map(\.held)
-        return try flares.contains(where: \.readsTextures)
-            ? EffectLibrary.filter(Self.self, source: textures.content(), destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, graph throws(RenderingError) in
-                let steps = try flares.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: input, label: "Effects.Flare") }
-                return zip(flares, zip([input] + steps, steps + [output])).map { flare, ends in .plan(flare.plan(in: input, over: ends.0, into: ends.1)) }
-            } : draw(in: frame).encode(textures, in: frame, into: &graph)
+        let flares = traced(in: frame)
+        try flares.isEmpty ? draw(in: frame).encode(textures, in: frame, into: &graph) : trace(flares, textures, in: frame, into: &graph)
+    }
+
+    private func trace(_ flares: [ImageFlare], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let (survey, part) = (frame.survey, frame.part ?? (.init(), .init()))
+        let scene = try survey.flatMap { survey throws(RenderingError) in try textures.standing(Self.self, [imaging_flare_role.scene: .rgba16Float], size: survey.small, in: graph)[.scene] }
+        try EffectLibrary.filter(Self.self, source: textures.content(), destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+            input, output, graph throws(RenderingError) in
+            let kept = survey?.isTaken == true ? try scene.map { scene throws(RenderingError) in try ImagePresentation.copy(input, into: scene) } ?? [] : []
+            let steps = try flares.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: input, label: "Effects.Flare") }
+            let seen = frame.held == nil ? input : scene ?? input
+            let drawn: [Pass] = zip(flares, zip([input] + steps, steps + [output])).map { flare, ends in
+                .plan(
+                    flare.plan(
+                        reading: [.scene: .texture(seen), .before: .texture(ends.0)], halved: frame.held?.halvings ?? 0, from: part.origin, in: part.whole, writing: [.light: .texture(ends.1)]))
+            }
+            return kept + drawn
+        }
     }
 }
 

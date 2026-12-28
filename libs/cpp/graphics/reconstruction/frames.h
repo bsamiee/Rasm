@@ -63,8 +63,8 @@ typedef struct reconstruction_frame {
     METAL_OBJECT(MTLTexture) _Nullable exposure MEANING("One R16Float texel that color is multiplied by, null to measure the exposure of each frame that is not exposed yet");
     METAL_OBJECT(MTLTexture) _Nullable reactive MEANING("Share of its history each pixel gives up, 1 where no vector follows what it shows");
     const reconstruction_guides* _Nullable guides MEANING("Removes noise while it enlarges");
-    const reconstruction_interval* _Nullable interval
-        MEANING("Makes the picture between this one and the previous in place of enlarging. It is encoded after the picture it leads to, and starts again where a picture passed without one");
+    const reconstruction_interval* _Nullable interval MEANING("Makes the picture between this one and the previous in place of enlarging. It is encoded after the picture it leads to, and starts "
+                                                              "again where a picture passed without one or the view itself did");
     METAL_OBJECT(MTLFence) _Nullable fence MEANING("Waited for before the frame's textures are touched and updated after, for textures Metal does not track");
     shading_camera_view view
         MEANING("How depth is stored and how many pixels of color the picture is moved in this frame, both read with motion. Guides and an interval read the camera too, whose lens has to be one a "

@@ -182,7 +182,7 @@ typedef struct SUBJECT(tone) Print_process {
     metal_seed_parameters press MEANING("Draw of clouds, streaks, starvation, washes and drops");
     Print_separation separation;
     Paper_stock stock;
-    uint32_t reserved[3];
+    uint32_t reserved[2];
 } Print_process;
 
 typedef enum __attribute__((enum_extensibility(closed))) Separation_table {
@@ -203,7 +203,7 @@ static_assert(sizeof(Print_press) == 248U && alignof(Print_press) == 4U && __bui
 static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 64U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Plate_curve) == 12U && sizeof(Plate_marks) == 24U && sizeof(Plate_setter) == 52U && __builtin_offsetof(Plate_setter, marks) == 28U);
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_separation) == 4U);
-static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 64U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
+static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 60U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
 static_assert(sizeof(Halftone) == 32U + sizeof(Print_process) && alignof(Halftone) == 8U && sizeof(Halftone) % 16U == 0U && __builtin_offsetof(Halftone, process) == 32U);
 
 #ifdef __METAL_VERSION__

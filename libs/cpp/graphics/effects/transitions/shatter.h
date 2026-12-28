@@ -296,7 +296,7 @@ struct Shard_pane {
         const float opaque = own.color.a >= 1.0F ? own.depth : prior.opaque;
         const auto cast = [&] {
             const float footprint = at.step().y * (1.0F - sight.perspective * wall);
-            return shaded([&](const float none, const auto step) { return step(piece, none); }, Lamp::leaving(scene.light, at.progress), sight.at(wall), footprint);
+            return shaded([&](const float none, const auto step) { return step(piece, none); }, Lamp::leaving(scene, at.progress), sight.at(wall), footprint);
         };
         return {scene.light.shadow > 0.0F && opaque == INFINITY ? metal::max(prior.shade, cast()) : prior.shade, opaque};
     }
@@ -337,7 +337,7 @@ struct Shard_pane {
         };
         const Stack stack = fold(Steps<effect_transition_limit_shards>(count), Stack{}, nearer, [](const Stack held) { return held.more && held.color.a < 1.0F; });
         const float4 background = metal::simd_broadcast_first(metal::simd_is_first() ? pictures.second(at.uv) : float4(0.0F));
-        return source_over(bared(scene, at, background, metal::simd_max(seen.shade) * (1.0F - faded(scene.camera.dissolve.leaving, at.progress, 0.0F))), stack.color);
+        return source_over(bared(scene, at, background, metal::simd_max(seen.shade)), stack.color);
     }
 };
 

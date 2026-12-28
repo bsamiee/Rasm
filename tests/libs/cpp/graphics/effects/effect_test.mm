@@ -11,11 +11,16 @@
 #include <cstdint>
 #include <ranges>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "client.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/layers/backgrounds.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/textures.h"
 #include "metal/image.hpp"
 #include "testing/tolerance.hpp"
 
@@ -37,9 +42,9 @@ constexpr effect_placement everywhere{
     .down = metal_wrap_mode_code_clamp
 };
 
-auto drawn(const Image& image, const char* effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement, id<MTLBuffer> colors) -> std::vector<std::array<float, 4>> {
+auto drawn(const Image& image, std::string_view effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement, id<MTLBuffer> colors) -> std::vector<std::array<float, 4>> {
     return image.pass(
-        {.entry = effect,
+        {.entry = std::string{effect},
             .buffers =
                 {{.index = 0, .buffer = image.uniform(placement)},
                     {.index = 1, .buffer = image.uniform(record)},
@@ -48,7 +53,7 @@ auto drawn(const Image& image, const char* effect, const auto& record, id<MTLTex
             .textures = {{.index = 1, .texture = picture}}});
 }
 
-auto drawn(const Image& image, const char* effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement) -> std::vector<std::array<float, 4>> {
+auto drawn(const Image& image, std::string_view effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement) -> std::vector<std::array<float, 4>> {
     return drawn(image, effect, record, picture, placement, image.uniform(std::uint64_t{}));
 }
 
@@ -58,10 +63,10 @@ auto drawn(const Image& image, const char* effect, const auto& record, id<MTLTex
 
 TEST_CASE("Half of a multiplied light is the same light on every screen", "[gpu][effects]") {
     const auto encoding = GENERATE(values<shading_color_encoding>(
-        {{shading_color_primaries_rec709, shading_color_transfer_srgb},
-            {shading_color_primaries_display_p3, shading_color_transfer_srgb},
-            {shading_color_primaries_rec709, shading_color_transfer_linear},
-            {shading_color_primaries_rec2020, shading_color_transfer_linear}}));
+        {{.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb},
+            {.primaries = shading_color_primaries_display_p3, .transfer = shading_color_transfer_srgb},
+            {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_linear},
+            {.primaries = shading_color_primaries_rec2020, .transfer = shading_color_transfer_linear}}));
     CAPTURE(encoding.primaries, encoding.transfer);
     imaging::with_image(2, 2, [&](const Image& image) {
         constexpr std::array under{0.5F, 0.25F, 0.125F};
@@ -93,7 +98,7 @@ TEST_CASE("A steep color field paints the color of the nearest point however far
         std::array<effect_background_point, count> points;
     };
 
-    Colored field{.record = {.mixing = effect_background_mixing_oklab, .falloff = 1.0e4F, .points = count}, .points = {}};
+    Colored field{.record = {.mixing = shading_color_mixing_oklab, .falloff = 1.0e4F, .points = count}, .points = {}};
     field.points.back().position = {1.0F, 1.0F};
     std::vector colors(count, std::array<_Float16, 4>{0.125F16, 0.125F16, 0.125F16, 1.0F16});
     colors.back() = {0.421875F16, 0.421875F16, 0.421875F16, 1.0F16};
@@ -102,7 +107,7 @@ TEST_CASE("A steep color field paints the color of the nearest point however far
         image.each_pixel(drawn(image, "effect_background_points", field, page, everywhere, imaging::checked(image.gpu.upload(colors))), [](NSUInteger x, NSUInteger y, const auto& texel) static {
             const float gray = x + y < side ? 0.125F : 0.421875F;
             CAPTURE(x, y);
-            CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{gray, gray, gray, 1.0F}, test::Tolerance{0, 1e-3}));
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{gray, gray, gray, 1.0F}, test::Tolerance{.absolute = 0, .relative = 1e-3}));
         });
     });
 }

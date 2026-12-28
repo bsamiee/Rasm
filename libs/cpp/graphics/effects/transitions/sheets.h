@@ -283,7 +283,7 @@ template <typename Pictures>
     const effect_transition_light& light = scene.light;
     const Page page = Page::of(settings, at);
     const Eye_ray sight = Eye_ray::through(scene, at, 2.0F * settings.radius);
-    const auto shade = [&](const float standing) { return standing * page.cast(Lamp::leaving(light, at.progress), sight.point, light.ambient, at.step().y); };
+    const auto shade = [&](const float standing) { return standing * page.cast(Lamp::leaving(scene, at.progress), sight.point, light.ambient, at.step().y); };
     const auto laid = [&](const uint index, const Sheet_layer held) {
         const auto part = Page_part(index);
         const Page_place here = page.met(sight, part);
@@ -374,7 +374,7 @@ template <typename Pictures>
     };
     const Sheet_layer sheet = found.x >= 0.0F ? hung() : Sheet_layer{};
     return sheet.before([&] {
-        const Lamp lamp = Lamp::leaving(light, at.progress);
+        const Lamp lamp = Lamp::leaving(scene, at.progress);
         const float height = 0.5F * drape.crest() * size;
         const float along = (metal::dot(seen + lamp.slide(height), heading) - origin) / size - drape.start;
         const float shade = lamp.shaded(metal::min(along, drape.share - along) * size, lamp.travel(height), at.step().y + 0.5F * height);
@@ -414,7 +414,7 @@ template <typename Pictures>
     };
     const Sheet_layer sheet = below >= 0.0F ? film() : Sheet_layer{};
     return sheet.before([&] {
-        const Lamp lamp = Lamp::leaving(light, at.progress);
+        const Lamp lamp = Lamp::leaving(scene, at.progress);
         const float contact = safe_div(thickness * thickness, below * below + thickness * thickness);
         const float cast = lamp.shaded(lamp.slide(thickness).y + below, lamp.travel(thickness), at.step().y);
         return bared(scene, at, pictures.second(at.uv + sheet.beyond), sheet.left * metal::max(0.5F * lamp.depth * light.ambient * contact, cast));

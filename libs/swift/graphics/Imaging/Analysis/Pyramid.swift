@@ -25,10 +25,10 @@ public struct MipPyramid: Sendable {
     public let texture: any MTLTexture
     public let levels: [any MTLTexture]
 
-    public init(_ texture: any MTLTexture) throws(RenderingError) {
+    public init(_ texture: any MTLTexture, slice: Int = 0) throws(RenderingError) {
         self.texture = texture
         levels = try (0..<texture.mipmapLevelCount).map { level throws(RenderingError) in
-            switch texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1) {
+            switch texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: slice..<(slice + 1)) {
             case let view?: return view
             case nil: throw .unavailable(.texture(width: max(1, texture.width >> level), height: max(1, texture.height >> level)))
             }

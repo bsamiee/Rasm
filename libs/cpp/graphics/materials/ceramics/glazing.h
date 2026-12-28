@@ -73,7 +73,8 @@ typedef struct SUBJECT(pattern) material_decoration_line {
     material_pigmentation color MEANING("What it was drawn with");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Mean width of the line, 0 for none") USUAL(0.0F, 0.003F);
     float swelling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the natural logarithm of that width along a stroke, over the distance its drawing wanders") USUAL(0.0F, 0.5F);
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of its color") USUAL(0.00001F, 0.0002F);
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of its color, or height of a ridge of the clay itself where it has none, rounded off toward both sides")
+        USUAL(0.00001F, 0.0002F);
 } material_decoration_line;
 
 typedef struct SUBJECT(pattern) material_decoration {
@@ -206,7 +207,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
 [[gnu::always_inline]] inline auto material_decoration::lined() const -> material_decoration {
     const material_decoration_step drawn = step == material_decoration_step_filled ? material_decoration_step_resist : step;
     return with<&material_decoration::color, &material_decoration::step, &material_decoration::thickness, &material_decoration::shoulder, &material_decoration::wiped, &material_decoration::luster>(
-        *this, outline.color, drawn, outline.thickness, 0.0F, material_guide{}, material_luster{.roughness = luster.roughness});
+        *this, outline.color, drawn, outline.thickness, 0.5F * outline.width, material_guide{}, material_luster{.roughness = luster.roughness});
 }
 
 [[gnu::always_inline]] inline auto material_decoration::laid(const Dressed_clay before, const Motif_trace mark, const material_film film) const -> Dressed_clay {
@@ -253,7 +254,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
     const Dual<2> raised = section(mark.edge) * thickness * kept;
     const metal_surface_properties under = glazed.surface;
     const float3 seen = metal::saturate(surface_color(under) * metal::mix(float3(1.0F), under.coat.rgb, under.coat.a));
-    const Band_spectrum ground = Band_spectrum::reflecting(seen, under.metamerism).mapped([&](const float4 shown) { return saunderson_internal(shown, ior); });
+    const Band_spectrum ground = glazed.entered(Band_spectrum::reflecting(seen, under.metamerism), ior);
     const Band_spectrum body = ((color.dissolved(reduction) + color.dispersed(ior)) * (raised.value * load)).over(ground).mapped([&](const float4 within) { return saunderson_external(within, ior); });
     const auto enamel = with<&metal_surface_properties::metamerism,
         &metal_surface_properties::ior,
@@ -268,7 +269,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         luster.cover,
         ior);
     const float covered = shape_coverage(mark.edge, bleeding).value * kept.value * (luster.metalness > 0.0F ? load : 1.0F);
-    return glazed.with<&Surface_state::surface>(phase_mixed(under, enamel, covered)).raised(raised);
+    return glazed.with<&Surface_state::surface, &Surface_state::color_ior>(phase_mixed(under, enamel, covered), glazed.color_ior_beside(ior, 0.0F, covered)).raised(raised);
 }
 
 // --- [GLAZING]
@@ -308,7 +309,8 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         const material_film film = fired.coat.film;
         const Dressed_clay bare = dressed(fired.mixture, film);
         const Dual<2> poured = max(bare.load + glaze.pour(piece.stock, glaze.melt.seed) * (1.0F / film.total()), 0.0F);
-        const Film_laying laying = with<&Film_laying::place, &Film_laying::load, &Film_laying::margin>(laid_over(bare.clay, film), piece.stock, poured * (1.0F - own.bare(piece.stock)), bare.margin);
+        const Film_laying laying = with<&Film_laying::place, &Film_laying::load, &Film_laying::margin, &Film_laying::fused>(
+            laid_over(bare.clay, film), piece.stock, poured * (1.0F - own.bare(piece.stock)), bare.margin, 1.0F);
         const Surface_state coated = glaze.over(bare.clay.with<&Surface_state::edge>(frame.rim(held)), fired, laying, bare.mixture, [&](const Surface_state glass, const Dual<2> kept) {
             return enameled(glass, kept, film.ior, fired.mixture.reduction);
         });

@@ -38,9 +38,9 @@ typedef struct SUBJECT(pattern) material_attitude {
 
 typedef struct SUBJECT(relief) material_fold {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Rise of a crest above its undisturbed layer") USUAL(0.0F, 0.1F);
-    float wavelength PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance between crests across their hinges") USUAL(0.01F, 1.0F);
-    float hinge PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance a crest runs along its hinge") USUAL(0.05F, 3.0F);
-    float persistence PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance through the layers over which one fold gives way to another") USUAL(0.02F, 1.0F);
+    float wavelength PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance between crests of the widest waves across their hinges") USUAL(0.01F, 1.0F);
+    float hinge PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance between those crests along their hinges, where one gives way to the next") USUAL(0.05F, 3.0F);
+    float persistence PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance through the layers from one such fold to the next") USUAL(0.02F, 1.0F);
     float bearing PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the hinges about the pole of the layers, crossing generations interfering");
     float vergence PARAMETER(parameter_unit_one, -3.0F, 3.0F, "Sideways lean of a crest over its rise");
     float cuspation PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Domes meeting in cusps at 1, basins meeting in ridges at -1");
@@ -463,7 +463,7 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
     const Strata_point flat = with<&Strata_point::along, &Strata_point::origin>(held, held.along - held.depth * shear, held.origin - float3(held.origin.y * shear, 0.0F, 0.0F));
     const auto unfolded = [&] {
         const float2 heading = rotation(bearing)[0];
-        const auto place = flat.turned(heading).place().scaled(safe_div(float3(1.0F), float3(wavelength, persistence, hinge)));
+        const auto place = flat.turned(heading).place().scaled(safe_div(float3(patch_distance), float3(wavelength, persistence, hinge)));
         const auto crests = perlin_noise(field).then([bent = cuspation](const auto level, const auto at) {
             const auto cusped = [&] { return (metal::sqrt(M_2_PI_F) / noise_reach - at.magnitude(level)) * metal::copysign(metal::rsqrt(1.0F - M_2_PI_F), bent); };
             return bent != 0.0F ? mix(level, cusped(), metal::abs(bent)) : level;

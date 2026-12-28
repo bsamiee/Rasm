@@ -121,7 +121,7 @@ struct Particle_surroundings {
 #define FORCE
 #endif
 
-typedef struct SUBJECT(motion) simulation_particle_gravity {
+typedef struct MEANING("Pull on every particle, which also states which way is down") SUBJECT(motion) simulation_particle_gravity {
     packed_float3 acceleration PARAMETER(parameter_unit_meter_per_second_squared, -INFINITY, INFINITY, "Acceleration of a free particle") USUAL(-9.81F, 9.81F);
     FORCE
 } simulation_particle_gravity;

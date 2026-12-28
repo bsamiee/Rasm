@@ -81,9 +81,16 @@
         }
     },
     "Display_phosphor": {
-        "smpte_c": { "title": "SMPTE C", "source": "Colors of SMPTE RP 145 as commonly stated. Decay estimated", "decay": [0.00043, 6e-5, 3e-5], "primaries": { "red": [0.63, 0.34], "green": [0.31, 0.595], "blue": [0.155, 0.07], "white": [0.3127, 0.329] } },
-        "ebu": { "title": "EBU", "source": "Colors of EBU Tech 3213 as commonly stated. Decay estimated", "decay": [0.00043, 6e-5, 3e-5], "primaries": { "red": [0.64, 0.33], "green": [0.29, 0.6], "blue": [0.15, 0.06], "white": [0.3127, 0.329] } },
-        "p22": { "title": "P22", "source": "Colors as commonly stated. Decay estimated", "decay": [0.00043, 6e-5, 3e-5], "primaries": { "red": [0.625, 0.34], "green": [0.28, 0.605], "blue": [0.155, 0.07], "white": [0.3127, 0.329] } },
+        "smpte_c": { "title": "SMPTE C", "source": "Colors of SMPTE RP 145 as commonly stated. Decay of P22", "decay": [0.00043, 5.5e-6, 5e-6], "tail": [0.0, 0.984, 0.927], "power": [0.0, 1.1, 1.11], "primaries": { "red": [0.63, 0.34], "green": [0.31, 0.595], "blue": [0.155, 0.07], "white": [0.3127, 0.329] } },
+        "ebu": { "title": "EBU", "source": "Colors of EBU Tech 3213 as commonly stated. Decay of P22", "decay": [0.00043, 5.5e-6, 5e-6], "tail": [0.0, 0.984, 0.927], "power": [0.0, 1.1, 1.11], "primaries": { "red": [0.64, 0.33], "green": [0.29, 0.6], "blue": [0.15, 0.06], "white": [0.3127, 0.329] } },
+        "p22": {
+            "title": "P22",
+            "source": "Colors as commonly stated. Decay by Kuhn 2002, equations 8 to 10, one Dell D1025HE measured to 2 ms, the shares counted over 1/60 s",
+            "decay": [0.00043, 5.5e-6, 5e-6],
+            "tail": [0.0, 0.984, 0.927],
+            "power": [0.0, 1.1, 1.11],
+            "primaries": { "red": [0.625, 0.34], "green": [0.28, 0.605], "blue": [0.155, 0.07], "white": [0.3127, 0.329] }
+        },
         "p1": { "title": "P1, green", "source": "Color as commonly stated, and 24 ms to a tenth", "decay": [0.0104, 0.0104, 0.0104], "primaries": { "white": [0.218, 0.712] } },
         "p3": { "title": "P3, amber", "source": "Color as commonly stated, and 13 ms to a tenth", "decay": [0.0056, 0.0056, 0.0056], "primaries": { "white": [0.523, 0.469] } },
         "p4": { "title": "P4, white", "source": "Color as commonly stated. Decay estimated", "decay": [8e-5, 8e-5, 8e-5], "primaries": { "white": [0.265, 0.285] } },
@@ -134,10 +141,10 @@
         },
         "delta_gun": {
             "title": "Delta gun television",
-            "source": "Estimated, a color set of the 1960s",
+            "source": "Spot of a 25 inch tube at 1 and 2 mA by Morrell 1974, figure 5.30, scaled to this face. The rest estimated, a color set of the 1960s",
             "screen": { "face": { "size": [0.404, 0.303], "curvature": [1.54, 1.54], "corner": 0.045, "bezel": 0.03, "frame": [0.08, 0.045, 0.025], "gloss": 0.06, "glass": "clear" }, "rate": 29.97, "pitch": 0.0006, "layout": "dot_mask" },
             "phosphor": "p22",
-            "beam": { "lines": { "count": 480, "fields": 2 }, "spot": [0.0007, 0.0018], "red": [0.00025, 0.00015], "blue": [-0.0002, -0.00012], "misconvergence": 4.0, "backscatter": 0.09, "haze": 0.06, "swelling": 0.05, "loosening": 0.6, "supply_time": 0.008 }
+            "beam": { "lines": { "count": 480, "fields": 2 }, "spot": [0.0023, 0.003], "red": [0.00025, 0.00015], "blue": [-0.0002, -0.00012], "misconvergence": 4.0, "backscatter": 0.09, "haze": 0.06, "swelling": 0.05, "loosening": 0.6, "supply_time": 0.008 }
         },
         "macintosh": {
             "title": "Macintosh",

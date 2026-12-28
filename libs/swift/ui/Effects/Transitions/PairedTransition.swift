@@ -55,7 +55,7 @@ public struct TransitionStage: Sendable {
     public var rate: Double? = nil
     public var destination: FieldPicture? = nil
 
-    public var drivers: EffectDriver { transition.drivers }
+    public var drivers: EffectDriver { transition.drivers.union(destination?.drivers ?? []) }
     public var authoredColors: [EffectColor] { transition.authoredColors }
 
     private func stage(in frame: EffectFrame) -> TransitionStage { TransitionStage(progress: progress, rate: rate, frame: frame) }

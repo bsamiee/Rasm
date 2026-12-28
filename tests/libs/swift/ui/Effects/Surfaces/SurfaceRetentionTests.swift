@@ -6,42 +6,32 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SurfaceRetentionTests {
-    private static func turn(_ retention: inout SurfaceRetention, shown: Bool, permitted: Bool = true, for rest: Duration? = .seconds(10)) -> [SurfaceRetention.Step] {
-        retention.update(isShown: shown, permitsShaders: permitted, hiddenRetention: rest)
+    private static func turn(_ retention: SurfaceRetention, shown: Bool, permitted: Bool = true, for rest: Duration? = .seconds(10)) -> SurfaceRetention {
+        retention.next(isShown: shown, permitsShaders: permitted, hiddenRetention: rest)
     }
 
     @Test func aHiddenSurfaceReturnsItsMemoryHoweverOftenItsValueChanges() {
-        var retention = SurfaceRetention()
-        let hiddenAtFirst = Self.turn(&retention, shown: false)
-        let shown = Self.turn(&retention, shown: true)
-        let hidden = (0..<3).map { _ in Self.turn(&retention, shown: false) }
-        let rested = retention.endWait(1, isMemoryShort: false)
-        let updated = Self.turn(&retention, shown: false)
-        let short = retention.endWait(1, isMemoryShort: true)
-        let updatedAgain = Self.turn(&retention, shown: false)
+        let hiddenAtFirst = Self.turn(.empty, shown: false)
+        let shown = Self.turn(hiddenAtFirst, shown: true)
+        let hidden = Self.turn(shown, shown: false)
+        let hiddenStill = Self.turn(hidden, shown: false)
+        let rested = hiddenStill.settled(isMemoryShort: false)
+        let updated = Self.turn(rested, shown: false)
+        let short = updated.settled(isMemoryShort: true)
+        let updatedAgain = Self.turn(short, shown: false)
         expectNoDifference(
-            [hiddenAtFirst, shown] + hidden + [rested, updated, short, updatedAgain], [[], [.cancelWait, .mount], [.wait(.seconds(10), id: 1)], [], [], [.releaseDrawables], [], [.release], []])
-        expectNoDifference(Self.turn(&retention, shown: true), [.cancelWait, .mount])
+            [hiddenAtFirst, shown, hidden, hiddenStill, rested, updated, short, updatedAgain],
+            [.empty, .held, .leaving(.seconds(10)), .leaving(.seconds(10)), .rested, .rested, .empty, .empty])
+        expectNoDifference([rested, updatedAgain].map { left in Self.turn(left, shown: true) }, [.held, .held])
     }
 
-    @Test func aWaitThatEndsAfterTheSurfaceCameBackTakesNothing() {
-        var retention = SurfaceRetention()
-        let turns = [true, false, true].map { shown in Self.turn(&retention, shown: shown) }
-        let late = retention.endWait(1, isMemoryShort: true)
-        let hidden = Self.turn(&retention, shown: false)
-        let older = retention.endWait(1, isMemoryShort: false)
-        let short = retention.endWait(2, isMemoryShort: true)
-        retention.clear()
-        let back = [true, false].map { shown in Self.turn(&retention, shown: shown) }
-        let oldest = retention.endWait(1, isMemoryShort: true)
-        expectNoDifference(back + [oldest], [[.cancelWait, .mount], [.wait(.seconds(10), id: 3)], []])
-        expectNoDifference(turns + [late, hidden, older, short], [[.cancelWait, .mount], [.wait(.seconds(10), id: 1)], [.cancelWait], [], [.wait(.seconds(10), id: 2)], [], [.release]])
+    @Test(arguments: [true, false]) func aWaitThatEndsAfterTheSurfaceCameBackTakesNothing(isMemoryShort: Bool) {
+        let back = Self.turn(.leaving(.seconds(10)), shown: true)
+        expectNoDifference([back, SurfaceRetention.empty].map { left in left.settled(isMemoryShort: isMemoryShort) }, [.held, .empty])
     }
 
-    @Test(arguments: [(true, nil, []), (false, .seconds(10), [.cancelWait, .release]), (false, nil, [.cancelWait, .release])] as [(Bool, Duration?, [SurfaceRetention.Step])])
-    func onlyABudgetWithoutShadersTakesWhatACallerKeeps(permitted: Bool, rest: Duration?, steps: [SurfaceRetention.Step]) {
-        var retention = SurfaceRetention()
-        _ = Self.turn(&retention, shown: true, for: rest)
-        expectNoDifference(Self.turn(&retention, shown: false, permitted: permitted, for: rest), steps)
+    @Test(arguments: [(true, nil, .held), (false, .seconds(10), .empty), (false, nil, .empty)] as [(Bool, Duration?, SurfaceRetention)])
+    func onlyABudgetWithoutShadersTakesWhatACallerKeeps(permitted: Bool, rest: Duration?, next: SurfaceRetention) {
+        expectNoDifference(Self.turn(.held, shown: false, permitted: permitted, for: rest), next)
     }
 }

@@ -542,9 +542,8 @@ static inline auto view_point(const shading_camera_lens lens, const float2 pixel
 
 static inline auto is_surface(const float distance) -> bool { return distance > 0.0F && distance < depth_background_limit; }
 
-MEANING("Ray of a pixel through a point of the opening of the lens, in meters right and up of its middle. All rays of a pixel meet where the lens is sharp, stated as one over its depth: 0 for far "
-        "away, "
-        "and below 0 they part") [[gnu::always_inline]] static inline auto
+MEANING("Ray of a pixel through a point of the lens, in meters right and up of its middle. All meet at the depth one over sharp, 0 for far away, and part where it is below 0")
+[[gnu::always_inline]] static inline auto
 world_ray(const shading_camera_pose camera, const float2 pixel, const float2 opening = float2(0.0F), const float sharp = 0.0F) -> Ray {
     const metal::float4x4 placed = transform(camera.view_to_world);
     const Ray sight = view_ray(camera.lens, pixel);

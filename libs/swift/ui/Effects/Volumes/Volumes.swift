@@ -2,7 +2,7 @@ internal import Algorithms
 public import EffectsLayout
 internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 public import ReconstructionLayout
 public import Rendering
 public import ShadingLayout
@@ -24,7 +24,7 @@ public import ShadingLayout
             stated.members.compactMap { member in
                 switch member.content {
                 case .picture(let picture): (member.offset, picture)
-                case .field, .rows: nil
+                case .field, .following, .rows: nil
                 }
             }
         }
@@ -56,7 +56,13 @@ public import ShadingLayout
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     @Init(label: "drawn") public var view: effect_volume_view
 
-    public var drivers: EffectDriver { volumes.contains { volume in volume.wind != .zero || volume.turning != 0 } ? .clock : [] }
+    private var pictures: [FieldPicture?] { lamps.flatMap { lamp in [lamp.picture, lamp.profile?.holding(.data)] } + masks.map(\.picture) }
+
+    public var drivers: EffectDriver {
+        let read: [[FieldPicture]] = [volumes.flatMap(\.grids).map(\.picture), pictures.compactMap(\.self), shades.map(\.depth)]
+        let moves = volumes.contains { volume in volume.wind != .zero || volume.turning != 0 }
+        return EffectDriver([read.joined().drivers, scene.drivers, moves ? .clock : []])
+    }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         let shaded = shades.flatMap { shade in effect_volume_shade.refusals(of: shade.bias, at: \.bias) }
@@ -70,36 +76,25 @@ public import ShadingLayout
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Volumes", into: &graph) { light, target, graph throws(RenderingError) in
             let seen = try scene.pictures(over: textures, in: frame, into: &graph)
             let given: [effect_volume_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }]
-            _ = try graph.encode(settled(by: textures, in: frame, into: &graph).plan(seen: scene.views(of: target).seen, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]))
+            let plan = try plan(seen: scene.views(of: target).seen, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]) { picture, _ throws(RenderingError) in
+                try graph.opened(picture, over: textures, in: frame)
+            }
+            try graph.encode(plan)
         }
-    }
-
-    internal func settled(by textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Self {
-        func held(_ picture: FieldPicture?) throws(RenderingError) -> FieldPicture? { try graph.texture(of: picture, over: textures, in: frame).map { picture in .texture(picture) } }
-        var settled = self
-        settled.lamps = try lamps.map { lamp throws(RenderingError) in
-            SceneLamp(lamp.record, picture: try held(lamp.picture), profile: try held(lamp.profile?.holding(.data)), emitter: lamp.emitter)
-        }
-        settled.masks = try masks.map { mask throws(RenderingError) in LightMask(mask.record, picture: try held(mask.picture)) }
-        settled.shades = try shades.map { shade throws(RenderingError) in
-            var drawn = shade
-            drawn.depth = try held(shade.depth.holding(.data)) ?? shade.depth
-            return drawn
-        }
-        return settled
     }
 
     public func plan(
         seen camera: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_volume_role: Pass.Plan.Resource?] = [:],
         writing: [effect_volume_role: Pass.Plan.Resource] = [:], making: Set<effect_volume_role> = [], averaging accumulation: metal_accumulation = metal_accumulation(),
-        after previous: Froxel_grid = Froxel_grid(), following stream: Pass.Plan.Stream? = nil
+        after previous: Froxel_grid = Froxel_grid(), sprites: Int = 0, following stream: Pass.Plan.Stream? = nil,
+        opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> any MTLTexture = { picture, device throws(RenderingError) in try picture.texture(on: device) }
     ) throws(RenderingError) -> Pass.Plan {
         let device = writing.values.firstNonNil { target in target.texture?.device } ?? given.values.firstNonNil { picture in picture?.texture?.device }
-        let grids = try volumes.flatMap(\.grids).map { grid throws(RenderingError) in try grid.picture.texture(on: device) }
-        let pictures: [FieldPicture?] = lamps.flatMap { lamp in [lamp.picture, lamp.profile?.holding(.data)] } + masks.map(\.picture)
+        let grids = try volumes.flatMap(\.grids).map { grid throws(RenderingError) in try open(grid.picture, device) }
+        let pictures = pictures
         let places = pictures.reductions(0) { place, picture in place + (picture == nil ? 0 : 1) }
-        let thrown = try pictures.compactMap(\.self).map { picture throws(RenderingError) in try picture.texture(on: device) }
-        let depths = try shades.map { shade throws(RenderingError) in try shade.depth.holding(.data).texture(on: device) }
+        let thrown = try pictures.compactMap(\.self).map { picture throws(RenderingError) in try open(picture, device) }
+        let depths = try shades.map { shade throws(RenderingError) in try open(shade.depth.holding(.data), device) }
         let bound: [effect_volume_role: [any MTLTexture]] = [.grid: grids, .lamp: thrown, .shade: depths]
         let numbered = bound.flatMap { first, textures in
             textures.enumerated().compactMap { index, texture -> (effect_volume_role, Pass.Plan.Resource?)? in
@@ -126,7 +121,7 @@ public import ShadingLayout
             let starts = volumes.reductions(0) { place, volume in place + volume.grids.count }
             let records = unsafe zip(volumes, starts).map { volume, first in unsafe volume.record(at: time, numbering: first) }
             var scene = unsafe effect_volume_scene()
-            unsafe (scene.view, scene.view.camera, scene.accumulation, scene.previous) = (view, camera, accumulation, previous)
+            unsafe (scene.view, scene.view.camera, scene.accumulation, scene.previous, scene.sprite_capacity) = (view, camera, accumulation, previous, UInt32(clamping: sprites))
             unsafe (scene.volumes, scene.volume_count) = (arena.list(records).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: records.count))
             unsafe (scene.lamps, scene.lamp_count) = (arena.list(lights).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: lights.count))
             unsafe (scene.masks, scene.mask_count) = (arena.list(windows).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: windows.count))

@@ -5,15 +5,15 @@
 #include "graphics/shading/primitives.h"
 #include "ocean.h"
 
+#ifndef __METAL_VERSION__
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 typedef enum simulation_ocean_constant : uint32_t { simulation_ocean_constant_side, simulation_ocean_constant_moving } simulation_ocean_constant;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#ifndef __METAL_VERSION__
-extern "C" {
-#endif
 
 typedef struct simulation_ocean_system {
     packed_float2 heading MEANING("Unit way its waves run");
@@ -53,10 +53,6 @@ typedef struct simulation_foam_step {
 } simulation_foam_step;
 
 static_assert(sizeof(simulation_ocean_system) == 32U && sizeof(simulation_ocean_spectra) == 272U && sizeof(simulation_ocean_moment) == 36U && sizeof(simulation_foam_step) == 192U);
-
-#ifndef __METAL_VERSION__
-}
-#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -108,3 +104,7 @@ static inline float simulation_ocean_shared(const float size, const float longer
     const float share = simulation_ocean_resolved(size, side, wave) - (longer > 0.0F ? simulation_ocean_resolved(longer, side, wave) : 0.0F);
     return share > 0.0F ? share : 0.0F;
 }
+
+#ifndef __METAL_VERSION__
+}
+#endif

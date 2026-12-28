@@ -40,10 +40,12 @@ public import SwiftUI
     public var fade: CGFloat = 0
 
     public var drivers: EffectDriver {
-        switch course {
-        case .point(let position): outline.drivers.union(position.drivers)
-        case .line, .turn, .wipe: outline.drivers
-        }
+        let center: EffectDriver =
+            switch course {
+            case .point(let position): position.drivers
+            case .line, .turn, .wipe: []
+            }
+        return [outline.drivers, center, picture?.drivers ?? []]
     }
     public var authoredColors: [EffectColor] { [fill, crest, tint] }
 

@@ -7,5 +7,4 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_EFFECT(effect_caustics);
 INSTANTIATE_VIEW(effect_caustics);

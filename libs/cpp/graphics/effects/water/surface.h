@@ -54,7 +54,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uin
     effect_water_role_depth MEANING("Depth of the scene, coded as the view states. Without it the water lies over a bed at the stated depth"),
     effect_water_role_waves MEANING("Two planes for each band, as simulation_ocean_role_waves holds them. Without them the water is level"),
     effect_water_role_foam MEANING("A plane for each ring of the window. Age of the foam on the water, as simulation_foam_role_age holds it"),
-    effect_water_role_sunlight MEANING("Share of the light of the lamps that reaches each pixel, as effect_sky_role_sunlight holds it"),
+    effect_water_role_sunlight MEANING("Share of the light of the distant lamps, the sun or the moon, that reaches each pixel, as effect_sky_role_sunlight holds it"),
     effect_water_role_surroundings MEANING("Light around the scene past the edges of the picture, as metal_environment.radiance holds it. A photographic studio without it"),
     effect_water_role_whole MEANING("Light of the whole picture at any size, which the water in a tile of it mirrors. Smaller levels make it finer and cheaper"),
     effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same. Where the scene has a depth, the water mirrors the tile alone until this is given as well"),
@@ -174,11 +174,11 @@ struct Water_surface {
         constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
         constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const auto place = [&](const float2 at) { return (at - float2(region.corner)) / float2(region.size); };
-        const float texel = metal::abs(region.size.x) / float(ripples.get_width());
-        const float carried = !metal::is_null_texture(ripples) && metal::all(place(origin) >= 0.0F && place(origin) <= 1.0F) ? resolved(footprint, texel) : 0.0F;
+        const auto texel = [&] { return metal::abs(region.size.x) / float(ripples.get_width()); };
+        const float carried = !metal::is_null_texture(ripples) && metal::all(place(origin) >= 0.0F && place(origin) <= 1.0F) ? resolved(footprint, texel()) : 0.0F;
         const auto rippled = [&] {
             const auto height = [&](const float2 at) { return ripples.sample(smooth, float3(place(at), 0.5F), metal::level(0.0F)).r; };
-            const float2 slope = sloped ? central_difference(height, origin, texel) / (2.0F * texel) : float2(0.0F);
+            const float2 slope = sloped ? central_difference(height, origin, texel()) / (2.0F * texel()) : float2(0.0F);
             return carried * metal::float2x4(float4(0.0F, height(origin), 0.0F, 0.0F), float4(slope, 0.0F, 0.0F));
         };
         return {over(footprint, carried > 0.0F ? rippled() : metal::float2x4(0.0F), [&](const metal::float2x4 held, const uint band, const float share) {

@@ -30,7 +30,7 @@ internal import Synchronization
     public var clock: SimulationClock? = nil
     public var changes: EffectChanges<PlayedVideo>? = nil
 
-    public var drivers: EffectDriver { .clock }
+    public var drivers: EffectDriver { EffectDriver(drives.map(\.drivers) + [.clock, [later, tile, wall].compactMap(\.self).drivers]) }
 
     public var withoutFlashes: Self {
         with { video in

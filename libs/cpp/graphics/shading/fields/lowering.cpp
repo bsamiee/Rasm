@@ -698,7 +698,7 @@ struct Lowering {
 
 auto number_of(std::uint32_t order) -> float {
     constexpr std::uint32_t sign = 1U << 31U;
-    return std::bit_cast<float>((order & sign) != 0U ? order & ~sign : ~order);
+    return std::bit_cast<float>((order & sign) != 0U ? order ^ sign : 0U - order);
 }
 
 // --- [LOWERING]

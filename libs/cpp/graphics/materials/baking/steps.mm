@@ -48,6 +48,20 @@ auto request_over(MTLSize extent, std::uint64_t held, std::uint64_t wanted) -> s
     return {.width = static_cast<std::uint32_t>(extent.width), .height = static_cast<std::uint32_t>(extent.height), .held = held, .wanted = wanted};
 }
 
+// --- [PLANS]
+
+struct Laid_plan {
+    std::vector<std::max_align_t> storage;
+    scheduling_plan plan;
+};
+
+auto laid(const Operation& operation, const scheduling_request& request) -> Laid_plan {
+    const auto written = [&](std::span<std::max_align_t> room) { return operation.planner(operation.record, &request, room.data(), room.size_bytes(), nullptr); };
+    std::vector<std::max_align_t> storage(written({}) / sizeof(std::max_align_t) + 1U);
+    const auto plan = written(storage) > 0U ? *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))) : scheduling_plan{};
+    return {.storage = std::move(storage), .plan = plan};
+}
+
 // --- [TASKS]
 
 template <std::predicate Remains, std::invocable Advance>
@@ -91,13 +105,13 @@ auto Recorder::run(Operation operation, MTLSize extent, const std::map<std::uint
     return made;
 }
 
-auto Recorder::footprint(
-    Operation operation, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, std::initializer_list<std::uint32_t> later, std::initializer_list<std::uint32_t> wanted)
-    -> Held_bytes {
+auto Recorder::footprint(const Operation& operation,
+    MTLSize extent,
+    const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
+    std::initializer_list<std::uint32_t> later,
+    std::initializer_list<std::uint32_t> wanted) -> Held_bytes {
     const auto request = request_over(extent, held_roles(given) | roles_of(later), roles_of(wanted));
-    const auto written = [&](std::span<std::max_align_t> room) { return operation.planner(operation.record, &request, room.data(), room.size_bytes(), nullptr); };
-    std::vector<std::max_align_t> storage(written({}) / sizeof(std::max_align_t) + 1U);
-    const auto plan = written(storage) > 0U ? *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))) : scheduling_plan{};
+    const auto [storage, plan] = laid(operation, request);
     const auto resources = data::outcomes::borrowed(plan.resources, plan.resource_count);
     const auto passes = data::outcomes::borrowed(plan.passes, plan.pass_count);
     std::vector<std::pair<std::size_t, std::size_t>> alive(resources.size() + 1U, std::pair{passes.size(), 0UZ});
@@ -124,6 +138,11 @@ auto Recorder::footprint(
         .kept = summed([&](std::size_t index) { return resources[index].source == scheduling_source_caller && ((request.wanted & ~request.held) >> resources[index].role & 1U) != 0U; }),
         .working = std::ranges::fold_left(std::views::indices(passes.size()) | std::views::transform(scratch), 0.0, std::ranges::max)
     };
+}
+
+auto Recorder::weight(const Operation& operation, std::initializer_list<std::uint32_t> held, std::initializer_list<std::uint32_t> wanted) -> double {
+    const auto [storage, plan] = laid(operation, request_over(MTLSizeMake(1U, 1U, 1U), roles_of(held), roles_of(wanted)));
+    return std::ranges::fold_left(data::outcomes::borrowed(plan.passes, plan.pass_count), 0.0, [](double sum, const scheduling_pass& pass) static { return sum + static_cast<double>(pass.weight); });
 }
 
 auto Recorder::image(MTLPixelFormat format, MTLSize extent) -> id<MTLTexture> { return storing.image({.format = format, .extent = extent}); }
@@ -160,45 +179,48 @@ auto Recorder::advance(double most, id<NSObject> _Nullable backing, Progress pro
 }
 
 auto Recorder::batch(double most, id<NSObject> _Nullable backing, const Progress& progress) -> std::expected<void, Failure> {
-    std::vector<Task> taken{};
+    std::deque<Task> taken{};
     double work{};
+    const auto work_of = [](const Task& task) static { return task.expands ? 0.0 : task.work; };
     const auto tell = [&](double limit) {
-        const auto share = tasks.empty() ? limit : std::min(limit, (done + work) / std::max(queued, 1.0));
+        const auto share = tasks.empty() ? limit : std::min(limit, done / std::max(queued, 1.0));
         std::ranges::for_each(data::outcomes::borrowed(progress.share), [&](double& into) { std::atomic_ref{into}.store(share, std::memory_order_relaxed); });
     };
-    const auto each_of = [&](std::function<void()> Task::* act) {
-        std::ranges::for_each(taken | std::views::filter([=](const Task& task) { return static_cast<bool>(task.*act); }), [=](const Task& task) { (task.*act)(); });
+    const auto settle = [&](std::size_t count) {
+        std::ranges::for_each(std::views::indices(count), [&](std::size_t) {
+            taken.front().settled();
+            taken.pop_front();
+        });
     };
     const auto take = [&]() -> std::expected<void, Failure> {
         const auto& task = taken.emplace_back(std::move(tasks.front()));
         tasks.pop_front();
         queued -= task.expands ? task.work : 0.0;
         task.run();
-        work += task.expands ? 0.0 : task.work;
+        work += work_of(task);
+        done += work_of(task);
         tell(std::nextafter(1.0, 0.0));
         return storing.outcome;
     };
     const auto form = [&](Schedule& schedule) {
         send = [&schedule](std::span<const Step> steps) { return schedule.run(steps); };
-        land = [&schedule] { return schedule.wait(); };
+        land = [&] { return schedule.wait().transform([&] { settle(taken.size() - 1U); }); };
         return repeated(
             [&] { return !tasks.empty() && work < most; }, [&] { return stopped(data::outcomes::borrowed(progress.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : take(); });
     };
-    const auto settle = [&] {
-        each_of(&Task::settled);
-        done += std::exchange(work, 0.0);
+    const auto finish = [&] {
+        settle(taken.size());
         tell(1.0);
     };
     const auto restore = [&](const Failure& refusal) -> std::expected<void, Failure> {
-        const bool cancelled = refusal.cause == Cause::cancelled;
-        std::erase_if(taken, [=](const Task&) { return !cancelled; });
-        each_of(&Task::undone);
-        auto again = taken | std::views::filter([](const Task& task) static { return !task.expands; }) | std::ranges::to<std::vector>();
-        storing.outcome = cancelled ? std::expected<void, Failure>{} : storing.outcome;
-        tasks.insert(tasks.begin(), std::make_move_iterator(again.begin()), std::make_move_iterator(again.end()));
+        std::ranges::for_each(taken | std::views::filter([](const Task& task) static { return static_cast<bool>(task.undone); }), [](const Task& task) static { task.undone(); });
+        done -= std::ranges::fold_left(taken | std::views::transform(work_of), 0.0, std::plus{});
+        std::erase_if(taken, [](const Task& task) static { return task.expands; });
+        tasks.insert(tasks.begin(), std::make_move_iterator(taken.begin()), std::make_move_iterator(taken.end()));
+        storing.outcome = {};
         return std::unexpected{refusal};
     };
-    return queue->submit(form, {.pace = pace, .retained = backing, .cancelled = progress.cancelled}).transform(settle).or_else(restore);
+    return queue->submit(form, {.pace = pace, .retained = backing, .cancelled = progress.cancelled}).transform(finish).or_else(restore);
 }
 
 auto Recorder::gather() -> std::expected<Gathered, Failure> {

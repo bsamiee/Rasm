@@ -104,7 +104,7 @@ struct Moment {
 
     template <typename Texture>
     [[gnu::always_inline]] static auto of(constant simulation_fluid_frame& step, const Texture cells, const metal::texture3d<float> velocity, const metal::texture3d<float> faces) -> Moment {
-        return {step, {Grid::of(step.domain, cells), velocity, faces, float3(step.numbers.fluid.wind)}};
+        return {step, {grid_over(step.domain, cells), velocity, faces, float3(step.numbers.fluid.wind)}};
     }
 
     auto heaviness(const metal::texture3d<float, metal::access::read> loads) const -> Heaviness { return {flow.grid, loads, record.even != 0U}; }
@@ -174,12 +174,16 @@ public:
         Results made{};
         simulation_fluid_scene scene{};
         std::shared_ptr<const Held_lists> lists{};
-        simulation_fluid_step step{};
+        double time{};
+        double interval{};
+        std::uint32_t steps{1U};
 
         auto measured(simulation_measure measure) const -> float {
             const auto held = data::outcomes::borrowed(static_cast<const float*>(made.at<id<MTLBuffer>>(simulation_fluid_role_measures).contents), simulation_measure_count);
             return held.empty() ? 0.0F : held[measure];
         }
+
+        auto checked() const -> std::expected<void, scheduling::Failure>;
     };
 
     Fluid(const simulation_domain& domain, const simulation_resolution& resolution)
@@ -193,12 +197,11 @@ public:
 
     auto blank(Step& step, const Scene& scene) const -> std::expected<State, scheduling::Failure>;
     auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure>;
-    auto checked(const State& state) const -> std::expected<void, scheduling::Failure>;
 
 private:
     auto stated(const simulation_fluid_scene& scene [[clang::lifetimebound]], double time, double interval) const -> simulation_fluid_step;
     auto divided(const Scene& scene, const State& before, const Moment& moment) const -> simulation_fluid_step;
-    auto solved(Step& step, const Scene& scene, const State& before, const simulation_fluid_step& frame) const -> std::expected<State, scheduling::Failure>;
+    static auto solved(Step& step, const Scene& scene, const State& before, const simulation_fluid_step& frame) -> std::expected<State, scheduling::Failure>;
 
     simulation_domain domain_;
     simulation_resolution resolution_;

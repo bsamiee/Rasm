@@ -244,6 +244,7 @@ extension TransientPool {
         case .bytes(let bytes, let version, let accesses)?:
             try RenderingError.require(!use.isWritten && resource.content.kind == .buffer && bytes.count >= resource.content.bytes, .matchingExtent)
             return .buffer(try buffer(copying: bytes), version: version, accesses: accesses)
+        case .expected?: throw .unmet(.requiredInput)
         case let given?:
             try RenderingError.require(resource.content.fits(given, isWritten: use.isWritten), .matchingExtent)
             return given

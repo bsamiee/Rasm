@@ -272,7 +272,7 @@ struct Streamline {
                 const uint from = most_steps + heading * index;
                 const float2 held = line.knots[from];
                 const float step = side * line.spacing;
-                line.knots[from + heading] = held - step * flow(held - 0.5F * step * flow(held));
+                line.knots[from + heading] = held - step * midway(held, -step, flow);
             });
         };
         walked(1.0F, span.y);

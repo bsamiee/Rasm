@@ -14,7 +14,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_leaf_voussoir = -1, material_leaf_line = -2 };
+enum { material_leaf_voussoir = -1, material_leaf_line = -2, material_zone_copies = 8192, material_zone_stride = 0x10000 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float3 wall_axes(1.0F, -1.0F, 1.0F);
@@ -30,7 +30,7 @@ typedef struct SUBJECT(pattern) material_curve_corner {
 ROWS(material_curve_corner);
 
 typedef struct SUBJECT(pattern) material_ring {
-    float crown PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the crown, 0 for one length of a unit with its joint") USUAL(0.1F, 0.5F);
+    float crown PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the crown, 0 for its courses, or for one length of a unit with its joint") USUAL(0.1F, 0.5F);
     float springing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the springing, 0 for that at the crown") USUAL(0.1F, 0.5F);
     float unit PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a voussoir with its joint halfway through the ring, where no count is given, 0 for one height of a unit") USUAL(0.05F, 0.3F);
     uint32_t voussoirs PARAMETER(parameter_unit_one, 0, 4095, "Voussoirs in the ring, 0 for the odd count nearest to that width, so that a key stands at the crown");
@@ -39,6 +39,8 @@ typedef struct SUBJECT(pattern) material_ring {
         64,
         "Headers deep a bonded ring is, 0 or 1 for one brick through. From the left foot, a voussoir with a brick two headers long at its soffit takes turns with one that has a header there")
         USUAL(0, 6);
+    uint32_t courses PARAMETER(parameter_unit_one, 0, 64, "Courses of the wall it is deep where no thickness is given, the back of a flat arch lying level on a bed joint. 0 for one length of a unit")
+        USUAL(0, 8);
     uint32_t kind WORD("Name of the kind its voussoirs are");
     uint32_t key WORD("Name of the kind its key is, however many bricks it takes, where an odd count leaves one, that of the others where none is stated");
     uint32_t springers WORD("Name of the kind its first and last voussoir are, that of the others where none is stated");
@@ -51,6 +53,10 @@ typedef struct SUBJECT(pattern) material_zone {
     material_curve_corner_rows curve MEANING("Corners the soffit runs through in turn, from the left springing to the right, clockwise where it closes");
     material_ring_rows rings MEANING("Rings on the curve, from the soffit out. The units around are cut to the back of the last");
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of its springing line on the wall, y up");
+    packed_float2 step PARAMETER(
+        parameter_unit_meter, -1000.0F, 1000.0F, "Distance from one of its copies to the next beside it and to the next above, as from window to window and from storey to storey") USUAL(0.0F, 10.0F);
+    uint32_t columns PARAMETER(parameter_unit_one, 0, 1024, "Copies beside each other, 0 for one");
+    uint32_t rows PARAMETER(parameter_unit_one, 0, 1024, "Rows of them above each other, 0 for one");
     float span PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Clear span, which the places of the curve count, 0 for no zone at all") USUAL(0.6F, 6.0F);
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the zone on the wall");
     float jamb PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height of the opening below the springing line, 0 for an arch inlaid in its wall. Any height opens a curve that closes");
@@ -93,7 +99,13 @@ typedef struct SUBJECT(pattern) material_zone {
 
     MEANING("The same place with the way its bed rises, as long as one step out from the curve") auto bedded(const struct Curve_station at) const -> struct Curve_station;
 
-    auto homed(const float2 near, const float2 period, const float2 pitch) const -> material_zone;
+    auto copies() const -> uint2 { return metal::max(uint2(columns, rows), 1U); }
+
+    MEANING("One of its copies, counted along the wall and up it") auto copy(const uint2 number) const -> material_zone {
+        return with<&material_zone::place>(*this, metal::packed_float2(float2(place) + float2(step) * float2(number)));
+    }
+
+    MEANING("The copy nearest to a place, where the tile holds them all") auto homed(const float2 near, const float2 period, const float2 pitch) const -> struct Placed_zone;
 
     auto cut(const Surface_location wall, const float2 pitch) const -> struct Zone_cut;
 #endif
@@ -102,6 +114,19 @@ typedef struct SUBJECT(pattern) material_zone {
 ROWS(material_zone);
 
 #ifdef __METAL_VERSION__
+
+struct Placed_zone {
+    material_zone first MEANING("The first of its copies");
+    uint2 number MEANING("The copy it is, along the wall and up it");
+
+    auto zone() const -> material_zone { return first.copy(number); }
+
+    auto key() const -> uint { return number.x + first.copies().x * number.y; }
+
+    MEANING("Number its units carry, from its place among the zones, counted from 0, and the copy it is") auto numbered(const uint index) const -> uint {
+        return index + 1U + uint(material_zone_stride) * key();
+    }
+};
 
 struct Curve_place {
     Dual<2> along MEANING("Meters along the curve to the nearest point of it");
@@ -150,8 +175,19 @@ struct Unit_wedge {
 
 struct Zone_rings {
     material_zone zone;
-    float2 pitch MEANING("Length and height of a unit of the wall, each with its joint");
+    float2 pitch MEANING("Length of a unit of the wall and height of its courses, each with its joint");
     float length MEANING("Meters of the soffit");
+
+    MEANING("Thickness of a ring as deep as its courses, at a share of the soffit. Where its beds aim at one point its back lies level over a soffit that rises") auto coursed(
+        const uint ring, const float share) const -> float {
+        const float height = float(zone.rings.first[ring].courses) * pitch.y;
+        const auto leveled = [&] {
+            const Curve_station at = zone.bedded(zone.station(share * length));
+            const float2 up = rotation(zone.turn) * float2(0.0F, 1.0F);
+            return (height - float(ring == 0U) * metal::dot(at.place - float2(zone.place), up)) / metal::dot(at.outward, up);
+        };
+        return zone.aim > 0.0F ? leveled() : height;
+    }
 
     MEANING("Thickness of the first rings together at a place along the soffit") template <typename Along>
     auto built(const uint rings, const Along along) const -> Along {
@@ -159,8 +195,9 @@ struct Zone_rings {
         const Along share = abs(min(max(along * safe_div(2.0F, length), 0.0F), 2.0F) - 1.0F);
         const float2 ends = fold(Steps<field_rows_limit>(rings), float2(0.0F), [&](const uint index, const float2 held) {
             const material_ring own = zone.rings.first[index];
-            const float crown = own.crown > 0.0F ? own.crown : pitch.x;
-            return held + float2(crown, own.springing > 0.0F ? own.springing : crown);
+            const bool counted = own.crown <= 0.0F && own.courses > 0U;
+            const float crown = counted ? coursed(index, 0.5F) : own.crown > 0.0F ? own.crown : pitch.x;
+            return held + float2(crown, own.springing > 0.0F ? own.springing : counted ? coursed(index, 0.0F) : crown);
         });
         return share * (ends.y - ends.x) + ends.x;
     }
@@ -197,8 +234,8 @@ struct Zone_rings {
         return uint2(own, below ? own - metal::min(own, 1U) : own + 1U);
     }
 
-    auto address(const uint index, const uint ring, const uint voussoir, const uint count, const uint brick) const -> int3 {
-        return int3(2 * int(voussoir) + 1 - int(count), int(index * 64U + ring + 4096U * spanned(ring, voussoir, brick).x), material_leaf_voussoir);
+    auto address(const uint index, const uint copy, const uint ring, const uint voussoir, const uint count, const uint brick) const -> int3 {
+        return int3(2 * int(voussoir) + 1 - int(count), int(index * 64U + ring + 4096U * spanned(ring, voussoir, brick).x + 0x40000U * copy), material_leaf_voussoir);
     }
 
     [[gnu::always_inline]] auto brick(const uint ring, const uint index, const uint count, const uint number, const metal::float2x2 stated) const -> Unit_wedge {
@@ -313,21 +350,26 @@ inline auto material_zone::bedded(const Curve_station at) const -> Curve_station
     return {at.place, aim > 0.0F ? ray / metal::dot(ray, at.outward) : at.outward};
 }
 
-MEANING("The zone in the copy nearest to a place, where the tile holds it whole") inline auto material_zone::homed(const float2 near, const float2 period, const float2 pitch) const -> material_zone {
+inline auto material_zone::homed(const float2 near, const float2 period, const float2 pitch) const -> Placed_zone {
+    const uint2 count = copies();
     const auto wider = [&](const uint index, const float4 held) {
         const float2 at = along_side(index / 2U, 0.5F * float(index % 2U)).place;
         return float4(metal::min(held.xy, at), metal::max(held.zw, at));
     };
-    const auto moved = [&] {
+    const auto moved = [&]() -> Placed_zone {
         const float2 last = along_side(sides() - 1U, 1.0F).place;
         const float4 soffit = fold(Steps<field_rows_limit>(2U * sides()), float4(last, last), wider);
         const float2 down = rotation(turn) * float2(0.0F, -jamb);
         const float reach = metal::max(Zone_rings{*this, pitch, 1.0F}.built(rings.count, 0.5F), Zone_rings{*this, pitch, 1.0F}.built(rings.count, 0.0F));
         const float4 box(soffit.xy + metal::min(down, 0.0F) - reach, soffit.zw + metal::max(down, 0.0F) + reach);
-        const float2 taken = metal::select(float2(0.0F), period, period >= box.zw - box.xy);
-        return with<&material_zone::place>(*this, metal::packed_float2(float2(place) + taken * metal::rint(safe_div(near - 0.5F * (box.xy + box.zw), taken))));
+        const float2 beyond = float2(step) * float2(count - 1U);
+        const float4 all(box.xy + metal::min(beyond, 0.0F), box.zw + metal::max(beyond, 0.0F));
+        const float2 taken = metal::select(float2(0.0F), period, period >= all.zw - all.xy);
+        const float2 shift = taken * metal::rint(safe_div(near - 0.5F * (all.xy + all.zw), taken));
+        const float2 number = metal::rint(safe_div(near - shift - 0.5F * (box.xy + box.zw), float2(step)));
+        return {with<&material_zone::place>(*this, metal::packed_float2(float2(place) + shift)), uint2(metal::clamp(number, float2(0.0F), float2(count - 1U)))};
     };
-    return metal::any(period > 0.0F) && sides() > 0U ? moved() : *this;
+    return sides() > 0U && (metal::any(period > 0.0F) || metal::any(count > 1U)) ? moved() : Placed_zone{*this, uint2(0U)};
 }
 
 [[gnu::always_inline]] inline auto material_zone::cut(const Surface_location wall, const float2 pitch) const -> Zone_cut {

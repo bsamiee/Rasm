@@ -206,6 +206,7 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
         });
         return sawn
             .with<&Surface_state::surface,
+                &Surface_state::color_ior,
                 &Surface_state::constituent,
                 &Surface_state::element,
                 &Surface_state::hardness,
@@ -214,6 +215,7 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
                 &Surface_state::constituent_edge,
                 &Surface_state::constituent_breadth,
                 &Surface_state::flakes>(surface,
+                1.0F,
                 vein ? uint(material_crystal_phases) : rock.phase,
                 vein ? sawn.element : sawn.element ^ rock.key,
                 above.hardness + (shown + above.unstated) * resistance,

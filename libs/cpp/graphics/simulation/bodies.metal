@@ -26,7 +26,7 @@ constant uint walls_followed [[function_constant(simulation_constant_followed)]]
     };
 
     const uint3 index = grid_index();
-    const Grid grid = Grid::of(standing.domain, faces);
+    const Grid grid = grid_over(standing.domain, faces);
     const float width = grid.narrowest();
     const float3 middle = grid.center(int3(index));
     const auto below = [&](const uint axis) { return middle - 0.5F * float3(axis_unit(axis)) * grid.spacing; };

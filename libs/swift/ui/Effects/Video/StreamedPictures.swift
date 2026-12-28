@@ -12,6 +12,13 @@ internal import Synchronization
     case picture(_ picture: FieldPicture, field: motion_field? = nil)
     case field(_ field: Field)
 
+    internal var drivers: EffectDriver {
+        switch self {
+        case .picture(let picture, _): picture.drivers
+        case .field(let field): field.drivers
+        }
+    }
+
     internal func reading(over picture: any MTLTexture) -> motion_field? {
         switch self {
         case .picture(_, let field): return field

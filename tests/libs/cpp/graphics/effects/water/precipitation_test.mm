@@ -9,6 +9,8 @@
 #include <limits>
 #include <ranges>
 
+#include "graphics/shading/camera.h"
+#include "graphics/shading/weather.h"
 #include "metal/operation.hpp"
 
 extern "C" {
@@ -32,13 +34,15 @@ auto rain_seen(float turn, float rise) -> effect_precipitation_scene {
     const float upward = std::sin(rise);
     return {
         .time = 100'000.25,
-        .storm = {.spells = {{.wind = {.velocity = {4, 0, 2}, .roughness = 0.03F, .gust_length = 20, .gust_life = 10, .seed = 1}, .fall = {.rate = 25, .temperature = 270, .seed = 3}}}, .count = 1},
+        .storm =
+            {.spells = {{.wind = {.velocity = {.x = 4, .y = 0, .z = 2}, .roughness = 0.03F, .gust_length = 20, .gust_life = 10, .seed = 1}, .fall = {.rate = 25, .temperature = 270, .seed = 3}}},
+                .count = 1},
         .look =
             {.streak = {.longest = 10000, .tail_width = 1, .tail_opacity = 1, .head_opacity = 1, .falloff = 1},
                 .count = 4,
                 .width = 1,
                 .pace = 1,
-                .tint = {1, 1, 1},
+                .tint = {.x = 1, .y = 1, .z = 1},
                 .nearest = 1,
                 .farthest = 41,
                 .focus = 10,

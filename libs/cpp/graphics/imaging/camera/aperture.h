@@ -43,7 +43,7 @@ static_assert(sizeof(imaging_iris_stop) == 12U && sizeof(imaging_iris_closing) =
 
 #ifndef __METAL_VERSION__
 MEANING("Distance from the middle to a corner of an opening as large as a circle of radius 1") static inline float imaging_iris_circumradius(const int32_t blades, const float roundness) {
-    const float count = blades > 3 ? blades & 0xFFFF : 3;
+    const float count = STATIC_CAST(float, blades > 3 ? blades : 3);
     const float half_turn = 3.14159265F / count;
     const float half_chord = __builtin_sinf(half_turn);
     const float bend = half_chord * roundness;

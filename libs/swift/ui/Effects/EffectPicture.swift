@@ -147,15 +147,30 @@ extension FieldPicture {
         }
     }
 
-    fileprivate func numbers(in frame: EffectFrame) throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
+    internal var drivers: EffectDriver {
+        switch source {
+        case .made(let reading as FieldReading): reading.drivers
+        case .content, .texture, .file, .image, .made: []
+        }
+    }
+
+    internal func rows(in frame: EffectFrame) throws(RenderingError) -> (texels: [SIMD4<Float>], columns: Int)? {
+        try frame.grids.flatMap { _ throws(RenderingError) in try numbers(in: frame, within: 1 << 14) }.map { held in
+            (texels: unsafe held.texels.withUnsafeBytes { bytes in unsafe Array(bytes.bindMemory(to: SIMD4<Float>.self)) }, columns: held.width)
+        }
+    }
+
+    fileprivate func numbers(in frame: EffectFrame, within most: Int = PackedPictures.mostTexels) throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
         switch (source, frame.grids) {
         case (.made(let reading as FieldReading), let grids?):
             let grid = try grids.grid(of: reading, in: frame)
             return (grid.texels, grid.width, grid.height)
-        case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return try numbers(within: PackedPictures.mostTexels)
+        case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return try numbers(within: most)
         }
     }
 }
+
+extension Sequence<FieldPicture> { internal var drivers: EffectDriver { EffectDriver(map(\.drivers)) } }
 
 extension [FieldPicture?] {
     internal var shared: (picture: FieldPicture?, refusal: RenderingError?) {
@@ -206,24 +221,26 @@ extension PassGraph {
         }
     }
 
-    internal mutating func texture(
-        of picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
-    ) throws(RenderingError) -> (any MTLTexture)? {
-        try picture.map { picture throws(RenderingError) in
-            let whole =
-                try picture.source == .content
-                ? textures.content() : picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
-            let held = try picture.part.map { part throws(RenderingError) in try cut(whole, to: part) } ?? whole
-            let given = metal_pixel_encoding(space: picture.source == .content ? frame.context.destination.stored(in: held.pixelFormat) : .extendedLinearSRGB)
-            switch encoding {
-            case let wanted? where picture.holds == .color && (given.encoding != wanted.encoding || given.alpha != wanted.alpha):
-                let colored = try effectTexture(like: held, format: held.pixelFormat.working, label: "Effects.Picture")
-                try encode(ImagePresentation.copy(held, into: colored, color: .init(from: given, to: wanted)))
-                return colored
-            case .some, nil: return held
-            }
+    internal mutating func opened(
+        _ picture: FieldPicture, as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
+    ) throws(RenderingError) -> any MTLTexture {
+        let whole =
+            try picture.source == .content
+            ? textures.content() : picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
+        let held = try picture.part.map { part throws(RenderingError) in try cut(whole, to: MTLRegionMake2D(Int(part.minX), Int(part.minY), Int(part.width), Int(part.height))) } ?? whole
+        let given = metal_pixel_encoding(space: picture.source == .content ? frame.context.destination.stored(in: held.pixelFormat) : .extendedLinearSRGB)
+        switch encoding {
+        case let wanted? where picture.holds == .color && (given.encoding != wanted.encoding || given.alpha != wanted.alpha):
+            let colored = try effectTexture(like: held, format: held.pixelFormat.working, label: "Effects.Picture")
+            try encode(ImagePresentation.copy(held, into: colored, color: .init(from: given, to: wanted)))
+            return colored
+        case .some, nil: return held
         }
     }
+
+    internal mutating func texture(
+        of picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
+    ) throws(RenderingError) -> (any MTLTexture)? { try picture.map { picture throws(RenderingError) in try opened(picture, as: encoding, over: textures, in: frame) } }
 
     internal mutating func texture(
         laying picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures,
@@ -263,12 +280,10 @@ extension PassGraph {
         return held
     }
 
-    private mutating func cut(_ picture: any MTLTexture, to part: CGRect) throws(RenderingError) -> any MTLTexture {
-        try RenderingError.require(CGRect(x: 0, y: 0, width: picture.width, height: picture.height).contains(part) && part.width >= 1 && part.height >= 1, .region)
-        let region = MTLRegionMake2D(Int(part.minX), Int(part.minY), Int(part.width), Int(part.height))
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: picture.pixelFormat, width: region.size.width, height: region.size.height, mipmapped: false)
-        (descriptor.usage, descriptor.storageMode) = (.shaderRead, .private)
-        let target = try texture(descriptor, label: "Effects.Picture")
+    internal mutating func cut(_ picture: any MTLTexture, to region: MTLRegion) throws(RenderingError) -> any MTLTexture {
+        let (first, size) = (SIMD2(region.origin.x, region.origin.y), SIMD2(region.size.width, region.size.height))
+        try RenderingError.require(first.min() >= 0 && size.min() > 0 && all(first &+ size .<= SIMD2(picture.width, picture.height)), .region)
+        let target = try effectTexture(like: picture, size: size, label: "Effects.Picture", usage: .shaderRead)
         try encode(.copy(from: picture, region: region, to: target))
         return target
     }

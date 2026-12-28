@@ -56,11 +56,16 @@ struct Drawn_area {
 
     static auto of(const Box& bounds, const Projective& space, std::optional<const vector_stroke&> pen) -> Drawn_area {
         const auto reach = pen ? static_cast<double>(vector_stroke_reach(*pen)) : 0.0;
-        const bool scaled = pen && pen->space == vector_width_space_path;
+        const bool scaled = pen && pen->space == vector_width_space_user;
         return {.box = space.around(bounds.grown(scaled ? reach : 0.0)), .margin = scaled ? 0.0 : reach};
     }
 
     auto joined(const Drawn_area& other) const -> Drawn_area { return {.box = box.joined(other.box), .margin = std::max(margin, other.margin)}; }
+
+    MEANING("Part that shows through a clip. Lines sized in pixels reach into one their path lies beside") auto shown(const Box& clip) const -> Drawn_area {
+        const Box nearest{.low = simd_clamp(box.low, clip.low, clip.high), .high = simd_clamp(box.high, clip.low, clip.high)};
+        return {.box = margin > 0 && !box.empty() && !clip.empty() ? nearest : box.shared(clip), .margin = margin};
+    }
 };
 
 struct Look {
@@ -442,7 +447,7 @@ private:
             .blend_mode = node.blend_mode,
         };
         const auto look = look_of(item, path.look, pen ? pens_[shape.stroke] : std::uint64_t{}, inks_[shape.paint], around.look);
-        looks_.push_back(Look::of(look, {.box = area.box.shared(around.clip), .margin = area.margin}));
+        looks_.push_back(Look::of(look, area.shown(around.clip)));
         measured_.append_range(std::views::repeat(number, lengths ? 1 : 0));
         uneven_.append_range(std::views::repeat(number, lengths && !around.space.even() ? 1 : 0));
         item.stroke = shape.stroke;
@@ -613,8 +618,8 @@ private:
                 looks_.resize(first_look);
                 std::ranges::transform(std::views::enumerate(copies), std::back_inserter(looks_), [&](const auto& entry) {
                     const auto& [copy, placement] = entry;
-                    const auto box = endless ? Box::endless() : (around.space * Projective::of(placement.transform)).around(one.box);
-                    return Look::of(look_of(placement, cell, apart ? static_cast<std::uint64_t>(copy) : std::uint64_t{}), {.box = box.shared(around.clip), .margin = one.margin});
+                    const Drawn_area area{.box = endless ? Box::endless() : (around.space * Projective::of(placement.transform)).around(one.box), .margin = one.margin};
+                    return Look::of(look_of(placement, cell, apart ? static_cast<std::uint64_t>(copy) : std::uint64_t{}), area.shown(around.clip));
                 });
                 close_batch();
                 open_batch({.transform = Projective{}.plane(), .cells = {1U, 1U}});

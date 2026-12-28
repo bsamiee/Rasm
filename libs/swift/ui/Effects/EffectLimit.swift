@@ -15,13 +15,12 @@ public import ShadingLayout
     public var keepsReach: Bool = false
 }
 
-public struct Limited<Base: Effect>: Effect {
+public struct Limited<Base: Effect>: EffectGroup {
     public var base: Base
     public var limit: EffectLimit
 
     public var drivers: EffectDriver { base.drivers.union(limit.mix.drivers) }
-    public var authoredColors: [EffectColor] { base.authoredColors }
-    public var degradesOnReduceTransparency: Bool { base.degradesOnReduceTransparency }
+    public var parts: [any Effect] { [base] }
     public var withoutFlashes: Self { Self(base: base.withoutFlashes, limit: limit) }
     public var withoutTransparency: Self { Self(base: base.withoutTransparency, limit: limit) }
 
@@ -62,8 +61,6 @@ extension EffectLimit {
 extension Limited: Equatable where Base: Equatable {}
 
 extension Limited: SurfaceEffect, InlineSurfaceEffect, DrawnEffect where Base: DrawnEffect {
-    public var resolvesOverTime: Bool { base.resolvesOverTime }
-
     public func draw(in frame: EffectFrame) -> EffectDraw { base.draw(in: frame).limited(by: limit) }
 
     public func draws(in frame: EffectFrame) -> [EffectDraw] { limit.mix.follows?.field.readsContent == true ? [draw(in: frame)] : base.draws(in: frame).map { draw in draw.limited(by: limit) } }
@@ -93,7 +90,16 @@ extension EffectPass {
 extension Limited: ComputeEffect where Base: ComputeEffect {
     public var appliesLimit: Bool { base.appliesLimit }
 
-    public func sourceTime(at time: Double) -> Double { base.sourceTime(at: time) }
+    private func isTaken(_ limit: EffectLimit) -> Bool { base.appliesLimit && !(limit.keepsReach && base is any RenderedEffect) }
+
+    private func maskReach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try EffectDraw.unchanged.limited(by: limit).reach(in: frame) }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        switch limit.mix.value {
+        case 0: .none
+        case _: try base.reach(in: frame) + maskReach(in: frame)
+        }
+    }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
@@ -105,13 +111,24 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
             var limited = textures
             limited.limit = limit
             limited.destination = try overlaps ? graph.effectTexture(like: textures.destination, label: "Effects.Limited.Destination") : textures.destination
-            let isLimiting = base.appliesLimit && !(limit.keepsReach && base is any RenderedEffect)
-            try isLimiting
+            try isTaken(limit)
                 ? graph.looped(base, limited, in: frame) : limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try graph.looped(base, textures, in: frame) }
             return limited.destination
         }
         let result = try limit.mix.value == 0 ? source : rendered()
         try graph.transferEffect(result, into: textures.destination, context: frame.context)
+    }
+}
+
+extension Limited: SweptEffect where Base: ComputeEffect {
+    internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
+        let (own, mask) = try (limit.mix.value == 0 ? [] : base.swept(in: frame), maskReach(in: frame))
+        return own.map { sweep in
+            EffectSweep(reach: mask + sweep.reach) { textures, frame, window, graph throws(RenderingError) in
+                let limit = limit.within(textures.limit)
+                try sweep.encode(textures.with { held in held.limit = isTaken(limit) ? limit : nil }, frame, window, &graph)
+            }
+        }
     }
 }
 

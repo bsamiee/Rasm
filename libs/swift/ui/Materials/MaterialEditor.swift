@@ -113,7 +113,8 @@ public struct MaterialEditor: View {
             let program = try await design.program
             let patterns = try await program.spacings().map(\.steps)
             let sizes = design.library.widths(closing: patterns, near: material_tile(width: meters.map { meters in Float(meters) } ?? program.width, height: 0, stretch: 0))
-            return patterns.isEmpty ? [] : Set([sizes.shorter, sizes.longer].filter { width in width > 0 }).sorted().map { width in Double("\(width)") ?? Double(width) }
+            let known: Set<Float> = Set([sizes.shorter, sizes.longer].filter { width in width > 0 })
+            return patterns.isEmpty ? [] : known.sorted().map { width in Double("\(width)") ?? Double(width) }
         } catch { return [] }
     }
 

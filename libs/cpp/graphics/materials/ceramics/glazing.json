@@ -139,8 +139,8 @@
         "maiolica_tile": { "base": "terracotta_tile", "clays": [{ "name": "maiolica", "body": { "base": "clay_porcelain", "matrix": { "body": { "color": [0.68, 0.585, 0.44] }, "porosity": 0.25 } } }], "units": { "size": [0.1505, 0.1505], "joint": [0.0015, 0.0015] } },
         "arista_tile": {
             "base": "terracotta_tile",
-            "source": "Two Spanish floor tiles of the 1500s, public domain, Metropolitan Museum of Art 94.4.443 and 94.4.444, https://images.metmuseum.org/CRDImages/es/original/SFES2588D.jpg: 76 mm wide, the color of their bare clay",
-            "clays": { "red": { "body": { "matrix": { "body": { "color": [0.32, 0.112, 0.067] } } } } },
+            "source": "Spanish floor tiles of the 1500s, public domain, Metropolitan Museum of Art 94.4.443, https://images.metmuseum.org/CRDImages/es/original/SFES2588D.jpg: each 76 mm square, and the color of their bare clay, fired",
+            "clays": [{ "name": "terracotta", "body": { "base": "clay_terracotta", "matrix": { "body": { "color": [0.32, 0.112, 0.067] } } } }],
             "units": { "size": [0.076, 0.076] }
         },
         "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "corner": 0.006 } } },
@@ -401,9 +401,9 @@
         "yellow_cell": { "base": "cell", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.03 }] } },
         "molded_cell": {
             "base": "cell",
-            "source": "Glazes parted by a ridge of the body itself, bare and red, 0.4, 0.9 and 1.8 mm wide at the 10th, 50th and 90th percentile on Metropolitan Museum of Art 94.4.443, public domain. Copper and cobalt tint the white 2 to 4 mm past it, by eye. The height of the ridge is an estimate",
+            "source": "Glazes parted by a ridge of the body itself, bare and red, 0.4, 0.9 and 1.8 mm wide at the 10th, 50th and 90th percentile on Metropolitan Museum of Art 94.4.443, public domain. Copper and cobalt tint the white 2 to 4 mm past it, by eye. The height of the ridge is an estimate, and it takes no color of its own",
             "spreading": 0.001,
-            "outline": { "color": { "colorants": [{ "name": "clay", "pigment": { "color": [0.32, 0.112, 0.067], "scattering": 1000000.0 }, "share": 0.5 }] }, "width": 0.0009, "thickness": 0.0008, "swelling": 0.59 }
+            "outline": { "color": { "colorants": [] }, "width": 0.00107, "thickness": 0.0008, "swelling": 0.59 }
         },
         "enamel": {
             "step": "over",
@@ -628,10 +628,10 @@
                 }
             ],
             "decorations": [
-                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.024 }] }, "outline": { "width": 0.0007, "swelling": 0.35 } },
+                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.024 }] }, "outline": { "width": 0.00073, "swelling": 0.35 } },
                 { "base": "under_glaze", "name": "blue_halo", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.006 }] }, "spreading": 0.0006 },
-                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "spreading": 0.0011, "outline": { "width": 0.0007, "swelling": 0.35 } },
-                { "base": "under_glaze", "name": "red_line", "motif": "star_heart", "thickness": 0.0, "outline": { "width": 0.0007, "swelling": 0.35 } }
+                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "spreading": 0.0011, "outline": { "width": 0.00073, "swelling": 0.35 } },
+                { "base": "under_glaze", "name": "red_line", "motif": "star_heart", "thickness": 0.0, "outline": { "width": 0.00073, "swelling": 0.35 } }
             ]
         },
         "copper_green": { "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.006 }] }, "film": { "ior": 1.65 } }, "pour": { "amplitude": 5e-5 }, "temperature": 1223.0, "maturity": 1223.0, "stray": 0.2 } }] }

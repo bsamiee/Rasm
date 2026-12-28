@@ -4,7 +4,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import SchedulingLayout
-internal import ShadingLayout
+public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,6 +15,7 @@ internal import ShadingLayout
     public var canvas: CGRect? = nil
     @Init(.ignore) internal var window: CGPoint? = nil
     @Init(.ignore) internal var grids: FieldGrids? = nil
+    @Init(.ignore) internal var survey: EffectSurvey? = nil
 }
 
 @MemberwiseInit(.public) public struct EffectTextures: Editable, Sendable {
@@ -51,6 +52,28 @@ extension EffectFrame {
         let isDrawable = withUnsafePointer(to: record) { record in unsafe fits(record, pixels(bounds.width), pixels(bounds.height), &refusal) }
         return unsafe isDrawable ? nil : RenderingError(refusal)
     }
+
+    // --- [PARTS]
+
+    private func texels(_ width: CGFloat, _ height: CGFloat) -> SIMD2<Int> { SIMD2(Int((width / context.pixelLength).rounded()), Int((height / context.pixelLength).rounded())) }
+
+    public var pixels: SIMD2<Int> { texels(bounds.width, bounds.height) }
+
+    public var part: (origin: metal_grid_origin, whole: metal_grid_origin)? {
+        let drawn = canvas ?? bounds
+        let (first, shown, whole) = (texels(drawn.minX - bounds.minX, drawn.minY - bounds.minY), texels(drawn.width, drawn.height), pixels)
+        return first.min() >= 0 && all(first &+ shown .<= whole) && shown != whole ? (metal_grid_origin(first), metal_grid_origin(whole)) : nil
+    }
+
+    internal func part(_ window: PictureWindows.Window) -> Self {
+        let pixel = context.pixelLength
+        return with { frame in
+            frame.bounds = bounds.offsetBy(dx: -CGFloat(window.origin.x) * pixel, dy: -CGFloat(window.origin.y) * pixel)
+            frame.canvas = CGRect(x: 0, y: 0, width: CGFloat(window.size.x) * pixel, height: CGFloat(window.size.y) * pixel)
+        }
+    }
+
+    internal func size(of picture: any MTLTexture) -> CGSize { part == nil ? context.size(of: picture) : bounds.size }
 
     internal var margin: SIMD4<Float> {
         let whole = canvas ?? bounds
@@ -103,9 +126,10 @@ extension MTLTexture {
 
 extension PassGraph {
     mutating func effectTexture(
-        like texture: any MTLTexture, format: MTLPixelFormat? = nil, label: String, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+        like texture: any MTLTexture, size: SIMD2<Int>? = nil, format: MTLPixelFormat? = nil, label: String, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
     ) throws(RenderingError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format ?? texture.pixelFormat, width: texture.width, height: texture.height, mipmapped: false)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: format ?? texture.pixelFormat, width: size?.x ?? texture.width, height: size?.y ?? texture.height, mipmapped: false)
         descriptor.usage = usage
         descriptor.storageMode = .private
         return try self.texture(descriptor, label: label)

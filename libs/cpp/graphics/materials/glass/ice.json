@@ -117,7 +117,7 @@
             "matrix": "ice",
             "zoning": {
                 "layers": {
-                    "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 0.9, "hinge": 2.0, "persistence": 0.6, "roughness": 0.4, "octaves": 3 }],
+                    "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 2.07, "hinge": 4.6, "persistence": 1.38, "roughness": 0.4, "octaves": 3 }],
                     "beds": { "thickness": 0.018, "variation": 1.0, "correlation": 0.3, "extent": 40.0, "pinching": 1.0, "gradation": 0.35, "doublings": 4 },
                     "attitude": { "strike": -0.4708, "lean": 0.2208 }
                 },

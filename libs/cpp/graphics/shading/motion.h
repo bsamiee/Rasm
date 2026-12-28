@@ -43,8 +43,9 @@ motion_field_displacement(const float seconds) {
     return field;
 }
 
-MEANING("Velocities in meters a second, right and up, on texels that lie some meters apart, as a fluid writes them") static inline motion_field motion_field_velocity(const float spacing) {
-    const motion_field field = {.across = {1.0F / spacing, 0.0F}, .down = {0.0F, -1.0F / spacing}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
+MEANING("Velocities in meters a second, right and up, on texels that lie so many meters apart across and down, as a fluid writes them") static inline motion_field motion_field_velocity(
+    const packed_float2 spacing) {
+    const motion_field field = {.across = {1.0F / spacing.x, 0.0F}, .down = {0.0F, -1.0F / spacing.y}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
     return field;
 }
 
@@ -71,10 +72,14 @@ struct Motion_reader {
     float2 scale;
     float2 origin;
 
-    static auto over(const metal::texture2d<float> picture, const motion_field field, const float2 extent) -> Motion_reader {
-        const float2 size = metal::is_null_texture(picture) ? extent : float2(texture_extent(picture));
-        const float2 scale = fitted_scale(field.fit, extent, size) * size / extent;
+    MEANING("Reader of a picture of so many texels, which can stand apart from it as numbers") static auto over(
+        const metal::texture2d<float> picture, const motion_field field, const float2 extent, const float2 size) -> Motion_reader {
+        const float2 scale = float2(picture_fitted_scale(field.fit, packed_float2(extent), packed_float2(size))) * size / extent;
         return {picture, field, scale, 0.5F * (size - scale * extent)};
+    }
+
+    static auto over(const metal::texture2d<float> picture, const motion_field field, const float2 extent) -> Motion_reader {
+        return over(picture, field, extent, metal::is_null_texture(picture) ? extent : float2(texture_extent(picture)));
     }
 
     auto cut(const float2 at, const float seconds) const -> bool {
@@ -85,32 +90,41 @@ struct Motion_reader {
 
     auto trust(const float4 stored) const -> float { return field.confident != 0U ? (present(stored) ? metal::saturate(stored.z) : 0.0F) : float(present(stored.xy)); }
 
-    auto velocity(const float2 at) const -> Motion {
+    auto moved(const float3 stored, const float confidence) const -> Motion {
+        const float2 offset = (stored.x * float2(field.across) + stored.y * float2(field.down)) / (field.span * scale);
+        return {offset, confidence, field.confident != 0U ? stored.z / field.span : 0.0F};
+    }
+
+    MEANING("Velocity from the four texels around a place, each by its trust, in any picture that hands out its texels") template <typename Picture>
+    auto weighed(const Picture texels, const float2 at) const -> Motion {
         const float2 place = metal::fma(scale, at, origin);
-        const auto moved = [&](const float3 stored, const float confidence) {
-            const float2 offset = (stored.x * float2(field.across) + stored.y * float2(field.down)) / (field.span * scale);
-            return Motion{offset, confidence, field.confident != 0U ? stored.z / field.span : 0.0F};
-        };
-        const auto weighed = [&] {
+        const auto summed = [&] {
             const float2 corner = metal::floor(place - 0.5F);
             const float2 share = place - 0.5F - corner;
+            const int2 last = int2(texture_extent(texels)) - 1;
             const float4 sums = fold(Steps<4U>(), float4(0.0F), [&](const uint tap, const float4 held) {
                 const int2 step(int(tap & 1U), int(tap >> 1U));
-                const float4 stored = picture.read(edge_texels, int2(corner), step);
+                const float4 stored = texels.read(uint2(metal::clamp(int2(corner) + step, int2(0), last)));
                 const float2 part = metal::mix(1.0F - share, share, float2(step));
                 const float weight = part.x * part.y * trust(stored);
                 return weight > 0.0F ? held + weight * float4(stored.xyw, 1.0F) : held;
             });
             return sums.w > 0.0F ? moved(sums.xyz / sums.w, sums.w) : Motion{};
         };
+        return inside_extent(place, texture_extent(texels)) ? summed() : Motion{};
+    }
+
+    auto velocity(const float2 at) const -> Motion {
+        const float2 place = metal::fma(scale, at, origin);
         const auto read = [&] {
             const float4 stored = picture.sample(edge_linear, place);
-            return trust(stored) == 1.0F ? moved(stored.xyw, 1.0F) : weighed();
+            return trust(stored) == 1.0F ? moved(stored.xyw, 1.0F) : weighed(picture, at);
         };
         return metal::is_null_texture(picture) ? Motion{float2(0.0F), 1.0F, 0.0F} : inside_extent(place, texture_extent(picture)) ? read() : Motion{};
     }
 
-    auto operator()(const float2 at, const float seconds, const float when = 0.0F) const -> Motion {
+    MEANING("Motion of a point, followed from where its vector stands. It loses confidence where no vector leads there") template <typename Moving>
+    auto followed(const Moving moving, const float2 at, const float seconds, const float when = 0.0F) const -> Motion {
         struct Stand {
             Motion found;
             float2 place;
@@ -119,12 +133,16 @@ struct Motion_reader {
 
         const float lead = field.moment - when;
         const auto stood = [&](const float2 place) {
-            const Motion found = velocity(place);
+            const Motion found = moving(place);
             return Stand{found, place, metal::length(scale * (at + lead * found.offset - place))};
         };
         const auto [found, place, missed] =
             fold(Steps<4U>(), stood(at), [&](const uint, const Stand held) { return stood(at + lead * held.found.offset); }, [](const Stand held) { return held.missed > 0x1p-6F; });
         return {seconds * found.offset, found.confidence * (1.0F - metal::smoothstep(0.5F, 1.5F, missed)), seconds * found.recession};
+    }
+
+    auto operator()(const float2 at, const float seconds, const float when = 0.0F) const -> Motion {
+        return followed([&](const float2 place) { return velocity(place); }, at, seconds, when);
     }
 };
 

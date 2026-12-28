@@ -39,24 +39,35 @@ struct material_sky_patch {
 
 // --- [SHAPES]
 
-struct material_relief {
+struct material_grid {
     material_form form;
-    uint32_t columns MEANING("Vertices across the grid that carries the relief");
+    uint32_t columns MEANING("Vertices across the grid a curved form is built of");
     uint32_t rows MEANING("Vertices down the grid");
-    uint32_t height_slice MEANING("Slice of the baked rows holding the height of the outermost surface");
-    packed_float2 extent MEANING("Meters the maps cover");
     packed_float2 origin MEANING("Corner of the form on the maps");
     packed_float2 size MEANING("Part of the surface the form shows");
     float thickness;
     float rounding;
-    float height MEANING("Height in meters every texel shares when no slice holds it");
+    float height MEANING("Height in meters every texel shares, 0 where rays meet the relief");
 };
 
 struct material_vertex {
-    packed_float3 position;
-    packed_float3 across MEANING("Change of position per meter right on the surface, 0 on the walls of a body");
-    packed_float3 down MEANING("Change of position per meter down on the surface");
+    packed_float3 position MEANING("Point of the smooth form, which the relief stands on");
+    packed_float3 outward MEANING("Way out for one meter of height");
     packed_float2 place MEANING("Meters from the corner of the surface the maps cover");
+    float rise MEANING("Share of its height the relief has here, 0 for none");
+};
+
+enum __attribute__((flag_enum)) material_rim_flags : uint32_t {
+    material_rim_flags_first MEANING("The surface goes on smoothly over the edge that faces the first corner") = 1U << 0U,
+    material_rim_flags_second = 1U << 1U,
+    material_rim_flags_third = 1U << 2U,
+    material_rim_flags_joined = material_rim_flags_first | material_rim_flags_second | material_rim_flags_third,
+    material_rim_flags_plain MEANING("Side or back of a body, which shows the color of its maps and not their slope") = 1U << 3U
+};
+
+struct material_rim {
+    packed_float2 lean MEANING("How far the relief reaches past each corner for one meter of height, as shares of the two edges that leave the first corner, so that the faces of a hard edge meet")[3];
+    material_rim_flags flags;
 };
 
 enum __attribute__((flag_enum)) material_part_flags : uint32_t {
@@ -77,6 +88,15 @@ struct material_part {
     DEVICE_POINTER(material_strand_point) points MEANING("Control points of Catmull-Rom strands");
     DEVICE_POINTER(uint32_t) indices MEANING("Corners of each triangle, null where they follow one another, or the first control point of each segment");
     DEVICE_POINTER(uint32_t) objects MEANING("Part each triangle belongs to, which counts on from the object of the shape, null for one");
+    DEVICE_POINTER(material_rim) rims MEANING("How each triangle ends, null where the surface goes on smoothly over every edge");
+#ifdef __METAL_VERSION__
+    metal::texture2d<float, metal::access::read> ranges MEANING("Least and greatest height over squares of 2 by 2 cells and, level by level, over twice as many. Null where rays meet bare triangles");
+#else
+    uint64_t ranges;
+#endif
+    packed_float2 heights MEANING("Least and greatest height of all, 0 where rays meet bare triangles");
+    float margin MEANING("Meters the relief is looked for past both");
+    uint32_t reserved;
     packed_float2 extent MEANING("Meters the maps cover");
     uint32_t material MEANING("Number of the material in the identity plane");
     material_part_flags flags;
@@ -118,7 +138,7 @@ struct material_triangles {
     DEVICE_POINTER(uint32_t) order MEANING("Triangles of one part, null for all in their order");
     packed_float2 extent MEANING("Meters the maps cover");
     packed_float3 scale MEANING("Meters in the scene for one unit along each axis of the body");
-    uint32_t reserved;
+    float rise MEANING("1 where the maps raise these triangles");
 };
 
 // --- [PATHS]
@@ -128,7 +148,8 @@ enum __attribute__((flag_enum)) material_path_state : uint32_t {
     material_path_state_alive = 1U << 0U,
     material_path_state_buried = 1U << 1U,
     material_path_state_scattered = 1U << 2U,
-    material_path_state_dispersed = 1U << 3U
+    material_path_state_dispersed = 1U << 3U,
+    material_path_state_beneath MEANING("The path left through the surface it met last, to the side that lies under its relief") = 1U << 4U
 };
 
 struct material_path {
@@ -175,5 +196,6 @@ struct material_path_view {
     DEVICE_POINTER(light_mask) masks MEANING("Masks of the rig, which hide the surroundings behind them");
 };
 
-static_assert(sizeof(material_part) == sizeof(material_texel) + 80U && alignof(material_part) == 16U && sizeof(material_shape_instance) == 120U && sizeof(material_triangles) == 64U);
+static_assert(sizeof(material_part) == sizeof(material_texel) + 112U && alignof(material_part) == 16U && sizeof(material_shape_instance) == 120U && sizeof(material_triangles) == 64U);
+static_assert(sizeof(material_vertex) == 36U && sizeof(material_rim) == 28U && __builtin_offsetof(material_rim, flags) == 24U);
 static_assert(sizeof(material_path) == 136U && sizeof(material_path_view) == 432U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);

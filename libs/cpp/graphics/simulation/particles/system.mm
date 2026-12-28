@@ -1,21 +1,23 @@
 #include "system.h"
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.hpp"
+#include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/bodies.hpp"
 #include "graphics/simulation/fields.hpp"
+#include "graphics/simulation/fluids/flow.h"
 #include "graphics/simulation/fluids/flow.hpp"
 #include "graphics/simulation/world.hpp"
 #include "solver.h"
@@ -24,6 +26,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace graphics::simulation {
+
+namespace {
 
 class Particles {
 public:
@@ -59,6 +63,8 @@ private:
     simulation_domain domain_;
     std::uint32_t capacity_;
 };
+
+}
 
 }
 
@@ -105,7 +111,7 @@ auto Particles::scene(const simulation_particle_design& stated, double) const ->
 auto Particles::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, Failure> {
     constexpr auto wanted = roles(simulation_particles_role_particles, simulation_particles_role_homes, simulation_particles_role_order, simulation_particles_role_store);
     const auto record = step_of(*scene.design, step.moment.start(), step.moment.interval);
-    const auto named = pictures(record);
+    const auto read = pictures(record);
     const auto solved = [&](const std::vector<field_picture_slot>& slots) {
         auto resources = bound_after(simulation_particles_role_pictures, slots);
         const auto carry = [&](const Results& from, simulation_particles_role into, std::uint32_t role) { resources[into].resource = from.at<id<MTLResource>>(role); };
@@ -114,14 +120,14 @@ auto Particles::stepped(Step& step, const Scene& scene, const State& before) con
         carry(before.made, simulation_particles_role_store_before, simulation_particles_role_store);
         carry(before.made, simulation_particles_role_homes_before, simulation_particles_role_homes);
         const auto air = scene.design->air != nullptr ? step.state(*scene.design->air) : std::nullopt;
-        std::ranges::for_each(borrowed(air ? &air->made : nullptr), [&](const Results& flow) {
-            carry(flow, simulation_particles_role_velocity, simulation_fluid_role_velocity);
-            carry(flow, simulation_particles_role_faces, simulation_fluid_role_faces);
-            carry(flow, simulation_particles_role_walls, simulation_fluid_role_walls);
+        std::ranges::for_each(air, [&](const Fluid::State& flow) {
+            carry(flow.made, simulation_particles_role_velocity, simulation_fluid_role_velocity);
+            carry(flow.made, simulation_particles_role_faces, simulation_fluid_role_faces);
+            carry(flow.made, simulation_particles_role_walls, simulation_fluid_role_walls);
         });
         return step.run(operation_of<simulation_particles_plan>(record, resources, wanted)).transform([](Results made) static { return State{.made = std::move(made)}; });
     };
-    return named ? solved(*named) : refused(named.error());
+    return read.transform_error([](const scheduling_refusal& refusal) static { return refused(refusal).error(); }).and_then(solved);
 }
 
 }
@@ -131,7 +137,7 @@ auto Particles::stepped(Step& step, const Scene& scene, const State& before) con
 auto simulation_particles_create(
     simulation_world* world, const simulation_domain* domain, uint32_t capacity, const simulation_particle_design* design, simulation_particles** particles, void** error) noexcept
     -> scheduling_status {
-    return reported(error, [&] { return created(*world, *design, particles, *domain, capacity); });
+    return created(*world, *design, particles, error, *domain, capacity);
 }
 
 auto simulation_particles_edit(simulation_particles* particles, const simulation_particle_design* design, void** error) noexcept -> scheduling_status {

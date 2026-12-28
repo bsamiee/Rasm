@@ -36,7 +36,7 @@ static_assert(sizeof(Resized_axis) == 56U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Texels to each side of its place that a pixel reads, where it spans so many of them") inline float resampling_reach(const imaging_resampling shape, const float breadth) {
+MEANING("Texels to each side of its place that a pixel reads, where it spans so many of them") inline auto resampling_reach(const imaging_resampling shape, const float breadth) -> float {
     const float wide = breadth > 1.0F ? breadth : 1.0F;
     switch (shape.filter) {
     case imaging_resampling_filter_box:

@@ -66,7 +66,7 @@ auto ground_of(const CDisplayPipelineAttributes& attributes, std::optional<const
 
 auto dark_of(const ON_Color& ground) -> bool {
     const auto linear = [](double channel) static { return shading_srgb_decoded(static_cast<float>(channel)); };
-    const float luminance = shading_luminance({linear(ground.FractionRed()), linear(ground.FractionGreen()), linear(ground.FractionBlue())});
+    const float luminance = shading_luminance({.x = linear(ground.FractionRed()), .y = linear(ground.FractionGreen()), .z = linear(ground.FractionBlue())});
     constexpr float offset = 0.05F;
     return luminance + offset <= std::sqrt((1.0F + offset) * offset);
 }

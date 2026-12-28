@@ -183,7 +183,7 @@
                 { "name": "quartz", "base": "quartz", "growth": { "habit": { "size": 0.0014, "spread": 0.6, "alignment": 0.7 }, "population": { "share": 0.285, "affinity": 0.6 } }, "mineral": { "body": { "color": [0.55, 0.54, 0.52] }, "core": [0.7975, 0.783, 0.754], "spread": 0.08 } }
             ],
             "growth": { "domain": 0.005, "clustering": 0.9, "merging": 0.00025, "confluent": 1, "seed": 9 },
-            "layering": { "base": "gneiss", "folds": { "major": { "amplitude": 0.0042, "wavelength": 0.11, "hinge": 0.35, "persistence": 0.08 }, "minor": { "amplitude": 0.0175, "wavelength": 0.55, "hinge": 1.2, "persistence": 0.5 } }, "laminae": { "thickness": 0.003 }, "attitude": { "lean": 0.0708 }, "seed": 6 },
+            "layering": { "base": "gneiss", "folds": { "major": { "amplitude": 0.0042, "wavelength": 0.253, "hinge": 0.805, "persistence": 0.184 }, "minor": { "amplitude": 0.0175, "wavelength": 1.26, "hinge": 2.76, "persistence": 1.15 } }, "laminae": { "thickness": 0.003 }, "attitude": { "lean": 0.0708 }, "seed": 6 },
             "foliation": { "contrast": 0.7, "coherence": 0.3 },
             "banding": 0.8
         },

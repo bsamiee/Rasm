@@ -9,6 +9,7 @@
 
 #include "graphics/effects/particles/splats.h"
 #include "graphics/effects/particles/sprites.h"
+#include "graphics/shading/camera.h"
 #include "metal/operation.hpp"
 
 namespace {
@@ -24,20 +25,25 @@ constexpr shading_camera_view view{
 };
 
 auto light_of(std::uint32_t degree) -> double {
-    constexpr effect_splat splat{.center = {0.0F, 0.0F, 0.0F}, .opacity = 0.5F, .axes = {{0.25F, 0.0F, 0.0F}, {0.0F, 0.25F, 0.0F}, {0.0F, 0.0F, 0.25F}}};
+    constexpr effect_splat splat{
+        .center = {.x = 0.0F, .y = 0.0F, .z = 0.0F}, .opacity = 0.5F, .axes = {{.x = 0.25F, .y = 0.0F, .z = 0.0F}, {.x = 0.0F, .y = 0.25F, .z = 0.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.25F}}
+    };
     constexpr std::array<std::array<_Float16, 3>, 4> harmonics{{{0.0F16, 0.0F16, 0.0F16}, {0.0F16, 0.0F16, 0.0F16}, {0.5F16, 0.5F16, 0.5F16}, {0.0F16, 0.0F16, 0.0F16}}};
     const test::metal::Operation_stage stage{side, side};
     auto drawing = effect_splats_whole;
     drawing.capacity = 1U;
     drawing.view = view;
     drawing.degree = degree;
-    const auto sprites = stage.items<effect_sprite>(
-        effect_splat_sprites_plan, drawing, effect_splats_role_sprites, 1U, {{effect_splats_role_splats, stage.buffer(std::array{splat})}, {effect_splats_role_harmonics, stage.buffer(harmonics)}});
+    const auto sprites = stage.items<effect_sprite>(effect_splat_sprites_plan,
+        drawing,
+        effect_splats_role_sprites,
+        1U,
+        {{.role = effect_splats_role_splats, .object = stage.buffer(std::array{splat})}, {.role = effect_splats_role_harmonics, .object = stage.buffer(harmonics)}});
     auto painting = effect_sprites_standard;
     painting.capacity = 1U;
     painting.support = 3.0F;
     painting.view = view;
-    const auto picture = stage.picture(effect_sprites_plan, painting, effect_sprites_role_picture, {{effect_sprites_role_sprites, stage.buffer(sprites)}});
+    const auto picture = stage.picture(effect_sprites_plan, painting, effect_sprites_role_picture, {{.role = effect_sprites_role_sprites, .object = stage.buffer(sprites)}});
     return std::ranges::fold_left(picture, 0.0, [](double sum, const auto& pixel) static { return sum + static_cast<double>(pixel[0]); });
 }
 

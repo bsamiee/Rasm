@@ -82,7 +82,7 @@ struct Pixel_samples {
 // --- [SEGMENTS]
 
 struct Pixel_segment {
-    Quadratic_arc arc;
+    Quadratic_curve arc;
     float2 rows;
     float crossing;
     float2 turn;
@@ -134,7 +134,7 @@ struct Pixel_segment {
     auto area() const -> float {
         const float2 span = metal::saturate(rows);
         const auto partial = [&] {
-            const float4 cuts = Quadratic_arc::parameters(arc.start.yyxx, arc.control.yyxx, arc.end.yyxx, float4(span, 0.0F, 1.0F));
+            const float4 cuts = Quadratic_curve::parameters(arc.start.yyxx, arc.control.yyxx, arc.end.yyxx, float4(span, 0.0F, 1.0F));
             const float2 range(metal::min(cuts.x, cuts.y), metal::max(cuts.x, cuts.y));
             const float2 sides = metal::clamp(cuts.zw, range.x, range.y);
             const float beside = metal::abs(arc.at(sides.x).y - arc.at(turn.x >= 0.0F ? range.x : range.y).y);
@@ -201,8 +201,8 @@ struct Winding_counts {
             base -= metal::select(uint4(0U), uint4(uint(int(segment.turn.x))), y >= segment.crossing);
             const bool4 active = y >= segment.rows.x && y < segment.rows.y;
             const auto crossed = [&] {
-                const Quadratic_arc arc = segment.arc;
-                const float4 x = Quadratic_arc::sampled(arc.parameters(1U, y), float4(arc.start.x), float4(arc.control.x), float4(arc.end.x)).position;
+                const Quadratic_curve arc = segment.arc;
+                const float4 x = Quadratic_curve::sampled(arc.parameters(1U, y), float4(arc.start.x), float4(arc.control.x), float4(arc.end.x)).position;
                 const uint4 members = metal::select(uint4(0U), Pixel_samples::beyond(x, group), active);
                 const bool negative = segment.turn.y < 0.0F;
                 base -= uint(negative);
@@ -441,7 +441,7 @@ struct Tile_region {
 
 constexpr constant float edge_clearance MEANING("Pixels beside an outline at which a side of it is looked at") = 0x1p-7F;
 
-static inline auto left_of(const Quadratic_arc arc, const float t) -> float2 {
+static inline auto left_of(const Quadratic_curve arc, const float t) -> float2 {
     const float2 along = arc.velocity(t);
     const float2 heading = safe_normalize(metal::any(along != 0.0F) ? along : arc.end - arc.start);
     return float2(-heading.y, heading.x);
@@ -451,13 +451,13 @@ struct Edge_search {
     static constexpr constant float least_step MEANING("Pixels along an outline between two looks at its sides, where others lie close") = 0.5F;
 
     Tile_region region;
-    Quadratic_arc arc;
+    Quadratic_curve arc;
     uint index MEANING("Row of the arc, the lowest of which stands for all that lie on one line");
 
     auto rate(const float t) const -> float { return metal::max3(metal::length(arc.velocity(t)), metal::length(arc.velocity(1.0F)), FLT_MIN); }
 
     auto range_within(const float2 low, const float2 high) const -> float2 {
-        const float4 cuts = Quadratic_arc::parameters(arc.start.xxyy, arc.control.xxyy, arc.end.xxyy, float4(low.x, high.x, low.y, high.y));
+        const float4 cuts = Quadratic_curve::parameters(arc.start.xxyy, arc.control.xxyy, arc.end.xxyy, float4(low.x, high.x, low.y, high.y));
         const bool2 level = arc.start == arc.end;
         const float2 inside = float2(arc.start >= low && arc.start <= high);
         const float2 first = metal::select(metal::min(cuts.xz, cuts.yw), 1.0F - inside, level);
@@ -470,7 +470,7 @@ struct Edge_search {
         const float moving = rate(from);
         const auto nearest = [&](const vector_segment segment, const float held) {
             constexpr float rounding = 0x1p-12F;
-            const Quadratic_arc other{float2(segment.start), float2(segment.control), float2(segment.end)};
+            const Quadratic_curve other{float2(segment.start), float2(segment.control), float2(segment.end)};
             const bool alike = metal::all(other.control == arc.control)
                                && ((metal::all(other.start == arc.start) && metal::all(other.end == arc.end)) || (metal::all(other.start == arc.end) && metal::all(other.end == arc.start)));
             const float2 range = range_within(metal::min(other.start, other.end), metal::max(other.start, other.end));
@@ -488,7 +488,7 @@ struct Edge_search {
 
     MEANING("Whether the outline of a node or of its clip runs here, and no earlier one along the same line") auto leads(const float2 at) const -> bool {
         const auto passes = [&](const vector_segment segment) {
-            const Quadratic_arc other{float2(segment.start), float2(segment.control), float2(segment.end)};
+            const Quadratic_curve other{float2(segment.start), float2(segment.control), float2(segment.end)};
             const bool close = metal::all(at >= metal::min(other.start, other.end) - edge_clearance) && metal::all(at <= metal::max(other.start, other.end) + edge_clearance);
             return close && metal::length_squared(other.closest(at).offset) < edge_clearance * edge_clearance;
         };

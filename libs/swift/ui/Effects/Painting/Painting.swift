@@ -23,7 +23,10 @@ internal import ShadingLayout
     public var motion: PictureMotion? = nil
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
-    public var drivers: EffectDriver { motion == nil ? [] : .clock }
+    public var drivers: EffectDriver {
+        let strokes: [FieldPicture?] = drawings.flatMap { drawing in [drawing.deposit, drawing.contact] }
+        return [pictures.values.drivers, strokes.compactMap(\.self).drivers, motion.map { motion in motion.drivers.union(.clock) } ?? []]
+    }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { unsafe painting.refusals + imaging_paint_work.refusals(of: depth, at: \.depth) }
 

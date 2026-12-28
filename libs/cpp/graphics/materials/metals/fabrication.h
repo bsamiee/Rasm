@@ -167,7 +167,10 @@ inline auto material_mesh::spacings() const -> metal::array<Pattern_steps, 1> { 
         const float cut = coil * unit_draws(seen.key).x;
         const Strand_guide run = seen.run;
         const bool met = seen.key != 0U;
-        const auto wound = [&] { return Surface_location::of(Dual_vector<3, 2>{{{run.along + cut, run.across, Dual<2>(held.stock.point.z)}}}, held.stock.outward); };
+        const auto wound = [&] {
+            const auto edge = [&](const int side) { return float3(run.tile[side], 0.0F); };
+            return Surface_location::of(Dual_vector<3, 2>{{{run.along + cut, run.across, Dual<2>(held.stock.point.z)}}}, held.stock.outward, {{edge(0), edge(1)}});
+        };
         const auto surface = with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * seen.area.value);
         return held.raised(seen.height)
             .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::stock, &Surface_state::element, &Surface_state::part, &Surface_state::contact, &Surface_state::local_visibility>(
@@ -229,7 +232,7 @@ inline auto material_raised_seam::spacings() const -> metal::array<Pattern_steps
         const Impression drops = spatter.active() ? spatter.landed(held.site, 0.0F, crowded, 1.0F) : Impression{};
         const float bright = metal::exp(-safe_div(across.value * across.value, shield * shield, INFINITY));
         const float outside = metal::max(toe.value, 0.0F) / swollen.value;
-        const auto heated = [&](const Surface_state plain) {
+        const auto heated = [&](const Surface_state plain) __attribute__((always_inline)) {
             const auto arc = with<&material_film_growth::heat>(tint.growth, with<&material_heat::beyond>(tint.growth.heat, outside));
             return with<&material_tarnish::thickness, &material_tarnish::growth>(tint, tint.thickness * (1.0F - bright), arc).over(plain, 0.0F);
         };

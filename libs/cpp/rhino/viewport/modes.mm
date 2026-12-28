@@ -415,7 +415,8 @@ auto publish(const DisplayAttrsMgrListDesc& description, const ON_UUID& id) -> s
             return pipeline().transform([&](const ON_UUID& next) {
                 const bool updated = publication == rhino_mode_publication_host && next == prior;
                 const auto spared = borrowed<const CRhinoDoc>(updated ? RhinoApp().ActiveDoc() : nullptr);
-                std::ranges::for_each(borrowed(publication == rhino_mode_publication_unchanged ? nullptr : &spared), reset_pipelines);
+                const auto* const kept = publication == rhino_mode_publication_unchanged ? nullptr : &spared;
+                std::ranges::for_each(borrowed(kept), reset_pipelines);
                 return publication;
             });
         });

@@ -71,7 +71,7 @@ private struct UsdScene {
             return (shader: shader, node: node)
         }
         try shaders.forEach { shader, node in try node.inputs.forEach { name, value in try state(value, as: name, of: node, on: shader, in: scope) } }
-        [("surface", graph.surface), ("displacement", graph.displacement)].forEach { name, value in value?.link.map { link in connect(material, "\(outputs)\(name)", to: link, in: scope) } }
+        [("surface", graph.surface), ("displacement", graph.displacement)].forEach { name, value in value?.link.map { link in _ = connect(material, "\(outputs)\(name)", to: link, in: scope) } }
     }
 
     // --- [VALUES]
@@ -175,13 +175,12 @@ extension SurfaceGraph {
 
 extension ExchangePicture {
     fileprivate static func usd(index: Float, isSplit: Bool) -> [Self] {
-        let tones: [Self] =
-            isSplit
-            ? [
-                .init(suffix: "preview_diffuse", isColor: true) { point in SIMD4(SIMD3(point.matte) * (1 - point.metalness), 1) },
-                .init(suffix: "preview_specular", isColor: true) { point in SIMD4(simd_mix(SIMD3(point.reflectance), SIMD3(point.metal), SIMD3(repeating: point.metalness)), 1) }
-            ] : [.init(suffix: "preview_color", isColor: true) { point in SIMD4(simd_mix(SIMD3(point.matte), SIMD3(point.metal), SIMD3(repeating: point.metalness)), 1) }]
-        return tones + [
+        let parted: [Self] = [
+            .init(suffix: "preview_diffuse", isColor: true) { point in SIMD4(SIMD3(point.matte) * (1 - point.metalness), 1) },
+            .init(suffix: "preview_specular", isColor: true) { point in SIMD4(simd_mix(SIMD3(point.reflectance), SIMD3(point.metal), SIMD3(repeating: point.metalness)), 1) }
+        ]
+        let joined: [Self] = [.init(suffix: "preview_color", isColor: true) { point in SIMD4(simd_mix(SIMD3(point.matte), SIMD3(point.metal), SIMD3(repeating: point.metalness)), 1) }]
+        let shared: [Self] = [
             .init(suffix: "preview_orm") { point in SIMD4(point.visibility, point.roughness, point.metalness, 1) },
             .init(suffix: "preview_normal", isWhole: true) { point in Self.facing(point.slope) },
             .init(suffix: "preview_opacity") { point in SIMD4(point.opacity * (1 - point.transmission * (1 - point.metalness)), 0, 0, 1) },
@@ -190,6 +189,7 @@ extension ExchangePicture {
             .init(suffix: "preview_height", isDeep: true, second: .span) { point in SIMD4(0, point.height, 0, 1) },
             .init(suffix: "emission", isWritten: false) { point in SIMD4(SIMD3(point.emission).max(), 0, 0, 1) }
         ]
+        return (isSplit ? parted : joined) + shared
     }
 }
 
@@ -214,7 +214,8 @@ extension MaterialBake {
                 try scene.stage.rootLayer.export(to: file)
                 try (isPacked ? [file] : []).forEach { file in try USDStage.open(file).exportPackage(to: staging.appending(component: url.lastPathComponent)) }
             }
-            return [url.lastPathComponent] + (isPacked ? [] : maps.map { map in map.file(of: stem).name } + pictures.map { picture in picture.file.name })
+            let files: [[String]] = [[url.lastPathComponent], maps.map { map in map.file(of: stem).name }, pictures.map { picture in picture.file.name }]
+            return isPacked ? files[0] : Array(files.joined())
         }
     }
 }

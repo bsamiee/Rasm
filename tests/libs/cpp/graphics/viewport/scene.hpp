@@ -2,6 +2,7 @@
 
 #import <Metal/Metal.h>
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstdint>
@@ -28,8 +29,8 @@ inline constexpr viewport_plane toward_eye{.origin = {.x = 0, .y = 0, .z = -3}, 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Placed_body {
-    viewport_body row;
-    std::array<id<MTLResource>, 2> reached;
+    viewport_body row{};
+    std::array<id<MTLResource>, 2> reached{};
 };
 
 struct Scene {

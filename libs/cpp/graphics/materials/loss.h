@@ -103,10 +103,12 @@ constant bool material_has_losses [[function_constant(3)]];
         held.height + body, held.coat + cut, held.pieces.raised(-metal::max(loss.value, 0.0F)), held.taken.field() + loss);
 }
 
-static inline auto bury(const Dual<2> ground, const Dual<2> loose, device Surface_state& after) -> void {
+static inline auto bury(const Dual<2> ground, const Dual<2> bed, const Dual<2> loose, device Surface_state& after) -> void {
     const Dual<2> face = after.coat;
+    const Dual<2> foot = after.bed;
     const Differential overburden = after.overburden;
-    const Dual<2> rise = max(face - ground, 0.0F);
+    const bool lifted = after.ice.value != 0.0F && metal::isfinite(bed.value);
+    const Dual<2> rise = max(face - ground - (lifted ? foot - bed : Dual<2>()), 0.0F);
     const auto lie = [&] {
         after.surroundings.loose = max(loose - rise, 0.0F);
         after.overburden = Differential(overburden.field() + rise);

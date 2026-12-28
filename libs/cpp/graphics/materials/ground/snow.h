@@ -14,7 +14,6 @@
 #include "graphics/materials/composition.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
@@ -27,11 +26,11 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_snow {
     material_matrix snow MEANING("Face of its grains with the specks of dirt on it, white where the snow is clean. Dark ground under thin snow adds to the water in its pores");
     material_roughness swell MEANING("Rise and fall of its face as it came to lie, before crests, feet and thaw") PER_SURFACE;
     material_constituent ice MEANING("Ice inside the grains, whose faces scatter light by themselves");
+    float fall PARAMETER(parameter_unit_meter, 0.0F, 20.0F, "Depth of the snow as it fell on open, level ground, or of a crust laid over softer snow") USUAL(0.001F, 0.6F);
     field_response density PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Share of its volume that is ice, by the years since it fell. 1 for a clear glaze of rain or sun")
         FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
     field_response radius PARAMETER(parameter_unit_meter, 0.00001F, 0.01F, "Radius of the spheres of ice with as much surface as its grains, by those years")
         FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
-    float fall PARAMETER(parameter_unit_meter, 0.0F, 20.0F, "Depth of the snow as it fell on open, level ground, or of a crust laid over softer snow") USUAL(0.001F, 0.6F);
     float age PARAMETER(parameter_unit_year, -100.0F, 100.0F, "Years since it fell, 0.003 for a day, below 0 while it is yet to fall") USUAL(0.0F, 0.3F);
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief beneath narrower than twice its depth that it fills, 0 for a crust that follows it") USUAL(0.6F, 0.95F);
     float drifting PARAMETER(parameter_unit_one, 0.0F, 10.0F, "How far wind moved it from slopes that face the wind to those behind them") USUAL(0.0F, 2.0F);
@@ -41,6 +40,11 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_snow {
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that was up as it fell, out of the face for level ground, 0 for the way the object stands");
     float hoar PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Size of the crystals a clear night grew on its face, 0 for none") USUAL(0.001F, 0.012F);
     packed_float3 dirt PARAMETER(parameter_unit_per_meter, 0.0F, 10000.0F, "Light that soot, dust and soil in the fresh snow absorb per channel, gathering at the face as it melts") USUAL(0.0F, 30.0F);
+    float freezing PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of it that frost makes of water already there, a crust no thicker than the wet snow it forms in and clear ice alone on wet ground, none where all is dry. 0 for what falls on "
+        "everything");
 #ifdef __METAL_VERSION__
     MEANING("Meters of relief it wants evened out under it") auto spanned() const -> float { return leveling > 0.0F ? 2.0F * fall : 0.0F; }
 #endif
@@ -55,14 +59,37 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_thaw {
         0.0F,
         1.0F,
         "How far thaw needs the air in the snow, what feet and wheels packed outlasting the rest and clear ice never thawing at 1. A leaf or grit on it or in it comes down with it");
+    float wetness PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of its water still there: 1 while the pores of what it bared are full and the snow it left holds all it can, 0 once that dried or ran off");
     uint32_t seed SEED("Draw of the bowls");
     WEAR
 } material_thaw;
 
 #ifdef __METAL_VERSION__
 
+struct Uneven_depth {
+    Dual<2> mean MEANING("Mean depth of snow over ground whose relief a texel hides");
+    float span MEANING("Meters from the shallowest place to the deepest, every depth between them as common");
+
+    [[gnu::always_inline]] static auto of(const Dual<2> depth, const float variance, const float blend = 0.0F) -> Uneven_depth {
+        return {depth, metal::min(metal::sqrt(metal::length_squared(depth.slope) + 12.0F * variance + blend * blend), 2.0F * metal::max(depth.value, 0.0F))};
+    }
+
+    MEANING("Mean depth left once that much is gone wherever so much lay") [[gnu::always_inline]] auto after(const Dual<2> gone) const -> Dual<2> {
+        const Dual<2> middle = mean - gone;
+        const float deepest = metal::max(middle.value + 0.5F * span, 0.0F);
+        const float share = safe_div(deepest, span, 1.0F);
+        return deepest < span ? middle.mapped(0.5F * deepest * share, share, deepest > 0.0F ? 1.0F / span : 0.0F) : middle;
+    }
+
+    MEANING("Share of the texel it still lies on where that mean depth is left") [[gnu::always_inline]] auto lying(const Dual<2> left) const -> Dual<2> {
+        return 2.0F * left.value < span ? sqrt(max(left, 0.0F) * (2.0F / span)) : Dual<2>(float(left.value > 0.0F));
+    }
+};
+
 struct Snowpack {
     Dual<2> depth MEANING("Meters of snow over the firm ground, leaves and grit on it and in it left out");
+    float unevenness MEANING("Variance of that depth over the texel");
     Dual<2> pressed MEANING("Meters feet and wheels brought it down");
     Dual<2> ice MEANING("Share of it that is ice. Feet pack it no closer than loose grains lie, and press what is closer aside");
 
@@ -70,14 +97,20 @@ struct Snowpack {
         constexpr float packed = 1.0F - material_bearing::loosest_packing;
         const Dual<2> fallen = abs(held.ice.field());
         const Dual<2> trodden = held.ice.value > 0.0F ? held.recess : Dual<2>();
-        const Dual<2> depth = fallen.value > 0.0F ? max(top - held.bed - held.overburden.field(), 0.0F).without_unresolved_variance() : Dual<2>();
-        return depth.value > 0.0F ? Snowpack{depth, trodden, min(fallen * (1.0F + trodden / depth), max(fallen, packed))} : Snowpack{};
+        const Dual<2> lying = fallen.value > 0.0F ? max(added(top, -held.bed, -1.0F) - held.overburden.field(), 0.0F) : Dual<2>();
+        const Dual<2> depth = lying.without_unresolved_variance();
+        return depth.value > 0.0F ? Snowpack{depth, lying.variance, trodden, min(fallen * (1.0F + trodden / depth), max(fallen, packed))} : Snowpack{};
+    }
+
+    MEANING("Ice share of all that lies once so much more of that share lies on it") [[gnu::always_inline]] auto joined(const Dual<2>& more, const float share) const -> Dual<2> {
+        return (ice * depth + more * share) / (depth + more + pressed);
     }
 };
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell from none") = 3.0e-4F;
+constexpr constant float clinging_water MEANING("Share of the volume of melting snow that is water its grains hold against its weight") = 0.045F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -93,6 +126,7 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
     constexpr float faceted = 1.2e-6F;
     constexpr float grown = 0.25F;
     constexpr float narrow = 0.125F;
+    constexpr float airtight = 0.9F;
     const auto& around = ground.surroundings;
     const float settled = density(age).x;
     const float grain = radius(age).x;
@@ -111,7 +145,9 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
     const float lee = metal::exp(-drifting * metal::dot(climb.xy, bearing(wind)));
     const float resting = repose > 0.0F ? 1.0F - metal::smoothstep(0.8F * metal::tan(repose), metal::tan(repose), steepness) : 1.0F;
     const float open = metal::mix(1.0F, around.visibility.value * ground.local_visibility, shelter);
-    const float lying = age < 0.0F ? 0.0F : safe_div(fall * density(0.0F).x * metal::saturate(above.z) * lee * resting * open, settled);
+    const float landed = age < 0.0F ? 0.0F : safe_div(fall * density(0.0F).x * metal::saturate(above.z) * lee * resting * open, settled);
+    const float soaked = metal::saturate(ground.moisture.value * metal::max(ground.pores.value / clinging_water, 1.0F));
+    const float lying = metal::mix(landed, soaked * (settled < airtight ? metal::min(landed, older.depth.value) : landed), freezing);
     const auto laid = [&] {
         const Dual<2> depth = max(lying + swell(ground.site, branch(snow.seed, 3U)), finest * lying);
         const Dual<2> relief = evened ? ground.coat - level : ground.site.footprint() < narrow * fall ? firm : ground.coat - ground.coat.without_unresolved_variance();
@@ -124,7 +160,7 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
     const Dual<2> left = thickness - max(around.worn, 0.0F);
     const Dual<2> whole = older.depth + thickness;
     const Dual<2> mass = older.ice * older.depth + thickness * settled;
-    const Dual<2> fallen = mass / (whole + older.pressed);
+    const Dual<2> fallen = older.joined(thickness, settled);
     const Surface_state host =
         ground.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(with<&Surface_surroundings::loose>(around, around.loose + thickness),
             firm,
@@ -137,14 +173,14 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
                 Dual<2>(), Dual<2>(), older.pressed, Dual<2>(), 0.0F, Surface_pieces{}, age);
         const Surface_state face = snow.formed(bare).surface();
         const Dual<2> standing = left + face.height;
-        const float edge = metal::min(seam, 0.5F * thickness.value);
-        const float gathered = metal::clamp(thickness.value / metal::max(standing.value, finest), 1.0F, dirtiest);
+        const Dual<2> seen_on = Uneven_depth::of(thickness, thickness.variance, metal::min(2.0F * seam, thickness.value)).lying(standing);
+        const float depth = metal::max(safe_div(standing.value, seen_on.value), 0.0F);
+        const float gathered = metal::clamp(thickness.value / metal::max(depth, finest), 1.0F, dirtiest);
         const float3 absorption = float3(grains.absorption) * settled + float3(dirt) * gathered;
         const float boundaries = shadow * settled / grain;
         const float3 inclusions = float3(grains.scattering) * settled;
         const float inside = metal::dot(inclusions, float3(1.0F / 3.0F));
         const float forward = metal::mix(asymmetry, grains.asymmetry, safe_div(inside, inside + boundaries));
-        const float depth = metal::max(standing.value, 0.0F);
         const material_constituent pack = grains.attenuating(absorption, inclusions + boundaries, forward).solved();
         const auto body = pack.filling(face.surface, depth);
         const auto lit = with<&metal_surface_properties::transmission>(recolored(body, pack.over(surface_color(ground.surface), depth) * face.surface.base.rgb), float4(body.transmission.rgb, 0.0F));
@@ -164,7 +200,7 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
                 host.overburden,
                 firm + face.height,
                 added(ground.coat, thickness, -1.0F) + face.height);
-        return standing.value > thinnest_snow ? covered(host, skin, shape_coverage(0.5F * edge - standing, edge)) : host;
+        return standing.value > thinnest_snow ? covered(host, skin, seen_on) : host;
     };
     return thickness.value <= 0.0F || settled * grain <= 0.0F ? ground : left.value > -snow.crest() ? covering() : host;
 }
@@ -177,7 +213,8 @@ inline auto material_thaw::lost(const Surface_state held) const -> Surface_loss 
     const auto melted = [&] {
         const Dual<2> bowls = metal::all(float2(cups.pitch) > 0.0F) ? max(-cups(held.site, seed), 0.0F) : Dual<2>();
         const Dual<2> water = (1.0F + held.moisture.field() * ripening) * (1.0F - snow.ice * holding) * melt;
-        const Dual<2> gone = min(water / (snow.ice * water_of_ice) + bowls, snow.depth - finest_relief);
+        const Dual<2> left = Uneven_depth::of(snow.depth, snow.unevenness).after(water / (snow.ice * water_of_ice) + bowls);
+        const Dual<2> gone = snow.depth - max(left, finest_relief).without_unresolved_variance();
         return gone.value > 0.0F ? gone * (1.0F + snow.pressed / snow.depth) + held.overburden.field() : Dual<2>();
     };
     return held.ice.value > 0.0F && snow.depth.value > finest_relief ? melted() : Dual<2>();
@@ -187,12 +224,21 @@ inline auto material_thaw::operator()(const Surface_state held, const Dual<2> ta
     const auto sunk = [&] {
         const Snowpack snow = Snowpack::of(held, held.coat + taken);
         const Dual<2> laid = held.overburden.field();
-        const Dual<2> left = held.ice.value > 0.0F && snow.depth.value > 0.0F ? max(snow.depth - (taken - laid) / (1.0F + snow.pressed / snow.depth), 0.0F) : Dual<2>();
+        const Dual<2> gone = snow.depth.value > 0.0F ? (taken - laid) / (1.0F + snow.pressed / snow.depth) : taken - laid;
+        const Dual<2> left = held.ice.value > 0.0F ? max(snow.depth - gone, 0.0F) : Dual<2>();
         const bool lies = left.value > thinnest_snow;
         const bool lay = lies || (held.ice.value < 0.0F && held.surroundings.worn.value > 0.0F);
         const Dual<2> rise = (held.bed + laid + (lies ? left : Dual<2>()) - held.coat).without_unresolved_variance();
-        return held.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::height, &Surface_state::coat, &Surface_state::recess>(
-            with<&Surface_surroundings::loose>(held.surroundings, max(lies ? left - laid : held.surroundings.loose - (taken - laid), 0.0F)),
+        const float full = lies ? metal::min(safe_div(clinging_water, held.pores.value), 1.0F) : 1.0F;
+        return held.with<&Surface_state::surroundings,
+            &Surface_state::moisture,
+            &Surface_state::bed,
+            &Surface_state::ice,
+            &Surface_state::overburden,
+            &Surface_state::height,
+            &Surface_state::coat,
+            &Surface_state::recess>(with<&Surface_surroundings::loose>(held.surroundings, max(held.surroundings.loose - (lies ? gone : taken - laid), 0.0F)),
+            max(held.moisture.field(), wetness * full),
             lay ? held.bed : Dual<2>(-INFINITY),
             lay ? held.ice : Differential(),
             lay ? held.overburden : Differential(),

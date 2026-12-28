@@ -30,7 +30,7 @@ typedef enum imaging_paint_limit : uint32_t {
     imaging_paint_limit_margin MEANING("Cells of strokes outside the sheet") = 2U
 } imaging_paint_limit;
 
-typedef enum imaging_paint_table : uint32_t { imaging_paint_table_side = 33U, imaging_paint_table_columns = 4U, imaging_paint_table_rows = 16U } imaging_paint_table;
+typedef enum imaging_paint_table : uint32_t { imaging_paint_table_side = 33U, imaging_paint_table_columns = 5U, imaging_paint_table_rows = 16U } imaging_paint_table;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,7 +39,10 @@ typedef enum imaging_paint_table : uint32_t { imaging_paint_table_side = 33U, im
 typedef struct SUBJECT(color) imaging_paint_pigment {
     metal_pigment body;
     float share PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Volume of its grains in a volume of the dry paint") USUAL(0.1F, 0.7F);
-    float grain PARAMETER(parameter_unit_micrometer, 0.01F, 200.0F, "Diameter of its grains. Coarse ones sink into the tooth, fine ones ride with the water to the edge") USUAL(0.05F, 10.0F);
+    float grain PARAMETER(parameter_unit_micrometer,
+        0.01F,
+        200.0F,
+        "Diameter of its grains. Coarse ones sink and slide into the hollows of the tooth, those under 1 um stay between its fibers or ride with the water to the edge") USUAL(0.05F, 10.0F);
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1000.0F, 12000.0F, "Weight of its grains") USUAL(1500.0F, 7000.0F);
     float staining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the sheet holds at once, which no water lifts again");
 } imaging_paint_pigment;

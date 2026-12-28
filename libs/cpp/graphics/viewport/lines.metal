@@ -299,8 +299,8 @@ struct Path_samples {
 
 // --- [CHAINS]
 
-static inline auto junction_key(const device viewport_segment& segment, const device viewport_topology& topology, constant viewport_lines& lines, const uint vertex) -> uint {
-    return segment.pen * lines.vertices + topology.first_vertex + vertex + 1U;
+static inline auto junction_key(const device viewport_segment& segment, const device viewport_topology& topology, constant viewport_lines& lines, const uint corner) -> uint {
+    return segment.pen * lines.vertices + topology.first_vertex + corner + 1U;
 }
 
 template <typename Held>

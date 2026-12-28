@@ -135,7 +135,7 @@ extension Scatter? {
     ) throws(RenderingError) -> [Pass.Argument] {
         let stated = AuthoredRecord(map { starts in starts.record(at: time, stream: stream) } ?? metal_scatter_parameters(), map { starts in starts.members(at: \.self) } ?? [])
         let conditions = FieldConditions(extent: extent, time: time, content: content)
-        let lowered = try Result { () throws(FieldRefusal) in try stated.lowered(under: conditions) }.mapError { refusal in RenderingError(refusal) }.get()
+        let lowered = try stated.lowered(under: conditions)
         try RenderingError.require(!lowered.readsContent, .requiredInput)
         let pictures = try lowered.pictures.map { picture throws(RenderingError) in try picture.texture(on: device, made: made) }
         let chain = lowered.chain.isEmpty ? Data(count: RecordArena.alignment) : lowered.chain

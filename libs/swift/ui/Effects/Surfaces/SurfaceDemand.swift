@@ -4,6 +4,20 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+final class SurfaceAttempt: Sendable {
+    let generation: UInt64
+    let revision: UInt64
+    let content: UInt64
+    let begun: TimeInterval
+    private let spent = Mutex<Duration?>(nil)
+
+    init(generation: UInt64, revision: UInt64, content: UInt64, begun: TimeInterval) { (self.generation, self.revision, self.content, self.begun) = (generation, revision, content, begun) }
+
+    var gpuDuration: Duration? { spent.withLock(\.self) }
+
+    func spend(_ duration: Duration) { spent.withLock { held in held = duration } }
+}
+
 struct FrameFaults: Sendable {
     let refusedContents: Int
     let recoveries: Int
@@ -15,13 +29,9 @@ struct FrameFaults: Sendable {
     init(refusedContents: Int = 2, recoveries: Int = 3) { (self.refusedContents, self.recoveries) = (refusedContents, recoveries) }
 
     mutating func fail(_ error: RenderingError, of content: UInt64) {
-        switch error.refusesResubmission && refused?.latest != content {
-        case true:
-            let count = (refused?.count ?? 0) + 1
-            refused = (count, content)
-            refusal = content == self.content || count >= refusedContents ? error : refusal
-        case false: ()
-        }
+        let counts = error.refusesResubmission && refused?.latest != content
+        refused = counts ? ((refused?.count ?? 0) + 1, content) : refused
+        refusal = counts && (content == self.content || (refused?.count ?? 0) >= refusedContents) ? error : refusal
     }
 
     mutating func recover(from error: RenderingError) {
@@ -33,98 +43,124 @@ struct FrameFaults: Sendable {
 
     mutating func complete() { recovered = 0 }
 
-    mutating func changeValue() {
+    fileprivate mutating func changeValue() {
         content += 1
         refusal = (refused?.count ?? 0) < refusedContents ? nil : refusal
     }
 
-    mutating func replaceProgram() {
+    fileprivate mutating func replaceProgram() {
         let next = content + 1
         self = Self(refusedContents: refusedContents, recoveries: recoveries)
         content = next
     }
 }
 
-final class SurfaceAttempt: Sendable {
-    let generation: UInt64
-    let revision: UInt64
-    let content: UInt64
-    let begun: TimeInterval
-    private let invalidated = Atomic(false)
-    private let spent = Mutex<Duration?>(nil)
-
-    init(generation: UInt64, revision: UInt64, content: UInt64, begun: TimeInterval) { (self.generation, self.revision, self.content, self.begun) = (generation, revision, content, begun) }
-
-    var isValid: Bool { !invalidated.load(ordering: .acquiring) }
-
-    func invalidate() { invalidated.store(true, ordering: .releasing) }
-
-    var gpuDuration: Duration? { spent.withLock(\.self) }
-
-    func spend(_ duration: Duration) { spent.withLock { held in held = duration } }
-
-    func validate(for cadence: EffectPass.Cadence, requests: SurfacePresentationRequests) throws(RenderingError) {
-        switch isValid && !Task.isCancelled && requests.needsFrame(for: cadence) {
-        case true: ()
-        case false: throw .cancelled
-        }
-    }
-}
-
 struct SurfaceDemand: Sendable {
-    private(set) var revision: UInt64 = 0
-    private var accepted: SurfaceAttempt?
-    private var retried: UInt64?
-
-    var needsFrame: Bool { accepted == nil }
-
-    mutating func invalidate() {
-        revision &+= 1
-        accepted = nil
+    enum Change: Sendable {
+        case none
+        case look
+        case value
+        case target
+        case size
+        case program
     }
 
-    mutating func accept(_ attempt: SurfaceAttempt) { accepted = attempt.revision == revision ? attempt : accepted }
-
-    @discardableResult mutating func retry(_ attempt: SurfaceAttempt) -> Bool {
-        switch accepted === attempt && retried != revision {
-        case true:
-            (accepted, retried) = (nil, revision)
-            return true
-        case false: return false
-        }
-    }
-}
-
-struct SurfaceSchedule: Sendable {
+    var faults = FrameFaults()
+    var isRecovering = false
+    private(set) var cadence: EffectPass.Cadence
     private(set) var generation: UInt64 = 0
     private(set) var encoding: SurfaceAttempt?
-    private(set) var isStopped = false
-    var isRecovering = false
-    private var demand = SurfaceDemand()
+    private var revision: UInt64 = 0
+    private var answered: (attempt: SurfaceAttempt, isShown: Bool)?
+    private var drops = 0
     private var isFull = false
 
-    func wantsFrame(isContinuous: Bool) -> Bool { !isStopped && !isRecovering && encoding == nil && (isContinuous || demand.needsFrame) }
+    init(_ cadence: EffectPass.Cadence) { self.cadence = cadence }
 
-    func isCurrent(_ attempt: SurfaceAttempt) -> Bool { !isStopped && attempt.generation == generation }
+    // --- [ANSWERS]
 
-    func isLatest(_ attempt: SurfaceAttempt) -> Bool { isCurrent(attempt) && attempt.revision == demand.revision }
-
-    func awaitsFrame(isContinuous: Bool) -> Bool { !isStopped && !isRecovering && (encoding != nil || isContinuous || demand.needsFrame) }
-
-    func wakesOnCompletion(isContinuous: Bool) -> Bool { isFull || !isContinuous && demand.needsFrame }
-
-    mutating func hasRoom(for isWanted: Bool, inFlight: Int, of capacity: Int) -> Bool {
-        isFull = isWanted ? inFlight >= capacity : isFull
-        return isWanted && !isFull
+    private var needsPicture: Bool {
+        switch cadence {
+        case .display: true
+        case .request(nil): false
+        case .demand, .request: answered == nil
+        }
     }
 
-    mutating func begin(content: UInt64, at time: TimeInterval) -> SurfaceAttempt {
-        let attempt = SurfaceAttempt(generation: generation, revision: demand.revision, content: content, begun: time)
+    var awaitsFrame: Bool { !isRecovering && faults.refusal == nil && (encoding != nil || needsPicture) }
+
+    var wantsFrame: Bool { awaitsFrame && encoding == nil }
+
+    var wakesOnCompletion: Bool { isFull || cadence != .display && needsPicture }
+
+    func isCurrent(_ attempt: SurfaceAttempt) -> Bool { attempt.generation == generation }
+
+    func isLatest(_ attempt: SurfaceAttempt) -> Bool { isCurrent(attempt) && attempt.revision == revision }
+
+    func allows(_ attempt: SurfaceAttempt) -> Bool { encoding === attempt && faults.refusal == nil }
+
+    // --- [CHANGES]
+
+    mutating func follow(_ cadence: EffectPass.Cadence, isShown: Bool = true) {
+        let isKept = self.cadence == cadence && (isShown || drops < 2)
+        (self.cadence, answered, drops) = (cadence, isKept ? answered : nil, isKept && isShown ? drops : 0)
+    }
+
+    mutating func take(_ change: Change) {
+        switch change {
+        case .none: ()
+        case .look: invalidate()
+        case .value:
+            faults.changeValue()
+            invalidate()
+        case .target: replaceTarget()
+        case .size:
+            faults.changeValue()
+            replaceTarget()
+        case .program:
+            faults.replaceProgram()
+            replaceTarget()
+        }
+    }
+
+    private mutating func invalidate() {
+        revision &+= 1
+        switch (cadence, answered?.isShown) {
+        case (.request, true?): ()
+        case (.display, _), (.demand, _), (.request, _): (answered, drops) = (nil, 0)
+        }
+    }
+
+    private mutating func replaceTarget() {
+        generation &+= 1
+        (encoding, isFull) = (nil, false)
+        invalidate()
+    }
+
+    mutating func reset() {
+        (answered, drops, isRecovering) = (nil, 0, false)
+        replaceTarget()
+    }
+
+    // --- [ATTEMPTS]
+
+    mutating func hasRoom(inFlight: Int, of capacity: Int) -> Bool {
+        isFull = wantsFrame ? inFlight >= capacity : isFull
+        return wantsFrame && !isFull
+    }
+
+    mutating func begin(at time: TimeInterval) -> SurfaceAttempt {
+        let attempt = SurfaceAttempt(generation: generation, revision: revision, content: faults.content, begun: time)
         encoding = attempt
         return attempt
     }
 
-    mutating func accept(_ attempt: SurfaceAttempt) { (encoding === attempt ? attempt : nil).map { drawn in demand.accept(drawn) } }
+    mutating func answer(_ attempt: SurfaceAttempt, isShown: Bool, isFinished: Bool = true) -> Bool {
+        let isAnswer = encoding === attempt && (faults.refusal == nil || !isShown)
+        let settles = isAnswer && attempt.revision == revision && (isFinished || cadence != .demand)
+        answered = settles ? (attempt, isShown) : answered
+        return isAnswer
+    }
 
     mutating func end(_ attempt: SurfaceAttempt) -> Bool {
         let ends = encoding === attempt
@@ -132,63 +168,11 @@ struct SurfaceSchedule: Sendable {
         return ends
     }
 
-    @discardableResult mutating func retry(_ attempt: SurfaceAttempt) -> Bool { demand.retry(attempt) }
-
-    mutating func invalidate() { demand.invalidate() }
-
-    mutating func replaceTarget() {
-        generation &+= 1
-        encoding.take()?.invalidate()
-        isFull = false
-        demand.invalidate()
+    mutating func retry(_ attempt: SurfaceAttempt) -> Bool {
+        let isHeld = answered?.attempt === attempt
+        drops += isHeld ? 1 : 0
+        let retries = isHeld && drops == 1
+        answered = retries ? nil : answered
+        return retries
     }
-
-    mutating func stop() {
-        isStopped = true
-        replaceTarget()
-    }
-}
-
-final class SurfacePresentationRequests: Sendable {
-    private let state: Mutex<(cadence: EffectPass.Cadence, attempt: SurfaceAttempt?, drops: Int, faults: FrameFaults)>
-
-    init(_ cadence: EffectPass.Cadence, faults: FrameFaults = FrameFaults()) { state = Mutex((cadence, nil, 0, faults)) }
-
-    var content: UInt64 { state.withLock { current in current.faults.content } }
-
-    var refusal: RenderingError? { state.withLock { current in current.faults.refusal } }
-
-    func recordFaults(_ change: (inout FrameFaults) -> Void) { state.withLock { current in change(&current.faults) } }
-
-    func update(_ cadence: EffectPass.Cadence) { state.withLock { current in current = current.cadence == cadence ? current : (cadence, nil, 0, current.faults) } }
-
-    func needsFrame(for cadence: EffectPass.Cadence, claiming attempt: SurfaceAttempt? = nil) -> Bool {
-        state.withLock { current in
-            switch (current.faults.refusal, current.cadence == cadence, cadence, current.attempt) {
-            case (nil, true, .display, _), (nil, true, .demand, _): return true
-            case (nil, true, .request(.some), nil):
-                current.attempt = attempt
-                return true
-            default: return false
-            }
-        }
-    }
-
-    func claim(_ attempt: SurfaceAttempt, during encoding: SurfaceAttempt?, for cadence: EffectPass.Cadence) -> SurfaceAttempt? {
-        encoding === attempt && !Task.isCancelled && needsFrame(for: cadence, claiming: attempt) ? attempt : nil
-    }
-
-    @discardableResult func retry(_ attempt: SurfaceAttempt) -> Bool {
-        state.withLock { current in
-            let isHeld = current.attempt === attempt
-            current.drops += isHeld ? 1 : 0
-            let retries = isHeld && current.drops == 1
-            current.attempt = retries ? nil : current.attempt
-            return retries
-        }
-    }
-
-    func hide() { state.withLock { current in (current.attempt, current.drops) = (current.drops > 1 ? nil : current.attempt, 0) } }
-
-    func reset() { state.withLock { current in (current.attempt, current.drops) = (nil, 0) } }
 }

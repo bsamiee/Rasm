@@ -75,21 +75,20 @@ internal import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WornFilm {
-    public var drivers: EffectDriver { gauge.rate != 0 && isVisible ? .clock : [] }
+    public var drivers: EffectDriver { isVisible ? EffectDriver(members.map(\.part.drivers)).union(gauge.rate != 0 ? .clock : []) : [] }
     public var authoredColors: [EffectColor] { leaks.map(\.tint) }
 
     public var withoutFlashes: Self {
         with { film in
             film.gate?.motion.flicker = 0
-            film.members = members.filter { member in member.offset != Self.place(of: \.gate.flicker) }
+            film.members = members.filter { member in member.part.offset != Self.place(of: \.gate.flicker) }
             film.leaks = leaks.compactMap { leak in leak.light.steady.map { light in Leak(light: light, tint: leak.tint, advance: leak.advance) } }
         }
     }
 
     public func varying(_ member: KeyPath<effect_worn_film, some FieldNumber>, following: Following) -> Self {
         let reach: field_reach = Self.place(of: member) < Self.gateMembers.lowerBound ? .element : following.reach
-        let control = FieldControl(member, following: Following(following.field, lane: following.lane, reach: reach, response: following.response))
-        return with { film in film.members.append(.control(control)) }
+        return with { film in film.members.append(.varying(member, following: following.with { each in each.reach = reach })) }
     }
 
     private var isVisible: Bool { !leaks.isEmpty || camera != nil || print != nil || gate != nil }
@@ -135,7 +134,7 @@ extension WornFilm {
             gate: gate.map { gate in gate.record(on: shown, stoppedBy: stop, at: time) } ?? still, corner: SIMD2(Float(-placed.minX), Float(-placed.minY)), gate_rows: UInt32(starts[3]),
             gate_marked: gate?.marks.strength ?? 0, gated: gate == nil ? 0 : 1, leaks: UInt32(exposed.count))
         let reach = effect_worn_film_reach(record.held)
-        let moves = members.contains { member in Self.gateMembers.contains(member.offset) }
+        let moves = members.contains { member in Self.gateMembers.contains(member.part.offset) }
         let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x), frame.bounds.width), height: min(CGFloat(reach.y), frame.bounds.height))
         return EffectDraw(
             record, members: members, payload: lists.compactMap(\.self).reduce(RecordRows(), +), colors: exposed.map { leak in leak.tint.displayP3(in: frame.context) },

@@ -316,7 +316,10 @@ template <typename Older>
     const float rear = whole > 0.0F && (faces[0].roughness != faces[1].roughness || apart(0) || apart(1)) ? through() : 0.0F;
     const auto face = dielectric_surface(float3(1.0F), mixed_roughness(faces[0].roughness, faces[1].roughness, rear));
     const Dual<2> seen = with<&Dual<2>::slope_covariance>(front, front.slope_covariance * (1.0F - rear) + back.slope_covariance * rear);
-    return held.raised(relief + seen).with<&Surface_state::surface, &Surface_state::constituent>(medium.filling(face, whole), uint(material_solid_constituent_matrix)) >> inclusions;
+    return held.raised(relief + seen)
+               .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::constituent>(
+                   medium.filling(face, whole), pigments.count > 0U ? medium.index() : 1.0F, uint(material_solid_constituent_matrix))
+           >> inclusions;
 }
 
 template <uint Count, typename Body>

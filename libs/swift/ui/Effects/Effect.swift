@@ -122,8 +122,11 @@ public protocol ComputeEffect: Effect {
     var appliesLimit: Bool { get }
 
     func sourceTime(at time: Double) -> Double
+    func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach
     func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
 }
+
+public protocol EffectGroup: Effect { var parts: [any Effect] { get } }
 
 internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in frame: EffectFrame) -> [Range<Double>]? }
 
@@ -145,6 +148,26 @@ extension ComputeEffect {
     public var appliesLimit: Bool { false }
 
     public func sourceTime(at time: Double) -> Double { time }
+
+    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { .whole }
+}
+
+extension EffectGroup {
+    public var drivers: EffectDriver { EffectDriver(parts.map { part in part.drivers }) }
+    public var authoredColors: [EffectColor] { parts.flatMap { part in part.authoredColors } }
+    public var degradesOnReduceTransparency: Bool { parts.contains { part in part.degradesOnReduceTransparency } }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { parts.flatMap { part in part.refusals(in: frame) } }
+}
+
+extension EffectGroup where Self: SurfaceEffect { public var resolvesOverTime: Bool { parts.contains { part in (part as? any SurfaceEffect)?.resolvesOverTime == true } } }
+
+extension EffectGroup where Self: ComputeEffect {
+    public func sourceTime(at time: Double) -> Double { parts.compactMap { part in part as? any ComputeEffect }.sourceTime(at: time) }
+}
+
+extension BidirectionalCollection where Element == any ComputeEffect {
+    fileprivate func sourceTime(at time: Double) -> Double { reversed().reduce(time) { time, effect in effect.sourceTime(at: time) } }
 }
 
 extension SurfaceEffect {
@@ -157,7 +180,7 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
 
 // --- [CHAINS]
 
-@resultBuilder public struct EffectChain: SurfaceEffect {
+@resultBuilder public struct EffectChain: SurfaceEffect, EffectGroup {
     private let entries: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey, occurrence: Int)]
 
     public init(@EffectChain _ build: () -> Self) { self = build() }
@@ -176,14 +199,8 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
     public var withoutFlashes: Self { map { effect in effect.withoutFlashes } }
     public var withoutTransparency: Self { map { effect in effect.withoutTransparency } }
 
-    public var drivers: EffectDriver { EffectDriver(entries.lazy.map(\.effect.drivers)) }
-    public var authoredColors: [EffectColor] { entries.flatMap(\.effect.authoredColors) }
-    public var degradesOnReduceTransparency: Bool { entries.contains(where: \.effect.degradesOnReduceTransparency) }
-    public var resolvesOverTime: Bool { entries.contains(where: \.effect.resolvesOverTime) }
-
+    public var parts: [any Effect] { entries.map { entry in entry.effect } }
     public var steps: [Self] { entries.indices.map { last in Self(entries.prefix(through: last).map { entry in (entry.effect, entry.key) }) } }
-
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { entries.flatMap { entry in entry.effect.refusals(in: frame) } }
 
     private func active(in context: EffectContext, budget: EffectBudget) -> some Sequence<any SurfaceEffect> { entries.lazy.map(\.effect).filter { $0.isEnabled(context: context, budget: budget) } }
 
@@ -238,44 +255,49 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
 
 extension EffectChain: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
-        let parts = DesignParts.of(decoder.userInfo)
-        parts.know(.effects)
-        let stated = try JSONValue(from: decoder)
-        self = .buildArray((stated.list ?? [stated]).map { entry in Self.read(entry, by: parts) })
-    }
-
-    private static func read(_ stated: JSONValue, by parts: DesignParts) -> Self {
-        let effect = stated.effect(by: parts)
-        let shown = effect as? any SurfaceEffect ?? UnreadEffect(stated, for: .refused(.init(.unfit, at: stated["effect"]?.text, stating: "This effect draws into a texture alone, and this chain lies on a view")))
-        return stated["name"].map { name in Self(shown, id: name.text) } ?? .buildExpression(shown)
+        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.effects(decoder.userInfo))
+        self = .buildArray(
+            (stated.list ?? [stated]).map { entry in
+                let effect: any SurfaceEffect = entry.effect(by: parts, else: "draws into a texture alone, and this chain lies on a view") { unread in unread }
+                return entry["name"].map { name in Self(effect, id: name.text) } ?? .buildExpression(effect)
+            })
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let parts = DesignParts.of(encoder.userInfo)
-        parts.know(.effects)
+        let parts = DesignParts.effects(encoder.userInfo)
         try JSONValue.array(entries.map { entry throws(RenderingError) in try entry.effect.statement(named: entry.key.scope.first?.base as? String, by: parts) }).encode(to: encoder)
     }
 }
 
-public struct ImageEffectChain: ComputeEffect {
+public struct ImageEffectChain: ComputeEffect, EffectGroup {
+    private struct Stage: Sendable {
+        let offset: Int
+        let effect: any ComputeEffect
+        let pace: @Sendable (Double) -> Double
+
+        func frame(_ frame: EffectFrame) -> EffectFrame { frame.at(pace(frame.context.time)) }
+
+        func session(_ session: ComputeEffectSession) -> ComputeEffectSession { session.instance(offset).paced(pace) }
+    }
+
     private let effects: [any ComputeEffect]
 
     public init(@ListBuilder<any ComputeEffect> _ effects: () -> [any ComputeEffect]) { self.init(effects()) }
 
     public init(_ effects: [any ComputeEffect]) { self.effects = effects.flatMap { effect in (effect as? Self)?.effects ?? [effect] } }
 
-    public var drivers: EffectDriver { EffectDriver(effects.lazy.map(\.drivers)) }
-    public var authoredColors: [EffectColor] { effects.flatMap(\.authoredColors) }
-    public var degradesOnReduceTransparency: Bool { effects.contains(where: \.degradesOnReduceTransparency) }
+    public var parts: [any Effect] { effects }
     public var withoutFlashes: Self { Self(effects.map { effect in effect.withoutFlashes }) }
     public var withoutTransparency: Self { Self(effects.map { effect in effect.withoutTransparency }) }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { effects.flatMap { effect in effect.refusals(in: frame) } }
+    private func stages(in frame: EffectFrame) -> [Stage] {
+        effects.enumerated().filter { $0.element.isEnabled(context: frame.context, budget: frame.budget) }.map { offset, effect in
+            Stage(offset: offset, effect: effect) { [later = effects.dropFirst(offset + 1)] time in later.sourceTime(at: time) }
+        }
+    }
 
-    public func sourceTime(at time: Double) -> Double { Self.sourceTime(behind: effects, at: time) }
-
-    private static func sourceTime(behind effects: some BidirectionalCollection<any ComputeEffect>, at time: Double) -> Double {
-        effects.reversed().reduce(time) { time, effect in effect.sourceTime(at: time) }
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        try stages(in: frame).map { stage throws(RenderingError) in try stage.effect.reach(in: stage.frame(frame)) }.reduce(PictureWindows.Reach.none, +)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -286,7 +308,7 @@ public struct ImageEffectChain: ComputeEffect {
         _ textures: EffectTextures, encodedAs sourceColor: metal_pixel_encoding, highlights: HighlightMapping? = nil, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) {
         let source = try textures.content()
-        let active = effects.enumerated().filter { $0.element.isEnabled(context: frame.context, budget: frame.budget) }
+        let active = stages(in: frame)
         let finalColor = metal_pixel_encoding(space: frame.context.destination)
         let workingColor = metal_pixel_encoding(space: frame.context.destination.linear)
         let input = sourceColor.stored(in: source.pixelFormat)
@@ -324,13 +346,12 @@ public struct ImageEffectChain: ComputeEffect {
             let firstEffect = prepare ? 1 : 0
             let lastEffect = firstEffect + active.count - 1
             try graph.encode(prepare ? ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)) : [])
-            _ = try active.enumerated().map { index, entry throws(RenderingError) in
+            _ = try active.enumerated().map { index, stage throws(RenderingError) in
                 let step = firstEffect + index
                 let from = step == 0 ? source : links[(step - 1) % count]
                 let to = step == lastEffect && !finish ? textures.destination : links[step % count]
-                let pace = { @Sendable [later = effects.dropFirst(entry.offset + 1)] (time: Double) in Self.sourceTime(behind: later, at: time) }
-                let held = textures.with { held in (held.source, held.destination, held.session) = (from, to, textures.session.instance(entry.offset).paced(pace)) }
-                try graph.encode(entry.element, held, in: working.at(pace(working.context.time)))
+                let held = textures.with { held in (held.source, held.destination, held.session) = (from, to, stage.session(textures.session)) }
+                try graph.encode(stage.effect, held, in: stage.frame(working))
             }
             let completion =
                 finish
@@ -346,36 +367,56 @@ public struct ImageEffectChain: ComputeEffect {
     }
 }
 
+extension ImageEffectChain: SweptEffect {
+    internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
+        let stages = stages(in: frame)
+        let reaches = try stages.map { stage throws(RenderingError) in try stage.effect.reach(in: stage.frame(frame)) }
+        return try zip(stages, reaches.reductions(PictureWindows.Reach.none, +)).map { stage, before throws(RenderingError) in
+            try stage.effect.swept(in: stage.frame(frame)).map { sweep in
+                EffectSweep(reach: before + sweep.reach) { textures, frame, window, graph throws(RenderingError) in
+                    let light = try textures.content()
+                    let picture = try graph.effectTexture(like: light, format: light.pixelFormat.working, label: "Effects.Chain.Swept", usage: [.shaderRead, .shaderWrite, .renderTarget])
+                    let working = frame.with { working in working.context.destination = frame.context.destination.linear }
+                    let pace = { @Sendable (time: Double) in stage.effect.sourceTime(at: stage.pace(time)) }
+                    try Self(Array(effects.prefix(stage.offset))).encode(
+                        textures.with { held in (held.destination, held.session) = (picture, textures.session.paced(pace)) }, encodedAs: metal_pixel_encoding(space: frame.context.destination),
+                        in: working.at(pace(working.context.time)), into: &graph)
+                    try sweep.encode(
+                        textures.with { held in (held.source, held.destination, held.session) = (picture, picture, stage.session(textures.session)) }, stage.frame(working), window, &graph)
+                }
+            }
+        }.flatMap(\.self)
+    }
+}
+
 extension ImageEffectChain: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
-        let parts = DesignParts.of(decoder.userInfo)
-        parts.know(.effects)
-        let stated = try JSONValue(from: decoder)
-        self.init(
-            (stated.list ?? [stated]).map { entry in
-                entry.effect(by: parts) as? any ComputeEffect ?? UnreadEffect(entry, for: .refused(.init(.unfit, at: entry["effect"]?.text, stating: "This effect draws on a view alone, and this chain draws into a texture")))
-            })
+        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.effects(decoder.userInfo))
+        self.init((stated.list ?? [stated]).map { entry in entry.effect(by: parts, else: "draws on a view alone, and this chain draws into a texture") { unread in unread } })
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let parts = DesignParts.of(encoder.userInfo)
-        parts.know(.effects)
+        let parts = DesignParts.effects(encoder.userInfo)
         try JSONValue.array(effects.map { effect throws(RenderingError) in try effect.statement(by: parts) }).encode(to: encoder)
     }
 }
 
-extension EffectChain: ComputeEffect {
-    public func sourceTime(at time: Double) -> Double { ImageEffectChain(entries.compactMap { entry in entry.effect as? any ComputeEffect }).sourceTime(at: time) }
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let drawn = try entries.map { entry throws(RenderingError) -> any ComputeEffect in
-            switch entry.effect as? any ComputeEffect {
-            case let effect?: effect
-            case nil: throw .refused(.init(.unfit, at: String(describing: type(of: entry.effect)), stating: "This effect draws on a view alone, and a texture takes a ComputeEffect"))
-            }
-        }
-        try ImageEffectChain(drawn).encode(textures, in: frame, into: &graph)
+extension EffectChain: ComputeEffect, SweptEffect {
+    private func drawn() throws(RenderingError) -> ImageEffectChain {
+        ImageEffectChain(
+            try entries.map { entry throws(RenderingError) -> any ComputeEffect in
+                switch entry.effect as? any ComputeEffect {
+                case let effect?: effect
+                case nil: throw .refused(.init(.unfit, at: String(describing: type(of: entry.effect)), stating: "This effect draws on a view alone, and a texture takes a ComputeEffect"))
+                }
+            })
     }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try drawn().reach(in: frame) }
+
+    internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] { try drawn().sweeps(in: frame) }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try drawn().encode(textures, in: frame, into: &graph) }
 }
 
 extension PassGraph {
@@ -516,8 +557,12 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { shown(at: frame.context.time).refusals(in: frame) }
 }
 
-extension SurfaceKeyframeEffect: ComputeEffect {
+extension SurfaceKeyframeEffect: ComputeEffect, SweptEffect {
     public func sourceTime(at time: Double) -> Double { shown(at: time).sourceTime(at: time) }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try shown(at: frame.context.time).reach(in: frame) }
+
+    internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] { try shown(at: frame.context.time).sweeps(in: frame) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try graph.encode(shown(at: frame.context.time), textures, in: frame) }
 }

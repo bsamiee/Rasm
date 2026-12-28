@@ -27,7 +27,9 @@ struct Picture {
 
     static auto fitted(const metal::texture2d<float> image, const metal_pixel_encoding stored, const effect_transition_scene& scene, const float2 extent) -> Picture {
         const float2 size = metal::is_null_texture(image) ? extent : float2(texture_extent(image));
-        return {image, stored, scene.frame.surround, fitted_scale(scene.frame.fit, extent, size), scene.frame.mirrored != 0U, scene.frame.window[2] > 0.0F};
+        return {
+            image, stored, scene.frame.surround, float2(picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(size))), scene.frame.mirrored != 0U, scene.frame.window[2] > 0.0F
+        };
     }
 
     auto placed(const float2 uv) const -> float2 { return float2(mirrored ? 1.0F - uv.x : uv.x, uv.y); }

@@ -6,6 +6,8 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/application.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/detachment.h"
+#include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 
@@ -37,6 +39,10 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_drywall {
     material_matrix compound MEANING("Filler over joints and fixings, its spots the pits air left");
     material_joint_coat_rows coats MEANING("Coats of filler from the tape outward, none for an untaped joint");
     material_application sanding MEANING("Passes of the pad that rubbed the filler down, with the scratches it left and the pores it closed");
+    material_shrinkage cracks MEANING("Cracks the filler opened as it dried and the boards moved, farther apart the thicker it lies. Its seams part it along the borders of the boards, and its depth "
+                                      "is how far they reach in, 0 for all the way through");
+    material_detachment loss MEANING("Where the filler lets go of the boards, as in a damp room, and how its broken edge looks");
+    material_blisters blisters MEANING("Places where tape and filler came off the boards and stand proud of them");
     float butt PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Reach of the coats over a butt joint, whose ends have no taper, against a tapered one") USUAL(1.5F, 3.0F);
     float crown PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Further height of the filler over a butt joint, where the tape stands on the paper") USUAL(0.0005F, 0.002F);
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the filler's border") USUAL(0.0F, 0.01F);
@@ -61,7 +67,9 @@ static_assert(sizeof(material_joint_coat) == 16U && alignof(material_joint_coat)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_drywall::operator()(const Surface_state substrate) const -> Surface_state {
-    enum Stream : uint { straying = 1U, loosening = 2U };
+    enum Stream : uint { straying = 1U, loosening = 2U, lifting = 3U };
+
+    constexpr float thinnest = 0x1p-4F;
 
     struct Joint_filler {
         Dual<2> cover MEANING("Share of the board under filler");
@@ -102,14 +110,25 @@ inline auto material_drywall::operator()(const Surface_state substrate) const ->
     const Dual<2> laid = max(joint.cover, spotted);
     const Dual<2> depth = laid * max(max(level - hung.height, heaped), 0.0F);
     const Dual<2> worn = max(hung.surroundings.worn, 0.0F);
-    const Dual<2> cover = worn.value > 0.0F ? laid * shape_coverage(worn - depth) : laid;
     const auto beneath = with<&Surface_surroundings::worn>(hung.surroundings, max(worn - depth, 0.0F));
     const Surface_state papered = face(hung.with<&Surface_state::surroundings>(beneath)).with<&Surface_state::surroundings, &Surface_state::constituent>(hung.surroundings, 0U);
+
+    // --- [FILLER]
+
+    const float usual = fold(Steps<field_rows_limit>(coats.count), boards.edge.depth, [&](const uint index, const float sum) { return sum + coats.first[index].build; });
+    const Dual<2> thicker = depth * safe_div(1.0F, usual);
+    const Dried_layer dry = Dried_layer::of(cracks, papered, at, usual, worn, max(thicker, thinnest));
+    const Layer_remains remains = dry.left(loss, blisters, papered, depth, {.thickness = thicker}, {}, INFINITY, branch(seed, lifting));
+    const bool taken = remains.height.value < depth.value;
+    const Dual<2> cover = laid * (taken ? Layer_section::remaining(remains.height).area : Dual<2>(1.0F)) * (1.0F - loss.bared(remains.gone, depth));
     const auto filled = [&] {
-        const Surface_state filler = compound(hung.with<&Surface_state::height, &Surface_state::coat>(level, level));
-        const Application_sample pad = sanding.laid(at, 0.0F, 0.0F, hung.period);
+        const Dual<2> top = (taken ? level + (remains.height - depth) : level) + dry.lifted(remains);
+        const Surface_state filler = compound(hung.with<&Surface_state::height, &Surface_state::coat>(top, top));
+        const Application_sample pad = sanding.laid(dry.crack.stock, 0.0F, 0.0F, hung.period);
         const auto rubbed = recolored(filler.surface, filler.surface.base.rgb * pad.tone, pad.closed.value);
-        return filler.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::constituent>(rubbed, filler.pores * (1.0F - pad.closed), 1U).raised(pad.rise);
+        const auto sanded = filler.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::constituent, &Surface_state::pieces>(rubbed, filler.pores * (1.0F - pad.closed), 1U, dry.plates)
+                                .raised(pad.rise);
+        return dry.cracked ? mineralized(sanded, dry.shown(remains.crazed), uint2(1U)) : sanded;
     };
     const Surface_state finished = (cover.value > 0.0F ? covered(papered, filled(), cover, 1.0F) : papered)
                                        .raised(taping + (loose ? max(spotted, driven) * pop : spotted * dish - driven * (1.0F - spotted) * sunk))

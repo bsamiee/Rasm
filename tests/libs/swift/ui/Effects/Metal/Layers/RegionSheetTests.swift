@@ -36,9 +36,8 @@ import Testing
     {
         var whole = border
         whole.layer.styles.append(.fill(.clear))
-        let frame = EffectFrame(size: border.frame.size)
-        #expect(border.opening(in: frame) > 0)
-        #expect(whole.opening(in: frame) < 0)
+        #expect(border.opening(in: .idle) > 0)
+        #expect(whole.opening(in: .idle) < 0)
         let (framed, full) = (try await RegionSheet(groups: [border]).drawn(), try await RegionSheet(groups: [whole]).drawn())
         #expect(zip(framed.values, full.values).allSatisfy { left, right in left == right })
     }
