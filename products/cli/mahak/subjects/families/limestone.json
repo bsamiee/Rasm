@@ -119,7 +119,7 @@
                 "stage": "material_dressing",
                 "base": "drafted",
                 "blows": [{ "share": 4.6, "size": 0.025, "least": 1.0, "halvings": 2, "abundance": 0.75, "nesting": 1.0, "depth": 0.16, "spread": 0.6, "easing": 0.8, "stretch": 0.5, "ridge": 0.0002, "seed": 7 }],
-                "margin": { "width": 0.025, "shoulder": 0.012 },
+                "margin": { "width": 0.025, "depth": 0.006, "shoulder": 0.012 },
                 "reference": 0.0,
                 "bruising": 0.6
             },
