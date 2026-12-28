@@ -27,6 +27,7 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/strokes.h"
+#include "graphics/shading/fields/strokes.hxx"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/vectors.hxx"
 #include "graphics/shading/visibility.h"
@@ -212,19 +213,13 @@ auto seated(const viewport_marking& marking) -> Seat {
     return {.plane = marks.frame, .starts = {double{marks.pixel} * density * (corner(entire(marking.whole, marks.camera).camera.lens) - corner(lens))}};
 }
 
-auto repeat_of(const shading_hatch_family& family) -> double {
-    const auto lengths = std::span{family.lengths}.first(std::min(family.dashes, std::uint32_t{shading_hatch_most_dashes}));
-    const auto dashed = std::ranges::fold_left(lengths, 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
-    return family.dashes > 0U ? dashed : double{shading_hatch_pitch(family.marks)} * double{family.spacing};
-}
-
-auto start_of(const shading_hatch_family& family, simd_double2 from, double largest) -> shading_hatch_start {
+auto start_of(const shading_hatch_family& family, double period, simd_double2 from, double largest) -> shading_hatch_start {
     constexpr auto turn = 0x1p32;
     const auto angle = double{family.angle};
     const simd_double2 heading{std::cos(angle), std::sin(angle)};
     const simd_double2 side{-heading.y, heading.x};
     const auto row = double{family.spacing} * largest;
-    const auto run = repeat_of(family) * largest;
+    const auto run = period * largest;
     const auto beside = simd_dot(from, side);
     const auto line = -std::round(beside / row);
     const auto along = simd_dot(from, heading) + (line * largest * double{family.shift});
@@ -248,24 +243,26 @@ auto height_of(const viewport_marking& marking) -> double {
     return marking.visible > 0 ? marking.visible : double{camera.lens.size.y} * away;
 }
 
-auto steps_of(const viewport_marking& marking) -> double {
+auto steps_of(const viewport_marking& marking, std::span<const double> periods) -> double {
     constexpr auto most = 100.0;
     constexpr auto views = 256.0;
     const auto& marks = marking.marks;
     const auto rate = std::log2(double{marks.growth});
     const auto wide = marks.paper == viewport_paper_screen ? 0.0 : views * height_of(marking);
-    const auto bounded = std::ranges::fold_left(borrowed(marking.rows, marks.count), std::min(std::floor(double{marks.steps}), std::floor(most / rate)), [&](double held, const viewport_mark& mark) {
-        const auto period = double{marks.unit} * std::max(double{mark.family.spacing}, repeat_of(mark.family));
-        return period < wide ? std::min(held, std::floor(std::log2(wide / period) / rate)) : held;
-    });
+    const auto bounded =
+        std::ranges::fold_left(std::views::zip(borrowed(marking.rows, marks.count), periods), std::min(std::floor(double{marks.steps}), std::floor(most / rate)), [&](double held, const auto& entry) {
+            const auto& [mark, repeat] = entry;
+            const auto period = double{marks.unit} * std::max(double{mark.family.spacing}, repeat);
+            return period < wide ? std::min(held, std::floor(std::log2(wide / period) / rate)) : held;
+        });
     return marks.least > 0.0F ? bounded : 0.0;
 }
 
-auto curved(Plan& plan, const scheduling_request& request, const viewport_marks& marks, const shading_hatch_family& family, Resource form) -> imaging::Solved_stripes {
+auto curved(Plan& plan, const scheduling_request& request, const viewport_marks& marks, const shading_hatch_family& family, float period, Resource form) -> imaging::Solved_stripes {
     const auto spacing = std::max(1.0F, marks.least / marks.pixel) * family.spacing;
     const imaging_stripes settings{
         .spacing = spacing,
-        .pitch = static_cast<float>(repeat_of(family)) / family.spacing,
+        .pitch = period / family.spacing,
         .angle = family.angle,
         .crowding = {1.0F, 1.0F},
         .middle = 1.0F,
@@ -288,24 +285,29 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
                 return every(entry_within_limits<&viewport_marking::rows>(mark, row),
                     within("rows.sheet", mark.sheet, 0.0, sheets.empty() ? 0.0 : static_cast<double>(sheets.size() - 1U), row),
                     within("rows.family.spacing", mark.family.spacing, least_normal, greatest_finite, row),
-                    within("rows.family.lengths", repeat_of(mark.family), least_normal, greatest_finite, row));
+                    within("rows.family.lengths", shading::Hatch_pattern{mark.family}.period, least_normal, greatest_finite, row));
             });
         })
         .transform([&] {
-            const auto steps = steps_of(marking);
+            const auto periods = rows | std::views::transform([](const viewport_mark& mark) static { return shading::Hatch_pattern{mark.family}.period; }) | std::ranges::to<std::vector>();
+            const auto steps = steps_of(marking, periods);
             const auto largest = std::pow(double{stated.growth}, steps);
             const auto scene = place_of(marking.scene);
             const bool solid = stated.paper == viewport_paper_model || stated.paper == viewport_paper_cut;
             const auto frame = stated.paper == viewport_paper_screen ? seated(marking) : seated(sheets.front(), scene, solid);
             const auto cuts = sheets | std::views::drop(1) | std::views::transform([&](const viewport_sheet& sheet) { return seated(sheet, scene, false); }) | std::ranges::to<std::vector>();
             const auto padding = std::vector<simd_double2>(3U - frame.starts.size());
-            const auto froms = std::views::concat(padding, frame.starts, cuts | std::views::take(viewport_section_most_planes) | std::views::transform(&Seat::starts) | std::views::join);
+            const auto sections = cuts | std::views::take(viewport_section_most_planes);
+            const auto froms = std::views::concat(padding, frame.starts, sections | std::views::transform(&Seat::starts) | std::views::join);
             const auto starts = froms
                                 | std::views::transform([&](simd_double2 from) {
-                                      return rows | std::views::transform([&](const viewport_mark& mark) {
-                                          const auto origin = mark.sheet > 0U ? cuts[mark.sheet - 1U].starts.front() : from;
-                                          return start_of(mark.family, origin / double{stated.unit}, largest);
-                                      }) | std::ranges::to<std::vector>();
+                                      return std::views::zip_transform(
+                                          [&, from](const viewport_mark& mark, double period) {
+                                              const auto origin = mark.sheet > 0U ? cuts[mark.sheet - 1U].starts.front() : from;
+                                              return start_of(mark.family, period, origin / double{stated.unit}, largest);
+                                          },
+                                          rows,
+                                          periods);
                                   })
                                 | std::views::join
                                 | std::ranges::to<std::vector>();
@@ -321,12 +323,13 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
             const auto form = follows ? plan.run({.function = "viewport_bending"}, layer, {.resources = surface, .records = {Record{marks}}}) : Resource::none;
             const auto result = std::ranges::fold_left(std::views::indices(follows ? marks.count : 1U), Resource::none, [&](Resource prior, std::uint32_t index) {
                 const auto& mark = rows[index];
-                const auto ruled = follows && mark.sheet == 0U ? curved(plan, request, marks, mark.family, form) : imaging::Solved_stripes{};
+                const auto period = static_cast<float>(periods[index]);
+                const auto ruled = follows && mark.sheet == 0U ? curved(plan, request, marks, mark.family, period, form) : imaging::Solved_stripes{};
                 const auto last = !follows || index + 1U == marks.count;
                 return plan.run({.function = "viewport_marked", .weight = follows ? 2.0F : 1.0F + static_cast<float>(marks.count)},
                     last ? plan.picture(scheduling_format_any) : layer,
                     {.resources = beside(surface, {tone, ruled.stripes, ruled.waves, prior}),
-                        .records = {Record{marks}, Record{rows}, listed(planes, marks.frame), Record{starts}, Record{index}, Record{static_cast<float>(repeat_of(mark.family))}}});
+                        .records = {Record{marks}, Record{rows}, listed(planes, marks.frame), Record{starts}, Record{index, static_cast<std::uint32_t>(sections.size())}, Record{period}}});
             });
             plan.deliver(viewport_mark_role_picture, result);
             return plan;

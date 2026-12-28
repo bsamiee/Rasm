@@ -54,10 +54,10 @@ inline auto marked(const viewport_marks& marks,
     const metal::texture2d<float, metal::access::read> stripes,
     const metal::texture2d<float, metal::access::read> waves,
     const float2 texel,
-    const uint first,
+    const uint2 indices,
     const float period,
     const float4 under) -> float4 {
-    const bool cut = marks.paper == viewport_paper_cut && surface.identity.cut > 0U;
+    const bool cut = marks.paper == viewport_paper_cut && surface.identity.cut > 0U && surface.identity.cut <= indices.y;
     const viewport_plane sheet = cut ? viewport_plane(cuts[surface.identity.cut - 1U]) : marks.frame;
     const metal::float3x3 frame(float3(sheet.across), float3(sheet.up), sheet.normal());
     const float3 normal = surface.normal * metal::float3x3(float3(marks.frame.across), float3(marks.frame.up), marks.frame.normal());
@@ -73,7 +73,7 @@ inline auto marked(const viewport_marks& marks,
         const metal::float2x2 step = screen ? metal::float2x2(float2(marks.pixel, 0.0F), float2(0.0F, -marks.pixel)) : metal::float2x2(project(steps[0]), project(steps[1]));
         const uint side = cut ? 2U + surface.identity.cut : model ? axis : 2U;
         return fold(Steps<viewport_most_marks>(marks.paper == viewport_paper_surface ? 1U : marks.count), under, [&](const uint offset, const float4 held) {
-            const uint index = first + offset;
+            const uint index = indices.x + offset;
             const constant viewport_mark& mark = rows[index];
             const bool chosen = (mark.material == viewport_every_surface || mark.material == surface.identity.material) && (mark.cut == viewport_every_surface || mark.cut == surface.identity.cut)
                                 && (mark.facing == viewport_facing_any || mark.facing == facing);
@@ -109,7 +109,7 @@ inline auto marked(const viewport_marks& marks,
 
 inline auto faded(const float reach, const float distance) -> float {
     constexpr float start = 0.4F;
-    return metal::isfinite(reach) ? 1.0F - metal::smoothstep(start * reach, reach, distance) : 1.0F;
+    return reach <= 0.0F ? 0.0F : metal::isfinite(reach) ? 1.0F - metal::smoothstep(start * reach, reach, distance) : 1.0F;
 }
 
 }
@@ -126,7 +126,7 @@ inline auto faded(const float reach, const float distance) -> float {
     constant viewport_mark* const rows [[buffer(1)]],
     constant viewport_plane* const cuts [[buffer(2)]],
     constant shading_hatch_start* const starts [[buffer(3)]],
-    const constant uint& first [[buffer(4)]],
+    const constant uint2& indices [[buffer(4)]],
     const constant float& period [[buffer(5)]]) {
     const uint2 pixel = grid_position();
     const viewport_marks marks = settings;
@@ -150,13 +150,13 @@ inline auto faded(const float reach, const float distance) -> float {
     const float dark = metal::is_null_texture(tone) ? 1.0F : darkness();
     const auto drawn = [&] {
         const float4 under = read_or(prior, pixel, premultiply(float4(marks.ground)));
-        const float4 inside = marked(marks, rows, cuts, starts, surface, view.steps(surface), pixel, dark, stripes, waves, 1.0F / float2(texture_extent(output)), first, period, under);
+        const float4 inside = marked(marks, rows, cuts, starts, surface, view.steps(surface), pixel, dark, stripes, waves, 1.0F / float2(texture_extent(output)), indices, period, under);
         const int2 last = int2(surfaces.extent()) - 1;
         const int rim = view.pixels(marks.outline_width, marks.pixel);
         const auto open = [&](const int2 way) { return 1.0F - metal::saturate(surfaces.place(metal::clamp(int2(pixel) + rim * way, int2(0), last)).w); };
         const auto edge = [&] { return metal::max(metal::max(open(int2(1, 0)), open(int2(-1, 0))), metal::max(open(int2(0, 1)), open(int2(0, -1)))); };
         const float4 layer = marks.outline_width > 0.0F && !grounded ? source_over(inside, premultiply(float4(marks.outline), edge())) : inside;
-        return marks.paper == viewport_paper_surface && first + 1U < marks.count ? inside : layer * (surface.coverage * faded(marks.reach, view.distance(surface.position)));
+        return marks.paper == viewport_paper_surface && indices.x + 1U < marks.count ? inside : layer * (surface.coverage * faded(marks.reach, view.distance(surface.position)));
     };
     output.write(surface.coverage > 0.0F && present(dark) ? drawn() : float4(0.0F), pixel);
 }
