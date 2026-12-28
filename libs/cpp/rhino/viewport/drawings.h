@@ -7,6 +7,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -153,8 +154,8 @@ typedef union rhino_preview_data {
 } rhino_preview_data;
 
 typedef struct rhino_preview {
-    const void* _Nullable geometry;
-    const rhino_mesh_parameters* _Nullable mesh_parameters;
+    const ON_Geometry* _Nullable geometry;
+    const ON_MeshParameters* _Nullable mesh_parameters;
     rhino_object object;
     rhino_color color;
     rhino_preview_kind kind;
@@ -168,7 +169,7 @@ typedef struct rhino_preview {
 
 [[gnu::nothrow]] rhino_status rhino_drawing_draw(rhino_session* session, void* pipeline, rhino_handle handle, rhino_region destination);
 
-[[gnu::nothrow]] rhino_status rhino_preview_draw(void* pipeline, const rhino_preview* preview);
+[[gnu::nothrow]] rhino_status rhino_preview_draw(CRhinoDisplayPipeline* pipeline, const rhino_preview* preview);
 
 #pragma clang assume_nonnull end
 

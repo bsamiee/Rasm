@@ -9,7 +9,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Render;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
@@ -51,7 +50,7 @@ internal sealed unsafe class SurfaceShading {
                         face_count = (nuint)row.Reached.Faces.Count,
                         instances_outermost_first = (Guid*)firstOuter + at.Outer,
                         instance_count = (nuint)row.Reached.Placed.Within.Count,
-                        texture_mapping = (void*)ConstPointer(row.Mapping),
+                        texture_mapping = (void*)Native.ConstPointer(row.Mapping),
                         @object = row.Reached.Placed.Object.Id,
                         slot = at.Slot,
                         translucent = row.Translucent,
@@ -78,9 +77,6 @@ internal sealed unsafe class SurfaceShading {
         around.Environment.gain.CopyTo(row.gain_rgb);
         return row;
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern nint ConstPointer(CommonObject value);
 
     // --- [VIEWS]
 
