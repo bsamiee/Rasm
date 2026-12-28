@@ -67,7 +67,7 @@ struct Unevenness {
 // --- [LAWS]
 
 template <typename Value>
-static inline auto tail_mean(const float2 band, const Value value) {
+static inline auto tail_mean(const float2 band, const Value& value) {
     constexpr metal::array<float2, 5> rule{{{0.0469100770F, 0.1184634425F}, {0.2307653449F, 0.2393143352F}, {0.5F, 0.2844444444F}, {0.7692346551F, 0.2393143352F}, {0.9530899230F, 0.1184634425F}}};
     return fold(Steps<5>(), decltype(value(0.0F))(0.0F), [&](const uint index, const auto held) {
         const float at = rule[index].x;
@@ -85,7 +85,7 @@ struct Distribution {
     auto operator()(const float rank) const -> float { return drawn(law, metal::mix(tails.x, tails.y, rank)); }
 
     template <typename Value>
-    auto mean(const Value value) const {
+    auto mean(const Value& value) const {
         return tail_mean(float2(0.0F, 1.0F), [&](const float rank) { return value((*this)(rank)); });
     }
 

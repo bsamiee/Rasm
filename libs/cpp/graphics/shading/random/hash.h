@@ -301,7 +301,7 @@ static inline auto lattice_at(const Point point, const float rate) {
 }
 
 template <int Rank, int Spread = Rank, typename T, typename Step>
-[[gnu::always_inline]] static inline auto neighborhood(const T initial, const Step step) -> T {
+[[gnu::always_inline]] static inline auto neighborhood(const T& initial, const Step& step) -> T {
     constexpr metal::array<uint, 5> stride{{1U, 3U, 9U, 27U, 81U}};
     return fold(Steps<stride[Spread]>(), initial, [&](const uint index, const T& held) __attribute__((always_inline)) {
         return step(held, lanes_of<Lattice<Rank>::lanes, int>([&](const int axis) { return axis < Spread ? int(index / stride[uint(axis)] % 3U) - 1 : 0; }));
@@ -322,7 +322,7 @@ static inline auto trapezoid_cdf(const float level, const float2 widths) -> floa
 // --- [DRAWS]
 
 template <uint Count, typename Weight>
-static inline auto weighted_index(const Steps<Count> choices, const float rank, const float total, const Weight weight) -> uint {
+static inline auto weighted_index(const Steps<Count> choices, const float rank, const float total, const Weight& weight) -> uint {
     struct Cumulative_weight {
         float total_weight;
         uint index;

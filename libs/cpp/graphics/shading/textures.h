@@ -227,12 +227,12 @@ static inline auto inside_extent(const float2 pixel, const uint2 size) -> bool {
 }
 
 template <typename Texture, typename Map = Sample_identity>
-static inline auto fetched(const Texture texture, const int2 index, const Map map = {}) -> float4 {
+static inline auto fetched(const Texture texture, const int2 index, const Map& map = {}) -> float4 {
     return metal::all(index >= 0) ? map(float4(texture.read(uint2(index)))) : float4(0.0F);
 }
 
 template <typename Texture, typename Map = Sample_identity>
-static inline auto texel(const Texture texture, const int2 index, const shading_texture_wrap across, const shading_texture_wrap down, const Map map = {}) -> float4 {
+static inline auto texel(const Texture texture, const int2 index, const shading_texture_wrap across, const shading_texture_wrap down, const Map& map = {}) -> float4 {
     return fetched(texture, int2(wrapped_index(across, index.x, int(texture.get_width())), wrapped_index(down, index.y, int(texture.get_height()))), map);
 }
 
@@ -259,7 +259,7 @@ static inline auto clamped(const metal::texture2d<T, metal::access::read> textur
 }
 
 template <int Columns, int Rows, typename T, metal::access Access>
-[[gnu::always_inline]] static inline auto clamped_pair(const metal::texture2d<T, Access> texture, const int2 at, const int2 offset = int2(0)) -> metal::block_color<metal::vec<T, 4>, Columns, Rows> {
+static inline auto clamped_pair(const metal::texture2d<T, Access> texture, const int2 at, const int2 offset = int2(0)) -> metal::block_color<metal::vec<T, 4>, Columns, Rows> {
     return texture.template block_read<Columns, Rows>(edge_texels, at, offset);
 }
 
@@ -314,7 +314,7 @@ static inline auto ramp_sample(const Table table, const uint first, const uint c
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto tetrahedral(const float3 share, const Read corner) {
+static inline auto tetrahedral(const float3 share, const Read& corner) {
     const float3 rank = float3(share.yzx < share) + float3(share.zxy <= share);
     const float most = metal::max3(share.x, share.y, share.z);
     const float least = metal::min3(share.x, share.y, share.z);
@@ -339,7 +339,7 @@ static inline auto cubic_weight(const T span, const float2 bend) -> T {
 }
 
 template <typename Texture, typename Map = Sample_identity>
-static inline auto bilinear(const Texture texture, const float2 point, const shading_texture_wrap across, const shading_texture_wrap down, const float2 offset = float2(0.0F), const Map map = {})
+static inline auto bilinear(const Texture texture, const float2 point, const shading_texture_wrap across, const shading_texture_wrap down, const float2 offset = float2(0.0F), const Map& map = {})
     -> float4 {
     const int2 size = int2(texture_extent(texture));
     const float3 wrapped = wrapped_point(across, down, point, float2(size), offset);
@@ -360,12 +360,12 @@ static inline auto bilinear(const Texture texture, const float2 point, const sha
 }
 
 template <typename Texture, typename Map = Sample_identity>
-static inline auto bilinear(const Texture texture, const float2 point, const Map map = {}) -> float4 {
+static inline auto bilinear(const Texture texture, const float2 point, const Map& map = {}) -> float4 {
     return bilinear(texture, point, shading_texture_wrap_clamp, shading_texture_wrap_clamp, float2(0.0F), map);
 }
 
 template <typename Map = Sample_identity>
-static inline auto bilinear(const metal::texture2d<float, metal::access::read> texture, const float2 point, const Map map = {}) -> float4 {
+static inline auto bilinear(const metal::texture2d<float, metal::access::read> texture, const float2 point, const Map& map = {}) -> float4 {
     const float2 at = metal::clamp(point, float2(0.5F), float2(texture_extent(texture)) - 0.5F) - 0.5F;
     const float2 base = metal::floor(at);
     const float2 share = at - base;
@@ -397,7 +397,7 @@ static inline auto trilinear(const metal::texture2d<float, metal::access::sample
 }
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto cubic_bspline_taps(const Tap tap, const float2 grid, const bool2 smooth) {
+static inline auto cubic_bspline_taps(const Tap& tap, const float2 grid, const bool2 smooth) {
     const auto along = [&](const int axis) {
         const float whole = metal::floor(grid[axis]);
         const float4 weights = Cubic_bspline{}(grid[axis] - whole)[0];
@@ -427,15 +427,15 @@ static inline auto cubic_bspline_level(const float variance, const float halving
 }
 
 template <typename Texture, typename Weights = Cubic_bspline>
-[[gnu::always_inline]] static inline auto texture_slopes(const Texture texture, const float2 point, const shading_texture_wrap across, const shading_texture_wrap down, const Weights weights = {})
-    -> Texture_slopes {
+static inline auto texture_slopes(const Texture texture, const float2 point, const shading_texture_wrap across, const shading_texture_wrap down, const Weights& weights = {}) -> Texture_slopes {
     const int2 size = int2(texture_extent(texture));
     const float2 grid = point - 0.5F;
     const float2 base = metal::floor(grid);
     const metal::float3x4 x = weights(grid.x - base.x);
     const metal::float3x4 y = weights(grid.y - base.y);
-    const auto reached = [](const shading_texture_wrap wrap, const float first, const int extent, const metal::float3x4 held)
-                             __attribute__((always_inline)) { return metal::select(wrapped_index(wrap, int(first) + int4(-1, 0, 1, 2), extent), int4(-1), held[0] == 0.0F && held[1] == 0.0F); };
+    const auto reached = [](const shading_texture_wrap wrap, const float first, const int extent, const metal::float3x4 held) {
+        return metal::select(wrapped_index(wrap, int(first) + int4(-1, 0, 1, 2), extent), int4(-1), held[0] == 0.0F && held[1] == 0.0F);
+    };
     const int4 columns = reached(across, base.x, size.x, x);
     const int4 rows = reached(down, base.y, size.y, y);
     const auto line = [&](const int row) {
@@ -443,7 +443,7 @@ template <typename Texture, typename Weights = Cubic_bspline>
         return metal::float4x4(tap(columns.x), tap(columns.y), tap(columns.z), tap(columns.w));
     };
     const metal::array<metal::float4x4, 4> taps{{line(rows.x), line(rows.y), line(rows.z), line(rows.w)}};
-    const auto blended = [&](const int order_across, const int order_down) __attribute__((always_inline)) {
+    const auto blended = [&](const int order_across, const int order_down) {
         const float4 held = x[order_across];
         return metal::float4x4(taps[0] * held, taps[1] * held, taps[2] * held, taps[3] * held) * y[order_down];
     };
@@ -451,7 +451,7 @@ template <typename Texture, typename Weights = Cubic_bspline>
 }
 
 template <typename Texture, typename Map = Sample_identity>
-static inline auto sampled(const Texture texture, const float2 point, const Texture_filter filter, const Map map = {}) -> float4 {
+static inline auto sampled(const Texture texture, const float2 point, const Texture_filter filter, const Map& map = {}) -> float4 {
     struct Taps {
         int4 texels;
         float4 weights;
@@ -528,8 +528,8 @@ static inline auto footprint_axes(const metal::float2x2 steps) -> float2 {
 }
 
 template <typename Texture, typename Map = Sample_identity>
-[[gnu::always_inline]] static inline auto anisotropic(
-    const Texture texture, const float2 point, const metal::float2x2 steps, const shading_texture_wrap across, const shading_texture_wrap down, const Map map = {}) -> float4 {
+static inline auto anisotropic(const Texture texture, const float2 point, const metal::float2x2 steps, const shading_texture_wrap across, const shading_texture_wrap down, const Map& map = {})
+    -> float4 {
     constexpr uint most_taps = 8U;
     constexpr float rounding = 1.0F - 8.0F * FLT_EPSILON;
     const float2 axes = footprint_axes(steps);
@@ -545,8 +545,8 @@ template <typename Texture, typename Map = Sample_identity>
 }
 
 template <typename State, typename Step>
-[[gnu::always_inline]] static inline auto fold_footprint(const Footprint footprint, const uint2 source, const State initial, const Step step) -> State {
-    return fold(Steps<Footprint::side * Footprint::side>(footprint.count.x * footprint.count.y), initial, [&](const uint index, const State held) __attribute__((always_inline)) {
+[[gnu::always_inline]] static inline auto fold_footprint(const Footprint footprint, const uint2 source, const State& initial, const Step& step) -> State {
+    return fold(Steps<Footprint::side * Footprint::side>(footprint.count.x * footprint.count.y), initial, [&](const uint index, const State& held) __attribute__((always_inline)) {
         const int2 cell = footprint.first + int2(uint2(index % footprint.count.x, index / footprint.count.x));
         const float2 share = footprint.share(cell);
         const int2 at = footprint.texel(cell);
@@ -555,10 +555,10 @@ template <typename State, typename Step>
 }
 
 template <typename Value, typename Pair>
-[[gnu::always_inline]] static inline auto area_sum(const float2 center, const float2 footprint, const Value none, const Pair pair) -> Value {
+[[gnu::always_inline]] static inline auto area_sum(const float2 center, const float2 footprint, const Value& none, const Pair& pair) -> Value {
     const Footprint covered(center, footprint);
     const uint pairs = (covered.count.x + 1U) / 2U;
-    return fold(Steps<Footprint::side * Footprint::side / 2U>(pairs * covered.count.y), none, [&](const uint index, const Value held) __attribute__((always_inline)) {
+    return fold(Steps<Footprint::side * Footprint::side / 2U>(pairs * covered.count.y), none, [&](const uint index, const Value& held) __attribute__((always_inline)) {
         const int2 cell = covered.first + int2(int(2U * (index % pairs)), int(index / pairs));
         const float2 share = covered.share(cell);
         const int2 at(int(metal::rint(float(cell.x + 1) * covered.pitch.x)) - 1, covered.texel(cell).y);
