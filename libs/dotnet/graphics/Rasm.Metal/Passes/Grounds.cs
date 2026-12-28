@@ -14,7 +14,7 @@ namespace Rasm.Metal.Passes;
 internal static class Grounds {
     internal static PlannedOperation Stated(ProceduralField.GroundWeather weather)
         => PlannedOperation.Of(nameof(NativeMethods.effect_ground_weather_plan), Settled(weather), effect_ground_weather_role.picture, [
-            (effect_ground_weather_role.scene, weather.Scene), (effect_ground_weather_role.depth, weather.Depth), (effect_ground_weather_role.cover, weather.Cover), (effect_ground_weather_role.sunlight, weather.Sunlight), (effect_ground_weather_role.shelter, weather.Shelter.Map(static above => above.Depth)),
+            (effect_ground_weather_role.scene, weather.Scene), (effect_ground_weather_role.depth, weather.Depth), (effect_ground_weather_role.cover, weather.Cover), (effect_ground_weather_role.sunlight, weather.SunlightShare), (effect_ground_weather_role.shelter, weather.Shelter.Map(static above => above.Depth)),
             (effect_ground_weather_role.whole, PictureCopies.WithMipmaps(weather.Whole)), (effect_ground_weather_role.whole_depth, weather.WholeDepth),
             .. weather.Surroundings.Map(static around => (effect_ground_weather_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
         ]);

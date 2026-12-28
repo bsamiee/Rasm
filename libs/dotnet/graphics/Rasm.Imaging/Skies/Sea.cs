@@ -65,7 +65,7 @@ public sealed record Sea : IEffect<Sea> {
 
     private Fin<ProceduralField.Sea> Drawn(Picture input, EffectContext context, (Option<Picture> Light, Option<Picture> Depth) whole)
         => (context.View, Waves.Traverse(number => context.Supply.Seas.At(number - 1).ToFin(Fault.Of(ImagingReason.Missing, (nameof(Waves), number)))).As()).Apply((camera, relief) => new ProceduralField.Sea(this, input.Converted(context.Encoding, s_light), camera) {
-            Depth = context.Guide(PlaneRole.Depth), Sunlight = context.Above.Map(sky => context.Sunlight(sky, Level)), Relief = relief, Surroundings = context.Surroundings, Window = context.Window,
+            Depth = context.Guide(PlaneRole.Depth), SunlightShare = context.Above.Map(sky => context.Sunlight(sky, Level)), Relief = relief, Surroundings = context.Surroundings, Window = context.Window,
             Whole = whole.Light, WholeDepth = whole.Depth,
         }).As();
 

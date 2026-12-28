@@ -15,7 +15,7 @@ internal static class Waters {
 
     internal static PlannedOperation Stated(ProceduralField.Sea sea)
         => PlannedOperation.Of(nameof(Planners.effect_water_plan), pins => Scene(sea, pins), effect_water_role.picture, [
-            (effect_water_role.scene, sea.Scene), (effect_water_role.depth, sea.Depth), (effect_water_role.sunlight, sea.Sunlight), (effect_water_role.whole, PictureCopies.WithMipmaps(sea.Whole)), (effect_water_role.whole_depth, sea.WholeDepth),
+            (effect_water_role.scene, sea.Scene), (effect_water_role.depth, sea.Depth), (effect_water_role.sunlight, sea.SunlightShare), (effect_water_role.whole, PictureCopies.WithMipmaps(sea.Whole)), (effect_water_role.whole_depth, sea.WholeDepth),
             .. Seq(
                 (Role: effect_water_role.waves, Volume: sea.Relief.Map(static relief => relief.Waves)), (effect_water_role.foam, sea.Relief.Bind(static relief => relief.Foam).Map(static foam => foam.Ages)),
                 (effect_water_role.ripples, sea.Relief.Bind(static relief => relief.Ripples).Map(static ripples => ripples.Heights.Cells)),

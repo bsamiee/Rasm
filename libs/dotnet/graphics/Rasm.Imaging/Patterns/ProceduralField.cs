@@ -79,7 +79,7 @@ public closed record ProceduralField {
         public Option<Picture> Galaxy { get; init; }
         [Description("Share of the electrons of an aurora over its current, in red")] public Option<Picture> Electrons { get; init; }
         [Description("Share of their energy there, in red")] public Option<Picture> Energy { get; init; }
-        public Seq<VolumeGrid> Volumes { get; init; }
+        public Seq<VolumeGrid> CloudGrids { get; init; }
     }
 
     [Description("Share of the light of the strongest sun or moon of a sky that its clouds let through to each surface, and to open water or ground at a height")]
@@ -202,7 +202,7 @@ public closed record ProceduralField {
     [Description("A scene with water in it. Linear Rec.709")]
     public sealed record Sea(Skies.Sea Settings, Picture Scene, Camera Camera) : ProceduralField {
         public Option<Picture> Depth { get; init; }
-        [Description("Share of the light of its sun and moon that reaches each pixel, in red")] public Option<Picture> Sunlight { get; init; }
+        [Description("Share of the light of its sun and moon that reaches each pixel, in red")] public Option<Picture> SunlightShare { get; init; }
         [Description("The waves, their foam and what else rides on them")] public Option<SeaRelief> Relief { get; init; }
         [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
@@ -214,7 +214,7 @@ public closed record ProceduralField {
     public sealed record GroundWeather(Skies.GroundWeather Settings, Picture Scene, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
         public Option<Picture> Depth { get; init; }
         [Description("Share of the weather each place takes, in red")] public Option<Picture> Cover { get; init; }
-        [Description("Share of the light of its sun that reaches each pixel, in red")] public Option<Picture> Sunlight { get; init; }
+        [Description("Share of the light of its sun that reaches each pixel, in red")] public Option<Picture> SunlightShare { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Light of that larger picture at any size. Without it wet ground mirrors this part alone")] public Option<Picture> Whole { get; init; }
         [Description("Meters to the first thing that stands in the way of the fall, with the camera that looks along it")] public Option<(Camera Camera, Picture Depth)> Shelter { get; init; }
