@@ -318,10 +318,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
     }
 
     [Description("How these commands end, asked before they are committed or after. A buffer nobody commits is closed once Metal frees it")]
-    internal static Task<Fin<Unit>> EndAsync(IMTLCommandBuffer command) {
-        return command switch {
+    internal static Task<Fin<Unit>> EndAsync(IMTLCommandBuffer command)
+        => command switch {
             CommandStream stream => stream._completion.Task,
-            { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } => FollowedAsync(),
+            { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } => Observed(command).Task,
             { Status: MTLCommandBufferStatus.Completed or MTLCommandBufferStatus.Error } => Task.FromResult(Outcome(command)),
             _ => Task.Run(() => {
                 using NSAutoreleasePool pool = new();
@@ -330,11 +330,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
             }, CancellationToken.None),
         };
 
-        Task<Fin<Unit>> FollowedAsync() {
-            TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            ignore(WorkEnd.Follow(command, done => _ = completion.TrySetResult(Try.lift(() => done.ToFin(Errors.Closed).Bind(Outcome)).Run())));
-            return completion.Task;
-        }
+    private static TaskCompletionSource<Fin<Unit>> Observed(IMTLCommandBuffer command) {
+        TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ignore(WorkEnd.Follow(command, done => _ = completion.TrySetResult(Try.lift(() => done.ToFin(Errors.Closed).Bind(Outcome)).Run())));
+        return completion;
     }
 
     internal static Fin<Unit> Outcome(IMTLCommandBuffer buffer)
@@ -358,8 +357,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
         using NSAutoreleasePool pool = new();
         ignore(Fault.Unless(Purpose is CommandPurpose.Own, MetalReason.Unsupported, Purpose).ThrowIfFail());
         IMTLCommandBuffer segment = Settled().RootCommandBuffer;
-        _segments.Add((segment, EndAsync(segment)));
+        TaskCompletionSource<Fin<Unit>> completion = Observed(segment);
         ignore(_queue.Commit(segment, _work, _added, Pace, Following(base.CommitAndContinue), _cancellation));
+        _segments.Add((segment, completion.Task));
         (_work, _seconds, _added) = ([], 0d, 0d);
     }
 
