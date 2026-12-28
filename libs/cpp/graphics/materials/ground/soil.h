@@ -40,14 +40,14 @@ inline auto material_soil::operator()(const Surface_state substrate) const -> Su
     };
     const auto sample_surface_crazing = [&](const Surface_state ground, const Bedding bedding) {
         const auto crazed = [&] {
-            const Fractured found = fractures(crazing, ground.stock, surface_dryness, 0.0F, ground.pieces);
+            const Fractured found = fractures(crazing, ground, surface_dryness);
             return fractured(crazing, found, ground, [&](const Surface_state skin) { return sample_soil(skin, bedding.moved(found)); }, surface_dryness);
         };
         return crazing.network.aperture * surface_dryness.value > 0.0F && crazing.network.active() ? crazed() : sample_soil(ground, bedding);
     };
     const Bedding bed_plane{at.normal()};
     const auto sample_shrinkage_cracks = [&] {
-        const Fractured found = fractures(shrinkage, at, shrinkage_weight, 0.0F, substrate.pieces);
+        const Fractured found = fractures(shrinkage, substrate, shrinkage_weight);
         return fractured(shrinkage, found, substrate, [&](const Surface_state plate) { return sample_surface_crazing(plate, bed_plane.moved(found)); }, shrinkage_weight);
     };
     return shrinkage.network.aperture * shrinkage_weight.value > 0.0F && shrinkage.network.active() ? sample_shrinkage_cracks() : sample_surface_crazing(substrate, bed_plane);

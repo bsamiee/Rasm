@@ -11,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum Print_limit { print_limit_plates = 8U, print_limit_reach = 4U, print_limit_footprint = 16U } Print_limit;
+typedef enum Print_limit { print_limit_reach = 4U, print_limit_footprint = 16U } Print_limit;
 
 typedef enum Diffusion_tile {
     diffusion_tile_rows = 32U,

@@ -184,21 +184,27 @@ internal static class ProceduralKernels {
                     source = source, frame = noise.Frame, seed = noise.Seed.Parameters(), fourth_coordinate = noise.FourthCoordinate,
                 }).Called(noise, taps: source.Units))),
             ProceduralField.STMap stMap => WarpMaps.Encode(stMap, generated.Extent),
-            ProceduralField.CloudLayer layer =>
+            ProceduralField.DensityLayer layer =>
                 from noise in layer.Source.Parameters(layer.Time)
                 from bend in layer.Warp is 0f ? default(metal_noise_source_parameters) : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time)
                 let vortex = layer.Vortex.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) })
-                select (Work)Dispatch(
-                    bind => new Cloud_picture {
+                select (Work)new Work.Kernel(Parameters.Of(bind => new density_picture {
+                    paint = new density_transfer {
                         colors = bind(ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer)),
                         glow = layer.Glow.Map(ramp => bind(ColorKernels.Table(ramp.Samples.AsSpan(), layer.Encoding.Transfer))).IfNone(default(metal_table_texture)),
-                        noise = noise, bend = bend, frame = layer.Frame, seed = layer.Seed.Parameters(), bend_reach = layer.Warp,
+                        extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, toward = new Vector3(layer.Lighting, 0f), shadow = layer.Shadow,
+                        lit = layer.Lit, risen = layer.Risen, level = layer.Level,
+                    },
+                    cover = new metal_varying_parameters { value = 1f, least = 1f },
+                    matter = new noise_density {
+                        noise = noise, bend = bend, seed = layer.Seed.Parameters(), bend_reach = layer.Warp,
                         vortex_radius = vortex.Radius, vortex_twist = (float)vortex.Twist.Revolutions, vortex_tunnel = vortex.Tunnel, vortex_turns = vortex.Turns(layer.Time),
                         vortex_arms = (uint)vortex.Arms,
-                        envelope = layer.Envelope.Map(static envelope => Vector2.One / new Vector2(envelope.Width, envelope.Height)).IfNone(Vector2.Zero),
-                        contrast = layer.Contrast, extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, cover = new metal_varying_parameters { value = 1f, least = 1f }, toward_light = layer.Lighting, shadow = layer.Shadow, bank = layer.Bank,
+                        envelope = layer.Envelope.Map(static envelope => new Vector3(Vector2.One / new Vector2(envelope.Width, envelope.Height), 0f)).IfNone(Vector3.Zero),
+                        contrast = layer.Contrast, bank = layer.Bank,
                     },
-                    [], taps: 2L * noise.Units + (layer.Warp is 0f ? 0L : 6L * bend.Units)),
+                    frame = layer.Frame,
+                }).Called("imaging_density", 2L * noise.Units + (layer.Warp is 0f ? 0L : 6L * bend.Units))),
             ProceduralField.Flame { Shape: var shape } flame => Dispatch(
                 bind => new Flame {
                     glow = bind(ColorKernels.Table(flame.Glow.Samples.AsSpan(), flame.Encoding.Transfer)), frame = flame.Frame, seed = flame.Seed.Parameters(),
@@ -246,7 +252,8 @@ internal static class ProceduralKernels {
                     frame = bolt.Frame, gain = Gain(bolt.Glow),
                     reach = bolt.GlowReach,
                 }, [new PixelPass.Kernel(new PixelKernel<Bolt_path>(bolt.Parameters()), [], paths)], taps: (long)paths.Width * paths.Height),
-            ProceduralField.DamagedSignal signal => Dispatch(bind => signal.Parameters(Scattering(signal.Blocks, bind)), [signal.Codes], taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear),
+            ProceduralField.DamagedSignal signal => new Work.Kernel(
+                Parameters.Of(bind => signal.Parameters(Scattering(signal.Blocks, plane => bind(plane)))).Called("imaging_glitch", taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear), [signal.Codes]),
             ProceduralField.VideoReception video => Received(video, generated.Extent),
             ProceduralField.DisplayResponse cells => Kernel(Media(cells.Response, "display_respond", 256L), [cells.Picture, .. cells.Prior.ToSeq()]),
             ProceduralField.DisplayFace display => Displayed(display, generated.Extent),

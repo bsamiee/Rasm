@@ -109,7 +109,7 @@ inline auto material_ground::under(const Rock_place& at, const Flecks flecks) co
     const material_constituent rock = clarity > 0.0F ? translucent() : skin;
     const auto granular = [&] {
         const Grain_sample lump = grain(undeformed(foliation, at.stock), branch(seed, crystals));
-        return at.above.over(grained(grain, lump, rock), 1.0F, face.rise + lump.relief());
+        return at.above.over(grained(grain, lump, rock), 1.0F, face.rise + lump.relief(), 1.0F, lump.edge, grain.size);
     };
     return grain.size > 0.0F ? granular() : at.above.over(rock, 1.0F, face.rise);
 }
@@ -182,8 +182,9 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
             return kind.share > 0.0F ? fleck.over(kind.body, kind.cover(below), kind.body.relief, kind.opacity) : fleck;
         });
     };
-    const auto [rock, vein] = veined(motions, veins, sawn, [&](const Rock_place& at) { return ground.under(at, flecked); });
-    return rock.laid(sawn, uint(vein > 0.5F));
+    const Rock_place at = veined(motions, veins, sawn);
+    const Overlay whole = at.above.open() ? ground.under(at, flecked) : at.above;
+    return whole.laid(sawn, uint(at.above.transmittance < 0.5F));
 }
 
 #endif

@@ -673,7 +673,7 @@ inline auto material_banded_stone::operator()(const Surface_state held) const ->
     const Surface_state sawn = slabs(held);
     const Stone_tool abrasive = Stone_tool::on(finish, sawn);
     const bool cracked = cracks.network.active();
-    const Fractured found = cracked ? fractures(cracks, sawn.stock, 1.0F, 0.0F, sawn.pieces) : Fractured{};
+    const Fractured found = cracked ? fractures(cracks, sawn) : Fractured{};
     const auto older = [&] { return cracks.parted(sawn, found); };
     const Banded_section section = rock.sectioned(cracked ? older() : sawn, 1.0F - filling.opacity, abrasive);
     const Filled vein = cracked ? filled(cracks, found) : Filled{};

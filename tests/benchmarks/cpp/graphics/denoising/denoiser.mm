@@ -38,6 +38,7 @@
 #include "bench/metric.hpp"
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "graphics/denoising/interface_digest.h"
 #include "metal/buffer.hpp"
 #include "metal/compute.hpp"
@@ -276,7 +277,7 @@ auto scene_of(id<MTLDevice> _Nonnull device, Extent extent, Fixture_spec spec) -
     constexpr std::array guides{&Surface::albedo, &Surface::normal};
     const auto guide_count = spec.guided ? guides.size() : 0UZ;
     const auto plane_count = 1UZ + alternating_frames + guide_count;
-    return test::metal::collected(std::views::indices(plane_count), [device, plane_bytes](std::size_t) -> std::expected<id<MTLBuffer>, std::string> {
+    return data::outcomes::traverse(std::views::indices(plane_count), [device, plane_bytes](std::size_t) -> std::expected<id<MTLBuffer>, std::string> {
         const id<MTLBuffer> plane = [device newBufferWithLength:plane_bytes options:MTLResourceStorageModeShared];
         return plane != nil && buffer_span<const std::byte>(plane).size() == plane_bytes ? std::expected<id<MTLBuffer>, std::string>{plane}
                                                                                          : std::unexpected{std::string{"Cannot allocate shared HDR and AOV buffers"}};
@@ -392,7 +393,7 @@ auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std:
                     return denoised_of(fixture.scene, frame);
                 });
             };
-            return test::metal::collected(fixture.scene.frames, sample).and_then([&](std::vector<Denoised> samples) -> std::expected<Fixture, std::string> {
+            return data::outcomes::traverse(fixture.scene.frames, sample).and_then([&](std::vector<Denoised> samples) -> std::expected<Fixture, std::string> {
                 const auto digests = samples | std::views::transform(&Denoised::digest);
                 const bool distinct = std::ranges::adjacent_find(digests) == digests.end() && digests.front() != digests.back();
                 fixture.expected = std::move(samples);

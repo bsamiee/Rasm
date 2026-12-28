@@ -1,11 +1,11 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/application.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/primitives.h"
-#include "strokes.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/weathering/handling.h"
@@ -82,7 +82,7 @@ typedef struct material_loss {
 
 typedef struct ROLE(finish, 0.2F) material_coating {
     material_film film;
-    material_strokes strokes;
+    material_application strokes;
     material_runs runs;
     material_fractures cracks;
     uint32_t seed MEANING("Draw of the film");
@@ -431,7 +431,7 @@ inline auto material_coating::applied(const Surface_state bare, const Dual<2> le
     const Dual<2> blur = crack.stock.footprint(crack.bend);
     const auto uneven_places = [&] { return unit_fields(crack.stock, film.reach, spread_hurst, branch(seed, 1U)); };
     const Unit_fields places = film.unevenness * film.reach > 0.0F ? uneven_places() : Unit_fields{.field = {.seen = 0.0F}};
-    const Stroke_sample hand = strokes.laid(crack.stock, film.leveling);
+    const Application_sample hand = strokes.laid(crack.stock, film.leveling, 0.0F, bare.period);
     const Dual<2> fill = leveled.without_unresolved_variance() - bare.coat.without_unresolved_variance();
     const Dual<2> laid = fill + sample_film_thickness(coat.film, bare, places, blur, branch(seed, 6U)) * hand.load * film.thickness + hand.rise
                          + (runs.share * runs.rise * runs.width * runs.spacing > 0.0F ? runs(crack.stock, branch(seed, 2U)) : Dual<2>());

@@ -259,7 +259,7 @@ internal sealed class PictureGraph {
                     Some<PixelPass>(new PixelPass.Warped(warped.Input, samples) { Share = warped.Share, Weight = warped.Weight, Before = before })).IfNone(warped)),
             },
             PixelPass.Placed placed => WarpMaps.Encode(placed).Bind(dispatch => Lower(placed, new Work.Kernel(dispatch, [placed.Input]))),
-            PixelPass.Generated { Field: ProceduralField.CloudLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
+            PixelPass.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
                 Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),
             PixelPass.Generated { Field: ProceduralField.Bolt bolt } generated => Sampled(generated, frame => bolt with { Frame = frame * bolt.Frame }),

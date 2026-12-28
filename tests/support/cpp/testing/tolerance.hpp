@@ -7,7 +7,7 @@
 
 namespace test {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Tolerance {
     double absolute{};
@@ -15,10 +15,10 @@ struct Tolerance {
 
     template <std::floating_point Actual, std::floating_point Expected>
     auto operator()(Actual actual, Expected expected) const -> bool {
-        const auto measured = static_cast<double>(actual);
         const auto reference = static_cast<double>(expected);
-        return std::isfinite(measured) && std::isfinite(reference) && std::isfinite(absolute) && absolute >= 0.0 && relative >= 0.0 && relative < 1.0
-               && (Catch::Matchers::WithinAbs(reference, absolute).match(measured) || Catch::Matchers::WithinRel(reference, relative).match(measured));
+        const auto margin = Catch::Matchers::WithinAbs(reference, absolute);
+        const auto ratio = Catch::Matchers::WithinRel(reference, relative);
+        return std::isfinite(actual) && std::isfinite(expected) && (margin || ratio).match(static_cast<double>(actual));
     }
 };
 

@@ -1,3 +1,4 @@
+#include "application.h"
 #include "flow.h"
 #include "fractures.h"
 #include "graphics/materials/program.h"
@@ -7,6 +8,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+MATERIAL_STAGE(material_application);
 MATERIAL_STAGE(material_flow);
 MATERIAL_STAGE(material_fractures);
 MATERIAL_STAGE(material_nap);

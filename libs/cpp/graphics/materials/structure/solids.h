@@ -337,7 +337,7 @@ inline auto material_clefts::over(const Surface_state held, const material_mediu
     const auto cracked = [&] {
         const float ragged = fraying / farthest_deviation;
         const float reach = depth * (1.0F + fraying);
-        const Fracture_frame frame = framed(cracks, held.stock, reach, 0.0F, 1.0F, held.pieces);
+        const Fracture_frame frame = framed(cracks, held, reach);
         const float3 pole = held.stock.normal();
         const Fractured sound{.edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap};
         const auto veiled = [&](const Fracture_approach near, const auto resolved, const float radius, const Veiled before) {
@@ -373,7 +373,7 @@ inline auto material_clefts::over(const Surface_state held, const material_mediu
     const auto exposed = [&] {
         const auto& filling = cracks.filling;
         const bool treated = filling.body.stated() || filling.core.stated() || filling.margin.stated() || filling.alteration_strength * filling.alteration_reach > 0.0F
-                             || cracks.motion.curl * cracks.motion.curl_reach > 0.0F;
+                             || cracks.motion.curl * cracks.motion.curl_reach != 0.0F;
         const auto sealed = [&] { return mineralized(body, filled(cracks, split.face), uint2(material_solid_constituent_crack)); };
         return grown_over(apply_inclusion_optics(treated ? sealed() : body, split.seen, material_solid_constituent_crack), split.cut * -groove);
     };

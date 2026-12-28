@@ -1,3 +1,4 @@
+using System.Numerics;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
@@ -21,12 +22,10 @@ internal static class Contours {
                 ImagingReason.Range, (lines.Width, lines.Threshold, lines.Floor, lines.WidthByStrength)))
             from line in target.Scope.Image(ColorKernels.Lit(lines.Line))
             from under in lines.Underlay.Match(Some: target.Read, None: () => target.Scope.Image(ColorKernels.Lit(lines.Under)))
-            from seeds in target.Scope.Scratch(target.Extent, format: Labels)
-            from marked in target.Scope.Dispatch(new Flood_seeds { threshold = lines.Threshold, first = 0b0111 }, seeds, [target.Source])
-            from labels in Flood(target, seeds, 0.5f * lines.Width.Magnitude + 0.5f)
+            from sites in Sites(target, target.Source, new imaging_distance_transform { threshold = lines.Threshold, first = 0b0111 })
             from strength in lines.Strength.Traverse(target.Scope.Image).As()
             from drawn in target.Dispatch(Parameters.Of(bind => lines.Parameters(lines.Width.Parameters(plane => bind(plane)))).Called(lines),
-                [labels, strength.IfNone(target.Source), line, under])
+                [sites, strength.IfNone(target.Source), line, under])
             select drawn).Bracket();
 
     internal static IO<Unit> Outline(Target target, ImageFilter.Outlines outlines)
@@ -60,15 +59,10 @@ internal static class Contours {
            from claims in target.Scratch
            from claimed in target.Scope.Dispatch(new Outline_claim { first = state.IsNone.Flag }, claims, [marks, state.Map(static previous => previous.Claims).IfNone(marks)])
            from freed in IO.lift(marks.Free)
-           from seeds in target.Scope.Scratch(target.Extent, format: Labels)
-           from seeded in target.Scope.Dispatch(new Flood_seeds { first = 0b0001, second = 0b0010 }, seeds, [claims])
-           let reach = stroke.Width.Taper.IsSome
-               ? float.PositiveInfinity
-               : 0.5f * (1f + float.Abs(stroke.Alignment)) * stroke.Width.Pixels.Magnitude + stroke.Wobble + 1f
-           from labels in Flood(target, seeds, reach)
+           from sites in Sites(target, claims, new imaging_distance_transform { first = 0b0001, second = 0b0010 })
            from light in target.Scope.Image(ColorKernels.Lit(stroke.Color))
            from taper in stroke.Width.Taper.Traverse(near => target.Scope.Image(near.Taper)).As()
-           from layer in target.Scope.Chain(target.Extent, labels, (read, write) =>
+           from layer in target.Scope.Chain(target.Extent, sites, (read, write) =>
                target.Scope.Dispatch(
                    Parameters.Of(bind => stroke.Width.World.Fold(
                        new Outlines_parameters {
@@ -99,11 +93,18 @@ internal static class Contours {
            from freed in IO.lift(() => prior.Iter(static image => image.Free()))
            select Some(marked);
 
-    internal static IO<MPSTemporaryImage> Flood(Target target, MPSTemporaryImage seeds, float reach) {
-        int limit = (int)float.Min(float.Ceiling(reach), int.Max(target.Extent.Width, target.Extent.Height));
-        int levels = 32 - int.LeadingZeroCount(int.Max(0, limit - 1));
-        Seq<int> steps = levels is 0 ? [] : toSeq(Range(0, levels)).Rev().Map(static power => 1 << power).Add(1);
-        return steps.FoldM(seeds, (prior, step) =>
-            target.Scope.Chain(target.Extent, prior, (read, write) => target.Scope.Dispatch(new Jump_flood { step = step }, write, [read]), Labels));
+    internal static IO<MPSTemporaryImage> Sites(Target target, MPSImage mask, imaging_distance_transform sought) {
+        imaging_distance_transform transform = sought with { across = metal_wrap_mode_code.clamp, down = metal_wrap_mode_code.clamp, texel_size = Vector2.One };
+        (int width, int height) = (target.Extent.Width, target.Extent.Height);
+        return from valid in IO.lift(Fault.Unless(int.Max(width, height) <= short.MaxValue, ImagingReason.Range, target.Extent))
+               from storage in target.Scope.Rented((nuint)DistanceTypes.imaging_distance_bytes(transform, (uint)width, (uint)height))
+               from swept in Threads(storage, "imaging_distance_rows", mask, height, (int)DistanceTypes.imaging_distance_sets(transform), 2L * width)
+               from crossed in Threads(storage, "imaging_distance_columns", mask, width, (int)DistanceTypes.imaging_distance_sets(transform), 3L * height)
+               from sites in target.Scope.Scratch(target.Extent, format: Labels)
+               from labeled in Threads(storage, "imaging_distance_sites", sites, width, height, 2L)
+               select sites;
+
+        IO<Unit> Threads(IMTLBuffer storage, string kernel, MPSImage image, int columns, int rows, long steps)
+            => MetalRenderer.Threads(target.Scope.Stream, kernel, new MTLSize(columns, rows, 1), steps, transform, 1, [(storage, 0u)], Some(image.Texture));
     }
 }

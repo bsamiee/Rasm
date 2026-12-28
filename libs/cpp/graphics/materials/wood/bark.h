@@ -296,7 +296,7 @@ inline auto material_bark::operator()(const Surface_state held) const -> Surface
 
     const Surface_state bed = held.with<&Surface_state::stock>(crack.stock);
     const material_spots pores = with<&material_spots::running>(lenticels, (1.0F + lenticels.running) * girth.stretched() - 1.0F);
-    const Surface_state face = pores.settled(skin.formed(bed, bed.wear, 1.0F, crack.bend), 1.0F - rings.gathering * (1.0F - ring));
+    const Surface_state face = pores.settled(skin.formed(bed, {.bend = crack.bend}).surface(), 1.0F - rings.gathering * (1.0F - ring));
     const Dual<2> bare = 1.0F - (1.0F - open) * (1.0F - scale.broken) * (1.0F - scar.cover) * (1.0F - ring * rings.torn);
     const float pulled = string.coverage() * unit_draws(uint2(string.element)).x;
     const float2 recent = metal::mix(scale.recent, float2(1.0F, 0.0F), pulled) * (1.0F - open.value);
@@ -306,7 +306,7 @@ inline auto material_bark::operator()(const Surface_state held) const -> Surface
         return with<&metal_surface_properties::base, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
             surface, float4(kubelka_munk_reflectance(absorbed, float3(1.0F)), 1.0F), roughness, roughness);
     };
-    const auto since = [&](const material_tone tone) { return kubelka_munk_ratio(float3(tone.color)) - kubelka_munk_ratio(float3(skin.color)); };
+    const auto since = [&](const material_tone tone) { return kubelka_munk_ratio(float3(tone.color)) - kubelka_munk_ratio(float3(skin.body.color)); };
     const float greened = fourth_mean(face.surface.roughness, turned.roughness, safe_div(recent.y, 1.0F - recent.x));
     const auto weathered = toned(face.surface, recent.x * since(fresh) + recent.y * since(turned), fourth_mean(greened, fresh.roughness, recent.x));
     const Surface_state sound = face.with<&Surface_state::surface, &Surface_state::constituent>(roughened(weathered, string.spread, crack.stock), uint(material_bark_part_scale));

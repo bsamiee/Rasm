@@ -44,4 +44,10 @@ static inline auto row_drawn(const Rows rows, const Rank rank) -> uint {
     return fold(Steps<field_rows_limit>(rows.count), Nearest{INFINITY, 0U}, sooner).index;
 }
 
+template <auto Name, typename Rows>
+static inline auto row_named(const Rows rows, const uint name) -> uint {
+    const Steps<field_rows_limit> entries(rows.count);
+    return fold(entries, 0U, [](const uint, const uint held) { return held + 1U; }, [&](const uint held) { return rows.first[held].*Name != name; });
+}
+
 #endif

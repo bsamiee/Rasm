@@ -1,12 +1,11 @@
 #include <metal_stdlib>
 
 #include "color/views.h"
+#include "graphics/effects/imaging/film.h"
 #include "graphics/effects/media.h"
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/film/damage.h"
-#include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/painting/mosaics.h"
-#include "graphics/imaging/print/spot_colors.h"
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
@@ -44,12 +43,6 @@ static inline auto media_extent(const Site at) -> uint2 { return uint2(metal::ma
 static inline auto media_pixel(const float2 uv, const uint2 extent) -> uint2 { return metal::min(uint2(metal::saturate(uv) * float2(extent)), extent - 1U); }
 
 // --- [FILM]
-
-struct Grained {
-    Picture_grain record;
-
-    auto operator()(const Site at) const -> float4 { return at.shown(apply_picture_grain(at.linear(at.color), media_pixel(at.uv(), media_extent(at)), record)); }
-};
 
 struct Damaged {
     Picture_damage record;
@@ -233,12 +226,11 @@ struct Glyph_mosaic {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_NAMED_VIEW("film_grain", Grained);
+INSTANTIATE_NAMED_VIEW("effect_picture_grain_view", Picture_grain);
 INSTANTIATE_NAMED_VIEW("film_damage", Damaged);
 INSTANTIATE_NAMED_VIEW("phosphor", Phosphor);
 INSTANTIATE_NAMED_VIEW("tape_static", Tape_static);
 INSTANTIATE_NAMED_VIEW("glitch", Glitched);
 INSTANTIATE_NAMED_VIEW("dither", Dither);
-INSTANTIATE_NAMED_VIEW("halftone", Layer_view<halftone_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("mosaic", Mosaic);
 INSTANTIATE_NAMED_VIEW("glyph_mosaic", Glyph_mosaic);

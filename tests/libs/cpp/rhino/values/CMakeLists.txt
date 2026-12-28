@@ -2,10 +2,14 @@ project(rasm-rhino-values-tests LANGUAGES CXX OBJCXX)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-add_executable(${PROJECT_NAME} arguments_test.mm boundary_test.mm callbacks_test.mm values_test.mm)
+# --- [CASES]
+
+add_folder_executable(${PROJECT_NAME} SOURCES "*_test.cpp" "*_test.mm" "*_fuzzer.cpp" LIBRARIES rasm-rhino-abi "$<COMPILE_ONLY:rhino_sdk_cpp::RhCore>" rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::Runtime)
 target_sources(${PROJECT_NAME} PRIVATE "$<LIST:FILTER,$<TARGET_OBJECTS:rasm-rhino-values>,INCLUDE,callbacks>")
-target_link_libraries(${PROJECT_NAME} PRIVATE rasm-rhino-abi "$<COMPILE_ONLY:rhino_sdk_cpp::RhCore>" rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::Runtime)
 target_frameworks(${PROJECT_NAME} PRIVATE CoreFoundation Foundation)
-set_target_properties(${PROJECT_NAME} PROPERTIES LINKER_LANGUAGE OBJCXX)
 reuse_rhino_headers(${PROJECT_NAME})
 discover_cases(${PROJECT_NAME})
+
+# --- [FUZZING]
+
+fuzz_suite(rasm-rhino-values-fuzzer slot_map_fuzzer.cpp LIBRARIES rasm-rhino-abi OPTIONS -max_len=512 -rss_limit_mb=0 -malloc_limit_mb=2048)

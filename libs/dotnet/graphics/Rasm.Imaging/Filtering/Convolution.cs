@@ -142,7 +142,13 @@ public closed record ImageFilter {
         public uint Seed { get; init; }
     }
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
-    public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon, Option<PixelPass> Weights = default) : ImageFilter;
+    public sealed record Guided(PixelPass Guide, int Radius, float Tolerance, Gamut Working) : ImageFilter {
+        [Description("Weight of a step in color beside a step in light, 0 for light alone")] public float Color { get; init; } = 1f;
+        [Description("Light added before the guide is read in stops, 0 to read light as it is")] public float Black { get; init; }
+        [Description("Averages the red channel alone")] public bool Scalar { get; init; }
+        [Description("Pixels a side that share one average. Follows the radius when empty")] public Option<int> Downsample { get; init; }
+        public Option<PixelPass> Weights { get; init; }
+    }
 }
 
 public sealed record ToneEqualization(

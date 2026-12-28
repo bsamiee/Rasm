@@ -39,17 +39,22 @@
 #include "bench/runner.hpp"
 #include "buffer.hpp"
 #include "compute.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
+#include "graphics/imaging/pixel_format.h"
 #include "pipeline_metrics.hpp"
 
 namespace bench {
 
 namespace {
 
+using data::outcomes::each;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 using test::metal::Commit_mode;
 using test::metal::Commit_timing;
 using test::metal::Compiled_command;
 using test::metal::Compute_harness;
-using test::metal::Overloaded;
 using test::metal::Pass_timing;
 using test::metal::Pipeline_metrics;
 
@@ -238,9 +243,7 @@ auto Gpu_session::measure(benchmark::State& state, test::metal::Pipeline_inspect
             const auto replay = [&] { return submit().and_then([&](const Submission& made) { return finish(made).and_then([&](double) { return check_output(last_frame(made)); }); }); };
             return measured.transform_error([&](std::string failure) { return with_pending_failure(std::move(failure), drained); })
                 .and_then([&] { return drained; })
-                .and_then([&](std::size_t last) {
-                    return std::ranges::fold_left(std::views::indices(expected_.size() - 1U), check_output(last), [&](auto checked, std::size_t) { return std::move(checked).and_then(replay); });
-                })
+                .and_then([&](std::size_t last) { return check_output(last).and_then([&] { return each(std::views::indices(expected_.size() - 1U), [&](std::size_t) { return replay(); }); }); })
                 .and_then([&] {
                     const auto allocation_growth = allocated_after - std::min(allocated_before, allocated_after);
                     return inspector.inspect_graph(commands_).transform_error(described).transform([&](const Pipeline_metrics& pipeline) {
@@ -336,9 +339,8 @@ auto all_finite(std::span<const std::byte> bytes) noexcept -> bool {
 }
 
 auto finite_texels(MTLPixelFormat format, std::span<const std::byte> bytes) noexcept -> bool {
-    constexpr std::array singles{MTLPixelFormatR32Float, MTLPixelFormatRG32Float, MTLPixelFormatRGB32Float, MTLPixelFormatRGBA32Float, MTLPixelFormatDepth32Float};
-    constexpr std::array halves{MTLPixelFormatR16Float, MTLPixelFormatRG16Float, MTLPixelFormatRGB16Float, MTLPixelFormatRGBA16Float};
-    return std::ranges::contains(singles, format) ? all_finite<float>(bytes) : !std::ranges::contains(halves, format) || all_finite<_Float16>(bytes);
+    const auto component = pixel_format_layout(format, MTLBlitOptionNone).component;
+    return (component != MTLDataTypeFloat || all_finite<float>(bytes)) && (component != MTLDataTypeHalf || all_finite<_Float16>(bytes));
 }
 
 auto verified_digest(const Compute_harness& harness, const std::variant<id<MTLBuffer>, id<MTLTexture>>& output, std::optional<std::uint64_t> reference = {})
@@ -379,7 +381,7 @@ auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_w
         workload.frames.size() >= 2U && std::ranges::none_of(workload.frames, std::ranges::empty), test::metal::Compute_failure::command, "Expected at least two nonempty alternating GPU frames");
     return ready.transform_error(described)
         .and_then([&] {
-            return test::metal::collected(std::views::indices(workload.frames.size()), [&](std::size_t index) {
+            return traverse(std::views::indices(workload.frames.size()), [&](std::size_t index) {
                 return harness.compile(workload.frames[index]).transform_error([index](const auto& error) { return std::format("Could not compile GPU frame {}. {}", index, described(error)); });
             });
         })
@@ -387,18 +389,16 @@ auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_w
             return harness.residency_scope(compiled).transform_error(described).and_then([&](test::metal::Residency_scope residency) {
                 const auto reference = [&](std::size_t index) {
                     const auto& frame = compiled[index];
-                    const auto completed = std::ranges::fold_left(std::views::indices(frame.size()), std::expected<void, std::string>{}, [&](auto outcome, std::size_t step) {
-                        return outcome.and_then([&] {
-                            return harness.commit(std::span{frame}.subspan(step, 1U), residency)
-                                .and_then([](const test::metal::Gpu_commit& made) { return made.wait(); })
-                                .transform([](const Commit_timing&) {})
-                                .transform_error([&](const auto& error) { return std::format("GPU reference frame {}, command {} failed with {}", index, step, described(error)); });
-                        });
+                    const auto completed = each(std::views::indices(frame.size()), [&](std::size_t step) {
+                        return harness.commit(std::span{frame}.subspan(step, 1U), residency)
+                            .and_then([](const test::metal::Gpu_commit& made) { return made.wait(); })
+                            .transform([](const Commit_timing&) {})
+                            .transform_error([&](const auto& error) { return std::format("GPU reference frame {}, command {} failed with {}", index, step, described(error)); });
                     });
                     return completed.and_then(
                         [&] { return verified_digest(harness, output).transform_error([&](const std::string& error) { return std::format("GPU reference frame {} failed with {}", index, error); }); });
                 };
-                return test::metal::collected(std::views::indices(compiled.size()), reference).and_then([&](const std::vector<std::uint64_t>& expected) {
+                return traverse(std::views::indices(compiled.size()), reference).and_then([&](const std::vector<std::uint64_t>& expected) {
                     auto ordered = expected;
                     std::ranges::sort(ordered);
                     const bool distinct = std::ranges::adjacent_find(ordered) == ordered.end();

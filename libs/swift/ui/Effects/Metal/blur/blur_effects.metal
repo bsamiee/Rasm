@@ -2,6 +2,7 @@
 
 #include "coverage.h"
 #include "graphics/effects/blur.h"
+#include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/filter.h"
@@ -133,7 +134,7 @@ struct Blur_surface {
         return resolved(record.radius >= 0.0F, [&] {
             const auto tap = taps(frame.edge);
             const auto beside = [&](const float2 offset, const float weight) { return tap(position() + offset, weight); };
-            return pass == Blur_pass::upsample ? blur_average(kawase_ring(beside, float2(-record.radius))) : blur_karis(tap, position(), float2(record.radius), response, record.outer);
+            return pass == Blur_pass::upsample ? blur_average(kawase_ring(beside, float2(-record.radius))) : restrained_mean(tap, position(), float2(record.radius), response, record.outer);
         });
     }
 };

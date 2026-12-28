@@ -20,12 +20,13 @@
 #include "surfaces.hpp"
 
 extern "C" {
-#include "graphics/imaging/color/composite.h"
 #include "graphics/imaging/color/gamuts.h"
 #include "graphics/imaging/color/grading.h"
+#include "graphics/imaging/color/layers.h"
 #include "graphics/imaging/color/luts.h"
-#include "graphics/imaging/color/selection.h"
+#include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/color/transfers.h"
+#include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/primitives.h"
 }
 

@@ -4,7 +4,7 @@
         "title": "Clay 001_ambientCG",
         "width": 0.5,
         "formed": [
-            { "stage": "material_matrix", "base": "clay_terracotta", "color": [0.3, 0.097, 0.045], "roughness": 0.58 },
+            { "stage": "material_matrix", "base": "clay_terracotta", "body": { "color": [0.3, 0.097, 0.045], "roughness": 0.58 } },
             { "stage": "material_forming", "base": "waterstruck" }
         ]
     },
@@ -22,7 +22,7 @@
         "title": "Glazed Terracotta 001_ambientCG",
         "width": 0.5,
         "formed": [
-            { "stage": "material_matrix", "base": "clay_terracotta", "color": [0.36, 0.12, 0.045], "mottle": 0.3, "patch": 0.08 },
+            { "stage": "material_matrix", "base": "clay_terracotta", "body": { "color": [0.36, 0.12, 0.045] }, "mottle": 0.3, "patch": 0.08 },
             { "stage": "material_glaze", "base": "clear" }
         ]
     }

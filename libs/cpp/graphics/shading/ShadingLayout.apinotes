@@ -15,6 +15,7 @@ Tags:
     - { Name: metal_distribution_code, EnumKind: CFClosedEnum }
     - { Name: metal_cluster_parameters, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_projection_code, EnumKind: CFClosedEnum }
+    - { Name: lamp_spectrum, EnumKind: CFClosedEnum }
     - { Name: metal_lens_glass, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_grating, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_distance_field_code, EnumKind: CFClosedEnum }

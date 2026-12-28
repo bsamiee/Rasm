@@ -3,7 +3,7 @@
         "ropy": {
             "crust": {
                 "sand": { "color": [0.035, 0.032, 0.032], "dark": [0.012, 0.011, 0.012], "opacity": 0.6, "size": 0.003, "share": 0.22, "relief": -0.5, "raggedness": 0.15, "roughness": 0.7, "halvings": 3, "seed": 11 },
-                "color": [0.028, 0.026, 0.027],
+                "body": { "color": [0.028, 0.026, 0.027], "roughness": 0.42, "ior": 1.5 },
                 "porosity": 0.25,
                 "relief": 0.0006,
                 "pitch": 0.012,
@@ -11,7 +11,6 @@
                 "mottle": 0.12,
                 "patch": 0.08,
                 "marbling": 0.6,
-                "roughness": 0.42,
                 "seed": 12
             },
             "swell": { "amplitude": 0.05, "reach": 0.9, "hurst": 0.8, "ductility": 1.0 },
@@ -25,7 +24,7 @@
         "glowing": {
             "crust": {
                 "sand": { "color": [0.03, 0.027, 0.026], "dark": [0.01, 0.009, 0.009], "opacity": 0.6, "size": 0.006, "share": 0.3, "relief": -0.5, "raggedness": 0.2, "roughness": 0.8, "halvings": 3, "seed": 21 },
-                "color": [0.022, 0.02, 0.02],
+                "body": { "color": [0.022, 0.02, 0.02], "roughness": 0.75, "ior": 1.5 },
                 "porosity": 0.3,
                 "relief": 0.0025,
                 "pitch": 0.04,
@@ -33,7 +32,6 @@
                 "mottle": 0.15,
                 "patch": 0.15,
                 "marbling": 0.6,
-                "roughness": 0.75,
                 "seed": 22
             },
             "swell": { "amplitude": 0.035, "reach": 0.5, "hurst": 0.75, "ductility": 0.7 },

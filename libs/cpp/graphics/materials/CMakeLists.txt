@@ -8,7 +8,7 @@ include(listing.cmake)
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
-file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
+file(GLOB implementations CONFIGURE_DEPENDS "*.mm" "baking/*.mm")
 get_target_property(relief rasm-imaging SOURCE_SET_kernels)
 list(FILTER relief INCLUDE REGEX "/relief/(conversion|erosion|heights|padding|profiles|regions|sky_view|transport)\\.metal$")
 
@@ -24,15 +24,15 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 # --- [SHADERS]
 
 get_target_property(kernels ${PROJECT_NAME} SOURCE_SET_kernels)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${kernels})
-set(published materials.h preview.h)
-foreach(unit IN LISTS kernels)
-    file(STRINGS "${unit}" declarations REGEX "^MATERIAL_(FIELD_STAGE|STAGE|JOIN)\\(" LIMIT_COUNT 1)
-    if(declarations)
-        list(APPEND published "${unit}")
-    endif()
-endforeach()
-target_metallib(${PROJECT_NAME} LISTING material_listing INTERFACE ${published} SOURCES ${kernels} ${relief} INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging OPTIONS -mllvm -inline-threshold=1000000)
+material_stages(stages ${kernels})
+target_metallib(
+    ${PROJECT_NAME}
+    LISTING material_listing
+    INTERFACE materials.h preview.h ${stages}
+    SOURCES ${kernels} ${relief}
+    INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging
+    OPTIONS -mllvm -inline-threshold=1000000
+)
 
 # --- [INSTALL] --------------------------------------------------------------------------
 

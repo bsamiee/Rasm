@@ -51,6 +51,7 @@ inline auto material_shrinkage::breadth() const -> float {
 inline auto material_shrinkage::cracks() const -> material_fractures {
     constexpr float parting = 0.6F;
     constexpr float ripening = 4.0F;
+    constexpr float tensile = 0.5F;
     const float plate = breadth();
     const float oldest = plate * metal::sqrt(2.0F * (1.0F + parting));
     const float settled = settling * metal::sqrt(plate / oldest);
@@ -60,6 +61,8 @@ inline auto material_shrinkage::cracks() const -> material_fractures {
             {.walls = {.amplitude = raggedness * plate, .reach = 0.6F * plate, .hurst = 0.7F, .ductility = 0.4F},
                 .across = oldest,
                 .along = oldest,
+                .down = depth,
+                .closing = tensile,
                 .turn = 0.9F,
                 .spread = irregularity,
                 .bend = 0.5F,
@@ -74,7 +77,7 @@ inline auto material_shrinkage::cracks() const -> material_fractures {
                 .arrest = 1.0F,
                 .seed = seed},
         .motion = {.rise = settled, .tilt = settled / plate, .curl = loss * curl * lifted * lifted / depth, .curl_reach = lifted},
-        .filling = with<&material_fracture_filling::body>(filling, with<&material_constituent::relief>(filling.body, depth * (silting - 1.0F)))
+        .filling = with<&material_fracture_filling::body, &material_fracture_filling::open>(filling, with<&material_constituent::relief>(filling.body, 0.0F), 1.0F - silting)
     };
 }
 
@@ -82,7 +85,7 @@ template <typename Older>
 inline auto material_shrinkage::parted(const Surface_state& held, const Dual<2>& shrunk, const Older older) const -> Surface_state {
     const auto split = [&] {
         const material_fractures set = cracks();
-        const Fractured found = fractures(set, held.stock, shrunk, 0.0F, held.pieces);
+        const Fractured found = fractures(set, held, shrunk);
         return fractured(set, found, held, [&](const Surface_state plate) { return older(plate, found); }, shrunk);
     };
     return shrunk.value > 0.0F && active() ? split() : older(held, Fractured{.edge = INFINITY, .stock = held.stock});

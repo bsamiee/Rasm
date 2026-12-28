@@ -35,6 +35,15 @@ struct Field_sample {
     Field_sample(const Dual<2> alone)
         : value(alone.value), variance(alone.variance), slope(float4(alone.slope.x), float4(alone.slope.y)), curvature(alone.curvature), slope_covariance(alone.slope_covariance) {}
 
+    Field_sample(const Dual<2> x, const Dual<2> y, const Dual<2> z = Dual<2>(), const Dual<2> w = Dual<2>())
+        : value(x.value, y.value, z.value, w.value),
+          variance(x.variance, y.variance, z.variance, w.variance),
+          slope(float4(x.slope.x, y.slope.x, z.slope.x, w.slope.x), float4(x.slope.y, y.slope.y, z.slope.y, w.slope.y)),
+          curvature(x.curvature),
+          slope_covariance(x.slope_covariance) {}
+
+    auto routed(const field_lane named) const -> Field_sample { return named == field_lane_each ? *this : Field_sample(lane(named)); }
+
     auto lane(const field_lane named) const -> Dual<2> {
         const float4 weights = named == field_lane_luminance ? float4(rec709_luma_weights, 0.0F) : float4(uint4(0U, 1U, 2U, 3U) == uint(named));
         const float shape = float(named == field_lane_x);

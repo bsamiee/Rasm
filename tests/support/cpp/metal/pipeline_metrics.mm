@@ -19,11 +19,17 @@
 #include <utility>
 #include <variant>
 
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
+
 namespace test::metal {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
+
+using data::outcomes::fold;
+using data::outcomes::Overloaded;
 
 struct Allocation_hash {
     auto operator()(id<MTLAllocation> _Nonnull allocation) const noexcept -> std::size_t { return allocation.hash; }
@@ -153,7 +159,7 @@ auto Pipeline_inspector::State::inspect_graph(std::span<const Compiled_command> 
     const Overloaded identify{
         [](const Kernel& kernel) static { return kernel.dispatch.entry; }, [](const Compiled_draw& draw) static { return std::format("{}+{}", draw.draw.vertex_entry, draw.draw.fragment_entry); }
     };
-    const auto measure = [&](const auto& use, Pipeline_metrics metrics) -> std::expected<Pipeline_metrics, Compute_error> {
+    const auto measure = [&](const Pipeline_metrics& held, const auto& use, Pipeline_metrics metrics) -> std::expected<Pipeline_metrics, Compute_error> {
         const id<MTLAllocation> key = use.pipeline;
         const auto first_use = [&] {
             return harness_.descriptor(use)
@@ -169,27 +175,25 @@ auto Pipeline_inspector::State::inspect_graph(std::span<const Compiled_command> 
                 })
                 .transform_error([&](Compute_error error) { return Compute_error{.kind = error.kind, .detail = std::format("Pipeline archive for {}. {}", identify(use), error.detail)}; });
         };
-        return allocations.insert(key).second ? first_use() : std::expected<Pipeline_metrics, Compute_error>{metrics};
+        return (allocations.insert(key).second ? first_use() : std::expected<Pipeline_metrics, Compute_error>{metrics}).transform([&](const Pipeline_metrics& observed) {
+            return joined(held, observed);
+        });
     };
-    const auto add = [](const Pipeline_metrics& held, auto next) { return next.transform([&](const Pipeline_metrics& observed) { return joined(held, observed); }); };
-    return std::ranges::fold_left(commands, std::expected<Pipeline_metrics, Compute_error>{}, [&](auto total, const Compiled_command& command) {
-        return std::move(total).and_then([&](const Pipeline_metrics& held) {
-            return command.visit(Overloaded{
-                [&](const Kernel& kernel) {
-                    const auto pipeline = kernel.pipeline;
-                    const auto memory = std::ranges::fold_left(kernel.dispatch.threadgroup_memory, pipeline.staticThreadgroupMemoryLength, [](NSUInteger size, const Threadgroup_memory& item) {
-                        return size + item.blocks() * Threadgroup_memory::alignment;
-                    });
-                    return add(held, measure(kernel, Pipeline_metrics{.threads_per_threadgroup = pipeline.maxTotalThreadsPerThreadgroup, .threadgroup_bytes = memory}));
-                },
-                [&](const Compiled_render& render) {
-                    return std::ranges::fold_left(render.draws, std::expected<Pipeline_metrics, Compute_error>{held}, [&](auto metrics, const Compiled_draw& draw) {
-                        return std::move(metrics).and_then(
-                            [&](const Pipeline_metrics& current) { return add(current, measure(draw, Pipeline_metrics{.render_imageblock_sample_bytes = draw.pipeline.imageblockSampleLength})); });
-                    });
-                },
-                [&](const Fill&) { return std::expected<Pipeline_metrics, Compute_error>{held}; }
-            });
+    return fold(commands, Pipeline_metrics{}, [&](const Pipeline_metrics& total, const Compiled_command& command) {
+        return command.visit(Overloaded{
+            [&](const Kernel& kernel) {
+                const auto pipeline = kernel.pipeline;
+                const auto memory = std::ranges::fold_left(kernel.dispatch.threadgroup_memory, pipeline.staticThreadgroupMemoryLength, [](NSUInteger size, const Threadgroup_memory& item) {
+                    return size + item.blocks() * Threadgroup_memory::alignment;
+                });
+                return measure(total, kernel, Pipeline_metrics{.threads_per_threadgroup = pipeline.maxTotalThreadsPerThreadgroup, .threadgroup_bytes = memory});
+            },
+            [&](const Compiled_render& render) {
+                return fold(render.draws, total, [&](const Pipeline_metrics& held, const Compiled_draw& draw) {
+                    return measure(held, draw, Pipeline_metrics{.render_imageblock_sample_bytes = draw.pipeline.imageblockSampleLength});
+                });
+            },
+            [&](const Fill&) { return std::expected<Pipeline_metrics, Compute_error>{total}; }
         });
     });
 }

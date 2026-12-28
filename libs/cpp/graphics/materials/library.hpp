@@ -238,6 +238,16 @@ struct Program {
     std::vector<id<MTLTexture>> images{surfaces.nodes | std::views::transform(&Node::varying) | std::views::join | std::views::transform([](const material_varying& control) static {
         return scheduling::filled(borrowed(control.field.image));
     }) | std::views::join | std::ranges::to<std::vector>()};
+    std::vector<std::vector<std::size_t>> upstream{std::views::indices(surfaces.nodes.size() + 1U) | std::views::transform([this](std::size_t surface) {
+        std::vector<bool> used(surface + 1U);
+        used[surface] = true;
+        std::ranges::for_each(std::views::indices(surface) | std::views::reverse, [&](std::size_t index) {
+            const auto& node = surfaces.nodes[index];
+            used[node.before] = used[node.before] || used[index + 1U];
+            used[node.second] = used[node.second] || used[index + 1U];
+        });
+        return std::views::indices(surface) | std::views::filter([&](std::size_t index) { return used[index + 1U]; }) | std::ranges::to<std::vector>();
+    }) | std::ranges::to<std::vector>()};
     std::vector<std::size_t> slots{[this] {
         const auto count = surfaces.nodes.size();
         auto last = std::views::indices(count + 1U) | std::ranges::to<std::vector>();

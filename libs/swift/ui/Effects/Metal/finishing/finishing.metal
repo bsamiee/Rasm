@@ -1,9 +1,8 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/color/gain_maps.h"
+#include "graphics/effects/imaging/filters.h"
+#include "graphics/effects/imaging/tones.h"
 #include "graphics/imaging/film/light_leaks.h"
-#include "graphics/imaging/filters/antialiasing.h"
-#include "graphics/imaging/filters/debanding.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/local_tone.h"
 #include "graphics/imaging/painting/hatching.h"
@@ -21,15 +20,6 @@ static inline auto mapped(const Site at) {
     return [=](const float2 point) { return float4(at.image.sample(finishing_uv, (point - at.bounds.xy) / at.extent())); };
 }
 
-struct Gain_view {
-    Gain_decode record;
-
-    auto operator()(const Site at) const -> float4 {
-        const auto boosted = [&] { return at.shown(gain_applied(at.linear(at.color), gain_channels(mapped(at)(at.position).rgb, record.channels), record)); };
-        return record.weight > 0.0F ? boosted() : at.color;
-    }
-};
-
 struct Leak_view {
     Light_leak record;
 
@@ -44,39 +34,13 @@ struct Leak_view {
     }
 };
 
-struct Deband_view {
-    Deband record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        return debanded([&](const float2 point) { return at.clamped(point); }, at.site.position, int2(metal::floor(at.site.position / at.site.pixel)), record);
-    }
-};
-
-struct Antialias_view {
-    Antialias record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        const Site site = at;
-        const Antialias settings{record.luminance, record.threshold, record.search, uint(transferred(site.encoding))};
-        const auto color = [&](const float2 point) __attribute__((always_inline)) { return at.clamped(point); };
-        return antialiased([&](const float2 point) __attribute__((always_inline)) { return edge_signal(color(point), settings); },
-            color,
-            [&](const float2 point) { return mapped(site)(point).r; },
-            site.position,
-            site.pixel,
-            settings);
-    }
-};
-
 struct Guided_view {
     Nearby_guided record;
 
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const float4 center = at.center();
-        const auto smoothed = [&] { return at.site.shown(guided::nearby(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); })); };
+        const auto smoothed = [&] { return at.site.shown(guided::viewed(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); })); };
         return center.a > 0.0F && record.radius > 0.0F ? smoothed() : center;
     }
 };
@@ -114,10 +78,10 @@ struct Engraving_view {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_NAMED_VIEW("gain_decode", finishing::Gain_view);
+INSTANTIATE_NAMED_VIEW("effect_gain_decode_view", Gain_decode);
 INSTANTIATE_NAMED_VIEW("light_leak", finishing::Leak_view);
-INSTANTIATE_NAMED_VIEW("deband", finishing::Deband_view);
-INSTANTIATE_NAMED_VIEW("antialias", finishing::Antialias_view);
+INSTANTIATE_NAMED_VIEW("effect_deband_view", Deband);
+INSTANTIATE_NAMED_VIEW("effect_antialias_view", Antialias);
 INSTANTIATE_NAMED_VIEW("nearby_guided", finishing::Guided_view);
 INSTANTIATE_NAMED_VIEW("nearby_tone", finishing::Tone_view);
 INSTANTIATE_NAMED_VIEW("engraving", finishing::Engraving_view);

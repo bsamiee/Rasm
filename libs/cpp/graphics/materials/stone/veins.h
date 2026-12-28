@@ -38,16 +38,20 @@ struct Overlay {
     Dual<2> rise;
     Dual<2> hardness;
     float3 kept = 1.0F;
+    float foremost = 0.0F;
+    Dual<2> edge = -FLT_MAX;
+    float breadth = INFINITY;
 
     static auto resistance(const material_constituent mineral) -> float { return mineral.hardness > 0.0F ? mineral.hardness : material_texel_unformed().hardness; }
 
-    auto over(const material_constituent below, const Dual<2> share, const Dual<2> relief, const float opacity = 1.0F) const -> Overlay {
+    auto over(const material_constituent below, const Dual<2> share, const Dual<2> relief, const float opacity = 1.0F, const Dual<2> border = -FLT_MAX, const float grain = INFINITY) const -> Overlay {
         const Dual<2> area = saturate(share);
         const float absorbed = area.value * opacity;
         const float colored = transmittance * absorbed;
         const float turned = colored * below.scattering;
         const Dual<2> glossed = exposed * area;
         const float squared = below.roughness * below.roughness;
+        const bool nearest = glossed.value > foremost;
         return {
             .color = color + colored * float3(below.color) * kept,
             .path = path + turned * float3(below.free_path),
@@ -59,7 +63,10 @@ struct Overlay {
             .exposed = exposed * (1.0F - area),
             .rise = rise + glossed * relief,
             .hardness = hardness + glossed * resistance(below),
-            .kept = kept
+            .kept = kept,
+            .foremost = metal::max(foremost, glossed.value),
+            .edge = nearest ? border : edge,
+            .breadth = nearest ? grain : breadth
         };
     }
 
@@ -81,7 +88,10 @@ struct Overlay {
     }
 
     auto laid(const Surface_state held, const uint kind) const -> Surface_state {
-        return held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::hardness>(constituent().surface(held.surface), kind, hardness).raised(rise);
+        return held
+            .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::hardness, &Surface_state::constituent_edge, &Surface_state::constituent_breadth>(
+                constituent().surface(held.surface), kind, hardness, edge, breadth)
+            .raised(rise);
     }
 };
 
@@ -92,15 +102,9 @@ struct Rock_place {
     Overlay above MEANING("What the younger veins already show");
 };
 
-struct Veined_rock {
-    Overlay whole MEANING("Veins and the body under them");
-    float vein MEANING("Share of the color veins give");
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Host>
-static inline auto veined(const material_flow (&motions)[material_rock_motions], const material_vein (&veins)[material_vein_generations], const Surface_state& sawn, const Host host) -> Veined_rock {
+static inline auto veined(const material_flow (&motions)[material_rock_motions], const material_vein (&veins)[material_vein_generations], const Surface_state& sawn) -> Rock_place {
     constexpr uint spar = 40U;
 
     struct Descent {
@@ -134,7 +138,7 @@ static inline auto veined(const material_flow (&motions)[material_rock_motions],
                 const auto sparry = [&] {
                     const auto axes = set.network.attitude();
                     const Grain_sample lump = vein.grain(Strata_point::framed(metal::float3x3(axes[1], axes[0], axes[2]), stock), branch(set.network.seed, spar));
-                    return bordered.over(grained(vein.grain, lump, laid.body), laid.share, laid.body.relief + lump.relief(), laid.opacity);
+                    return bordered.over(grained(vein.grain, lump, laid.body), laid.share, laid.body.relief + lump.relief(), laid.opacity, lump.edge, vein.grain.size);
                 };
                 const Overlay above = vein.grain.size > 0.0F && laid.share.value > 0.0F ? sparry() : bordered.over(laid.body, laid.share, laid.body.relief, laid.opacity);
                 return Descent{{found.stock, at.place.strain, set.network.divides() ? found.piece : at.place.element, with<&Overlay::kept>(above, above.kept * laid.kept)}, at.motions};
@@ -142,8 +146,7 @@ static inline auto veined(const material_flow (&motions)[material_rock_motions],
             return set.network.active() ? crossed() : younger;
         },
         [](const Descent& at) { return at.place.above.open(); });
-    const Overlay above = oldest.place.above;
-    return {above.open() ? host(restored(oldest, 0U).place) : above, 1.0F - above.transmittance};
+    return oldest.place.above.open() ? restored(oldest, 0U).place : oldest.place;
 }
 
 #endif

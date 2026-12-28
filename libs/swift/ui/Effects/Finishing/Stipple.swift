@@ -45,10 +45,11 @@ extension FinishingEffect {
                 (
                     hasDots: OSAllocatedUnfairLock(initialState: false),
                     seeds: try (0..<2).map { index throws(RenderingError) in try allocator.texture(width: columns, height: rows, pixelFormat: .rg32Float, label: "Finishing.StippleSeeds.\(index)") },
-                    state: try allocator.buffer(of: UInt32.self, count: pixels + Int(stipple_sum_words) * dotCount, label: "Finishing.StippleState")
+                    state: try allocator.buffer(of: UInt32.self, count: pixels + Int(stipple_sum_words) * dotCount, label: "Finishing.StippleState"),
+                    sites: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Unorm, label: "Finishing.StippleSites")
                 )
             }
-            let (labels, neighbors, field) = try EffectLibrary.jumpFlood(width: width, height: height, session: textures.session, in: graph)
+            let nearest = try imaging_distance_transform(first: 0b0001).passes(from: storage.sites, sites: storage.sites)
             let maximum = Float(max(width, height))
             let space = frame.context.destination.stored(in: source.pixelFormat).linear
             let light = { (color: Color) in
@@ -61,16 +62,16 @@ extension FinishingEffect {
                     greatest_radius: min(radius.upperBound, maximum), jitter: jitter, relaxation: relaxation, power: densityPower, faint: faintDotThreshold, width: UInt32(width),
                     height: UInt32(height), columns: UInt32(columns), rows: UInt32(rows), dots: UInt32(dotCount), seed: seed))
             let buffers: [Pass.Argument?] = [record, nil, .buffer(storage.state)]
-            let cells = Pass.Grid.threads(MTLSize(width: columns, height: rows, depth: 1))
+            let dots = Pass.Grid.threads(MTLSize(width: columns, height: rows, depth: 1))
             let placed = Pass.Grid.threads(MTLSize(width: width, height: height, depth: 1))
             func stage(_ kernel: String, _ textures: [(any MTLTexture)?], grid: Pass.Grid? = nil) -> Pass {
                 Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .rendering, grid: grid)
             }
-            func flood(_ seeds: any MTLTexture) -> [Pass] {
-                [Pass.fill(storage.state, range: 0..<storage.state.length, value: 0), stage("stipple_stamp", [seeds], grid: cells), stage("stipple_labels", [labels], grid: placed)] + neighbors
+            func cells(around seeds: any MTLTexture) -> [Pass] {
+                [Pass.fill(storage.state, range: 0..<storage.state.length, value: 0), stage("stipple_stamp", [seeds], grid: dots), stage("stipple_labels", [storage.sites], grid: placed)] + nearest
             }
             func round(_ picture: any MTLTexture, from seeds: any MTLTexture, into moved: any MTLTexture) -> [Pass] {
-                flood(seeds) + [stage("stipple_measure", [picture, field], grid: placed), stage("stipple_centroid", [moved, seeds])]
+                cells(around: seeds) + [stage("stipple_measure", [picture, storage.sites], grid: placed), stage("stipple_centroid", [moved, seeds])]
             }
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
@@ -87,7 +88,7 @@ extension FinishingEffect {
                     case (.some, false): try graph.prepare(storage.seeds[0], onSubmission: { storage.hasDots.withLock { $0 = true } }) { _ in settle() } ?? []
                     }
                 let relaxed = rounds > 0 ? round(input, from: storage.seeds[0], into: storage.seeds[1]) + [Pass.copy(from: storage.seeds[1], to: storage.seeds[0])] : []
-                return settling + relaxed + flood(storage.seeds[0]) + [stage("stipple_dots", [output, input, field, storage.seeds[0]])]
+                return settling + relaxed + cells(around: storage.seeds[0]) + [stage("stipple_dots", [output, input, storage.sites, storage.seeds[0]])]
             }
         }
     }

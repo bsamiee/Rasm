@@ -4,9 +4,9 @@
 #include <expected>
 #include <memory>
 
-#include "data/handles/slot_map.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/slot_map.hpp"
 
 namespace rhino::document {
 
@@ -26,7 +26,7 @@ public:
 
 private:
     class Lease;
-    data::handles::Slot_map<std::shared_ptr<Lease>, rhino_handle, values::Rhino_error> leases_;
+    values::Slot_map<std::shared_ptr<Lease>> leases_;
 };
 
 }

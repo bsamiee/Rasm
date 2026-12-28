@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
@@ -8,6 +9,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "noise.h"
+#include "symmetry.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -29,8 +31,11 @@ typedef enum metal_distance_field_code : uint32_t {
     metal_distance_field_code_heart,
     metal_distance_field_code_triangle,
     metal_distance_field_code_capsule,
+    metal_distance_field_code_picture MEANING("Distance read from a picture of the caller: half its size, its slot and the width of its lines, 0 for a filled figure"),
+    metal_distance_field_code_repeated MEANING("Next steps read at the nearest copy of a pattern, with both steps of it and the middle of a figure as the frame"),
     metal_distance_field_code_placed,
     metal_distance_field_code_inverted,
+    metal_distance_field_code_banded MEANING("Outline on top of the stack as a line of the width given"),
     metal_distance_field_code_union,
     metal_distance_field_code_difference,
     metal_distance_field_code_intersection,
@@ -465,10 +470,33 @@ static inline auto shape_morph(const Shape_sample<Number> first, const Shape_sam
     return progress == 0.0F ? first : progress == 1.0F ? second : Shape_sample<Number>{open ? Number(INFINITY) : passed(first.distance, second.distance), passed(first.width, second.width)};
 }
 
-// --- [PROGRAM]
+// --- [PICTURES]
+
+struct No_pictures {
+    template <typename Number>
+    auto operator()(const uint, const Number, const Number, const float2) const -> Number {
+        return Number(INFINITY);
+    }
+};
 
 template <typename Number>
-static inline auto shape_composed(const metal_field_instruction_parameters instruction, const Number x, const Number y, const Shape_sample<Number> top, const Shape_sample<Number> below)
+static inline auto picture_distance(const metal::texture2d<float, metal::access::read> picture, const Number x, const Number y, const float2 extent, const float2 coding) -> Number {
+    const float2 rate = 0.5F * float2(texture_extent(picture)) / extent;
+    const float2 at = rate * (float2(primal(x), primal(y)) + extent) - 0.5F;
+    const float2 share = metal::fract(at);
+    const auto read = [&](const int2 offset) { return clamped(picture, int2(metal::floor(at)), offset).r; };
+    const float4 corners(read(int2(0)), read(int2(1, 0)), read(int2(0, 1)), read(int2(1)));
+    const float2 across = corners.yw - corners.xz;
+    const float2 rows = corners.xz + share.x * across;
+    const float2 slope(metal::mix(across.x, across.y, share.y), rows.y - rows.x);
+    return chained(Dual<2>(coding.x + coding.y * metal::mix(rows.x, rows.y, share.y), coding.y * rate * slope), x, y);
+}
+
+// --- [PROGRAM]
+
+template <typename Number, typename Pictures = No_pictures>
+static inline auto shape_composed(
+    const metal_field_instruction_parameters instruction, const Number x, const Number y, const Shape_sample<Number> top, const Shape_sample<Number> below, const Pictures pictures = {})
     -> Shape_sample<Number> {
     const float4 first = instruction.first;
     const float4 second = instruction.second;
@@ -476,6 +504,11 @@ static inline auto shape_composed(const metal_field_instruction_parameters instr
     const auto drawn = [&](const auto shape) {
         const auto frame = transform(instruction.frame);
         return shape(x * frame[0].x + y * frame[1].x + frame[2].x, x * frame[0].y + y * frame[1].y + frame[2].y);
+    };
+    const auto pictured = [&](const Number across, const Number up) {
+        const Number inside = pictures(uint(first.z), min(max(across, -first.x), first.x), min(max(up, -first.y), first.y), first.xy);
+        const Number beyond = corner_distance(abs(across) - first.x, abs(up) - first.y);
+        return Shape_sample<Number>{inside + max(beyond, 0.0F), first.w > 0.0F ? first.w : INFINITY};
     };
     switch (instruction.operation) {
     case metal_distance_field_code_empty:
@@ -496,10 +529,15 @@ static inline auto shape_composed(const metal_field_instruction_parameters instr
         return drawn(triangle(first.xy, first.z, first.w));
     case metal_distance_field_code_capsule:
         return drawn(capsule(first.xy, first.zw, second.x, second.y));
+    case metal_distance_field_code_picture:
+        return drawn(pictured);
+    case metal_distance_field_code_repeated:
     case metal_distance_field_code_placed:
         return top;
     case metal_distance_field_code_inverted:
         return shape_inverted(top);
+    case metal_distance_field_code_banded:
+        return Shape_sample<Number>{onion(top.distance, first.x), first.x};
     case metal_distance_field_code_union:
         return shape_union(below, top, first.x);
     case metal_distance_field_code_difference:
@@ -511,17 +549,38 @@ static inline auto shape_composed(const metal_field_instruction_parameters instr
     }
 }
 
+template <typename Number>
+static inline auto shape_repeat(const metal_field_instruction_parameters instruction, const Number x, const Number y) -> metal::array<Number, 2> {
+    const auto frame = transform(instruction.frame);
+    const float4 mirror = instruction.first;
+    const float4 counts = instruction.second;
+    const plane_symmetry symmetry{uint(counts.x), uint(counts.y), mirror.x, packed_float2(mirror.yz)};
+    const Pattern_copy own = repeating(symmetry, metal::float2x2(frame[0], frame[1])).nearest(frame[2], float2(primal(x), primal(y)));
+    const Number across = x - own.origin.x;
+    const Number up = y - own.origin.y;
+    return {{across * own.inverse[0].x + up * own.inverse[1].x, across * own.inverse[0].y + up * own.inverse[1].y}};
+}
+
 template <typename Number = float, typename Slots = metal::make_integer_sequence<ushort, metal_field_limit_stack>>
 struct Shape_stack;
 
 template <typename Number, ushort... Slot>
 struct Shape_stack<Number, metal::integer_sequence<ushort, Slot...>> {
     metal::array<Shape_sample<Number>, sizeof...(Slot)> samples = {{(void(Slot), shape_empty<Number>())...}};
+    metal::array<Number, 2> place = {{Number(0.0F), Number(0.0F)}};
+    uint repeated = 0U;
 
-    [[gnu::always_inline]] auto after(const metal_field_instruction_parameters instruction, const Number x, const Number y) const -> Shape_stack {
-        const ushort drop = ushort(int(instruction.operation >= metal_distance_field_code_placed) + int(instruction.operation >= metal_distance_field_code_union));
-        const Shape_sample<Number> top = shape_composed(instruction, x, y, samples[0], samples[1]);
-        return {{{(Slot == 0U ? top : Slot + drop <= sizeof...(Slot) ? samples[Slot + drop - 1U] : shape_empty<Number>())...}}};
+    template <typename Pictures = No_pictures>
+    [[gnu::always_inline]] auto after(const metal_field_instruction_parameters instruction, const Number x, const Number y, const Pictures pictures = {}) const -> Shape_stack {
+        const Number across = repeated > 0U ? place[0] : x;
+        const Number up = repeated > 0U ? place[1] : y;
+        const auto moved = [&]() __attribute__((always_inline)) -> Shape_stack { return {samples, shape_repeat(instruction, across, up), uint(float(instruction.second.z))}; };
+        const auto drawn = [&]() __attribute__((always_inline)) -> Shape_stack {
+            const ushort drop = ushort(int(instruction.operation >= metal_distance_field_code_placed) + int(instruction.operation >= metal_distance_field_code_union));
+            const Shape_sample<Number> top = shape_composed(instruction, across, up, samples[0], samples[1], pictures);
+            return {{{(Slot == 0U ? top : Slot + drop <= sizeof...(Slot) ? samples[Slot + drop - 1U] : shape_empty<Number>())...}}, place, metal::subsat(repeated, 1U)};
+        };
+        return instruction.operation == metal_distance_field_code_repeated ? moved() : drawn();
     }
 };
 
@@ -530,20 +589,22 @@ struct Shape_walk {
     const device uchar* record;
     Stack stack = {};
 
-    template <typename Number>
-    [[gnu::always_inline]] auto stepped(const Number x, const Number y) const -> Shape_walk {
-        return {next_record(record), stack.after(parameters_of<metal_field_instruction_parameters>(record), x, y)};
+    template <typename Number, typename Pictures = No_pictures>
+    [[gnu::always_inline]] auto stepped(const Number x, const Number y, const Pictures pictures = {}) const -> Shape_walk {
+        return {next_record(record), stack.after(parameters_of<metal_field_instruction_parameters>(record), x, y, pictures)};
     }
 };
 
+template <typename Pictures = No_pictures>
 struct Shape_program {
     const device uchar* instructions;
     metal_field_program_parameters extent;
+    Pictures pictures = {};
 
     template <typename Slots, typename Number>
     [[gnu::always_inline]] auto walked(const Number x, const Number y) const -> Shape_sample<Number> {
         const Shape_walk<Shape_stack<Number, Slots>> start{instructions};
-        const auto step = [&](const uint, const Shape_walk<Shape_stack<Number, Slots>> held) __attribute__((always_inline)) { return held.stepped(x, y); };
+        const auto step = [&](const uint, const Shape_walk<Shape_stack<Number, Slots>> held) __attribute__((always_inline)) { return held.stepped(x, y, pictures); };
         return fold(Steps<metal_field_limit_instructions>(extent.count), start, step).stack.samples[0];
     }
 
@@ -552,5 +613,10 @@ struct Shape_program {
         return extent.depth <= 2U ? walked<metal::make_integer_sequence<ushort, 2>>(x, y) : walked<metal::make_integer_sequence<ushort, metal_field_limit_stack>>(x, y);
     }
 };
+
+Shape_program(const device uchar*, metal_field_program_parameters) -> Shape_program<>;
+
+template <typename Pictures>
+Shape_program(const device uchar*, metal_field_program_parameters, Pictures) -> Shape_program<Pictures>;
 
 #endif

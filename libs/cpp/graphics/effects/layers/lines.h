@@ -60,6 +60,12 @@ static inline float effect_layer_line_reach(const effect_layer_line line) {
     const float shed = line.glow.z > 0.0F ? line.glow.x * line.glow.y * line.width.y : 0.0F;
     return line.place + 0.5F * (line.side + 1.0F) * widest + shed;
 }
+
+static inline float effect_layer_line_depth(const effect_layer_line line) {
+    const float widest = line.width.x > line.width.y ? line.width.x : line.width.y;
+    const float shed = line.glow.z > 0.0F ? line.glow.x * line.glow.y * line.width.y : 0.0F;
+    return 0.5F * (1.0F - line.side) * widest + shed - line.place;
+}
 #else
 
 // --- [COLORS]

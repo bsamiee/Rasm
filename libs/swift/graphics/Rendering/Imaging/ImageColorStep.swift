@@ -233,7 +233,7 @@ extension ImageColorStep {
         return Self(record, attaching: [(\.dither.thresholds, thresholds)])
     }
 
-    public static func halftone(_ print: ImagePrint, corner: SIMD2<Float>? = nil) -> Self { Self(calling: "halftone", ImageRecord(print.record(at: corner), reading: print.reads)) }
+    public static func halftone(_ print: ImagePrint, corner: SIMD2<Float>? = nil) -> Self { Self(calling: "halftone", print.record(at: corner)) }
 
     // --- [MEDIA]
 
@@ -275,8 +275,8 @@ extension ImageColorStep {
         return Self(calling: "shape_vignette", ImageRecord(program, attaching: [(\.color, color)], followedBy: shape.steps), alpha: (.premultiplied, .premultiplied))
     }
 
-    public static func cloud(_ record: Cloud_picture, colors: any MTLTexture, glow: (any MTLTexture)? = nil, cover: (any MTLTexture)? = nil) -> Self {
-        Self(record, attaching: [(\.colors, colors), (\.glow, glow), (\.cover.coverage, cover)])
+    public static func density(_ record: density_picture, colors: any MTLTexture, glow: (any MTLTexture)? = nil, cover: (any MTLTexture)? = nil) -> Self {
+        Self(record, attaching: [(\.paint.colors, colors), (\.paint.glow, glow), (\.cover.coverage, cover)])
     }
 
     // --- [OVERLAYS]
@@ -381,8 +381,8 @@ extension Overlay: ColorRecord {
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 
-extension Cloud_picture: ColorRecord {
-    public static let function = "cloud"
+extension density_picture: ColorRecord {
+    public static let function = "density"
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 

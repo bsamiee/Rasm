@@ -28,6 +28,9 @@ internal import simd
         public var absorption: Float = 1
         public var light: SIMD2<Float> = SIMD2(-1, 1)
         public var shadow: Float = 0
+        public var lit: Float = 0
+        public var risen: Float = 0
+        public var level: Float = 0
         public var bank: Float = 0
     }
 
@@ -62,20 +65,24 @@ internal import simd
         let sway = bend?.noise.layout(cell: cell, rise: 0, evolution: 0, time: frame.context.time) ?? .init()
         let light = matter.light == .zero ? .zero : simd_normalize(matter.light) * Float(min(cell.width, cell.height))
         let turns = frame.context.time * (vortex?.turnsPerSecond ?? 0)
-        let record = ImagingLayout.Cloud_picture(
-            colors: .init(), glow: .init(), cover: metal_varying_parameters(coverage: .init(), value: 1, least: 1), noise: noise.layout(cell: cell, rise: 0, evolution: 0, time: frame.context.time),
-            bend: sway, frame: placed, within: metal_packed_float3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, -side / pixels.y), SIMD2(Float(center.x), Float(center.y)))),
-            seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: ImagingLayout.Cloud_picture.self), bend_reach: Float(bend?.reach ?? 0),
+        let paint = density_transfer(
+            colors: .init(), glow: .init(), extinction: .init(matter.extinction ?? SIMD3(repeating: -1)), absorbed: matter.absorption.unit, toward: .init(SIMD3(light, 0)), shadow: matter.shadow,
+            lit: matter.lit.unit, risen: matter.risen.unit, level: matter.level, forward: 0, lean: 0)
+        let density = noise_density(
+            noise: noise.layout(cell: cell, rise: 0, evolution: 0, time: frame.context.time), bend: sway,
+            seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: noise_density.self), bend_reach: Float(bend?.reach ?? 0),
             vortex_radius: Float(max(vortex?.radius ?? 0, 0)), vortex_twist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortex_tunnel: Float(vortex?.tunnel ?? 0),
             vortex_turns: Float(turns - turns.rounded(.down)), vortex_arms: UInt32(min(max(vortex?.arms ?? 1, 1), 64)),
-            envelope: SIMD2(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0), contrast: Float(max(0, contrast)),
-            extinction: .init(matter.extinction ?? SIMD3(repeating: -1)), absorbed: min(max(matter.absorption, 0), 1), toward_light: light, shadow: matter.shadow, bank: max(0, matter.bank),
-            threshold_offset: Float(threshold.unit - 0.5))
+            envelope: .init(SIMD3(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0, 0)), contrast: Float(max(0, contrast)),
+            threshold_offset: Float(threshold.unit - 0.5), bank: max(0, matter.bank))
+        let record = density_picture(
+            paint: paint, cover: metal_varying_parameters(coverage: .init(), value: 1, least: 1), matter: density, frame: placed,
+            within: metal_packed_float3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, -side / pixels.y), SIMD2(Float(center.x), Float(center.y)))))
         let (ink, shine) = (ColorDrawing.Table([palette]), ColorDrawing.Table([glow.map(frame.context.resolveLinearSRGB)]))
         let step = ColorDrawing.Step(record, tables: [ink, shine]) { [isLit = !glow.isEmpty] device throws(RenderingError) in
-            .cloud(record, colors: try EffectLibrary.table(ink, on: device), glow: isLit ? try EffectLibrary.table(shine, on: device) : nil)
+            .density(record, colors: try EffectLibrary.table(ink, on: device), glow: isLit ? try EffectLibrary.table(shine, on: device) : nil)
         }
-        return ColorDrawing("cloud", in: .linear, share: Float(opacity.unit), steps: [step])
+        return ColorDrawing("density", in: .linear, share: Float(opacity.unit), steps: [step])
     }
 }
 

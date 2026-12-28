@@ -13,11 +13,20 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum FinishingFunction: String, EffectFunction {
-    case gainMap = "gain_decode"
+    case gainMap = "effect_gain_decode"
     case lightLeak = "light_leak"
-    case deband
-    case antialias
+    case deband = "effect_deband"
+    case antialias = "effect_antialias"
     case engraving
+
+    var name: String { textureName.map { kernel in "\(kernel)_view" } ?? rawValue }
+
+    var textureName: String? {
+        switch self {
+        case .gainMap, .deband, .antialias: rawValue
+        case .lightLeak, .engraving: nil
+        }
+    }
 
     var usage: Shader.UsageType {
         switch self {
@@ -75,10 +84,7 @@ public enum FinishingEffect: Sendable {
             let source = try textures.content()
             try refuseFault()
             try RenderingError.require(image != nil, .requiredInput)
-            let settings = record(weight: weight(on: frame.context.headroom))
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
-                [Pass("gain_decode", bindings: Pass.bindings([output, input, image], buffers: [.value(settings)]), library: .rendering)]
-            }
+            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: image)
         }
 
         public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
@@ -142,19 +148,16 @@ public enum FinishingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Deband: KernelEffect {
+    @MemberwiseInit(.public) public struct Deband: DrawnEffect {
         public var radius: Float = 16 / 1080
         public var threshold: Float = 2 / 255
         public var dither: Float = 1
 
-        internal func kernel(in size: CGSize) -> ImagingLayout.Deband {
-            let side = Float(max(1, min(size.width, size.height)))
-            return ImagingLayout.Deband(
-                radius: min(radius.held(from: 0, or: 0) * side, Float(max(size.width, size.height))), threshold: threshold.held(from: 0, or: 0), dither: dither.held(from: 0, or: 0))
-        }
-
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = kernel(in: frame.bounds.size)
+            let size = frame.bounds.size
+            let side = Float(max(1, min(size.width, size.height)))
+            let record = ImagingLayout.Deband(
+                radius: min(radius.held(from: 0, or: 0) * side, Float(max(size.width, size.height))), threshold: threshold.held(from: 0, or: 0), dither: dither.held(from: 0, or: 0))
             return EffectDraw(FinishingFunction.deband, record, reach: .square(record.radius))
         }
     }
@@ -229,7 +232,7 @@ public enum FinishingEffect: Sendable {
                 spaced.spacing = spacing.held(from: 1, or: 1)
                 return spaced
             }
-            let hatching = Hatching(
+            let hatching = ImagingLayout.Hatching(
                 ink: ink, paper: paper, luminance: .init(Gamut.sRGB.luminanceWeights), hand: 0, following: 0, toning: toning.isFinite ? simd_clamp(toning, 0, 1) : 0,
                 bend: bend.isFinite ? bend : 0, relief: kind, layers: 2, seed: 0)
             return Engraving(hatching: hatching, layers: (spaced(first), spaced(crossing)))

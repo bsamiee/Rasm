@@ -369,18 +369,21 @@ auto prepare_outlines(vector_picture& picture, const vector_viewport& viewport) 
     const auto storage = std::ranges::fold_left(std::views::indices(view.shape_count), vector_storage{}, [&](const vector_storage& before, std::uint32_t index) {
         return vector_arranged(view, picture.shapes.data(), picture.strokes.data(), placements.data(), before, index);
     });
-    std::vector<vector_span> placed_spans(storage.spans);
-    const auto most_pieces = vector_placed_measure(view,
-        picture.shapes.data(),
-        picture.strokes.data(),
-        dashes.data(),
-        placements.data(),
-        contents<vector_curve>(picture.curves, picture.curve_count).data(),
-        picture.curve_count,
-        contents<vector_contour>(picture.contours, picture.contour_count).data(),
-        picture.contour_count,
-        contents<vector_span>(picture.spans, picture.curve_count).data(),
-        placed_spans.data());
+    const bool drawable = vector_drawable(view, storage);
+    std::vector<vector_span> placed_spans(drawable ? storage.spans : 0U);
+    const auto measured = [&] {
+        return vector_placed_measure(view,
+            picture.shapes.data(),
+            picture.strokes.data(),
+            dashes.data(),
+            placements.data(),
+            contents<vector_curve>(picture.curves, picture.curve_count).data(),
+            picture.curve_count,
+            contents<vector_contour>(picture.contours, picture.contour_count).data(),
+            picture.contour_count,
+            contents<vector_span>(picture.spans, picture.curve_count).data(),
+            placed_spans.data());
+    };
     const auto count = [&](this auto&& self, std::uint32_t listed, std::uint32_t capacity) -> std::expected<Outline_buffers, Failure> {
         Storing storing{.device = library.device()};
         const auto shapes = storing.copy(picture.shapes);
@@ -441,11 +444,13 @@ auto prepare_outlines(vector_picture& picture, const vector_viewport& viewport) 
         });
     };
     constexpr auto pieces_expected = 1U << 16U;
-    const auto listed = std::max({picture.pieces, storage.curves, std::min(most_pieces, pieces_expected), 1U});
-    return vector_drawable(view, storage)
-               ? count(listed, std::max(picture.arcs, arcs_a_curve * listed))
-               : failure(Cause::invalid,
-                     std::format("a view holds {} pixels a side, {} curves in its layers and {} dashes in a pattern", vector_grid_limit * tile_side, +vector_curve_limit, +vector_dash_limit));
+    const auto drawn = [&] {
+        const auto listed = std::max({picture.pieces, storage.curves, std::min(measured(), pieces_expected), 1U});
+        return count(listed, std::max(picture.arcs, arcs_a_curve * listed));
+    };
+    return drawable ? drawn()
+                    : failure(Cause::invalid,
+                          std::format("a view holds {} pixels a side, {} curves in its layers and {} dashes in a pattern", vector_grid_limit * tile_side, +vector_curve_limit, +vector_dash_limit));
 }
 
 auto plan_resolve(Storing& storing, const vector_picture& picture, const Outline_buffers& outlines) -> Resolve_plan {

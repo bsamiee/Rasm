@@ -112,7 +112,7 @@ INSTANTIATE_KERNEL("outlines_silhouette", outline_marks, Outlines_silhouette_par
     const float2 at = parameters.wobble > 0.0F ? wandering() : pixel;
     const float4 held = parameters.first != 0 ? float4(0.0F) : layer.read(position);
     const auto inked = [&](const float4 label) {
-        const int4 sites = flood_sites(label);
+        const int4 sites = labeled_sites(label);
         const float4 offsets = at.xyxy - float4(sites);
         const float2 reach = metal::select(float2(INFINITY), float2(metal::length(offsets.xy), metal::length(offsets.zw)), sites.xz >= 0);
         const bool behind = reach.y < reach.x;

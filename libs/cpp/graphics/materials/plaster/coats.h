@@ -1,15 +1,15 @@
 #pragma once
 
 #include "graphics/materials/aggregates/matrix.h"
-#include "graphics/materials/coatings/strokes.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/application.h"
 #include "graphics/materials/structure/fractures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 1.0F) material_plaster_coat {
     material_matrix mix MEANING("Binder with its sand and pits, its grit the lumps a thrown coat stands in");
-    material_strokes tool MEANING("Passes that spread the mix, marking it wherever their plane touches");
+    material_application tool MEANING("Passes that spread the mix, marking it wherever their plane touches");
     material_fractures checking MEANING("Cracks opening in the coat as it sets, their filling depth the depth of the break");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Mean thickness, a coat showing what lies under it wherever its relief dips lower, 0 for no coat") USUAL(0.0003F, 0.012F);
     float struck PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Depth below the highest lump of the plane the tool passes at, 0 for a coat left as thrown") USUAL(0.0F, 0.012F);
@@ -64,7 +64,7 @@ inline auto material_plaster_coat::over(const Surface_state ground, const Dual<2
             const float3 direction(side, 0.0F);
             return Surface_location{split.stock.point + direction * shift.value, split.stock.dx + direction * shift.slope.x, split.stock.dy + direction * shift.slope.y};
         };
-        const Stroke_sample hand = tool.laid(tear * peak > 0.0F ? torn() : split.stock, 0.0F);
+        const Application_sample hand = tool.laid(tear * peak > 0.0F ? torn() : split.stock, 0.0F, 0.0F, ground.period);
         const float level = peak - struck;
         const Dual<2> plane = hand.rise + level;
         const Dual<2> contact = struck > 0.0F ? coverage(plane - thrown.height) : Dual<2>(1.0F);

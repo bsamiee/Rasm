@@ -165,14 +165,15 @@ struct Daylight {
 
 static inline auto difference_of_squares(const float greater, const float lesser) -> float { return (greater - lesser) * (greater + lesser); }
 
-static inline auto sphere_interval(const float radius, const float projection, const float boundary) -> Ray_interval {
-    const float outside = difference_of_squares(radius, boundary);
+static inline auto sphere_interval(const float outside, const float projection) -> Ray_interval {
     const float discriminant = metal::fma(projection, projection, -outside);
     const float delta = metal::precise::sqrt(metal::max(0.0F, discriminant));
     const float farthest = -projection - metal::copysign(delta, projection);
     const float nearest = farthest == 0.0F ? 0.0F : outside / farthest;
     return discriminant >= 0.0F ? Ray_interval{metal::min(farthest, nearest), metal::max(farthest, nearest)} : Ray_interval{INFINITY, -INFINITY};
 }
+
+static inline auto sphere_interval(const float radius, const float projection, const float boundary) -> Ray_interval { return sphere_interval(difference_of_squares(radius, boundary), projection); }
 
 static inline auto box_interval(const float3 origin, const float3 direction, const float3 lower, const float3 upper) -> Ray_interval {
     const float3 inverse = 1.0F / metal::select(direction, metal::copysign(float3(FLT_MIN), direction), metal::abs(direction) < FLT_MIN);

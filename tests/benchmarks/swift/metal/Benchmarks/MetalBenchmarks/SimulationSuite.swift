@@ -162,7 +162,7 @@ internal enum SimulationSuite {
             let masks = try resolution.textures(on: output.device, SelectionAnts.Distance.signed.mask)
             let effect = FieldImageEffect.signedDistance()
             let session = ComputeEffectSession(device: output.device)
-            return WorkloadDescriptor(label: "Sim.jumpFlood", outputTexture: output, inputs: masks) { frame, graph throws(RenderingError) in
+            return WorkloadDescriptor(label: "Sim.signedDistance", outputTexture: output, inputs: masks) { frame, graph throws(RenderingError) in
                 try effect.encode(EffectTextures(source: masks[frame], destination: output, session: session), in: EffectFrame(covering: output), into: &graph)
             }
         }

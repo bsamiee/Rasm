@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 #include "surfaces.hpp"
@@ -123,13 +124,6 @@ auto gaussian_of(std::uint32_t reach, float sigma) -> std::vector<float> {
                          | std::ranges::to<std::vector>();
     const float total = std::ranges::fold_left(weights, 0.0F, std::plus{});
     return weights | std::views::transform([total](float weight) { return weight / total; }) | std::ranges::to<std::vector>();
-}
-
-auto flood_steps(Extent extent) -> std::vector<Jump_flood> {
-    const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(extent.width, extent.height) - 1U));
-    const auto jumps =
-        std::views::indices(levels) | std::views::reverse | std::views::transform([](std::uint32_t exponent) static { return Jump_flood{.step = static_cast<std::int32_t>(1U << exponent)}; });
-    return std::views::concat(jumps, std::views::single(Jump_flood{.step = 1})) | std::ranges::to<std::vector>();
 }
 
 auto anchor_of(Extent extent, float target_x) noexcept -> Anchor_parameters {
@@ -251,9 +245,9 @@ auto bloom_workload(const Compute_harness& harness, const benchmark::State& stat
     const auto extents = std::views::indices(levels) | std::views::transform([extent](std::size_t level) { return reduced(extent, level + 1U); }) | std::ranges::to<std::vector>();
     const auto size = [&](std::size_t at) { return at == 0U ? extent : extents[at - 1U]; };
     const auto planes = [&](std::span<const Extent> sizes) {
-        return test::metal::collected(sizes | std::views::transform([&harness](Extent level) { return plane_of(harness, level, MTLPixelFormatRGBA16Float); }));
+        return data::outcomes::traverse(sizes | std::views::transform([&harness](Extent level) { return plane_of(harness, level, MTLPixelFormatRGBA16Float); }));
     };
-    const auto merges = test::metal::collected(std::views::indices(levels) | std::views::transform([&](std::size_t at) {
+    const auto merges = data::outcomes::traverse(std::views::indices(levels) | std::views::transform([&](std::size_t at) {
         const float decay = std::exp2(-0.25F);
         const float halo = decay * (1.0F - std::pow(decay, static_cast<float>(levels - at))) / (1.0F - decay);
         return harness.upload(std::views::single(Bloom_merge{.weight = halo / (1.0F + halo), .tint = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}));
@@ -367,7 +361,7 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
         harness.upload(std::views::single(Imaging_pyramid{.reduction = pyramid_reduction_least, .reading = pyramid_reading_picture, .restraint = 0.0F})),
         harness.upload(std::views::single(gather_parameters)),
         plane_of(harness, extent, MTLPixelFormatR32Float),
-        test::metal::collected(held | std::views::transform([&](NSUInteger level) {
+        data::outcomes::traverse(held | std::views::transform([&](NSUInteger level) {
             return plane_of(harness, Extent{.width = std::max(extent.width >> level, 1U), .height = std::max(extent.height >> level, 1U)}, MTLPixelFormatR32Float);
         })),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -501,7 +495,9 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
 
 auto outlines_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    const auto jumps = flood_steps(extent);
+    constexpr imaging_distance_transform claimed_sides{
+        .threshold = 0.0F, .first = 1U, .second = 2U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
+    };
     const Outlines_parameters outline_settings{
         .pixels = uniform_varying(2.0F),
         .alignment = 0.0F,
@@ -520,16 +516,15 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
         [&](id<MTLBuffer> identity_settings,
             id<MTLBuffer> crease_settings,
             id<MTLBuffer> silhouette_settings,
-            id<MTLBuffer> steps,
+            id<MTLBuffer> storage,
             id<MTLBuffer> claimed,
-            id<MTLBuffer> sites,
+            id<MTLBuffer> sides,
             id<MTLBuffer> paint,
             id<MTLTexture> light,
             id<MTLTexture> even_marks,
             id<MTLTexture> odd_marks,
             id<MTLTexture> claim,
-            id<MTLTexture> even_labels,
-            id<MTLTexture> odd_labels,
+            id<MTLTexture> sites,
             id<MTLTexture> output,
             id<MTLTexture> first_depth,
             id<MTLTexture> second_depth,
@@ -537,32 +532,24 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
             id<MTLTexture> second_normals,
             id<MTLTexture> first_ids,
             id<MTLTexture> second_ids) {
-            const std::array labels{even_labels, odd_labels};
-            const auto flood = std::views::indices(jumps.size()) | std::views::transform([&](std::size_t at) {
-                return kernel(
-                    {.entry = "jump_flood", .buffers = {{.index = 0, .buffer = steps, .offset = at * sizeof(Jump_flood)}}}, extent, labels[(at + 1U) % labels.size()], {labels[at % labels.size()]});
-            }) | std::ranges::to<std::vector>();
             const auto frame = [&](id<MTLTexture> depth, id<MTLTexture> normals, id<MTLTexture> ids) {
-                return std::views::concat(
-                           std::array{
-                               kernel({.entry = "outlines_identity"}, extent, even_marks, {ids, depth, depth}, {identity_settings}),
-                               kernel({.entry = "outlines_crease"}, extent, odd_marks, {normals, depth, even_marks}, {crease_settings}),
-                               kernel({.entry = "outlines_silhouette"}, extent, even_marks, {depth, depth, odd_marks}, {silhouette_settings}),
-                               kernel({.entry = "outline_claim"}, extent, claim, {even_marks, even_marks}, {claimed}),
-                               kernel({.entry = "flood_seeds"}, extent, even_labels, {claim}, {sites})
-                           },
-                           flood,
-                           std::views::single(kernel({.entry = "outlines"}, extent, output, {labels[jumps.size() % labels.size()], claim, light, light, light}, {paint})))
-                       | std::ranges::to<std::vector<Step>>();
+                return std::vector<Step>{kernel({.entry = "outlines_identity"}, extent, even_marks, {ids, depth, depth}, {identity_settings}),
+                    kernel({.entry = "outlines_crease"}, extent, odd_marks, {normals, depth, even_marks}, {crease_settings}),
+                    kernel({.entry = "outlines_silhouette"}, extent, even_marks, {depth, depth, odd_marks}, {silhouette_settings}),
+                    kernel({.entry = "outline_claim"}, extent, claim, {even_marks, even_marks}, {claimed}),
+                    kernel({.entry = "imaging_distance_rows"}, {.width = extent.height, .height = 2U}, claim, {}, {storage, sides}),
+                    kernel({.entry = "imaging_distance_columns"}, {.width = extent.width, .height = 2U}, claim, {}, {storage, sides}),
+                    kernel({.entry = "imaging_distance_sites"}, extent, sites, {}, {storage, sides}),
+                    kernel({.entry = "outlines"}, extent, output, {sites, claim, light, light, light}, {paint})};
             };
             return Gpu_workload{.frames = {frame(first_depth, first_normals, first_ids), frame(second_depth, second_normals, second_ids)}, .output = output};
         },
         harness.upload(std::views::single(Outlines_identity_parameters{.first = 1U})),
         harness.upload(std::views::single(Outlines_crease_parameters{.first = 0U, .cosine = 0.85F})),
         harness.upload(std::views::single(Outlines_silhouette_parameters{.first = 0U, .step_squared = 0.02F, .orthographic = 0U})),
-        harness.upload(jumps),
+        harness.buffer(imaging_distance_bytes(claimed_sides, extent.width, extent.height)),
         harness.upload(std::views::single(Outline_claim{.first = 1U})),
-        harness.upload(std::views::single(Flood_seeds{.threshold = 0.0F, .first = 1U, .second = 2U, .complement = 0U})),
+        harness.upload(std::views::single(claimed_sides)),
         harness.upload(std::views::single(outline_settings)),
         texel_of(harness, {0.1F, 0.1F, 0.12F, 1.0F}),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -586,22 +573,24 @@ auto local_tone_workload(const Compute_harness& harness, const benchmark::State&
     constexpr NSUInteger slices = (references / 4U) + 1U;
     const auto levels = std::views::iota(1U, base + 1U) | std::views::transform([&](std::uint32_t level) { return reduced(extent, level); }) | std::ranges::to<std::vector>();
     const std::vector<float> gains(base, 0.4F);
-    const Local_tone tone{
-        .light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
-        .pivot = std::log2(0.18F),
-        .contrast = {1.0F, 1.0F},
-        .lift = {1.5F, -2.0F},
-        .reach = 2.0F,
-        .detail = {1.0F, 1.0F},
-        .edge = 1.0F,
-        .noise = 0.02F,
-        .first_reference = -9.0F,
-        .reference_spacing = 1.0F,
+    const Local_tone_pass pass{
+        .tone =
+            {.light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+                .pivot = std::log2(0.18F),
+                .contrast = {1.0F, 1.0F},
+                .lift = {1.5F, -2.0F},
+                .reach = 2.0F,
+                .detail = {1.0F, 1.0F},
+                .edge = 1.0F,
+                .noise = 0.02F,
+                .darkest = -9.0F,
+                .brightest = 6.0F,
+                .equalization = {},
+                .haze = {}},
         .references = references,
         .levels = base,
         .base = base,
-        .equalization = {},
-        .haze = {}
+        .veil = 0U
     };
     const auto stored = [&](const Extent& size) { return harness.texture(size.size(), MTLPixelFormatRGBA16Float, sampled_usage | MTLTextureUsageShaderWrite, {}, {.slices = slices}); };
     return lift(
@@ -621,9 +610,9 @@ auto local_tone_workload(const Compute_harness& harness, const benchmark::State&
             };
             return Gpu_workload{.frames = {frame(first), frame(second)}, .output = output};
         },
-        harness.upload(std::views::single(tone)),
+        harness.upload(std::views::single(pass)),
         harness.upload(gains),
-        test::metal::collected(levels | std::views::transform(stored)),
+        data::outcomes::traverse(levels | std::views::transform(stored)),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         image_of(harness, extent, 0U),
         image_of(harness, extent, 1U));
@@ -653,7 +642,7 @@ auto warped_workload(const Compute_harness& harness, const benchmark::State& sta
             return upload(St_map_parameters{.open = 1U, .raw = 1U, .offset = offsets[index % offsets.size()]}, section);
         };
         const auto planes = [&](std::size_t count) {
-            return test::metal::collected(std::views::indices(count) | std::views::transform([&](std::size_t) { return plane_of(harness, extent, MTLPixelFormatRGBA32Float); }));
+            return data::outcomes::traverse(std::views::indices(count) | std::views::transform([&](std::size_t) { return plane_of(harness, extent, MTLPixelFormatRGBA32Float); }));
         };
         return lift(
             [&](const std::vector<id<MTLTexture>>& points, const std::vector<id<MTLTexture>>& sums, const std::vector<id<MTLBuffer>>& fields) {
@@ -683,7 +672,7 @@ auto warped_workload(const Compute_harness& harness, const benchmark::State& sta
             },
             planes(offsets.size()),
             planes(std::min(samples, 2U)),
-            test::metal::collected(std::views::indices(samples * offsets.size()) | std::views::transform(coordinates)));
+            data::outcomes::traverse(std::views::indices(samples * offsets.size()) | std::views::transform(coordinates)));
     };
     return kind == Warp_kind::turbulence ? placed() : grouped();
 }

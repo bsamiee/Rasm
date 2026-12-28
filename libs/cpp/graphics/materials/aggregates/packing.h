@@ -6,8 +6,9 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
-#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "matrix.h"
 #endif
@@ -104,13 +105,6 @@ typedef struct material_exposure {
 } material_exposure;
 
 #ifdef __METAL_VERSION__
-struct Bedding {
-    float3 normal;
-    metal::float3x3 bend = metal::float3x3(0.0F);
-
-    auto moved(const Fractured& piece) const -> Bedding { return {piece.rotation * normal, piece.rotation * bend + piece.bend}; }
-};
-
 struct Particle_exposure {
     material_exposure settings;
     Dual<2> depth = settings.recess;
@@ -271,16 +265,6 @@ struct Aggregate_sample {
     auto occupied_share() const -> Dual<2> { return mix(fines, 1.0F, share + vacancy); }
 
     auto textured(const material_fracture_walls face) const -> Dual<2>;
-};
-
-struct Particle_bed {
-    Surface_state state;
-    Dual<2> grains;
-    float grain_tone = 1.0F;
-    Dual<2> compaction = 0.0F;
-    Bedding bedding = {state.stock.normal()};
-
-    auto surface() const -> Surface_state { return state.raised(grains); }
 };
 
 struct Particle_finish {

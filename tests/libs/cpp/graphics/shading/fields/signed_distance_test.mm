@@ -220,6 +220,24 @@ TEST_CASE_METHOD(shading::Probes, "A pulse seen through a pixel is the average o
     });
 }
 
+TEST_CASE_METHOD(shading::Probes, "A program repeats a figure over a pattern and draws its outline as a line", "[gpu][shading][fields]") {
+    constexpr std::array<float, 2> middle{2.0F, 3.0F};
+    const std::array records{
+        record(primitive(metal_distance_field_code_repeated, {}, {1, 0, 1, 0}, {{{10, 0}, {0, 10}, middle}})),
+        record(primitive(metal_distance_field_code_ellipse, {1, 1, 2, 0}, {}, {{{1, 0}, {0, 1}, {-middle[0], -middle[1]}}})),
+        record(primitive(metal_distance_field_code_banded, {0.5F, 0, 0, 0}))
+    };
+    const std::array program{metal_field_program_parameters{.count = records.size(), .depth = 1}};
+    constexpr std::array<std::array<float, 2>, 4> points{{{2, 3}, {23, 33}, {-6.5F, 3}, {12, -5}}};
+    constexpr std::array<std::array<float, 2>, 4> expected{{{0.75F, 0.5F}, {-0.25F, 0.5F}, {0.25F, 0.5F}, {0.75F, 0.5F}}};
+    const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), records, program, points);
+    std::ranges::for_each(std::views::zip(points, expected, actual), [](const auto& entry) static {
+        const auto& [point, wanted, got] = entry;
+        CAPTURE(point);
+        CHECK_THAT(got, Catch::Matchers::RangeEquals(wanted, test::Tolerance{1e-5}));
+    });
+}
+
 TEST_CASE_METHOD(shading::Probes, "Halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {
     constexpr std::uint32_t side = 256;
     constexpr std::size_t area = std::size_t{side} * std::size_t{side};
@@ -235,19 +253,6 @@ TEST_CASE_METHOD(shading::Probes, "Halftone screens distribute thresholds unifor
             CHECK_THAT(double(std::ranges::count_if(cell, [level](std::array<float, 2> sample) { return double(sample[0]) < level; })) / double(area), WithinAbs(level, 0.008));
         });
         CHECK_THAT(std::ranges::fold_left(cell | std::views::transform([](std::array<float, 2> sample) { return double(sample[1]); }), 0.0, std::plus{}) / double(area), WithinAbs(coverage, 0.008));
-    });
-}
-
-TEST_CASE_METHOD(shading::Probes, "The share a depth removes holds near zero, across its series and where a medium gains light", "[gpu][shading][numerics]") {
-    const std::array depths{-2.0F, -1e-3F, 0.0F, 1e-7F, 1e-5F, 0.0101F, 0.149F, 0.151F, 0.5F, 10.0F};
-    const auto actual = probe<std::array<float, 2>>("exponential_probe", depths.size(), depths);
-    std::ranges::for_each(std::views::zip(depths, actual), [](const auto& entry) static {
-        const auto [depth, got] = entry;
-        CAPTURE(depth);
-        const double removed = -std::expm1(-double(depth));
-        const double mean = depth == 0.0F ? 1.0 : removed / double(depth);
-        CHECK_THAT(double(got[0]), WithinAbs(removed, std::abs(removed) * 1e-6));
-        CHECK_THAT(double(got[1]), WithinAbs(mean, std::abs(mean) * 1e-6));
     });
 }
 

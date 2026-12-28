@@ -118,7 +118,7 @@ extension Noise_mask_parameters: ImageKernel {
 // --- [DAMAGE] --------------------------------------------------------------------------
 
 extension Glitch: ImageKernel {
-    public static let function = "glitch"
+    public static let function = "imaging_glitch"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         let coverage = [blocks.density, blocks.size, blocks.gain]
@@ -128,8 +128,9 @@ extension Glitch: ImageKernel {
     }
 
     public func passes(
-        from source: any MTLTexture, attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [], into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source], attaching: coverage)] }
+        from source: any MTLTexture, following motion: (any MTLTexture)? = nil, attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [],
+        into target: any MTLTexture
+    ) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source], sampling: [motion].compactMap(\.self), attaching: coverage)] }
 }
 
 extension Jpeg_parameters: ImageKernel {

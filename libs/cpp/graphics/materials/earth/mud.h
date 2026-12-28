@@ -3,10 +3,10 @@
 #include "graphics/materials/aggregates/fibers.h"
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/cement/concrete.h"
-#include "graphics/materials/coatings/strokes.h"
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/application.h"
 #include "graphics/materials/structure/shrinkage.h"
 
 #ifdef __METAL_VERSION__
@@ -34,7 +34,7 @@ typedef struct ROLE(substance, 1.0F) material_mud_wall {
     material_joint joint MEANING("Section of the mortar between the blocks");
     material_mud mortar MEANING("Mud the blocks are bedded in, the body where none is stated");
     material_lifts courses MEANING("Courses piled one on the other, each left to stiffen before the next");
-    material_strokes paring MEANING("Cuts of the spade or passes of the hand that trimmed the face");
+    material_application paring MEANING("Cuts of the spade or passes of the hand that trimmed the face");
     float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between blocks") USUAL(0.02F, 0.2F);
     STAGE
 } material_mud_wall;
