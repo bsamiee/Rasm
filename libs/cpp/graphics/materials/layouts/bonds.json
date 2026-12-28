@@ -1,8 +1,20 @@
 {
     "field_section": {
         "bevel": { "synonyms": ["plinth bevel", "splayed brick", "chamfered brick"], "source": "Plinth stretcher PL.3.1 of BS 4729: 9 mm upright at the foot of a brick 65 mm high, then 45 degrees, as Marshalls and Wienerberger list it", "corners": [{ "place": -0.36154 }, { "place": 0.5, "height": -0.86154 }] },
-        "bullnose": { "source": "BN.1.2 of BS 4729: a radius of 51 mm on a brick 65 mm high, as Ketley lists it", "corners": [{ "place": 0.5, "radius": 0.78462 }, { "place": 0.5, "height": -0.78462 }] },
-        "small_bullnose": { "source": "BN.1.1 of BS 4729: a radius of 25 mm on a brick 65 mm high, as Ketley lists it", "corners": [{ "place": 0.5, "radius": 0.38462 }, { "place": 0.5, "height": -0.38462 }] },
+        "bullnose": {
+            "source": "BN.1.2 of BS 4729: a radius of 51 mm on a brick 65 mm high, as Ketley lists it",
+            "corners": [
+                { "place": 0.5, "radius": 0.78462 },
+                { "place": 0.5, "height": -0.78462 }
+            ]
+        },
+        "small_bullnose": {
+            "source": "BN.1.1 of BS 4729: a radius of 25 mm on a brick 65 mm high, as Ketley lists it",
+            "corners": [
+                { "place": 0.5, "radius": 0.38462 },
+                { "place": 0.5, "height": -0.38462 }
+            ]
+        },
         "cut_ogee": {
             "synonyms": ["cyma", "ogee molding"],
             "source": "Hollow below and round above, set back 20 mm at the foot of a brick 65 mm high. Cut and rubbed bricks have no standard size, so its size is a choice",

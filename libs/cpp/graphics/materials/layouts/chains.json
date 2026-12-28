@@ -465,7 +465,15 @@
                             "bond": {
                                 "base": "flemish",
                                 "joints": { "perpend": { "least": 0.95, "most": 1.05 }, "[4]": "putty" },
-                                "kinds": { "[6]": { "name": "jamb" }, "[7]": { "name": "string", "projection": { "field": "proud", "lane": "y" } }, "[8]": { "name": "plinth", "projection": "proud" }, "[9]": { "name": "window", "vacancy": "open" }, "[10]": "bevel", "[11]": { "base": "small_bullnose", "projection": { "field": "proud", "lane": "y" } }, "[12]": { "base": "cut_ogee", "projection": { "field": "proud", "lane": "y" } } },
+                                "kinds": {
+                                    "[6]": { "name": "jamb" },
+                                    "[7]": { "name": "string", "projection": { "field": "proud", "lane": "y" } },
+                                    "[8]": { "name": "plinth", "projection": "proud" },
+                                    "[9]": { "name": "window", "vacancy": "open" },
+                                    "[10]": "bevel",
+                                    "[11]": { "base": "small_bullnose", "projection": { "field": "proud", "lane": "y" } },
+                                    "[12]": { "base": "cut_ogee", "projection": { "field": "proud", "lane": "y" } }
+                                },
                                 "sizes": [
                                     { "name": "brick", "size": "brick" },
                                     { "name": "across", "size": "across" },
@@ -573,13 +581,7 @@
                                         ],
                                         "last": [{ "span": [0, 1, 0], "size": "brick", "inside": "bevels" }]
                                     },
-                                    {
-                                        "base": "courses",
-                                        "name": "string_courses",
-                                        "first": [{ "span": [0, 1, 0], "size": "brick", "inside": "ogees" }],
-                                        "units": [{ "span": [0, 1, 0], "size": "brick", "inside": "string" }],
-                                        "last": [{ "span": [0, 1, 0], "size": "brick", "inside": "bullnoses" }]
-                                    },
+                                    { "base": "courses", "name": "string_courses", "first": [{ "span": [0, 1, 0], "size": "brick", "inside": "ogees" }], "units": [{ "span": [0, 1, 0], "size": "brick", "inside": "string" }], "last": [{ "span": [0, 1, 0], "size": "brick", "inside": "bullnoses" }] },
                                     { "name": "stretcher_first", "least": [0.25, 0.0, 0.0], "first": [{ "base": "stretcher", "kind": "jamb" }], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }, "stretcher"] },
                                     { "name": "header_first", "first": [{ "base": "header", "span": [0.5, 0, 0], "kind": "jamb" }, "queen_closer"], "endings": [], "units": ["stretcher", { "base": "header", "span": [0.5, 0, 0] }] },
                                     { "base": "stretchers", "cut": "last", "first": [{ "base": "stretcher", "kind": "jamb" }], "endings": [], "last": [{ "base": "stretcher", "kind": "jamb" }] },
