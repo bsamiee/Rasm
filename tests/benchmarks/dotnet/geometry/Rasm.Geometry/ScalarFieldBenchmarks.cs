@@ -41,7 +41,7 @@ public class ScalarFieldBenchmarks {
             double size = double.Lerp(0.44d, 0.67d, random.NextDouble());
             Vector3D<double> half = new(size, 0.8d * size, 0.9d * size);
             return int.IsEvenInteger(index)
-                ? ScalarField.Sphere.Validated(center, size).ThrowIfFail()
+                ? ScalarField.Sphere(center, size).ThrowIfFail()
                 : new ScalarField.Box(Bounds.Validated(center - half, center + half).ThrowIfFail());
         }).Strict();
         _field = ScalarField.Combined.Validated(_shapes, Combination.Union).ThrowIfFail();

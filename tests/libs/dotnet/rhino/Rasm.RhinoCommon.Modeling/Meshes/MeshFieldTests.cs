@@ -59,7 +59,7 @@ public sealed class ImplicitMeshTests {
     [Fact]
     public async Task ASphereMeshedFromItsFieldIsClosedAndLiesOnItsRadius() {
         Point3d center = new(3, -2, 5);
-        ScalarField field = ScalarField.Sphere.Validated(center.ToVector3D(), 4d).ThrowIfFail();
+        ScalarField field = ScalarField.Sphere(center.ToVector3D(), 4d).ThrowIfFail();
         using Mesh mesh = await RhinoHost.RunAsync(new ImplicitMesh(32) { RootSteps = 5 }.Single(ModelGrid.Model, field));
         Assert.True(mesh.IsValidWithLog(out string log), log);
         Assert.True(mesh.IsClosed);
