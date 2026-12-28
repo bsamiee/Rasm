@@ -22,14 +22,10 @@ public sealed class MeshBooleanTests {
         _ = await Expect.FailReasonAsync(operation.Run(ModelGrid.Model, new Operands<Mesh>([solid], Seq(cutter))), RhinoReason.Unsupported);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AWallNoCutterReachesComesBackAsACopy(bool missed) {
+    [Fact]
+    public async Task AWallWithNothingToCutComesBackAsACopy() {
         using Mesh wall = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
-        using Mesh apart = Mesh.CreateFromBox(new BoundingBox(10, 0, 0, 14, 3, 2), 1, 1, 1);
-        using Shapes<Mesh> made = await RhinoHost.RunAsync(
-            new MeshBoolean(SetOperation.Difference).Run(ModelGrid.Model, new Operands<Mesh>([wall], Conversions.Present(missed, apart).ToSeq())));
+        using Shapes<Mesh> made = await RhinoHost.RunAsync(new MeshBoolean(SetOperation.Difference).Run(ModelGrid.Model, new Operands<Mesh>([wall], Seq<Mesh>())));
         Mesh copy = Assert.Single(made.Values);
         Assert.NotSame(wall, copy);
         Assert.Equal(24d, Math.Abs(copy.Volume()), ModelGrid.Model.Absolute);

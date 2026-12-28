@@ -196,12 +196,12 @@ internal sealed record Workspace(
         };
 
     public PictureKind Shown(SessionView session)
-        => StackFor(session).Match(Succ: stack => Shown(session, stack), Fail: static _ => new PictureKind.Plain());
+        => StackFor(session).Match(Succ: stack => Shown(session, stack), Fail: static _ => new PictureKind.Graded(EffectChain.Empty));
 
     internal PictureKind Shown(SessionView session, EffectChain stack) {
         PictureKind graded = new PictureKind.Graded(stack);
         return session switch {
-            _ when View.Plain => new PictureKind.Plain(),
+            _ when View.Plain => new PictureKind.Graded(EffectChain.Empty),
             _ when session.Hidden || View.CornerHeld || Walking => graded,
             _ when session.Tool == PanelInterface.Views => Run.Findings.Found.Filter(static finding => finding.Asset.IsSome)
                 .Bind(static finding => finding.Objects).Distinct().Strict() switch {
@@ -213,7 +213,7 @@ internal sealed record Workspace(
                         })),
                 },
             _ when session.Tool == PanelInterface.Picture => View.Tool.Fold(graded, (_, tool) => tool switch {
-                PictureTool.Stops => new PictureKind.Stops(stack, s_outline),
+                PictureTool.Stops => new PictureKind.Stops(stack),
                 PictureTool.Compare compare when CanCompare(compare.Against)
                     && (compare.By is not FrameKey.Distance || Picture.Frame.Exists(static frame => frame.DepthRange.IsSome))
                     => new PictureKind.Keyed(stack, compare.By, compare.Against),
@@ -290,7 +290,7 @@ internal sealed record Workspace(
         };
 
     internal IO<Unit> Apply(EffectEdit edit)
-        => StackEffect.Of<GradeEffect>(Document).Write(new Commit<EffectChain>(Wording.Undo(edit,
+        => EffectList.Source<GradeEffect, EffectChain>(Document).Write(new Commit<EffectChain>(Wording.Undo(edit,
             Stack, Document, RhinoQuantities.Of(Document)), stack => stack.Applied(edit)));
 
     public Fin<IO<Unit>> Taking(Seq<FilePath> files) => files.Traverse(Took).As().Map(static takes => takes.MapM(static take => take).Map(unit));

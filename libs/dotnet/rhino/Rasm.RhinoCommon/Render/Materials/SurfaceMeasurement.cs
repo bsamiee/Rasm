@@ -42,7 +42,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
     [Description("Texels along the longest side of an object at most. A larger one is measured in texels twice as wide, or four times, whatever is measured with it")]
     public int Most { get; init; } = 1 << 10;
 
-    public ObjectTarget Shelter { get; init; } = new Neighbors(0d).Among;
+    public ObjectTarget Shelter { get; init; } = ObjectTarget.All.Shaped;
 
     public Option<Guid> Viewport { get; init; }
 

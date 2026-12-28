@@ -72,8 +72,11 @@ public sealed class CameraFrame : IDisposable {
     public void Dispose() => Interlocked.Exchange(ref _shares, value: null)?.Returned();
 }
 
-internal sealed record CameraSample(Guid Viewport, CameraPicture.FrameKey Source, Option<ToneField.Grid> Tones) : IDisposable {
-    internal Option<(CameraFrame Picture, SKColorSpace ColorSpace, SKRect Frame)> Surface { get; init; }
+[Description("What a widget last drew of a camera picture in one view, for an interface that lies over it")]
+public sealed record CameraSample(Guid Viewport, Option<ToneField.Grid> Tones) : IDisposable {
+    internal CameraPicture.FrameKey Source { get; init; }
+
+    public Option<(CameraFrame Picture, SKColorSpace ColorSpace, SKRect Frame)> Surface { get; init; }
 
     internal CameraSample Retained()
         => this with { Surface = Surface.Bind(static surface => surface.Picture.Retain().Map(picture => (picture, surface.ColorSpace, surface.Frame))) };

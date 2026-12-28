@@ -194,7 +194,8 @@ internal sealed class CameraPresentation {
            let buffer = facts.FramebufferSize
            let surface = SKRect.Create((area.Left + facts.FramebufferOrigin.X) / buffer.Width, (area.Top + facts.FramebufferOrigin.Y) / buffer.Height, area.Width / buffer.Width, area.Height / buffer.Height)
            let frame = visible.Frame
-           let sample = new CameraSample(viewport.Id, visible.Source, frame.Tones.Map(field => field with { Bounds = located })) {
+           let sample = new CameraSample(viewport.Id, frame.Tones.Map(field => field with { Bounds = located })) {
+               Source = visible.Source,
                Surface = frame.ColorSpace.Filter(_ => frame.EdrHeadroom <= 1f).Map(colors => (frame, colors, surface)),
            }
            where sample.Tones.IsSome || sample.Surface.IsSome

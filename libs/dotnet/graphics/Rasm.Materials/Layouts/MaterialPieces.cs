@@ -198,7 +198,7 @@ public sealed record MaterialPiece {
 
 [Description("""
     Middle of the joint between two pieces, in meters on their face. Lines meet where joints cross, and a bed ends where the piece above or below it does.
-    None stands at an edge of the wall
+    None stands at an edge of the wall. Across the border of one repeat the second piece stands a repeat further on, so one piece can be on both sides
     """)]
 public sealed record LayoutJoint(MaterialPiece First, MaterialPiece Second, VectorSubpath Line, [property: Description("0 where the two pieces touch")] double Width) {
     [Description("As bed or perpend. None where the design names none")]
@@ -336,12 +336,14 @@ internal static unsafe class LayoutReading {
             Seq<material_unit_tally> laid = toSeq(tallies).Take(found.Tallies).Strict();
             FrozenDictionary<uint, LayoutEntry> kinds = Entries(laid.Map(static tally => (tally.kind, (nint)tally.kind_name)));
             FrozenDictionary<uint, LayoutEntry> lots = Entries(laid.Map(static tally => (tally.lot, (nint)tally.lot_name)));
+            Seq<material_set_joint> met = toSeq(joints).Take(found.Joints).Strict();
+            FrozenDictionary<uint, LayoutEntry> named = Entries(met.Map(static joint => (joint.joint, (nint)joint.joint_name)));
             Seq<MaterialPiece> pieces = toSeq(Enumerable.Range(0, found.Units)).Map(index => Piece(units[index], corners, kinds, lots)).Strict();
             return new(pieces, new(
                 laid.Map(tally => new LaidUnits(Entry(kinds, tally.kind), Entry(lots, tally.lot), (int)tally.whole, (int)tally.cut, UnitsNet.Area.FromSquareMeters(tally.area))).Strict(),
                 toSeq(orders).Take(found.Orders).Map(order => new BoughtUnits(Entry(lots, order.lot), Entry(kinds, order.kind),
                     (UnitsNet.Length.FromMeters(order.size.X), UnitsNet.Length.FromMeters(order.size.Y), UnitsNet.Length.FromMeters(order.size.Z)), (int)order.count)).Strict(),
-                unplaced)) { Joints = toSeq(joints).Take(found.Joints).Map(joint => Joint(joint, pieces)).Strict(), Room = found, Repeat = (Side(repeat.X), Side(repeat.Y)) };
+                unplaced)) { Joints = met.Map(joint => Joint(joint, pieces, named)).Strict(), Room = found, Repeat = (Side(repeat.X), Side(repeat.Y)) };
         }
 
         static Option<UnitsNet.Length> Side(float meters) => Some(UnitsNet.Length.FromMeters(meters)).Filter(static side => side > UnitsNet.Length.Zero);
@@ -392,12 +394,12 @@ internal static unsafe class LayoutReading {
         }
     }
 
-    private static LayoutJoint Joint(material_set_joint joint, Seq<MaterialPiece> pieces) {
+    private static LayoutJoint Joint(material_set_joint joint, Seq<MaterialPiece> pieces, FrozenDictionary<uint, LayoutEntry> names) {
         (Complex start, Complex end, double bulge) = (Planar(joint.from), Planar(joint.to), joint.bulge);
         double radius = Complex.Abs(end - start) * (1d + bulge * bulge) / (4d * double.Abs(bulge));
         VectorSegment line = bulge is 0d ? new VectorSegment.Line(end) : new VectorSegment.Arc(radius, radius, 0d, Large: double.Abs(bulge) > 1d, Sweep: bulge > 0d, end);
         return new(pieces[(int)joint.units[0]], pieces[(int)joint.units[1]], new VectorSubpath(start, [line]), joint.width) {
-            Kind = joint.joint > 0u ? Some(new LayoutEntry(joint.joint, None)) : None,
+            Kind = Entry(names, joint.joint),
         };
     }
 

@@ -28,7 +28,8 @@ public sealed class QueuedJobTests(Fixtures fixtures) {
         QueuedFrame frame = new(SequenceNumber.MinValue, s_studio, start) {
             Setup = NodaTime.Duration.FromSeconds(10), Render = NodaTime.Duration.FromSeconds(45), Save = NodaTime.Duration.FromSeconds(5),
         };
-        _ = await RunAsync(queue.Use(store => store.Run(lease.Checkpoint(RenderQueue.Encoded(new JobProgress(start, [frame]))))));
+        QueuedJob job = RenderQueue.Decoded(lease.Id, lease.Data, lease.Resume).ThrowIfFail();
+        _ = await RunAsync(queue.Use(store => store.Run(lease.Checkpoint(RenderQueue.Encoded(job with { Started = Some(start), Rendered = [frame] })))));
         Guid plan = await AddedAsync(queue, "Study", 2, frames: 2, weight: 2d);
         Guid urgent = await AddedAsync(queue, "Study", 2, frames: 1);
         Guid night = await AddedAsync(queue, "Study", 2, frames: 1, delay: NodaTime.Duration.FromHours(1));
@@ -69,7 +70,7 @@ public sealed class QueuedJobTests(Fixtures fixtures) {
         RenderQueue queue = await QueueAsync();
         Guid known = await AddedAsync(queue, "Study", 2, frames: 1);
         string partition = RenderProgram.Partition("Study", 9);
-        Guid other = (await RunAsync(queue.Use(store => store.Run(Work.Enqueue(queue.Name, partition, RenderQueue.Encoded(new { Views = 3 }), RenderQueue.Codec, 1))))).Value.To();
+        Guid other = (await RunAsync(queue.Use(store => store.Run(Work.Enqueue(queue.Name, partition, JsonSerializer.SerializeToElement(new { Views = 3 }), RenderQueue.Codec, 1))))).Value.To();
 
         Seq<QueuedJob> jobs = await ReadAsync(queue);
 

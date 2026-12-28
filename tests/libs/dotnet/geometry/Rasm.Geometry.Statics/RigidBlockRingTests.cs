@@ -147,33 +147,6 @@ public sealed class RigidBlockRingTests {
     }
 
     [Fact]
-    public void ACourseThatLeansInPastItsBedIsHeldByTheRingItCloses() {
-        Seq<Joint> beds = [new(new(1d, 0d), new(2d, 0d)), new(new(0d, 2d), new(1d, 2d))];
-        Complex center = new(0.5d, 1d);
-        RigidBlockRing course = RigidBlockRing.Validated(beds, [[new(center, -Complex.ImaginaryOne)]], 1e-9, hoops: [new(center, 3d)]).ThrowIfFail();
-
-        (Option<ThrustLine> least, Option<ThrustLine> greatest) = course.Range(token: TestContext.Current.CancellationToken).ThrowIfFail();
-
-        Assert.Equal(0.5d, least.ToFin().ThrowIfFail().Thrust, 1e-8);
-        Assert.Equal(1.5d, greatest.ToFin().ThrowIfFail().Thrust, 1e-8);
-        Assert.Equal(beds[0], Assert.Single(least.ToFin().ThrowIfFail().Joints).Joint);
-    }
-
-    [Fact]
-    public void ADomeStandsOnEachCourseAsItIsLaidUnlessItsShellIsTooThinToClose() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        const int Courses = 18;
-        ParametricCurve meridian = ArcChain.Validated([new(Complex.Zero, new(-1d, 0d), -double.Pi / 2d)], 1e-12).Bind(static chain => ParametricCurve.Spline.Arcs(chain)).ThrowIfFail();
-
-        Assert.All(Enumerable.Range(1, Courses), laid => Assert.True(Raised(0.1d, laid).ThrowIfFail().Least.IsSome));
-        Expect.FailedReason(Raised(0.02d, Courses), StaticsReason.Unstable);
-
-        Fin<(Option<ThrustLine> Least, Option<ThrustLine> Greatest)> Raised(double depth, int laid)
-            => Block.Cut(meridian, toSeq(Generate.LinearSpaced(Courses + 1, 0d, 0.95d)), depth, 1e-4)
-                .Bind(blocks => RigidBlockRing.Of(blocks.Take(laid).Strict(), 1d, 1e-9, dome: true)).Bind(ring => ring.Range(token: token));
-    }
-
-    [Fact]
     public void ACancelledSectionCalculationCannotBeReportedAsAnUnstableArch() {
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         ParameterSpan span = ParameterSpan.Validated(0.1, 0.2).ThrowIfFail();

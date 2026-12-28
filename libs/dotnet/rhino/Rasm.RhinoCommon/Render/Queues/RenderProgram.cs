@@ -12,12 +12,11 @@ namespace Rasm.RhinoCommon.Render.Queues;
 
 public sealed record JobPlan(RenderJob Job, Option<FileOutput> Output, Func<JobFrame, RenderedView, IO<Seq<StagedFile>>> Files) {
     public Seq<JobFrame> Frames { get; init; }
-
     public Func<JobFrame, IO<Option<Seq<StagedFile>>>>? RecoverFiles { get; init; }
 
     internal Seq<JobFrame> Planned => Frames.IsEmpty ? [new JobFrame(None, None)] : Frames;
 
-    internal Fin<Unit> Continues(JobProgress held) {
+    internal Fin<Unit> Continues(QueuedJob held) {
         Seq<JobFrame> frames = Planned;
         HashSet<SequenceNumber> saved = toHashSet(held.Rendered.Map(static frame => frame.Number));
         return from ordered in Fault.Unless(frames.Count is 1 || (frames.ForAll(static frame => frame.Number.IsSome)
@@ -35,9 +34,7 @@ public abstract record RenderProgram {
     private protected RenderProgram(string name, int version) => (Name, Version, Oldest) = (name, version, version);
 
     public string Name { get; }
-
     public int Version { get; }
-
     public int Oldest { get; init; }
 
     internal Seq<string> Partitions => toSeq(Enumerable.Range(Oldest, Version - Oldest + 1)).Map(version => Partition(Name, version)).Strict();
@@ -50,9 +47,7 @@ public abstract record RenderProgram {
 
 public sealed record RenderProgram<TWork, TKept>(string Name, int Version, Func<RhinoDoc, RenderTurn<TWork, TKept>, IO<JobPlan>> Open) : RenderProgram(Name, Version) {
     public StoreCodec<TWork> Work { get => field ?? RhinoJson.Info<TWork>(); init; }
-
     public StoreCodec<TKept> Kept { get => field ?? RhinoJson.Info<TKept>(); init; }
-
     public Func<RhinoDoc, RenderTurn<TWork, TKept>, IO<Unit>> Finish { get; init; } = static (_, _) => unitIO;
 
     public Fin<QueuedJob> Job(string title, int frames, TWork work) => Work.Encode(work).Map(encoded => new QueuedJob(Name, Version, title, frames, encoded));

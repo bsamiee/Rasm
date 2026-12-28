@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using System.Drawing;
+using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
+using Rasm.Drafting.Materials;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -99,9 +102,19 @@ public sealed class SectionStyles : Table<SectionStyle> {
              })
              select held).Bracket());
 
-    public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines) {
-        LineWidth boundary = lines.Stroke(LineRole.HatchedCut).Width;
-        return new(StyleSets.Sized("ISO 128 section", boundary), [
+    public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines)
+        => Drawn(doc, StyleSets.Sized("ISO 128 section", lines.Stroke(LineRole.HatchedCut).Width), lines, lines.Stroke(LineRole.HatchedCut), HatchPatterns.Name(lines));
+
+    [Description("How a material is cut in these drawings. An object wears one style in every detail, so the style takes the largest scale the material is hatched at, and keeps its name when a scale changes")]
+    public static RowSpec<SectionStyle> Standard(RhinoDoc doc, SectionMaterial material, Seq<StyleMetrics> drawings) {
+        Seq<StyleMetrics> finest = toSeq(drawings.OrderByDescending(static style => style.Scale)).Strict();
+        Option<StyleMetrics> hatched = finest.Find(style => HatchPatterns.Standard(material, style).IsSome);
+        StyleMetrics chosen = hatched.IfNone(() => finest[0]);
+        return Drawn(doc, material.Name, chosen.Lines, material.Poche(chosen).Outline, hatched.Map(style => HatchPatterns.Name(material, style.Scale)));
+    }
+
+    private static RowSpec<SectionStyle> Drawn(RhinoDoc doc, string name, LineGroup lines, StrokeStyle boundary, Option<string> hatch)
+        => new(name, [
             Step.Write<SectionStyle>(static style => IO.lift(() => {
                 style.RemoveBoundaryLinetype();
                 (style.SectionFillRule, style.BackgroundFillMode, style.BackgroundFillColor, style.BackgroundFillPrintColor) =
@@ -111,9 +124,8 @@ public sealed class SectionStyles : Table<SectionStyle> {
                 (style.HatchScale, style.HatchRotationRadians, style.HatchPatternColor, style.HatchPatternPrintColor) =
                     (1d, 0d, Color.Transparent, Color.Transparent);
             })),
-            Step.Set(static (SectionStyle style) => style.BoundaryPlotWeightMillimeters, PlotWeight.ToSection(PlotWeight.Of(boundary))),
+            Step.Set(static (SectionStyle style) => style.BoundaryPlotWeightMillimeters, PlotWeight.ToSection(PlotWeight.Of(boundary.Width))),
             Step.Set(static (SectionStyle style) => style.HatchPatternPlotWeightMillimeters, PlotWeight.ToSection(PlotWeight.Of(lines.Stroke(LineRole.Hatching).Width))),
-            SetHatch(doc, HatchPatterns.Name(lines)),
+            hatch.Match(Some: pattern => SetHatch(doc, pattern), None: static () => Step.Set(static (SectionStyle style) => style.HatchIndex, RhinoMath.UnsetIntIndex)),
         ]);
-    }
 }

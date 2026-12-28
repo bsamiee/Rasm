@@ -48,9 +48,6 @@ public static class Groups {
     public static IO<int> ObjectCount(RhinoDoc doc, ComponentRef<Group> address)
         => Find(doc, address).Map(group => doc.Groups.GroupObjectCount(group.Index)).OnMainThread;
 
-    public static IO<bool> IsDeleted(RhinoDoc doc, int index)
-        => IO.lift(() => doc.Groups.IsDeleted(index)).OnMainThread;
-
     // --- [TEXT]
 
     public static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> ReadText(RhinoDoc doc, ComponentRef<Group> address)

@@ -104,6 +104,8 @@ public sealed record FilmRun(
 
     [Description("Share of the scattered marks that stay at each place of the frame, in red")] public Option<Picture> Guide { get; init; }
 
+    [Description("Heat of film that burns, as ImageFilter.Heated gives it. Omit to work it out from the picture, which is then all of the frame")] public Option<Picture> Heat { get; init; }
+
     internal static Fin<FilmRun> Of(EffectContext context, NodaTime.Duration time, HashSeed seed, Seq<string> drawings, Option<Picture> guide)
         => from files in drawings.Traverse(path => context.Image(path)).As()
            select new FilmRun(context.Canvas, time) {

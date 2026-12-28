@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
@@ -50,7 +51,14 @@ public sealed record JobFrame(Option<SequenceNumber> Number, Option<NodaTime.Dur
 public sealed record StagedFile(Seq<NamePart> Parts, FileExtension Extension, Func<FilePath, IO<Unit>> Write) {
     internal static NamePart Publication { get; } = NamePart.Create(nameof(StagedFile));
 
-    public static IO<(Seq<(OutputName Name, FilePath Path)> Files, Option<StagedFrame> Receipt)> Publish(
+    public static StagedFile Encoded(FileExtension extension, Func<Stream, IO<Unit>> encode, Seq<NamePart> parts = default)
+        => new(parts, extension, path => FilePublication.Write(path, encode, FileWriteMode.CreateNew));
+
+    [Description("Writes files together or not at all, under the names an output gives them in a document")]
+    public static IO<Seq<(OutputName Name, FilePath Path)>> Publish(RhinoDoc doc, FileOutput output, params Seq<StagedFile> files)
+        => output.Address(doc).Bind(place => Publish(output, place, files, scopeParts: true)).Map(static published => published.Files);
+
+    internal static IO<(Seq<(OutputName Name, FilePath Path)> Files, Option<StagedFrame> Receipt)> Publish(
         FileOutput output, OutputAddress place, Seq<StagedFile> files, Option<SequenceNumber> number = default, bool scopeParts = false,
         Option<(TimeProvider Clock, Func<StagedFrame, Option<OutputVersion>, IO<Unit>> Save)> journal = default) {
         Seq<OutputName> names = files.Map(file => scopeParts
@@ -76,8 +84,8 @@ public sealed record StagedFile(Seq<NamePart> Parts, FileExtension Extension, Fu
     }
 }
 
-public sealed record StagedFrame(Option<SequenceNumber> Number, FileWriteMode Mode, StageManifest Manifest) {
-    public IO<Option<Seq<FileReceipt>>> Recover(FolderPath folder, TimeProvider clock) {
+internal sealed record StagedFrame(Option<SequenceNumber> Number, FileWriteMode Mode, StageManifest Manifest) {
+    internal IO<Option<Seq<FileReceipt>>> Recover(FolderPath folder, TimeProvider clock) {
         FolderAddress address = new(folder, Owner: FolderOwner.Caller);
         return FilePublication.Serialized(address, StagedFile.Publication, address.Use(IO.lift(clock.GetCurrentInstant), store =>
             store.Run(Manifest.Recover(Mode.Condition)).Bind(recovered =>

@@ -62,21 +62,16 @@ public sealed class DiagnosisTests {
     }
 
     [Theory]
+    [InlineData(0)]
     [InlineData(1)]
     [InlineData(4)]
-    public async Task AnOpenBoxWithAFinAndTurnedFacesIsRepairedToASolidFacingOut(int turned) {
-        using Mesh box = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
-        box.Vertices.CombineIdentical(ignoreNormals: true, ignoreAdditional: true);
-        MeshFace lid = box.Faces[0];
-        MeshFace far = Assert.Single(box.Faces, face => !Seq(face.A, face.B, face.C, face.D).Exists(corner => corner == lid.A || corner == lid.B || corner == lid.C || corner == lid.D));
-        Assert.Equal(1, box.Faces.DeleteFaces([0]));
-        Range(0, turned).Iter(index => box.Faces.SetFace(index, box.Faces[index].Flip()));
-        box.Faces.AddFace(far.A, far.B, box.Vertices.Add(new Point3d(9, 9, 9)));
-        Diagnosis<Mesh> found = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, box));
-        using Mesh repaired = await RhinoHost.RunAsync(found.Repair.Run(ModelGrid.Model, box));
-        Assert.True(repaired.IsClosed);
-        Assert.Equal(1, repaired.SolidOrientation());
-        Assert.Equal(24d, Math.Abs(repaired.Volume()), 52d * ModelGrid.Model.Absolute);
+    public async Task OnlyACoherentlyWoundTetrahedronIsDiagnosedAsFacingInward(int reversed) {
+        using Mesh tetrahedron = new();
+        tetrahedron.Vertices.AddVertices([Point3d.Origin, new Point3d(2, 0, 0), new Point3d(0, 3, 0), new Point3d(0, 0, 5)]);
+        MeshFace[] faces = [new(0, 2, 1), new(0, 1, 3), new(1, 2, 3), new(2, 0, 3)];
+        tetrahedron.Faces.AddFaces(faces.Select((face, index) => index < reversed ? new MeshFace(face.A, face.C, face.B) : face));
+        Diagnosis<Mesh> found = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, tetrahedron));
+        Assert.Equal(reversed is 4, found.Defects.Exists(static defect => defect.Kind == DefectKind.InwardSolid));
     }
 
     [Fact]

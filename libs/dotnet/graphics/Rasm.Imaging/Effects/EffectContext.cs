@@ -15,6 +15,7 @@ using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Skies;
 using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
 using Rasm.Storage.Digests;
@@ -53,6 +54,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Volumes on the graphics card that settings name by number, counted from 1, as solved smoke in a box or a plume among the clouds of a sky")]
     public Seq<VolumeGrid> Volumes { get; init; }
+
+    [Description("Seas on the graphics card that settings name by number, counted from 1")]
+    public Seq<SeaRelief> Seas { get; init; }
 
     [Description("Light around the scene past the edges of the picture, which water, rain and wet ground mirror: the map a rendered scene is lit by, with the turn that leads from the world to it. A photographic studio without it")]
     public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }

@@ -51,11 +51,9 @@ internal static class QueueCommands {
                    Property.Of(static (Menu menu) => menu.Draft.Region),
                    .. (QueuedRender.Stated(static entry => entry.Clay, new Clay()) + QueuedRender.Stated(static entry => entry.Quality, quality))
                        .Map(static setting => setting.Under(Property.Of(static (Menu menu) => menu.Draft))),
-                   Property.Of(static (Menu menu) => menu.Draft.Sun).Mapped(
-                       static sun => Conversions.Unset(sun.Map(LocalDateTimePattern.VariablePrecisionIso.Format)),
-                       static text => Conversions.Present(text).Traverse(static typed => LocalDateTimePattern.VariablePrecisionIso.Parse(typed) is { Success: true } parsed
-                           ? Fin.Succ(parsed.Value) : Fault.Of(RhinoReason.Invalid, typed)).As(),
-                       Some<Func<Menu, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules()))),
+                   Typed(Property.Of(static (Menu menu) => menu.Draft.Sun), LocalDateTimePattern.VariablePrecisionIso),
+                   Typed(Property.Of(static (Menu menu) => menu.Queue.Starts), LocalTimePattern.CreateWithInvariantCulture("HH:mm")),
+                   Property.Of(static (Menu menu) => menu.Queue.Priority),
                ],
                Rows = [.. Settings(menu, looks, environments), .. Commands(doc)],
                Changed = (menu, commit) => Changed(doc, menu, commit),
@@ -68,11 +66,16 @@ internal static class QueueCommands {
     private static IO<StageStep<Menu, Func<RhinoDoc, IO<Unit>>>> Changed(RhinoDoc doc, Menu menu, Commit<Menu> commit)
         => IO.lift(commit.Change(menu)).Bind(next => next.Act.Match(
                Some: static act => IO.pure<StageStep<Menu, Func<RhinoDoc, IO<Unit>>>>(new StageStep<Menu, Func<RhinoDoc, IO<Unit>>>.Done(act)),
-               None: () => when(next.Queue.Entries != menu.Queue.Entries,
+               None: () => when((next.Queue.Entries, next.Queue.Starts, next.Queue.Priority) != (menu.Queue.Entries, menu.Queue.Starts, menu.Queue.Priority),
                        ViewList.Of(doc).Write(new Commit<ViewList>(Wording.Undo(menu.Queue, next.Queue, None, nameof(ViewList)), queue =>
                            Fault.Unless(queue.Entries == menu.Queue.Entries, RhinoReason.Mismatched, nameof(ViewList))
-                               .Map(_ => queue with { Entries = next.Queue.Entries })))).As()
+                               .Map(_ => queue with { Entries = next.Queue.Entries, Starts = next.Queue.Starts, Priority = next.Queue.Priority })))).As()
                    >> Refreshed(doc, next.Draft)));
+
+    private static Property<Menu, string> Typed<T>(Property<Menu, Option<T>> member, IPattern<T> pattern) where T : notnull
+        => member.Mapped(held => Conversions.Unset(held.Map(pattern.Format)),
+            text => Conversions.Present(text).Traverse(typed => pattern.Parse(typed) is { Success: true } parsed ? Fin.Succ(parsed.Value) : Fault.Of(RhinoReason.Invalid, typed)).As(),
+            Some<Func<Menu, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules())));
 
     private static IO<Menu> Reload(RhinoDoc doc, Option<QueuedRender> draft)
         => from queue in ViewList.Read(doc)

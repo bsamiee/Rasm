@@ -243,14 +243,14 @@ internal static class QueuePlanning {
         => from queue in workspace.Run.Settings.Queue
            from jobs in queue.Bytes
            from pictures in KeptFrames.Bytes
-           from deliveries in DeliveryReceipt.Bytes
+           from deliveries in DeliveryJournals.Bytes
            let choices = Seq(
                (Caption: Wording.Write(LocalText.Culture, "Queue.ClearRuns", ("size", Wording.FormatBytes(jobs, LocalText.Culture))), Run: queue.Clear() >> ViewRendering.Signal),
                (Caption: Wording.Write(LocalText.Culture, "Queue.ClearPictures", ("size", Wording.FormatBytes(pictures, LocalText.Culture))),
                    Run: queue.Read(ViewRendering.Program).Bind(static jobs => KeptFrames.Clear(toHashSet(ViewRun.Of(jobs)
                        .Bind(static run => run.Jobs).Filter(static job => !job.Job.Ended).Map(static job => job.Entry.Id)))) >> ViewRendering.Signal),
                (Caption: Wording.Write(LocalText.Culture, "Queue.ClearDeliveries", ("size", Wording.FormatBytes(deliveries, LocalText.Culture))),
-                   Run: DeliveryReceipt.Clear >> DeliveryReading.Refresh(workspace.Document)))
+                   Run: DeliveryJournals.Clear >> DeliveryReading.Refresh(workspace.Document)))
            from chosen in ViewRows.Chosen(workspace, "Queue.Clear", choices[0], choices, static choice => new Item<(string Caption, IO<Unit> Run)>(choice.Caption), static choice => choice.Run)
            select chosen;
 

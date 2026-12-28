@@ -174,9 +174,9 @@ internal static partial class ViewRendering {
     private static IO<Unit> Delivered(RhinoDoc doc, ViewSet set, Seq<ViewJob> views)
         => !set.HasSidecars ? unitIO :
             from current in LookLibrary.ReadWithGrade(doc)
-            from plan in DeliveryPlan.For(doc, set.Output with { Targets = [] }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack, views.Map(static view => view.Entry),
-                toHashMap(views.Map(static view => (view.Entry.Id, toHashSet(view.Completed)))), set.Date, set.Document,
-                Some(toHashMap(views.Map(static view => (view.Entry.Id, view.Committed)))), toHashMap(views.Map(static view => (view.Entry.Id, view.Work.Grade))))
+            from request in DeliveryRequest.Of(doc, set.Output with { Targets = [] }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack, views.Map(static view => view.Entry),
+                Some(toHashMap(views.Map(static view => (view.Entry.Id, new RenderedFrames(view.Work.Grade, view.Committed))))), set.Date, set.Document)
+            from plan in DeliveryPlan.Of(request)
             from published in DeliveryReading.Publish(doc, plan)
             select unit;
 

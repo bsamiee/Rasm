@@ -54,6 +54,7 @@ public sealed class EffectCatalog {
             ["motes", "dust", "bokeh", "floating lights"], static (ParticleField state) => state.Elements.Density.Value) with { Exposure = 0f },
         Registered<Weather>("weather", EffectStage.SceneLight, EffectFamily.Atmosphere, ["rain", "snow", "sleet", "storm", "blizzard"]) with { Exposure = 0f },
         Registered<GroundWeather>("ground-weather", EffectStage.SceneLight, EffectFamily.Atmosphere, ["wet street", "puddles", "snow", "ice", "thaw", "flood"]) with { Exposure = 0f },
+        Registered<Sea>("sea", EffectStage.SceneLight, EffectFamily.Atmosphere, ["ocean", "water", "lake", "harbor", "waves", "foam"]) with { Exposure = 0f },
         Registered<WetPane>("wet-pane", EffectStage.SceneLight, EffectFamily.Optics, ["raindrops", "window", "fogged glass", "wiper", "condensation"]) with { Exposure = 0f },
         Registered<Lightning>("lightning", EffectStage.SceneLight, EffectFamily.Atmosphere, ["bolt", "storm", "arc", "electric"]) with { Exposure = 0f },
         Registered<FlareScene>("lens-flare", EffectStage.SceneLight, EffectFamily.Optics, ["flare", "anamorphic", "starburst", "double gauss"]) with { Exposure = 0f, Preset = "Lens Flare" },

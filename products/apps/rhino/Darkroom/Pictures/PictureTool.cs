@@ -1,18 +1,24 @@
+using System.Drawing;
 using System.Globalization;
+using System.Numerics;
 using Darkroom.Filmstrips;
+using Darkroom.Grading;
+using Darkroom.Queue;
 using Darkroom.Styles;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.RhinoCommon.Widgets.Pictures;
-using Rhino.Render;
+using Rhino;
+using Rhino.UI;
 using Wacton.Unicolour;
 
 namespace Darkroom.Pictures;
@@ -25,12 +31,20 @@ internal closed record CompareSide {
     internal sealed record Look(Guid Id) : CompareSide;
     internal sealed record Model(Guid Mode, Guid Viewport) : CompareSide;
     internal sealed record Channel(RenderChannel Source) : CompareSide;
+
+    internal string Title(Workspace workspace, CultureInfo culture)
+        => (this switch {
+            Look look => workspace.Looks.FindStack(look.Id).Map(held => held.DisplayName(culture)),
+            Channel channel => toSeq(RenderGuide.Items).Find(guide => guide.Channel == channel.Source).Map(guide => EffectRows.GuideName(guide.Plane, culture)),
+            Model => Some(Wording.Write(culture, "Pill.Model")),
+            Prior => Some(Wording.Write(culture, "Pill.Last")),
+            Plain => None,
+        }).IfNone(() => Wording.Write(culture, "Pill.Render"));
 }
 
 internal closed record PictureKind {
     internal sealed record Graded(EffectChain Stack) : PictureKind;
-    internal sealed record Plain : PictureKind;
-    internal sealed record Stops(EffectChain Stack, Unicolour Above, float BurnStops = ScopeKind.BurnStops, float Step = ScopeKind.ContourInterval) : PictureKind;
+    internal sealed record Stops(EffectChain Stack) : PictureKind;
     internal sealed record Keyed(EffectChain Stack, FrameKey Key, CompareSide Against) : PictureKind;
     internal sealed record Isolated(EffectChain Stack, Coverage Mask, bool DimOutside, Unicolour Outline, Option<OverlayHatch> Hatch = default) : PictureKind {
         internal const float Boundary = 0.5f;
@@ -41,7 +55,6 @@ internal closed record PictureKind {
         internal Option<PixelExtent> Analysis { get; init; }
     }
     internal sealed record Channel(RenderChannel Source) : PictureKind;
-    internal sealed record ModelCapture(CameraView Camera, Guid Mode) : PictureKind;
 }
 
 [SmartEnum]
@@ -77,11 +90,113 @@ internal sealed partial class VaryBy {
 internal closed record PictureTool {
     internal sealed record Light : PictureTool;
     internal sealed record Strip(TestStrip Bands) : PictureTool;
-    internal sealed record Compare(FrameKey By, CompareSide Against) : PictureTool;
+
+    internal sealed record Compare(FrameKey By, CompareSide Against) : PictureTool {
+        internal Seq<Row<Workspace>> Rows(Workspace workspace, CultureInfo culture) {
+            Option<GradedFrame> frame = workspace.Picture.Frame;
+            Seq<(string Label, FrameKey Key)> dividers = [
+                ("Compare.LeftRight", Line(upright: true)), ("Compare.TopBottom", Line(upright: false)),
+                ("Pill.Light", By is FrameKey.Light ? By : new FrameKey.Light()),
+                .. frame.Bind(held => held.DepthRange.Map(depth => ("Pill.Distance", By is FrameKey.Distance ? By : new FrameKey.Distance(
+                    held.DistanceAt(workspace.View.Spot).Filter(at => at >= depth.Near && at <= depth.Far).IfNone(() => (depth.Near + depth.Far) / 2d))))).ToSeq(),
+            ];
+            return [
+                Overlays.Said(Wording.Write(culture, "Pill.Compare")),
+                Sided(new CompareSide.Plain()),
+                .. workspace.Picture.RegisteredPrevious.Map(_ => Sided(new CompareSide.Prior())).ToSeq(),
+                .. workspace.Picture.LiveViewport.Map(viewport => Row.Run<Workspace>(Wording.Write(culture, "Pill.Model"), held =>
+                    from current in ViewportComparison.CurrentOf(held.Document, new ViewportTarget.Active())
+                    from selected in when(current.ViewportId == viewport, Workspace.Write(held.Document, view =>
+                        Adjusted(held with { View = view }, active => active with { Against = new CompareSide.Model(current.Mode.Id, current.ViewportId) }).View)).As()
+                    select unit).Chosen(Against is CompareSide.Model)).ToSeq(),
+                Overlays.Folded(nameof(CompareSide.Look), Named<CompareSide.Look>("Strip.Looks"), workspace.Looks.Stacks.Map(look => Sided(new CompareSide.Look(look.Id)))),
+                Overlays.Folded(nameof(RenderChannel), Named<CompareSide.Channel>("Compare.Channels"), toSeq(RenderGuide.Items)
+                    .Filter(guide => frame.Exists(held => held.Channels.Exists(channel => channel == guide.Channel)))
+                    .Map(guide => Sided(new CompareSide.Channel(guide.Channel)))),
+                Overlays.Folded(nameof(FrameKey), Wording.Write(culture, dividers.Find(divider => divider.Key == By).Map(static divider => divider.Label).IfNone("Compare.LeftRight")),
+                    dividers.Map(divider => Row.Change<Workspace>(Wording.Write(culture, divider.Label), held => Adjusted(held, active => active with { By = divider.Key }))
+                        .Chosen(divider.Key == By))),
+                Overlays.Done(culture),
+            ];
+
+            FrameKey Line(bool upright)
+                => By is FrameKey.Line { Across: var across } && across.IsUpright == upright ? By
+                    : new FrameKey.Line(upright ? new UnitLine(UnitPoint.Bottom, UnitPoint.Top) : new UnitLine(UnitPoint.Leading, UnitPoint.Trailing));
+
+            Row<Workspace> Sided(CompareSide side)
+                => Row.Change<Workspace>(side.Title(workspace, culture), held => Adjusted(held, active => active with { Against = side })).Chosen(side == Against);
+
+            string Named<TSide>(string fallback) where TSide : CompareSide => Against is TSide ? Against.Title(workspace, culture) : Wording.Write(culture, fallback);
+
+            static Workspace Adjusted(Workspace held, Func<Compare, Compare> change)
+                => held.View.Held<Compare>().Map(active => held.Tooled(Some<PictureTool>(change(active)))).IfNone(held);
+        }
+    }
+
     internal sealed record Stops : PictureTool;
+
     internal sealed record Frame(FrameRatio Ratio) : PictureTool {
         public bool SafeFrames { get; init; }
+
+        internal Seq<Row<Workspace>> Rows(Workspace workspace, CultureInfo culture) {
+            Seq<FrameRatio> ratios = [new FrameRatio.Whole(), new FrameRatio.Crop(), .. FrameRatio.Formats];
+            RenderSize chosen = workspace.Now.Size;
+            Option<PrintResolution> print = workspace.Now.Print;
+            Size view = workspace.Picture.Frame.Map(static picture => picture.Camera.Pixels).IfNone(Size.Empty);
+            double aspect = workspace.View.Region.Filter(_ => Ratio is FrameRatio.Crop)
+                .Map(area => (area.High.Vector - area.Low.Vector) * new Vector2(view.Width, view.Height)).Map(static span => (double)span.X / span.Y)
+                .Filter(static value => value is > 0d and < double.PositiveInfinity).IfNone(() => Ratio.AspectAt(view));
+            return [
+                Overlays.Said(Wording.Write(culture, "Pill.Frame")),
+                .. ratios.Map(ratio => Row.Run<Workspace>(ratio.Title(culture), held => Taken(held, ratio)).Chosen(ratio == Ratio)),
+                Overlays.Folded(nameof(FrameRatio.Paper), Ratio is FrameRatio.Paper ? Ratio.Title(culture) : Wording.Write(culture, "Frame.Paper"),
+                    FrameRatio.Sheets(culture, print.Map(static held => held.PerInch).IfNone(300d)).Map(sheet => Row.Run<Workspace>(sheet.Title(culture), held => Taken(held, sheet))
+                        .Chosen(Ratio == sheet && chosen is RenderSize.Fixed output && output.Pixels == sheet.Pixels))),
+                Overlays.Folded(nameof(RenderSize), chosen is RenderSize.Fixed selected ? Width(selected) : Wording.Write(culture, "Frame.Size"), [
+                    Row.Run<Workspace>(Wording.Write(culture, "Frame.ViewportSize"), static held => Sized(held, new RenderSize.Viewport())).Chosen(chosen is RenderSize.Viewport),
+                    .. FrameRatio.Presets(aspect).Map(preset => Row.Run<Workspace>(Width(preset), held => Sized(held, preset with { Print = print }))
+                        .Chosen(chosen is RenderSize.Fixed current && current.Pixels == preset.Pixels)),
+                ]),
+                .. chosen is RenderSize.Fixed stated ? Printed(stated) : [],
+                Row.Change<Workspace>(Wording.Write(culture, "Frame.Safe"), held => held.Tooled(Some<PictureTool>(this with { SafeFrames = !SafeFrames }))).Chosen(SafeFrames),
+                Overlays.Done(culture),
+            ];
+
+            string Width(RenderSize.Fixed size) => Wording.Write(culture, "Frame.Width", ("width", size.Pixels.Width));
+
+            Seq<Row<Workspace>> Printed(RenderSize.Fixed size) => [
+                Row.Run<Workspace>(print.Map(held => Wording.Write(culture, "Frame.DensityValue", ("density", held.PerInch))).IfNone(() => Wording.Write(culture, "Frame.Density")), held =>
+                    from density in Resolution(held)
+                    from changed in StockDialog.Number(Wording.Write(culture, "Frame.Density"), Scale.Free.Above(1d), held.Document, Some(density.PerInch))
+                    from sized in Ratio is FrameRatio.Paper paper ? Taken(held, paper with { Dpi = changed })
+                        : Sized(held, size with { Print = Some(density with { PerInch = changed }) })
+                    select unit),
+                Overlays.Folded(nameof(UnitSystem), print.Map(static held => Named(held.Unit)).IfNone(() => Wording.Write(culture, "Frame.PrintUnits")),
+                    Seq(UnitSystem.Inches, UnitSystem.Centimeters).Map(unit => Row.Run<Workspace>(Named(unit), held =>
+                        Resolution(held).Bind(density => Sized(held, size with { Print = Some(density with { Unit = unit }) }))).Chosen(print.Exists(held => held.Unit == unit)))),
+            ];
+
+            IO<PrintResolution> Resolution(Workspace held)
+                => print.Map(IO.pure).IfNone(() => RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => PrintResolution.Of(settings))));
+
+            IO<Unit> Taken(Workspace held, FrameRatio ratio)
+                => (ratio, held.Now.Size) switch {
+                    (FrameRatio.Paper { RenderSize: var sheet, Dpi: var dpi }, _) => Sized(held, sheet with { Print = held.Now.Print.Map(kept => kept with { PerInch = dpi }) || sheet.Print }),
+                    (FrameRatio.Whole or FrameRatio.Proportion, RenderSize.Fixed current)
+                        => Sized(held, current with { Pixels = FrameRatio.Extent(current.Pixels.Width, ratio.AspectAt(view)) }),
+                    (FrameRatio.Crop, _) or (_, RenderSize.Viewport) => unitIO,
+                } >> Workspace.Write(held.Document, draft => (held with { View = draft }).Tooled(Some<PictureTool>(this with { Ratio = ratio })).View);
+
+            static string Named(UnitSystem unit) => Localization.UnitSystemName(unit, capitalize: true, singular: false, abbreviate: false);
+
+            static IO<Unit> Sized(Workspace held, RenderSize size)
+                => held.Now.Size == size ? unitIO : held.Chosen.Match(
+                    Some: entry => ViewRows.Changed(held.Document, entry.Id, Wording.Write(LocalText.Culture, "Undo.View.Size", ("view", entry.Label), ("size", ViewSettings.Named(size))),
+                        live => live with { Size = size }),
+                    None: () => Workspace.Write(held.Document, view => view with { Size = Some(size) }));
+        }
     }
+
     internal sealed record Part(Guid Effect, PartBy By) : PictureTool {
         internal int Occurrence { get; init; }
     }
@@ -109,78 +224,3 @@ internal closed record PicturePreview {
 }
 
 internal enum LayerProof { Enabled, Bypassed, Difference }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class CompareControls {
-    internal static Option<string> ChannelName(RenderChannel channel, CultureInfo culture)
-        => channel switch {
-            RenderChannel.Standard { Channel: RenderWindow.StandardChannels.NormalXYZ } => Some(Wording.Write(culture, "Compare.Normal")),
-            RenderChannel.Standard { Channel: RenderWindow.StandardChannels.ObjectIds } => Some(Wording.Write(culture, "Files.Layer.Objects")),
-            RenderChannel.Standard { Channel: RenderWindow.StandardChannels.MaterialIds } => Some(Wording.Write(culture, "Files.Layer.Materials")),
-            RenderChannel.Standard or RenderChannel.Custom => None,
-        };
-
-    internal static Seq<Row<Workspace>> Rows(Workspace workspace, PictureTool.Compare compare, CultureInfo culture) {
-        string model = Wording.Write(culture, "Pill.Model");
-        Workspace Adjust(Workspace held, Func<PictureTool.Compare, PictureTool.Compare> change)
-            => held.View.Held<PictureTool.Compare>().Map(active => held.Tooled(Some<PictureTool>(change(active)))).IfNone(held);
-        Row<Workspace> Sided(string name, CompareSide side)
-            => Row.Change<Workspace>(name, held => Adjust(held, active => active with { Against = side })) with {
-                Emphasis = side == compare.Against ? Emphasis.Primary : Emphasis.Standard,
-            };
-        Seq<RenderChannel> present = workspace.Picture.Frame.Map(static frame => frame.Channels).IfNone([]);
-        Seq<Row<Workspace>> channels = present.Choose(channel =>
-            ChannelName(channel, culture).Map(label => Sided(label, new CompareSide.Channel(channel))));
-        Seq<(string Label, FrameKey Key)> axes = [
-            ("Compare.LeftRight", compare.By is FrameKey.Line vertical && vertical.Across.IsUpright ? vertical : new FrameKey.Line(new UnitLine(UnitPoint.Bottom, UnitPoint.Top))),
-            ("Compare.TopBottom", compare.By is FrameKey.Line horizontal && !horizontal.Across.IsUpright
-                ? horizontal : new FrameKey.Line(new UnitLine(UnitPoint.Leading, UnitPoint.Trailing))),
-            ("Pill.Light", compare.By is FrameKey.Light ? compare.By : new FrameKey.Light()),
-            .. workspace.Picture.Frame.Bind(static frame => frame.DepthRange)
-            .Map(depth => ("Pill.Distance", Key: compare.By is FrameKey.Distance ? compare.By
-                : new FrameKey.Distance(workspace.Picture.Frame.Bind(frame => frame.DistanceAt(workspace.View.Spot))
-                    .Filter(distance => distance >= depth.Near && distance <= depth.Far)
-                    .IfNone(() => UnitsNet.Length.FromMeters((depth.Near.Meters + depth.Far.Meters) / 2d))))).ToSeq(),
-        ];
-        Seq<Row<Workspace>> dividers = axes.Map<Row<Workspace>>(choice => Row.Change<Workspace>(Wording.Write(culture, choice.Label),
-            held => Adjust(held, active => active with { By = choice.Key })) with {
-            Emphasis = choice.Key == compare.By ? Emphasis.Primary : Emphasis.Standard,
-        });
-        Seq<Row<Workspace>> looks = workspace.Looks.Stacks.Map(look => Sided(look.DisplayName(culture), new CompareSide.Look(look.Id)));
-        return [
-            Overlays.Said(Wording.Write(culture, "Pill.Compare")),
-            Sided(Wording.Write(culture, "Pill.Render"), new CompareSide.Plain()),
-            .. workspace.Picture.RegisteredPrevious.IsSome ? Seq(Sided(Wording.Write(culture, "Pill.Last"), new CompareSide.Prior())) : [],
-            .. workspace.Picture.LiveViewport.Map<Row<Workspace>>(viewport => Row.Run<Workspace>(model, held =>
-                from current in ViewportComparison.CurrentOf(held.Document, new ViewportTarget.Active())
-                from selected in when(current.ViewportId == viewport, Workspace.Write(held.Document, view =>
-                    Adjust(held with { View = view }, active => active with {
-                        Against = new CompareSide.Model(current.Mode.Id, current.ViewportId),
-                    }).View)).As()
-                select unit) with {
-                    Emphasis = compare.Against is CompareSide.Model ? Emphasis.Primary : Emphasis.Standard,
-                }).ToSeq(),
-            new Group<Workspace>(looks) {
-                Key = new Key.Named(nameof(CompareSide.Look)),
-                Name = (compare.Against is CompareSide.Look look ? workspace.Looks.FindStack(look.Id).Map(held => held.DisplayName(culture)) : None)
-                    .IfNone(() => Wording.Write(culture, "Strip.Looks")),
-                Folded = true,
-                Shown = _ => !looks.IsEmpty,
-            },
-            new Group<Workspace>(channels) {
-                Key = new Key.Named(nameof(RenderChannel)),
-                Name = (compare.Against is CompareSide.Channel selectedChannel ? ChannelName(selectedChannel.Source, culture) : None)
-                    .IfNone(() => Wording.Write(culture, "Compare.Channels")),
-                Folded = true,
-                Shown = _ => !channels.IsEmpty,
-            },
-            new Group<Workspace>(dividers) {
-                Key = new Key.Named(nameof(FrameKey)),
-                Name = Wording.Write(culture, axes.Find(choice => choice.Key == compare.By).Map(static choice => choice.Label).IfNone("Compare.LeftRight")),
-                Folded = true,
-            },
-            Overlays.Done(culture),
-        ];
-    }
-}

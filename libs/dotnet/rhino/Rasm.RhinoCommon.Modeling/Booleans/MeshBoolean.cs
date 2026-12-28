@@ -1,6 +1,5 @@
 using System.ComponentModel;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+using Rasm.ClangSharp;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -125,7 +124,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                 .Map(piece => (piece, LanguageExt.Seq.createRange(new ReadOnlySpan<int>(row.sources, checked((int)row.source_count))), row.open)));
         using RowReceiver<Seq<rhino_mesh_boolean_fact>> facts = RowReceiver.Of<rhino_mesh_boolean_fact, rhino_mesh_boolean_fact>(kind, static fact => fact);
         using RowReceiver<Seq<string>> log = RowReceiver.Of<rhino_text, string>(kind, Native.Text);
-        Fin<rhino_mesh_boolean_outcome> called = pieces.Explained(Observed(conditions.Progress, progress => Native.Cancelable(cancellation => {
+        Fin<rhino_mesh_boolean_outcome> called = pieces.Explained(NativeCall.Watched(token, conditions.Progress.ValueUnsafe(), (_, share) => Native.Cancelable(cancellation => {
             fixed (nint* first = firsts)
             fixed (nint* second = seconds) {
                 rhino_mesh_boolean request = new() {
@@ -139,7 +138,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                     completes_open_cuts = Cutting.CompleteOpenCuts,
                     resolves_self_intersections = ResolveSelfIntersections,
                     cancellation = cancellation,
-                    progress = progress,
+                    share = share,
                 };
                 rhino_mesh_boolean* stated = &request;
                 return Native.Value<rhino_mesh_boolean_outcome>(kind,
@@ -148,7 +147,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
         }, token)));
         return from noted in facts.Take(called)
                from written in log.Take(called)
-               from outcome in called.Bind(static outcome => Conversions.Known(outcome))
+               from outcome in called.Bind(static value => Conversions.Known(value))
                from made in pieces.Take(called)
                select new Answer(outcome switch {
                    rhino_mesh_boolean_outcome.declined => Result.Failure,
@@ -165,25 +164,4 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
         static Seq<(int First, int Second)> Paired(Seq<rhino_mesh_boolean_fact> noted, rhino_mesh_boolean_fact_kind held)
             => noted.Filter(fact => fact.kind == held).Map(static fact => (fact.first, fact.second)).Strict();
     }
-
-    private static unsafe Fin<T> Observed<T>(Option<IProgress<double>> progress, Func<rhino_progress, Fin<T>> run)
-        => progress.Match(
-            Some: target => {
-                Lock gate = new();
-                Fin<double> last = double.NegativeInfinity;
-                void Report(double next) {
-                    lock (gate) last = last.Bind(previous => next <= previous ? previous : Try.lift(() => {
-                        target.Report(next);
-                        return next;
-                    }).Run());
-                }
-
-                using GCHandle<Action<double>> context = new(Report);
-                Fin<T> answer = run(new() { context = (void*)GCHandle<Action<double>>.ToIntPtr(context), report = &Progress });
-                return last.Bind(_ => answer);
-            },
-            None: () => run(default));
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Progress(void* context, double value) => GCHandle<Action<double>>.FromIntPtr((nint)context).Target?.Invoke(value);
 }

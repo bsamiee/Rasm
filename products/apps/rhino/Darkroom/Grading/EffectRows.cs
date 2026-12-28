@@ -68,10 +68,10 @@ internal static class EffectRows {
 
     internal static Option<ItemPicture> Patch(Workspace workspace, EffectChain stack, bool fine, UnitPoint spot)
         => workspace.Picture.Frame.Map<ItemPicture>(frame => new ItemPicture.Live((frame, workspace.Picture.Revision, stack, fine, spot),
-            size => RenderPicture.Patch(PictureCache.Of(workspace.Document), workspace, stack, fine, spot, size)));
+            size => RenderPicture.Frame(workspace, stack, size, RenderPicture.PatchArea(frame.Extent, fine, spot, size), fine)));
 
     internal static UnitPoint Spot(Workspace workspace, Effect effect)
-        => effect.Kind.Fine ? workspace.View.Spot : workspace.Picture.SpotFor(effect.Id, workspace.View.Spot).IfNone(workspace.View.Spot);
+        => effect.Kind.Fine ? workspace.View.Spot : workspace.Picture.Reached(effect.Id).IfNone(workspace.View.Spot);
 
     internal static Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> Samples(Workspace workspace, Effect effect, Key setting)
         => Some<(int, Func<Effect, Option<ItemPicture>>)>((ProofSteps, stepped =>
@@ -91,8 +91,7 @@ internal static class EffectRows {
     internal static ItemPicture.Live Proof(Workspace workspace, Effect effect)
         => new((workspace.Picture.SourceId, workspace.Picture.Revision, workspace.Stack, effect.Id, workspace.View.Spot), size => {
             Effect enabled = effect with { On = true };
-            return RenderPicture.Proof(PictureCache.Of(workspace.Document), workspace,
-                workspace.Stack.Applied(new EffectEdit.Replace(enabled)), enabled, size);
+            return RenderPicture.Proof(workspace, workspace.Stack.Applied(new EffectEdit.Replace(enabled)), enabled, size);
         });
 
     private static WorkspaceView Shut(WorkspaceView view, Guid effect)

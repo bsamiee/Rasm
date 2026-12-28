@@ -25,7 +25,7 @@ public sealed class DesignMaps(Func<MaterialDesign, IO<MaterialLibrary>> library
            from assets in design.AssetDigest
            select (held, new XxHash128().Integer(held.Digest).Text(design.To()).Integer(assets).GetCurrentHashAsUInt128());
 
-    internal static MaterialDomain.Tile Repeat(MaterialFinish finish, PixelExtent extent) => new(extent) { Width = Some(finish.Formed) };
+    public static MaterialDomain.Tile Repeat(MaterialFinish finish, PixelExtent extent) => new(extent) { Width = Some(finish.Formed) };
 
     // --- [REPEATS]
 

@@ -207,12 +207,12 @@ def filled: . as $member | .path as $path | (.path | pascal) as $name
 def stated: . as $record | [properties | select(.follows) | .local = (.name | (.[:1] | ascii_downcase) + .[1:])] as $numbers
     | "    internal static (\(.name) Record, Seq<FollowedNumber> Follows) Stated(\(["this \(.name | typed) source", (arguments[] | "\(.type) \(.name | escaped)")] | join(", "))) {",
       ($numbers[] | (if .shape.form | IN("color", "vector") then .member.lanes else 1 end) as $lanes
-          | ({color: "held => new(working.Linear(held).AsVector3(), 0f)", vector: "static held => new(held\([range($lanes; 4) | ", 0f"] | add // ""))", quantity: "static held => new((float)held.\(.shape.quantity.to? // ""))", share: "static held => new((float)held)"}[.shape.form] // "static held => new(held)") as $native
+          | ({color: "held => new(working.Linear(held).AsVector3(), 0f)", vector: (if $lanes == 4 then "static held => held" else "static held => new(held\([range($lanes; 4) | ", 0f"] | add))" end), quantity: "static held => new((float)held.\(.shape.quantity.to? // ""))", share: "static held => new((float)held)"}[.shape.form] // "static held => new(held)") as $native
           | "        StatedNumber \(.local | escaped) = source.\(.name).Stated(\(.member.offset + 4 * .lane), \($lanes)u, \($native));"),
       "        return (new() {",
       (.parameters[] | . as $member | [$numbers[] | select(.member.path == $member.path)] as $held | "            \(.path | escaped) = \(if $held == [] then filled
           elif $held | length > 1 then "new(\($held | map("\(.local | escaped).Value.X") | join(", ")))"
-          else $held[0] | "\(.local | escaped).Value\(if .shape.form | IN("color", "vector") then ".AsVector\(.member.lanes)()" else ".X" end)" end),"),
+          else $held[0] | "\(.local | escaped).Value\(if .shape.form | IN("color", "vector") then (if .member.lanes == 4 then "" else ".AsVector\(.member.lanes)()" end) else ".X" end)" end),"),
       "        }, \(if $numbers == [] then "[]" else $numbers | map("\(.local | escaped).Follows") | join(" + ") end));",
       "    }";
 

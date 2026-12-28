@@ -46,7 +46,7 @@ public sealed record SceneView(CameraView Camera) {
             from viewport in Viewports.With(doc, job.Start is RenderStart.Region region ? region.Viewport : view.Target, static row => IO.pure(Some(row.Id)))
                 | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<Guid>.None))
             from opening in job.Camera.Match(Some: IO.pure, None: () => view.Camera.Read(doc))
-            from camera in job.Start.Within(doc, Some(opening), static source => source.WithCamera<CameraView>(IO.pure))
+            from camera in job.Start.Opening(doc, Some(opening))
             from framed in IO.lift(camera.In(doc.ModelUnits).Sized(size).Bind(held => held.Overscanned(job.Overscan)))
             select new SceneView(framed.Padded) { Viewport = viewport });
 
