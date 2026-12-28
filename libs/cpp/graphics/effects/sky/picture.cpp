@@ -30,6 +30,7 @@
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/effects/particles/sprites.hxx"
 #include "graphics/effects/seen_scene.hxx"
+#include "graphics/imaging/patterns/noise.h"
 #include "graphics/reconstruction/accumulation.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -566,18 +567,25 @@ auto seen_to(const Seen_sky& sky, float highest) -> float {
     return sky.clouds.reach > 0.0F ? sky.clouds.reach : horizon();
 }
 
-auto turned_over(const field_noise& noise) -> float {
-    const auto crossed = [](float speed, float wavelength) static { return wavelength > 0.0F ? std::abs(speed) / wavelength : 0.0F; };
-    return std::max({noise.evolution, crossed(noise.drift.x, noise.wavelength.x), crossed(noise.drift.y, noise.wavelength.y), crossed(noise.drift.z, noise.wavelength.z)});
-}
-
 auto timed_deck(const effect_cloud_deck& deck, float time, float paces = 0.0F) -> effect_cloud_deck {
     const auto timed = [&] {
         auto now = deck;
         auto& density = now.noise.density;
-        const auto rate = std::max(turned_over(density.noise), density.bend_reach > 0.0F ? turned_over(density.bend) : 0.0F);
-        const auto stepped = paces > 0.0F && rate > 0.0F ? snapped(time, 1.0F / (paces * rate)) : time;
-        density.time = rate > 0.0F ? stepped : 0.0F;
+        const auto body = imaging_noise_rate(density.noise);
+        const auto bend = density.bend_reach > 0.0F ? imaging_noise_rate(density.bend) : 0.0F;
+        const auto rate = std::max(body, bend);
+        const auto period = body > 0.0F ? density.noise.period : density.bend.period;
+        const bool independent = body > 0.0F && bend > 0.0F && density.bend.period != period;
+        const auto stepped = [&] {
+            const auto span = 1.0F / (paces * rate);
+            const auto loop = [&] {
+                const auto steps = std::max(1.0F, std::round(period / span));
+                const auto frame = std::round(std::fmod(time, period) / period * steps);
+                return std::abs(frame) == steps ? 0.0F : period * (frame / steps);
+            };
+            return period > 0.0F ? loop() : snapped(time, span);
+        };
+        density.time = rate <= 0.0F ? 0.0F : paces > 0.0F && !independent ? stepped() : time;
         return now;
     };
     return deck.body == effect_cloud_body_noise ? timed() : deck;

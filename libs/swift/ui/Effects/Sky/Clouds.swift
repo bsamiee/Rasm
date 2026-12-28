@@ -1,6 +1,7 @@
 public import EffectsLayout
 internal import Encoding
 internal import Foundation
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
@@ -117,8 +118,11 @@ extension Clouds.Deck: @unsafe FieldFollower {
     fileprivate var refusals: [RenderingError.Refusal] { unsafe held.record.refusals }
 
     fileprivate var drivers: EffectDriver {
-        let (followed, moves): (EffectDriver, Bool) = unsafe (EffectDriver(members.map(\.part.drivers)), form.wind != .zero || form.life.growing > 0 || form.life.lasting > 0 || form.edge.boiling > 0)
-        return followed.union(moves ? .clock : [])
+        let deck = unsafe held.record
+        let followed = EffectDriver(members.map(\.part.drivers))
+        let moves = unsafe deck.wind != .zero || deck.life.growing > 0 || deck.life.lasting > 0 || deck.edge.boiling > 0
+        let movingNoise = unsafe deck.body == .noise && (imaging_noise_rate(deck.noise.density.noise) > 0 || (deck.noise.density.bend_reach > 0 && imaging_noise_rate(deck.noise.density.bend) > 0))
+        return followed.union(moves || movingNoise ? .clock : [])
     }
 
     @unsafe fileprivate func record(in arena: RecordArena) -> effect_cloud_deck {

@@ -2,8 +2,8 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/imaging/patterns/noise.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -487,8 +487,10 @@ static inline auto warp_moved(const imaging_warp_waves waves, const Warp_site si
 static inline auto warp_moved(const imaging_warp_turbulence& turbulence, const Warp_site site) -> Warp_point {
     const float2 offset = site.offset_from(float2(0.5F));
     const field_noise noise = turbulence.noise;
-    const Field_site place(Surface_location{float3(offset.x, -offset.y, 0.0F), float3(0.0F), float3(0.0F)}, turbulence.time);
-    const auto pair = [&](const uint draw) { return lanes_of<2, float>([&](const int axis) { return with<&field_noise::seed>(noise, branch(noise.seed, draw + uint(axis))).share(place).value; }); };
+    const Surface_location place{float3(offset.x, -offset.y, 0.0F), float3(0.0F), float3(0.0F)};
+    const auto pair = [&](const uint draw) {
+        return lanes_of<2, float>([&](const int axis) { return noise_at(with<&field_noise::seed>(noise, branch(noise.seed, draw + uint(axis))), place, turbulence.time).value; });
+    };
     const float2 first = pair(0U);
     const float2 level = noise.swing() > 0.0F ? 2.0F * first - 1.0F : first - pair(2U);
     return site.moved(float2(turbulence.amount) * metal::clamp(level, -1.0F, 1.0F));

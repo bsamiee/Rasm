@@ -58,7 +58,7 @@ public import SwiftUI
 
     internal func layout(cell: CGSize, time: Double, seed: shading_random_seed = .init()) -> field_noise {
         let turned = period > 0 ? 0 : changesPerSecond * time
-        let travel = period > 0 ? sin(2 * .pi * time / period) * period / (2 * .pi) : time
+        let travel = period > 0 ? 0 : time
         let length = SIMD2(max(.leastNormalMagnitude, Float(cell.width)), max(.leastNormalMagnitude, Float(cell.height)))
         let unit = basis.unit
         var source = field_noise()
@@ -67,6 +67,7 @@ public import SwiftUI
             x: Float(Double(drift.width) * travel), y: Float(Double(drift.height) * travel),
             z: -length.x * Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned))
         source.period = Float(max(period, 0))
+        source.drift = period > 0 ? .init(x: Float(drift.width), y: Float(drift.height), z: 0) : .init()
         source.evolution = period > 0 ? Float(abs(changesPerSecond)) : 0
         source.seed = seed.hashed
         source.octaves = octaves.layout

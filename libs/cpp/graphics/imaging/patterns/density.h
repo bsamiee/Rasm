@@ -3,10 +3,10 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+#include "noise.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/color/step_arguments.h"
@@ -191,7 +191,7 @@ template <typename Table>
         const auto stepped = [&](const float2 step) { return metal::any(step != 0.0F) ? carried(step) - center : float3(0.0F); };
         const Surface_location still{center, stepped(pixel[0]), stepped(pixel[1])};
         const auto bent = [&]() {
-            const auto pulled = [&](const uint axis) { return with<&field_noise::seed>(bend, branch(bend.seed, 1U + axis)).share(Field_site(still, time)); };
+            const auto pulled = [&](const uint axis) { return noise_at(with<&field_noise::seed>(bend, branch(bend.seed, 1U + axis)), still, time); };
             const Dual<2> across = pulled(0U);
             const Dual<2> up = pulled(1U);
             return Surface_location{
@@ -201,7 +201,7 @@ template <typename Table>
             };
         };
         const Surface_location here = bend_reach != 0.0F ? bent() : still;
-        const Dual<2> level = noise.share(Field_site(here, time));
+        const Dual<2> level = noise_at(noise, here, time);
         const float inside = metal::saturate(1.0F - metal::length(place * float3(envelope)));
         const float middle = metal::fma(level.value - 0.5F - threshold_offset, contrast, 0.5F) - (1.0F - inside * inside);
         const float density = density_share(middle, contrast * metal::sqrt(12.0F * level.variance + metal::length_squared(level.slope)));
@@ -211,7 +211,7 @@ template <typename Table>
 }
 
 inline auto imaging_noise_density::shaded(const Density_sample& here, const float3 toward) const -> float {
-    const auto rise = [&] { return contrast * (noise.share(Field_site(with<&Surface_location::point>(here.place, here.place.point + toward), time)).value - here.level); };
+    const auto rise = [&] { return contrast * (noise_at(noise, with<&Surface_location::point>(here.place, here.place.point + toward), time).value - here.level); };
     return here.kept > 0.0F && metal::any(toward != 0.0F) ? rise() : 0.0F;
 }
 
