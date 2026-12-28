@@ -1,12 +1,12 @@
 #pragma once
 
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "strands.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -238,7 +238,8 @@ static_assert(sizeof(material_abrasion) == 32U && alignof(material_abrasion) == 
 
 #ifdef __METAL_VERSION__
 
-#include "constituents.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
@@ -251,7 +252,6 @@ static_assert(sizeof(material_abrasion) == 32U && alignof(material_abrasion) == 
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
-#include "roughness.h"
 
 struct Tool_path {
     Strand_guide guide;

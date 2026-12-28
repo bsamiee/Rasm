@@ -1,8 +1,8 @@
 #pragma once
 
 #include "bonds.h"
+#include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/chipping.h"
 #include "graphics/shading/primitives.h"
 #include "unit_list.h"
 

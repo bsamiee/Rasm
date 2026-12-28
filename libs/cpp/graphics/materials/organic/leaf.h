@@ -10,7 +10,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/aggregates/heap.h"
-#include "graphics/materials/structure/blades.h"
+#include "graphics/materials/fibers/blades.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/liquids.h"

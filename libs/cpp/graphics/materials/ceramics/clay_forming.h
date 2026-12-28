@@ -1,9 +1,9 @@
 #pragma once
 
 #include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__

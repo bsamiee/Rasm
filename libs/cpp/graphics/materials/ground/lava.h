@@ -2,9 +2,9 @@
 
 #include "graphics/materials/aggregates/heap.h"
 #include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/breakage/fractures.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/crests.h"
-#include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/parameter.h"

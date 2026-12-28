@@ -1,8 +1,8 @@
 #pragma once
 
 #include "constituents.h"
-#include "fractures.h"
 #include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/breakage/fractures.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/primitives.h"

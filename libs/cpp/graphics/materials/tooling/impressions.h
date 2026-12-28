@@ -1,7 +1,7 @@
 #pragma once
 
-#include "fractures.h"
 #include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/breakage/fractures.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
@@ -10,6 +10,7 @@
 #include "lanes.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -20,7 +21,6 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "roughness.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

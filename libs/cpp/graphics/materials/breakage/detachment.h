@@ -2,13 +2,13 @@
 
 #include "fractures.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "roughness.h"
 
 #ifdef __METAL_VERSION__
-#include "constituents.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"

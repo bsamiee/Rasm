@@ -1,12 +1,12 @@
 #pragma once
 
 #include "chipping.h"
-#include "constituents.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/layering.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/primitives.h"
-#include "layering.h"
-#include "roughness.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

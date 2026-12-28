@@ -1,10 +1,10 @@
 #pragma once
 
+#include "graphics/materials/breakage/fractures.h"
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/fractures.h"
-#include "graphics/materials/structure/strands.h"
-#include "graphics/materials/structure/tool_marks.h"
+#include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

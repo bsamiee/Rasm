@@ -1,7 +1,7 @@
 #pragma once
 
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/strands.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/repeats.h"

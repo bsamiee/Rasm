@@ -1,11 +1,12 @@
 #pragma once
 
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
-#include "strands.h"
 
 #ifdef __METAL_VERSION__
-#include "constituents.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -16,7 +17,6 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "roughness.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

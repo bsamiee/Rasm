@@ -2,8 +2,8 @@
 
 #include "deposits.h"
 #include "fronts.h"
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

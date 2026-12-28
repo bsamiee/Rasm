@@ -1,11 +1,11 @@
 #pragma once
 
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/folding.h"
-#include "strands.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -121,7 +121,8 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
 
 #ifdef __METAL_VERSION__
 
-#include "constituents.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/filtered.h"
@@ -134,7 +135,6 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
-#include "roughness.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
