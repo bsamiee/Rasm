@@ -42,7 +42,7 @@ from rasm.records.fields import Identifier
 from rasm.render.capture.frames import CompletedRender, Consume, source_file
 from rasm.render.capture.results import Queued, ResultRead
 from rasm.render.delivery.exports import Encoding, still
-from rasm.render.paths.templates import OutputPath, Pathed, ScenePaths, today
+from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render_jobs.outputs import Fields, NumberKey, Output, OutputName, TextKey
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -167,9 +167,9 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def named(settings: DeliverySettings) -> Outcome[OutputName]:
             return OutputName.of(settings.template).bind(lambda name: OutputName.of(f"{settings.template}/{{frame:4}}") if sequence and NumberKey.FRAME not in name.keys else Ok(name))
 
-        def placed(rows: tuple[DeliverableSettings, ...], name: OutputName, paths: Pathed) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
+        def placed(rows: tuple[DeliverableSettings, ...], name: OutputName) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
             return accumulated(
-                scene_named(picture.fields).bind(lambda scene: combined(row.deliverable(scene), paths.path(scene, today())).bind(partial(located, name, picture, scene)))
+                scene_named(picture.fields).bind(lambda scene: combined(row.deliverable(scene), ScenePaths.path(addon, scene)).bind(partial(located, name, picture, scene)))
                 for picture in pictures
                 for row in rows
             )
@@ -181,11 +181,11 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return (
                 msgspec.structs
                 .replace(path, name=name, fields=fields)
-                .literal(layer, Output.PREVIEW, Some(deliverable.name), frame, suffix=Some(deliverable.suffix))
+                .file(layer, Output.PREVIEW, frame, item=deliverable.name, suffix=deliverable.suffix)
                 .map(lambda target: lambda: picture.opened().bind(lambda source: deliverable.written(source, target, addon.manifest.stamp, formation=view)))
             )
 
-        return self.settings(addon).bind(lambda settings: combined(named(settings), ScenePaths().bound(addon)).bind(partial(placed, tuple(row for row in settings.deliverables if row.use))))
+        return self.settings(addon).bind(lambda settings: named(settings).bind(partial(placed, tuple(row for row in settings.deliverables if row.use))))
 
     def queued(self, addon: Addon, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Consume]:
         """Prepares the files of a frame a render queue finishes, none for a render someone started here or with queued delivery off."""

@@ -2,9 +2,8 @@
 
 from collections.abc import Callable
 from contextlib import ExitStack
-import datetime
 from enum import auto, Enum
-from functools import cached_property, partial
+from functools import cached_property
 from typing import Annotated, ClassVar, Final
 
 import bpy
@@ -45,7 +44,7 @@ from rasm.render.capture.slots import added_slot
 from rasm.render.execution.render import render_scope, RenderCall
 from rasm.render.execution.renderers import NativeRenderer, Renderer
 from rasm.render.files.routing import PassRouting, RoutingRow
-from rasm.render.paths.templates import OutputPath, today
+from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.resolution.overscan import remove_overscan
 from rasm.render.view_layers.selection import layer_of
@@ -100,13 +99,14 @@ class RenderBinding(msgspec.Struct, frozen=True):
     routing: PassRouting
     recovery: RevertibleEdit
 
-    def restored(self, day: datetime.date, scene: bpy.types.Scene) -> Outcome[None]:
-        """Reverts scene overrides once its render finishes, then reconciles pass routing to the restored settings on the output path of that day."""
+    def restored(self, scene: bpy.types.Scene) -> Outcome[None]:
+        """Reverts scene overrides once its render finishes, then reconciles pass routing to the restored settings."""
+        addon = self.routing.addon
 
         def rerouted() -> Outcome[None]:
-            return self.routing.reconciled(scene, self.routing.pathed.path(scene, day)).map(lambda _: None)
+            return self.routing.reconciled(scene, ScenePaths.path(addon, scene)).map(lambda _: None)
 
-        return combined(remove_overscan(scene, self.routing.addon.manifest.id), self.recovery.revert(scene)).bind(lambda grown, set_up: rerouted() if grown or set_up else Ok(None))
+        return combined(remove_overscan(scene, addon.manifest.id), self.recovery.revert(scene)).bind(lambda grown, set_up: rerouted() if grown or set_up else Ok(None))
 
 
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -159,18 +159,17 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def launched(self, bound: RenderBinding, call: Call[Launch], render: Callable[[Addon, bpy.types.Scene, RenderCall], Outcome[object]], chosen: str | None) -> Outcome[Finished]:
         """Renders into chosen slot under temporary overrides, their prior values recorded first, restoring them once the render ends, refusing a scene holding the overrides of an unfinished render."""
-        addon, record, day = call.addon, call.properties, today()
+        addon, record = call.addon, call.properties
 
         def scene_render(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Finished]:
             member = chosen or scene.name
 
-            def prepared(captured: Snapshot, versioned: tuple[int, OutputPath]) -> Outcome[None]:
-                version, path = versioned
+            def prepared(captured: Snapshot, path: OutputPath) -> Outcome[None]:
                 override = bound.held.struct(scene)
                 presets = self.presets.loaded(addon, override.preset).map(lambda snapshot: (snapshot,)) if override.use_preset else Ok(())
                 writes = (
                     *((scene, snapshot) for snapshot in presets.default_value(())),
-                    (scene, Snapshot.of(bpy.types.Scene, {"render.use_stamp_note": True, "render.stamp_note_text": f"{member} v{version} {content_hash(Snapshot, captured).hex()}"})),
+                    (scene, Snapshot.of(bpy.types.Scene, {"render.use_stamp_note": True, "render.stamp_note_text": f"{member} v{path.version} {content_hash(Snapshot, captured).hex()}"})),
                     *(
                         (
                             item,
@@ -202,14 +201,14 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return added_slot(rollback, scene, title) if TargetSlot[record.slot] is TargetSlot.SNAPSHOT else Ok(None)
 
             with ExitStack() as rollback, ExitStack() as recovery:
-                recovery.callback(addon.log.logging_faults(bound.restored), day, scene)
+                recovery.callback(addon.log.logging_faults(bound.restored), scene)
                 outcome = (
-                    combined(Snapshot.capture(scene, owned=addon.owns), bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)))
-                    .bind(lambda captured, versioned: prepared(captured, versioned).bind(lambda _: slotted(f"{member} v{versioned[0]}")))
+                    combined(Snapshot.capture(scene, owned=addon.owns), ScenePaths.path(addon, scene))
+                    .bind(lambda captured, path: prepared(captured, path).bind(lambda _: slotted(f"{member} v{path.version}")))
                     .bind(rendered_call)
                 )
                 recovery.pop_all()
-                return commit(combined(outcome, bound.restored(day, scene)).map(lambda *_: Finished()), rollback)
+                return commit(combined(outcome, bound.restored(scene)).map(lambda *_: Finished()), rollback)
 
         def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Finished]:
             return bound.recovery.pending(scene).bind(lambda held: Error(Fault.of(BlenderReason.TAKEN, scene, member=bound.recovery.receipts.name)) if held else scene_render(scene, layer))
@@ -230,7 +229,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def built(bound: RenderBinding) -> Outcome[Declarations]:
             def loaded() -> Outcome[None]:
-                return accumulated(map(partial(bound.restored, today()), bpy.data.scenes)).map(lambda _: None)
+                return accumulated(map(bound.restored, bpy.data.scenes)).map(lambda _: None)
 
             return Ok((PresetList.settings(self.presets, Scenes(), ("render", "cycles", "eevee")).menu(), self.bake_presets, self.rendering, self.viewporting, Startup(loaded)))
 

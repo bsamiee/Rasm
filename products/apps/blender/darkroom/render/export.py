@@ -37,7 +37,6 @@ from rasm.render.delivery.mattes import ids_export, matte_layering
 from rasm.render.execution.slots import RenderSlots
 from rasm.render.files.routing import RoutingRow
 from rasm.render.formats import FORMATS
-from rasm.render.paths.edits import output_replace, output_version
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.view_layers.controls import LayerControls
@@ -115,7 +114,7 @@ declarations: Final = (
     slots,
     Append(target=RENDER_PT_output, items=(Button(FORMATS.menu()),)),
     Append(target=IMAGE_MT_image, items=(Button(exports.still, text="Export Still..."), *layered)),
-    Append(target=NODE_MT_node, items=(Button(output_replace), Button(output_version))),
+    Append(target=NODE_MT_node, items=(Button(ScenePaths.replace), Button(ScenePaths.step))),
     Append(target=VIEW3D_MT_object_context_menu, items=(Button(FrameSize.camera_border), Button(FrameSize.selection_border))),
     Append(target=CYCLES_RENDER_PT_bake, items=(Button(RenderSlots.bake_presets),)),
     ScenePaths.panel.placed(Subpanel(RENDER_PT_output)),

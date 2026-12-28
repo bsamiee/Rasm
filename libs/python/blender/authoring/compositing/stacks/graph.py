@@ -38,7 +38,6 @@ from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import FileItem, FileItems, OutputPorts, render_layer
 from rasm.render.formats import OutputFormat
-from rasm.render.paths.templates import Pathed
 from rasm.render.view_layers.passes import lobe_group, PassFlags
 from rasm.render_jobs.outputs import Output
 
@@ -214,7 +213,7 @@ def planned(
             return msgspec.structs.replace(built, graph=msgspec.structs.replace(built.graph, nodes={**frames, **nodes}))
 
         def exported(output: OutputFormat) -> Outcome[NodeGroup]:
-            members: Mapping[str, Value] = {Pathed.directory.path: bpy.app.tempdir, Pathed.file_name.path: stack_file(uid), **output.members("format")}
+            members: Mapping[str, Value] = {"directory": bpy.app.tempdir, "file_name": stack_file(uid), **output.members("format")}
             parts = {str(index): part for index, part in enumerate(filed)}
             file_node = Expr(
                 kind=bpy.types.CompositorNodeOutputFile,

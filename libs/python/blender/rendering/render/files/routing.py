@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-import datetime
 import functools
 from typing import Annotated, ClassVar, Final
 
@@ -40,7 +39,7 @@ from rasm.records.history import Retention
 from rasm.records.names import label
 from rasm.render.files.nodes import render_layer
 from rasm.render.files.passes import FileSocket, FileSplit, PASS_FILES, PassFiles, reconcile_passes, sources, VectorSpace
-from rasm.render.paths.templates import OutputPath, Pathed, ScenePaths, today
+from rasm.render.paths.templates import OutputPath, Outputs, ScenePaths
 from rasm.render.view_layers.passes import CryptomatteKind, Derived, EMISSION, ENVIRONMENT, Family, LightSlot, lobe_group, named_entities, OCCLUSION, PassFlags, Recolor, Recoloring
 from rasm.render.view_layers.selection import colors, layer_listing, LAYER_TAG, LayerTag, Role, used
 from rasm.render_jobs.outputs import Output
@@ -112,8 +111,8 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
     addon: Addon
     routing: Attached[Routing]
-    pathed: Pathed
     layers: Attached[LayerTag]
+    outputs: Attached[Outputs]
 
     def held(self, scene: bpy.types.Scene) -> Option[bpy.types.NodeTree]:
         """Returns routing tree identity holds for scene."""
@@ -141,13 +140,13 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
     def placed(self, scene: bpy.types.Scene, path: OutputPath) -> Outcome[OutputPath]:
         """Stores path as the scene's render path, then reconciles routing to it."""
-        return self.pathed.placed(scene, path).bind(lambda _: self.reconciled(scene, Ok(path))).map(lambda _: path)
+        return path.write(scene, namespace=self.addon.manifest.id).bind(lambda _: self.reconciled(scene, Ok(path))).map(lambda _: path)
 
-    def refreshed(self, context: bpy.types.Context, day: datetime.date) -> Outcome[None]:
-        """Reconciles every editable scene with stored layer routing at `day`, owned runtime scenes skipped."""
+    def refreshed(self, context: bpy.types.Context) -> Outcome[None]:
+        """Reconciles every editable scene with stored layer routing, owned runtime scenes skipped."""
 
         def refresh(scene: bpy.types.Scene) -> Outcome[bool]:
-            return self.reconciled(scene, self.pathed.path(scene, day))
+            return self.reconciled(scene, ScenePaths.path(self.addon, scene))
 
         return context_member(context, bpy.types.BlendData).bind(
             lambda data: accumulated(refresh(scene) for scene in data.scenes if scene.is_editable if not scene.is_runtime_data if any(self.routing.stored(layer) for layer in scene.view_layers)).map(
@@ -157,7 +156,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
     def watched(self, body: Callable[[], Outcome[None]]) -> tuple[Subscription, ...]:
         """Builds subscriptions queueing routing refreshes, one per pass flag, watched setting, and runtime attachment member."""
-        groups = tuple((form, prop) for form in (self.routing.form, self.pathed.attached.form, self.layers.form) for prop in form.bl_rna.properties if prop.is_runtime)
+        groups = tuple((form, prop) for form in (self.routing.form, self.outputs.form, self.layers.form) for prop in form.bl_rna.properties if prop.is_runtime)
         return tuple(Subscription(owner, (prop.identifier,), body) for owner, prop in (*((owner, flag.prop) for owner, flag in PassFlags.of().every), *WATCHED, *groups))
 
     def listing(self) -> PresetList[PassPreset]:
@@ -209,8 +208,8 @@ class RoutingRow(msgspec.Struct, frozen=True):
     @staticmethod
     def bound(addon: Addon) -> Outcome[PassRouting]:
         """Binds the settings of an add-on."""
-        return combined(ROUTING.bound(addon), ScenePaths().bound(addon), LAYER_TAG.bound(addon)).map(
-            lambda routing, pathed, layers: PassRouting(addon=addon, routing=routing, pathed=pathed, layers=layers)
+        return combined(ROUTING.bound(addon), LAYER_TAG.bound(addon), ScenePaths.attachment.bound(addon)).map(
+            lambda routing, layers, outputs: PassRouting(addon=addon, routing=routing, layers=layers, outputs=outputs)
         )
 
     @staticmethod
@@ -227,7 +226,7 @@ class RoutingRow(msgspec.Struct, frozen=True):
         """Returns routing declarations with msgbus notifications deferred to the main-thread scheduler."""
         match combined(self.bound(addon), lobe_group()).outcome:
             case Ok((routing, lobe)):
-                with addon.scheduler.deferred(lambda: routing.refreshed(bpy.context, today()).map(lambda _: NOTHING)) as schedule:
+                with addon.scheduler.deferred(lambda: routing.refreshed(bpy.context).map(lambda _: NOTHING)) as schedule:
 
                     def queued() -> Outcome[None]:
                         schedule()
@@ -238,7 +237,7 @@ class RoutingRow(msgspec.Struct, frozen=True):
                         *lobe.imported_ownership(),
                         *self.commands(addon),
                         routing.listing(),
-                        *(Handler(handlers, lambda: routing.refreshed(bpy.context, today())) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.save_post)),
+                        *(Handler(handlers, lambda: routing.refreshed(bpy.context)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.save_post)),
                         *routing.watched(queued),
                     ))
             case Error(faults):
@@ -308,7 +307,9 @@ def unlisted(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[FileSock
 def passes_update(call: Call) -> Outcome[OperatorResult]:
     """Reconcile scene pass routing and File Output nodes."""
     return (
-        combined(RoutingRow.bound(call.addon), context_member(call.context, bpy.types.Scene)).bind(lambda row, scene: row.reconciled(scene, row.pathed.path(scene, today()))).map(lambda _: Finished())
+        combined(RoutingRow.bound(call.addon), context_member(call.context, bpy.types.Scene))
+        .bind(lambda row, scene: row.reconciled(scene, ScenePaths.path(call.addon, scene)))
+        .map(lambda _: Finished())
     )
 
 

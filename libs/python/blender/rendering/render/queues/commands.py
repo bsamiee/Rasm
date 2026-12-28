@@ -39,7 +39,7 @@ from rasm.records.transactions import commit
 from rasm.render.execution.preflight import file_audit, Preflight, preflight, templated
 from rasm.render.execution.renderers import NativeRenderer, Renderer
 from rasm.render.files.routing import RoutingRow
-from rasm.render.paths.templates import OutputPath
+from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of, usual_frames
 from rasm.render.queues.preferences import Queued, QueuePreferences
 from rasm.render.queues.progress import no_trailing, Observed, PrepareArguments, QUEUES
@@ -230,7 +230,7 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Finished]:
 def submit_plan(dispatcher: Dispatcher, plan: Plan, /) -> Outcome[Finished]:
     """Audits every job of a plan, then prepares their files in a background process and sends them where the preferences say."""
     context, addon = bpy.context, dispatcher.addon
-    day, pathed = plan.moment.astimezone().date(), dispatcher.routing.pathed
+    day = plan.moment.astimezone().date()
 
     def audited(scope: JobScope, scene: bpy.types.Scene) -> Outcome[None]:
         frames = scope.frames or ranged(scene)
@@ -251,7 +251,7 @@ def submit_plan(dispatcher: Dispatcher, plan: Plan, /) -> Outcome[Finished]:
                     for binding, name in bindings
                 ),
             )),
-            pathed.path(scene, day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
+            ScenePaths.path(addon, scene, day=day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
             Ok(None) if scope.layer is None else layer_of(scene, scope.layer).map(lambda _: None),
             FrameSize.framing(addon, scene).bind(lambda framing: preflight(scene, framing=framing)),
         ).map(lambda *_: None)
@@ -371,7 +371,7 @@ def pack_blend(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
 
         return pack(target).bind(lambda job: call.addon.scheduler.run(job.then(finished))).map(lambda _: Finished(reports=(("INFO", f"Packing into {target}"),)))
 
-    return context_member(call.context, bpy.types.Scene).bind(lambda scene: dispatcher.routing.pathed.path(scene, moment.date())).bind(started)
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: ScenePaths.path(dispatcher.addon, scene, day=moment.date())).bind(started)
 
 
 def post_test_notice(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:

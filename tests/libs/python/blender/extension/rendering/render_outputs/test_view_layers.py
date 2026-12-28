@@ -1,10 +1,9 @@
 """Persist native view-layer changes and reconcile compositor pass routing."""
 
-import datetime
 from pathlib import Path
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import pytest
 
 from rasm.blender_host.addons import Registered
@@ -91,7 +90,7 @@ def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restri
     assert not parent_lc.holdout
 
 
-def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal(registered: Registered, scene: bpy.types.Scene, render_output_directory: Path, tmp_path: Path) -> None:
+def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal(registered: Registered, scene: bpy.types.Scene, render_output_directory: Path) -> None:
     """Wire native passes and preserve the routing graph after a rejected Cryptomatte name."""
     all_flags = PassFlags.of()
     flag_ids = {flag.prop.identifier for _, flag in all_flags.every}
@@ -113,10 +112,7 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     assert layer.eevee.denoising_store_passes
 
     settled(write(scene.render, {"engine": "CYCLES"}))
-    outputs = routing.pathed.attached.struct(scene)
-    outputs.template = "{layer}/{pass}/{frame:4}"
-    day = datetime.date(2026, 5, 1)
-    explicit = settled(OutputPath.of(outputs, scene, (render_output_directory.as_posix(), render_output_directory), Some(tmp_path / "shot_01.blend"), day))
+    explicit = settled(OutputPath.of(scene, "{layer}/{pass}/{frame:4}", folder=render_output_directory))
     layer_routing.split = "CLASSES"
     layer_routing.totals = {"DIFFUSE"}
     layer_routing.derived = {"DEPTH_MAP"}

@@ -11,10 +11,11 @@ from types import MappingProxyType
 from typing import Annotated, Final, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 
+from rasm.addons.addon import Addon
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
@@ -24,7 +25,7 @@ from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
 from rasm.render.cameras.views import camera_cuts
-from rasm.render.paths.templates import OutputPath, Pathed
+from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.sets.members import Members
 from rasm.render.view_layers.selection import used
 from rasm.render_jobs.outputs import NumberKey, OutputName, TextKey
@@ -134,7 +135,7 @@ class _Claim(msgspec.Struct, frozen=True, kw_only=True):
             template=(path.base.resolve(), path.name),
             keys=tuple(content_hash(OutputName, path.name, tuple(sorted((key, value) for key, value in fields.texts.items() if key in fixed))).hex() for fields in selections),
             step=1 + bool(scope.raw_frames),
-            free=max(scope.version if scope.version is not None else path.fields.numbers.get(NumberKey.VERSION, 1), path.next_version(scene, selections=selections)),
+            free=max(path.version if scope.version is None else scope.version, path.next_version(scene, selections=selections)),
         )
 
     def needed(self, held: VersionReservations, /) -> int:
@@ -190,7 +191,7 @@ def plan_scenes(context: bpy.types.Context, dispatch: Dispatch, moment: datetime
     )
 
 
-def reserved(plan: Plan, pathed: Pathed, *, source: Option[Path] = NOTHING) -> Outcome[Plan]:
+def reserved(plan: Plan, addon: Addon, *, source: Path | None = None) -> Outcome[Plan]:
     """Gives every scope of a plan its version before any file is written, one number for all that share a template.
 
     That is the highest one any of them needs, so views rendered together are delivered together. Scopes whose paths would be the same take numbers after it, and a job
@@ -211,7 +212,7 @@ def reserved(plan: Plan, pathed: Pathed, *, source: Option[Path] = NOTHING) -> O
                 case _:
                     return Error(Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
 
-        return scene_of(scope.scene).bind(lambda scene: pathed.path(scene, day, source).bind(partial(read, scene))) if scope.raw_source is None else Ok(())
+        return scene_of(scope.scene).bind(lambda scene: ScenePaths.path(addon, scene, day=day, file=source).bind(partial(read, scene))) if scope.raw_source is None else Ok(())
 
     def numbered(claims: tuple[tuple[_Claim, ...], ...]) -> Outcome[Plan]:
         shared = grouped((claim.template, claim) for held in claims for claim in held)

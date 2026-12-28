@@ -25,7 +25,7 @@ from rasm.render.capture.results import Finish
 from rasm.render.delivery.exports import Layering
 from rasm.render.files.routing import ROUTING
 from rasm.render.files.written import Written
-from rasm.render.paths.templates import OutputPath, ScenePaths, today
+from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.view_layers.passes import CryptomatteKind, located_matte
 from rasm.render_jobs.outputs import Output
 
@@ -68,7 +68,7 @@ def exported(scene: bpy.types.Scene, file: Written, addon: Addon) -> Outcome[Non
         )
         target = (
             suffix
-            .bind(lambda ending: path.literal(layer.name, Output.MATTE, Some(entity.pass_name), scene.frame_current, suffix=Some(f"{ending}.exr")))
+            .bind(lambda ending: path.file(layer.name, Output.MATTE, scene.frame_current, item=entity.pass_name, suffix=f"{ending}.exr"))
             .map(Path)
             .filter_with(lambda found: found != Path(file.path), lambda found: Fault.of(BlenderReason.TAKEN, found, member=file.path))
         )
@@ -78,9 +78,7 @@ def exported(scene: bpy.types.Scene, file: Written, addon: Addon) -> Outcome[Non
         return located_matte(scene, matte, file.layer).bind(lambda pair: painted(path, matte, *pair))
 
     return (
-        combined(
-            ScenePaths().bound(addon).bind(lambda pathed: pathed.path(scene, today())), Multilayer.read(Path(file.path)).bind(lambda frame: Matte.found(frame, header=next(iter(frame.parts.values()))))
-        )
+        combined(ScenePaths.path(addon, scene), Multilayer.read(Path(file.path)).bind(lambda frame: Matte.found(frame, header=next(iter(frame.parts.values())))))
         .bind(lambda bound, mattes: accumulated(matted(bound, matte) for matte in mattes))
         .map(lambda _: None)
     )

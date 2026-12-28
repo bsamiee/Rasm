@@ -29,9 +29,9 @@ from rasm.records.transactions import commit
 from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT, Enabled
 from rasm.render.files.nodes import FileItem, FileItems, FileLabels, render_layer, render_layers
 from rasm.render.formats import OutputFormat
-from rasm.render.paths.templates import NodePaths, OutputPath, Pathed
+from rasm.render.paths.templates import OutputPath
 from rasm.render.view_layers.passes import add_used_passes, CryptomatteKind, DEPTH, Derived, enable_passes, Family, lobe_group, lobed, named_entities, PassFlags
-from rasm.render_jobs.outputs import Output
+from rasm.render_jobs.outputs import Output, TextKey
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -225,12 +225,21 @@ def _cryptomatte_rank(name: str) -> bool:
     return any(name.startswith(kind.pass_name) and name.removeprefix(kind.pass_name).isdigit() for kind in CryptomatteKind)
 
 
+def node_paths(path: OutputPath, layer: str, output: Output, passes: tuple[str, ...], /, *, layered: bool) -> Outcome[tuple[str, tuple[str, ...]]]:
+    """Returns the file name and the item names of a File Output node: layers of one file, or no name and the path of a file for each pass."""
+    if layered:
+        return path.template(layer, output).map(lambda text: (text, passes if TextKey.LAYER in path.name.keys else tuple(f"{layer}.{name}" for name in passes)))
+    return accumulated(path.template(layer, output, name) for name in passes).map(lambda texts: ("", texts))
+
+
 def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], split: FileSplit, *, key: Identifier, nuke: bool) -> Outcome[tuple[Expr, ...]]:
     """Routes layer sockets into native File Output nodes with independent lossless data storage."""
     layered = split is not FileSplit.PASSES
     classes = (Output.BEAUTY,) if split is FileSplit.ONE else tuple(member for member in Output if member is not Output.PREVIEW)
 
-    def node(output: Output, sources: tuple[FileSocket, ...], paths: NodePaths, chosen: OutputFormat, data: OutputFormat) -> Expr:
+    def node(output: Output, sources: tuple[FileSocket, ...], paths: tuple[str, tuple[str, ...]], chosen: OutputFormat, data: OutputFormat) -> Expr:
+        file_name, names = paths
+
         def item(source: FileSocket, name: str) -> FileItem:
             override = not layered and source.socket_type is not bpy.types.NodeSocketColor
             return FileItem(
@@ -243,15 +252,14 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
                 format=data if override else msgspec.UNSET,
             )
 
-        members: dict[str, Value] = {**{member.path: held for member, held in paths.members.items()}, **chosen.members("format")}
+        members: dict[str, Value] = {"directory": path.root, "file_name": file_name, **chosen.members("format")}
         return Expr(
             kind=bpy.types.CompositorNodeOutputFile,
             inputs=tuple((source.key, source.term) for source in sources),
             members=members,
             content=Some(
                 FileItems(
-                    items={source.key: item(source, name) for source, name in zip(sources, paths.items, strict=True)},
-                    labels=FileLabels(layer=layer, output=output, channels=NUKE_CHANNELS if nuke else {}),
+                    items={source.key: item(source, name) for source, name in zip(sources, names, strict=True)}, labels=FileLabels(layer=layer, output=output, channels=NUKE_CHANNELS if nuke else {})
                 )
             ),
             key=Some(f"{key}_{output.name.lower()}_{'layered' if layered else 'exr'}"),
@@ -260,7 +268,7 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
     data = OutputFormat.exr(Output.DATA, layered=False)
     return accumulated(
         combined(
-            Pathed.node(path, layer, output, tuple(NUKE_LAYERS.get(source.name, source.name) if nuke else source.name for source in selected), layered=layered),
+            node_paths(path, layer, output, tuple(NUKE_LAYERS.get(source.name, source.name) if nuke else source.name for source in selected), layered=layered),
             OutputFormat.exr(storage, layered=layered),
             data,
         ).map(functools.partial(node, output, selected))

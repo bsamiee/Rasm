@@ -21,7 +21,7 @@ from rasm.render.execution.render import FrameFinished, render, RenderCall, rend
 from rasm.render.execution.replay import PassSource
 from rasm.render.files.unfinished import bring_in, write_aside
 from rasm.render.files.written import native_files, node_files, Written
-from rasm.render.paths.templates import today
+from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.plans import scene_of
 from rasm.render.queues.progress import no_trailing
 from rasm.render.queues.queue import Dispatcher
@@ -68,7 +68,7 @@ def commanded(dispatcher: Dispatcher, arguments: RenderFrames, trailing: tuple[s
     """Renders the requested scene frames under an output root."""
 
     def placed(scene: bpy.types.Scene, root: Path) -> Outcome[tuple[Path, ...]]:
-        path = dispatcher.routing.pathed.path(scene, today()).bind(lambda held: dispatcher.routing.placed(scene, held.rerooted(root)))
+        path = ScenePaths.path(dispatcher.addon, scene).bind(lambda held: dispatcher.routing.placed(scene, held.under(root)))
         call = RenderCall(frames=arguments.frames)
         return path.bind(lambda _: deliver_frames(scene, call, "render", dispatcher.addon.manifest.id, partial(_dispatched, dispatcher), alone=len(arguments.frames) == 1))
 

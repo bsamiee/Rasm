@@ -5,7 +5,7 @@ from math import prod
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, option, Some
+from expression import Error, Ok, option, Some
 from expression.extra.result import catch
 import gpu
 import msgspec
@@ -29,7 +29,7 @@ from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.errors import RenderReason
-from rasm.render.paths.templates import OutputPath, Pathed
+from rasm.render.paths.templates import OutputPath, SAVED_FILE
 from rasm.render.resolution.regions import Framing
 from rasm.render.view_layers.selection import used
 from rasm.render_jobs.outputs import NumberKey, Output, TextKey
@@ -55,7 +55,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Audit operators and dispatch condition."""
 
     condition: ClassVar[conditions.AllOf] = (
-        Pathed.unsaved
+        SAVED_FILE
         & conditions.Count(
             collection=Descriptor(root=bpy.types.Scene, prop=bpy.types.Scene.bl_rna.properties["view_layers"]),
             where=Some(conditions.Equals(descriptor=Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use"]))),
@@ -224,7 +224,7 @@ def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer
         (NumberKey.FRAME, len(frames.numbers) > 1 and NumberKey.FRAME not in keys),
     )
     return accumulated((
-        *(path.literal(name, output, NOTHING, frames.start) for name in layers for output in Output),
+        *(path.file(name, output, frames.start) for name in layers for output in Output),
         *(Error(Fault.of(BlenderReason.REQUIRED, f"{{{field}}} in output template to name one file per {field}")) for field, missing in required if missing),
     )).map(lambda _: None)
 

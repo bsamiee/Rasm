@@ -1,10 +1,9 @@
 """Edit one layer's EXR delivery in a shot with separate render layers."""
 
-import datetime
 from pathlib import Path
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 
 from rasm.blender_host.addons import Registered
 from rasm.datablocks.rna.writes import write
@@ -34,10 +33,7 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
         chosen.totals = {Family.DIFFUSE.name}
         chosen.derived = {Derived.DEPTH_MAP.name}
 
-    outputs = routing.pathed.attached.struct(scene)
-    outputs.template = "{layer}/{pass}/{frame:4}"
-    folder = render_output_directory
-    path = settled(OutputPath.of(outputs, scene, (str(folder), folder), Some(folder / "Shot.blend"), datetime.date(2026, 5, 1)))
+    path = settled(OutputPath.of(scene, "{layer}/{pass}/{frame:4}", folder=render_output_directory))
     settled(routing.placed(scene, path))
     tree = routing.held(scene).value
     edited = routing.routing.struct(subject)

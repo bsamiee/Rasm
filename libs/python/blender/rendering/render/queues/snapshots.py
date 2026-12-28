@@ -7,7 +7,7 @@ import posixpath
 from string import Formatter
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Error, Ok, option
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -20,14 +20,14 @@ from rasm.records.faults import accumulated, combined, Faults, Outcome
 from rasm.records.files import move, RecordFile
 from rasm.records.locks import with_lock
 from rasm.render.capture.results import RENDERS
-from rasm.render.paths.templates import OutputPath
+from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.jobs import hold_scope, job_name, JobOutput, save_job
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, reserved, scene_of
 from rasm.render.queues.progress import no_trailing, PrepareArguments, Refused
 from rasm.render.queues.queue import Dispatcher
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.view_layers.selection import layer_of
-from rasm.render_jobs.outputs import NumberKey, Output
+from rasm.render_jobs.outputs import Output
 from rasm.render_jobs.queues.files import QueueFiles, RunFile
 from rasm.render_jobs.queues.inventory import Job, RenderQueue
 from rasm.render_jobs.workers.commands import RunCommand
@@ -55,7 +55,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         )
 
     def planned(plan: Plan) -> Outcome[tuple[Job, ...]]:
-        return reserved(plan, dispatcher.routing.pathed, source=Some(source)).bind(
+        return reserved(plan, dispatcher.addon, source=source).bind(
             lambda held: accumulated(snapshot_job(dispatcher, capture, source, staging, held.moment.astimezone().date(), part, scope) for part, scope in enumerate(held.scopes))
         )
 
@@ -103,7 +103,7 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
             if scope.raw_source is not None:
                 scope_effect_outputs(dispatcher, scene)
             prepares = dispatcher.render.prepares(addon, scene).bind(lambda required: Ok(True) if required else RENDERS[addon].finishes_animation(scene))
-            texts = accumulated(placed.text(active.name, output) for output in Output)
+            texts = accumulated(placed.template(active.name, output) for output in Output)
             return combined(prepares, texts).bind(
                 lambda required, held: save_job(
                     scene,
@@ -121,8 +121,8 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
                 return (
                     FrameSize
                     .grow(addon, scene)
-                    .bind(lambda _: dispatcher.routing.pathed.path(scene, day, Some(source)))
-                    .bind(lambda path: dispatcher.routing.placed(scene, versioned(path, scope.version).copied))
+                    .bind(lambda _: ScenePaths.path(addon, scene, day=day, file=source))
+                    .bind(lambda path: dispatcher.routing.placed(scene, (path if scope.version is None else path.versioned(scope.version)).resolved))
                     .bind(lambda placed: routed(placed, active))
                 )
 
@@ -130,11 +130,6 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
             return hold_scope(held, scene, scope).bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else context_member(bpy.context, bpy.types.ViewLayer)).bind(located)
 
     return call_operator(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
-
-
-def versioned(path: OutputPath, version: int | None, /) -> OutputPath:
-    """Returns the output path under a version, or as it is without one."""
-    return path if version is None else msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, numbers={**path.fields.numbers, NumberKey.VERSION: version}))
 
 
 def scope_effect_outputs(dispatcher: Dispatcher, scene: bpy.types.Scene, /) -> None:

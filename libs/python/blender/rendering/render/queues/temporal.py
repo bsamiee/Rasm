@@ -83,8 +83,7 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
                 return (
                     temporal_layers(scene, scope, frames)
                     .bind(lambda layers: simulation_caches(scene, layers, frames))
-                    .bind(lambda _: ScenePaths().bound(addon))
-                    .bind(lambda pathed: pathed.path(scene, day))
+                    .bind(lambda _: ScenePaths.path(addon, scene, day=day))
                     .filter_with(lambda path: NumberKey.VERSION in path.name.keys, lambda _: Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
                     .map(split)
                 )

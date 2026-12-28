@@ -122,8 +122,8 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
     scene.collection.objects.link(cam_b)
     scene.camera = cam_a
 
-    pathed = settled(paths_ext.bound(active))
-    pathed.attached.struct(scene).template = "{layer}/v{version:3}/{frame:4}"
+    outputs = settled(paths_ext.attachment.read(active, scene))
+    outputs.template = "{layer}/v{version:3}/{frame:4}"
     cut_cam = MarkedCamera(camera="CamA", markers=(Marker(frame=1, camera="CamA"), Marker(frame=5, camera="CamB")))
     base_plan = Plan(moment=datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC), scopes=(JobScope(scene=scene.name, camera=cut_cam),))
     planned = settled(followup.planned(active, base_plan))
@@ -148,7 +148,7 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
     assert sequencer_fault.member == "temporal render without active video sequencer output"
     scene.render.use_sequencer = False
 
-    pathed.attached.struct(scene).template = "{layer}/{frame:4}"
+    outputs.template = "{layer}/{frame:4}"
     refused(followup.planned(active, Plan(moment=base_plan.moment, scopes=(JobScope(scene=scene.name, camera=FixedCamera(camera="CamA")),))), Reason.ABSENT)
 
 

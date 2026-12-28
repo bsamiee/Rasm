@@ -75,8 +75,7 @@ def test_jobs_of_one_plan_share_a_version(registered: Registered, camera_scene: 
     """Give every camera the number that one of them needs, and count on where their paths would be the same."""
     paths = ScenePaths()
     addon = registered((paths,))
-    pathed = settled(paths.bound(addon))
-    settled(write(pathed.attached.struct(camera_scene), {"template": template, "use_variable": False}))
+    settled(write(settled(paths.attachment.read(addon, camera_scene)), {"template": template, "use_variable": False}))
     preferences = bpy.context.preferences
     assert preferences is not None
     settled(write(preferences.filepaths, {"render_output_directory": str(tmp_path)}))
@@ -88,6 +87,6 @@ def test_jobs_of_one_plan_share_a_version(registered: Registered, camera_scene: 
     still = Frames(start=1, end=1, step=1)
     scopes = tuple(JobScope.of(camera_scene, camera=name, frames=still) for name in ("North", "East", "Yard"))
 
-    planned = settled(reserved(Plan(moment=datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC), scopes=scopes), pathed))
+    planned = settled(reserved(Plan(moment=datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC), scopes=scopes), addon))
 
     assert tuple(scope.version for scope in planned.scopes) == versions

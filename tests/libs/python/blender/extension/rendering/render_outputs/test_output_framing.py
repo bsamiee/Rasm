@@ -1,7 +1,5 @@
 """Render overscan, output paths, format settings, and proxy pixels."""
 
-from copy import replace
-import datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Literal
@@ -13,11 +11,9 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.plugin import BlendFile
 from rasm.blender_host.scenes import add_file_output
-from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.images import use_original, use_proxy
 from rasm.rasters.files.buffers import Depth
@@ -27,8 +23,9 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Reason
 from rasm.render.errors import RenderReason
 from rasm.render.execution.preflight import preflight
+from rasm.render.files.passes import node_paths
 from rasm.render.formats import OutputFormat
-from rasm.render.paths.templates import OutputPath, ScenePaths
+from rasm.render.paths.templates import OutputPath
 from rasm.render.resolution.overscan import add_overscan, base_framing, remove_overscan
 from rasm.render.resolution.regions import Framing, RenderRegion, Whole
 from rasm.render_jobs.outputs import Output
@@ -146,41 +143,27 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
 # --- [OUTPUTS]
 
 
-def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_directory: Path, blend_file: BlendFile) -> None:
+def test_output_path_composition_versioning_and_node_paths(scene: bpy.types.Scene, render_output_directory: Path, blend_file: BlendFile) -> None:
     """Compose literal paths and advance the latest existing take."""
-    paths_ext = ScenePaths()
-    active = registered((paths_ext,))
-    pathed = settled(paths_ext.bound(active))
-    source = replace(blend_file, path=blend_file.path.with_name("ACME_sh010.blend"))
-    source.save()
-    outputs = pathed.attached.struct(scene)
-    outputs.stem = "{project}_{shot}"
-    outputs.template = "{project}/{shot}/v{version:3}/{layer}/{pass}/{frame:4}"
-    outputs.version = 2
-
-    day = datetime.date(2026, 5, 1)
-
-    path = settled(OutputPath.of(outputs, scene, (render_output_directory.as_posix(), render_output_directory), Some(source.path), day))
-    literal_path = settled(path.literal("ViewLayer", Output.BEAUTY, Some("Image"), 12, suffix=Some(".exr")))
+    source = blend_file.path.with_name("ACME_sh010.blend")
+    template = "{project}/{shot}/v{version:3}/{layer}/{pass}/{frame:4}"
+    path = settled(OutputPath.of(scene, template, folder=render_output_directory, version=2, file=source))
+    literal_path = settled(path.file("ViewLayer", Output.BEAUTY, 12, item="Image", suffix=".exr"))
     assert literal_path == render_output_directory / "ACME" / "sh010" / "v002" / "ViewLayer" / "Image" / "0012.exr"
 
-    assert settled(path.literal("ViewLayer", Output.BEAUTY, Some("Color {camera}"), 12, suffix=Some(".exr"))) == literal_path.parent.parent / "Color {camera}" / literal_path.name
+    assert settled(path.file("ViewLayer", Output.BEAUTY, 12, item="Color {camera}", suffix=".exr")) == literal_path.parent.parent / "Color {camera}" / literal_path.name
     old = literal_path.parent.parent.parent.parent / "v009" / "ViewLayer" / "Diffuse" / literal_path.name
     for taken in (literal_path, old):
         taken.parent.mkdir(parents=True)
         taken.touch()
     assert path.next_version(scene) == 10
 
-    layered = settled(pathed.node(path, "ViewLayer", Output.BEAUTY, ("Image", "Diffuse"), layered=True))
-    assert layered.items == ("Image", "Diffuse")
-    assert layered.members[pathed.directory] == render_output_directory.as_posix()
-    assert layered.members[pathed.file_name] == "ACME/sh010/v002/ViewLayer/beauty/####"
+    assert path.root == render_output_directory.as_posix()
+    assert settled(node_paths(path, "ViewLayer", Output.BEAUTY, ("Image", "Diffuse"), layered=True)) == ("ACME/sh010/v002/ViewLayer/beauty/####", ("Image", "Diffuse"))
+    split = settled(node_paths(path, "ViewLayer", Output.DATA, ("Depth", "Normal"), layered=False))
+    assert split == ("", ("ACME/sh010/v002/ViewLayer/Depth/####", "ACME/sh010/v002/ViewLayer/Normal/####"))
 
-    split = settled(pathed.node(path, "ViewLayer", Output.DATA, ("Depth", "Normal"), layered=False))
-    assert not split.members[pathed.file_name]
-    assert split.items == ("ACME/sh010/v002/ViewLayer/Depth/####", "ACME/sh010/v002/ViewLayer/Normal/####")
-
-    refused(OutputPath.of(outputs, scene, (render_output_directory.as_posix(), render_output_directory), NOTHING, day), BlenderReason.REQUIRED)
+    refused(OutputPath.of(scene, template, folder=render_output_directory, file=source.with_name("untitled.blend")), Reason.OUTSIDE)
 
 
 @pytest.mark.parametrize(

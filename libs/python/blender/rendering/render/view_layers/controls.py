@@ -129,7 +129,7 @@ class Restricting(bpy.types.PropertyGroup):
 @Operator.of()
 def view_layer_solo(call: Call) -> Outcome[OperatorResult]:
     """Render active view layer alone."""
-    return context_member(call.context, bpy.types.ViewLayer).map(lambda layer: Finished() if render_alone(layer) else Cancelled(reason=f"{layer.name} renders alone"))
+    return context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: render_alone(layer).map(lambda changed: Finished() if changed else Cancelled(reason=f"{layer.name} renders alone")))
 
 
 @Operator.of(Renaming)

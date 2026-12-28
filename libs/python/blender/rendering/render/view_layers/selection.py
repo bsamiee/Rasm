@@ -9,7 +9,6 @@ from itertools import batched, count, cycle, islice
 from typing import Annotated, Final
 
 import bpy
-from expression.collections import seq
 from expression.extra.result import catch
 import mathutils
 import msgspec
@@ -77,22 +76,10 @@ def layer_of(scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.ViewLayer]:
     return catch(lambda: scene.view_layers[name], exception=KeyError)().map_error(lambda cause: Fault.of(Reason.ABSENT, scene.view_layers, cause, member=name))
 
 
-def solo_uses(layer: bpy.types.ViewLayer) -> tuple[tuple[bpy.types.ViewLayer, bool], ...]:
-    """Returns each layer of the given layer's scene paired with the `use` rendering the given layer alone."""
-    return tuple((held, held == layer) for scene in owning_id(layer, bpy.types.Scene).to_list() for held in scene.view_layers)
-
-
-def assign_use(entry: tuple[bpy.types.ViewLayer, bool], /) -> None:
-    """Writes the paired `use` to its layer."""
-    layer, use = entry
-    layer.use = use
-
-
-def render_alone(layer: bpy.types.ViewLayer, /) -> bool:
-    """Turns `use` on for one layer of its scene and off for the others, answering whether any changed."""
-    changed = tuple((held, use) for held, use in solo_uses(layer) if held.use != use)
-    seq.iter(assign_use)(changed)
-    return bool(changed)
+def render_alone(layer: bpy.types.ViewLayer, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
+    """Turns `use` on for one layer of its scene and off for the others, answering whether any changed. The scope turns them back when it closes."""
+    layers = (held for scene in owning_id(layer, bpy.types.Scene).to_list() for held in scene.view_layers)
+    return accumulated(write(held, {"use": held == layer}, scope=scope) for held in layers).map(any)
 
 
 def rename_layers(scene: bpy.types.Scene, template: str, /, *, scope: ExitStack | None = None) -> Outcome[int]:
