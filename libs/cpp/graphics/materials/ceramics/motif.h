@@ -99,11 +99,6 @@ struct Tile_frame {
         return with<&Tile_frame::panel>(!sawn ? fired_alone() : source.rejoined != 0U ? matched() : drawn(), panel);
     }
 
-    static auto placed(const Surface_location& within, const metal::float2x2 turn, const float3 middle) -> Surface_location {
-        const metal::float3x3 frame(float3(turn[0], 0.0F), float3(turn[1], 0.0F), float3(0.0F, 0.0F, 1.0F));
-        return (frame * within).shifted(middle) * down;
-    }
-
     auto on_tile(const Surface_state& held) const -> Surface_location { return placed(held.unit.within, turned, float3(middle, 0.0F)); }
 
     auto on_panel(const Surface_state& held) const -> Surface_location {
@@ -129,6 +124,12 @@ struct Tile_frame {
         };
         return cut ? measured() : held.edge;
     }
+
+private:
+    static auto placed(const Surface_location& within, const metal::float2x2 turn, const float3 middle) -> Surface_location {
+        const metal::float3x3 frame(float3(turn[0], 0.0F), float3(turn[1], 0.0F), float3(0.0F, 0.0F, 1.0F));
+        return (frame * within).shifted(middle) * down;
+    }
 };
 
 struct Motif_trace {
@@ -138,15 +139,6 @@ struct Motif_trace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto unfolded(const Surface_location& at, const shading_symmetry symmetry) -> Surface_location {
-    const auto folded = [&] {
-        const float sector = symmetry.mirrored != 0U ? 0.5F * M_PI_F / float(metal::max(symmetry.turns, 1U)) : 0.0F;
-        const Pattern_copy own = repeating(symmetry, metal::float2x2(0.0F)).nearest(bearing(symmetry.axis - sector), at.point.xy);
-        return metal::float3x3(float3(own.inverse[0], 0.0F), float3(own.inverse[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at;
-    };
-    return symmetry.turns > 1U || symmetry.mirrored != 0U ? folded() : at;
-}
-
 [[gnu::always_inline]] inline auto material_motif::traced(const Surface_state held, const Tile_frame tile) const -> Motif_trace {
     return by_reference([&]() __attribute__((always_inline)) -> Motif_trace {
         constexpr float inside = -1.0F;
@@ -155,7 +147,13 @@ static inline auto unfolded(const Surface_location& at, const shading_symmetry s
         const float2 fit = single && metal::all(extent > 0.0F && metal::isfinite(tile.half_extent)) ? 0.5F * extent / tile.half_extent : float2(1.0F);
         const float2 placed = shift > 0.0F ? shift * normal_quantile(unit_draws(int2(as_type<int>(tile.key), 0), seed)).xy : float2(0.0F);
         const Surface_location at = single ? tile.on_tile(held) : tile.on_panel(held);
-        const Surface_location place = unfolded(at.shifted(-float3(placed, 0.0F)) * float3(fit, 1.0F), symmetry);
+        const Surface_location fitted = at.shifted(-float3(placed, 0.0F)) * float3(fit, 1.0F);
+        const auto folded = [&] {
+            const float sector = symmetry.mirrored != 0U ? 0.5F * M_PI_F / float(metal::max(symmetry.turns, 1U)) : 0.0F;
+            const Pattern_copy own = repeating(symmetry, metal::float2x2(0.0F)).nearest(bearing(symmetry.axis - sector), fitted.point.xy);
+            return metal::float3x3(float3(own.inverse[0], 0.0F), float3(own.inverse[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * fitted;
+        };
+        const Surface_location place = symmetry.turns > 1U || symmetry.mirrored != 0U ? folded() : fitted;
         const Dual<2> strayed = wander > 0.0F ? rough(at, reach, hurst, branch(seed, tile.key)) * wander : Dual<2>();
         return {shape.field > 0U ? shape.edge(place) * metal::rsqrt(fit.x * fit.y) + strayed : Dual<2>(inside), place};
     });

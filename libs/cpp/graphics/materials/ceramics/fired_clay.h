@@ -13,6 +13,7 @@
 #include "graphics/shading/primitives.h"
 #include "motif.h"
 #ifdef __METAL_VERSION__
+#include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
@@ -51,8 +52,6 @@ typedef struct SUBJECT(form) material_clay {
     float hardening PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Natural logarithm of hardness gained for each share of its volume that closed") USUAL(1.0F, 4.0F);
     float bow PARAMETER(parameter_unit_per_meter, -5.0F, 5.0F, "Bend along and across its face once its skin has melted whole") USUAL(0.0F, 1.0F);
 #ifdef __METAL_VERSION__
-    auto raw() const -> float { return pores.knots.count > 0U ? pores.knots.first[0].value[0] : 1.0F; }
-
     auto open(const float kelvin) const -> float { return pores.knots.count > 0U ? pores(kelvin).x : 1.0F; }
 
     auto length(const float left) const -> float {
@@ -60,11 +59,17 @@ typedef struct SUBJECT(form) material_clay {
         return 1.0F - shrinkage * (1.0F - metal::powr(solid(raw()) / solid(left), 1.0F / 3.0F));
     }
 
-    auto melted(const Dual<2> left) const -> Dual<2> { return squared(saturate(1.0F - left * (1.0F / raw()))); }
+    auto melted(const Dual<2> left) const -> Dual<2> {
+        const float initial = raw();
+        return initial > 0.0F ? squared(saturate(1.0F - left * (1.0F / initial))) : Dual<2>();
+    }
 
     auto hardened(const Dual<2> left) const -> Dual<2> { return exp((1.0F - left) * (hardening * body.matrix.porosity)); }
 
     auto fired(const float3 own, const Dual<2> porosity, const Dual<2> hardness, const struct Kiln_heat heat) const -> struct Fired_body;
+
+private:
+    auto raw() const -> float { return pores.knots.count > 0U ? pores.knots.first[0].value[0] : 1.0F; }
 #endif
 } material_clay;
 
@@ -148,7 +153,7 @@ typedef struct SUBJECT(color) material_kiln {
         USUAL(1100.0F, 1500.0F) PER_PIECE;
     float gradient PARAMETER(parameter_unit_kelvin_difference, -500.0F, 500.0F, "Heat from the foot of the setting to its top") USUAL(0.0F, 120.0F) PER_PIECE;
     float drift PARAMETER(parameter_unit_kelvin_difference, 0.0F, 300.0F, "Standard deviation of heat across one face") USUAL(0.0F, 40.0F);
-    float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between hot and cool places of a face") USUAL(0.03F, 0.2F);
+    float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the hottest places on a face") USUAL(0.03F, 0.2F);
     float arris PARAMETER(parameter_unit_kelvin_difference, -300.0F, 300.0F, "Heat an arris gained over its face") USUAL(-40.0F, 60.0F);
     float margin PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance in from the arris over which that fades") USUAL(0.002F, 0.02F);
     material_flame_rows flames MEANING("Ways the fire came at the pieces, each over the ones before it");
@@ -162,8 +167,10 @@ typedef struct SUBJECT(color) material_kiln {
     auto distorted(const Unit_identity unit, const material_clay_rows& clays) const -> Unit_distortion;
     MEANING("Pieces laid before their fire, each as long, as high and as bent as its heat left it, the joints around them taking up the rest. A side that was cut stays where the cut left it") auto
     shrunk(const Surface_state laid, const material_clay_rows& clays) const -> Surface_state;
-    auto reached(const Surface_state held, const struct Kiln_exposure piece) const -> struct Kiln_heat;
     auto fired(const Surface_state held, const struct Kiln_exposure piece, const material_clay_rows& clays, const struct Clay_drawing drawing) const -> Surface_state;
+
+private:
+    auto reached(const Surface_state held, const struct Kiln_exposure piece) const -> struct Kiln_heat;
 #endif
 } material_kiln;
 
@@ -221,6 +228,12 @@ struct Fired_body {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SETTING]
+
+template <typename Entry, typename Rows>
+[[gnu::always_inline]] static inline auto entry_named(const Rows& rows, const uint name) -> Entry {
+    const uint found = row_named<&Entry::name>(rows, name);
+    return row_at(rows, found < rows.count ? found + 1U : 1U);
+}
 
 inline auto material_kiln::exposure(const Unit_identity unit) const -> Kiln_exposure {
     const uint named = row_where(lots, [&](const uint index) { return lots.first[index].name == unit.lot || lots.first[index].name == unit.kind; });
@@ -342,10 +355,10 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         const material_fired_lot lot = piece.lot;
         const Kiln_heat heat = reached(held, piece);
         const material_clay first = entry_named<material_clay>(clays, lot.clay);
-        const auto shade = [&](const thread material_clay& clay) { return clay.body.matrix.body.stated() ? float3(clay.body.matrix.body.solved().color) : held.surface.base.rgb; };
-        const auto throughout = [&](const thread material_clay& clay) __attribute__((always_inline)) { return clay.fired(shade(clay), held.pores, held.hardness, heat); };
+        const auto shade = [&](const material_clay& clay) { return clay.body.matrix.body.stated() ? float3(clay.body.matrix.body.solved().color) : held.surface.base.rgb; };
+        const auto throughout = [&](const material_clay& clay) __attribute__((always_inline)) { return clay.fired(shade(clay), held.pores, held.hardness, heat); };
         const Fired_body own = throughout(first);
-        const auto kneaded = [&] {
+        const auto kneaded = [&]() __attribute__((always_inline)) {
             const bool even = lot.streak <= 0.0F;
             const Dual<2> share = even ? Dual<2>(lot.mixture) : patches(rough(held.stock, lot.streak, heat_hurst, branch(seed, 3U)), lot.mixture, 1.0F);
             return own.joined(throughout(entry_named<material_clay>(clays, lot.second)), share, even);
@@ -355,7 +368,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         const Band_spectrum burnt =
             Pigment::from(body.color).absorption.mapped(Pigment::from(shade(first)).absorption, [](const float4 fired, const float4 stated) { return fired / metal::max(stated, FLT_EPSILON); });
         const Fired_body grained = with<&Fired_body::color>(body, Pigment{grain * burnt, 1.0F}.opaque());
-        const auto figured = [&] {
+        const auto figured = [&]() __attribute__((always_inline)) {
             const material_clay clay = entry_named<material_clay>(clays, drawing.clay);
             return grained.joined(clay.fired(shade(clay), clay.body.matrix.porosity, clay.body.matrix.body.resistance(held.hardness), heat), drawing.share);
         };
@@ -382,7 +395,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
 
 [[gnu::always_inline]] inline auto material_fired_clay::operator()(const Surface_state held) const -> Surface_state {
     const bool raw = !units.divided() && metal::isfinite(held.bed.value) && held.unit.own.element != 0U && present(float3(held.unit.half_extent).xy) && held.heat <= 0.0F;
-    const auto formed = [&] { return units.laid(held, [&](const Unit_identity unit, const float3, const float2) { return kiln.distorted(unit, clays); }); };
+    const auto formed = [&]() __attribute__((always_inline)) { return units.laid(held, [&](const Unit_identity unit, const float3, const float2) { return kiln.distorted(unit, clays); }); };
     const Surface_state piece = raw ? kiln.shrunk(held, clays) : formed();
     const auto pierced_through = [&] { return perforations.holes.nearest(piece).covered(0.5F * float2(perforations.size), perforations.corner, perforations.bevel) * unit_coverage(piece.edge); };
     const Dual<2> hole = perforations.depth > 0.0F ? pierced_through() : Dual<2>();

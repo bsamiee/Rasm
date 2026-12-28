@@ -7,9 +7,14 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/layouts/units.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -69,12 +74,6 @@ struct Opened_body {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Entry, typename Rows>
-[[gnu::always_inline]] static inline auto entry_named(const Rows rows, const uint name) -> Entry {
-    const uint found = row_named<&Entry::name>(rows, name);
-    return row_at(rows, found < rows.count ? found + 1U : 1U);
-}
 
 static inline auto on_side(const Surface_unit& unit, const uint sides) -> bool { return sides == 0U || ((sides >> unit.face) & 1U) != 0U; }
 
