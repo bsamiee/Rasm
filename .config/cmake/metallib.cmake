@@ -141,18 +141,40 @@ function(target_metallib target)
 endfunction()
 
 function(target_metal_archive target)
-    find_program(jq jq REQUIRED)
+    set(script "${CMAKE_CURRENT_SOURCE_DIR}/pipelines.mtl4-json")
+    if(BUILD_TESTING)
+        find_program(script_shell bash REQUIRED)
+        set(folder "${CMAKE_BINARY_DIR}/metal/archives/${target}")
+        set(capture "")
+        foreach(program IN LISTS ARGN)
+            list(
+                APPEND capture
+                COMMAND
+                "${CMAKE_COMMAND}"
+                -E
+                env
+                "METAL_PIPELINE_SCRIPTS=${folder}"
+                "$<TARGET_FILE:${program}>"
+            )
+        endforeach()
+        add_custom_target(
+            ${target}_capture
+            COMMAND "${CMAKE_COMMAND}" -E rm -rf "${folder}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${folder}" ${capture}
+            COMMAND "${script_shell}" -c [[jq -seS -f "$1" "$2"/*.mtl4-json > "$2/script"]] capture "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/pipelines.jq" "${folder}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${folder}/script" "${script}"
+            COMMAND "${CMAKE_COMMAND}" -E rm -rf "${folder}"
+            VERBATIM
+        )
+    endif()
+
+    set(library "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib")
     set(archive "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.mtl4archive")
-    set(captured "${CMAKE_BINARY_DIR}/metal/archives/${target}.captured.mtl4-json")
-    set(script "${CMAKE_BINARY_DIR}/metal/archives/${target}.mtl4-json")
-    set(placed [[.libraries |= map(.path = $folder + "/" + ((.path | tostring | split("/") | last // "" | select(endswith(".metallib"))) // $own))]])
-    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/metal/archives")
     add_custom_command(
         OUTPUT "${archive}"
-        COMMAND ${ARGN} "${captured}"
-        COMMAND "${jq}" --arg folder "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" --arg own "${target}.metallib" "${placed}" "${captured}" > "${script}"
-        COMMAND "${xcrun}" --sdk macosx metal-tt -macos-version-min "${CMAKE_OSX_DEPLOYMENT_TARGET}" "${script}" -o "${archive}"
-        DEPENDS "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib" "${ARGV1}"
+        COMMAND "${xcrun}" --sdk macosx metal-tt -macos-version-min "${CMAKE_OSX_DEPLOYMENT_TARGET}" "${library}" "${script}" -o "${archive}"
+        DEPENDS "${library}" "${script}"
+        DEPENDS_EXPLICIT_ONLY
         VERBATIM
     )
     add_custom_target(${target}_archive DEPENDS "${archive}")

@@ -178,7 +178,7 @@ Functions a manifest calls:
 |  [03]   | `target_components(<target> <target>…)`                            | Composes a shared library of other targets and publishes their C headers                        |
 |  [04]   | `target_frameworks(<target> <scope> …)`                            | Links Apple frameworks by path in the tree and by name once installed                           |
 |  [05]   | `target_metallib(<target> …)`                                      | Compiles the shader library of a target, after `include(metallib)`                              |
-|  [06]   | `target_metal_archive(<target> <program> …)`                       | Adds `<target>_archive` to precompile captured pipelines into `<target>.mtl4archive`            |
+|  [06]   | `target_metal_archive(<target> <program> …)`                       | Adds `<target>_capture` to record pipelines and `<target>_archive` to compile them             |
 |  [07]   | `package_listing(<output> PACKAGES <folders>…)`                    | Generates one output of package folders, by its ending `.json`, `.h`, `.swift` or `.cpp`        |
 |  [08]   | `target_listing(<target> [<folder>…] [FROM <folder>…])`            | Writes and installs `<target>.json` with records, looks and C interface, and adds `presets.h`   |
 |  [09]   | `target_presets(<target> [<folder>])`                              | Publishes `<folder>/presets.h` with one `<record>_<look>` constant per fixed look               |
@@ -481,7 +481,9 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
 - Release builds move the sources of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture
 - Libraries keep their line tables, as `metal-strip` leaves every pipeline of an archive unfound
-- Pass the capture program to `target_metal_archive` as an executable target or path. The program opens the built library, creates its pipelines and writes the pipeline script to the path in its last argument
+- Pass executable targets to `target_metal_archive`. On a Mac with Metal 4, `nx capture rasm-simulation` runs the solver suite with `METAL_PIPELINE_SCRIPTS` pointing to a scratch folder. Each opening writes its own script there
+- Commit the resulting `pipelines.mtl4-json` beside `CMakeLists.txt`. The script names functions of the library supplied to `metal-tt`, so the release machine needs neither the capture paths nor a Metal device
+- Release packaging asks for `<target>_archive` to compile the script against the newly linked `.metallib` for every supported GPU. At run time the queue looks in the shipped archive, then its cache, then compiles a missing pipeline
 - `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
 
@@ -510,6 +512,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 In a versioned project, `package.cmake` packages each interface, static or shared library publishing headers or sources in a file set.
 
 - Each packaged target installs every set in `INTERFACE_HEADER_SETS` and `INTERFACE_SOURCE_SETS`, and the `.metallib` `target_metallib` builds for it
+- Install places a built `<target>.mtl4archive` beside its `.metallib` in `share/<target>`, or beside the dynamic library in `lib` for embedded shaders
 - `rasm-shading` installs the language, loop and arithmetic flags of `.config/metal.cfg` as `share/rasm-shading/metal.cfg`, for shader builds outside this tree
 - Outside projects call `target_listing` after finding `rasm-parameters`, which `rasm-shading` finds too
 - Component `Symbols` holds the `.metallibsym` of each shader library, embedded ones included. A full install and the `TXZ` leave it out

@@ -17,4 +17,5 @@ target_link_libraries(
 target_exports(${PROJECT_NAME} simulation_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 target_metallib(${PROJECT_NAME} KERNELS ${PROJECT_NAME} rasm-scheduling-abi SOURCES ../imaging/potentials/multigrid.metal INCLUDE_TARGETS rasm-imaging)
+target_metal_archive(${PROJECT_NAME} ${PROJECT_NAME}-tests)
 target_listing(${PROJECT_NAME} FROM graphics/effects graphics/shading)
