@@ -541,7 +541,7 @@ struct Knit_lattice {
         return sample_repeating_cloth<32U>(Dual_vector<2, 2>{{{stitched[1], stitched[0]}}}, repeats.yx, texel, [&](const float2 step) { return tapped(center + step, texel * 0.25F, true); });
     };
     const float thickness = yarn.diameter * (loop.depth + 0.5F * ribbing + 0.5F);
-    const Surface_state knitted = sample_filtered_cloth<3U>(held.stock, metal::min(metal::min(gauge.x, gauge.y), yarn.diameter), seed, near, far).over(held, thickness);
+    const Surface_state knitted = sample_filtered_cloth<3U>(held.stock, metal::min(metal::min(gauge.x, gauge.y), yarn.diameter), near, far).over(held, thickness);
     return hairs(knitted.with<&Surface_state::pores, &Surface_state::pore_depth>(max(knitted.pores, 1.0F - packing), max(knitted.pore_depth, 2.0F * thickness)));
 }
 

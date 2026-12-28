@@ -644,7 +644,7 @@ template <bool Embedded>
         const float depth = 0.5F * storey + cloths * storey;
         const float2 opening = metal::max(pitch - means[0], 0.0F);
         const float aperture = metal::sqrt(opening.x * opening.y);
-        const Crossed_sample sample = sample_filtered_cloth<3U>(held.stock, metal::min(pitch.x, pitch.y), seed, near, far, 0.0F, aperture);
+        const Crossed_sample sample = sample_filtered_cloth<3U>(held.stock, metal::min(pitch.x, pitch.y), near, far, 0.0F, aperture);
         const Surface_state cloth = sample.over(held, depth, Embedded ? 0.0F : storey * (1.0F + cloths));
         const Dual<2> opacity = saturate(sample.first.area() + sample.second.area()).pulled_back(pixel);
         const float2 drawn_out = means[3] * float2(sample.first.cover, sample.second.cover);

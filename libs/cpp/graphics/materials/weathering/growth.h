@@ -307,7 +307,6 @@ inline auto material_crust::place(const Surface_location& at, const uint seed, c
     const float wavelength = patch_wavelength * crystal;
     const auto places = collected<3U>([&](const uint lane) { return place(held.site, fronts.seed, lane); });
     const auto grains = collected<2U>([&](const uint lane) { return crumbs > 0.0F ? rough(held.site, wavelength, brownian, branch(branch(fronts.seed, 4U), lane), 0x1p-7F * wavelength) : Dual<2>(); });
-    const Dual<2> tips = grain_height(held.site, grains[0], crystal, branch(fronts.seed, 4U));
     const float2 bounds = unit_draws(uint2(0U, UINT_MAX));
     const float drawn = normal_quantile(metal::clamp(metal::mix(0.5F, site.draws.z, resolved), bounds.x, bounds.y));
     const Dual<2> ageing = (places[0].without_unresolved_variance() + crown * drawn) * (variation * M_SQRT1_2_F);
@@ -321,11 +320,11 @@ inline auto material_crust::place(const Surface_location& at, const uint seed, c
     const float rate = 0.5F * (1.0F - surplus * surplus);
     const Dual<2> excess = ageing.mapped(surplus, rate, -surplus * rate);
     const Dual<2> gathered = under.depth + rise + saturating_growth(under.depth + rise, crystal * crumble) * excess;
-    const Dual<2> depth = max(gathered + saturating_growth(gathered, crystal) * crumble * tips, 0.0F);
+    const Dual<2> depth = max(gathered + saturating_growth(gathered, crystal) * crumble * grains[0], 0.0F);
 
-    const float seen = metal::saturate(1.0F - metal::mix(places[0].variance, tips.variance, crumbs));
+    const float seen = metal::saturate(1.0F - metal::mix(places[0].variance, grains[0].variance, crumbs));
     const float unit = safe_div(1.0F, metal::sqrt(seen));
-    const float2 exposure = (float2(places[1].value, places[2].value) * metal::sqrt(1.0F - crumbs) + float2(grains[1].value, -tips.value) * metal::sqrt(crumbs)) * unit;
+    const float2 exposure = (float2(places[1].value, places[2].value) * metal::sqrt(1.0F - crumbs) + float2(grains[1].value, -grains[0].value) * metal::sqrt(crumbs)) * unit;
     return {{depth, formed, {ageing.value, exposure.x, exposure.y}, metal::max(rise.value, 0.0F)}, float3(places[0].value, places[1].value, places[2].value) * unit, seen, excess};
 }
 

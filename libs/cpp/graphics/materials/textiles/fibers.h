@@ -148,12 +148,6 @@ struct Cloth_sample {
         return with<&Cloth_sample::color, &Cloth_sample::open>(*this, body * (pass * kept / metal::max(1.0F - body * lost, FLT_EPSILON)), pass);
     }
 
-    auto scattered(const Dual<2> draw) const -> Cloth_sample {
-        const float spread = metal::sqrt(metal::fdim(cover * relief, height * height));
-        const float delta = draw.value * spread;
-        return with<&Cloth_sample::height, &Cloth_sample::grade, &Cloth_sample::relief>(*this, height + delta, grade + spread * draw.slope, relief + safe_div(delta * (2.0F * height + delta), cover));
-    }
-
     static auto lying(const material_fiber& fiber, const float3 color, const float3 tangent, const float3 normal, const Dual<2> height, const float packing, const uint element) -> Cloth_sample {
         const float loose = metal::min(fiber.disorder * fiber.disorder, 1.0F);
         const float alpha = metal::clamp(fiber.roughness * fiber.roughness, graphics::shading::slimmest_fiber * graphics::shading::slimmest_fiber, 1.0F);
@@ -309,8 +303,6 @@ struct Crossed_sample {
     [[gnu::always_inline]] friend auto operator+(const Crossed_sample& a, const Crossed_sample& b) -> Crossed_sample { return {a.first + b.first, a.second + b.second}; }
 
     [[gnu::always_inline]] friend auto operator*(const Crossed_sample& a, const Dual<2> weight) -> Crossed_sample { return {a.first * weight, a.second * weight}; }
-
-    auto scattered(const Dual<2> draw) const -> Crossed_sample { return {first.scattered(draw), second.scattered(draw)}; }
 
     [[gnu::always_inline]] auto tilted() const -> Crossed_sample { return {first.tilted(), second.tilted()}; }
 
@@ -487,7 +479,7 @@ static inline auto fiber_horizon(const float gap, const float aperture) -> float
 
 template <uint Finest, typename Near, typename Far>
 [[gnu::always_inline]] static inline auto sample_filtered_cloth(
-    const Surface_location at, const float feature, const uint seed, const Near near, const Far far, const Dual<2> unresolved = 0.0F, const float aperture = 0.0F) -> decltype(far(0.0F)) {
+    const Surface_location at, const float feature, const Near near, const Far far, const Dual<2> unresolved = 0.0F, const float aperture = 0.0F) -> decltype(far(0.0F)) {
     return by_reference([&]() __attribute__((always_inline)) -> decltype(far(0.0F)) {
         constexpr float resolved = 0.4F;
         const float width = at.footprint();
@@ -506,11 +498,7 @@ template <uint Finest, typename Near, typename Far>
             }) * ((1.0F - distance) / float(count));
         };
         const auto seen = distance.value < 1.0F ? close() : decltype(far(0.0F)){};
-        const auto distant = [&]() __attribute__((always_inline)) {
-            const Dual<2> draw = grain_deviation(at, feature, 0.0F, 0.0F, seed);
-            return seen + far(width).scattered(plane_field(at, draw)) * distance;
-        };
-        return distance.value > 0.0F ? distant() : seen;
+        return distance.value > 0.0F ? seen + far(width) * distance : seen;
     });
 }
 

@@ -180,19 +180,7 @@ static inline auto grain_height(const Surface_location& at, const Dual<2> height
     return height + at.unresolved_slopes(metal::fdim(power, safe_div(metal::length_squared(height.slope), area)));
 }
 
-MEANING("Height averaged across a pixel, returning only the remaining height and slope variance to roughness. Grain pitch is in meters") static inline auto grain_height(
-    const Surface_location& at, const Dual<2> resolved, const float pitch, const uint seed) -> Dual<2> {
-    const auto scattered = [&] {
-        const Dual<2> grain = grain_deviation(at, pitch, 0.0F, 0.0F, branch(seed, shading_octaves_limit_count)) * metal::sqrt(resolved.variance);
-        const float left = metal::saturate(1.0F - safe_div(metal::length_squared(grain.slope), resolved.slope_variance()));
-        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(resolved + grain, resolved.variance * (1.0F - 1.0F / grain_population(at, pitch)), resolved.slope_covariance * left);
-    };
-    return resolved.variance > 0.0F && pitch > 0.0F ? scattered() : resolved;
-}
-
-inline auto material_roughness::operator()(const Surface_location& at, const uint seed) const -> Dual<2> {
-    return grain_height(at, along(volume(at, seed), at), metal::min(wavelength, metal::max(finest, at.footprint())), seed);
-}
+inline auto material_roughness::operator()(const Surface_location& at, const uint seed) const -> Dual<2> { return along(volume(at, seed), at); }
 
 inline auto material_roughness::volume(const Surface_location& at, const uint seed) const -> Dual<3> {
     constexpr float oblique = 0.6F;
