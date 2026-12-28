@@ -389,18 +389,19 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
         if not self.looks:
             return Error(Fault.of(Reason.ABSENT, "The library", "`rasm-material-pictures` installs them, and a search takes them as `looks`", member="pictures to compare with"))
 
-        def ranked(matches: Handle, measured: "Mapping[tuple[int, str, str], ctypes._Pointer[ctypes.Structure]]", likeness: ctypes.Structure, /) -> Outcome[Handle]:
+        def ranked(matches: Handle, measured: Mapping[tuple[int, str, str], ctypes.Structure], likeness: ctypes.Structure, /) -> Outcome[Handle]:
             listed, kind = native.read("material_matches_read", matches), ctypes.POINTER(native.records.types.structure("Appearance_measurement"))
-            seen = (kind * listed.count)(*(measured.get(_place(held)) for held in listed.matches[: listed.count]))
+            looks = (measured.get(_place(held)) for held in listed.matches[: listed.count])
+            seen = (kind * listed.count)(*(None if look is None else ctypes.pointer(look) for look in looks))
             return native.create("material_matches_rank", "search", matches, seen, likeness=likeness, least=least)
 
         ranking = combined(found, self._measured, counted.likeness(self.library, like)).bind(ranked)
         return ranking.map(partial(self._matches, asked=(like, counted)))
 
     @cached_property
-    def _measured(self) -> "Outcome[Mapping[tuple[int, str, str], ctypes._Pointer[ctypes.Structure]]]":
+    def _measured(self) -> Outcome[Mapping[tuple[int, str, str], ctypes.Structure]]:
         """Every look as the record a ranking reads."""
-        return keyed((place, _recorded(self.library, look.appearance).map(ctypes.pointer)) for place, look in self.looks.items())
+        return keyed((place, _recorded(self.library, look.appearance)) for place, look in self.looks.items())
 
     def _matches(self, handle: Handle, /, asked: tuple[Appearance, Comparison] | None = None) -> tuple[Match, ...]:
         native, listing = self.library.native, self.library.listing
@@ -457,8 +458,10 @@ def _photographed(path: Path, /) -> Outcome[Plane]:
     """Averages the light of an upright picture down, a file with transparency read over black and over white, as what the two differ by is what a pixel lets through."""
 
     def lit(ground: float, /) -> Outcome[Plane]:
-        codes = read_display(path, background=ground).bind(_averaged)
-        return codes.map(lambda held: applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.divide(held, 255, dtype=numpy.float32)))
+        def averaged(codes: NDArray[numpy.uint8], /) -> Outcome[Plane]:
+            return _averaged(codes).map(lambda held: applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.divide(held, 255, dtype=numpy.float32)))
+
+        return read_display(path, background=ground).bind(averaged)
 
     whole = opened(path, lambda image: Ok(image.spec().alpha_channel < 0))
     return whole.bind(lambda opaque: lit(0.0) if opaque else combined(lit(0.0), lit(1.0)).map(lambda black, white: numpy.dstack((black, 1.0 - (white - black)[..., :1]))))

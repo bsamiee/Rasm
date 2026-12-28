@@ -206,7 +206,7 @@ class Answering(Listed):
                 self._add(float(placed), (least, most)[placed])
             else:
                 before, after = max(pairwise(self.curve), key=lambda gap: gap[1][0] - gap[0][0])
-                self._add((before[0] + after[0]) / 2.0, msgspec.convert(numpy.mean((before[1], after[1]), axis=0).tolist(), ControlValue))
+                self._add((before[0] + after[0]) / 2.0, msgspec.convert(numpy.mean(numpy.asarray((before[1], after[1]), numpy.float64), axis=0).tolist(), ControlValue))
 
     def _add(self, at: float, value: ControlValue, /) -> None:
         knot, measured = self.knots.add(), self.measured
@@ -494,7 +494,7 @@ class StageNode(DesignNode, bpy.types.Node):
 
         def lanes(path: str, own: object, /) -> object:
             number = msgspec.convert(value if value is not None and path == "value" else own, ControlValue)
-            return [followed(f"{path}[{lane}]", part) for lane, part in enumerate(number)] if isinstance(number, tuple) and path not in following else followed(path, number)
+            return followed(path, number) if path in following or isinstance(number, int | float | str) else [followed(f"{path}[{lane}]", part) for lane, part in enumerate(number)]
 
         rows = (
             *supplied.items(),
@@ -705,7 +705,9 @@ class StageNode(DesignNode, bpy.types.Node):
             if source is not None and isinstance(socket, ControlSocket):
                 read = {"lane": ways[lane].name} if apart and answer.get("lane") == "each" else {}
                 socket.respond({**answer, **read, "knots": [(at, value[lane] if apart and isinstance(value, tuple) else value) for at, value in knots]})
-                links.new(source, socket).is_muted = muted
+                link = links.new(source, socket)
+                if link is not None:
+                    link.is_muted = muted
 
     def drop_socket(self, path: str, /, *, lanes: bool = False) -> None:
         """Removes the socket of a control with those of its channels, so that it holds its own value, or those of the channels alone."""
@@ -768,7 +770,7 @@ class StageNode(DesignNode, bpy.types.Node):
                 beside(row, path)
             if isinstance(socket, ControlSocket) and path in fields:
                 socket.draw_answer(within.column(align=True))
-            if apart and listed is not None:
+            if apart:
                 seq.iter(lambda lane: control(within, f"{path}[{lane}]", f"{title} {lane + 1}"))(range(listed.lanes))
 
         def entry(within: bpy.types.UILayout, path: str, /) -> None:

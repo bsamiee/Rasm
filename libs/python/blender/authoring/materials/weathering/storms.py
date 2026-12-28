@@ -240,7 +240,7 @@ def _fallen(drops: Expr, velocity: Expr, spread: Input[float], toward: Expr, rea
     return msgspec.structs.replace(end, drops=Expr.of(bpy.types.GeometryNodeSeparateGeometry, end.drops, compare("GREATER_THAN", end.face, 0)))
 
 
-def _taken_in(fall: Fall, curves: Expr, hold: Expr, numbered: Expr, /) -> tuple[Fall, Expr]:
+def _taken_in(fall: Fall, curves: Expr, hold: Length, numbered: Expr, /) -> tuple[Fall, Expr]:
     """Divides each drop among the curves whose heads it landed in reach of, the nearer taking more, and returns the share each copy of it has."""
     integer = bpy.types.NodeSocketInt
     drops, state = capture_attribute(fall.drops, "POINT", {"place": fall.place, "face": fall.face, "time": fall.time, "drop": INDEX})
@@ -256,7 +256,7 @@ def _taken_in(fall: Fall, curves: Expr, hold: Expr, numbered: Expr, /) -> tuple[
     return Fall(drops=copies, place=state["place"], face=switch(guided, state["face"], face), time=state["time"]), part
 
 
-def _guided(gravity: Input, curves: Expr, width: Expr, /) -> Expr:
+def _guided(gravity: Input, curves: Expr, width: Length, /) -> Expr:
     """Turns gravity along the nearest of drawn curves, within a width of it."""
     place = self_object_transform() @ POSITION
     points = Expr(kind=bpy.types.GeometryNodeCurveToPoints, members={"mode": "LENGTH"}, inputs=(("Curve", curves), ("Length", width * 0.5)), socket="Points", socket_type=bpy.types.NodeSocketGeometry)

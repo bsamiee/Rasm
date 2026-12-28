@@ -413,12 +413,17 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             return stored.map(lambda _: (name, f"textures/{name}"))
 
         def rebased(files: tuple[tuple[str, str], ...], /) -> Outcome[Self]:
-            relocated, between = dict(files), catch(relpath, exception=ValueError)
+            relocated = dict(files)
+
+            @catch(exception=ValueError)
+            def between(target: Path, /) -> str:
+                """Finds the way from the new folder, none where they lie on two Windows drives."""
+                return relpath(target, path.parent)
 
             def beside(image: Picture, /) -> str:
-                """States an image by its path from the new folder as every machine reads it, whole where they lie on two Windows drives."""
+                """States an image by its path from the new folder as every machine reads it, whole where no way leads there."""
                 target = self.folder / image.path
-                return relocated.get(image.path) or Path(between(target, path.parent).default_with(lambda _: str(target.resolve()))).as_posix()
+                return relocated.get(image.path) or Path(between(target).default_with(lambda _: str(target.resolve()))).as_posix()
 
             paths = {image.place: {"path": beside(image)} for image in self.images if image.path}
             moved = self.edited(paths) if paths else Ok(self)

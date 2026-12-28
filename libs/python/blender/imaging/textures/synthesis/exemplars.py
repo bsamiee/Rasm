@@ -420,6 +420,11 @@ def distance(one: Plane, other: Plane, both: NDArray[numpy.bool] | None = None, 
     return apart if both is None else numpy.where(both, apart, 4.0)
 
 
+def summed(places: NDArray[numpy.intp], shares: NDArray[numpy.generic], count: int, /) -> NDArray[numpy.float64]:
+    """Adds up shares by the place each one goes to."""
+    return numpy.bincount(places, shares, count).astype(numpy.float64, copy=False)
+
+
 def spacing(values: Plane, usable: NDArray[numpy.bool], /) -> tuple[tuple[float, float], tuple[float | None, float | None]]:
     """Reads an exemplar against itself shifted along its rows and its columns.
 

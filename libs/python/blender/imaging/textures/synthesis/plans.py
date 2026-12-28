@@ -21,7 +21,7 @@ from rasm.records.progress import portion
 from rasm.textures.materials.listing import Channel, Plane, Transform
 from rasm.textures.materials.maps import COVERAGE, Window
 from rasm.textures.materials.programs import Raster, stepped
-from rasm.textures.synthesis.exemplars import all_hold, Exemplar, Placement, Scan, stretched
+from rasm.textures.synthesis.exemplars import all_hold, Exemplar, Placement, Scan, stretched, summed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -60,7 +60,7 @@ class _Cells(msgspec.Struct, frozen=True, eq=False):
 
         parts, counts, rows, columns = numpy.concatenate(by_rows(parted, owners.shape[0], owners.shape[1]), axis=1)
         keys, first, member = numpy.unique(parts, return_index=True, return_inverse=True)
-        return cls(extent, grid, keys, numpy.bincount(member, counts), rows[first], columns[first])
+        return cls(extent, grid, keys, summed(member, counts, len(keys)), rows[first], columns[first])
 
     def part(self, rows: NDArray[numpy.int64], columns: NDArray[numpy.int64], patches: NDArray[numpy.int32], extent: tuple[int, int] | None = None, /) -> NDArray[numpy.intp]:
         """Part of patches in cells by row and column, or in those under texels of an `extent`, -1 where a patch has none."""
@@ -146,7 +146,8 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     def formed(area: Window, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
                         yield 0.0
                         shown, laid = reading.shown(area)
-                        held = {**{name: shown[name] for name in names}, COVERAGE: shown.get(COVERAGE, numpy.float32(1.0)) * laid[..., None]}
+                        whole: Plane = laid[..., None].astype(numpy.float32)
+                        held = {**{name: shown[name] for name in names}, COVERAGE: shown[COVERAGE] * whole if COVERAGE in shown else whole}
                         labels = {name for name in held if listing.channels[name].transform is Transform.IDENTITY}
                         middles = numpy.s_[reduction // 2 :: reduction, reduction // 2 :: reduction]
                         blocks = area.height // reduction, reduction, area.width // reduction, reduction, -1

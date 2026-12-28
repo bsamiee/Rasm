@@ -293,7 +293,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         rounded = {key: part.value for key, part in controls(self) if isinstance(part.value, float | tuple)}
         plain = msgspec.structs.astuple(replace_controls(self, dict.fromkeys(rounded, 0.0)))
         fixed = tuple(value for value in plain if value not in {self.folder, *self.files})
-        numbers = numpy.hstack([*rounded.values(), *(msgspec.structs.astuple(raster.bounds) for raster in stage.rasters)])
+        numbers = numpy.concatenate([numpy.asarray(value, numpy.float64).ravel() for value in (*rounded.values(), *(msgspec.structs.astuple(raster.bounds) for raster in stage.rasters))])
 
         def sourced(means: NDArray[numpy.float32], files: tuple[ContentHash, ...]) -> _Source:
             return _Source(

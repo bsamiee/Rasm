@@ -1,6 +1,6 @@
 """Closures of Blender in the terms of OpenPBR, both ways, with films over part of them and metals of a measured index."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import cache
 from itertools import starmap
 from math import tau
@@ -269,20 +269,20 @@ def _filmed(native: Mapping[str, Input], /) -> dict[str, Input]:
 def conductor_colors(ior: Input, extinction: Input, /) -> tuple[Input, Input]:
     """Colors of a metal from its complex index of refraction in each band: seen head-on, and the tint OpenPBR multiplies them by at the angle whose cosine is a seventh."""
 
-    def projected[V: (NDArray[numpy.float64], Expr)](n: V, k: V, /) -> tuple[V, V]:
+    def projected[V: (NDArray[numpy.float64], Expr)](n: V, k: V, root: Callable[[V], V], /) -> tuple[V, V]:
         cosine, sine2, n2, k2 = 1.0 / 7.0, 48.0 / 49.0, n * n, k * k
         facing = 1.0 - 4.0 * n / (n2 + 2.0 * n + 1.0 + k2)
         held = n2 - k2 - sine2
-        span = (held * held + 4.0 * n2 * k2) ** 0.5
-        lean = 2.0 * cosine * (0.5 * (span + held) + 1e-9) ** 0.5
+        span = root(held * held + 4.0 * n2 * k2)
+        lean = 2.0 * cosine * root(0.5 * (span + held) + 1e-9)
         across = (span + cosine**2 - lean) / (span + cosine**2 + lean)
         along = (cosine**2 * span + sine2**2 - lean * sine2) / (cosine**2 * span + sine2**2 + lean * sine2)
         return facing, 0.5 * across * (1.0 + along) / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)
 
     if isinstance(ior, tuple) and isinstance(extinction, tuple):
-        red, edge = (numpy.clip(color, 0.0, 1.0).tolist() for color in projected(numpy.array(ior[:3], numpy.float64), numpy.array(extinction[:3], numpy.float64)))
+        red, edge = (numpy.clip(color, 0.0, 1.0).tolist() for color in projected(numpy.array(ior[:3], numpy.float64), numpy.array(extinction[:3], numpy.float64), numpy.sqrt))
         return (*red, 1.0), (*edge, 1.0)
-    facing, tint = projected(vector_math("MAXIMUM", ior, 0.0), vector_math("MAXIMUM", extinction, 0.0))
+    facing, tint = projected(vector_math("MAXIMUM", ior, 0.0), vector_math("MAXIMUM", extinction, 0.0), lambda square: square**0.5)
     return combine_color(*(unit_factor(lane) for lane in lanes(facing))), combine_color(*(unit_factor(lane) for lane in lanes(tint)))
 
 

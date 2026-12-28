@@ -20,7 +20,7 @@ from rasm.datablocks.rna.structs import path_from_id, struct_at
 from rasm.datablocks.rna.writes import write
 from rasm.materials.baking.positions import evaluate_as_rendered, scene_of, slot_materials, unfold
 from rasm.materials.slots import replace_material
-from rasm.nodes.expressions.values import Input, socket_type_of
+from rasm.nodes.expressions.values import Expr, Input, socket_type_of
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.graphs import RESULT
 from rasm.nodes.interfaces.panels import Interface
@@ -212,7 +212,7 @@ def stand_in(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.O
             for name, value in receiver.items():
                 copy[name] = value
             if isinstance(data, bpy.types.Mesh):
-                unwrap(write(mesh, {"use_auto_texspace": False, "texspace_location": tuple(data.texspace_location), "texspace_size": tuple(data.texspace_size)}))
+                unwrap(write(mesh, {"use_auto_texspace": False, "texspace_location": data.texspace_location[:], "texspace_size": data.texspace_size[:]}))
         graph = context.evaluated_depsgraph_get()
         materials = unwrap(rendered.enter_context(evaluated_mesh(receiver, graph)).map(partial(slot_materials, receiver.evaluated_get(graph))))
     copy.hide_render = copy.hide_viewport = False
@@ -290,22 +290,20 @@ def _routed(
     /,
 ) -> Outcome[None]:
     """Puts what a pass samples in place of every surface, unshaded, until the scope closes."""
-
-    def found(material: bpy.types.Material | None, tree: bpy.types.ShaderNodeTree, /) -> Outcome[Signal | bpy.types.ShaderNodeTree]:
-        if isinstance(item.source, Mapping):
-            stated = None if material is None else item.source.get(material)
-        else:
-            sockets = ports(material)
-            stated = sockets.get(name) or sockets.get(bpy.path.display_name(name))
-        return present(material or tree, name, stated)
-
     match item.source:
         case str():
             return Ok(None)
-        case None | Mapping():
-            shared = None
-        case field:
-            shared = field_tree(scope, {RESULT: field})
+        case int() | float() | tuple() | Expr() as field:
+            shared, stated = field_tree(scope, {RESULT: field}), None
+        case held:
+            shared, stated = None, held
+
+    def found(material: bpy.types.Material | None, tree: bpy.types.ShaderNodeTree, /) -> Outcome[Signal | bpy.types.ShaderNodeTree]:
+        if stated is not None:
+            return present(material or tree, name, None if material is None else stated.get(material))
+        sockets = ports(material)
+        return present(material or tree, name, sockets.get(name) or sockets.get(bpy.path.display_name(name)))
+
     return completed((shared or found(material, tree)).bind(partial(_route_signal, scope, item, tree, material)) for material, tree in trees.items()).map(lambda _: None)
 
 

@@ -273,7 +273,8 @@ class Fragment(msgspec.Struct, frozen=True, kw_only=True):
 
 def inputs(record: msgspec.Struct, /) -> dict[Identifier, Input]:
     """Value or expression in every control of a record, by the key of its socket."""
-    return {key: part.value for key, part in controls(record) if isinstance(part.value, Expr | float | tuple)}
+    held = ((key, part.value) for key, part in controls(record))
+    return {key: value if isinstance(value, Expr | float) else msgspec.convert(value, tuple[float, ...]) for key, value in held if isinstance(value, Expr | float | tuple)}
 
 
 def in_meters[R: msgspec.Struct](record: R, meters_per_unit: Input[float], /) -> R:

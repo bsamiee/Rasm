@@ -24,7 +24,7 @@ from rasm.records.fields import NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
 from rasm.records.progress import portion
 from rasm.textures.materials.listing import Plane, Transform
-from rasm.textures.synthesis.exemplars import Candidates, compared, distance, Exemplar, Features, Placement, Scan, spacing, stretched
+from rasm.textures.synthesis.exemplars import Candidates, compared, distance, Exemplar, Features, Placement, Scan, spacing, stretched, summed
 from rasm.textures.synthesis.plans import PatchPlan, read_patches, seams
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -124,7 +124,7 @@ class _Target:
             shape = band.stop - band.start + 1, columns + 1
             place = self.texels((band.start, 0), shape)
             old, _ = self.seen(self.shown[place], self.raised[place])
-            seen = numpy.bincount(neighbors(shape)[0], self.joints(place, old, old)[0], math.prod(shape)).reshape(shape)
+            seen = summed(neighbors(shape)[0], self.joints(place, old, old)[0], math.prod(shape)).reshape(shape)
             return (seen + self.aside(place, self.shown[place]) + _BARE * bare[place])[:-1, :-1]
 
         return numpy.concatenate(by_rows(found, rows, 4 * columns * self.candidates.values.shape[1]))
@@ -481,9 +481,9 @@ def cut_window(shape: tuple[int, int], new: NDArray[numpy.bool], old: NDArray[nu
     block, (first, second) = down // 2 * half[1] + across // 2, neighbors(half)
     apart = block[begins] != block[ends]
     pairs = numpy.searchsorted(first * len(new) + second, block[begins[apart]] * len(new) + block[ends[apart]], sorter=(order := numpy.argsort(first * len(new) + second)))
-    within = numpy.bincount(block[begins[~apart]], costs[0, ~apart], math.prod(half))
-    forced, barred, leaning = (numpy.bincount(block, plane, math.prod(half)) for plane in (new, old, lean))
-    rough = cut_window(half, forced > 0.0, (barred > 0.0) & (forced == 0.0), numpy.stack([numpy.bincount(order[pairs], cost[apart], len(first)) for cost in costs]), leaning - within)
+    within = summed(block[begins[~apart]], costs[0, ~apart], math.prod(half))
+    forced, barred, leaning = (summed(block, plane, math.prod(half)) for plane in (new, old, lean))
+    rough = cut_window(half, forced > 0.0, (barred > 0.0) & (forced == 0.0), numpy.stack([summed(order[pairs], cost[apart], len(first)) for cost in costs]), leaning - within)
     line = rough[block].reshape(shape)
     settled = (~binary_dilation(line, iterations=3) | binary_erosion(line, iterations=3, border_value=1)).ravel() & ~(new | old)
     return cut(new | (settled & rough[block]), old | (settled & ~rough[block]), begins, ends, costs, lean)
@@ -545,12 +545,12 @@ def _guided(
     for name, plane in guide.wanted.items():
         channel, sought, shown = sources[0].maps.listing.channels[name], stretched(plane, shape), [scan.whole(name) for scan in read.ok]
         if channel.transform is Transform.IDENTITY:
-            painted = numpy.isfinite(sought).all(axis=2)
-            labels = numpy.unique(sought[painted], axis=0)
+            stated = numpy.all(numpy.isfinite(sought), axis=2)
+            labels = numpy.unique(sought[stated], axis=0)
             if missing := [label.tolist() for label in labels if not any(numpy.all(item.maps[name] == label, axis=2).any() for item in sources)]:
                 return Error(Fault.of(Reason.ABSENT, Exemplar, missing, member=name))
             borne = [numpy.all(held[..., None, :] == labels, axis=3).astype(numpy.float32) for held in (sought, *shown)]
-            sought, shown = numpy.where(painted[..., None], borne[0], numpy.nan), borne[1:]
+            sought, shown = numpy.where(stated[..., None], borne[0], numpy.nan), borne[1:]
         elif channel.color:
             sought, *shown = (compared(channel, held) for held in (sought, *shown))
         ask(sought, shown)
