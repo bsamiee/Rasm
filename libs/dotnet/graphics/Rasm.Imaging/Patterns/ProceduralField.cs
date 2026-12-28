@@ -10,6 +10,7 @@ using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
@@ -277,7 +278,8 @@ public closed record ProceduralField {
 
     // --- [VIDEO]
 
-    public sealed record DamagedSignal(Picture Codes, PointScatter Blocks, float Aspect, float Band, float Strip, WrapMode Wrap, Vector3 Luminance) : ProceduralField {
+    public sealed record DamagedSignal(Picture Codes, PointScatter Blocks, float Aspect, ShortSideLength Band, ShortSideLength Strip, WrapMode Wrap, Vector3 Luminance) : ProceduralField {
+        public Option<float> Divided { get; init; }
         public Vector2 Shift { get; init; }
         public Vector2 Freeze { get; init; }
         public Vector2 Heading { get; init; } = Vector2.UnitX;
@@ -289,11 +291,18 @@ public closed record ProceduralField {
         public float Drift { get; init; }
         public float Torn { get; init; }
         public float Ragged { get; init; }
+        public float Evenness { get; init; }
+        public float Joint { get; init; }
         public float Jitter { get; init; }
         public float Smear { get; init; }
         public float Luma { get; init; }
         public float Chroma { get; init; }
         public float Stops { get; init; }
+        public float Wraps { get; init; }
+        public float Fall { get; init; }
+        public float Grain { get; init; }
+        public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
+        public Vector2 Speeds { get; init; }
     }
 
     public sealed record VideoReception(Picture Picture, Video_path Path) : ProceduralField {

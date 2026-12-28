@@ -256,7 +256,7 @@ internal static class ProceduralKernels {
                     reach = bolt.GlowReach,
                 }, [new Picture.Kernel(new PixelKernel<Bolt_path>(bolt.Parameters()), [], paths)], taps: (long)paths.Width * paths.Height),
             ProceduralField.DamagedSignal signal => new Work.Kernel(
-                Parameters.Of(bind => signal.Parameters(Scattering(signal.Blocks, plane => bind(plane)))).Called("imaging_glitch", taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear), [signal.Codes]),
+                Parameters.Of(bind => signal.Parameters(Scattering(signal.Blocks, plane => bind(plane)))).Called("imaging_glitch", taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear), [signal.Codes, .. signal.Motion.Map(static motion => motion.Vectors).ToSeq()]),
             ProceduralField.VideoReception video => Received(video),
             ProceduralField.DisplayResponse cells => Kernel(Media(cells.Response, "imaging_display_respond", 256L), [cells.Picture, .. cells.Prior.ToSeq()]),
             ProceduralField.DisplayWear worn => Kernel(Media(worn.Screen, "imaging_display_wear", 4L) with { Companion = Bytes(worn.Wear) }, [worn.Picture, .. worn.Prior.ToSeq()]),

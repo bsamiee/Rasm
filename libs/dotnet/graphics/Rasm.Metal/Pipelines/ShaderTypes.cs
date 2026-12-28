@@ -333,8 +333,11 @@ public static partial class ShaderTypes {
     internal static Glitch Parameters(this ProceduralField.DamagedSignal source, metal_scatter_parameters blocks)
         => new() {
             blocks = blocks, shift = source.Shift, freeze = source.Freeze, heading = source.Heading, split = source.Split, lean = source.Lean, follow = source.Follow,
-            weights = new Vector2(source.Luminance.X, source.Luminance.Z), aspect = source.Aspect, snap = source.Snap, band = source.Band, tear = source.Tear, drift = source.Drift,
-            torn = source.Torn, ragged = source.Ragged, strip = source.Strip, jitter = source.Jitter, smear = source.Smear, luma = source.Luma, chroma = source.Chroma, stops = source.Stops,
+            light = new Light_weights { rgb = source.Luminance }, aspect = source.Aspect, snap = source.Snap, band = (float)source.Band, tear = source.Tear, drift = source.Drift,
+            torn = source.Torn, ragged = source.Ragged, strip = (float)source.Strip, evenness = source.Evenness, joint = source.Joint, jitter = source.Jitter, smear = source.Smear,
+            luma = source.Luma, chroma = source.Chroma, stops = source.Stops, wraps = source.Wraps, fall = source.Fall, grain = source.Grain,
+            layout = source.Divided.IsSome ? imaging_glitch_layout.nested : imaging_glitch_layout.scattered, divided = source.Divided.IfNone(0f), speeds = source.Speeds,
+            motion = source.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)), carried = source.Motion.Map(static motion => motion.Seconds).IfNone(0f),
             wrap = source.Wrap.Code,
         };
 
