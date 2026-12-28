@@ -9,28 +9,29 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.placement import place_group
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
-from rasm.nodes.interfaces.ports import Socket
 from scipy.ndimage import affine_transform
 
-from rasm.compositing.color.transforms import COLOR_INPUT, extreme, with_alpha
+from rasm.compositing.color.transforms import extreme, with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
+from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key, toggled, value
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
 from rasm.compositing.operations.masks import ASPECT_SOCKET, centered_stroke, KEY, KEYING, luminance, relayed, SCALE_SOCKET
 from rasm.image_data.color.views import working_space
 from rasm.image_data.pixels.conversion import normalized
 from rasm.image_data.sources.files import loaded
 from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Loaded
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.placement import place_group
+from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.analysis.metering import Reach, Samples
 from rasm.rasters.color.processors import converted, GRAY
 from rasm.rasters.files.buffers import pixels

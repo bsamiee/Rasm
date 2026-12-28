@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from functools import partial
-from typing import Final, override
+from typing import Annotated, Final, override
 
 import bpy
 from expression import Ok, Option, option, Some
@@ -10,8 +10,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -29,7 +27,9 @@ from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import views
 from rasm.image_data.color.views import viewed
+from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Fixed, Socket
 from rasm.rasters.analysis.metering import pq_peak
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import color_space, converted, pq
@@ -54,7 +54,7 @@ KNEE_OFFSET: Final = Socket(key="knee_offset", kind=bpy.types.NodeSocketFloat, d
 class Formation(CompositorRecord, frozen=True, kw_only=True):
     """Applies the selected display view to scene-linear color."""
 
-    display_view: DisplayView
+    display_view: Annotated[DisplayView, Fixed]
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:

@@ -70,13 +70,14 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 ## [05]-[BREAKS]
 
 Each row names the production change that turns its cases red and the metric that change moves:
-- `bench_records_stores` `test_record_file_written`: `RecordFile.written` encoding twice, or syncing past the staged file (`written_bytes`)
-- `bench_records_stores` `test_record_file_read`: `RecordFile.read` decoding to builtins in place of its typed decoder (`wall_ns`, `alloc_count`)
-- `bench_records_stores` `test_content_hash`: `content_hash` re-encoding each mapping to order its keys (`wall_ns`, `instructions`)
-- `bench_records_stores` `test_content_hash_arrays`: `content_hash` widening a whole plane to `float64` in place of chunks (`peak_bytes`, `wall_ns`)
-- `bench_records_trees` `test_tree_diff`, `test_tree_merge`: `diff` or `merge` finding owners by scanning rows in place of the keyed index (`wall_ns`)
-- `bench_records_trees` `test_tree_transfer`, `test_tree_revert`: `transfer` or `revert` rebuilding unshared owners (`wall_ns`, `peak_bytes`)
-- `bench_records_trees` `test_reached`: `reached` testing visits against a sequence in place of a set, quadratic on the lattice (`wall_ns`)
+- `bench_records_files` `test_record_file_written`: `RecordFile.written` encoding twice, or syncing past the staged file (`written_bytes`)
+- `bench_records_files` `test_record_file_read`: `RecordFile.read` decoding to builtins in place of its typed decoder (`wall_ns`, `alloc_count`)
+- `bench_records_hashes` `test_content_hash`: `content_hash` re-encoding each mapping to order its keys (`wall_ns`, `instructions`)
+- `bench_records_hashes` `test_content_hash_arrays`: `content_hash` widening a whole plane to `float64` in place of chunks (`peak_bytes`, `wall_ns`)
+- `bench_records_hashes` `test_file_hash`: `file_hash` reading the whole file before hashing it (`peak_bytes`)
+- `bench_records_trees` `test_tree_diff`, `test_tree_patched`: `diff` or `patched` finding nodes by scanning rows in place of the keyed index (`wall_ns`)
+- `bench_records_trees` `test_tree_updates_from`, `test_tree_reversals`: `updates_from` or `reversals` rebuilding nodes the trees do not share (`wall_ns`, `peak_bytes`)
+- `bench_records_traversal` `test_reachable`: `reachable` testing visits against a sequence in place of a set, quadratic on the lattice (`wall_ns`)
 - `bench_typography_builds`: `constructed` importing the original or compiling features more than once per build (`wall_ns`, `peak_bytes`)
 - `bench_typography_measure`: `gap` measuring disjoint pairs past their box separation, or a restroke fit restarting per mark (`wall_ns`)
 - `bench_typography_paths`: `union`, `groups`, or `offset` running a boolean per glyph pair (`wall_ns`, `instructions`)

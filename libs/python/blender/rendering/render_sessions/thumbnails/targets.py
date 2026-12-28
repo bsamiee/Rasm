@@ -179,4 +179,4 @@ def enclosing(space: bpy.types.SpaceNodeEditor) -> Outcome[tuple[bpy.types.Node,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PreviewScope"]
+__all__ = ()

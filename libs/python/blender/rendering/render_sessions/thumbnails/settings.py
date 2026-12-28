@@ -1,15 +1,20 @@
 """Preferences and editor scope for Geometry Nodes thumbnails."""
 
 from enum import auto, Enum
+import math
 from typing import Annotated, Final
 
 import bpy
+from expression import Some
 import msgspec
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.resources.theme import Metrics, Spacing
 
 from rasm.datablocks.rna.conditions import Setting
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import case_choices, choices, enum_choices
 from rasm.editors.elements.preferences import Preference
+from rasm.editors.screens.areas import AreaQuery
 from rasm.render_sessions.previews.lighting import Ambient, PreviewLighting, Studio
 from rasm.render_sessions.previews.rig import PreviewMesh
 from rasm.render_sessions.thumbnails.targets import PreviewScope
@@ -19,6 +24,7 @@ from rasm.render_sessions.thumbnails.targets import PreviewScope
 SURFACES: Final = choices(item for item in Descriptor.of(bpy.types.Material, ("preview_render_type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in PreviewMesh.__members__)
 DEFAULT_LIGHTING: Final = PreviewLighting()
 NODE_EDITOR: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.GeometryNodeTree.__name__,))
+NODE_EDITORS: Final = AreaQuery(space=bpy.types.SpaceNodeEditor, shows=Some(NODE_EDITOR))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -54,6 +60,24 @@ class NodePreviews(bpy.types.PropertyGroup):
     show_values: Annotated[bool, bpy.props.BoolProperty(name="Show Values", description="Number on uniform swatches", default=True)]
     limit: Annotated[int, bpy.props.IntProperty(name="Cached Thumbnails", description="Thumbnails kept in GPU memory and on disk", min=16, max=4096, default=256)]
 
+    def placed(self, node: bpy.types.Node, count: int, metrics: Metrics, /) -> tuple[Rect, float]:
+        """Places a node's pictures beside it, two to a row, and returns their frame in the editor's view with the side of each picture."""
+        tree, columns, gap = node.id_data, min(count, 2), metrics.spaced(Spacing.TEMPLATE)
+        grown = self.enlarge if self.use_enlarge and isinstance(tree, bpy.types.NodeTree) and tree.nodes.active == node else 1.0
+        side = node.width * metrics.scale * self.scale * grown / columns
+        width, height = side * columns, side * math.ceil(count / columns)
+        left, top = node.location_absolute[0] * metrics.scale, node.location_absolute[1] * metrics.scale
+        match Position[self.position]:
+            case Position.ABOVE:
+                x, y = left, top + gap
+            case Position.BELOW:
+                x, y = left, top - node.dimensions[1] - gap - height
+            case Position.LEFT:
+                x, y = left - gap - width, top - height
+            case Position.RIGHT:
+                x, y = left + node.dimensions[0] + gap, top - height
+        return Rect(x=x, y=y, width=width, height=height), side
+
     @property
     def lighting(self) -> PreviewLighting:
         """Shader preview lighting."""
@@ -65,4 +89,4 @@ NODE_PREVIEWS: Final = Preference(key="node_previews", form=NodePreviews)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["NODE_EDITOR", "NODE_PREVIEWS", "NodePreviews", "Position"]
+__all__ = ()

@@ -8,19 +8,20 @@ from expression import Some
 import msgspec
 import psdtags
 import PyOpenColorIO
-from rasm.nodes.expressions.choices import menu, switched
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, mixed, Term
-from rasm.nodes.interfaces.ports import Socket
 
-from rasm.compositing.color.transforms import COLOR_INPUT, straight, with_alpha
+from rasm.compositing.color.transforms import straight, with_alpha
+from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.operations.masks import input_socket, mask_coverage, masked
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.nodes.expressions.choices import menu, switched
+from rasm.nodes.expressions.placement import group_input, place_group
+from rasm.nodes.expressions.terms import Expr, mixed, Term
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItems
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import Outcome
 

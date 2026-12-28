@@ -13,14 +13,16 @@ from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
 from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
-from rasm.mahak.grading import Kind, Light, View
-from rasm.mahak.tasks import gathered
 
 from rasm.mahak.drawing import shaders
 from rasm.mahak.judges import Judge
 from rasm.mahak.record import appended, Grade, recorded, standing
 from rasm.mahak.rounds import compare, Study
+from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects import Design, mapped, Subject, subjects
+from rasm.mahak.tasks import gathered
+from rasm.mahak.views.lights import Light
+from rasm.mahak.views.shots import View
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Name
 
@@ -44,7 +46,7 @@ app = App(
 async def graded(
     *words: str,
     reference: str | None = None,
-    kind: Kind | None = None,
+    kind: Medium | None = None,
     judges: Annotated[tuple[Judge, ...] | None, Parameter(consume_multiple=True)] = tuple(Judge),
     models: dict[str, str] | None = None,
     views: Annotated[tuple[View, ...], Parameter(consume_multiple=True)] = tuple(View),
@@ -52,6 +54,7 @@ async def graded(
     pixels: PositiveInt | None = None,
     rate: PositiveFloat | None = None,
     sandboxes: PositiveInt = 48,
+    pins: Annotated[tuple[Path, ...], Parameter(consume_multiple=True)] = (),
     library: Path = LIBRARY,
     commit: str = "",
     seed: NonNegativeInt = 0,
@@ -71,6 +74,7 @@ async def graded(
         pixels: Native still width to evaluate for shader views.
         rate: Frames per second of loose numbered sequences. Omit to retain their order without assuming a cadence.
         sandboxes: Concurrent Cycles drawing workers.
+        pins: Files stating the versions a drawing worker runs, such as lock files, so its views are drawn again once they change.
         library: Folder holding the titled reference map sets.
         commit: Revision supplying the CPU-lowered shader source, using the working tree when omitted.
         seed: Controls the deterministic sampling of physical or pixel positions.
@@ -123,6 +127,7 @@ async def graded(
             with shaders(root, commit) if owns_design else nullcontext() as source:
                 plan = Study(
                     root=root,
+                    pins=tuple(path.resolve() for path in pins),
                     shaders=source,
                     views=views,
                     lights=frozenset(lights),

@@ -10,18 +10,19 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import numpy
 import PyOpenColorIO
+
+from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.views import EmulationMode, view_members
 from rasm.nodes.expressions.choices import equal, where
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, Scalar, Term, vector, xyz
 from rasm.nodes.geometry.matrices import composed, inverted, matrix, transform, transformed
-from rasm.nodes.interfaces.ports import Socket
-
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.views import EmulationMode, view_members
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import Members, NodeGroup
 from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import GRAY, lin_to_log, luma, processor
 from rasm.rasters.color.viewing import DisplayView
@@ -29,8 +30,6 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-COLOR_INPUT: Final = Socket(key="image", kind=bpy.types.NodeSocketColor)
-COLOR_RESULT: Final = Socket(key="result", name="Image", kind=bpy.types.NodeSocketColor)
 AXES: Final[tuple[Component, Component, Component]] = ("X", "Y", "Z")
 MATRIX: Final = tuple(
     Socket(key=key, kind=bpy.types.NodeSocketVector, description=description, hide_in_modifier=True)
@@ -401,8 +400,6 @@ def preserved(rendering: Expr, shaped: Expr, hue: Expr) -> Expr:
 
 __all__ = [
     "AXES",
-    "COLOR_INPUT",
-    "COLOR_RESULT",
     "ColorBalanceType",
     "associated_color",
     "cdl",

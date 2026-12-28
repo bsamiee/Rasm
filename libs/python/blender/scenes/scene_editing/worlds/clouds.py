@@ -10,7 +10,6 @@ from expression import NOTHING, Option, Some
 from expression.extra.result import catch
 from mathutils import Color, Matrix, Vector
 import numpy
-from rasm.nodes.expressions.terms import Expr, math, Scalar, vector, xyz
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -24,6 +23,7 @@ from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.expressions.lowering import lower_expressions
+from rasm.nodes.expressions.terms import Expr, math, Scalar, vector, xyz
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.graphs.topology import OUTPUTS
 from rasm.nodes.interfaces.records import item_key
@@ -144,7 +144,7 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, identity: Identity, 
 
     with ExitStack() as rollback:
         return retained(
-            owned_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, identity, of=Some(scene), scope=Some(rollback), seeded=meshed).bind(
+            owned_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, identity.manifest.id, of=Some(scene), scope=Some(rollback), seeded=meshed).bind(
                 lambda pair: written(pair[0], ("location",), tuple(component / meters_per_unit for component in cloud.center)).map(lambda _: pair[0])
             ),
             rollback,

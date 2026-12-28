@@ -40,9 +40,9 @@ class SceneEffects(EffectCatalog, frozen=True, kw_only=True):
         def kept(scene: bpy.types.Scene, source: Option[bpy.types.Scene] = NOTHING, groups: frozenset[int] = frozenset()) -> Outcome[bool]:
             def rewritten(held: Owned) -> Outcome[bool]:
                 reading = source.map(lambda evaluated: held.row.named(identity, evaluated, held.entry.name)).default_value(Ok(held.entry))
-                return reading.bind(lambda entry: held.row.read(identity, entry)).bind(
+                return reading.bind(lambda entry: held.row.structure(identity, entry)).bind(
                     lambda record: (
-                        held.row.write(identity, scene, held.entry, record, source=source)
+                        held.row.rebuilt(identity, scene, held.entry, record, source=source)
                         if source.is_some() or record.record.requested is not None or any(group.session_uid in groups for group in option.of_optional(held.entry.node_group).to_list())
                         else held.row.refreshed(identity, scene, held.entry)
                     )

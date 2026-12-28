@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.blend_files.storage.sessions import saved
 
 from rasm.addons.commands.calls import BoundBody, Call
 from rasm.addons.commands.dialogs import confirmed, Popup
@@ -25,7 +26,6 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.text import TextRecord
-from rasm.blend_files.storage.sessions import saved
 from rasm.compositing.render_layers.routing import RoutingRow
 from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.ids.marks import Key
@@ -48,9 +48,8 @@ from rasm.render_jobs.workers.supervision import Run
 from rasm.render_jobs.workers.targets import JobFile, Renderon
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.view_layers.selection import layer_of
-from rasm.render_sessions.capture.results import RENDER_ORIGINS
 from rasm.render_sessions.execution.preflight import file_audit, Preflight, preflight_scene, templated
-from rasm.render_sessions.execution.render import native, Render
+from rasm.render_sessions.execution.render import NativeRenderer, Renderer
 from rasm.render_sessions.queues.controls import cancel_shutdown, open_log, pack, post_test_notice, resume, stop
 from rasm.render_sessions.queues.dispatcher import Dispatcher
 from rasm.render_sessions.queues.files import prepared
@@ -62,7 +61,6 @@ from rasm.render_sessions.queues.records import PrepareArguments, Sent
 from rasm.render_sessions.queues.supervision import supervised
 from rasm.render_sessions.queues.worker import commanded
 from rasm.render_sessions.setups.sets import RenderSet
-from rasm.render_sessions.staging.render import StagedRender
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -71,7 +69,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     """Render queue commands, status timer, section with its progress row, and the preference its setup commands sit beside, each frame running through `render` and each plan revised through `planning`."""
 
     sets: RenderSet[C]
-    render: Render | StagedRender = native
+    render: Renderer = NativeRenderer()
     planning: Option[Callable[[Identity, Plan], Outcome[Plan]]] = NOTHING
     preparing: Option[Callable[[Identity, Plan], Outcome[Plan]]] = NOTHING
     temporal: Option[Temporal] = NOTHING
@@ -198,8 +196,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers queue state, render sets, framing, output routing, and the renderer."""
-        renderer = self.render if isinstance(self.render, StagedRender) else RENDER_ORIGINS
-        return (self.record, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *RoutingRow.prerequisites, renderer)
+        return (self.record, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *RoutingRow.prerequisites, *self.render.prerequisites)
 
     def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
         """Registers commands and the queue observation started after each registration and file load."""

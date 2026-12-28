@@ -4,7 +4,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Mapping
 from functools import partial
 from itertools import chain, groupby
-from typing import ClassVar, Final, override
+from typing import Annotated, ClassVar, Final, override
 
 import bpy
 from expression import Error, NOTHING, Option, option, Some
@@ -13,7 +13,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.terms import Expr, math, rgba, Scalar
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -29,6 +28,8 @@ from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.datablocks.ids.marks import Key, Mark
 from rasm.datablocks.rna.paths import rooted
 from rasm.nodes.controls.curves import CurveAxes, CurvePoints, Points
+from rasm.nodes.expressions.terms import Expr, math, rgba, Scalar
+from rasm.nodes.interfaces.ports import Fixed
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.rasters.analysis.metering import Samples
@@ -85,7 +86,7 @@ class CurveGrade(CompositorRecord, frozen=True, kw_only=True):
     """Knot curves of one OCIO linear curve grade, one per row, refused at decode outside their rows' bounds or when OCIO rejects the grade."""
 
     rows: ClassVar[tuple[Curve, ...]]
-    curves: tuple[Knots, ...]
+    curves: Annotated[tuple[Knots, ...], Fixed]
 
     def __post_init__(self) -> None:
         """Refuses curves outside their rows' bounds, then a grade OCIO refuses."""
@@ -124,7 +125,7 @@ class Curves(CurveGrade, frozen=True, kw_only=True):
     """Maps RGB channels, then all channels, on OCIO's scene-linear stop axis."""
 
     rows: ClassVar[tuple[Curve, ...]] = tuple(Curve(key=key, inputs=STOPS, outputs=STOPS, knots=15, node=bpy.types.CompositorNodeCurveRGB) for key in ("red", "green", "blue", "master"))
-    curves: tuple[Knots, ...] = msgspec.convert(tuple(tuple(getattr(NEUTRAL_RGB, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
+    curves: Annotated[tuple[Knots, ...], Fixed] = msgspec.convert(tuple(tuple(getattr(NEUTRAL_RGB, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
 
     @property
     @override
@@ -206,7 +207,7 @@ class HueCurves(CurveGrade, frozen=True, kw_only=True):
         )
     )
     hue_hue, hue_sat, hue_lum, lum_sat, sat_sat, lum_lum, sat_lum = rows
-    curves: tuple[Knots, ...] = msgspec.convert(tuple(tuple(getattr(NEUTRAL_HUE, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
+    curves: Annotated[tuple[Knots, ...], Fixed] = msgspec.convert(tuple(tuple(getattr(NEUTRAL_HUE, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
 
     @property
     @override

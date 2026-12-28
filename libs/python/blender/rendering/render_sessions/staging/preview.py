@@ -12,7 +12,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.color.transforms import COLOR_INPUT
+from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.datablocks.operators import called
 from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.snapshots.restoration import temporary

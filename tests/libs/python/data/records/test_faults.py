@@ -10,7 +10,7 @@ from hypothesis import example, given, strategies
 import numpy
 import pytest
 
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason, shown, typed
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason, shown, typed
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -136,13 +136,30 @@ def test_accumulated_preserves_values_or_flattens_every_fault_in_order(items: li
     assert outcome == (Error(expected_faults) if expected_faults else Ok(tuple(item.ok for item in items if isinstance(item, Ok))))
 
 
-def test_paired_combines_values_or_collects_every_fault_across_arities() -> None:
-    """`paired` combines outcomes into an ordered tuple on success and collects every fault in positional order on failure."""
-    assert settled(paired(Ok(1), Ok("two"))) == (1, "two")
-    f1 = Fault(reason=Reason.INVALID, subject="a")
-    f2 = Fault(reason=Reason.ABSENT, subject="b", member="x")
-    f3 = Fault(reason=Reason.FAILED, subject="c")
-    assert paired(Error((f1,)), Ok(2), Error((f2, f3)), Ok(4)) == Error((f1, f2, f3))
+def test_combined_passes_each_value_as_an_argument_and_keeps_every_fault_in_argument_order() -> None:
+    """`map` and `bind` receive the values in argument order, a failed step answers its own fault, and any failed argument leaves both uncalled with every fault kept."""
+    first, second, third = (Fault(reason=Reason.INVALID, subject=subject) for subject in ("a", "b", "c"))
+    pair = combined(Ok(1), Ok("two"))
+    assert settled(pair.outcome) == (1, "two")
+    assert settled(pair.map(lambda count, name: name * count)) == "two"
+    assert pair.bind(lambda _count, _name: Error((first,))) == Error((first,))
+
+    failed = combined(Error((first,)), Ok(2), Error((second, third)), Ok(4))
+    assert failed.outcome == Error((first, second, third))
+    assert failed.map(lambda *_: pytest.fail("Faults must leave the values unread")) == Error((first, second, third))
+    assert failed.bind(lambda *_: pytest.fail("Faults must leave the step unrun")) == Error((first, second, third))
+
+
+def test_completed_starts_no_result_after_the_first_fault() -> None:
+    """A lazy source runs its operations in order and stops at the first fault."""
+    started: list[int] = []
+
+    def attempted(index: int) -> Outcome[int]:
+        started.append(index)
+        return Error(Fault.of(Reason.FAILED, str(index))) if index == 2 else Ok(index)
+
+    assert completed(map(attempted, range(5))) == Error(Fault.of(Reason.FAILED, "2"))
+    assert started == [0, 1, 2]
 
 
 def test_typed_narrows_exact_and_subclass_values_and_refuses_mismatches() -> None:

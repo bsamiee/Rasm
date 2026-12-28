@@ -13,9 +13,8 @@ from expression import Error, Ok, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-from rasm.render_sessions.execution.sample_counts import samples
-
 from rasm.blend_files.storage.sessions import saved
+
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import called
 from rasm.datablocks.rna.edits import assigned
@@ -32,12 +31,11 @@ from rasm.render_outputs.paths.templates import OutputPath
 from rasm.render_outputs.view_layers.passes import PassFlags
 from rasm.render_outputs.view_layers.selection import assign_use, layer_of, solo_uses, used
 from rasm.render_sessions.capture.results import RENDER_ORIGINS
-from rasm.render_sessions.execution.render import native
+from rasm.render_sessions.execution.sample_counts import samples
 from rasm.render_sessions.queues.dispatcher import Dispatcher
 from rasm.render_sessions.queues.plans import JobScope, Plan, PLAN_DECODER, ranged, scene_of
 from rasm.render_sessions.queues.records import no_trailing, PrepareArguments, Refused, Sent, SENT_DECODER
 from rasm.render_sessions.queues.reservations import reserved
-from rasm.render_sessions.staging.render import StagedRender
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -166,10 +164,8 @@ def write_job(
                 extension_render=extension_render,
             )
 
-        renderer = dispatcher.render
         identity = dispatcher.identity
-        staged = renderer.targets(identity, scene).map(bool) if isinstance(renderer, StagedRender) else Ok(renderer is not native)
-        extension = staged.bind(lambda required: Ok(True) if required else RENDER_ORIGINS[identity].finishes_animation(scene, identity))
+        extension = dispatcher.render.prepares(identity, scene).bind(lambda required: Ok(True) if required else RENDER_ORIGINS[identity].finishes_animation(scene, identity))
         return extension.bind(
             lambda required: saved(file, bpy.ops.wm.save_as_mainfile, copy=True, compress=True, relative_remap=True).bind(
                 lambda written: combined(

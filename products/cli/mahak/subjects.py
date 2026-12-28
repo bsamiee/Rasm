@@ -12,9 +12,9 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import OpenImageIO
-from rasm.mahak.grading import Kind
 
 from rasm.mahak.evidence import Anchor, Capture, Pictures, Provenance, Route
+from rasm.mahak.rubric.media import Medium
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
@@ -92,7 +92,7 @@ class Subject(msgspec.Struct, frozen=True, kw_only=True):
     title: str = ""
     width: float | None = None
     families: frozenset[str] = frozenset()
-    kind: Kind = Kind.MATERIAL
+    kind: Medium = Medium.MATERIAL
     anchor: Anchor | None = None
     missing: str = ""
 
@@ -148,7 +148,7 @@ def subjects(token: str, library: Path, /, *, rate: float | None = None) -> Outc
         first = files[0].resolve()
         sequence = len(files) > 1
         name = str(first.parent if sequence else first)
-        kind = Kind.FILM if sequence or first.suffix.lower() in FILMS else Kind.SCENE
+        kind = Medium.FILM if sequence or first.suffix.lower() in FILMS else Medium.SCENE
         indices = tuple(int(re.findall(r"\d+", file.stem)[-1]) for file in files if sequence)
         captures = tuple(Capture(file=str(file.resolve()), index=number - indices[0], rate=rate) for file, number in zip(files, indices, strict=False)) or (Capture(file=str(first)),)
         source = Pictures(name=name, kind=kind, captures=captures, provenance=Provenance(route=Route.PICTURE))

@@ -3,8 +3,7 @@
 from collections.abc import Iterator, Mapping
 from enum import auto, StrEnum
 from functools import cached_property
-from itertools import combinations, islice, pairwise, product
-import math
+from itertools import combinations, islice
 from pathlib import Path
 from typing import Final
 
@@ -14,10 +13,15 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import platformdirs
-from rasm.mahak.grading import Channel, CROP, Kind, Light, STILL, View
-from rasm.mahak.patches import Frame, Side
 
 from rasm.mahak.evidence import Anchor, Capture, digest, Provenance, Route
+from rasm.mahak.rubric import attributes
+from rasm.mahak.rubric.media import Medium
+from rasm.mahak.views.coverage import missing
+from rasm.mahak.views.frames import differences, Frame, Side
+from rasm.mahak.views.lights import Light
+from rasm.mahak.views.shots import CROP, View
+from rasm.mahak.views.windows import shared
 from rasm.rasters.color.colorimetry import srgb_eotf, srgb_oetf
 from rasm.rasters.files import images
 from rasm.records.faults import completed, Fault, Outcome, Reason
@@ -43,10 +47,10 @@ class Half(StrEnum):
 class Role(StrEnum):
     """The purpose for which a pair is shown."""
 
-    BLIND = auto()
-    EXCHANGED = auto()
-    REAL = auto()
-    BAD = auto()
+    TEST = auto()
+    SWAPPED = auto()
+    REFERENCE = auto()
+    DEGRADED = auto()
 
 
 class Pair(msgspec.Struct, frozen=True, kw_only=True):
@@ -64,7 +68,7 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Every frame and setting that can support a grade, with their source attribution."""
 
     subject: str
-    kind: Kind
+    medium: Medium
     commit: str
     study: str
     seed: int
@@ -88,7 +92,7 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def digest(self) -> str:
         """Content identity of the comparison shared by its studies."""
         evidence = msgspec.structs.replace(self, study="", pairs=())
-        return digest(msgspec.json.encode(evidence, order="deterministic"), Path(__file__), Path(__file__).with_name("judges.py"), Path(__file__).with_name("grading.py"))
+        return digest(msgspec.json.encode(evidence, order="deterministic"), Path(__file__), Path(__file__).with_name("judges.py"), Path(attributes.__file__))
 
     @property
     def folder(self) -> Path:
@@ -121,7 +125,7 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return tuple(
             (frame, other)
             for frame in self.frames
-            if compatible and frame.side is Side.OURS and (other := references.get(frame.match)) is not None and frame.source != other.source and comparable(frame, other)
+            if compatible and frame.side is Side.CANDIDATE and (other := references.get(frame.match)) is not None and frame.source != other.source and comparable(frame, other)
         )
 
     @cached_property
@@ -132,7 +136,7 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def stills(self) -> Mapping[str, Frame]:
         """The neutral recognition view first, then all remaining native stills in anonymous order."""
-        stills = tuple(pair for pair in self.views if self.kind is Kind.MATERIAL and not pair[0].crop and not pair[0].moving and pair[0].channel is None)
+        stills = tuple(pair for pair in self.views if self.medium is Medium.MATERIAL and not pair[0].crop and not pair[0].moving and pair[0].channel is None)
         first = next((pair for pair in stills if pair[0].view in {None, View.ARM} and pair[0].light in {None, Light.OVERCAST}), next(iter(stills), ()))
         others = tuple(frame for pair in stills if pair is not first for frame in pair if min(frame.columns, frame.rows) > CROP)
         draw = numpy.random.default_rng(int(digest(self.digest, self.study, "recognition"), 16))
@@ -143,128 +147,23 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def coverage(self) -> tuple[str, ...]:
         """Missing evidence on either side of the actual comparisons."""
         matched = tuple(frame for pair in self.matched for frame in pair)
-        missing = len(self.frames) - len(matched)
-        sides = tuple(tuple(frame for frame in matched if frame.side is side) for side in Side)
-        absent = dict.fromkeys(item for frames in sides for item in gaps(self.kind, frames))
+        unmatched = len(self.frames) - len(matched)
+        absent = missing(self.medium, self.frames)
         repeated = tuple(
             f"{side} still reused for several conditions"
             for side in self.captures
             if len(set(stills := tuple(frame.source for frame in matched if frame.side is side and not frame.crop and not frame.moving and frame.channel is None))) < len(stills)
         )
-        return (f"{missing} unmatched images", *absent, *repeated) if missing else (*absent, *repeated)
+        return (f"{unmatched} unmatched images", *absent, *repeated) if unmatched else (*absent, *repeated)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [COVERAGE]
-
 
 def comparable(first: Frame, second: Frame, /) -> bool:
-    """Compares native frames of the same size, physical span, angle and cadence."""
-
-    def close(left: float | None, right: float | None, /) -> bool:
-        return left is right if left is None or right is None else math.isclose(left, right, rel_tol=0.02)
-
-    return (
-        (first.columns, first.rows) == (second.columns, second.rows)
-        and first.form is second.form
-        and close(first.width, second.width)
-        and close(first.elevation, second.elevation)
-        and close(first.rate, second.rate)
-    )
-
-
-def continuous(frames: tuple[Frame, ...], /, *, seconds: float = 0.0, minimum: float = 0.0) -> bool:
-    """Uses presentation timestamps, including the final frame's duration."""
-    times = sorted(frame.time for frame in frames if frame.time is not None)
-    rate = next((frame.rate for frame in frames if frame.rate is not None), None)
-    return (
-        rate is not None
-        and rate >= minimum
-        and len(times) == len(frames) >= max(2, round(seconds * rate))
-        and len({frame.track for frame in frames}) == 1
-        and len({frame.content for frame in frames}) > 1
-        and all(frame.rate == rate for frame in frames)
-        and all(abs((second - first) * rate - 1.0) <= 0.05 for first, second in pairwise(times))
-    )
-
-
-def covered(view: View, frames: tuple[Frame, ...], /) -> bool:
-    """Requires independent full-sized locations or a continuous camera path at the native scale."""
-    shot = view.shot
-    direct = tuple(
-        frame
-        for frame in frames
-        if frame.form is shot.form
-        and frame.width is not None
-        and min(frame.columns, frame.rows, frame.resolution or 0) >= shot.pixels
-        and frame.elevation is not None
-        and abs(math.radians(frame.elevation) - shot.elevation) <= math.radians(2)
-    )
-    match shot.seconds:
-        case 0:
-            stills = tuple(frame for frame in direct if not frame.moving and math.isclose(frame.width or 0.0, shot.across, rel_tol=0.02))
-            return min(len({frame.place for frame in stills}), len({frame.origin or frame.source for frame in stills}), len({frame.content for frame in stills})) >= shot.seeds
-        case _:
-            ordered = sorted(direct, key=lambda frame: frame.time or 0.0)
-            return (
-                continuous(direct, seconds=shot.seconds, minimum=shot.rate)
-                and math.isclose(ordered[0].width or 0.0, shot.across, rel_tol=0.02)
-                and math.isclose(ordered[-1].width or 0.0, shot.closes or shot.across, rel_tol=0.02)
-                and all((a.width or 0.0) >= (b.width or 0.0) for a, b in pairwise(ordered))
-            )
-
-
-def gaps(kind: Kind, frames: tuple[Frame, ...], /) -> tuple[str, ...]:
-    """Identifies missing physical views, continuous tracks and settings of the given medium."""
-    wholes = tuple(frame for frame in frames if not frame.crop)
-
-    def track(setting: str, /) -> tuple[Frame, ...]:
-        return tuple(frame for frame in wholes if frame.setting == setting and frame.moving)
-
-    required: tuple[tuple[str, bool], ...]
-    match kind:
-        case Kind.MATERIAL:
-            return tuple(
-                f"{view}/{item}"
-                for view in View
-                for item in view.shot.lights or tuple(Channel)
-                if not covered(view, tuple(frame for frame in wholes if frame.view is view and (frame.light or frame.channel) is item))
-            )
-        case Kind.SCENE:
-            stills = tuple(frame for frame in wholes if not frame.moving and frame.setting in {"establishing", "subject"})
-            hands = tuple(frame for frame in wholes if frame.view is View.HAND and covered(View.HAND, (frame,)))
-            required = (
-                ("10 s camera path", continuous(track("camera-path"), seconds=10)),
-                ("five scene stills", min(len({frame.place for frame in stills}), len({frame.source for frame in stills})) >= 5),
-                ("hand views of three subjects", min(len({frame.place for frame in hands}), len({frame.source for frame in hands})) >= 3),
-            )
-        case Kind.FILM | Kind.EFFECT:
-            settings = ("skin", "gray-ramp", "point-light", "moving-edge") if kind is Kind.FILM else ("black", "gray", "white", "plate")
-            return tuple(
-                setting
-                for setting in settings
-                if not (
-                    continuous(clip := track(setting), seconds=8 * (kind is Kind.FILM), minimum=60 * (kind is Kind.EFFECT))
-                    and all(frame.columns >= STILL and min(frame.rows, frame.resolution or 0) >= 2160 for frame in clip)
-                )
-            )
-        case Kind.PRINT | Kind.PATTERN:
-            direct = tuple(frame for frame in wholes if (frame.resolution or 0) >= CROP)
-            required = (
-                *(
-                    (name, any(frame.setting == name and math.isclose(frame.width or 0.0, view.shot.across, rel_tol=0.02) for frame in direct))
-                    for name, view in (("10cm", View.HAND), ("1cm", View.LENS), ("1mm", View.PORE))
-                ),
-                ("sheet", any(frame.setting == "sheet" for frame in direct)),
-                ("tilted", any(frame.setting == "tilted" and frame.elevation is not None and abs(frame.elevation) < 90 for frame in direct)),
-                ("raking", any(frame.light is Light.RAKING for frame in direct)),
-                ("3 by 3 repeat", kind is Kind.PRINT or any(frame.setting == "repeat" and frame.view is View.WALL for frame in direct)),
-            )
-        case Kind.INTERFACE:
-            appearances = (f"{appearance}-{background}-{scale}x" for appearance, background, scale in product(("light", "dark"), ("plain", "busy"), (1, 2, 3)))
-            return tuple(setting for setting in appearances if not continuous(track(setting)))
-    return tuple(name for name, present in required if not present)
+    """Whether two native pictures already show the same meters at the same size."""
+    pair = None if differences(first, second) else shared(first, second)
+    return pair is not None and all((cut.columns, cut.rows) == (frame.columns, frame.rows) for cut, frame in zip(pair, (first, second), strict=True))
 
 
 # --- [IMAGES]
@@ -334,7 +233,7 @@ def publish(kit: Kit, /) -> Outcome[Kit]:
 
     def joined(pair: Pair, /) -> Outcome[Path]:
         def halves(held: tuple[Codes, ...], /) -> Outcome[Path]:
-            left, right = (degraded(picture) if pair.role is Role.BAD and half is pair.made else picture for half, picture in zip(Half, held, strict=True))
+            left, right = (degraded(picture) if pair.role is Role.DEGRADED and half is pair.made else picture for half, picture in zip(Half, held, strict=True))
             return written(whole.path(pair.file), numpy.concatenate((left, right), axis=1))
 
         target = whole.path(pair.file)
@@ -357,22 +256,25 @@ def paired(kit: Kit, draw: numpy.random.Generator, /) -> Iterator[Pair]:
     unique = independent(independent(candidates, 0), 1)
     chosen = sorted((unique[index] for index in draw.permutation(len(unique))), key=lambda pair: pair[0].view is not None)[:BLIND]
     original = tuple((own.file, real.file, bool(draw.integers(2))) for own, real in chosen)
-    blind = tuple((Role.BLIND, own, real, swapped, index) for index, (own, real, swapped) in enumerate(original))
-    swapped = tuple((Role.EXCHANGED, own, real, not changed, index) for index, (own, real, changed) in enumerate(original))
+    blind = tuple((Role.TEST, own, real, swapped, index) for index, (own, real, swapped) in enumerate(original))
+    swapped = tuple((Role.SWAPPED, own, real, not changed, index) for index, (own, real, changed) in enumerate(original))
     real = tuple(frame for _, frame in unique if kit.real_reference)
     similar = ((a, b) for a, b in combinations(real, 2) if (a.view, a.light, a.setting) == (b.view, b.light, b.setting) and comparable(a, b))
-    controls = (*((Role.REAL, a.file, b.file, bool(draw.integers(2)), -1) for a, b in islice(similar, 2)), *((Role.BAD, frame.file, frame.file, bool(draw.integers(2)), -1) for frame in real[:1]))
+    controls = (
+        *((Role.REFERENCE, a.file, b.file, bool(draw.integers(2)), -1) for a, b in islice(similar, 2)),
+        *((Role.DEGRADED, frame.file, frame.file, bool(draw.integers(2)), -1) for frame in real[:1]),
+    )
     rounds = (*blind, *swapped, *controls)
     order = tuple(rounds[index] for index in draw.permutation(len(rounds)))
-    names = {index: f"pair-{at:02}.png" for at, (role, _, _, _, index) in enumerate(order, 1) if role is Role.BLIND}
+    names = {index: f"pair-{at:02}.png" for at, (role, _, _, _, index) in enumerate(order, 1) if role is Role.TEST}
     return (
         Pair(
             file=f"pair-{at:02}.png",
             role=role,
             left=other if exchange else own,
             right=own if exchange else other,
-            made=None if role is Role.REAL else Half.RIGHT if exchange else Half.LEFT,
-            twin=names[index] if role is Role.EXCHANGED else "",
+            made=None if role is Role.REFERENCE else Half.RIGHT if exchange else Half.LEFT,
+            twin=names[index] if role is Role.SWAPPED else "",
         )
         for at, (role, own, other, exchange, index) in enumerate(order, 1)
     )

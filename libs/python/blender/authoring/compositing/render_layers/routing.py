@@ -12,9 +12,6 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 import msgspec
 import numpy
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -28,7 +25,6 @@ from rasm.addons.settings.attachments import Attached
 from rasm.addons.settings.presets import Preset
 from rasm.compositing.render_layers.nodes import render_layer, render_layers
 from rasm.compositing.render_layers.pass_files import file_nodes, FileSocket, FileSplit, ROUTING, Routing, sources
-from rasm.compositing.render_layers.recombination import lobe_group
 from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership, Saved
@@ -43,9 +39,12 @@ from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, Layout, realized
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.nodes.expressions.lowering import lower_expressions
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import Graph, Node, NodeGroup
 from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
 from rasm.nodes.trees.traversal import nested
@@ -57,7 +56,7 @@ from rasm.records.names import label
 from rasm.render_outputs.files.receipts import node_files, Written
 from rasm.render_outputs.paths.templates import OutputPath, Pathed, ScenePaths, today
 from rasm.render_outputs.view_layers.cryptomatte import named_entities, Recolor, Recoloring
-from rasm.render_outputs.view_layers.passes import CryptomatteKind, Derived, EMISSION, ENVIRONMENT, Family, LightSlot, OCCLUSION, PassFlags, PassRequest, required, synced
+from rasm.render_outputs.view_layers.passes import CryptomatteKind, Derived, EMISSION, ENVIRONMENT, Family, LightSlot, lobe_group, OCCLUSION, PassFlags, PassRequest, required, synced
 from rasm.render_outputs.view_layers.selection import layer_listing, used
 from rasm.render_outputs.view_layers.tags import colors, LAYER_TAG, LayerTag, Role
 
