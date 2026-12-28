@@ -354,7 +354,8 @@ inline auto gram_determinant(const long3 moments) -> float {
             piece.endless
         };
     };
-    number > 0U && piece.region.piece == number&& number < count ? shaped() : void();
+    const bool whole = number > 0U && number < count && piece.region.piece == number;
+    whole ? shaped() : void();
 }
 
 [[kernel]] void region_frames(metal::texture2d<uint, metal::access::write> charts [[texture(0)]],
