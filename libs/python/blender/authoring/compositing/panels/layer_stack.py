@@ -160,16 +160,14 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Layout(Property(DataPath(self.looking, "look"), draw=icon_view), Property(DataPath(self.looking, "strength"), slider=True))
 
     def _offered(self, addon: Addon, owner: StackLook, _context: bpy.types.Context | None) -> tuple[EnumItem | IconedItem, ...]:
-        sources, scene = self.preset.listed(addon), owning_id(owner, bpy.types.Scene).to_optional()
+        scene = owning_id(owner, bpy.types.Scene).to_optional()
 
-        def icon(stem: str) -> int:
+        def icon(stem: str, read: Outcome[Look[LayerStack]]) -> int:
             tile = self.tile
-            if tile is None or scene is None:
-                return 0
-            return self.preset.read(sources[stem]).to_option().bind(lambda look: tile(addon, scene, stem, look)).default_value(0)
+            return 0 if tile is None or scene is None else read.to_option().bind(lambda look: tile(addon, scene, stem, look)).default_value(0)
 
         unpicked = (UNPICKED, "None", "Layer stack as it stands, with no look over it", "X", 0)
-        return (unpicked, *((stem, name, description, icon(stem), number) for stem, name, description, _, number in self.preset.entries(sources)))
+        return (unpicked, *((stem, name, description, icon(stem, read), number) for (stem, name, description, _, number), read, _ in self.preset.entries(addon)))
 
     def pick(self, addon: Addon, scene: bpy.types.Scene, key: str, strength: int, /) -> Outcome[bool]:
         """Shows which look the stack of a scene came from, without applying it."""

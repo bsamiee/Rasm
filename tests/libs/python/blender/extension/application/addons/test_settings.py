@@ -94,7 +94,7 @@ def test_user_preset_shadows_stock_and_rename_reveals_stock(addon: Addon) -> Non
     name, stock, user = "Teal & Orange", Look(gain=1.25, offset=-0.125), Look(gain=2.5, offset=0.75)
     stem, renamed_stem = (str(AddPresetBase.as_filename(written)) for written in (name, "Studio Warm"))
     preset = Preset(key="look", decoder=msgspec.json.Decoder(Look), stock={name: stock})
-    assert [shown for _, shown, *_ in preset.entries(preset.listed(addon))] == [name]
+    assert [item[1] for item, _, _ in preset.entries(addon)] == [name]
     assert settled(preset.loaded(addon, stem)) == stock
 
     with ExitStack() as cleanup:
@@ -102,10 +102,10 @@ def test_user_preset_shadows_stock_and_rename_reveals_stock(addon: Addon) -> Non
         cleanup.callback(saved.unlink, missing_ok=True)
         refused(preset.saved(addon, f" {name} ", stock), Reason.UNWRITABLE)
         assert msgspec.json.decode(saved.read_bytes(), type=Look) == user
-        assert list(preset.listed(addon)) == [stem]
+        assert [(item[0], owned) for item, _, owned in preset.entries(addon)] == [(stem, True)]
         assert settled(preset.loaded(addon, stem)) == user
 
-        renamed = settled(preset.renamed(saved, "Studio Warm"))
+        renamed = settled(preset.renamed(addon, stem, "Studio Warm"))
         cleanup.callback(renamed.unlink, missing_ok=True)
         assert settled(preset.loaded(addon, stem)) == stock
         assert settled(preset.loaded(addon, renamed_stem)) == user
