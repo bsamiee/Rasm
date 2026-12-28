@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Numerics;
-using Rasm.ClangSharp;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -42,13 +41,10 @@ internal static class Patterns {
                [BoundRecord.Stacked(layer.Points.Map(static point => BoundRecord.Of(new effect_background_point { position = point.At })))])
            select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear.Opaque, new ImageFilter.Scale(extent, Resampling.Linear))]);
 
-    [Description("A lit setup, whose lamps stand in a table beside its record")]
-    internal static Fin<Work> Encode(ProceduralField.ReferencePicture reference) {
-        using PinnedMemory pins = new();
-        KernelRecord lit = KernelRecord.Of(reference.Lighting.Parameters(Gamut.StandardRgb, pins) with { highlights = default }).Called(ShaderFunction.ImagingReferencePicture);
-        return Picture.Table([.. reference.Lighting.Highlights.Bind(static lamp => Seq(
-            new Vector4(lamp.CenterAcross, lamp.CenterUp, lamp.Sharpness, lamp.Intensity), new Vector4(lamp.Gel.Light, 0f))), Vector4.Zero]).Map(Work (table) => new Work.Kernel(lit, [table]));
-    }
+    internal static unsafe Work Encode(ProceduralField.ReferencePicture reference, PixelExtent extent)
+        => Work.Operation(reference.Lighting, extent, static (setup, _, _) => PlannedOperation.Of(nameof(Planners.imaging_rig_picture_plan), pins => new imaging_rig_picture {
+            rig = pins.Of<light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) }), daylight = pins.Of<light_daylight>(new[] { LightDaylight.Measured.Parameters() }),
+        }, relighting_role.picture));
 
     internal static Work Encode(ProceduralField.DensityLayer layer, PixelExtent extent) {
         NoiseTexture look = layer.Settings;

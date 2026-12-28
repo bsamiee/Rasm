@@ -47,7 +47,8 @@ public static class Populations {
             sprite = new population_sprite {
                 program = program, style = layer.Style.Map(held => held.Style.Parameters(layer.Points.Elements.Seed, held.Band)).IfNone(() => new population_style { edge = NoiseSource.Default.Field(1f, layer.Points.Elements.Seed) }),
                 lens = layer.Lens.Map(static lens => new population_lens {
-                    iris = lens.Aperture.Parameters(), defocus = lens.Defocus, focus = lens.Focus, spread = lens.Spread, fringe = lens.Fringe, clipping = lens.Clipping, rim = lens.Rim, rim_width = lens.RimWidth,
+                    bokeh = new effect_bokeh { iris = lens.Aperture.Parameters(), fringe = lens.Fringe, clipping = lens.Clipping, rim = lens.Rim, rim_width = lens.RimWidth },
+                    defocus = lens.Defocus, focus = lens.Focus, spread = lens.Spread,
                 }).IfNone(default(population_lens)),
                 wind = new population_wind { strength = layer.Wind.Strength, eddy = layer.Wind.Eddy, evolution = layer.Wind.Turns },
                 radius = layer.Outline.Map(static held => held.Radius).IfNone(1f), softness = layer.Softness, thinness = layer.Thinness, additivity = layer.Additivity, crowding = layer.Crowding,

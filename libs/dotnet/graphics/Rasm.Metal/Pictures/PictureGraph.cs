@@ -476,7 +476,7 @@ internal sealed class PictureGraph {
             ProceduralField.Starfield stars => Starfields.Encode(stars, generated.Extent),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), generated.Extent, Populations.Relaxed),
             ProceduralField.PopulationLayer population => Populations.Encode(population, generated.Extent),
-            ProceduralField.ReferencePicture reference => Patterns.Encode(reference),
+            ProceduralField.ReferencePicture reference => Patterns.Encode(reference, generated.Extent),
             ProceduralField.DensityLayer layer => Patterns.Encode(layer, generated.Extent),
             ProceduralField.ColorFieldLayer field => Patterns.Encode(field, generated.Extent),
             ProceduralField.DamagedSignal signal => Videos.Damaged(signal, generated.Extent),

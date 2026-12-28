@@ -453,9 +453,11 @@ internal sealed class ModelScene {
 
         Option<Func<Vector3, SceneLamp>> Spot(double angle, double hot) {
             float face = float.Max(radius, Least);
-            Picture cone = SceneLighting.Cone(UnitsNet.Angle.FromRadians(2d * angle), (float)(1d - hot));
-            return Some<Func<Vector3, SceneLamp>>(shone => new SceneLamp(
-                EffectLamp.Aimed(at, at + toward, new Vector2(2f * face), Facing / (float.Pi * face * face) * shone) with { Round = true }) { Profile = Some(cone) });
+            return Of(shone => EffectLamp.Aimed(at, at + toward, new Vector2(2f * face), Facing / (float.Pi * face * face) * shone) with {
+                Round = true,
+                Beam = Some(UnitsNet.Angle.FromRadians(2d * angle)),
+                Blend = (float)(1d - hot),
+            });
         }
     }
 

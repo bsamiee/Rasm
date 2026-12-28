@@ -107,7 +107,8 @@ public closed record ProceduralField {
 
     // --- [LIGHTS]
 
-    public sealed record ReferencePicture(ReferenceLighting Lighting) : ProceduralField;
+    [Description("What a surface shows of a setup, that faces the camera in the middle of the picture and turns away to a quarter turn at its edges")]
+    public sealed record ReferencePicture(LightingSetup Lighting) : ProceduralField;
 
     [Description("Light a lens and the air add to a picture, linear. Alpha holds the share of the picture its shafts hold back")]
     public sealed record Flare(FlareScene Settings, Seq<PlacedLamp> Lamps, Gamut Working) : ProceduralField {
