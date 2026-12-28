@@ -91,6 +91,7 @@ struct Search_result {
     std::vector<float> named{};
     std::string design{};
     float score{};
+    std::optional<double> distance{};
 };
 
 }
@@ -131,6 +132,8 @@ struct material_matches {
                     .entry = look.entry,
                     .width = look.width,
                     .score = result.score,
+                    .distance = static_cast<float>(result.distance.value_or(-1.0)),
+                    .reserved = 0U,
                 };
             },
             results,
@@ -678,6 +681,14 @@ auto with_layers(const Search_index& index, std::span<const std::vector<std::ref
     return layers.empty() ? std::move(body) : composed(*body.look, layers).transform(lay).value_or(body);
 }
 
+auto ordered(std::vector<Search_result> results, float least) -> std::vector<Search_result> {
+    std::ranges::stable_sort(results, std::ranges::greater{}, [](const Search_result& result) static { return std::pair{result.score, result.look->role == material_role_substance}; });
+    const auto floor = results.empty() ? 0.0F : least * results.front().score;
+    const auto last = std::ranges::find_if(results, [=](const Search_result& result) { return result.score <= 0.0F || result.score < floor; });
+    results.erase(last, results.end());
+    return results;
+}
+
 auto ranked(const Search_index& index, const Query& query, float least) -> std::pair<std::vector<Search_result>, std::vector<double>> {
     Control_answers controls{index, query};
     const auto found = index.looks | std::views::transform([&](const Search_index::Look& look) { return answered_by(index, query, controls, look); }) | std::ranges::to<std::vector>();
@@ -698,11 +709,7 @@ auto ranked(const Search_index& index, const Query& query, float least) -> std::
         held.score = total > 0.0 ? static_cast<float>(weighed([&](std::size_t at) { return double{held.answers[at].worth}; }) / total) : 0.0F;
         return held;
     }) | std::ranges::to<std::vector>();
-    std::ranges::stable_sort(results, std::ranges::greater{}, [](const Search_result& result) static { return std::pair{result.score, result.look->role == material_role_substance}; });
-    const auto floor = results.empty() ? 0.0F : least * results.front().score;
-    const auto last = std::ranges::find_if(results, [=](const Search_result& result) { return result.score <= 0.0F || result.score < floor; });
-    results.erase(last, results.end());
-    return {std::move(results), weights};
+    return {ordered(std::move(results), least), weights};
 }
 
 auto matches_for(std::shared_ptr<const Search_index> index, std::span<const std::u32string> typed, float least) -> std::unique_ptr<material_matches> {
@@ -714,6 +721,25 @@ auto matches_for(std::shared_ptr<const Search_index> index, std::span<const std:
     auto [results, weights] = query.words.empty() ? every() : ranked(*index, query, least);
     auto terms = std::views::zip_transform([](const Word& word, double weight) static { return std::pair{written(word.letters), weight}; }, query.words, weights) | std::ranges::to<std::vector>();
     return std::make_unique<material_matches>(std::move(index), std::move(results), std::move(terms));
+}
+
+auto alike(const material_matches& matches, std::span<const Appearance_measurement* _Nullable const> looks, const material_likeness& likeness, float least) -> std::unique_ptr<material_matches> {
+    const auto answered = [&](std::size_t at) { return std::ranges::any_of(matches.results, [=](const Search_result& result) { return result.answers[at].worth > 0.0F; }); };
+    const auto spoken = std::ranges::fold_left(
+        std::views::indices(matches.terms.size()) | std::views::filter(answered), 0.0, [&](double sum, std::size_t at) { return sum + matches.terms[at].second; });
+    const auto whole = std::log1p(static_cast<double>(matches.index->looks.size()));
+    const double color{likeness.color};
+    const double texture{likeness.picture.octave_count > 0U ? likeness.texture : 0.0F};
+    const auto apart = [&](const Appearance_measurement& look) {
+        const auto found = material_appearance_compare(&likeness.picture, &look, likeness.comparison);
+        return (color * double{found.color.distance} + texture * double{found.texture.compared > 0U ? found.texture.distance : 1.0F}) / (color + texture);
+    };
+    auto results = std::views::zip_transform([&](Search_result held, const Appearance_measurement* _Nullable look) {
+        held.distance = borrowed(look).transform(apart);
+        held.score = static_cast<float>((double{held.score} * spoken + held.distance.transform([=](double distance) { return whole * std::exp(-distance); }).value_or(0.0)) / (spoken + whole));
+        return held;
+    }, matches.results, looks) | std::ranges::to<std::vector>();
+    return std::make_unique<material_matches>(matches.index, ordered(std::move(results), least), matches.terms);
 }
 
 }
@@ -739,6 +765,19 @@ extern "C" auto material_search_find(
         return letters_of({held.data(), held.size()}).transform([&](std::vector<utf8proc_int32_t> letters) {
             *matches = matches_for(search->index, runs_of(std::move(letters), [](utf8proc_int32_t point) static { return !is_space(point); }), std::clamp(least, 0.0F, 1.0F)).release();
         });
+    }));
+}
+
+extern "C" auto material_matches_rank(const material_matches* matches,
+    const Appearance_measurement* _Nullable const* looks,
+    const material_likeness* likeness,
+    float least,
+    material_matches* _Nullable* _Nonnull ranked,
+    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+        const bool compares = likeness->picture.color_count > 0U && likeness->color + (likeness->picture.octave_count > 0U ? likeness->texture : 0.0F) > 0.0F;
+        const auto rank = [&] { *ranked = alike(*matches, borrowed(looks, matches->results.size()), *likeness, std::clamp(least, 0.0F, 1.0F)).release(); };
+        return compares ? std::expected<void, Refusal>{}.transform(rank) : failure(Cause::invalid, "a likeness needs a picture with colors, and a weight on its colors or its patterns");
     }));
 }
 
