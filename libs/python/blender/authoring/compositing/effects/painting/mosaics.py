@@ -7,9 +7,8 @@ import bpy
 from expression import Ok
 import msgspec
 
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import dimensions, shorter, uv_mapped
 from rasm.compositing.operations.filters import block_mean
 from rasm.compositing.operations.masks import grayscale
@@ -23,6 +22,7 @@ from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -64,7 +64,7 @@ class Pixelate(CompositorRecord, frozen=True, kw_only=True):
         cells = uv_mapped(inputs.color, frame.sampled(at), extension=("Extend", "Extend"))
         return Ok(menu_switch(self.structure, {PixelStructure.BLOCKS: block_mean(frame, inputs.color, self.size), PixelStructure.CELLS: cells}))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 class CharacterColoring(DescribedEnum):
@@ -114,7 +114,7 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
         color = menu_switch(self.coloring, {CharacterColoring.PICTURE: middle, CharacterColoring.INK: self.ink, CharacterColoring.RANDOM: hue})
         return Ok(set_alpha(mix(covered, self.paper, color), covered))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

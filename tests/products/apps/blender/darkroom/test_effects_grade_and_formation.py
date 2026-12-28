@@ -1,6 +1,6 @@
 """Darkroom grade and formation through the native compositor."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 import math
 from pathlib import Path
 
@@ -13,19 +13,13 @@ import PyOpenColorIO
 import pytest
 
 from rasm.addons.addon import Addon
-from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
+from rasm.blender_host.compositing import EffectPlacement, EffectPreparation, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
-from rasm.compositing.effects.inputs import path_key
-from rasm.compositing.effects.records import Stage
-from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.operations.blending import blended
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.settings.curves import CurvePoints
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import Reason
-from rasm.records.fields import Identifier
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -61,9 +55,8 @@ def test_exposure_scales_scene_linear_rgb_by_exact_power_of_two_and_preserves_al
 def test_exposure_gain_later_levels_and_local_exposure_invariants(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """`gain` computes opacity-weighted products, `later` keys downstream frames, `Levels` maps black/white stops, and `LocalExposure` preserves uniform fields while boosting local clarity."""
     exposure_mod = extension.module("rasm.compositing.effects.color.exposure")
-    masks = extension.module(blended.__module__)
     place_effect(camera_scene, exposure_mod.exposure, values={"stops": 1.0})
-    place_effect(camera_scene, exposure_mod.exposure, values={"stops": 2.0, extension.vendored(path_key)(masks.BLEND, masks.OPACITY): 0.5})
+    place_effect(camera_scene, exposure_mod.exposure, values={"stops": 2.0, "blend_opacity": 0.5})
     disabled = place_effect(camera_scene, exposure_mod.exposure, values={"stops": 4.0})
     disabled.enable_for_render = False
 
@@ -71,9 +64,9 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(extension: Ext
 
     camera_scene.frame_start, camera_scene.frame_end = 1, 3
     sharpen_entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.filters.detail").sharpen)
-    (animation,) = settled(exposure_mod.later(addon, camera_scene, sharpen_entry))
-    assert tuple(frame for frame, _ in animation.source.points) == (1.0, 2.0, 3.0)
-    assert all(val == pytest.approx(5.0, abs=1e-5) for _, val in animation.source.points)
+    keys = settled(exposure_mod.later(place_effect.held(sharpen_entry)))[exposure_mod.LATER.key]
+    assert tuple(keys.frames) == (1.0, 2.0, 3.0)
+    assert tuple(keys.values) == pytest.approx((5.0, 5.0, 5.0), abs=1e-5)
 
     levels_entry = place_effect(camera_scene, exposure_mod.levels, values={"black": 0.1, "white": 1.0})
     plane = numpy.tile(numpy.asarray(((0.1, 0.1, 0.1, 1.0), (0.6, 0.3, 1.1, 1.0), (0.25, 0.25, 0.25, 0.5)), dtype=numpy.float32), (4, 1, 1))
@@ -192,9 +185,7 @@ def test_primary_grade_runs_log_and_lift_gamma_gain_in_the_color_timing_space(
     assert_pixels_close(out[0, :, :3], expected, rtol=3e-3, atol=2e-3, label="primary-style-vs-ocio")
 
 
-def test_cdl_and_lut_match_ocio(
-    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
-) -> None:
+def test_cdl_and_lut_match_ocio(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
     """`CDL` matches OCIO's `CDLTransform` in the color timing space, and `LUT` applies a `.cube` file, on its own and between two spaces."""
     lut_mod = extension.module("rasm.compositing.effects.color.colorspace")
     plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.6, 0.25, 0.1, 1.0), (0.05, 0.4, 0.8, 1.0)), dtype=numpy.float32), (4, 1, 1))
@@ -229,11 +220,11 @@ def test_cdl_and_lut_match_ocio(
     lut_entry = place_effect(camera_scene, lut_mod.lut, record=alone)
     try:
         assert_pixels_close(sampler((lut_entry,), plane)[0, :, :3], plane[0, :, :3][:, (2, 0, 1)] * remap, rtol=1e-3, atol=2e-3, label="lut-cube")
-        settled(lut_mod.lut.revised(addon, camera_scene, lut_entry, lambda _: Ok(converting)))
+        settled(place_effect.held(lut_entry).change(lambda _: Ok(converting)))
         codes = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=linear, dst=timing), plane[0, :, :3])
         assert_pixels_close(sampler((lut_entry,), plane)[0, :, :3], codes[:, (2, 0, 1)] * remap, rtol=1e-3, atol=2e-3, label="lut-between-spaces")
     finally:
-        settled(offered.removed(addon, camera_scene, lut_entry.name))
+        settled(place_effect.on(camera_scene).remove(lut_entry.name))
 
 
 def test_curves_bend_the_values_of_the_grading_space(
@@ -244,7 +235,10 @@ def test_curves_bend_the_values_of_the_grading_space(
     straight, lifted, lowered = ((0.0, 0.0), (1.0, 1.0)), ((0.0, 0.0), (0.4, 0.5), (1.0, 1.0)), ((0.0, 0.0), (0.5, 0.4), (1.0, 1.0))
     record = curves_mod.Curves(curves=points(maps=(lowered, straight, straight, lifted), clip=(0.0, 0.0, 1.0, 1.0), tone="STANDARD"))
     plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.3, 0.6, 1.0)), dtype=numpy.float32), (4, 1, 1))
-    out = sampler((place_effect(camera_scene, curves_mod.curves, record=record),), plane)
+    entry = place_effect(camera_scene, curves_mod.curves, record=record)
+    read, drawn = (tuple(point for curve in held.curves.maps for point in curve) for held in (settled(place_effect.held(entry).read()).record, record))
+    numpy.testing.assert_allclose(read, drawn, atol=1e-6)
+    out = sampler((entry,), plane)
 
     linear, timing = PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_COLOR_TIMING
     codes = numpy.interp(ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=linear, dst=timing), plane[0, :, :3]), *numpy.transpose(lifted)).astype(numpy.float32)
@@ -374,12 +368,10 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
     assert float(out[probes.index(anchor)]) == pytest.approx(expected, abs=3e-3)
 
 
-def test_tone_curve_refuses_a_scene_white_measured_in_a_black_picture(
-    extension: Extension, build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage]
-) -> None:
+def test_tone_curve_refuses_a_scene_white_measured_in_a_black_picture(extension: Extension, prepare_effect: EffectPreparation) -> None:
     """A picture without light has no scene white to measure."""
-    stage = build_stage(numpy.zeros((4, 4, 4), dtype=numpy.float32), {"curve": "Logarithmic", "measure_white": True}, None)
-    refused(extension.module("rasm.compositing.effects.color.tone").ToneCurve().prepared(stage), extension.vendored(Reason).OUTSIDE)
+    black = numpy.zeros((4, 4, 4), dtype=numpy.float32)
+    refused(prepare_effect(extension.module("rasm.compositing.effects.color.tone").tone_curve, black, {"curve": "Logarithmic", "measure_white": True}, None), extension.vendored(Reason).OUTSIDE)
 
 
 def test_piecewise_power_preserves_monotonic_tones(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
@@ -390,7 +382,7 @@ def test_piecewise_power_preserves_monotonic_tones(extension: Extension, place_e
 
 
 def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt2390_eetf(
-    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Placing `ViewTransform` unforms scene `view_settings` to the display's data view and restores it on removal; `HDRPeakMapping` preserves below-knee PQ codes and rolls off highlights."""
     display_mod = extension.module("rasm.compositing.effects.color.display")
@@ -406,7 +398,7 @@ def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt23
     assert view.exposure == 0.0
     assert settled(display_mod.formed_view(addon, camera_scene)).is_some()
 
-    settled(offered.removed(addon, camera_scene, entry.name))
+    settled(place_effect.on(camera_scene).remove(entry.name))
     assert view.view_transform == prior_view
     assert view.exposure == pytest.approx(1.25, abs=1e-5)
     view.exposure = prior_exposure

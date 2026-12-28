@@ -100,17 +100,17 @@ public closed record Interaction {
 
         internal Option<Bound<Seq<Key>>> Reordering => Order.Filter(order => Ordered && order.Settable);
 
-        private AccessRole Composite
+        private AccessibilityRole Composite
             => Current switch {
-                Selection.One => AccessRole.RadioGroup,
-                Selection.Many => AccessRole.List,
+                Selection.One => AccessibilityRole.RadioGroup,
+                Selection.Many => AccessibilityRole.List,
             };
 
         [Description("Draws the items in a container of the caller's, which marks each with the function it gets")]
         public View Drawn(Func<Func<View, Key, View>, View> content) {
             Func<View, Key, View> mark = Marks(StyleRole.ListRow);
             View held = content((node, key) => Members.Value.Contains(key) ? mark(node, key) : mark(node, key).WithState(StyleState.Disabled));
-            return held with { Behavior = held.Behavior with { Interaction = this }, Spoken = held.Spoken.Combine(Accessible.Derived with { Role = Composite }) };
+            return held with { Behavior = held.Behavior with { Interaction = this }, Accessibility = held.Accessibility.Combine(new() { Role = Composite }) };
         }
 
         [Description("Draws the items in a list that builds only those in sight")]
@@ -118,13 +118,13 @@ public closed record Interaction {
             Func<View, Key, View> mark = Marks(None);
             return new View.List(axis, Keys, key => mark(element(key), key)) {
                 Behavior = Behavior.None with { Interaction = this },
-                Spoken = Accessible.Derived with { Role = Composite },
+                Accessibility = new() { Role = Composite },
             };
         }
 
         private Func<View, Key, View> Marks(Option<StyleRole> row) {
             HashSet<Key> selected = toHashSet(Current.Ordered);
-            AccessRole role = Composite.Owns.IfNone(AccessRole.Radio);
+            AccessibilityRole role = Composite.Owns.IfNone(AccessibilityRole.Radio);
             return (node, key) => node with {
                 Key = key,
                 Style = node.Style with {
@@ -133,7 +133,7 @@ public closed record Interaction {
                         .Union(selected.Contains(key) ? [StyleState.Chosen] : [])
                         .Union(Highlighted.Contains(key) ? [StyleState.Highlighted] : []),
                 },
-                Spoken = node.Spoken.Combine(Accessible.Derived with { Role = role }),
+                Accessibility = node.Accessibility.Combine(new() { Role = role }),
             };
         }
     }
@@ -196,12 +196,10 @@ public closed record Interaction {
                         Role = face.Style.Role | Some(StyleRole.Handle),
                         States = selected.Contains(grip.Key) ? face.Style.States.TryAdd(StyleState.Chosen) : face.Style.States,
                     },
-                    Spoken = face.Spoken.Combine(Accessible.Derived with {
-                        Role = track.IsSome ? AccessRole.Slider : AccessRole.Handle,
+                    Accessibility = face.Accessibility.Combine(new() {
+                        Role = track.IsSome ? AccessibilityRole.Slider : AccessibilityRole.Handle,
                         Label = Value.Name,
                         Help = Value.Help,
-                        Value = track.Map<AccessValue>(axis => new AccessValue.Ranged(axis.Axis, axis.Along.Of(grip.At))).IfNone(() => new AccessValue.Point(plane, grip.At)),
-                        Orientation = track.Map(static axis => axis.Along),
                     }),
                 };
             }
@@ -240,14 +238,14 @@ public closed record Interaction {
                     Button(StyleRole.Subtract, "Zoom.Out", Moved(static window => window.Stepped(1))),
                     Button(StyleRole.Revert, "Zoom.Reset", Window.Bind(_ => Plane.Restored) || Moved(static window => window.Reset))) {
                     Style = StyleRole.Hud,
-                    Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Label = words.Write(culture, "Zoom"), Orientation = PhysicalAxis.Horizontal },
+                    Accessibility = new() { Role = AccessibilityRole.Toolbar, Label = words.Write(culture, "Zoom"), Orientation = PhysicalAxis.Horizontal },
                 };
 
                 View Button(StyleRole glyph, string label, Option<IO<Unit>> run)
                     => new View.Layers(new View.Layers { Style = new(glyph) }) {
                         Style = new(StyleRole.Button) { States = run.IsSome ? [StyleState.Borderless] : [StyleState.Borderless, StyleState.Disabled] },
                         Behavior = Behavior.None with { Interaction = run.Map<Interaction>(static effect => new Press(_ => effect)) },
-                        Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = words.Write(culture, label) },
+                        Accessibility = new() { Role = AccessibilityRole.Button, Label = words.Write(culture, label) },
                     };
             });
 

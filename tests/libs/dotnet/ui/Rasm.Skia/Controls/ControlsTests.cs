@@ -34,10 +34,10 @@ public sealed class ControlsTests(RasterFixture ui) {
         Key active = items[2];
         Tabs tabs = new(items.Map(static key => new Destination(key, new Item<Key>(key.Identifier))), new Bound<Key>(new Key.Named("tabs"), "Tabs", Some(active), static _ => unitIO));
 
-        Seq<AccessibilityNode> shown = ui.Open(tabs, new SKSize(90f, 80f)).Spoken[RasterFixture.Pane].Flattened;
+        Seq<AccessibilityNode> shown = ui.Open(tabs, new SKSize(90f, 80f)).Accessibility[RasterFixture.Pane].Flattened;
         Assert.Contains(shown, node => Shows(node, active));
         Assert.True(items.Exists(item => !shown.Exists(node => Shows(node, item))));
-        Assert.Contains(shown, static node => node.Role == AccessRole.PopUpButton);
+        Assert.Contains(shown, static node => node.Role == AccessibilityRole.PopUpButton);
     }
 
     [Fact]
@@ -52,8 +52,8 @@ public sealed class ControlsTests(RasterFixture ui) {
             Valid = key => key == first ? Fault.Of(SkiaReason.Missing, first) : unit,
         };
         Mount shown = ui.Open(flow, new SKSize(360f, 180f));
-        AccessibilityNode done = Assert.Single(shown.Spoken[RasterFixture.Pane].Flattened,
-            static node => node.Role == AccessRole.Button && node.Phase.Has(StyleState.Primary));
+        AccessibilityNode done = Assert.Single(shown.Accessibility[RasterFixture.Pane].Flattened,
+            static node => node.Role == AccessibilityRole.Button && node.Phase.Has(StyleState.Primary));
 
         _ = Dispatch(shown, (new InputEvent.Perform(InputAction.Confirm, new EventTarget.Element(done.Key)), 1, None));
 

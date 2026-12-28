@@ -69,7 +69,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                 .IfNone(geometry.LineHeight + geometry.Padding)),
             Anchor = Selection.Of(Chosen).Lead,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.List },
+            Accessibility = new() { Role = AccessibilityRole.List },
         };
         return new Flex(PhysicalAxis.Vertical,
             Bar(culture, rows.Counts).ToSeq().Add((rows.Keys.IsEmpty ? Query.Unfound(culture) : None)
@@ -89,11 +89,11 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                 new Text(asked.Marked(field.Key, culture)) { Role = TypeRole.Note },
                 new Text(asked.Marked(field.Value, culture)) { Role = TypeRole.Code }) { Style = StyleRole.Chip })
             + (run.Count > 1 ? Seq(CommandAppearance.Badge(culture.Figure(run.Count)) with {
-                Spoken = Accessible.Derived with { Label = Readout.Words.Write(culture, "Log.Repeated", ("count", run.Count)) },
+                Accessibility = new() { Label = Readout.Words.Write(culture, "Log.Repeated", ("count", run.Count)) },
             }) : [])) {
             Style = ElementStyle.None with { States = signal },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.ListItem, Label = run.Entry.Message },
+            Accessibility = new() { Role = AccessibilityRole.ListItem, Label = run.Entry.Message },
         };
     }
 
@@ -117,7 +117,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         return entries.IsEmpty ? None : Some<View>(new Flex(PhysicalAxis.Horizontal, entries) {
             Style = StyleRole.Toolbar,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.Toolbar },
+            Accessibility = new() { Role = AccessibilityRole.Toolbar },
         });
     }
 

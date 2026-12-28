@@ -14,8 +14,7 @@ import PyOpenColorIO
 import scipy
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.emission import Coloring, Incandescence, OptionalEmission, Spectrum, spectrum, SpectrumKind
 from rasm.compositing.operations.motion import Clock, origin, rate, Shutter
 from rasm.compositing.operations.procedural import drawn, Perlin, TextureBasis, Voronoi
@@ -37,6 +36,7 @@ from rasm.rasters.sampling.noise import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -317,7 +317,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
     # --- [RENDERING]
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:

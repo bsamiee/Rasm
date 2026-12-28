@@ -116,7 +116,7 @@ internal static class MaterialBar {
             Gap = Gap.Inner,
             BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(Width(session, theme))), Sizing.Content),
             Style = StudioTheme.Bar,
-            Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Label = "Material Studio", Orientation = PhysicalAxis.Horizontal },
+            Accessibility = new() { Role = AccessibilityRole.Toolbar, Label = "Material Studio", Orientation = PhysicalAxis.Horizontal },
         });
     }
 
@@ -132,7 +132,7 @@ internal static class MaterialBar {
             BoxSizing = new BoxSizing(width, Sizing.Content),
             Style = StyleRole.Button,
             Behavior = Behavior.None with { Help = Some<View>(new View.Text(title) { Role = TypeRole.Note }) },
-            Spoken = Accessible.Derived with { Role = AccessRole.MenuButton, Label = string.Join(", ", Seq(title, note).Filter(static part => part.Length > 0)), Help = row.Help },
+            Accessibility = new() { Role = AccessibilityRole.MenuButton, Label = string.Join(", ", Seq(title, note).Filter(static part => part.Length > 0)), Help = row.Help },
         };
 
     private static Seq<Row<StudioState>> Offered(Command<StudioState> offer, Snapshot<StudioState> snapshot)

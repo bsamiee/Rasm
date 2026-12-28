@@ -80,7 +80,7 @@ def draw_run(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpySt
 
 _render_members: Final = bpy.types.RenderSettings.bl_rna.properties
 sets: Final = RenderSet(
-    capture=EffectSetups(effects=effect_chain.rows, tile=Some(effect_chain.tiles.icon)),
+    capture=EffectSetups(catalog=effect_chain.catalog, tile=Some(effect_chain.tiles.icon)),
     categories=(
         Category(
             key="sampling",

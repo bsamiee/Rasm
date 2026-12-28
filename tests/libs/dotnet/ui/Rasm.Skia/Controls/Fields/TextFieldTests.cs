@@ -45,12 +45,12 @@ public sealed class TextFieldTests(RasterFixture ui) {
         Assert.All([state, state with { Locked = [password.Key] }], held => {
             TextField entry = Assert.IsType<TextField>(Form.Control(field, held));
             Assert.True(entry.Behavior.Lift.IsNone);
-            Assert.True(entry.Spoken.Value.IsNone);
+            Assert.True(entry.Accessibility.Value.IsNone);
             View drawn = entry.Build(ui.Context);
             Assert.True(drawn.Behavior.Lift.IsNone);
             Assert.True(drawn.Style.Rules.Styles[StyleRole.Field].Face.Replacement.IsSome);
-            Assert.DoesNotContain(ui.Open(entry, new SKSize(240f, 80f)).Spoken[Pane].Flattened,
-                static node => node.Spoken.Label == Some(Secret) || node.Spoken.Value.IsSome);
+            Assert.DoesNotContain(ui.Open(entry, new SKSize(240f, 80f)).Accessibility[Pane].Flattened,
+                static node => node.Properties.Label == Some(Secret) || node.Properties.Value.IsSome);
         });
     }
 
@@ -71,7 +71,8 @@ public sealed class TextFieldTests(RasterFixture ui) {
     public void ACollapsedSearchOpensWhereItIsPressedAndClosesOnceItIsLeftEmpty() {
         TextField search = new(new Bound<string>(new Key.Named("find"), "Find", Some(""), static _ => unitIO) { Settable = true }) { Kind = ControlKind.Search, Collapses = true };
         SKSize size = new(240f, 40f);
-        float Width(Mount mount) => Assert.Single(mount.Advance(NodaTime.Duration.FromSeconds(1)).Next.Spoken[Pane].Flattened, static node => node.Role == AccessRole.TextBox).Frame.Width;
+        float Width(Mount mount) => Assert.Single(mount.Advance(NodaTime.Duration.FromSeconds(1)).Next.Accessibility[Pane].Flattened,
+            static node => node.Role == AccessibilityRole.TextBox).Frame.Width;
         Mount closed = ui.Open(search, size);
         SKPoint magnifier = new(6f, ui.Solved.Control / 2f);
         Mount opened = Dispatch(closed, (Pointer(EditPhase.Begin, magnifier), 10, None), (Pointer(EditPhase.Commit, magnifier), 20, None));

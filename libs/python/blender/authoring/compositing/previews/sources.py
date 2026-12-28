@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.compositing.effects.records import EffectScale
+from rasm.compositing.effects.declaration import EffectScale
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.rasters.color.viewing import converted_image
 from rasm.rasters.files.images import ImageFile

@@ -57,9 +57,9 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
         };
         Seq<string> names = Compared.Map(static compared => compared.Pictures.Choose(static picture => picture.Name)).IfNone([]) + Caption.ToSeq();
         return content with {
-            Spoken = content.Spoken with {
-                Role = content.Spoken.Role || Some(AccessRole.Image),
-                Label = names.IsEmpty ? content.Spoken.Label : context.Format.Listed(names),
+            Accessibility = content.Accessibility with {
+                Role = content.Accessibility.Role || Some(AccessibilityRole.Image),
+                Label = names.IsEmpty ? content.Accessibility.Label : context.Format.Listed(names),
             },
         };
     }

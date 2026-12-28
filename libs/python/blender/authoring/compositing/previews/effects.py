@@ -18,7 +18,7 @@ from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.theme import Metrics
-from rasm.compositing.effects.records import EffectScale
+from rasm.compositing.effects.declaration import EffectScale
 from rasm.compositing.operations.motion import rate
 from rasm.compositing.previews.rendering import Tiled, TilePlan, TileRenderer, TileState
 from rasm.compositing.previews.sources import effect_preview, EffectPreview, prepare_proxy, Proxy

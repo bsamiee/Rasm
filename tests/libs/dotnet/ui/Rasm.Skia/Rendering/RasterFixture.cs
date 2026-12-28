@@ -41,7 +41,7 @@ public sealed class RasterFixture : IDisposable {
 
     internal static T Latest<T>(Atom<Seq<Edit<T>>> events, T initial) where T : notnull => events.Value.Rev().Choose(static edit => edit.Value).Head.IfNone(initial);
 
-    internal static SKRect Framed(Mount mount, Key key) => Assert.Single(mount.Spoken[Pane].Flattened, node => node.Key is Key.Path { Segments: var path } && path.Last == Some(key)).Frame;
+    internal static SKRect Framed(Mount mount, Key key) => Assert.Single(mount.Accessibility[Pane].Flattened, node => node.Key is Key.Path { Segments: var path } && path.Last == Some(key)).Frame;
 
     internal static Sizing.Fixed Fixed(float points) => new(new StyleLength(points));
 

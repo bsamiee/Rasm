@@ -25,11 +25,10 @@ from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color.baking import ColorChain, LutExport
-from rasm.compositing.effects.color.colorspace import LUT, lut
+from rasm.compositing.effects.color.colorspace import LUT
 from rasm.compositing.effects.color.display import current_view, displays, encoding, reformed, view_transform, ViewTransform
+from rasm.compositing.effects.declaration import Entry
 from rasm.compositing.effects.film.stocks import FilmStock, STOCKS
-from rasm.compositing.effects.presets import Valued
-from rasm.compositing.effects.records import Entry
 from rasm.compositing.looks import LookFiles, SceneLook
 from rasm.compositing.panels.tone_response import ToneResponse
 from rasm.datablocks.ids.references import IdReference
@@ -112,7 +111,7 @@ def _offered_looks(addon: Addon, owner: BpyStruct, _context: bpy.types.Context |
         holder = _look_holder(addon, scene)
         view = current_view(addon, scene).default_with(lambda _: display_view(holder))
         return tuple(
-            (name, label, description, effect_chain.tiles.icon(addon, scene, item_key(LOOKS.key, name), Valued(Entry(ViewTransform(display_view=_with_look(name, view))))).default_value(0), number)
+            (name, label, description, effect_chain.tiles.icon(addon, scene, item_key(LOOKS.key, name), Entry(ViewTransform(display_view=_with_look(name, view)))).default_value(0), number)
             for name, label, description, _, number in _look_choices(holder.view_settings)
         )
 
@@ -135,7 +134,7 @@ def apply_film_stock(call: Call[FilmStockChoice]) -> Outcome[OperatorResult]:
     chosen = call.properties.stock
 
     def applied(scene: bpy.types.Scene, record: FilmStock) -> Outcome[OperatorResult]:
-        return effect_chain.rows.assigned(call.addon, scene, record).map(lambda _: Finished(reports=(("INFO", f"Developed on {chosen}"),)))
+        return effect_chain.commands.on(call.addon, scene).place(Entry(record)).map(lambda _: Finished(reports=(("INFO", f"Developed on {chosen}"),)))
 
     return combined(context_member(call.context, bpy.types.Scene), FilmStock.of(STOCKS[chosen])).bind(applied)
 
@@ -159,11 +158,12 @@ def open_look(call: Call) -> Outcome[OperatorResult]:
 
     def opened(look: SceneLook | None) -> Outcome[OperatorResult]:
         if look is None:
-            placed = context_member(call.context, bpy.types.Scene).bind(lambda scene: effect_chain.rows.placed(call.addon, scene, lut, Entry(LUT(file=str(path)))))
-            return placed.map(lambda entry: Finished(reports=(("INFO", f"Added {entry.name}, as {path.name} holds a table alone"),)))
-        return look_files.give(call.addon, call.context, look).map(lambda differs: Finished(reports=(("INFO", f"Look {path.stem}"),), skipped=differs))
+            placed = context_member(call.context, bpy.types.Scene).bind(lambda scene: effect_chain.commands.on(call.addon, scene).place(Entry(LUT(file=str(path)))))
+            return placed.map(lambda held: Finished(reports=(("INFO", f"Added {held.owner.name}, as {path.name} holds a table alone"),)))
+        given = context_member(call.context, bpy.types.Scene).bind(lambda scene: look_files.give(call.addon, scene, look))
+        return given.map(lambda _: Finished(reports=(("INFO", f"Look {path.stem}"),)))
 
-    return look_files.read(call.addon, path).bind(opened)
+    return look_files.read(path).bind(opened)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -174,7 +174,7 @@ film_install: Final = ConfigCommands(
 film_controls: Final = Layout.row(*(Button(OperatorCall(apply_film_stock, {"stock": name}), text=name) for name in STOCKS), align=True)
 LOOKS: Final = Attachment(key="looks", form=FormationLook, owner=bpy.types.Scene, callbacks=_look_callbacks)
 look_files: Final = LookFiles(chain=effect_chain)
-colors: Final = ColorChain(rows=effect_chain.rows, forming=view_transform, preview=effect_chain.tiles.preview)
+colors: Final = ColorChain(catalog=effect_chain.catalog, forming=view_transform, preview=effect_chain.tiles.preview)
 lut_export: Final = LutExport(chain=colors, viewed=TONE_KINDS)
 tone_response: Final = ToneResponse(chain=msgspec.structs.replace(colors, kinds=TONE_KINDS | {view_transform.kind}), encoding=encoding)
 declarations: Final = (

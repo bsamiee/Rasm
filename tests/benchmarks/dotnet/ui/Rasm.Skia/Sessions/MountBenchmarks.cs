@@ -30,8 +30,8 @@ public class MountBenchmarks : IDisposable {
             Seq<SKRect> damage = toSeq(output.Damaged.Values).Bind(static damage => damage.Areas).Strict();
             Option<SKRect> affected = damage.Head.Map(first => damage.Tail.Fold(first, SKRect.Union));
             bool intact = affected.Exists(static union => !union.IsEmpty && union.Height < MountedPanel.Viewport.Height / 4f)
-                && MountedPanel.Row(next, 0u).Spoken.Label != MountedPanel.Row(start, 0u).Spoken.Label
-                && MountedPanel.Row(next, (uint)(Rows - 1)).Spoken.Label == MountedPanel.Row(start, (uint)(Rows - 1)).Spoken.Label;
+                && MountedPanel.Row(next, 0u).Properties.Label != MountedPanel.Row(start, 0u).Properties.Label
+                && MountedPanel.Row(next, (uint)(Rows - 1)).Properties.Label == MountedPanel.Row(start, (uint)(Rows - 1)).Properties.Label;
             DigestValidator.Require(nameof(Show), next.Panes.Count is 1 && intact);
             _expected = MountedPanel.LayoutDigest((next, output));
         } catch {

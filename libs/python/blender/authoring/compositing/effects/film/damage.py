@@ -10,9 +10,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.preparation.planes import PLANES, sampled_plane
@@ -30,6 +29,7 @@ from rasm.rasters.sampling.noise import Seed, stream, Stripes
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -212,7 +212,7 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
             .bind(lambda film: kept(self.gate, lambda part: averaged(partial(part.opened, namespace, extent, seed=seed)), precision).bind(partial(projected, film)))
         )
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 class LightLeak(CompositorRecord, frozen=True, kw_only=True):
@@ -246,7 +246,7 @@ class LightLeak(CompositorRecord, frozen=True, kw_only=True):
         light = falling * falling * (1.0 - (1.0 - density) * self.unevenness) * math("POWER", 2.0, self.intensity)
         return Ok(mix(1.0, inputs.color, vector_math("SCALE", self.color, light), blend="ADD"))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

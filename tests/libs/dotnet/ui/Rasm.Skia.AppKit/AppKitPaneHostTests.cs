@@ -170,15 +170,15 @@ public sealed class AppKitPaneHostTests {
             using AppKitPaneHost host = new(TimeProvider.System);
             Key button = new Key.Ordinal(2u);
             host.Cover([window.Covered(3u)]).Run();
-            AccessibilityNode first = new(button, AccessRole.Button, Accessible.Derived with { Label = "Start" }, [InputAction.Press], Styling.Phase.Of([]), SKRect.Create(12f, 18f, 64f, 24f), []);
-            PresentedPane shown = host.Pane(s_pane, PanePlane.Above, s_frame) with { Spoken = AccessibilityTree.Empty with { Roots = [first] } };
+            AccessibilityNode first = new(button, new() { Role = AccessibilityRole.Button, Label = "Start" }, [InputAction.Press], Styling.Phase.Of([]), SKRect.Create(12f, 18f, 64f, 24f), []);
+            PresentedPane shown = host.Pane(s_pane, PanePlane.Above, s_frame) with { Accessibility = AccessibilityTree.Empty with { Roots = [first] } };
             host.Present(shown);
             NSView surface = Assert.Single(window.Panes);
             NSAccessibilityElement focused = Assert.IsType<NSAccessibilityElement>(Assert.Single(surface.AccessibilityChildren ?? []), exactMatch: false);
             Atom<Seq<HostSignal.Received>> performed = Heard(host, static _ => true);
 
-            AccessibilityNode next = first with { Spoken = first.Spoken with { Label = "Resume" } };
-            host.Present(shown with { Spoken = AccessibilityTree.Empty with { Roots = [next] } });
+            AccessibilityNode next = first with { Properties = first.Properties with { Label = "Resume" } };
+            host.Present(shown with { Accessibility = AccessibilityTree.Empty with { Roots = [next] } });
             NSAccessibilityElement current = Assert.IsType<NSAccessibilityElement>(Assert.Single(surface.AccessibilityChildren ?? []), exactMatch: false);
 
             Assert.Same(focused, current);
@@ -199,12 +199,12 @@ public sealed class AppKitPaneHostTests {
             using AppKitPaneHost host = new(TimeProvider.System);
             Key caption = new Key.Ordinal(2u);
             host.Cover([window.Covered(3u)]).Run();
-            AccessibilityNode label = new(caption, AccessRole.Text, Accessible.Derived with { Value = Some<AccessValue>(new AccessValue.Text("Width")) }, [],
+            AccessibilityNode label = new(caption, new() { Role = AccessibilityRole.Text, Value = "Width" }, [],
                 Styling.Phase.Of([]), SKRect.Create(12f, 18f, 64f, 20f), []);
-            AccessibilityNode field = new(new Key.Ordinal(4u), AccessRole.TextBox, Accessible.Derived with { LabelledBy = caption }, [],
+            AccessibilityNode field = new(new Key.Ordinal(4u), new() { Role = AccessibilityRole.TextBox, LabelledBy = caption }, [],
                 Styling.Phase.Of([]), SKRect.Create(84f, 18f, 120f, 20f), []);
 
-            host.Present(host.Pane(s_pane, PanePlane.Above, s_frame) with { Spoken = AccessibilityTree.Empty with { Roots = [label, field] } });
+            host.Present(host.Pane(s_pane, PanePlane.Above, s_frame) with { Accessibility = AccessibilityTree.Empty with { Roots = [label, field] } });
 
             (NSAccessibilityElement Caption, NSAccessibilityElement Field) spoken = Assert.Single(window.Panes).AccessibilityChildren switch {
                 [NSAccessibilityElement titling, NSAccessibilityElement titled] => (titling, titled),

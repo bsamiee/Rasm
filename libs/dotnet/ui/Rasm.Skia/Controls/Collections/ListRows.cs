@@ -30,7 +30,7 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
         Option<View> addition = Collection.Addition(culture);
         View content = choose.Drawn(List.RowHeight.Stretches ? Shared : Windowed) with {
             Behavior = Collection.Transfers(Rows, choose),
-            Spoken = Collection.CollectionSpeech(choose, Collection.Hierarchical ? AccessRole.Tree : AccessRole.List, PhysicalAxis.Vertical),
+            Accessibility = Collection.CollectionSpeech(choose, Collection.Hierarchical ? AccessibilityRole.Tree : AccessibilityRole.List, PhysicalAxis.Vertical),
         };
         View scroll = new View.Scroll(PhysicalAxis.Vertical, content) {
             KeepsEnd = Collection.Follows,
@@ -106,12 +106,11 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
             BoxSizing = new BoxSizing(Sizing.Fill, List.RowHeight) { Sticks = row.Disclosure.Expanded.Map(static _ => PhysicalAxis.Vertical) },
             Style = ElementStyle.None with { States = item.Marks },
             Behavior = Behavior.None with { Menu = item.Menu },
-            Spoken = Accessible.Derived with {
-                Role = hierarchical ? AccessRole.TreeItem : AccessRole.ListItem,
+            Accessibility = row.Placed(hierarchical, Collection.Selected.Contains(row.Key)) with {
+                Role = hierarchical ? AccessibilityRole.TreeItem : AccessibilityRole.ListItem,
                 Label = item.Face.Name,
                 Help = row.Item.Match.Map(match => match.Said(culture)),
                 Expanded = disclosure.Expanded,
-                Collection = row.Access(hierarchical, Collection.Selected.Contains(row.Key)),
             },
         };
     }

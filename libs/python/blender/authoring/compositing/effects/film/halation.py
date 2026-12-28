@@ -7,9 +7,8 @@ import bpy
 from expression import Ok
 import msgspec
 
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.filters import blurred, Highlights
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math

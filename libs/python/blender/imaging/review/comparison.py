@@ -31,10 +31,9 @@ from rasm.addons.screens.image_editor import image_editors, image_rect, image_sh
 from rasm.addons.screens.quads import HANDLE_SCALE
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.theme import display_color, hdr_active, Metrics
-from rasm.compositing.effects.inputs import entered, entry_value, snapshot
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import EffectScale
-from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
+from rasm.compositing.effects.declaration import CompositorEffect, EffectScale
+from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.previews.effects import EffectTiles
 from rasm.compositing.previews.rendering import Tiled, TileEdit
 from rasm.datablocks.rna.conditions import Condition
@@ -273,15 +272,19 @@ class Parameter(msgspec.Struct, frozen=True):
 class Stepped(msgspec.Struct, frozen=True, kw_only=True):
     """Active entry with the control its test strip steps and the value it holds."""
 
-    entry: bpy.types.SceneCompositorEffect
-    effect: CompositorEffect
+    placed: PlacedEffect
     socket: Socket
     current: int | float
 
     @property
+    def effect(self) -> CompositorEffect:
+        """Kind of the active effect."""
+        return self.placed.effect
+
+    @property
     def parameter(self) -> Parameter:
         """Identity of the stepped input."""
-        return Parameter(self.entry.as_pointer(), self.entry.name, self.effect.kind, self.socket.key)
+        return Parameter(self.placed.owner.as_pointer(), self.placed.owner.name, self.effect.kind, self.socket.key)
 
     @property
     def domain(self) -> tuple[float, float]:
@@ -324,7 +327,7 @@ class Comparable(Condition, frozen=True, kw_only=True, eq=False):
 class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Compares a finished render under each of `looks` and under steps of the active effect's main control."""
 
-    rows: SceneEffects
+    catalog: EffectCatalog
     tiles: EffectTiles
     looks: Mapping[str, Tiled]
     apply: Callable[[Addon, bpy.types.Context, str], Outcome[None]]
@@ -367,19 +370,19 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
         if entry is None:
             return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member="active effect"))
 
-        def read(effect: CompositorEffect) -> Outcome[Stepped]:
-            socket = next((item for item in effect.interface.socket_items("INPUT") if item.key == effect.main), None)
+        def read(placed: PlacedEffect) -> Outcome[Stepped]:
+            socket = next((item for item in placed.effect.interface.socket_items("INPUT") if item.key == placed.effect.main), None)
             if socket is None:
-                return Error(Fault.of(Reason.ABSENT, effect.title, member="main control"))
-            match entry_value(addon, entry, socket):
+                return Error(Fault.of(Reason.ABSENT, placed.effect.title, member="main control"))
+            match placed.values().map(lambda held: held.get(socket.key)):
                 case Ok((int() | float()) as number) if not isinstance(number, bool):
-                    return Ok(Stepped(entry=entry, effect=effect, socket=socket, current=number))
+                    return Ok(Stepped(placed=placed, socket=socket, current=number))
                 case Error(faults):
                     return Error(faults)
                 case _:
                     return Error(Fault.of(Reason.OUTSIDE, entry.name, member=socket.key))
 
-        return self.rows.row(addon, entry).to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active effect")).bind(read)
+        return SceneEffects(scene, self.catalog, addon.manifest.id).find(entry.name).bind(read)
 
     def _steps(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[tuple[Parameter, int | float]], ...]]:
         def candidates(held: Stepped, strip: TestStrip) -> tuple[Candidate[tuple[Parameter, int | float]], ...]:
@@ -388,7 +391,7 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
                 Candidate(
                     key=(parameter, value),
                     label=f"{held.socket.title} {value:.4g}" + (" · Current" if math.isclose(value, held.current, rel_tol=1e-6, abs_tol=1e-6) else ""),
-                    record=TileEdit(name=parameter.name, values=snapshot({parameter.socket: value})),
+                    record=TileEdit(name=parameter.name, values={parameter.socket: value}),
                     scale=held.effect.scale,
                 )
                 for value in held.candidates(strip.count, strip.spread)
@@ -401,9 +404,9 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
 
         def applied(held: Stepped) -> Outcome[None]:
             return (
-                entered(addon, held.entry, {held.socket.key: value}).map(lambda _: None)
+                held.placed.enter({held.socket.key: value}).map(lambda _: None)
                 if held.parameter == parameter
-                else Error(Fault.of(Reason.UNMET, held.entry.name, member="the effect that was compared"))
+                else Error(Fault.of(Reason.UNMET, held.placed.owner.name, member="the effect that was compared"))
             )
 
         return context_member(context, bpy.types.Scene).bind(partial(self.stepped, addon)).bind(applied)

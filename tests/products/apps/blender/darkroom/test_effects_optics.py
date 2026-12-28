@@ -1,7 +1,6 @@
 """Darkroom optics and their rendered effects."""
 
 import bpy
-from expression import NOTHING, Some
 from msgspec.structs import replace
 import numpy
 from numpy.typing import NDArray
@@ -13,9 +12,6 @@ from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
-from rasm.compositing.effects.inputs import entered
-from rasm.compositing.effects.records import Entry
-from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.emission import Tint
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
@@ -29,9 +25,7 @@ from rasm.testing.outcomes import refused, settled
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gain(
-    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
-) -> None:
+def test_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gain(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """Denoise removes a lone bright pixel and holds Cycles' own denoiser off. Sharpen raises an edge, less so under a later exposure gain."""
     detail_mod = extension.module("rasm.compositing.effects.filters.detail")
     exposure_mod = extension.module("rasm.compositing.effects.color.exposure")
@@ -46,7 +40,7 @@ def test_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gai
     assert float(cleaned[8, 8, 0]) < 1.0
     assert_pixels_close(cleaned[2, 2, :3], numpy.array((0.2, 0.2, 0.2), dtype=numpy.float32), rtol=0.0, atol=5e-2, label="denoise-uniform-region")
 
-    settled(offered.removed(addon, camera_scene, denoise_entry.name))
+    settled(place_effect.on(camera_scene).remove(denoise_entry.name))
     assert camera_scene.path_resolve("cycles.use_denoising") is True
 
     step = numpy.full((12, 12, 4), (0.1, 0.1, 0.1, 1.0), dtype=numpy.float32)
@@ -65,14 +59,13 @@ def test_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gai
     assert overshoot_gated < overshoot_open
 
 
-def test_aperture_diffraction_spreads_highlights_beyond_the_source(extension: Extension, addon: Addon, offered: SceneEffects, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
+def test_aperture_diffraction_spreads_highlights_beyond_the_source(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """Aperture diffraction adds light around a bright source and leaves a picture below the threshold as it is."""
     effect = extension.module("rasm.compositing.effects.camera.glare").aperture_diffraction
     frames = extension.module(Raster.__module__)
     raster = frames.Raster(bounds=frames.Rectangle(), shape=(32, 32))
     camera_scene.render.resolution_y, camera_scene.render.resolution_x = raster.shape
-    record = extension.vendored(Entry)(effect.record(pupil=replace(effect.record().pupil, core=0.1)))
-    entry = settled(offered.placed(addon, camera_scene, effect, record, rasters=Some((raster, raster))))
+    entry = place_effect(camera_scene, effect, record=effect.record(pupil=replace(effect.record().pupil, core=0.1)))
 
     plate = numpy.full((*raster.shape, 4), (0.0, 0.0, 0.0, 1.0), dtype=numpy.float32)
     plate[15, 12, :3] = (0.4, 0.3, 0.2)
@@ -119,7 +112,6 @@ def test_lens_effects_cover_camera_iris_distortion_aberration_and_vignette(
     extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
     """Defocus copies the camera's iris and refuses an f-stop of zero. Lens Distortion at zero and Chromatic Aberration of an even picture change nothing. Vignette darkens the corners and spares highlights."""
-    inputs = extension.module(entered.__module__)
     lens_mod = extension.module("rasm.compositing.effects.camera.lens")
 
     camera = camera_scene.camera
@@ -136,7 +128,7 @@ def test_lens_effects_cover_camera_iris_distortion_aberration_and_vignette(
 
     match_iris = lens_mod.defocus.registers[0].key
     assert settled(call_operator(addon.name(bpy.types.Operator, match_iris), {"name": defocus_entry.name})) == {"FINISHED"}
-    values = inputs.valued(settled(inputs.captured(addon, defocus_entry)))
+    values = settled(place_effect.held(defocus_entry).values())
     assert values["depth_of_field_f_stop"] == pytest.approx(4.0, abs=1e-5)
     assert values["iris_blades"] == 7
 
@@ -173,51 +165,41 @@ def test_lens_effects_cover_camera_iris_distortion_aberration_and_vignette(
     assert spared_corner > open_corner
 
 
-def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(
-    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
-) -> None:
+def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """Transform refuses crossed corner pins and perspective tilt on an orthographic camera."""
-    inputs = extension.module(entered.__module__)
-
     transform = extension.module("rasm.compositing.effects.warping.transform").transform
     transform_entry = place_effect(camera_scene, transform)
+    placed = place_effect.held(transform_entry)
 
     uniform = numpy.full((12, 16, 4), (0.2, 0.4, 0.6, 1.0), dtype=numpy.float32)
     uniform[4:7, 9:11, :3] = (0.7, 0.1, 0.3)
     assert_pixels_close(sampler((transform_entry,), uniform), uniform, rtol=0.0, atol=2e-3, label="transform-identity")
 
-    settled(
-        inputs.entered(
-            addon,
-            transform_entry,
-            {"corner_pin": True, "corner_pin_top_left": (0.0, 1.0), "corner_pin_top_right": (1.0, 0.0), "corner_pin_bottom_right": (1.0, 1.0), "corner_pin_bottom_left": (0.0, 0.0)},
-        )
-    )
-    refused(transform.checked(addon, camera_scene, Some(transform_entry)), extension.vendored(Reason).OUTSIDE)
+    settled(placed.enter({"corner_pin": True, "corner_pin_top_left": (0.0, 1.0), "corner_pin_top_right": (1.0, 0.0), "corner_pin_bottom_right": (1.0, 1.0), "corner_pin_bottom_left": (0.0, 0.0)}))
+    refused(placed.check(), extension.vendored(Reason).OUTSIDE)
 
-    settled(inputs.entered(addon, transform_entry, {"corner_pin": False, "perspective_heading": 0.25}))
+    settled(placed.enter({"corner_pin": False, "perspective_heading": 0.25}))
     camera = camera_scene.camera
     assert camera is not None
     cam_data = camera.data
     assert isinstance(cam_data, bpy.types.Camera)
     cam_data.type = "ORTHO"
-    refused(transform.checked(addon, camera_scene, Some(transform_entry)), extension.vendored(Reason).UNMET)
+    refused(placed.check(), extension.vendored(Reason).UNMET)
     cam_data.type = "PERSP"
-    settled(transform.checked(addon, camera_scene, Some(transform_entry)))
+    settled(placed.check())
 
 
 def test_flares_and_fog_refuse_invalid_sources_and_cameras_and_emit_nonnegative_light(
-    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
+    extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
     """A flare refuses an object source without an object, and a distant light through an orthographic camera. Fog refuses a panoramic camera and leaves what lies past its cutoff. Flare and fractal noise add light."""
-    inputs = extension.module(entered.__module__)
-
     flares_mod = extension.module("rasm.compositing.effects.camera.flares")
     fog = extension.module("rasm.compositing.effects.fog").fog
 
     flare_entry = place_effect(camera_scene, flares_mod.lens_flare)
-    settled(inputs.entered(addon, flare_entry, {"source_kind": "Object"}))
-    refused(flares_mod.lens_flare.checked(addon, camera_scene, Some(flare_entry)), extension.vendored(Reason).ABSENT)
+    placed = place_effect.held(flare_entry)
+    settled(placed.enter({"source_kind": "Object"}))
+    refused(placed.check(), extension.vendored(Reason).ABSENT)
 
     camera = camera_scene.camera
     assert camera is not None
@@ -226,15 +208,16 @@ def test_flares_and_fog_refuse_invalid_sources_and_cameras_and_emit_nonnegative_
     cam_data.type = "ORTHO"
     target = bpy.data.objects.new("SunDummy", None)
     camera_scene.collection.objects.link(target)
-    settled(inputs.entered(addon, flare_entry, {"source_object": target, "source_kind": "Sun"}))
-    refused(flares_mod.lens_flare.checked(addon, camera_scene, Some(flare_entry)), extension.vendored(Reason).UNMET)
+    settled(placed.enter({"source_object": target, "source_kind": "Sun"}))
+    refused(placed.check(), extension.vendored(Reason).UNMET)
 
+    beyond = place_effect(camera_scene, fog, values={"visibility": 1.0, "cutoff": True, "cutoff_distance": 0.0})
     cam_data.type = "PANO"
-    refused(fog.checked(addon, camera_scene, NOTHING), extension.vendored(Reason).UNMET)
+    refused(place_effect.held(beyond).check(), extension.vendored(Reason).UNMET)
     cam_data.type = "PERSP"
-    settled(fog.checked(addon, camera_scene, NOTHING))
+    settled(place_effect.held(beyond).check())
 
-    settled(inputs.entered(addon, flare_entry, {"source_kind": "Frame Position", "source_position": (0.5, 0.5)}))
+    settled(placed.enter({"source_kind": "Frame Position", "source_position": (0.5, 0.5)}))
     dark_plane = numpy.full((16, 16, 4), (0.05, 0.05, 0.05, 1.0), dtype=numpy.float32)
     flared = sampler((flare_entry,), dark_plane)
     assert float(flared[8, 8, 0]) > float(dark_plane[8, 8, 0])
@@ -244,7 +227,6 @@ def test_flares_and_fog_refuse_invalid_sources_and_cameras_and_emit_nonnegative_
     field_out = sampler((field_entry,), dark_plane)
     assert not numpy.allclose(field_out[..., :3], dark_plane[..., :3], atol=1e-4)
 
-    beyond = place_effect(camera_scene, fog, values={"visibility": 1.0, "cutoff": True, "cutoff_distance": 0.0})
     assert_pixels_close(sampler((beyond,), dark_plane), dark_plane, rtol=0.0, atol=1e-4, label="fog-past-cutoff")
 
 

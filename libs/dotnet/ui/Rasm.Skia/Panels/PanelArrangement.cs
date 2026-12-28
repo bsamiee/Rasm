@@ -31,7 +31,7 @@ internal sealed record EdgeHandle : View.Component {
         float turn = float.RadiansToDegrees(float.Atan2(toward.Y, toward.X)) + (collapsed ? 180f : 0f);
         return state == PanelState.Closed ? Empty : Buttons.Pressable([new Layers { Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(turn) } }],
             Panel.Settable ? Some<Interaction>(new Interaction.Press(_ => Panel.Write(EditPhase.Commit, collapsed ? PanelState.Docked : PanelState.Collapsed))) : None,
-            Accessible.Derived with { Label = Readout.Words.Write(context.Format.Culture, collapsed ? "Panel.Show" : "Panel.Hide"), Expanded = !collapsed },
+            new AccessibilityProperties { Label = Readout.Words.Write(context.Format.Culture, collapsed ? "Panel.Show" : "Panel.Hide"), Expanded = !collapsed },
             DisclosureState.Marks(collapsed, Panel.Settable), StyleRole.EdgeHandle) with { Key = Panel.Key };
     }
 }

@@ -18,14 +18,13 @@ from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane, use_cycles
 from rasm.compositing.color.baking import ColorChain
-from rasm.compositing.effects.records import Entry
-from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.operations.blending import BLEND, Blend, OPACITY
+from rasm.compositing.effects.declaration import Entry
+from rasm.compositing.operations.blending import Blend, BlendMask
+from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
 from rasm.image_data.color import display_view, working_space
-from rasm.nodes.interfaces.controls import item_key
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
@@ -89,10 +88,8 @@ def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(extensi
 
     assert settled(call_operator(addon.name(bpy.types.Operator, extension.module("looks.commands").apply_film_stock.key), {"stock": "Film Silver"})) == {"FINISHED"}
     film_mod = extension.module("rasm.compositing.effects.film.stocks")
-    film = film_mod.film_stock
-    film_entries = tuple(film.entries(addon, camera_scene))
-    assert len(film_entries) == 1
-    developed = settled(film.read(addon, film_entries[0])).record
+    (placed,) = place_effect.on(camera_scene).entries(film_mod.film_stock)
+    developed = settled(placed.read()).record
     assert developed.negative.density == pytest.approx(film_mod.STOCKS["Film Silver"].negative.density)
 
     exposure = extension.module("rasm.compositing.effects.color.exposure")
@@ -107,17 +104,18 @@ def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(extensi
     assert (clamped[0], clamped[-1]) == pytest.approx((low, high))
 
 
-def test_color_chain_takes_the_effects_one_lut_can_hold(extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
+def test_color_chain_takes_the_effects_one_lut_can_hold(extension: Extension, addon: Addon, offered: EffectCommands, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """A chain takes each effect running in renders that colors pixels by themselves, at any opacity, says why others are left out, and ends in the scene's view unless an effect forms the picture."""
     exposure = extension.module("rasm.compositing.effects.color.exposure").exposure
     neutral = extension.module("rasm.compositing.effects.color.tone").neutral
     view_transform = extension.module("rasm.compositing.effects.color.display").view_transform
-    chain = extension.vendored(ColorChain)(rows=offered, forming=view_transform)
+    chain = extension.vendored(ColorChain)(catalog=offered.catalog, forming=view_transform)
 
     exposed = place_effect(camera_scene, exposure, values={"stops": 1.0})
     place_effect(camera_scene, exposure, values={"stops": 2.0}).enable_for_render = False
-    mixed = place_effect(camera_scene, exposure, values={"stops": 1.0, extension.vendored(item_key)(BLEND, OPACITY.key): 0.5})
-    masked = settled(offered.placed(addon, camera_scene, exposure, extension.vendored(Entry)(settled(exposure.seeded(camera_scene)), blend=extension.vendored(Blend)(masks=1))))
+    mixed = place_effect(camera_scene, exposure, values={"stops": 1.0, "blend_opacity": 0.5})
+    masks = extension.vendored(Blend)(masks=(extension.vendored(BlendMask)(),))
+    masked = settled(place_effect.on(camera_scene).place(extension.vendored(Entry)(exposure.record(), blend=masks))).owner
     local = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").local_exposure)
     toned = place_effect(camera_scene, neutral)
 
@@ -133,7 +131,7 @@ def test_color_chain_takes_the_effects_one_lut_can_hold(extension: Extension, ad
 
 @pytest.mark.usefixtures("sampler")
 def test_tone_response_charts_the_running_tone_mapper_and_is_asked_for_once(
-    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A screen that shows the chart asks for one of its scene, the same one until an effect changes, and none without a tone mapper or a scene-linear role."""
     neutral = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.tone").neutral)
@@ -158,7 +156,7 @@ def test_tone_response_charts_the_running_tone_mapper_and_is_asked_for_once(
     with monkeypatch.context() as raw:
         raw.setattr(PyOpenColorIO, "GetCurrentConfig", PyOpenColorIO.Config.CreateRaw)
         refused(response.requests(addon, bpy.context), extension.vendored(RasterReason).INVALID_SPACE)
-    settled(offered.removed(addon, camera_scene, neutral.name))
+    settled(place_effect.on(camera_scene).remove(neutral.name))
     assert settled(response.requests(addon, bpy.context)) == {}
 
 
@@ -173,7 +171,7 @@ def test_exported_correction_reads_back_as_the_values_of_its_effect(extension: E
 
 
 def test_saved_look_returns_every_effect_and_shows_other_programs_the_same_picture(
-    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config, tmp_path: Path
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config, tmp_path: Path
 ) -> None:
     """One file gives an emptied scene its effects back, and as a table takes scene light to the picture this scene shows. It names the grain it cannot hold."""
     look_files, path = extension.module("looks.commands").look_files, tmp_path / "dusk.clf"
@@ -191,9 +189,10 @@ def test_saved_look_returns_every_effect_and_shows_other_programs_the_same_pictu
     assert_pixels_close(table, shown, rtol=0.0, atol=1e-2, label="look-table")
 
     saved = settled(look_files.of(addon, camera_scene)).effects
-    for held in offered.owned(addon, camera_scene):
-        settled(offered.removed(addon, camera_scene, held.entry.name))
-    assert settled(look_files.give(addon, bpy.context, settled(look_files.read(addon, path)))) == ()
+    effects = place_effect.on(camera_scene)
+    for held in effects.entries():
+        settled(effects.remove(held.owner.name))
+    settled(look_files.give(addon, camera_scene, settled(look_files.read(path))))
     assert settled(look_files.of(addon, camera_scene)).effects == saved
 
 

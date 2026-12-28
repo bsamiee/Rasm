@@ -9,13 +9,13 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime.Serialization.SystemTextJson;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Thinktecture.Text.Json.Serialization;
 using UnitsNet.Serialization.SystemTextJson;
 using UnitsNet.Serialization.SystemTextJson.Value;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
 
@@ -145,16 +145,6 @@ file sealed class HashMapConverter<TKey, TValue> : JsonConverter<HashMap<TKey, T
         => JsonSerializer.Serialize<IReadOnlyDictionary<TKey, TValue>>(writer, value, options);
 }
 
-file sealed class UnicolourConverter : JsonConverter<Unicolour> {
-    public override Unicolour Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => JsonSerializer.Deserialize<double[]>(ref reader, options) is [var red, var green, var blue, var alpha]
-            ? new Unicolour(ColourSpace.RgbLinear, red, green, blue, alpha)
-            : throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
-
-    public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize<double[]>(writer, [.. value.ConvertToConfiguration(Configuration.Default).RgbLinear.Triplet.ToArray(), value.Alpha.A], options);
-}
-
 internal sealed class RowConverter : JsonConverterFactory {
     private sealed class Rows<TRows, TRow> : JsonConverter<TRows> where TRows : unmanaged where TRow : unmanaged {
         public override TRows Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
@@ -200,7 +190,7 @@ internal static class EffectChainJson {
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
             Converters = {
                 new ChainConverter(catalog), new OpenConverter(typeof(Varying<>), typeof(VaryingConverter<>)), new OpenConverter(typeof(HashMap<,>), typeof(HashMapConverter<,>)),
-                new UnicolourConverter(), new RowConverter(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
+                new UnicolourJson(), new RowConverter(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
                 new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()),
             },
         }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).WithCases().GetTypeInfo(typeof(EffectChain));

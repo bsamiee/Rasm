@@ -9,9 +9,8 @@ import bpy
 from expression import Ok, Some
 import msgspec
 
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import Border, folded, FrameSpace, shorter
 from rasm.compositing.operations.emission import OptionalEmission, SpectrumKind, Tint
 from rasm.compositing.operations.motion import Clock, hashed, Oscillation
@@ -48,6 +47,7 @@ from rasm.nodes.settings.curves import ColorRamp
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -469,7 +469,7 @@ class Shape(CompositorRecord, frozen=True, kw_only=True):
         }
         return drawn_area(inputs, Bounded.of(menu_switch(self.combination, cases)), fill=self.fill, outline=self.outline, glow=self.glow, edge=self.edge, invert=self.invert)
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 class Letterbox(CompositorRecord, frozen=True, kw_only=True):
@@ -496,7 +496,7 @@ class Letterbox(CompositorRecord, frozen=True, kw_only=True):
             inputs, box(frame.point - extent * 0.5, width - margin, height - margin, self.roundness), fill=self.fill, outline=self.outline, glow=self.glow, edge=self.edge, invert=self.invert
         )
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 class Lightning(CompositorRecord, frozen=True, kw_only=True):
@@ -546,7 +546,7 @@ class Lightning(CompositorRecord, frozen=True, kw_only=True):
         bolt = reduce(Bounded.nearer, map(fork, range(self.forks)), subdivided(start, end, combine_xyz(radius, radius), 0))
         return drawn_area(inputs, bolt, fill=self.fill, outline=self.outline, glow=self.glow, edge=self.edge, invert=self.invert)
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 class Gradient(CompositorRecord, frozen=True, kw_only=True):
@@ -560,7 +560,7 @@ class Gradient(CompositorRecord, frozen=True, kw_only=True):
         color, shown = self.fill.painted(inputs.space)
         return Ok(set_alpha(vector_math("SCALE", color, shown), shown))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

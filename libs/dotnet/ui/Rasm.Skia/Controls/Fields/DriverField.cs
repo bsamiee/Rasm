@@ -32,7 +32,7 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
             Gap = Gap.Row,
             Align = UnitPoint.Leading,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         }.Showing(Value);
     }
 
@@ -99,18 +99,17 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
             Gap = Gap.Row,
             Style = StyleRole.Field,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         }.Showing(Value);
     }
 
     private View Stopped(Response<T> response, Key key, Scale along, QuantityFormat format) {
         View marker = new Layers {
             Style = StyleRole.Stop,
-            Spoken = (Accessible.Derived with {
-                Role = AccessRole.Handle,
-                Value = response.Knots.At(key).Map<AccessValue>(knot => new AccessValue.Text(
-                    format.Listed([format.Write(along.Notation, knot.At), new Domain<T>.Any().Written(format, knot.Value)]))),
-            }).Describing(Value),
+            Accessibility = new AccessibilityProperties {
+                Role = AccessibilityRole.Handle,
+                Value = response.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), new Domain<T>.Any().Written(format, knot.Value)])),
+            }.Describing(Value),
         };
         return Value.Settable ? new Opening(marker, () => Editor(Value.Focused(
             held => held.Knots.At(key).Map(static knot => knot.Value),

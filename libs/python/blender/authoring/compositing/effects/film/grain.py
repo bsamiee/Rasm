@@ -12,9 +12,8 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.compositing.color.transforms import space_item
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.filters import tiled
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, origin
@@ -31,6 +30,7 @@ from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scor
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash, ContentHash
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -73,7 +73,7 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
     tones: Tones = Tones()
     clock: Clock = Clock(speed=24.0)
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:

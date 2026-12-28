@@ -208,7 +208,7 @@ public sealed class PlottingTests(RasterFixture ui) {
         }.Grown();
 
         Mount mounted = ui.Open(plot, new SKSize(400f, 280f));
-        SKRect[] lines = [.. mounted.Spoken[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessRole.Slider)
+        SKRect[] lines = [.. mounted.Accessibility[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Slider)
             .Map(static node => node.Frame).OrderBy(static frame => frame.MidX)];
         Assert.Equal(2, lines.Length);
         SKPoint from = new(lines[0].MidX, lines[0].MidY);

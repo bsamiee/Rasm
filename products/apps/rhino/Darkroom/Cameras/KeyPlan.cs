@@ -237,7 +237,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
                 + toSeq(cues).Filter(row => Room.View.CameraFrame.Exists(frame => Room.View.Entry == Some(frame.Entry) && frame.Frame == row.Value.Frame)).Map(static row => row.Key)),
             Described = (key, nearby) => (cues.Find(key).Bind(cue => Room.Chosen.Map(entry => Cue(entry, cue, nearby.Choose(peer => cues.Find(peer)).Strict())))
                 || located.Find(key).Map(camera => Inspection(camera, nearby.Choose(peer => located.Find(peer)).Strict(), snapshot.Units)))
-                .IfNone((Behavior.None, Accessible.Derived)),
+                .IfNone((Behavior.None, AccessibilityProperties.Empty)),
             North = Conversions.Present(interactive && snapshot.NorthUp, Wording.Write(LocalText.Culture, "Views.North")),
             Units = Conversions.Present(interactive, snapshot.Units),
             Corner = Conversions.Present(interactive && !snapshot.Cameras.IsEmpty, PanelLayout.Button(
@@ -249,16 +249,16 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
 
     private bool IsChosen(KeyPlanCamera camera) => camera.Entry.IsNone || Room.View.Entry == camera.Entry;
 
-    private (Behavior, Accessible) Cue(QueuedRender entry, KeyPlanCue cue, Seq<KeyPlanCue> nearby) {
+    private (Behavior, AccessibilityProperties) Cue(QueuedRender entry, KeyPlanCue cue, Seq<KeyPlanCue> nearby) {
         Func<Guid, int, string> label = CameraMotion.CueLabels(Room, entry);
         string caption = label(cue.Cue.View, cue.Frame);
         return (Behavior.None with {
             Interaction = Some<Interaction>(new Interaction.Press(_ => CameraGuides.Visit(Room, entry, cue, nearby, label))),
             Help = new Adaptive(_ => Note(caption)),
-        }, Accessible.Derived with { Role = AccessRole.Button, Label = caption });
+        }, new AccessibilityProperties { Role = AccessibilityRole.Button, Label = caption });
     }
 
-    private (Behavior, Accessible) Inspection(KeyPlanCamera camera, Seq<KeyPlanCamera> nearby, DocumentUnits units) {
+    private (Behavior, AccessibilityProperties) Inspection(KeyPlanCamera camera, Seq<KeyPlanCamera> nearby, DocumentUnits units) {
         Option<QueuedRender> entry = Queued(camera);
         Seq<(QueuedRender Entry, KeyPlanCamera Camera)> group = nearby.Choose(other => Queued(other).Map(queued => (Entry: queued, Camera: other))).Strict();
         string caption = Overlays.CameraName(Room, entry);
@@ -289,7 +289,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
                 new Text(label) { Role = TypeRole.Label }, .. Details(camera, units, context.Format).Map<View>(Note),
                 .. options.Choose(static option => option.Name).Map<View>(Note),
             ]) { Gap = Gap.Inner }),
-        }, Accessible.Derived with { Role = entry.IsSome ? AccessRole.Button : AccessRole.Image, Label = label });
+        }, new AccessibilityProperties { Role = entry.IsSome ? AccessibilityRole.Button : AccessibilityRole.Image, Label = label });
 
         Option<QueuedRender> Queued(KeyPlanCamera located) => located.Entry.Bind(id => Room.Queue.Entries.Find(queued => queued.Id == id));
 

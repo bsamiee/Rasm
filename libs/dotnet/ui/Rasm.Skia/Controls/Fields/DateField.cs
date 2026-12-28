@@ -196,10 +196,10 @@ file sealed record Clock<TDate>(
             }) {
                 Fine = fine,
                 Face = (_, _) => new View.Layers {
-                    Spoken = (Accessible.Derived with {
-                        Role = AccessRole.Slider,
-                        Value = bound.Value.Map<AccessValue>(held => new AccessValue.Text(Display(held))),
-                    }).Describing(bound),
+                    Accessibility = new AccessibilityProperties {
+                        Role = AccessibilityRole.Slider,
+                        Value = bound.Value.Map(Display),
+                    }.Describing(bound),
                 },
             }, entry).Stretched(PhysicalAxis.Horizontal).Showing(bound);
     }
@@ -242,9 +242,9 @@ file sealed record Clock<TDate>(
             (current, key) => byKey.Find(key).Bind(date => bounded(days.Set(date, current))))) { Picks = true };
         Seq<View> headers = weekdays.Map(offset => (View)new View.Text(culture.DateTimeFormat.GetAbbreviatedDayName((DayOfWeek)(((int)first + offset) % NodaConstants.DaysPerWeek))) {
             Role = TypeRole.Note,
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.GridCell,
-                Grid = new AccessGrid { RowIndex = 0, ColumnIndex = offset, IsHeader = true },
+            Accessibility = new() {
+                Role = AccessibilityRole.GridCell,
+                Grid = new AccessibilityGrid { RowIndex = 0, ColumnIndex = offset, IsHeader = true },
             },
         });
         View Cell(Func<View, Key, View> member, int row, int column, Key key, LocalDate date) {
@@ -257,10 +257,10 @@ file sealed record Clock<TDate>(
                         .Union(date.Month == shown.Month ? [] : [StyleState.Muted])
                         .Union(selectable ? [] : [StyleState.Disabled]),
                 },
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.GridCell,
+                Accessibility = new() {
+                    Role = AccessibilityRole.GridCell,
                     Label = culture.WithDigits(spokenPattern.Format(date)),
-                    Grid = new AccessGrid { RowIndex = row + 1, ColumnIndex = column },
+                    Grid = new AccessibilityGrid { RowIndex = row + 1, ColumnIndex = column },
                 },
             };
             return selectable ? member(cell, key) : cell;
@@ -270,10 +270,10 @@ file sealed record Clock<TDate>(
             headers.Cons(toSeq(Range(0, weeks)).Map(row => weekdays.Map(column => cells[row * NodaConstants.DaysPerWeek + column]
                 .Map(day => Cell(member, row, column, day.Key, day.Date)).IfNone(static () => new View.Layers()))))) {
             Key = new Key.Named(nameof(Days)).Under(bound.Key),
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Grid,
+            Accessibility = new() {
+                Role = AccessibilityRole.Grid,
                 Label = bound.Name,
-                Grid = new AccessGrid { RowCount = weeks + 1, ColumnCount = NodaConstants.DaysPerWeek },
+                Grid = new AccessibilityGrid { RowCount = weeks + 1, ColumnCount = NodaConstants.DaysPerWeek },
             },
         });
         return new(PhysicalAxis.Vertical,
@@ -344,7 +344,7 @@ file static class Clock {
         View chevron = FieldGrips.Chevron((sign < 0) != context.RightToLeft);
         return Buttons.Pressable([year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron],
             destination.Map<Interaction>(_ => new Interaction.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
-            Accessible.Derived with { Label = Readout.Words.Write(culture, key, ("period", destination.Map(describe).IfNone("none"))) }) with {
+            new AccessibilityProperties { Label = Readout.Words.Write(culture, key, ("period", destination.Map(describe).IfNone("none"))) }) with {
             Key = new Key.Named(key).Under(bound.Key),
         };
     }

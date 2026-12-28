@@ -29,7 +29,7 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
         Content<ImageSource> content = Shown.Map(Content.Arrived).IfNone(() => new Content<ImageSource>.Pending { Prior = Previous });
         return Presentation.Map(draw => draw(content)).IfNone(() => content.Current.Map(source => Backing.Behind(
             Registration.Place(source, Rules, content is Content<ImageSource>.Ready && Replaced ? s_fade : ImageRegistration.Cut).Grown()) with {
-            Spoken = Accessible.Derived with { Role = AccessRole.Image },
+            Accessibility = new() { Role = AccessibilityRole.Image },
         }).IfNone(() => Backing.Stated(content)));
     }
 
@@ -58,10 +58,11 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
             Opening opening => opening with { Owner = Filled(opening.Owner) },
             List list => list with { Element = key => Placed(list.Element(key)) },
             Scroll scroll => scroll with { Content = Placed(scroll.Content) },
+            Arranged arranged => arranged with { Views = arranged.Views.Map(Placed).Strict() },
             Fitted fitted => fitted with { First = Filled(fitted.First), Others = fitted.Others.Map(Filled).Strict() },
             Overflowing overflowing => overflowing with { Views = overflowing.Views.Map(Placed).Strict(), Rest = keys => Placed(overflowing.Rest(keys)) },
             Plotted plotted => plotted with { Views = plotted.Views.Map(pin => pin with { View = Placed(pin.View) }).Strict() },
-            Text or Glyph or Mark or Native or Component => view,
+            Text or Glyph or Mark or Native or Canvas or Component => view,
         };
     }
 }

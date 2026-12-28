@@ -46,7 +46,7 @@ public class CollectionViewBenchmarks : IDisposable {
             Mount start = panel.Mount.Show(Library(), NodaTime.Duration.Zero).ThrowIfFail().Next;
             _start = start;
             (Mount next, Dispatch output) = Shown();
-            DigestValidator.Require(nameof(Redrawn), next.Spoken[MountedPanel.Pane].Flattened.Count is > 8 and < 400);
+            DigestValidator.Require(nameof(Redrawn), next.Accessibility[MountedPanel.Pane].Flattened.Count is > 8 and < 400);
             _expected = MountedPanel.LayoutDigest((next, output));
         } catch {
             Dispose();

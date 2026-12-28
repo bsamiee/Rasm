@@ -182,10 +182,10 @@ public sealed record DocumentView(string Markdown) : View.Component {
                 QuoteBlock quote => Quoted(quote, None),
                 FooterBlock footer => Stacked(footer) with { Style = StyleRole.Quiet },
                 Figure or CustomContainer => Stacked((ContainerBlock)block) with { Style = StyleRole.Section },
-                DefinitionList definitions => new Flex(PhysicalAxis.Vertical, Children(definitions)) { Spoken = Accessible.Derived with { Role = AccessRole.List } },
-                DefinitionItem definition => Stacked(definition) with { Spoken = Accessible.Derived with { Role = AccessRole.ListItem } },
+                DefinitionList definitions => new Flex(PhysicalAxis.Vertical, Children(definitions)) { Accessibility = new() { Role = AccessibilityRole.List } },
+                DefinitionItem definition => Stacked(definition) with { Accessibility = new() { Role = AccessibilityRole.ListItem } },
                 ListBlock list => new Flex(PhysicalAxis.Vertical, toSeq(list.OfType<ListItemBlock>()).Map(item => ListRow(list, item))) {
-                    Spoken = Accessible.Derived with { Role = AccessRole.List },
+                    Accessibility = new() { Role = AccessibilityRole.List },
                 },
                 Table table => TableRows(table),
                 FootnoteGroup footnotes => new Flex(PhysicalAxis.Vertical, Divider(PhysicalAxis.Vertical), Stacked(footnotes)),
@@ -203,13 +203,13 @@ public sealed record DocumentView(string Markdown) : View.Component {
                from source in read(uri)
                select (View)new Flex(PhysicalAxis.Horizontal, new Image(source) {
                    Rules = s_picture,
-                   Spoken = Accessible.Derived with { Label = Optional(parsed.Leaves[block].Inline.Content).Filter(static text => text.Length > 0) },
+                   Accessibility = new() { Label = Optional(parsed.Leaves[block].Inline.Content).Filter(static text => text.Length > 0) },
                    Behavior = Behavior.None with { Help = Optional(image.Title).Filter(static title => title.Length > 0).Map<View>(static title => new Text(title)) },
                });
 
         Text Heading(HeadingBlock heading, Key key) {
             Text text = Rich(heading, key, type: heading.Level > 1 ? TypeRole.Heading : TypeRole.Title);
-            return text with { Spoken = text.Spoken with { Role = AccessRole.Heading, Collection = new AccessSet { Level = heading.Level } } };
+            return text with { Accessibility = text.Accessibility with { Role = AccessibilityRole.Heading, Level = heading.Level } };
         }
 
         Seq<View> Children(ContainerBlock container) => toSeq(container.AsEnumerable()).Map(Render);
@@ -226,7 +226,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
                 : [new Text(list.IsOrdered ? $"{culture.Figure(item.Order)}{list.OrderedDelimiter}" : "\u2022"), Stacked(item)]) {
                 Key = SourceKey(item),
                 Style = ElementStyle.None with { States = task.Exists(static done => done) ? [StyleState.Chosen] : [] },
-                Spoken = Accessible.Derived with { Role = task.IsSome ? AccessRole.CheckBox : AccessRole.ListItem },
+                Accessibility = new() { Role = task.IsSome ? AccessibilityRole.CheckBox : AccessibilityRole.ListItem },
             }.Stretched(PhysicalAxis.Horizontal);
         }
 
@@ -234,7 +234,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
             Option<string> language = block is FencedCodeBlock { Info: { Length: > 0 } info } ? Some(info) : None;
             return new(PhysicalAxis.Vertical, CodeText(block, Lines(block).Map(line => Tokens(language, line)).Intersperse([new Span("\n")]).Flatten().Strict(), key)) {
                 Style = StyleRole.Section,
-                Spoken = Accessible.Derived with { Help = language },
+                Accessibility = new() { Help = language },
             };
         }
 
@@ -270,12 +270,12 @@ public sealed record DocumentView(string Markdown) : View.Component {
                             },
                         })))));
                 Text text = Flowing(block, inline.Map(static run => run.Span), key);
-                Option<string> help = Accessible.Joined(held.Inline.Notes);
+                Option<string> help = AccessibilityProperties.Joined(held.Inline.Notes);
                 return text with {
                     Role = type,
                     Style = new(role) { Rules = sheet.Combine(text.Style.Rules) },
                     Behavior = text.Behavior with { Help = help.Map<View>(static note => new Text(note)) },
-                    Spoken = text.Spoken with { Help = help },
+                    Accessibility = text.Accessibility with { Help = help },
                 };
             }
         }
@@ -290,14 +290,14 @@ public sealed record DocumentView(string Markdown) : View.Component {
                 ? new Sizing.Share(Fraction.Clamped(width / 100f)) : Sizing.Content)) {
                 Shared = spansRows ? None : Some<Key>(SourceKey(table)),
             };
-            Accessible spoken = Accessible.Derived with { Role = AccessRole.Grid, Grid = new AccessGrid { RowCount = rows.Count, ColumnCount = columns } };
-            return spansRows ? new Grid(tracks, cellsByRow) { Spoken = spoken }
+            AccessibilityProperties spoken = new() { Role = AccessibilityRole.Grid, Grid = new AccessibilityGrid { RowCount = rows.Count, ColumnCount = columns } };
+            return spansRows ? new Grid(tracks, cellsByRow) { Accessibility = spoken }
                 : new Flex(PhysicalAxis.Vertical, rows.Zip(cellsByRow).Map((pair, index) => (View)new Grid(tracks, [pair.Second]) {
                     Key = SourceKey(pair.First),
                     Style = new(pair.First.IsHeader ? StyleRole.Header : StyleRole.ListRow),
                     BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Row, Grid = new AccessGrid { RowIndex = index } },
-                })) { Spoken = spoken };
+                    Accessibility = new() { Role = AccessibilityRole.Row, Grid = new AccessibilityGrid { RowIndex = index } },
+                })) { Accessibility = spoken };
 
             Flex Cell(TableRow row, TableCell cell, int at, int ordinal) {
                 int column = cell.ColumnIndex >= 0 ? cell.ColumnIndex : ordinal;
@@ -311,9 +311,9 @@ public sealed record DocumentView(string Markdown) : View.Component {
                         TableColumnAlign.Right => Fraction.MaxValue,
                         TableColumnAlign.Left or null => Fraction.MinValue,
                     }, Fraction.MinValue),
-                    Spoken = Accessible.Derived with {
-                        Role = AccessRole.GridCell,
-                        Grid = new AccessGrid { RowIndex = at, ColumnIndex = column, RowSpan = span.Rows, ColumnSpan = span.Columns, IsHeader = row.IsHeader },
+                    Accessibility = new() {
+                        Role = AccessibilityRole.GridCell,
+                        Grid = new AccessibilityGrid { RowIndex = at, ColumnIndex = column, RowSpan = span.Rows, ColumnSpan = span.Columns, IsHeader = row.IsHeader },
                     },
                 };
             }

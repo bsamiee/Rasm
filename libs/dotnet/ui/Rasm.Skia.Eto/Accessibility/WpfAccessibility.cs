@@ -15,15 +15,14 @@ namespace Rasm.Skia.Eto.Accessibility;
 [SupportedOSPlatform("windows")]
 internal static class WpfAccessibility {
     internal sealed class Surface(Func<InputEvent, bool> sent, Func<Unit> focused, Func<Option<TextSession>> entering) : FrameworkElement {
-        private AccessibilityPeers<WpfElementPeer> _elements = AccessibilityPeers<WpfElementPeer>.Empty;
-        private HashMap<Key, Control> _placed;
+        private AccessibilityPeers<WpfElementPeer, Control> _elements = AccessibilityPeers<WpfElementPeer, Control>.Empty;
 
         internal Option<TextSession> Entering => entering();
 
         internal AccessibilityTree Tree => _elements.Tree;
 
         internal void Cleared() {
-            (_elements, _placed) = (AccessibilityPeers<WpfElementPeer>.Empty, []);
+            _elements = AccessibilityPeers<WpfElementPeer, Control>.Empty;
             UIElementAutomationPeer.FromElement(this)?.ResetChildrenCache();
         }
 
@@ -31,14 +30,13 @@ internal static class WpfAccessibility {
             System.Windows.Controls.Canvas.SetLeft(this, seat.Left);
             System.Windows.Controls.Canvas.SetTop(this, seat.Top);
             (Width, Height) = (seat.Width, seat.Height);
-            AccessibilityPeers<WpfElementPeer> prior = _elements;
-            bool placementChanged = !_placed.SamePlacements(placed);
-            if (placementChanged || !ReferenceEquals(prior.Tree, tree)) {
-                (AccessibilityPeers<WpfElementPeer> next, _) = prior.Reconciled(tree, node => NativePeer(node, placed).IsSome, node => new WpfElementPeer(this, node.FullPath));
-                bool structureChanged = placementChanged || Tree.Roots.Identities != tree.Roots.Identities;
-                (_elements, _placed) = (next, placed);
-                Optional(UIElementAutomationPeer.FromElement(this)).Filter(_ => structureChanged).Iter(static peer => peer.ResetChildrenCache());
-                next.Peers.Iter((key, peer) => prior.Current(key, peer).Iter(node => ignore(peer.Revised(node, placementChanged))));
+            AccessibilityPeers<WpfElementPeer, Control> prior = _elements;
+            (_elements, _) = prior.Reconciled(tree, placed, static control => NativePeer(control).IsSome, path => new WpfElementPeer(this, path));
+            if (!ReferenceEquals(prior, _elements)) {
+                bool replaced = prior.Controls != _elements.Controls;
+                Optional(UIElementAutomationPeer.FromElement(this)).Filter(_ => replaced || !AccessibilityNode.SameElements(prior.Tree.Roots, tree.Roots))
+                    .Iter(static peer => peer.ResetChildrenCache());
+                _elements.Peers.Iter((key, peer) => prior.Current(key, peer).Iter(node => ignore(peer.Revised(node, replaced))));
             }
 
             return notices.Iter(notice => ignore(Posted(notice, prior)));
@@ -50,12 +48,11 @@ internal static class WpfAccessibility {
             => [.. nodes.Choose(PeerForNode)];
 
         internal Option<AutomationPeer> PeerForNode(AccessibilityNode node)
-            => NativePeer(node, _placed)
+            => _elements.Control(node).Bind(NativePeer)
                 || _elements.Peers.Find(node.FullPath).Map(static AutomationPeer (peer) => peer);
 
-        private static Option<AutomationPeer> NativePeer(AccessibilityNode node, HashMap<Key, Control> placed)
-            => node.NativeIn(placed).Bind(static control => control.ControlObject is UIElement element
-                ? Optional(UIElementAutomationPeer.CreatePeerForElement(element)) : None);
+        private static Option<AutomationPeer> NativePeer(Control control)
+            => control.ControlObject is UIElement element ? Optional(UIElementAutomationPeer.CreatePeerForElement(element)) : None;
 
         internal Option<AccessibilityNode> Current(Key key, WpfElementPeer peer) => _elements.Current(key, peer);
 
@@ -63,8 +60,8 @@ internal static class WpfAccessibility {
 
         internal Option<AutomationPeer> HitPeer(Point screenPoint, Option<Key> root = default)
             => LocalFromScreen(screenPoint).Filter(_ => IsVisible).Bind(point => Tree.HitTest(point, root,
-                node => node.NativeIn(_placed).ForAll(static control => control.ControlObject is not UIElement { IsVisible: false })
-                    && NativePeer(node, _placed).ForAll(peer => !peer.IsOffscreen() && peer.GetBoundingRectangle().Contains(screenPoint)))).Bind(PeerForNode)
+                node => _elements.Control(node).ForAll(control => control.ControlObject is not UIElement { IsVisible: false }
+                    && NativePeer(control).ForAll(peer => !peer.IsOffscreen() && peer.GetBoundingRectangle().Contains(screenPoint))))).Bind(PeerForNode)
                 .Map(peer => peer is WpfElementPeer ? peer : peer.GetPeerFromPoint(screenPoint) ?? peer);
 
         internal Rect Screened(SKRect frame)
@@ -81,27 +78,28 @@ internal static class WpfAccessibility {
 
         protected override AutomationPeer OnCreateAutomationPeer() => new SurfacePeer(this);
 
-        private Unit Posted(AccessibilityNotice notice, AccessibilityPeers<WpfElementPeer> prior)
+        private Unit Posted(AccessibilityNotice notice, AccessibilityPeers<WpfElementPeer, Control> prior)
             => notice switch {
-                AccessibilityNotice.Announced announced => Raised(announced.Element, AutomationEvents.Notification, peer => peer.RaiseNotificationEvent(
+                AccessibilityNotice.Announced(var element, var words, var live) => Raised(element, AutomationEvents.Notification, peer => peer.RaiseNotificationEvent(
                     AutomationNotificationKind.Other,
-                    announced.Live.Interrupts ? AutomationNotificationProcessing.ImportantMostRecent : AutomationNotificationProcessing.MostRecent,
-                    announced.Text,
+                    live.Map(polite: AutomationNotificationProcessing.MostRecent, assertive: AutomationNotificationProcessing.ImportantMostRecent),
+                    words,
                     nameof(AccessibilityNotice.Announced))),
-                AccessibilityNotice.Changed changed => _elements.Find(changed.Element).Iter(peer =>
-                    prior.Tree.Find(changed.Element).Iter(node => ignore(peer.Changed(node, prior.Tree.Format, changed.Details)))),
-                AccessibilityNotice.FocusChanged focus => Raised(focus.Element, AutomationEvents.AutomationFocusChanged,
+                AccessibilityNotice.Changed(var element, var details) => Changed(element, details, prior),
+                AccessibilityNotice.FocusChanged(var element) => Raised(element, AutomationEvents.AutomationFocusChanged,
                     static peer => peer.RaiseAutomationEvent(AutomationEvents.AutomationFocusChanged)),
-                AccessibilityNotice.LayoutChanged layout when layout.Details.HasAny(AccessChangeKind.Structure | AccessChangeKind.Role)
-                    => Raised(layout.Element, AutomationEvents.StructureChanged, StructureChanged),
-                AccessibilityNotice.LayoutChanged layout => (AnyPeer(layout.Element) || Optional(UIElementAutomationPeer.FromElement(this)))
-                    .Iter(static peer => peer.InvalidatePeer()),
             };
 
-        private static void StructureChanged(AutomationPeer peer) {
-            peer.ResetChildrenCache();
-            peer.InvalidatePeer();
-            peer.RaiseAutomationEvent(AutomationEvents.StructureChanged);
+        private Unit Changed(Option<Key> element, AccessibilityChangeKind details, AccessibilityPeers<WpfElementPeer, Control> prior) {
+            element.Iter(key => ignore(from path in Tree.Find(key).Map(static node => node.FullPath)
+                                       from peer in _elements.Peers.Find(path)
+                                       from node in prior.Tree.FindByPath(path)
+                                       select peer.Changed(node, prior.Tree.Format, details)));
+            return (details & (AccessibilityChangeKind.Structure | AccessibilityChangeKind.Role)) is not AccessibilityChangeKind.None
+                ? Raised(element, AutomationEvents.StructureChanged, static peer => {
+                    peer.InvalidatePeer();
+                    peer.RaiseAutomationEvent(AutomationEvents.StructureChanged);
+                }) : details.HasFlag(AccessibilityChangeKind.Geometry) ? Optional(UIElementAutomationPeer.FromElement(this)).Iter(static peer => peer.InvalidatePeer()) : unit;
         }
 
         private Unit Raised(Option<Key> element, AutomationEvents raised, Action<AutomationPeer> raise)
@@ -140,6 +138,4 @@ internal static class WpfAccessibility {
                 }
             })
             : None;
-
-    internal static string RequiredText(string? value) => value ?? "";
 }

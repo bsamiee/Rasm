@@ -182,7 +182,7 @@ internal static class Overlays {
                 ? new View.Layers(row.Button(state)) { Align = UnitPoint.Center, Style = s_caption }
                 : row.Button(state))) {
             Align = UnitPoint.Center, Wraps = true, Style = new(s_words) { Rules = s_buttons },
-            Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
+            Accessibility = new() { Role = AccessibilityRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
         })) {
         Style = StyleRole.Flex,
         Tier = Tier.Strip,
@@ -288,7 +288,7 @@ internal static class Overlays {
                     Activated = Some<Func<SKRect, IO<Unit>>>(_ => FinishingPanel.Interface.Show(workspace.Document, expand: true).Map(static _ => unit)),
                 },
             },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = caption, Help = help },
+            Accessibility = new() { Role = AccessibilityRole.Button, Label = caption, Help = help },
             BoxSizing = new BoxSizing(s_cornerWidth, s_cornerHeight),
         };
     }
@@ -372,7 +372,7 @@ internal static class Overlays {
                     static view => view with { ModelReference = None }))
                 : bare) {
                 Gap = Gap.Group,
-                Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = axis },
+                Accessibility = new() { Role = AccessibilityRole.Toolbar, Orientation = axis },
             };
     }
 
@@ -382,9 +382,9 @@ internal static class Overlays {
     private static IO<Unit> ToggleBare(RhinoDoc doc) => FinishingPanel.Interface.Show(doc).Bind(static shown => shown.Session.Show(static state => state with { Hidden = !state.Hidden }));
 
     private static View.Layers Button(string symbol, string label, Fin<IO<Unit>> run, bool chosen = false, Seq<Command<Unit>> menu = default) {
-        (Option<Interaction> press, Accessible spoken) = run.Match<(Option<Interaction>, Accessible)>(
-            Succ: static work => (new Interaction.Press(_ => work), Accessible.Derived),
-            Fail: static error => (None, Accessible.Refused(error)));
+        (Option<Interaction> press, AccessibilityProperties spoken) = run.Match<(Option<Interaction>, AccessibilityProperties)>(
+            Succ: static work => (new Interaction.Press(_ => work), AccessibilityProperties.Empty),
+            Fail: static error => (None, new AccessibilityProperties { Refused = error }));
         View.Layers tile = Buttons.Pressable([IconFor(symbol).Map<View>(static icon => new View.Glyph(icon)).IfNone(() => new View.Text(label))],
             press, spoken with { Label = label }, chosen ? [StyleState.Chosen] : [], s_tile);
         return tile with {

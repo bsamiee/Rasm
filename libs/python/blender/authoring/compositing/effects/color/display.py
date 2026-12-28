@@ -5,7 +5,7 @@ from functools import partial
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -16,11 +16,11 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.compositing.color.displays import DISPLAY_NODE, display_nodes, DisplayFollowing, scene_view
 from rasm.compositing.color.transforms import convert_to_display, eetf
-from rasm.compositing.effects.entries import Named
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.entries import placed_effects, PlacedEffect
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
+from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.rna.paths import beneath
 from rasm.datablocks.rna.structs import context_member
@@ -83,17 +83,24 @@ def view_snapshot(view: DisplayView) -> Snapshot:
 
 def store_followed(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, _node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
     """Stores the matched display view on `entry`, preserving its exposure and gamma."""
-    return revise_view(addon, scene, entry, lambda prior: msgspec.structs.replace(view, exposure=prior.exposure, gamma=prior.gamma))
+    held = next((held for held in placed_effects(scene, view_transform, addon.manifest.id) if held.owner == entry), None)
+    return Ok(False) if held is None else revise_view(held, lambda prior: msgspec.structs.replace(view, exposure=prior.exposure, gamma=prior.gamma))
 
 
 def displays(addon: Addon, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
     """Returns the scene's formation entries in stack order, each with the Convert to Display node its group owns."""
-    return display_nodes(addon, scene, entries=view_transform.entries(addon, scene))
+    return display_nodes(addon, scene, entries=formations(addon, scene))
+
+
+def formations(addon: Addon, scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
+    """Returns the scene effects that form the picture through a view."""
+    return tuple(held.owner for held in placed_effects(scene, view_transform, addon.manifest.id) if isinstance(held.owner, bpy.types.SceneCompositorEffect))
 
 
 def formed_view(addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[DisplayView]]:
     """Returns the earliest formation entry's view, Nothing without one."""
-    return view_transform.current(addon, scene).map(lambda found: found.map(lambda record: record.display_view))
+    found = next(iter(placed_effects(scene, view_transform, addon.manifest.id)), None)
+    return Ok(NOTHING) if found is None else found.read().map(lambda held: Some(held.record.display_view))
 
 
 def current_view(addon: Addon, scene: bpy.types.Scene) -> Outcome[DisplayView]:
@@ -122,30 +129,31 @@ def encoding(addon: Addon, scene: bpy.types.Scene, config: PyOpenColorIO.Config)
     return current_view(addon, scene).bind(found)
 
 
-def revise_view(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[DisplayView], DisplayView]) -> Outcome[bool]:
-    return view_transform.revised(addon, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view))))
+def revise_view(placed: PlacedEffect[ViewTransform], change: Callable[[DisplayView], DisplayView]) -> Outcome[bool]:
+    return placed.change(lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view))))
 
 
 def reformed(addon: Addon, scene: bpy.types.Scene, change: Callable[[DisplayView], DisplayView], unformed_write: Callable[[], Outcome[bool]]) -> Outcome[bool]:
     """Writes a changed view into the earliest formation entry, else the scene view settings, answering whether either changed."""
-    return option.of_optional(next(view_transform.entries(addon, scene), None)).map(lambda entry: revise_view(addon, scene, entry, change)).default_with(unformed_write)
+    found = next(iter(placed_effects(scene, view_transform, addon.manifest.id)), None)
+    return unformed_write() if found is None else revise_view(found, change)
 
 
 # --- [COMMANDS]
 
 
-def measure_peak(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def measure_peak(placed: PlacedEffect[HDRPeakMapping], file: ImageFile, /) -> Outcome[bool]:
     """Measure the brightest channel of the PQ picture entering the effect."""
     plane = file.rgba()
     return (
         color_space(PyOpenColorIO.GetCurrentConfig(), file.colorspace)
-        .filter_with(pq, lambda _space: Fault.of(Reason.OUTSIDE, entry, file.colorspace, member="PQ input colorspace"))
+        .filter_with(pq, lambda _space: Fault.of(Reason.OUTSIDE, peak_mapping.title, file.colorspace, member="PQ input colorspace"))
         .map(lambda _: pq_peak(unassociated(plane)[..., :3], plane[..., 3] > 0.0))
-        .bind(lambda peak: peak.map(lambda nits: peak_mapping.revised(addon, scene, entry, lambda held: Ok(msgspec.structs.replace(held, source_peak=nits)))).default_value(Ok(False)))
+        .bind(lambda peak: peak.map(lambda nits: placed.change(lambda held: Ok(msgspec.structs.replace(held, source_peak=nits)))).default_value(Ok(False)))
     )
 
 
-def use_display_encoding_only(call: Call[Named]) -> Outcome[OperatorResult]:
+def use_display_encoding_only(call: Call[EffectForm]) -> Outcome[OperatorResult]:
     """Encode for the display with no look or tone curve of its own, for a picture a tone mapper has already formed."""
 
     def selected(scene: bpy.types.Scene, found: tuple[DisplayView, PyOpenColorIO.Processor]) -> Outcome[OperatorResult]:
@@ -173,17 +181,14 @@ def followed_view() -> CompositorEffect[ViewTransform]:
         source=lambda scene: ViewTransform(display_view=display_view(scene)),
         holds=Holds(scene=unformed),
     )
-    return msgspec.structs.replace(effect, registers=(Operator(form=Named, run=use_display_encoding_only), DisplayFollowing(entries=effect.entries, on_match=store_followed)))
+    return msgspec.structs.replace(effect, registers=(Operator(form=EffectForm, run=use_display_encoding_only), DisplayFollowing(entries=formations, on_match=store_followed)))
 
 
 view_transform: Final = followed_view()
-peak_mapping: Final = CompositorEffect(
-    HDRPeakMapping,
-    mix=Mix.STRAIGHT,
-    pointwise=True,
-    synonyms=("peak mapping", "hdr", "pq", "nits", "bt2390", "eetf", "rolloff", "highlights", "clip"),
-    main=("target_peak",),
-    registers=(READ.measuring(measure_peak, native=True),),
+peak_mapping: Final = READ.measuring(
+    CompositorEffect(HDRPeakMapping, mix=Mix.STRAIGHT, pointwise=True, synonyms=("peak mapping", "hdr", "pq", "nits", "bt2390", "eetf", "rolloff", "highlights", "clip"), main=("target_peak",)),
+    measure_peak,
+    native=True,
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

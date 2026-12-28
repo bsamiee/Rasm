@@ -189,7 +189,7 @@ internal static class Comparison {
     private static View Swatch(Unicolour color) => new View.Layers {
         BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
         Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(color))) }),
-        Spoken = Accessible.Derived with { Label = color.Hex },
+        Accessibility = new() { Label = color.Hex },
     };
 
     // --- [TWO_WALLS]

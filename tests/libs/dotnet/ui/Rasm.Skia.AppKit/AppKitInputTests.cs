@@ -1,13 +1,12 @@
 using ObjCRuntime;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Skia.AppKit.Input;
 using Rasm.Skia.Input;
 using Rasm.Typography;
 using SkiaSharp;
 using Xunit;
 
-namespace Rasm.Skia.AppKit.Tests.Input;
+namespace Rasm.Skia.AppKit.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

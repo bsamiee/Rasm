@@ -30,7 +30,7 @@ public sealed record Heading(Option<string> Title) : View.Component {
             Role = Role,
             MaxLines = MaxLines,
             Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(Help) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Heading, Label = title, Help = Help },
+            Accessibility = new() { Role = AccessibilityRole.Heading, Label = title, Help = Help },
         }).ToSeq() + Summary.Map<View>(static summary => new Text(summary) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq();
         Seq<View> caption = text switch {
             [] or [_] => text,

@@ -29,18 +29,17 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
         };
         return control with {
             Key = row.Key || control.Key,
-            Spoken = control.Spoken.Combine(Accessible.Derived with { Label = row.Name, Help = row.Help, Shortcut = row.Keys }),
+            Accessibility = control.Accessibility.Combine(new() { Label = row.Name, Help = row.Help, Shortcut = row.Keys }),
             Behavior = control.Behavior with { Help = control.Behavior.Help || Hinted(row, row.Help) },
         };
 
         Toggle Flagged(Field<TState, bool> flag) {
             Bound<bool> bound = flag.Member.In(State);
-            Accessible refused = Accessible.Refused(bound.Refused);
             return new(bound with { Settable = bound.Settable && bound.Refused.IsNone }) {
                 Kind = flag.Kind == Some(ControlKind.Momentary) ? ControlKind.Momentary : ControlKind.Button,
                 Content = [Faced(flag, None)],
-                Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(refused.Help) },
-                Spoken = refused,
+                Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(bound.Refused.Map(static error => error.Message)) },
+                Accessibility = new() { Refused = bound.Refused },
             };
         }
 
@@ -51,7 +50,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
     internal View Action(Row<TState> row, CommandState<TState> resolved, Option<string> badge = default) {
         HashSet<StyleState> states = CommandAppearance.Emphasized(row);
         bool opens = resolved is CommandState<TState>.Offered || row is Group<TState>;
-        Accessible spoken = CommandAppearance.Spoken(row, opens ? AccessRole.MenuButton : AccessRole.Button, badge, resolved.Refusal);
+        AccessibilityProperties spoken = CommandAppearance.Spoken(row, opens ? AccessibilityRole.MenuButton : AccessibilityRole.Button, badge, resolved.Refusal);
         View face = Faced(row, badge, opens ? Some(CommandAppearance.Chevron(90f)) : None);
         View control = resolved switch {
             CommandState<TState>.Offered { Choices: var choices } => new View.Opening(face, () => Menu(choices)),
@@ -59,8 +58,8 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
         };
         return control with {
             Style = new(StyleRole.Button) { States = resolved.IsEnabled ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Interaction = resolved.Action.Map<Interaction>(static run => new Interaction.Press(_ => run)), Help = Hinted(row, spoken.Help) },
-            Spoken = spoken,
+            Behavior = Behavior.None with { Interaction = resolved.Action.Map<Interaction>(static run => new Interaction.Press(_ => run)), Help = Hinted(row, spoken.Description) },
+            Accessibility = spoken,
         };
     }
 
@@ -74,7 +73,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
         => new View.Opening(owner, () => Menu(members)) {
             Trigger = new Trigger.Held(),
             Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(group.Help || lead.Help) },
-            Spoken = Accessible.Derived with { Label = group.Name || lead.Name, Help = group.Help || lead.Help, Shortcut = group.Keys || lead.Keys },
+            Accessibility = new() { Label = group.Name || lead.Name, Help = group.Help || lead.Help, Shortcut = group.Keys || lead.Keys },
         };
 
     internal View Opened(Group<TState> group, Seq<Row<TState>> members, Option<string> badge = default)
@@ -114,15 +113,15 @@ public static class Buttons {
         public View Button(Option<LabelPresentation> labels = default, Option<View> face = default) => row.Button(CommandState.Stateless, labels, face);
     }
 
-    public static View.Layers Pressable(Seq<View> face, Option<Interaction> part, Accessible spoken, HashSet<StyleState> states = default, Option<StyleRole> role = default)
+    public static View.Layers Pressable(Seq<View> face, Option<Interaction> part, AccessibilityProperties spoken, HashSet<StyleState> states = default, Option<StyleRole> role = default)
         => new(face) {
             Style = new(role || Some(StyleRole.Button)) { States = part.IsSome ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Interaction = part, Help = CommandAppearance.HelpTip(spoken.Help || spoken.Label.Filter(_ => !face.Exists(static view => view is View.Text))) },
-            Spoken = spoken.Combine(Accessible.Derived with { Role = AccessRole.Button }),
+            Behavior = Behavior.None with { Interaction = part, Help = CommandAppearance.HelpTip(spoken.Description || spoken.Label.Filter(_ => !face.Exists(static view => view is View.Text))) },
+            Accessibility = spoken.Combine(new() { Role = AccessibilityRole.Button }),
         };
 
     public static View.Layers Dismiss(Key key, string label, IO<Unit> remove)
-        => Pressable([], Some<Interaction>(new Interaction.Press(_ => remove) { Delete = remove }), Accessible.Derived with { Label = label }, role: StyleRole.Dismiss) with { Key = key };
+        => Pressable([], Some<Interaction>(new Interaction.Press(_ => remove) { Delete = remove }), new AccessibilityProperties { Label = label }, role: StyleRole.Dismiss) with { Key = key };
 }
 
 internal static class CommandAppearance {
@@ -145,8 +144,8 @@ internal static class CommandAppearance {
 
     internal static HashSet<StyleState> Emphasized<TState>(Row<TState> row) where TState : notnull => row is Command<TState> command ? Emphasized(command.Emphasis) : [];
 
-    internal static Accessible Spoken<TState>(Row<TState> row, AccessRole role, Option<string> badge, Option<Error> refusal) where TState : notnull
-        => Accessible.Refused(refusal).Combine(Accessible.Derived with { Role = role, Label = Accessible.Joined(Seq(row.Name, badge).Somes()), Help = row.Help, Shortcut = row.Keys });
+    internal static AccessibilityProperties Spoken<TState>(Row<TState> row, AccessibilityRole role, Option<string> badge, Option<Error> refusal) where TState : notnull
+        => new() { Role = role, Label = AccessibilityProperties.Joined(Seq(row.Name, badge).Somes()), Help = row.Help, Refused = refusal, Shortcut = row.Keys };
 
     internal static Option<View> HelpTip(Option<string> text) => text.Map<View>(static help => new View.Text(help) { Role = TypeRole.Note });
 

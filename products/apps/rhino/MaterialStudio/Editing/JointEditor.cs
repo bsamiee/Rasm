@@ -107,7 +107,7 @@ internal static class JointEditor {
             ])).ToSeq(),
         ]) with {
             BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength((Behind + Proud) * Enlarged)), new Sizing.Fixed(new StyleLength(2f * shown * Enlarged))),
-            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = value.Name },
+            Accessibility = new() { Role = AccessibilityRole.Group, Label = value.Name },
         };
 
         static View Unit(float low, float high)

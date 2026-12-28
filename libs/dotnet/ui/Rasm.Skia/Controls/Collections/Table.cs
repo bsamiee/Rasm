@@ -133,10 +133,10 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
         bool hasFooter = shown.Exists(static held => held.Column.Footer.IsSome);
         int offset = Collection.Numbered ? 1 : 0;
         int count = shown.Count + offset;
-        Accessible grid = Accessible.Derived with {
-            Role = Collection.Children.IsSome ? AccessRole.Tree : AccessRole.Grid,
-            Grid = new AccessGrid { RowCount = hasFooter ? footer + 1 : footer, ColumnCount = count },
-            Collection = new AccessSet { SetSize = rows.Keys.Count, MultiSelectable = Selection.Of(Collection.Chosen) is Selection.Many && Collection.Chosen.IsSome },
+        AccessibilityProperties grid = new() {
+            Role = Collection.Children.IsSome ? AccessibilityRole.Tree : AccessibilityRole.Grid,
+            Grid = new AccessibilityGrid { RowCount = hasFooter ? footer + 1 : footer, ColumnCount = count },
+            SetSize = rows.Keys.Count, MultiSelectable = Selection.Of(Collection.Chosen) is Selection.Many && Collection.Chosen.IsSome,
         };
         Func<Option<int>, View> number = LineNumbers.Of(Collection.Numbered ? rows.Selectable.Count : 0, context.Format.Culture);
         Seq<View> Gutter(Option<int> at) => Collection.Numbered ? [number(at) with {
@@ -147,7 +147,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
         Grid Ruled(int index, Seq<View> cells) => new(tracks, [Gutter(None) + cells]) {
             Style = StyleRole.ListRow,
             BoxSizing = fillWidth,
-            Spoken = Accessible.Derived with { Role = AccessRole.Row, Grid = new AccessGrid { RowIndex = index } },
+            Accessibility = new() { Role = AccessibilityRole.Row, Grid = new AccessibilityGrid { RowIndex = index } },
         };
         Grid Header(Func<View, Key, View> member)
             => Ruled(0, shown.Map((held, index) => member(Head(context, held, index + offset), held.Column.Key)));
@@ -165,8 +165,8 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
         View table = new Scroll(PhysicalAxis.Horizontal, new Flex(PhysicalAxis.Vertical,
             Seq(header, Divider(PhysicalAxis.Vertical), Rows.Drawn(_ => (rows.Keys.IsEmpty ? Collection.Query.Unfound(context.Format.Culture) : None).IfNone(Body)))
             + (hasFooter ? Seq(Divider(PhysicalAxis.Vertical), Ruled(footer, shown.Map<View>((held, index) => Framed(held,
-                held.Column.Footer.Map(draw => draw(rows.Found)).IfNone(static () => new Layers()), AccessRole.GridCell, footer, index + offset)))) : [])) {
-            Spoken = grid,
+                held.Column.Footer.Map(draw => draw(rows.Found)).IfNone(static () => new Layers()), AccessibilityRole.GridCell, footer, index + offset)))) : [])) {
+            Accessibility = grid,
         }.Grown()) { Style = ElementStyle.None with { States = [StyleState.Borderless] } }.Grown();
         return Collection.Query.Above(table, Keyed.First(rows.Selectable, Activated, Collection.Chosen));
 
@@ -194,12 +194,11 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
                 return (drop.IsSome ? new Flex(PhysicalAxis.Vertical, body) { BoxSizing = fillWidth with { Sticks = body.BoxSizing.Sticks } } : body) with {
                     Key = row.Key,
                     Behavior = body.Behavior with { Menu = menu, Drop = drop, Help = help },
-                    Spoken = Accessible.Derived with {
-                        Role = Collection.Children.IsSome ? AccessRole.TreeItem : AccessRole.Row,
+                    Accessibility = row.Placed(Hierarchical, selected.Contains(row.Key)) with {
+                        Role = Collection.Children.IsSome ? AccessibilityRole.TreeItem : AccessibilityRole.Row,
                         Label = label,
                         Expanded = row.Disclosure.Expanded,
-                        Grid = new AccessGrid { RowIndex = index, ColumnSpan = row.Item is TableEntry<T>.Heading ? count : 1 },
-                        Collection = row.Access(Hierarchical, selected.Contains(row.Key)),
+                        Grid = new AccessibilityGrid { RowIndex = index, ColumnSpan = row.Item is TableEntry<T>.Heading ? count : 1 },
                     },
                 };
 
@@ -210,7 +209,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
                     return (name, row.Key, new Grid(tracks, [Gutter(ordinal) + shown.Map<View>((held, column) => {
                         View cell = Content(context, held.Column, datum, row.Key);
                         return Framed(held, column is 0 && !lead.IsEmpty ? new Flex(PhysicalAxis.Horizontal, lead.Add(cell)) : cell,
-                            Collection.Children.IsSome ? None : Some(AccessRole.GridCell), index, column + offset, match.Filter(_ => column is 0).Map(static found => found.Meter));
+                            Collection.Children.IsSome ? None : Some(AccessibilityRole.GridCell), index, column + offset, match.Filter(_ => column is 0).Map(static found => found.Meter));
                     })]) { BoxSizing = fillWidth }, Actions(datum, row.Key), match.Bind(found => found.Reasons(Collection.Asked, context.Format.Culture)));
                 }
             }
@@ -230,7 +229,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
             Behavior transfers = Collection.Transfers(key => rows.ByKey.Find(key).Map(entry => (Collection.Grouped.IsSome ? entry.Row.Path.Tail : entry.Row.Path,
                 entry.Row.Above.Add(entry.Row.Item).Choose(static held => held is TableEntry<T>.Datum { Value: var item } ? Some(item) : None))), moves: Moved.IsSome);
             View content = Collection.Chosen.IsSome || Hovered.IsSome || Activated.IsSome || transfers.Lift.IsSome
-                ? choose.Drawn(Listed) with { Spoken = Accessible.Derived }
+                ? choose.Drawn(Listed) with { Accessibility = AccessibilityProperties.Empty }
                 : Listed(static (view, _) => view);
             return new Scroll(PhysicalAxis.Vertical, content) { KeepsEnd = Collection.Follows, Behavior = transfers }.Grown();
         }
@@ -250,17 +249,17 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
                 })).IfNone(written);
             })).IfNone(static () => new Layers());
 
-    private static Layers Framed((Column<T> Column, ColumnLayout Layout) held, View content, Option<AccessRole> role,
+    private static Layers Framed((Column<T> Column, ColumnLayout Layout) held, View content, Option<AccessibilityRole> role,
         int rowIndex, int colIndex, Option<View> beside = default)
         => new([new Flex(PhysicalAxis.Horizontal, content) { Align = new UnitPoint(held.Column.Align, Fraction.Half) }, .. beside.ToSeq()]) {
             Key = held.Column.Key,
             Align = UnitPoint.Trailing,
             Style = StyleRole.Cell,
             BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) { Sticks = held.Layout.Pinned ? Some(PhysicalAxis.Horizontal) : None },
-            Spoken = Accessible.Derived with {
+            Accessibility = new() {
                 Role = role,
                 Label = rowIndex is 0 ? Some(held.Column.Name) : None,
-                Grid = new AccessGrid { RowIndex = rowIndex, ColumnIndex = colIndex, HeaderAxis = rowIndex is 0 ? PhysicalAxis.Horizontal : None },
+                Grid = new AccessibilityGrid { RowIndex = rowIndex, ColumnIndex = colIndex, HeaderAxis = rowIndex is 0 ? PhysicalAxis.Horizontal : None },
             },
         };
 
@@ -274,7 +273,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
             Some: entry => new Flex(PhysicalAxis.Horizontal, Seq(held.Column.Header, new Layers { Style = new(StyleRole.Sorter) { States = Direction(entry.Direction) } })
                 + (Sorts.Count > 1
                     ? Seq(CommandAppearance.Badge(context.Format.Culture.Figure(entry.Index + 1))) : [])),
-            None: () => held.Column.Header), AccessRole.GridCell, rowIndex: 0, colIndex, Resizing(context, held.Column));
+            None: () => held.Column.Header), AccessibilityRole.GridCell, rowIndex: 0, colIndex, Resizing(context, held.Column));
 
     private Option<View> Resizing(BuildContext context, Column<T> column)
         => from sized in Sized.Filter(static sized => sized.Settable)
@@ -305,7 +304,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
                 Collection.Sort.Filter(_ => column.Sortable).Map<View>(sort => Buttons.Pressable([], sort.Settable
                     ? Some<Interaction>(new Interaction.Press(_ => sort.Edited(new Edit<Seq<(Key Column, ListSortDirection Direction)>>(
                         EditPhase.Commit, current => Cycled(current, column.Key)) { Value = Sorts })))
-                    : None, Accessible.Derived with {
+                    : None, new AccessibilityProperties {
                         Label = Readout.Words.Write(culture, "Table.Sort", ("column", column.Name), ("direction", Rank(column.Key).Map(static rank => rank.Direction switch {
                             ListSortDirection.Ascending => "ascending",
                             ListSortDirection.Descending => "descending",
@@ -324,7 +323,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         })) {
             Style = StyleRole.Menu,
-            Spoken = Accessible.Derived with { Role = AccessRole.List },
+            Accessibility = new() { Role = AccessibilityRole.List },
         };
     }
 

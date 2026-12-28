@@ -77,8 +77,8 @@ internal sealed class CollectionRows<T> where T : notnull {
             Align = UnitPoint.Leading,
             Style = StyleRole.Header,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Heading,
+            Accessibility = new() {
+                Role = AccessibilityRole.Heading,
                 Label = name,
                 Help = Readout.Words.Write(culture, "Item.Count", ("count", count)),
             },
@@ -113,7 +113,7 @@ internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure
 
     internal int Depth => Above.Count;
 
-    internal AccessSet Access(bool hierarchical, bool selected = false)
+    internal AccessibilityProperties Placed(bool hierarchical, bool selected = false)
         => new() {
             Level = hierarchical ? Depth + 1 : None,
             PositionInSet = Position > 0 ? Position : None,
@@ -123,7 +123,7 @@ internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure
 
     internal Option<View> Count(CultureInfo culture)
         => ChildCount > 0 ? Some(CommandAppearance.Badge(culture.Figure(ChildCount)) with {
-            Spoken = Accessible.Derived with { Label = Readout.Words.Write(culture, "Item.Count", ("count", ChildCount)) },
+            Accessibility = new() { Label = Readout.Words.Write(culture, "Item.Count", ("count", ChildCount)) },
         }) : None;
 
     internal Seq<View> Indented(Func<Key, Option<IO<Unit>>> toggle, Option<string> label = default)

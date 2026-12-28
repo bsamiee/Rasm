@@ -28,7 +28,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             Chart chart = new(new Series("First", new Figure.Bars(new Samples(new float[] { above, -below }))),
                 new Series("Second", new Figure.Bars(new Samples(new float[] { -below, above })))) { Stacking = Stacking.Normalized };
 
-            ChartDescription description = Assert.Single(Flattened(chart, ui.Context).Choose(static view => view.Spoken.Chart));
+            ChartDescription description = Assert.Single(Flattened(chart, ui.Context).Choose(static view => view.Accessibility.Chart));
 
             float total = above + below;
             Figure.Bars first = Assert.IsType<Figure.Bars>(description.Series[0].Figure);
@@ -54,7 +54,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             ]),
         };
 
-        ChartDescription description = Assert.Single(chart.Build(ui.Context).Spoken.Chart.ToSeq());
+        ChartDescription description = Assert.Single(chart.Build(ui.Context).Accessibility.Chart.ToSeq());
 
         Assert.Equal([Some("Time"), Some("Temperature")], description.Axes.Map(static axis => axis.Title));
     }
@@ -92,7 +92,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
         Assert.Equal(plane, Assert.IsType<View.Plotted>(chart.Build(ui.Context)).Plane);
 
         ViewRenderer still = chart.Grown().Renderer(ui.Solved, new SKSize(400f, 280f), Tier.Panel).ThrowIfFail();
-        SKRect handle = Assert.Single(Assert.Single(still.Panes).Spoken.Flattened, static node => node.Role == AccessRole.Handle).Frame;
+        SKRect handle = Assert.Single(Assert.Single(still.Panes).Accessibility.Flattened, static node => node.Role == AccessibilityRole.Handle).Frame;
         SKPoint from = new(handle.MidX, handle.MidY);
         SKPoint to = new(from.X + 48f, from.Y);
 

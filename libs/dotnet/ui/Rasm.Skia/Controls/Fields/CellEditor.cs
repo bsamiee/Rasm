@@ -146,7 +146,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
             },
             BoxSizing = fit.Proportion.Map(held => BoxSizing.Content with { Width = Sizing.Fill, Aspect = held }).IfNone(BoxSizing.Content),
             Hovered = Hovered.Map<Func<Option<Vector2>, IO<Unit>>>(report => at => report(at.Map(Square).Filter(grid.Holds))),
-            Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = Value.Name, Help = Value.Help },
+            Accessibility = new() { Role = AccessibilityRole.Image, Label = Value.Name, Help = Value.Help },
         };
     }
 
@@ -157,7 +157,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
                 Behavior = Behavior.None with {
                     Interaction = new Interaction.Trace((points, phase) => Value.Edited(new Edit<CellGrid<T>>(phase, held => pen.Drawn(held, Passed(points), Ground, Alone)))),
                 },
-                Spoken = Accessible.Derived with { Label = Value.Name, Help = Value.Help },
+                Accessibility = new() { Label = Value.Name, Help = Value.Help },
             };
 
     private static Seq<CellPlace> Passed(Seq<StrokePoint> points) {
