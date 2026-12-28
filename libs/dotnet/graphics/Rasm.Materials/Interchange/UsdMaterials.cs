@@ -326,7 +326,7 @@ internal sealed class UsdNetwork {
             (Seq<UsdPrim> known, Seq<UsdPrim> strange) = (Terminal("outputs:mtlx:surface").ToSeq() + Terminal("outputs:surface").ToSeq()).Partition(static node => MaterialExpression.Described(Identifier(node)).IsSome);
             Seq<string> unread = (strange.Map(Identifier) + _arcs).Strict();
             IO<MaterialImport> read = known.Strict() switch {
-                [var full, var plain] => +Opened(full).Catch(static error => error.IsExpected, _ => Opened(plain).Map(import => import with { Unread = import.Unread.Add(Identifier(full)) })),
+                [var full, var plain] => Opened(full) | @catch(static error => !error.IsCancellation && error.IsExpected, _ => Opened(plain).Map(import => import with { Unread = import.Unread.Add(Identifier(full)) })),
                 [var only] => Opened(only),
                 _ => IO.fail<MaterialImport>(Fault.Of(ImagingReason.Unsupported, $"{_material.Path}: {string.Join(", ", unread)}")),
             };
