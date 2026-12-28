@@ -38,7 +38,8 @@ public sealed class CanvasObjectScope<TState> where TState : notnull {
         _initial = initial;
         Owner = owner;
         State = ObjectValue.Of(owner, s_key, initial, owner.Nomen);
-        Source = StateSource.Of(State.Read, State.State.Changed, commit => Updated((commit.Name, Owner.Nomen.Name), commit.Change, None)) with { Atomic = true };
+        Source = StateSource.Of(State.Read, State.State.Changed,
+            commit => ObjectValue.Modify(owner, s_key, initial, (commit.Name, owner.Nomen.Name), commit.Change)) with { Atomic = true };
     }
 
     public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Guid gesture = default)
