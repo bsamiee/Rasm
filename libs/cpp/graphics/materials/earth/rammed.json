@@ -8,6 +8,7 @@
     "material_constituent": { "ochre_soil": { "color": [0.414, 0.273, 0.137], "roughness": 0.94, "ior": 1.5, "hardness": 0.15, "source": "studies/evidence/masonry/cement.md, Dry earth colors: Munsell 10YR 6/4, near adobe" } },
     "material_stones": {
         "ochre_gravel": {
+            "source": "Weathered gravel in ochre soil. The mix of stones, their packing, exposure and relief are estimates",
             "aggregate": {
                 "packing": { "grading": "concrete", "shape": "weathered", "volume": 0.38, "film": 0.0002, "clustering": { "reach": [0.25, 0.25, 0.25], "contrast": 0.13 }, "seed": 2 },
                 "parts": [
@@ -27,7 +28,7 @@
             "exposure": { "recess": 0.005 },
             "source": "studies/evidence/masonry/cement.md, Gravel, largest size: 10 to 20 mm is specified, and pieces of 50 to 100 mm have been used"
         },
-        "fine_gravel": { "base": "ochre_gravel", "aggregate": { "packing": { "grading": "fine_gravel", "volume": 0.3, "clustering": { "contrast": 0.08 }, "seed": 9 } }, "exposure": { "recess": 0.002 } }
+        "fine_gravel": { "base": "ochre_gravel", "source": "The same gravel screened to 10 mm. Packing and exposure are estimates", "aggregate": { "packing": { "grading": "fine_gravel", "volume": 0.3, "clustering": { "contrast": 0.08 }, "seed": 9 } }, "exposure": { "recess": 0.002 } }
     },
     "material_earth_mix": {
         "ochre": {
@@ -77,7 +78,7 @@
             "base": "ochre",
             "source": "studies/evidence/masonry/cement.md, Lift after ramming 150 mm and loss of 0.15 to 0.19 mm a year in Western Australia, holes of 18 to 20 mm. The foot of an air rammer is an estimate",
             "mixes": [{ "name": "earth", "base": "red_cement" }],
-            "lifts": { "height": 0.15, "variation": 0.12, "slump": 0.004, "bleed": -0.12, "depth": 0.02, "seed": 11 },
+            "lifts": { "height": 0.15, "variation": 0.12, "slump": 0.004, "bleed": -0.12, "seed": 11 },
             "ties": "sleeved",
             "foot": 0.07
         },
@@ -117,7 +118,7 @@
     },
     "material_units": {
         "brick_checks": {
-            "source": "Bricks of the thin format of DIN 105, 240 by 115 by 52 mm with joints of 8 mm, broken to a third of their length and up. Boltshauser on Haus Rauch, https://boltshauser.info/projekt/haus-rauch/, by a search summary: the spacing of the courses sets the top and the foot of a house apart. Here two, three and four lifts part them from the foot up, a choice as are the breaks, the steps and the chips",
+            "source": "Bricks of the thin format of DIN 105, 240 by 115 by 52 mm with joints of 8 mm, broken to a third of their length and up. Boltshauser on Haus Rauch, https://boltshauser.info/projekt/haus-rauch/, describes how the spacing of the courses sets the top and the foot of a house apart. Here two, three and four lifts part them from the foot up, a choice as are the breaks, the steps and the chips",
             "size": [0.16, 0.052],
             "joint": [0.008, 0.008],
             "depth": 0.1,
@@ -172,7 +173,7 @@
             ]
         },
         "brick_checked_rammed_earth_wall": {
-            "source": "Bricks of a lime clay fired at 1100 °C in clayey gravel, both by their own measurements, in lifts within the 100 to 150 mm of studies/evidence/masonry/cement.md. The 20 mm a course stands out come from a search summary",
+            "source": "Bricks of a lime clay fired at 1100 °C in clayey gravel, both by their own measurements, in lifts within the 100 to 150 mm of studies/evidence/masonry/cement.md. The 20 mm projection is an estimate",
             "synonyms": ["erosion checks", "calculated erosion"],
             "width": 2.4,
             "stages": [

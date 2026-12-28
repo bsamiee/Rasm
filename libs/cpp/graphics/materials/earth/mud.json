@@ -37,11 +37,11 @@
             "matrix": { "body": { "color": [0.211, 0.096, 0.05], "roughness": 0.88, "hardness": 0.28 }, "relief": 0.00012, "skin": { "thickness": 0.0001, "leveling": 0.85 }, "mottle": 0.04 },
             "aggregate": { "packing": { "volume": 0.2 } }
         },
-        "chineh": { "base": "adobe", "source": "studies/evidence/masonry/cement.md, Munsell 10YR 7/3, straw 5 to 10% by weight in Persian mud", "matrix": { "body": { "color": [0.538, 0.402, 0.257] }, "relief": 0.0011, "pitch": 0.08, "skin": { "thickness": 0.0002, "leveling": 0.2 }, "seed": 37 } },
+        "chineh": { "base": "adobe", "source": "studies/evidence/masonry/cement.md, Munsell 10YR 7/3, straw 5 to 10% by weight in Persian mud", "matrix": { "body": { "color": [0.538, 0.402, 0.257] }, "relief": 0.0011, "pitch": 0.08, "skin": { "leveling": 0.2 }, "seed": 37 } },
         "cob": {
             "base": "adobe",
             "source": "studies/evidence/masonry/cement.md, Red Devon clay near Munsell 5YR 4/4. The gravel left in it is an estimate",
-            "matrix": { "body": { "color": [0.211, 0.096, 0.05] }, "relief": 0.0016, "pitch": 0.06, "skin": { "thickness": 0.0002, "leveling": 0.1 }, "seed": 40 },
+            "matrix": { "body": { "color": [0.211, 0.096, 0.05] }, "relief": 0.0016, "pitch": 0.06, "skin": { "leveling": 0.1 }, "seed": 40 },
             "aggregate": { "base": "plaster_sand_and_grit", "packing": { "grading": { "sieves": [{ "opening": 0.02, "passing": 1.0 }, { "opening": 0.0025, "passing": 0.833 }, { "opening": 0.000275 }] }, "volume": 0.36 } }
         },
         "daub": { "base": "cob", "source": "Clay daub smeared over wattle by hand. Estimates", "matrix": { "body": { "color": [0.388, 0.278, 0.169] }, "relief": 0.0022 } }

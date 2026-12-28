@@ -16,6 +16,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #endif
 
@@ -42,34 +43,20 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_rammed_earth {
     material_ties ties MEANING("Holes of the rods that held the form");
     float foot PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the rammer's foot, the depth its pressure reaches, so a tall lift is soft at its base. 0 for an even one") USUAL(0.028F, 0.09F);
     uint32_t seed SEED("Draw of the earth of each lift and of the bow");
+    STAGE
 #ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{{float2(0.0F, lifts.height * float(metal::max(sequence(), 1U))), float2(0.0F), 0.0F}}}; }
+
+private:
     auto sequence() const -> uint {
         return fold(Steps<field_rows_limit>(mixes.count), 0U, [&](const uint row, const uint sum) { return sum + mixes.first[row].courses; });
     }
-
-    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{{float2(0.0F, lifts.height * float(sequence())), float2(0.0F), 0.0F}}}; }
-
-    auto pressure(const Dual<2> below, const Dual<2> above) const -> Dual<2>;
 #endif
-    STAGE
 } material_rammed_earth;
 
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [COMPACTION]
-
-inline auto material_rammed_earth::pressure(const Dual<2> below, const Dual<2> above) const -> Dual<2> {
-    const auto reached = [&](const Dual<2> depth) {
-        const Dual<2> down = max(depth, 0.0F);
-        const Dual<2> spread = down / length(down, Dual<2>(foot));
-        return 1.0F - spread * spread * spread;
-    };
-    return (reached(below) + reached(below + 2.0F * above)) / (1.0F + reached(2.0F * (below + above)));
-}
-
-// --- [WALL]
 
 [[gnu::always_inline]] inline auto material_rammed_earth::operator()(const Surface_state substrate) const -> Surface_state {
     enum Stream : uint { earths = 1U, bowing = 3U };
@@ -89,7 +76,7 @@ inline auto material_rammed_earth::pressure(const Dual<2> below, const Dual<2> a
         const material_constituent body = mixes.first[row].soil.body;
         return float3(body.solved().color);
     };
-    const auto row_of = [&](const Lift lift) {
+    const auto row_of = [&](const Lift& lift) {
         const auto ordered = [&] {
             const int turn = lift.course % int(order);
             const uint place = uint(turn < 0 ? turn + int(order) : turn);
@@ -111,16 +98,24 @@ inline auto material_rammed_earth::pressure(const Dual<2> below, const Dual<2> a
 
     const auto rammed = [&](const Surface_state wall) __attribute__((always_inline)) {
         const Lift lift = layered ? layers.laid(wall.site, wall.period) : Lift{};
-        const Dual<2> seen = layered ? lift.visibility(wall.site) : Dual<2>();
+        const Dual<2> seen = layered ? lift.visibility(wall.site) : Dual<2>(1.0F);
         const uint row = layered ? row_of(lift) : 0U;
         const float line = mixes.first[row].line;
-        const Dual<2> within = layered ? shape_coverage(line > 0.0F ? lift.below - line : -min(lift.below, lift.above)) * seen : Dual<2>(1.0F);
+        const Dual<2> within = layered ? shape_coverage(line > 0.0F ? lift.below - line : -min(lift.below, lift.above)) : Dual<2>(1.0F);
         const material_earth_mix earth = mixes.first[line > 0.0F && within.value < 0.5F ? before(row) : row];
         const float3 dyed = line > 0.0F ? metal::mix(color_of(before(row)), color_of(row), within.value) : color_of(row);
         const float3 color = layered && mixes.count > 1U ? metal::mix(mean(), dyed, seen.value) : dyed;
 
         // --- [PACKING]
 
+        const auto pressure = [&](const Dual<2> below, const Dual<2> above) {
+            const auto reached = [&](const Dual<2> depth) {
+                const Dual<2> down = max(depth, 0.0F);
+                const Dual<2> spread = down / length(down, Dual<2>(foot));
+                return 1.0F - spread * spread * spread;
+            };
+            return (reached(below) + reached(below + 2.0F * above)) / (1.0F + reached(2.0F * (below + above)));
+        };
         const auto through = [&](const float exponent) {
             const auto levels = [&](const auto... part) { return (... + powr(pressure(pitch * part, pitch * (1.0F - part)), exponent)) * (1.0F / float(sizeof...(part))); };
             const auto own = [&] { return mix(levels(0.125F, 0.375F, 0.625F, 0.875F), powr(pressure(lift.below, lift.above), exponent), seen); };
@@ -130,10 +125,11 @@ inline auto material_rammed_earth::pressure(const Dual<2> below, const Dual<2> a
         const Dual<2> openness = 1.0F - earth.compaction * firm;
         const Dual<2> washed = openness * earth.stones.exposure.recess;
         const Surface_state cast = form.pressed(wall).state;
-        const Surface_state front = cast.raised(swell(cast.stock, branch(seed, bowing)) + within * mixes.first[row].proud);
+        const Surface_state front = cast.raised(swell(cast.stock, branch(seed, bowing)) + seen * within * mixes.first[row].proud);
         const Particle_bed packed =
             earth.soil.colored(color).formed(front, {.diameter = earth.stones.aggregate.packing.grading.diameter(), .lost = washed, .pressed = firm, .openness = openness, .standing = openness});
-        const Particle_bed ground = with<&Particle_bed::state>(packed, packed.state.with<&Surface_state::hardness, &Surface_state::lot>(earth.soil.body.hardness * through(1.0F), earth.name));
+        const Dual<2> hardness = earth.soil.body.hardness > 0.0F ? earth.soil.body.hardness * through(1.0F) : packed.state.hardness;
+        const Particle_bed ground = with<&Particle_bed::state>(packed, packed.state.with<&Surface_state::hardness, &Surface_state::lot>(hardness, earth.name));
         const Surface_state exposed =
             earth.stones.aggregate.packing.volume > 0.0F ? earth.stones.settled(ground, washed * (1.0F - packed.covered), earth.stones.exposure.hold * openness) : ground.surface();
         return form.marked(exposed, wall, packed.covered) >> layers >> ties;
