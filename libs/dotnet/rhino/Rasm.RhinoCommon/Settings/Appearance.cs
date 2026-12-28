@@ -1,7 +1,5 @@
 using System.ComponentModel;
-using System.Runtime.CompilerServices;
 using Eto.Drawing;
-using Eto.Forms;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -9,6 +7,8 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Runtime;
+using Rhino.UI.Internal.TabPanels;
+using Rhino.UI.Internal.TabPanels.Controls;
 using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Settings;
@@ -45,52 +45,7 @@ public static class Appearance {
     public const int PaddingMinimum = 1;
     public const int PaddingMaximum = 5;
 
-    private const string IToolbarSettings = "Rhino.UI.Internal.TabPanels.IToolbarSettings, Rhino.UI";
-    private const string ToolbarButtonSettings = "Rhino.UI.Internal.TabPanels.ToolbarButtonSettings, Rhino.UI";
-    private const string TabPanelDockSites = "Rhino.UI.Internal.TabPanels.TabPanelDockSites, Rhino.UI";
     private static readonly NamedCallback s_presentationStyle = new("Rhino.UI.Internal.DockBars.CommandLine.GetPresentationStyle");
-
-    private static object ToolbarButtons => Buttons(Instance(owner: null));
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "set_TabIconSize")]
-    private static extern void TabPanelIconSize([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.TabPanelSettings, Rhino.UI")] object? owner, int value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_ItemPadding")]
-    private static extern Size ItemPadding([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.Controls.BaseTabControlItem, Rhino.UI")] object? owner);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_Instance")]
-    [return: UnsafeAccessorType(IToolbarSettings)]
-    private static extern object Instance([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.ToolbarSettings, Rhino.UI")] object? owner);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Buttons")]
-    [return: UnsafeAccessorType(ToolbarButtonSettings)]
-    private static extern object Buttons([UnsafeAccessorType(IToolbarSettings)] object settings);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_ButtonPadding")]
-    private static extern int GetButtonPadding([UnsafeAccessorType(ToolbarButtonSettings)] object buttons);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ButtonPadding")]
-    private static extern void SetButtonPadding([UnsafeAccessorType(ToolbarButtonSettings)] object buttons, int size);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PanelButtonSize")]
-    private static extern int GetPanelButtonSize([UnsafeAccessorType(ToolbarButtonSettings)] object buttons);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_PanelButtonSize")]
-    private static extern void SetPanelButtonSize([UnsafeAccessorType(ToolbarButtonSettings)] object buttons, int size);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern void RefreshIcons([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.OldCodeExtensions, Rhino.UI")] object? owner);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    [return: UnsafeAccessorType(TabPanelDockSites)]
-    private static extern object? FromDocument([UnsafeAccessorType(TabPanelDockSites)] object? owner, RhinoDoc doc);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_StatusBar")]
-    [return: UnsafeAccessorType("Rhino.UI.Internal.TabPanels.Controls.StatusBar, Rhino.UI")]
-    private static extern object StatusBar([UnsafeAccessorType(TabPanelDockSites)] object sites);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_ResizerWidth")]
-    private static extern int ResizerWidth([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.Controls.DockSiteResizer, Rhino.UI")] object? owner);
 
     // --- [CHROME]
 
@@ -176,19 +131,19 @@ public static class Appearance {
     // --- [ICONS]
 
     public static Preference<int> TabIconSize { get; } = SizeSetting(
-        static () => Rhino.UI.Toolbar.TabSize.Height, static size => TabPanelIconSize(owner: null, size));
+        static () => TabPanelSettings.TabIconSize, static size => TabPanelSettings.TabIconSize = size);
 
     public static Preference<int> ToolBarImageSize { get; } = SizeSetting(
         static () => Rhino.UI.Toolbar.BitmapSize.Height, static size => {
             Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size);
-            RefreshIcons(owner: null);
+            OldCodeExtensions.RefreshIcons();
         });
 
     public static Preference<int> ButtonPadding { get; } = SizeSetting(
-        static () => GetButtonPadding(ToolbarButtons), static size => SetButtonPadding(ToolbarButtons, size), PaddingMinimum, PaddingMaximum);
+        static () => ToolbarSettings.Instance.Buttons.ButtonPadding, static size => ToolbarSettings.Instance.Buttons.ButtonPadding = size, PaddingMinimum, PaddingMaximum);
 
     public static Preference<int> PanelButtonSize { get; } = SizeSetting(
-        static () => GetPanelButtonSize(ToolbarButtons), static size => SetPanelButtonSize(ToolbarButtons, size), maximum: PanelIconMaximum);
+        static () => ToolbarSettings.Instance.Buttons.PanelButtonSize, static size => ToolbarSettings.Instance.Buttons.PanelButtonSize = size, maximum: PanelIconMaximum);
 
     public static Preference<Option<int>> OSnapIconSize { get; } = Preference.Stored<int>(SettingsNode.Application, new Key.Named(nameof(OSnapIconSize)));
 
@@ -204,7 +159,7 @@ public static class Appearance {
     public static IO<IO<Unit>> IconSizes(int stripHeight, int glyph, int row)
         => (from valid in IO.lift(() => Fault.Unless(glyph is >= IconMinimum and <= IconMaximum && row >= glyph && int.IsEvenInteger(row - glyph),
                 RhinoReason.OutOfRange, (row, glyph)))
-            from inset in Calls.Scoped(static () => ItemPadding(owner: null).Height)
+            from inset in Calls.Scoped(static () => BaseTabControlItem.ItemPadding.Height)
             from sized in IO.lift(Fault.Unless(stripHeight > 2L * inset && inset >= 0, RhinoReason.OutOfRange, (stripHeight, inset)))
             let tab = stripHeight - 2 * inset
             from fits in IO.lift(() => Fault.Unless(tab is >= IconMinimum and <= IconMaximum, RhinoReason.OutOfRange, tab))
@@ -217,8 +172,8 @@ public static class Appearance {
         => (from settings in IO.lift(AppearanceSettings.GetCurrentState)
             from pitch in (from font in use(() => new Font(settings.CommandPromptFontName, settings.CommandPromptFontSize / 10f)) select (int)font.LineHeight).Bracket()
             from measured in IO.lift(Fault.Unless(pitch > 0, RhinoReason.OutOfRange, pitch))
-            from sites in Calls.Scoped(() => Conversions.Required(FromDocument(owner: null, doc))).Bind(static found => IO.lift(found))
-            from chrome in Calls.Scoped(() => ((Control)StatusBar(sites)).Height + ResizerWidth(owner: null))
+            from sites in Calls.Scoped(() => Conversions.Required(TabPanelDockSites.FromDocument(doc))).Bind(static found => IO.lift(found))
+            from chrome in Calls.Scoped(() => sites.StatusBar.Height + DockSiteResizer.ResizerWidth)
             let addend = promptRow.Match(Some: static at => at + 1L, None: static () => 0L)
             let available = stack - chrome - addend
             from fits in IO.lift(Fault.Unless(addend >= 0 && available >= 0, RhinoReason.OutOfRange, (stack, chrome, addend)))

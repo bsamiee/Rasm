@@ -118,6 +118,17 @@
         <Publicize Include="RhinoCommon:Rhino.Runtime.Skin.OpenNewDocument" />
         <Publicize Include="RhinoCommon:Rhino.Runtime.Skin.SetBootSplashProgress" />
         <Publicize Include="RhinoCommon:Rhino.SettingValue" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.BasePanel" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.BaseTabControlItem" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.DockSiteResizer" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.StatusBar" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.IToolbarSettings" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.OldCodeExtensions" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.TabPanelDockSites" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.TabPanelSettings" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.ToolbarButtonSettings" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.ToolbarSettings" />
+        <Publicize Include="Rhino.UI:Rhino.UI.ThemeSettings.GetPaintColorHook" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
