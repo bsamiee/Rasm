@@ -371,7 +371,7 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
         .Filter(pair => pair.First.Face.Turns(pair.Second.Face) && pair.First.Shared(pair.Second) <= Joint / 2d)
         .Map(pair => pair.First.Pieces.Count(piece => pair.First.Outline.Bounds.Max.X - piece.Outline.Bounds.Max.X <= Joint / 4d)
             + pair.Second.Pieces.Count(piece => piece.Outline.Bounds.Min.X - pair.Second.Outline.Bounds.Min.X <= Joint / 4d))
-        .Sum();
+        .Sum(identity);
 
     internal int Whole => Runs.Sum(run => run.Bind(static face => face.Pieces).Filter(static piece => Shown(piece) > Sliver).Map(static piece => (piece.Element, piece.Place)).Distinct()
         .Except(Cuts.Filter(cut => run.Exists(face => ReferenceEquals(face, cut.Face))).Map(static cut => (cut.Piece.Element, cut.Piece.Place))).Count());

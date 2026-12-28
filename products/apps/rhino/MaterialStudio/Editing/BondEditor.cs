@@ -66,7 +66,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
     internal Field<MaterialDesign, double> Least {
         get {
             Seq<MaterialControl<float>> rows = _bond.Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(Design).Map(static (entry, index) => (entry.Row.axis, index))
-                .Filter(static row => row.axis == MaterialAxis.Along)
+                .Filter(static row => row.axis is MaterialAxis.Along)
                 .Map(row => _bond.Rows(static (ref material_bond bond) => ref bond.divisions).Row<material_division>(string.Create(CultureInfo.InvariantCulture, $"[{row.index}]")).Control(static (ref material_division division) => ref division.least.X)).Strict();
             return Row.Of<MaterialDesign, double>("Least cut", design => rows.Head.Bind(row => row.Read(design)).Map(static share => share > 0f ? share : Quarter),
                 (design, share) => design.Edit(rows.Fold(MaterialEdit.Empty, (held, row) => held + row.Set((float)share))),
