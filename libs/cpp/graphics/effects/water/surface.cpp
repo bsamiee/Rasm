@@ -80,7 +80,7 @@ auto over_bed(const effect_water_scene& scene, const shading_camera_view& whole,
     constexpr auto far = std::numeric_limits<float>::infinity();
     const auto ray = [&](std::uint32_t sample) {
         const auto along = [](std::uint32_t step, std::uint32_t pixels) static { return static_cast<float>(step) * static_cast<float>(pixels) / static_cast<float>(samples - 1U); };
-        const auto point = shading_camera_unprojected(lens, {along(sample % samples, lens.width), along(sample / samples, lens.height)});
+        const auto point = shading_camera_unprojected(lens, packed_float2{along(sample % samples, lens.width), along(sample / samples, lens.height)});
         const auto heading = shading_camera_unit_heading(lens, point);
         const simd_float3 origin = parallel ? column(0U) * point.x + column(1U) * point.y : simd_float3{};
         const simd_float3 way = column(0U) * heading.x + column(1U) * heading.y + column(2U) * heading.z;
