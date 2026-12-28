@@ -1,5 +1,4 @@
-#include "decoration.h"
-#include "glazing.h"
+#include "finishing.h"
 #include "graphics/materials/forming.h"
 #include "ice.h"
 #include "impact.h"

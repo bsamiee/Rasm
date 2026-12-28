@@ -5,6 +5,7 @@
 #include "graphics/materials/structure/interlacing.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/parameter.h"
@@ -87,16 +88,10 @@ typedef struct SUBJECT(relief) material_glass_roller {
 } material_glass_roller;
 
 typedef struct SUBJECT(light) material_glass_trails {
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between threads of glass that run down the face, 0 for none") USUAL(0.01F, 0.1F);
-    float width PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Half the width of a thread at a third of its height") USUAL(0.0005F, 0.004F);
-    float height PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Rise of a thread above the face, a groove below 0") USUAL(0.0002F, 0.002F);
-    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction from one thread to the next");
-    float wander PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Deviation of a thread from its line") USUAL(0.0F, 0.002F);
+    material_strands threads MEANING("Threads of glass that run down the face, side by side at their pitch, grooves where their depth lies below 0");
+    material_strands drops MEANING("Drops that hang on those threads, one after another along the same pitch, their gap the glass between two");
+    float sway PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a thread from its line") USUAL(0.0F, 0.002F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Length over which it strays") USUAL(0.02F, 0.2F);
-    float drop PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of the drops that hang on a thread, 0 for none") USUAL(0.001F, 0.01F);
-    float drop_height PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Rise of a drop above the face") USUAL(0.0003F, 0.003F);
-    float drop_spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between drops of one thread") USUAL(0.02F, 0.2F);
-    uint32_t seed SEED("Draw of the threads");
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location at, const Pattern_period period) const -> Dual<2>;
 #endif
@@ -164,24 +159,6 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(light) material_fluorescence {
     float reach PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance inside the edge of a piece over which trapped light leaves it") USUAL(0.001F, 0.01F);
     STAGE
 } material_fluorescence;
-
-typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_temper {
-    float wave PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Height of the wave the rollers left in the hot sheet, crest to trough") USUAL(0.0F, 0.00013F);
-    float wavelength PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Travel of the sheet over one turn of a roller") USUAL(0.15F, 0.4F);
-    float travel PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the sheet travelled through the furnace");
-    packed_float2 jets PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between quench jets across the travel and along it, a zero second distance for air slots that run along")
-        USUAL(0.0F, 0.08F);
-    float retardation PARAMETER(parameter_unit_micrometer, 0.0F, 5.0F, "Distance light of one polarization falls behind the other between jets, 0 for annealed glass") USUAL(0.0F, 0.2F);
-    float drift PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of the logarithm of that distance between places") USUAL(0.0F, 0.6F);
-    float polarized PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the arriving light that is polarized, most from clear sky a quarter turn from the sun or through a filter") USUAL(0.0F, 1.0F);
-    uint32_t seed SEED("Draw of the quench");
-    STAGE
-#ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 2> {
-        return {{{float2(wave > 0.0F ? wavelength : 0.0F, 0.0F), float2(0.0F), travel}, grid_steps(retardation > 0.0F ? float2(jets) : float2(0.0F), travel + M_PI_2_F)}};
-    }
-#endif
-} material_temper;
 
 // --- [LAID_OVER]
 
@@ -270,29 +247,13 @@ inline auto material_glass_roller::operator()(const Surface_location at, const P
 
 inline auto material_glass_trails::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto laid = [&] {
-        const float pixel = at.footprint();
-        const Repeating_lattice tile = repeating(metal::float2x2(float2(drop_spacing, 0.0F), float2(0.0F, spacing)), period, direction + M_PI_2_F);
-        const metal::float2x2 axes = metal::transpose(tile.stated);
-        const Dual<2> across = plane_axis(at, axes[1]);
-        const float line = metal::floor(across.value / spacing);
-        const uint filament = pcg(uint3(as_type<uint>(wrapped_index(int(line), tile.rows())), seed, 1U)).x;
-        const Dual<2> beside = across - (line + 0.5F) * spacing + (wander > 0.0F ? undulation(at, float3(reach), filament) * wander : Dual<2>());
-        const auto hung = [&] {
-            const Dual<2> run = plane_axis(at, axes[0]) / drop_spacing;
-            const float place = metal::floor(run.value);
-            const float2 draw = unit_draws(tile.wrapped(int2(int(place), int(line))), branch(seed, 2U)).xy;
-            const float room = 1.0F - metal::min(2.0F * drop / drop_spacing, 1.0F);
-            const Dual<2> from = (run - place - 0.5F - room * (draw.x - 0.5F)) * drop_spacing;
-            return mound<2>(length(from, beside), drop * (0.5F + 0.5F * draw.y), pixel) * drop_height;
-        };
-        const Dual<2> risen = mound(beside, width, pixel) * height;
-        const auto merged = [&] {
-            const Dual<2> bead = hung();
-            return height * drop_height < 0.0F ? risen + bead : drop_height < 0.0F ? min(risen, bead) : max(risen, bead);
-        };
-        return drop * metal::abs(drop_height) > 0.0F ? merged() : risen;
+        const Surface_location swayed = sway > 0.0F ? at.moved(float3(bearing(threads.orientation + M_PI_2_F), 0.0F), undulation(at, float3(reach), threads.seed) * sway) : at;
+        const Strand_guide path = straight_guide(swayed, 0.0F, period);
+        const Dual<2> thread = threads.relief(path);
+        const Dual<2> hung = drops.relief(path);
+        return metal::min(threads.depth, drops.depth) < 0.0F ? thread + hung : max(thread, hung);
     };
-    return spacing > 0.0F ? laid() : Dual<2>(0.0F);
+    return threads.active() ? laid() : Dual<2>();
 }
 
 // --- [PANE]
@@ -301,7 +262,7 @@ inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
     return {
         {roller.figure.steps(),
             grid_steps(float2(0.0F, roller.joint != 0.0F ? roller.girth : 0.0F), roller.figure.turn),
-            grid_steps(trails.spacing > 0.0F ? float2(trails.drop_spacing, trails.spacing) : float2(0.0F), trails.direction + M_PI_2_F)}
+            grid_steps(float2(trails.drops.length + trails.drops.gap, trails.threads.pitch), trails.threads.orientation)}
     };
 }
 
@@ -399,33 +360,6 @@ inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
         return with<&metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(surface, float4(float3(color) / strongest, metal::saturate(returned)), float2(band));
     };
     return absorption * yield > 0.0F ? held.with<&Surface_state::surface>(glowing()) : held;
-}
-
-[[gnu::always_inline]] inline auto material_temper::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_location at = held.stock;
-    const float pixel = at.footprint();
-    const auto rolled = [&] {
-        const Dual<2> phase = plane_axis(at, metal::transpose(repeating(spacings()[0], held.period).stated)[0]) * (math_tau / wavelength);
-        const float cosine = metal::cos(phase.value);
-        return phase.mapped(cosine, -metal::sin(phase.value), -cosine) * (0.5F * wave * frequency_clamp(pixel / wavelength));
-    };
-    const auto strained = [&] {
-        constexpr float grouped = 4.0F;
-        const auto& surface = held.surface;
-        const float2 place = repeating(spacings()[1], held.period).stated * at.point.xy;
-        const auto between = [&](const float way, const float pitch) {
-            const float sine = metal::sinpi(way / pitch);
-            return pitch > 0.0F ? metal::mix(0.5F, sine * sine, frequency_clamp(pixel / pitch)) : 0.0F;
-        };
-        const float cooled = (1.0F - between(place.x, jets.x)) * (1.0F - between(place.y, jets.y));
-        const float3 crossed = metal::sinpi(retardation * (1.0F - cooled) * uneven(at, grouped * metal::max(jets.x, jets.y), drift, seed).value / rgb_wavelengths);
-        const float3 seen = 1.0F - polarized * crossed * crossed;
-        const float3 cleared = surface.transmission.rgb * metal::powr(seen, float3(safe_div(surface.transmission_depth, surface.thickness)));
-        return with<&metal_surface_properties::transmission, &metal_surface_properties::specular>(
-            surface, float4(cleared, surface.transmission.a), float4(surface.specular.rgb * seen, surface.specular.a));
-    };
-    const Surface_state waved = wave * wavelength > 0.0F ? held.raised(rolled()) : held;
-    return retardation * polarized > 0.0F ? waved.with<&Surface_state::surface>(strained()) : waved;
 }
 
 // --- [LAID_OVER]
