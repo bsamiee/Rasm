@@ -425,14 +425,14 @@ inline auto material_tool_marks::steps() const -> Pattern_steps {
 }
 
 [[gnu::always_inline]] static inline auto drawn_way(const material_lay lay, const material_cut cut, const float deepest, const Surface_location at, const float within) -> Drawn_way {
-    const float reach = within + cut.opened(Dual<2>(deepest)).value;
+    const bool enclosed = lay.enclosed != 0U;
+    const float reach = enclosed ? INFINITY : within + cut.opened(Dual<2>(deepest)).value;
     const Path_tree tree = lay.path.tree();
     const Stroke_place seen = lay.path.nearest(tree, at.point, float3(0.0F), reach);
     const auto found = [&]() -> Drawn_way {
         const field_nearest line = tree.answer(seen.point, seen.place);
         const float2 change = tree.swelling(seen.place);
         const float2 run = at.differential(float3(line.heading));
-        const bool enclosed = lay.enclosed != 0U;
         const bool wide = lay.path.width * (line.width + metal::abs(change.x)) > 0.0F;
         const Dual<2> across(line.distance, at.differential(float3(line.direction)));
         const Dual<2> load = 1.0F - lay.easing * (1.0F - Dual<2>(line.pressure, change.y * run));
