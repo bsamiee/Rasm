@@ -57,7 +57,7 @@ internal static class Streams {
                 CodedFrame coded => (object)(coded.Motion, coded.Drag, coded.Older),
                 PlayedFrame played => (played.Settings, (played.Time, played.Held, played.Period.IsSome ? NodaTime.Duration.Zero : played.Since, played.Interval), played.Later, played.Drives, (played.Wall, played.Tile, played.Window)),
                 PaneFrame pane => (pane.Settings, (pane.Time, pane.Interval, pane.Passing), pane.Whole, pane.Form, pane.Window),
-                PoseFrame pose => (pose.Poses, pose.Number, pose.Objects, pose.Camera, pose.Plate),
+                PoseFrame pose => (pose.Poses, pose.Number, pose.Objects, pose.Camera, pose.Vectors, pose.Interval, pose.Plate),
                 SlitFrame scan => (scan.Settings, scan.Time, scan.Interval),
                 EchoFrame echo => (echo.Settings, echo.Number, echo.Working, echo.Copies),
                 PartedFrame parted => (parted.Settings, (parted.Time, parted.Interval, parted.Passing), parted.Motion),
@@ -132,7 +132,7 @@ internal static class Streams {
     private static unsafe PlannedOperation Held(PoseFrame frame, double interval)
         => PlannedOperation.Of(nameof(Planners.imaging_pose_hold_plan), pins => new imaging_pose_hold {
             poses = pins.Of<imaging_pose>(frame.Poses.Map(static pose => new imaging_pose { @object = pose.Object, frames = uint.CreateSaturating(pose.Frames) }).ToArray()),
-            count = (uint)frame.Poses.Count, frame = uint.CreateSaturating(frame.Number), interval = (float)interval,
+            count = (uint)frame.Poses.Count, frame = uint.CreateSaturating(frame.Number), camera = frame.Vectors, interval = (float)interval,
         }, imaging_pose_role.shown, [
             (imaging_pose_role.picture, frame.Picture), (imaging_pose_role.objects, frame.Objects), (imaging_pose_role.camera, frame.Camera), (imaging_pose_role.plate, frame.Plate),
         ]);
@@ -148,7 +148,7 @@ internal static class Streams {
             CodedFrame coded => coded.Number,
             PlayedFrame played => (object)(played.Settings, played.Interval),
             PaneFrame pane => (pane.Settings, pane.Interval),
-            PoseFrame pose => (pose.Poses, pose.Number),
+            PoseFrame pose => (pose.Poses, pose.Number, pose.Camera.IsSome, pose.Vectors, pose.Interval, pose.Plate.IsSome),
             SlitFrame scan => (scan.Settings, scan.Interval),
             EchoFrame echo => echo.Settings,
             PartedFrame parted => (parted.Settings.Edge, parted.Interval),

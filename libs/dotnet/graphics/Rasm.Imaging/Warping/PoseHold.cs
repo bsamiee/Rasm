@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Video;
 
 namespace Rasm.Imaging.Warping;
@@ -21,8 +22,11 @@ public sealed record PoseHold : IEffect<PoseHold> {
 
     public PlaneRole Objects { get; init; } = PlaneRole.ObjectId;
 
-    [Description("Camera displacement to the previous frame in pixels, with no motion of the subjects")]
+    [Description("Motion of the camera alone, without that of the subjects")]
     public Option<PlaneRole> Camera { get; init; }
+
+    [Description("How to read the camera vectors. A zero span means pixels back one frame")]
+    public shading_motion_field Vectors { get; init; }
 
     [Description("Clean plate in scene light for ground a moving object hides")]
     public Option<PlaneRole> Plate { get; init; }
@@ -39,8 +43,10 @@ public sealed record PoseHold : IEffect<PoseHold> {
             from camera in settings.Camera.Traverse(known.Required).As()
             from plate in settings.Plate.Traverse(known.Required).As()
             let poses = settings.Poses.Choose(pose => pose.Owner.Match(Some: known.Owners.Find, None: () => Some(pose.Object)).Map(index => pose with { Object = index }))
-            select (StreamFrame)new PoseFrame(known.Decoded(picture), poses, objects, camera, plate))).As()
+            select (StreamFrame)new PoseFrame(known.Decoded(picture), poses, objects, camera, plate) { Vectors = settings.Vectors })).As()
             .Map(frame => frame.Map<EffectResult>(held => context.Encoded(context.Generated(held))));
 }
 
-public sealed record PoseFrame(Picture Picture, Seq<PoseDuration> Poses, Picture Objects, Option<Picture> Camera, Option<Picture> Plate) : StreamFrame(Picture);
+public sealed record PoseFrame(Picture Picture, Seq<PoseDuration> Poses, Picture Objects, Option<Picture> Camera, Option<Picture> Plate) : StreamFrame(Picture) {
+    public shading_motion_field Vectors { get; init; }
+}
