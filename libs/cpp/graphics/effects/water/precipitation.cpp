@@ -185,29 +185,19 @@ auto frame_of(const effect_precipitation_scene& scene, std::span<const shading_w
     const auto form = fall.frozen < 0.5F ? shading_weather_form_rain : shading_weather_form_snow;
     const auto over = overlapping(spells);
     const auto mean = [&](auto value) { return std::ranges::fold_left(over, 0.0F, [&](float held, const Falling& each) { return held + (each.share * value(each.spell.fall)); }); };
-    const auto gain = std::exp2(look.light);
     return {
         .surroundings = scene.surroundings,
         .view = seen.view,
         .seen = seen.seen,
+        .whole = seen.whole,
         .shelter = scene.shelter,
-        .placed = placed_in(seen.whole.camera.lens, seen.view.camera.lens),
-        .streak = look.streak,
-        .light = {gain * look.tint.x, gain * look.tint.y, gain * look.tint.z},
-        .width = look.width,
-        .sway = look.sway,
-        .ringing = look.ringing,
-        .nearest = look.nearest,
-        .farthest = look.farthest,
-        .shutter = look.shutter,
-        .aperture = look.aperture,
-        .inverse_focus = 1.0F / look.focus,
+        .look = look,
+        .wind = wind_of(spells),
         .carried = look.pace * shading_weather_mean_pace(form, shading_weather_drops_of(fall, form)).speed / standard_gravity,
         .mist = mean([](const shading_weather_precipitation& each) static { return each.mist; }),
         .veil = look.count * look.width * look.width * mean([](const shading_weather_precipitation& each) static { return shading_weather_extinction(each) - each.mist; }),
         .frozen = fall.frozen,
         .moment = wrapped(scene.time, effect_precipitation_cycle),
-        .sheets = look.sheets,
         .populations = static_cast<std::uint32_t>(populations),
         .lamps = scene.lamp_count,
         .encoding = scene.encoding
@@ -232,7 +222,6 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         constexpr auto across = 32U;
         const auto& look = scene.look;
         const auto spells = lived(scene.storm, scene.time);
-        const auto wind = wind_of(spells);
         Plan plan{request, effect_precipitation_role_picture};
         const auto seen =
             seen_scene(plan, scene.view, scene.whole, request, {.scene = effect_precipitation_role_scene, .depth = effect_precipitation_role_depth, .whole = effect_precipitation_role_whole}, true);
@@ -245,15 +234,14 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
 
         const auto down = std::max(static_cast<std::uint32_t>(std::lround(static_cast<float>(across) * static_cast<float>(camera.lens.height) / static_cast<float>(camera.lens.width))), 2U);
         const auto coarse = plane(scheduling_format_rgba16_float, across, down);
-        const auto sent = seen.light != Resource::none ? plan.run({.function = "effect_precipitation_light", .weight = 4096.0F},
-                                                             std::array{coarse, coarse},
-                                                             {.resources = {seen.light}, .records = {Record{frame}, Record{seen.whole}}, .handles = handles})
-                                                       : std::vector{Resource::none, Resource::none};
+        const auto sent =
+            seen.light != Resource::none
+                ? plan.run({.function = "effect_precipitation_light", .weight = 4096.0F}, std::array{coarse, coarse}, {.resources = {seen.light}, .records = {Record{frame}}, .handles = handles})
+                : std::vector{Resource::none, Resource::none};
         const auto depths = (2U * static_cast<std::uint32_t>(std::ceil(std::log2(look.farthest / look.nearest)))) + 1U;
         const scheduling_resource volume{.kind = scheduling_resource_kind_volume, .format = scheduling_format_rgba16_float, .extent = {across, down, depths}};
-        const effect_precipitation_air air{.camera = camera, .wind = wind, .nearest = look.nearest, .curtains = look.curtains};
-        const bool gusty = std::max({wind.before.gustiness, wind.wind.gustiness, look.curtains}) > 0.0F;
-        const auto gusts = gusty ? plan.run({.function = "effect_precipitation_gusts"}, volume, {.records = {Record{air}}}) : Resource::none;
+        const bool gusty = std::max({frame.wind.before.gustiness, frame.wind.wind.gustiness, look.curtains}) > 0.0F;
+        const auto gusts = gusty ? plan.run({.function = "effect_precipitation_gusts"}, volume, {.records = {Record{frame}}}) : Resource::none;
         plan.output({.function = "effect_precipitation_drawn", .weight = static_cast<float>((populations.size() * look.sheets) + 1UZ)},
             as_role(effect_precipitation_role_picture, plan.picture(scheduling_format_any)),
             {.resources = {seen.picture, seen.depth, plan.supplied(effect_precipitation_role_cover), given_whole(plan, effect_precipitation_role_shelter), seen.light, sent[0], sent[1], gusts},

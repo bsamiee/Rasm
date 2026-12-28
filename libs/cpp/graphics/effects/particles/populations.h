@@ -182,7 +182,6 @@ struct Population_view {
     float2 at;
     float area = 0.0F;
     float crowding = 0.0F;
-    float finest = 0.0F;
     int stratum MEANING("Level and layer walked alone, the clusters one past the last. Below 0 for all") = -1;
 };
 
@@ -357,7 +356,7 @@ public:
         };
         const auto spread_at = [&](const Scatter_lattice lattice, const bool gathered) {
             const float2 most = kept.bounds[level_at(lattice, gathered)] * float2(lattice.scale, 1.0F);
-            return reach(metal::max(most.x, view.finest), most.y, lattice);
+            return reach(most.x, most.y, lattice);
         };
         const auto widened = [&](const uint level) {
             const Scatter_lattice open = field.lattice(int(level));
@@ -411,7 +410,7 @@ public:
         const auto step = [&](const Cursor held, const uint index, const T state) __attribute__((always_inline)) {
             const auto visited = [&]() __attribute__((always_inline)) {
                 const Scatter drawn = held.place.core == 0.0F ? field : with<&Scatter::field>(field, held.place.key);
-                return drawn.visited(held.band, index, view.at, view.finest, read, state, paint, held.place);
+                return drawn.visited(held.band, index, view.at, 0.0F, read, state, paint, held.place);
             };
             return index < held.band.count ? visited() : averaged(state, held.unseen, held.band.lattice, kept.means[level_at(held.band.lattice, held.place.core > 0.0F)]);
         };

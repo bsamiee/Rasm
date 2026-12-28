@@ -95,41 +95,24 @@ typedef struct effect_precipitation_frame {
     metal_environment surroundings;
     shading_camera_view view;
     shading_camera_view seen;
+    shading_camera_view whole MEANING("Camera of the whole picture, over which gusts and the light of drops lie");
     shading_camera_view shelter;
-    packed_float4 placed MEANING("Corner of this picture in the whole one, then its size, as shares of it");
-    effect_precipitation_streak streak;
-    packed_float3 light MEANING("Factor on the light that what falls sends on");
-    float width;
-    float sway;
-    float ringing;
-    float nearest;
-    float farthest;
-    float shutter;
-    float aperture;
-    float inverse_focus;
+    effect_precipitation look;
+    effect_storm_wind wind;
     float carried MEANING("Seconds over which a gust has moved a drop off its course");
     float mist MEANING("Light lost to droplets along a meter");
     float veil MEANING("Light lost along a meter past the farthest drop");
     float frozen MEANING("Share of that veil which is snow");
     float moment MEANING("Seconds into the cycle flakes tumble through");
-    uint32_t sheets;
     uint32_t populations;
     uint32_t lamps;
     shading_color_encoding encoding;
 } effect_precipitation_frame;
 
-typedef struct effect_precipitation_air {
-    shading_camera_pose camera;
-    effect_storm_wind wind;
-    float nearest;
-    float curtains;
-} effect_precipitation_air;
-
 static_assert(sizeof(effect_precipitation_streak) == 24U && alignof(effect_precipitation_streak) == 4U);
 static_assert(sizeof(effect_precipitation) == 92U && alignof(effect_precipitation) == 4U && __builtin_offsetof(effect_precipitation, tint) == 52U);
 static_assert(sizeof(effect_precipitation_population) == 144U && alignof(effect_precipitation_population) == 4U && __builtin_offsetof(effect_precipitation_population, velocity) == 72U);
-static_assert(sizeof(effect_precipitation_frame) == 648U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, streak) == 544U);
-static_assert(sizeof(effect_precipitation_air) == 220U && alignof(effect_precipitation_air) == 4U);
+static_assert(sizeof(effect_precipitation_frame) == 888U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, look) == 688U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
