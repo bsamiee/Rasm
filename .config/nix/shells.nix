@@ -86,33 +86,7 @@
 
         # --- [TEXT]
 
-        fonts.variables.FONTCONFIG_FILE =
-          let
-            portable = inputs.nixpkgs.legacyPackages.x86_64-linux;
-            fontDirectories = lib.attrValues {
-              inherit (portable)
-                dejavu_fonts
-                freefont_ttf
-                gyre-fonts
-                liberation_ttf
-                noto-fonts-cjk-sans
-                noto-fonts-color-emoji
-                unifont
-                ;
-            };
-            fonts = portable.runCommand "fonts" { nativeBuildInputs = [ portable.xmlstarlet ]; } ''
-              root=${portable.fontconfig.out}/etc/fonts
-              mkdir -p "$out/conf.d"
-              ln -s "$root"/conf.d/*.conf "$out/conf.d/"
-              rm "$out"/conf.d/{50-user,51-local}.conf
-              xmlstarlet ed -d /fontconfig/dir -u /fontconfig/include -v "$out/conf.d" \
-                ${
-                  lib.concatMapStringsSep " " (path: "-s /fontconfig -t elem -n dir -v ${path}") fontDirectories
-                } \
-                "$root/fonts.conf" >"$out/fonts.conf"
-            '';
-          in
-          "${fonts}/fonts.conf";
+        fonts.variables.FONTCONFIG_FILE = "${inputs.self.packages.x86_64-linux.fonts}/fonts.conf";
 
         # --- [JAVA]
 
@@ -389,7 +363,6 @@
           requires = [ "base" ];
           packages = [
             config.packages.claude-code
-            pkgs.local.mq
             pkgs.local.docker-client
             pkgs.regctl
             pkgs.dash
@@ -581,6 +554,34 @@
               mkdir -p "$out"
               tar -xf "$src" -C "$out" --strip-components=1 --exclude='*/src/llvm-project'
             '';
+      }
+      // lib.optionalAttrs (isLinux && isx86_64) {
+        fonts =
+          let
+            portable = inputs.nixpkgs.legacyPackages.x86_64-linux;
+            fontDirectories = lib.attrValues {
+              inherit (portable)
+                dejavu_fonts
+                freefont_ttf
+                gyre-fonts
+                liberation_ttf
+                noto-fonts-cjk-sans
+                noto-fonts-color-emoji
+                unifont
+                ;
+            };
+          in
+          portable.runCommand "fonts" { nativeBuildInputs = [ portable.xmlstarlet ]; } ''
+            root=${portable.fontconfig.out}/etc/fonts
+            mkdir -p "$out/conf.d"
+            ln -s "$root"/conf.d/*.conf "$out/conf.d/"
+            rm "$out"/conf.d/{50-user,51-local}.conf
+            xmlstarlet ed -d /fontconfig/dir -u /fontconfig/include -v "$out/conf.d" \
+              ${
+                lib.concatMapStringsSep " " (path: "-s /fontconfig -t elem -n dir -v ${path}") fontDirectories
+              } \
+              "$root/fonts.conf" >"$out/fonts.conf"
+          '';
       };
 
       # --- [WINDOWS_TOOLCHAIN]
