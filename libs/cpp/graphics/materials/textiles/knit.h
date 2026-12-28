@@ -195,14 +195,14 @@ struct Knit_lattice {
 
     [[gnu::always_inline]] static auto of(const material_knit knit, const Pattern_period period) -> Knit_lattice {
         const float2 repeat = knit.chart_repeat();
-        const Repeating_lattice tile = repeating(knit.spacings()[0], period);
+        const Repeating_lattice lattice = repeating(knit.spacings()[0], period);
         const uint wales = knit.chart.extent().x;
         const Steps<material_chart_wales> squares(knit.drawn_in > 0.0F ? knit.chart.squares.count : 0U);
         const uint4 purled = fold(squares, uint4(squares.count > 0U ? ~0U : 0U), [&](const uint square, const uint4 held) __attribute__((always_inline)) {
             const uint wale = square % wales;
             return knit.chart[square].purled == 0U ? metal::select(held, held & ~(1U << (wale % 32U)), uint4(wale / 32U) == uint4(0U, 1U, 2U, 3U)) : held;
         });
-        return {knit, tile, repeat, Pattern_period(float2(0.0F, repeat.y * float(metal::abs(tile.steps[1].y))), period.stretch), purled};
+        return {knit, lattice, chart_size, Pattern_period(float2(0.0F, chart_size.y * float(metal::abs(lattice.steps[1].y))), period.stretch), purled};
     }
 
     auto wales() const -> int { return tile.steps[0].y == 0 ? metal::abs(tile.steps[0].x) * int(repeat.x) : 0; }
