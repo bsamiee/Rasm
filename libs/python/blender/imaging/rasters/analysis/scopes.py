@@ -127,7 +127,7 @@ class Vectorscope(ArrayRecord, frozen=True, kw_only=True, eq=False):
                 cb, cr = part[((part >= -reach) & (part < reach)).all(axis=-1)].T
                 return numpy.histogram2d(cr, cb, bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0]
 
-            return cls(trace=sum(by_rows(counts, *chroma.shape), numpy.zeros((cells[1], cells[0]))), inverse=colour.models.matrix_YCbCr(samples.basis[1, (0, 2)]))
+            return cls(trace=sum(by_rows(counts, *chroma.shape), numpy.zeros((cells[1], cells[0]))), inverse=numpy.asarray(colour.models.matrix_YCbCr(samples.basis[1, (0, 2)]), dtype=numpy.float64))
 
         return Samples.of(config, plane, working=working).map(traced)
 
@@ -187,12 +187,12 @@ class Clipping(ArrayRecord, frozen=True, kw_only=True, eq=False):
     @property
     def low(self) -> NDArray[numpy.bool]:
         """Pixels with a channel at the lowest code."""
-        return self.low_channels.any(axis=-1)
+        return numpy.asarray(self.low_channels.any(axis=-1), dtype=numpy.bool)
 
     @property
     def high(self) -> NDArray[numpy.bool]:
         """Pixels with a channel at the highest code."""
-        return self.high_channels.any(axis=-1)
+        return numpy.asarray(self.high_channels.any(axis=-1), dtype=numpy.bool)
 
     def percent(self, clipped: NDArray[numpy.bool]) -> float:
         """Share of covered pixels a mask holds, in percent."""

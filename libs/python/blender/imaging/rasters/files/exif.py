@@ -1,0 +1,113 @@
+"""Statements of photographs about themselves: the camera, its lens and exposure, and the scale of the picture."""
+
+from functools import partial
+import math
+import pathlib
+from typing import Self
+
+from expression import Ok
+import msgspec
+
+from rasm.rasters.files.images import DisplayPart, opened
+from rasm.records.faults import Outcome
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Camera(msgspec.Struct, frozen=True, kw_only=True):
+    """Maker and model of a device, each empty where nobody states it."""
+
+    make: str = ""
+    model: str = ""
+
+    @property
+    def name(self) -> str:
+        """Both as people say them, the maker once where the model opens with its first word."""
+        opening = tuple(text.casefold().split()[:1] for text in (self.make, self.model))
+        return self.model if opening[0] == opening[1] else f"{self.make} {self.model}".strip()
+
+
+class Photograph(msgspec.Struct, frozen=True, kw_only=True):
+    """Camera, lens, exposure and scale of a still, empty or `None` where its header leaves one out.
+
+    `size` is upright columns and rows, and `density` counts pixels a meter along the columns. Lengths
+    are meters, `equivalent_focal_length` that of a 36 by 24 mm frame with the same view. `focus` is
+    `None` also past 1000 m, which cameras write for infinity. `bias` is the exposure in stops the
+    photographer asked for beside the metered one, `bracketed` where the camera stepped it by itself.
+    `taken` is the camera's own clock as EXIF writes it, and `profile` names the color encoding.
+    """
+
+    size: tuple[int, int]
+    camera: Camera
+    software: str
+    lens: str
+    taken: str
+    profile: str
+    focal_length: float | None
+    equivalent_focal_length: float | None
+    focus: float | None
+    exposure_time: float | None
+    f_number: float | None
+    sensitivity: float | None
+    bias: float | None
+    bracketed: bool
+    density: float | None
+
+    @classmethod
+    def read(cls, path: pathlib.Path, /) -> Outcome[Self]:
+        """Reads the header of any still `read_display` shows.
+
+        Returns:
+            Photograph, or the fault of a file that shows no picture.
+        """
+        return opened(path, partial(DisplayPart.of, path)).bind(lambda part: Ok(cls._stated(part)))
+
+    @classmethod
+    def _stated(cls, part: DisplayPart, /) -> Self:
+        spec = part.spec
+
+        def text(name: str, /) -> str:
+            return spec.get_string_attribute(name).strip()
+
+        def amount(name: str, /) -> float | None:
+            return spec.get_float_attribute(name) or None
+
+        def meters(name: str, /) -> float | None:
+            return None if (length := amount(name)) is None else length / 1000.0
+
+        focal_length, focus, resolution = meters("Exif:FocalLength"), amount("Exif:SubjectDistance"), amount("YResolution" if part.turned else "XResolution")
+        rated = ("PhotographicSensitivity", "RecommendedExposureIndex", "StandardOutputSensitivity", "ISOSpeed")
+        units = {**dict.fromkeys(("in", "inch", 2), 1.0 / 0.0254), **dict.fromkeys(("cm", 3), 100.0)}
+        unit = units.get(spec.getattribute("ResolutionUnit"))
+        bias = spec.getattribute("Exif:ExposureBiasValue")
+        return cls(
+            size=part.size,
+            camera=Camera(make=text("Make"), model=text("Model")),
+            software=text("Software"),
+            lens=text("Exif:LensModel"),
+            taken=text("Exif:DateTimeOriginal"),
+            profile=text("ICCProfile:profile_description") or ("sRGB" if spec.get_int_attribute("Exif:ColorSpace") == 1 else ""),
+            focal_length=focal_length,
+            equivalent_focal_length=meters("Exif:FocalLengthIn35mmFilm"),
+            focus=focus if focus is not None and (focal_length or 0.0) < focus < 1000.0 else None,
+            exposure_time=amount("ExposureTime"),
+            f_number=amount("FNumber"),
+            sensitivity=next((found for name in rated if (found := amount(f"Exif:{name}")) is not None and found != 65535.0), None),
+            bias=float(bias) if isinstance(bias, int | float) else None,
+            bracketed=spec.get_int_attribute("Exif:ExposureMode") == 2,
+            density=None if resolution is None or unit is None else resolution * unit,
+        )
+
+    @property
+    def width(self) -> float | None:
+        """Meters the columns span at the focus distance, for a picture nobody cropped, `None` where its lens or focus is unknown."""
+        match self.focus, self.focal_length, self.equivalent_focal_length:
+            case float(focus), float(focal_length), float(equivalent):
+                return math.hypot(0.036, 0.024) * (focus - focal_length) / equivalent * self.size[0] / math.hypot(*self.size)
+            case _:
+                return None
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Camera", "Photograph"]

@@ -262,7 +262,7 @@ def reduced[P: (numpy.uint8, numpy.uint16, numpy.float32)](plane: NDArray[P], re
             case numpy.dtype(type=numpy.float32):
                 out[band] = _area_means(_area_means(held, edges - upper, 0), across - first, 1)
             case integer:
-                levels = numpy.iinfo(integer).max
+                levels = numpy.iinfo(integer.name).max
                 light = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.divide(held, levels, dtype=numpy.float32), alpha_channel=-1)
                 means = _area_means(_area_means(light, edges - upper, 0), across - first, 1).astype(numpy.float32)
                 out[band] = numpy.rint(applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), means, alpha_channel=-1).clip(0.0, 1.0) * levels)
@@ -271,7 +271,7 @@ def reduced[P: (numpy.uint8, numpy.uint16, numpy.float32)](plane: NDArray[P], re
     return Ok(out)
 
 
-def _area_means(plane: NDArray[numpy.float32 | numpy.float64], edges: NDArray[numpy.float64], axis: int, /) -> NDArray[numpy.float64]:
+def _area_means(plane: NDArray[numpy.integer | numpy.floating], edges: NDArray[numpy.float64], axis: int, /) -> NDArray[numpy.float64]:
     """Averages between consecutive fractional positions along an axis, each the difference of the running sum there."""
     total = numpy.cumulative_sum(plane, axis=axis, dtype=numpy.float64, include_initial=True)
     below = numpy.minimum(numpy.floor(edges).astype(numpy.intp), plane.shape[axis] - 1)

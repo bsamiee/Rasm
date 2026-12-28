@@ -11,6 +11,7 @@ import tifffile
 
 from rasm.rasters.camera.lenses import Optics
 from rasm.rasters.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
+from rasm.rasters.files.exif import Camera
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -77,7 +78,7 @@ def test_linear_raw_writes_dng_tags_and_refuses_singular_basis(tmp_path: pathlib
     """LinearRaw DNG writes DNGVersion, inverted ColorMatrix1, exposure, and optics tags, and refuses singular bases."""
     camera_basis = numpy.array([[2.0, 1.0, 0.0], [0.0, 4.0, 2.0], [0.0, 0.0, 5.0]])
     frame = numpy.linspace(-0.125, 1.25, 72, dtype=numpy.float32).reshape(4, 6, 3)
-    raw = LinearRaw(make="Camera", model="Model A", exposure=-1.5, optics=Some(Optics(focal_length=0.05, f_number=2.8)))
+    raw = LinearRaw(camera=Camera(make="Camera", model="Model A"), exposure=-1.5, optics=Some(Optics(focal_length=0.05, f_number=2.8)))
     dng_path = tmp_path / "frame.dng"
     assert settled(raw.written(dng_path, frame, camera_basis)) == dng_path
 

@@ -50,7 +50,7 @@ class Subimage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     attributes: tuple[tuple[str, OpenImageIO.TypeDesc, object], ...] = ()
 
 
-class _DisplayPart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class DisplayPart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Part of a file a viewer shows, its first with channels named R, G and B or else its first, with the channels it reads."""
 
     index: int
@@ -375,9 +375,9 @@ def read_display(path: pathlib.Path, /, *, window: tuple[int, int, int, int] | N
     options.attribute("oiio:UnassociatedAlpha", 1)
 
     def decoded(image: OpenImageIO.ImageInput) -> Outcome[NDArray[numpy.uint8]]:
-        return _DisplayPart.of(path, image).bind(partial(displayed, image))
+        return DisplayPart.of(path, image).bind(partial(displayed, image))
 
-    def displayed(image: OpenImageIO.ImageInput, shown_part: _DisplayPart) -> Outcome[NDArray[numpy.uint8]]:
+    def displayed(image: OpenImageIO.ImageInput, shown_part: DisplayPart) -> Outcome[NDArray[numpy.uint8]]:
         part, spec, sources, alpha = shown_part.index, shown_part.spec, shown_part.colors, shown_part.alpha
         turned, mirrored, flipped, frame, extent = shown_part.turned, shown_part.mirrored, shown_part.flipped, shown_part.frame, shown_part.size
         left, top, width, height = (0, 0, *extent) if window is None else window
@@ -386,34 +386,33 @@ def read_display(path: pathlib.Path, /, *, window: tuple[int, int, int, int] | N
         across, down = extent[0] - left - width if mirrored else left, extent[1] - top - height if flipped else top
         (x, columns), (y, rows) = ((down, height), (across, width)) if turned else ((across, width), (down, height))
         codes = numpy.empty((rows, columns, 3), numpy.uint8)
-        convert, kind = _light(spec, sources), OpenImageIO.FLOAT
-        if convert is None and alpha < 0:
-            kind = OpenImageIO.UINT8
-        lit = _srgb_light if convert is None else convert
+        convert = _light(spec, sources)
+        plain, lit = convert is None and alpha < 0, _srgb_light if convert is None else convert
 
-        def shown(samples: NDArray[numpy.uint8 | numpy.float32]) -> NDArray[numpy.uint8 | numpy.float32]:
-            color = samples[..., sources]
-            match kind:
-                case OpenImageIO.UINT8:
-                    return color
-                case _ if alpha < 0:
+        def shown(samples: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+            color, coverage = samples[..., sources], samples[..., alpha : alpha + 1]
+            match alpha:
+                case -1:
                     blended = lit(color)
+                case _ if spec.get_int_attribute("oiio:UnassociatedAlpha"):
+                    blended = lit(color) * coverage + ground * (1.0 - coverage)
                 case _:
-                    coverage = samples[..., alpha : alpha + 1]
-                    if spec.get_int_attribute("oiio:UnassociatedAlpha"):
-                        light = lit(color) * coverage
-                    else:
-                        weight = numpy.where(coverage > 0.0, coverage, 1.0)
-                        light = lit(color / weight) * weight
-                    blended = light + _srgb_light(numpy.full((1, 1, 1), background, numpy.float32)) * (1.0 - coverage)
+                    weight = numpy.where(coverage > 0.0, coverage, 1.0)
+                    blended = lit(color / weight) * weight + ground * (1.0 - coverage)
             return numpy.rint(applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), blended, alpha_channel=-1).clip(0.0, 1.0) * numpy.iinfo(numpy.uint8).max)
 
         def fill(start: int) -> Outcome[None]:
             band = codes[start : start + step]
-            return _read_window(path, image, spec, part, (x + frame.xbegin, y + frame.ybegin + start, columns, len(band)), kind).map(lambda samples: band.__setitem__(..., shown(samples)))
+            place = (x + frame.xbegin, y + frame.ybegin + start, columns, len(band))
+            return (
+                _read_window(path, image, spec, part, place, numpy.uint8).map(lambda samples: band.__setitem__(..., samples[..., sources]))
+                if plain
+                else _read_window(path, image, spec, part, place, numpy.float32).map(lambda samples: band.__setitem__(..., shown(samples)))
+            )
 
         step = spec.tile_height or 256
         upright = codes.transpose(1, 0, 2) if turned else codes
+        ground = _srgb_light(numpy.full((1, 1, 1), background, numpy.float32))
         try:
             return completed(map(fill, range(0, rows, step))).map(lambda _: numpy.ascontiguousarray(upright[:: -1 if flipped else 1, :: -1 if mirrored else 1]))
         except imagecodecs.CmsError as error:
@@ -424,7 +423,7 @@ def read_display(path: pathlib.Path, /, *, window: tuple[int, int, int, int] | N
 
 def display_size(path: pathlib.Path, /) -> Outcome[tuple[int, int]]:
     """Reads the upright columns and rows `read_display` returns for a whole picture from its headers alone."""
-    return opened(path, partial(_DisplayPart.of, path)).map(lambda part: part.size)
+    return opened(path, partial(DisplayPart.of, path)).map(lambda part: part.size)
 
 
 def _light(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...]) -> Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]] | None:
@@ -474,14 +473,14 @@ def _profiled(profile: bytes, color: NDArray[numpy.float32]) -> NDArray[numpy.fl
     return light
 
 
-def _read_window(
-    path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenImageIO.ImageSpec, part: int, window: tuple[int, int, int, int], kind: OpenImageIO.BASETYPE
-) -> Outcome[NDArray[numpy.uint8 | numpy.float32]]:
+def _read_window[P: (numpy.uint8, numpy.float32)](
+    path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenImageIO.ImageSpec, part: int, window: tuple[int, int, int, int], sample: type[P]
+) -> Outcome[NDArray[P]]:
     """Reads every channel in a rectangle of the file's own pixel coordinates, through whole tiles where it has them, zero where it stores nothing."""
-    x, y, width, height = window
+    (x, y, width, height), kind = window, OpenImageIO.UINT8 if sample is numpy.uint8 else OpenImageIO.FLOAT
     (left, right), (upper, lower) = (max(x - spec.x, 0), min(x - spec.x + width, spec.width)), (max(y - spec.y, 0), min(y - spec.y + height, spec.height))
     if left >= right or upper >= lower:
-        return Ok(numpy.zeros((height, width, spec.nchannels), numpy.float32))
+        return Ok(numpy.zeros((height, width, spec.nchannels), sample))
     if spec.tile_width:
         (first, last), (above, below) = (
             (start // size * size, min(-(-stop // size) * size, limit)) for start, stop, size, limit in ((left, right, spec.tile_width, spec.width), (upper, lower, spec.tile_height, spec.height))
@@ -491,7 +490,7 @@ def _read_window(
         first, above = 0, upper
         samples = image.read_scanlines(part, 0, spec.y + upper, spec.y + lower, spec.z, 0, spec.nchannels, kind)
 
-    def placed(held: NDArray[numpy.uint8 | numpy.float32]) -> NDArray[numpy.uint8 | numpy.float32]:
+    def placed(held: NDArray[P]) -> NDArray[P]:
         stored = held[upper - above : lower - above, left - first : right - first]
         around = ((upper - y + spec.y, y - spec.y + height - lower), (left - x + spec.x, x - spec.x + width - right), (0, 0))
         return numpy.pad(stored, around) if any(map(any, around)) else stored

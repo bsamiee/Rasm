@@ -30,6 +30,7 @@ from rasm.rasters.color.processors import basis, color_space, converted
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.files.buffers import Coding, Depth
 from rasm.rasters.files.documents import Document, LinearRaw
+from rasm.rasters.files.exif import Camera
 from rasm.rasters.files.formats import Compression, Format, Quality, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
@@ -187,7 +188,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def exported(source: CompletedRender) -> Outcome[Finished]:
             def written(file: ImageFile, exposure: DisplayView, optics: Option[Optics], matrix: NDArray[numpy.float64]) -> Outcome[Finished]:
-                dng = LinearRaw(make="Blender", model=bpy.app.version_string, exposure=exposure.exposure, optics=optics)
+                dng = LinearRaw(camera=Camera(make="Blender", model=bpy.app.version_string), exposure=exposure.exposure, optics=optics)
                 return dng.written(target, file.pixels[..., :3], matrix).map(lambda _: Finished.wrote((target,)))
 
             def formed(raw: RenderSource) -> Outcome[Finished]:
