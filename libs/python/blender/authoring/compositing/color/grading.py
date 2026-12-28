@@ -189,7 +189,7 @@ def tone_segment(value: Expr | float, start: Expr | float, end: Expr | float, le
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_inverse")
-def tone_inverse(value: Input[float], start: Expr, end: Expr, level: Expr, start_slope: Expr | float, end_slope: Expr | float) -> Expr:
+def tone_inverse(value: Input[float], start: Input[float], end: Input[float], level: Input[float], start_slope: Expr | float, end_slope: Expr | float) -> Expr:
     """Stable root of quadratic piece."""
     span, constant = end - start, level - value
     linear = start_slope * span

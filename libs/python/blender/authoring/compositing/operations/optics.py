@@ -1,6 +1,7 @@
 """Compositor camera projections, lens maps, circle of confusion, and iris."""
 
 from collections.abc import Callable
+from functools import reduce
 from typing import Annotated, Self
 
 import bpy
@@ -94,17 +95,12 @@ def turned_camera(fraction: Expr, lens: Expr, heading: Input[float], elevation: 
     """Re-aims the camera of an overscanned frame, camera frame fractions in and out, identity at zero turn."""
     margin = math("MULTIPLY_ADD", share, -0.5, 0.5)
     device = vector_math("ADD", vector_math("MULTIPLY", vector_math("MULTIPLY_ADD", fraction, share, margin), (1.0, 1.0, 0.0)), (0.0, 0.0, 1.0))
-    turned = tilted(device, lens, heading, elevation, forward=forward)
+    ray = project_point(vector_math("MULTIPLY_ADD", device, (2.0, 2.0, 0.0), (-1.0, -1.0, 1.0)), invert_matrix(lens))
+    across, up = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)
+    turns = ((elevation, across), (math("MULTIPLY", heading, -1.0), up)) if forward else ((heading, up), (math("MULTIPLY", elevation, -1.0), across))
+    turned = projected(reduce(lambda held, turn: vector_rotate(held, *turn), turns, ray), lens)
     position = vector_math("MULTIPLY", vector_math("DIVIDE", vector_math("SUBTRACT", turned, margin), share), (1.0, 1.0, 0.0))
     return switch((math("ABSOLUTE", heading) + math("ABSOLUTE", elevation)) > 0.0, fraction, vector_math("MULTIPLY_ADD", (0.0, 0.0, 1.0), fraction["Z"] * turned["Z"], position))
-
-
-def tilted(uv: Expr, lens: Expr, heading: Input[float], elevation: Input[float], *, forward: bool = False) -> Expr:
-    """Maps positions through camera lens and YXZ tilt."""
-    ray = project_point(vector_math("MULTIPLY_ADD", uv, (2.0, 2.0, 0.0), (-1.0, -1.0, 1.0)), invert_matrix(lens))
-    x, y = (elevation, math("MULTIPLY", heading, -1.0)) if forward else (math("MULTIPLY", elevation, -1.0), heading)
-    turned = vector_rotate(vector_rotate(ray, x, (1.0, 0.0, 0.0)), y, (0.0, 1.0, 0.0)) if forward else vector_rotate(vector_rotate(ray, y, (0.0, 1.0, 0.0)), x, (1.0, 0.0, 0.0))
-    return projected(turned, lens, uv["Z"])
 
 
 # --- [LENS]
@@ -135,17 +131,12 @@ def chief_ray(image: Expr, /) -> Expr:
 
 def lens_mapped(frame: FrameSpace, transform: PointMap) -> Expr:
     """Maps displayed frame positions through a radial lens map of unit aspect, displayed offsets from the frame center entering as fractions about 0.5."""
-    held = mapped(vector_math("ADD", frame.point - frame.extent * 0.5, (0.5, 0.5, 1.0)), transform)
-    fraction = vector_math("DIVIDE", combine_xyz(held["X"] - 0.5, held["Y"] - 0.5) + frame.extent * 0.5, frame.extent)
-    return combine_xyz(fraction["X"], fraction["Y"], held["Z"])
-
-
-def mapped(position: Expr, transform: PointMap) -> Expr:
-    """Evaluates an imaging point map over the components of a position vector, coverage in Z."""
-    s, t, coverage = transform((position["X"], position["Y"], position["Z"]), array_api)
-    return combine_xyz(s, t, coverage)
+    held = vector_math("ADD", frame.point - frame.extent * 0.5, (0.5, 0.5, 1.0))
+    s, t, coverage = transform((held["X"], held["Y"], held["Z"]), array_api)
+    fraction = vector_math("DIVIDE", combine_xyz(s - 0.5, t - 0.5) + frame.extent * 0.5, frame.extent)
+    return combine_xyz(fraction["X"], fraction["Y"], coverage)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Iris", "PointMap", "ProjectedPoint", "camera_info", "camera_object", "chief_ray", "confusion", "lens_mapped", "projected", "to_camera_space", "turned_camera", "view_ray"]
+__all__ = ["Iris", "ProjectedPoint", "camera_info", "camera_object", "chief_ray", "confusion", "lens_mapped", "projected", "to_camera_space", "turned_camera", "view_ray"]
