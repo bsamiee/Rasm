@@ -148,16 +148,16 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
 }
 
 auto populations_of(const effect_precipitation_scene& scene, const shading_camera_pose& camera, std::span<const shading_weather_spell> spells) -> std::vector<effect_precipitation_population> {
-    constexpr auto widths = std::uint32_t{class_middles.size()};
+    constexpr auto classes = std::uint32_t{class_middles.size()};
     const auto& look = scene.look;
     const auto doublings = static_cast<std::uint32_t>(std::clamp(std::ceil(std::log2(look.farthest / look.nearest)), 1.0F, static_cast<float>(effect_precipitation_most_doublings)));
     return overlapping(spells)
            | std::views::transform([&](const Falling& falling) {
                  const auto falls =
                      kinds | std::views::filter([&](effect_precipitation_kind kind) { return drops_of(look, falling.spell.fall, kind).crowding > 0.0F; }) | std::ranges::to<std::vector>();
-                 const auto each = static_cast<std::uint32_t>(falls.size()) * widths;
+                 const auto each = static_cast<std::uint32_t>(falls.size()) * classes;
                  return std::views::indices(doublings * each)
-                        | std::views::transform([&](std::uint32_t index) { return population_of(scene, camera, falling, falls[index % each / widths], index % widths, index / each); })
+                        | std::views::transform([&](std::uint32_t index) { return population_of(scene, camera, falling, falls[index % each / classes], index % classes, index / each); })
                         | std::ranges::to<std::vector>();
              })
            | std::views::join
