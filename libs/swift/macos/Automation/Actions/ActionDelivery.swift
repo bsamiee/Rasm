@@ -80,7 +80,7 @@ extension ActionStep {
             let activation: InputRoute.WindowActivation? =
                 switch try windowID.flatMap(record) {
                 case let window? where front != process && allowed.contains(.focused) && !window.isTransientSurface && window.serves(process):
-                    try InputRoute.activation(for: window, receiving: nil, host: process, connection: session.connection, windowRecords: windowRecords)
+                    try InputRoute.activation(for: window, receiving: window.ownerPID, host: session.instance.process)
                 default: nil
                 }
 
@@ -187,11 +187,16 @@ extension ActionStep {
                 case (true, true, let window?): window
                 case (true, false, _): nil
                 }
-            return try await attempt(route, inputs, readBack, prepared, receiver: receiver, keyboardWindow: keyboardWindow, lifted: lifted, barred: barred)
+            let activation: InputRoute.WindowActivation? =
+                switch (route, lifted) {
+                case (.focused, nil): try InputRoute.activation(for: destination ?? receiver, receiving: receiver.ownerPID, host: session.instance.process)
+                default: nil
+                }
+            return try await attempt(route, inputs, readBack, prepared, receiver: receiver, keyboardWindow: keyboardWindow, activation: activation, lifted: lifted, barred: barred)
         }
 
         private func attempt(
-            _ route: InputRoute, _ inputs: [Input<Sample>], _ readBack: ReadBack, _ prepared: PreparedStep, receiver: WindowRecord, keyboardWindow: WindowRecord?, lifted: HeldContact?, barred: Bool
+            _ route: InputRoute, _ inputs: [Input<Sample>], _ readBack: ReadBack, _ prepared: PreparedStep, receiver: WindowRecord, keyboardWindow: WindowRecord?, activation: InputRoute.WindowActivation?, lifted: HeldContact?, barred: Bool
         ) async throws(AutomationError) -> StepOutcome {
             let process = session.instance.process.pid
             let pointer = inputs.first { $0.contact.button != nil }
@@ -295,7 +300,7 @@ extension ActionStep {
                 let notices = dropping ? session.dragNotices.stream() : nil
                 var retireLifted = false
                 let posted = try await route.post(
-                    consume delivery, for: process, connection: session.connection, clock: environment.clock, expected: (receiver, owner),
+                    consume delivery, for: process, connection: session.connection, clock: environment.clock, expected: (receiver, owner), activation: activation,
                     landing: prepared.landing.flatMap { $0.number == route.number ? ($0.owner, $0.frame, environment.policy.landingTolerance) : nil },
                     onActivated: activateAndPromote,
                     beforePrimaryInput: observe, beforeStroke: requireFocus,
