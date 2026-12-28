@@ -19,6 +19,8 @@ include(listing.cmake)
 file(GLOB implementations CONFIGURE_DEPENDS "*.cpp" "*.mm" "baking/*.mm" "layouts/*.cpp")
 get_target_property(relief rasm-imaging SOURCE_SET_kernels)
 list(FILTER relief INCLUDE REGEX "/relief/(erosion|heights|outlines|regions|sky_view|transport)\\.metal$")
+get_target_property(preparation rasm-shading SOURCE_SET_kernels)
+list(FILTER preparation INCLUDE REGEX "/fields/preparation\\.metal$")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -41,7 +43,7 @@ target_metallib(
     ${PROJECT_NAME}
     LISTING material_listing
     INTERFACE materials.h preview.h ${stages}
-    SOURCES ${kernels} ${relief}
+    SOURCES ${kernels} ${relief} ${preparation}
     INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging
     OPTIONS -mllvm -inline-threshold=1000000
 )
