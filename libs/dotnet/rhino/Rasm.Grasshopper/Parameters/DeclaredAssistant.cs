@@ -24,7 +24,7 @@ namespace Rasm.Grasshopper.Parameters;
 internal interface IModelParts {
     public bool Shades { get; }
 
-    public Option<Seq<ModelPart>> PartsOf(IPear pear);
+    public Seq<ModelPart> PartsOf(IPear pear);
 }
 
 internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> syntax, Seq<string> constructors, Seq<Conversion> accepted,
@@ -147,13 +147,11 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     internal Unit Drawn(Pear<T> pear, DisplayBag bag, bool shaded)
         => definition.Geometry.Bind(static role => role.Draw).Match(
             Some: draw => fun(() => draw(pear, bag))(),
-            None: () => PartsOf(pear).Map(PlacedShape.Of)
-                .IfNone(() => definition.Shapes(pear).Map(static shape => new PlacedShape(shape, Rhino.Geometry.Transform.Identity)).Strict())
-                .Iter(shape => shape.Drawn(pear.Meta, bag, shaded)));
+            None: () => PlacedShape.Of(definition.PartsOf(pear)).Iter(shape => shape.Drawn(pear.Meta, bag, shaded)));
 
     public bool Shades => definition.HasParts && definition.Geometry.ForAll(static role => role.Draw.IsNone);
 
-    public Option<Seq<ModelPart>> PartsOf(IPear pear) => definition.HasParts && pear is Pear<T> held ? Some(definition.Parts(held)) : None;
+    public Seq<ModelPart> PartsOf(IPear pear) => pear.Item is T item ? definition.PartsOf(pear as Pear<T> ?? Garden.Pear(item, pear.Meta)) : [];
 
     public override IEnumerable<GeometryBase> ToGeometry(Pear<T> pear) => definition.Shapes(pear);
 

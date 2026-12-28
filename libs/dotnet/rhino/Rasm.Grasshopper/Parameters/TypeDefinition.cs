@@ -115,10 +115,10 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
 
     internal bool HasGeometry => HasParts || Curve.IsSome || Surface.IsSome;
 
-    internal Seq<GeometryBase> Shapes(Pear<T> pear)
-        => HasParts
-            ? PlacedShape.Of(Parts(pear)).Map(static placed => placed.Moved()).Strict()
-            : (Surface.Map(surface => Seq<GeometryBase>(surface(pear.Item))) || Curve.Map(curve => Seq<GeometryBase>(curve(pear.Item)))).IfNone([]);
+    internal Seq<ModelPart> PartsOf(Pear<T> pear)
+        => HasParts ? Parts(pear) : (Surface.Map(surface => new ModelPart(surface(pear.Item))) || Curve.Map(curve => new ModelPart(curve(pear.Item)))).ToSeq();
+
+    internal Seq<GeometryBase> Shapes(Pear<T> pear) => PlacedShape.Of(PartsOf(pear)).Map(static placed => placed.Moved()).Strict();
 
     internal bool Measures(Metric metric)
         => Geometry.Match(Some: role => role.Metrics.Contains(metric),
@@ -217,7 +217,7 @@ internal static class DerivedDefaults<T> where T : notnull {
             .Bind(key => Keyed.Bind(keyed => keyed.Key(pear.Item).ToOption()).Map(held => Garden.IPear(held, pear.Meta)).Map(held => (key.DescribePrimary(held), key.DescribeSecondary(held))))
             .IfNone(() => s_shape switch {
                 StateShape.Record => (Naming.Format<T>(casing: Prose.GrammarCasing.Upper), Listed(s_shape, pear.Item)),
-                StateShape.Cases cases => (Named(pear.Item), cases.Unmarshal(pear.Item).Map(row => Listed(StateShape.Of(row.Payload.GetType()), row.Payload)).IfNone(() => Worded(pear.Item))),
+                StateShape.Cases cases => (Named(pear.Item), cases.Unmarshal(pear.Item).Map(row => Listed(cases.Variants[row.Index].Shape, row.Payload)).IfNone(() => Worded(pear.Item))),
                 StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => (Named(pear.Item), Naming.Format<T>()),
             });
 

@@ -73,7 +73,7 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
                              from declared in Optional(output.TypeAssistantWeak as IModelParts).ToSeq()
                              from tree in Optional(solved.Tree(output.InstanceId)).ToSeq()
                              from pear in toSeq(tree.NonNullPears)
-                             from shape in declared.PartsOf(pear).Map(PlacedShape.Of).IfNone([])
+                             from shape in PlacedShape.Of(declared.PartsOf(pear))
                              select (Output: output.InstanceId, pear.Meta, Shape: shape, Raised: false)).Strict();
         })).Value;
 
