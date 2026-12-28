@@ -7,6 +7,7 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "texel.h"
@@ -114,6 +115,17 @@ struct Surface_pieces {
     Surface_piece within MEANING("Between those that end inside the body");
 
     auto finest() const -> Surface_piece { return within.key != 0U ? within : through; }
+
+    auto met(const float crack) const -> uint { return through.key ^ (crack > 0.0F && 2.0F * within.depth >= crack ? within.key : 0U); }
+
+    auto parted(const uint name, const float wall) const -> Surface_pieces {
+        const uint key = mixed_word(name);
+        return wall > 0.0F ? Surface_pieces{through, {within.key ^ key, within.key != 0U ? metal::min(within.depth, wall) : wall}} : Surface_pieces{{through.key ^ key, INFINITY}, within};
+    }
+
+    auto lowered(const float loss) const -> Surface_pieces {
+        return loss < within.depth ? Surface_pieces{through, {within.key, within.depth - metal::max(loss, 0.0F)}} : Surface_pieces{through, {0U, 0.0F}};
+    }
 };
 
 struct Surface_object {
