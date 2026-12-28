@@ -38,7 +38,7 @@ One store owns every trigger and account state change, views call it and provide
 - Missed resets are due when the account can read again, even after a failed active store read
 - Timeouts, replies without rate limits, and Codex internal errors are due again after 3 minutes, and a second one in a row dims the reading
 - Scheduled reads run while a display is awake and the network is reachable, and one read of due accounts follows once both hold again
-- Relay reads usage for up to 2 accounts at a time and stops each saved account's `codex app-server` after its read
+- Relay queues stale readings first in each batch, reads up to 2 accounts at a time and stops each saved account's `codex app-server` after its read
 - Store watches compare the login before taking a turn and skip Relay's own file writes
 - Saves write `accounts.json` once after a group of usage reads, and only when its content changed
 - Refresh checks run on menu open and every 3 minutes while visible, then every 5 minutes within 15 minutes of opening
@@ -178,7 +178,8 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Tool tip and accessibility value of the status item name the active account with the highest current use, or what needs attention
 - Check All Usage Now (Command-R) and a pull on the cards read usage whatever its age
 - Gauges dim after a failed usage read, a timeout or a reply without rate limits after its second in a row
-- Stored readings load as current unless the account requires sign-in
+- Stale readings stay dim after relaunch and show the age of the last successful read
+- After a failed check, the card shows the cause and any scheduled retry time, then shows progress during the next check
 - Current windows past their reset display Reset and an empty meter. Previous readings keep their last value and never block a current window
 - Past sign-in expiry shows as the card note, a future one as the card date
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
