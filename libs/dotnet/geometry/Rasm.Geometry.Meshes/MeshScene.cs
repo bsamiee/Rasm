@@ -10,8 +10,14 @@ namespace Rasm.Geometry.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MeshPlacement(MeshShape Shape) {
+    private readonly (double X, double Y, double Z)? _origin;
+
     public Matrix4x4 Frame { get; init; } = Matrix4x4.Identity;
-    public (double X, double Y, double Z) Origin { get; init; } = Shape.Origin;
+    public (double X, double Y, double Z) Origin {
+        get => _origin ?? Shape.Origin;
+        init => _origin = value;
+    }
+
     public uint Identity { get; init; }
 
     [Description("Shelters the others alone, as the leaves of a tree do. No water runs over it")]
