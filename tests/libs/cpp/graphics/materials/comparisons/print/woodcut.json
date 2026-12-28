@@ -31,7 +31,13 @@
                             "base": "woodblock",
                             "process": { "stock": "cotton_rag" },
                             "plates": [
-                                { "name": "black", "ink": "carbon_black", "neutral": 1, "screen": { "base": "engraved_along_form", "mark": "line", "ruling": 20, "least_dot": 0.12, "tool": 0.00012 }, "press": { "base": "letterpress", "spread": 0.00003, "raggedness": 0.000025, "starvation": 0.04, "mottle": { "amount": 0.14 } } },
+                                {
+                                    "name": "black",
+                                    "ink": "carbon_black",
+                                    "neutral": 1,
+                                    "screen": { "base": "engraved_along_form", "mark": "line", "ruling": 20, "least_dot": 0.12, "tool": 0.00012 },
+                                    "press": { "base": "letterpress", "spread": 0.00003, "raggedness": 0.000025, "starvation": 0.04, "mottle": { "amount": 0.14 } }
+                                },
                                 { "name": "ochre", "ink": "yellow_ochre", "screen": { "tool": 0.0008 }, "press": { "base": "woodblock", "film": 0.0000025, "wash": { "share": 0.95, "size": 0.006, "layers": 1, "pooling": 0.18, "tide": 0.5, "tide_width": 0.0002 }, "misregistration": 0.0006 }, "run": 1 },
                                 { "name": "gold", "ink": "metallic_gold", "run": 2, "tones": "artwork", "channel": 0, "curve": { "onset": 0.8, "full": 1 }, "screen": { "tool": 0.00024 }, "press": { "base": "woodblock", "film": 0.000006, "raggedness": 0.000015 } }
                             ],
@@ -45,7 +51,13 @@
             "Vouet": {
                 "edits": {
                     "formed.1.plates": [
-                        { "name": "black", "ink": "carbon_black", "neutral": 1, "screen": { "base": "engraved_along_form", "mark": "line", "ruling": 26, "least_dot": 0.12, "tool": 0.00012 }, "press": { "base": "letterpress", "spread": 0.00003, "raggedness": 0.000025, "starvation": 0.04, "mottle": { "amount": 0.14 } } },
+                        {
+                            "name": "black",
+                            "ink": "carbon_black",
+                            "neutral": 1,
+                            "screen": { "base": "engraved_along_form", "mark": "line", "ruling": 26, "least_dot": 0.12, "tool": 0.00012 },
+                            "press": { "base": "letterpress", "spread": 0.00003, "raggedness": 0.000025, "starvation": 0.04, "mottle": { "amount": 0.14 } }
+                        },
                         { "name": "ochre", "ink": "yellow_ochre", "screen": { "tool": 0.0008 }, "press": { "base": "woodblock", "film": 0.0000025, "wash": { "share": 0.95, "size": 0.006, "layers": 1, "pooling": 0.18, "tide": 0.5, "tide_width": 0.0002 }, "misregistration": 0.0006 }, "run": 1 },
                         { "name": "red", "ink": "pyrrole_red", "screen": { "tool": 0.0008 }, "press": { "base": "woodblock", "film": 0.0000025, "wash": { "share": 0.9, "size": 0.006, "layers": 1, "pooling": 0.18, "tide": 0.5, "tide_width": 0.0002 }, "misregistration": 0.0006 }, "run": 1 },
                         { "name": "blue", "ink": "indigo", "screen": { "tool": 0.0008 }, "press": { "base": "woodblock", "film": 0.0000025, "wash": { "share": 0.9, "size": 0.006, "layers": 1, "pooling": 0.18, "tide": 0.5, "tide_width": 0.0002 }, "misregistration": 0.0006 }, "run": 1 },

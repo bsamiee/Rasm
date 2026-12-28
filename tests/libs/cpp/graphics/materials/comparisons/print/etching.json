@@ -26,7 +26,14 @@
                     "formed.1.impression": 0,
                     "formed.1.plates": [
                         { "name": "black", "ink": "lampblack", "neutral": 1, "screen": { "base": "engraved_along_form", "ruling": 55, "crowding": [0.8, 0], "tool": 0.00003 }, "press": { "base": "engraving", "film": 0.000009, "bite": -0.00004, "spread": 0.000009, "raggedness": 0.000014 } },
-                        { "name": "drypoint", "ink": "lampblack", "tones": "inks", "curve": { "onset": 0.66, "full": 1 }, "screen": { "base": "engraved_along_form", "ruling": 55, "crowding": [0.8, 0], "tool": 0.00003 }, "press": { "base": "engraving", "film": 0.000009, "ghost": 0.4, "ghost_offset": [0.00008, 0.00003], "wear": 0.001 } }
+                        {
+                            "name": "drypoint",
+                            "ink": "lampblack",
+                            "tones": "inks",
+                            "curve": { "onset": 0.66, "full": 1 },
+                            "screen": { "base": "engraved_along_form", "ruling": 55, "crowding": [0.8, 0], "tool": 0.00003 },
+                            "press": { "base": "engraving", "film": 0.000009, "ghost": 0.4, "ghost_offset": [0.00008, 0.00003], "wear": 0.001 }
+                        }
                     ]
                 }
             },
@@ -122,7 +129,15 @@
                             "base": "engraving",
                             "process": { "stock": "soft_plate_paper" },
                             "plates": [
-                                { "name": "open", "ink": "carbon_black", "tones": "artwork", "channel": 2, "curve": { "onset": 0.35, "full": 0.7 }, "screen": { "tool": 0.00006 }, "press": { "base": "engraving", "film": 0.0000015, "rim": 0.00006, "rim_gain": 4, "mottle": { "amount": 0.32, "width": 0.00012, "length": 0.00012 } } },
+                                {
+                                    "name": "open",
+                                    "ink": "carbon_black",
+                                    "tones": "artwork",
+                                    "channel": 2,
+                                    "curve": { "onset": 0.35, "full": 0.7 },
+                                    "screen": { "tool": 0.00006 },
+                                    "press": { "base": "engraving", "film": 0.0000015, "rim": 0.00006, "rim_gain": 4, "mottle": { "amount": 0.32, "width": 0.00012, "length": 0.00012 } }
+                                },
                                 { "name": "black", "ink": "carbon_black", "neutral": 1, "screen": { "base": "engraved_along_form", "ruling": 60, "crowding": [0.8, 0], "tool": 0.00003 }, "press": { "base": "engraving", "film": 0.000009, "bite": -0.00004, "spread": 0.000009, "raggedness": 0.000014 } }
                             ],
                             "sheet": { "paper": { "size": [0.278998, 0.1939996], "plate_mark": { "size": [0.2624681, 0.1810409] } } },
