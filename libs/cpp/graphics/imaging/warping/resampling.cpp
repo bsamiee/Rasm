@@ -97,11 +97,6 @@ struct Frame {
     }
 };
 
-struct Steps {
-    std::vector<std::span<const std::byte>> records;
-    std::span<const std::byte> rest;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RECORDS]
@@ -118,13 +113,13 @@ auto loaded(std::span<const std::byte> bytes) -> Record {
 #pragma clang unsafe_buffer_usage end
 
 auto steps_of(std::span<const std::byte> bytes, std::size_t most) -> std::vector<std::span<const std::byte>> {
-    return std::ranges::fold_left(std::views::indices(most), Steps{.records = {}, .rest = bytes}, [](Steps held, std::size_t) static {
-        const auto stride = held.rest.size() > sizeof(metal_step_header) ? std::size_t{loaded<metal_step_header>(held.rest).stride} : 0UZ;
-        const auto whole = stride > sizeof(metal_step_header) && stride <= held.rest.size();
-        held.records.append_range(std::views::repeat(held.rest.first(whole ? stride : 0UZ).subspan(whole ? sizeof(metal_step_header) : 0UZ), whole ? 1 : 0));
-        held.rest = held.rest.subspan(whole ? stride : held.rest.size());
-        return held;
-    }).records;
+    const auto stride = bytes.size() > sizeof(metal_step_header) ? std::size_t{loaded<metal_step_header>(bytes).stride} : 0UZ;
+    const auto joined = [&] {
+        auto records = steps_of(bytes.subspan(stride), most - 1UZ);
+        records.insert(records.begin(), bytes.subspan(sizeof(metal_step_header), stride - sizeof(metal_step_header)));
+        return records;
+    };
+    return most > 0UZ && stride > sizeof(metal_step_header) && stride <= bytes.size() ? joined() : std::vector<std::span<const std::byte>>{};
 }
 
 template <typename Row>
@@ -177,14 +172,18 @@ auto projected(const Box& from, const metal_packed_float4x4& matrix) -> Move {
     return nearest > 0.0F ? seen : Move{.place = beyond, .way = beyond, .delay = seen.delay};
 }
 
-auto pictured(const Box& from, const Warp_picture& picture, const Frame& frame) -> Move {
+auto moved(const Box& from, const Warp_homography& plane, const Frame&) -> Move { return projected(from, plane.matrix); }
+
+auto moved(const Box& from, const Warp_picture& picture, const Frame& frame) -> Move {
     auto move = stated(from, picture.farthest, frame);
     const auto lags = std::ranges::any_of(picture.gain.rows, [](packed_float4 row) static { return row.z != 0.0F; });
     move.delay = lags ? Box::around(endless, endless) : move.delay;
     return move;
 }
 
-auto turned(const Box& from, const Warp_polar& polar, const Frame& frame) -> Move {
+auto moved(const Box& from, const Warp_motion& motion, const Frame& frame) -> Move { return stated(from, motion.farthest, frame); }
+
+auto moved(const Box& from, const Warp_polar& polar, const Frame& frame) -> Move {
     constexpr auto greatest_swell = 0.2105F;
     const auto side = frame.side();
     const auto center = Box::point(frame.at(polar.center));
@@ -202,21 +201,25 @@ auto turned(const Box& from, const Warp_polar& polar, const Frame& frame) -> Mov
     const auto along = Box{.low = offset.low * unheld, .high = offset.high * unheld}.distances(simd_make_float2(0.0F, 0.0F));
     const auto fallen = polar.falloff > 0.0F && !whole ? 1.0F - std::pow(std::min(along.low / outer, 1.0F), 1.0F / polar.falloff) : 1.0F;
     const auto twisted = std::min(std::abs(polar.turn) * fallen * fallen * (3.0F - (2.0F * fallen)), 2.0F) * std::min(whole ? wound : along.high, polar.radius);
-    const auto moved = along.low < polar.radius ? side * (twisted + (greatest_swell * std::abs(polar.swell) * polar.radius)) : 0.0F;
-    const auto place = settled + Box::around(moved, moved);
+    const auto bent = along.low < polar.radius ? side * (twisted + (greatest_swell * std::abs(polar.swell) * polar.radius)) : 0.0F;
+    const auto place = settled + Box::around(bent, bent);
     const auto rolled = Box::of({.low = 0.0F, .high = frame.extent.x}, {.low = 0.0F, .high = 2.0F * frame.distances(place, polar.center).high * frame.extent.y});
     const auto still = !whole && polar.zoom == 0.0F;
-    return polar.unrolling == warp_unrolling_disc ? landed(from, rolled) : still ? carried(from, Box::around(moved, moved)) : landed(from, place);
+    return polar.unrolling == warp_unrolling_disc ? landed(from, rolled) : still ? carried(from, Box::around(bent, bent)) : landed(from, place);
 }
 
-auto waved(const Box& from, const Warp_waves& waves, const Frame& frame) -> Move {
+auto moved(const Box& from, const Warp_waves& waves, const Frame& frame) -> Move {
     const auto distance = frame.distances(from, waves.center).low;
     const auto fade = std::exp(-distance * waves.decay) * (waves.radius > 0.0F ? std::max(1.0F - (distance / waves.radius), 0.0F) : 1.0F);
     const auto height = waves.count > 0U ? frame.side() * fade * std::max(std::abs(waves.amplitude.x), std::abs(waves.amplitude.y)) : 0.0F;
     return carried(from, Box::around(height * std::abs(waves.amount.x), height * std::abs(waves.amount.y)));
 }
 
-auto rolled(const Box& from, const Warp_edges& edges, const Frame& frame) -> Move {
+auto moved(const Box& from, const Warp_turbulence& turbulence, const Frame& frame) -> Move {
+    return carried(from, Box::around(std::abs(turbulence.amount.x), std::abs(turbulence.amount.y)).scaled(frame.side()));
+}
+
+auto moved(const Box& from, const Warp_edges& edges, const Frame& frame) -> Move {
     const auto level = [&](float down) {
         const auto share = std::clamp(down / std::max(edges.band, std::numeric_limits<float>::epsilon()), 0.0F, 1.0F);
         return 1.0F - (share * share * (3.0F - (2.0F * share)));
@@ -231,21 +234,25 @@ auto rolled(const Box& from, const Warp_edges& edges, const Frame& frame) -> Mov
 }
 
 template <typename Row, typename Reach>
-auto summed(const Box& from, std::span<const std::byte> record, const Frame& frame, Reach reach) -> Move {
-    const auto total = frame.side() * std::ranges::fold_left(rows_of<Row>(record), 0.0F, [&](float held, const Row& row) { return held + reach(row, frame.distances(from, row.center)); });
+auto summed(const Box& from, std::span<const Row> rows, const Frame& frame, Reach reach) -> Move {
+    const auto total = frame.side() * std::ranges::fold_left(rows, 0.0F, [&](float held, const Row& row) { return held + reach(row, frame.distances(from, row.center)); });
     return carried(from, Box::around(total, total));
 }
 
-auto rippled(const Warp_ripple& ripple, const Range& distance) -> float {
-    const auto front = ripple.speed * ripple.age;
-    return front > distance.low ? std::abs(ripple.amplitude) * std::exp(-ripple.decay * std::max(front - distance.high, 0.0F)) : 0.0F;
+auto moved(const Box& from, std::span<const Warp_ripple> ripples, const Frame& frame) -> Move {
+    return summed(from, ripples, frame, [](const Warp_ripple& ripple, const Range& distance) static {
+        const auto front = ripple.speed * ripple.age;
+        return front > distance.low ? std::abs(ripple.amplitude) * std::exp(-ripple.decay * std::max(front - distance.high, 0.0F)) : 0.0F;
+    });
 }
 
-auto pulled(const Warp_pole& pole, const Range& distance) -> float {
-    return pole.core > 0.0F ? std::hypot(pole.strength, pole.circulation) * std::pow(pole.core / std::max(distance.low, pole.core), pole.exponent) : 0.0F;
+auto moved(const Box& from, std::span<const Warp_pole> poles, const Frame& frame) -> Move {
+    return summed(from, poles, frame, [](const Warp_pole& pole, const Range& distance) static {
+        return pole.core > 0.0F ? std::hypot(pole.strength, pole.circulation) * std::pow(pole.core / std::max(distance.low, pole.core), pole.exponent) : 0.0F;
+    });
 }
 
-auto brushed(const Box& from, std::span<const Warp_stroke> strokes, const Frame& frame) -> Move {
+auto moved(const Box& from, std::span<const Warp_stroke> strokes, const Frame& frame) -> Move {
     return std::ranges::fold_left(strokes | std::views::reverse, carried(from, Box::around(0.0F, 0.0F)), [&](const Move& held, const Warp_stroke& stroke) {
         const auto brush =
             Box::point(frame.at(stroke.center)) + Box::around((0.5F * std::abs(stroke.travel.x)) + stroke.radius, (0.5F * std::abs(stroke.travel.y)) + stroke.radius).scaled(frame.side());
@@ -255,14 +262,14 @@ auto brushed(const Box& from, std::span<const Warp_stroke> strokes, const Frame&
     });
 }
 
-auto faced(const Box& from, std::span<const std::byte> record) -> Move {
-    return landed(from, std::ranges::fold_left(rows_of<Warp_face>(record), Box::nothing(), [&](const Box& held, const Warp_face& face) {
+auto moved(const Box& from, std::span<const Warp_face> faces, const Frame&) -> Move {
+    return landed(from, std::ranges::fold_left(faces, Box::nothing(), [&](const Box& held, const Warp_face& face) {
         const auto onto = projected(from, face.onto).place;
         return held.joined(onto.is_bounded() ? projected(onto, face.shown).place : onto);
     }));
 }
 
-auto seen_through(const Box& from, const Warp_lens& lens, const Frame& frame) -> Move {
+auto moved(const Box& from, const Warp_lens& lens, const Frame& frame) -> Move {
     constexpr auto sites = 5UZ;
     const auto size_of = [](const shading_camera_lens& seen) static { return simd_make_float2(static_cast<float>(seen.width), static_cast<float>(seen.height)); };
     const auto turn = simd_quaternion(simd_make_float4(lens.turn.x, lens.turn.y, lens.turn.z, lens.turn.w));
@@ -288,35 +295,16 @@ auto seen_through(const Box& from, const Warp_lens& lens, const Frame& frame) ->
     return landed(from, place + Box::around(margin.x, margin.y));
 }
 
-auto moved(const Box& from, const Warp_map& map, std::span<const std::byte> record, const Frame& frame) -> Move {
-    switch (map.kind) {
-    case warp_map_code_homography:
-        return projected(from, loaded<Warp_homography>(record).matrix);
-    case warp_map_code_lens:
-        return seen_through(from, loaded<Warp_lens>(record), frame);
-    case warp_map_code_picture:
-        return pictured(from, loaded<Warp_picture>(record), frame);
-    case warp_map_code_motion:
-        return stated(from, loaded<Warp_motion>(record).farthest, frame);
-    case warp_map_code_polar:
-        return turned(from, loaded<Warp_polar>(record), frame);
-    case warp_map_code_waves:
-        return waved(from, loaded<Warp_waves>(record), frame);
-    case warp_map_code_turbulence: {
-        const auto amount = loaded<Warp_turbulence>(record).amount;
-        return carried(from, Box::around(std::abs(amount.x), std::abs(amount.y)).scaled(frame.side()));
-    }
-    case warp_map_code_edges:
-        return rolled(from, loaded<Warp_edges>(record), frame);
-    case warp_map_code_ripples:
-        return summed<Warp_ripple>(from, record, frame, rippled);
-    case warp_map_code_poles:
-        return summed<Warp_pole>(from, record, frame, pulled);
-    case warp_map_code_strokes:
-        return brushed(from, rows_of<Warp_stroke>(record), frame);
-    case warp_map_code_faces:
-        return faced(from, record);
-    }
+auto moved(const Box& from, warp_map_code kind, std::span<const std::byte> record, const Frame& frame) -> Move {
+#define WARP_STATED(name, type) \
+    case warp_map_code_##name: \
+        return moved(from, loaded<type>(record), frame);
+#define WARP_LISTED(name, type) \
+    case warp_map_code_##name: \
+        return moved(from, std::span<const type>{rows_of<type>(record)}, frame);
+    switch (kind) { WARP_MAPS(WARP_STATED, WARP_STATED, WARP_LISTED) }
+#undef WARP_STATED
+#undef WARP_LISTED
     std::unreachable();
 }
 
@@ -361,7 +349,7 @@ auto chained(const Box& cell, std::span<const std::byte> chain, const Frame& fra
     return std::ranges::fold_left(steps_of(chain, warp_most_maps), carried(cell, Box::around(0.0F, 0.0F)), [&](const Move& held, std::span<const std::byte> record) {
         const auto map = loaded<Warp_map>(record);
         const auto passed = [&] {
-            const auto next = held.place.is_bounded() ? moved(held.place, map, record, frame) : Move{.place = everywhere, .way = everywhere, .delay = everywhere};
+            const auto next = held.place.is_bounded() ? moved(held.place, map.kind, record, frame) : Move{.place = everywhere, .way = everywhere, .delay = everywhere};
             const auto way = next.way.scaled(map.share);
             const auto straight = held.place + way;
             const auto mixed = held.place.scaled(1.0F - map.share) + next.place.scaled(map.share);
@@ -417,7 +405,7 @@ extern "C" auto imaging_warp_strokes_farthest(const Warp_brushing* brushing) noe
     const Frame frame{.extent = work.width > 0U ? simd_make_float2(static_cast<float>(work.width), static_cast<float>(work.height)) : simd_make_float2(1.0F, 1.0F)};
     const auto strokes = data::outcomes::borrowed(brushing->strokes, work.count);
     const auto farthest = std::ranges::fold_left(std::views::indices(cuts * cuts), simd_make_float2(0.0F, 0.0F), [&](simd_float2 held, std::size_t index) {
-        return simd_max(held, brushed(cell_of({.low = simd_make_float2(0.0F, 0.0F), .high = frame.extent}, index), strokes, frame).way.farthest());
+        return simd_max(held, moved(cell_of({.low = simd_make_float2(0.0F, 0.0F), .high = frame.extent}, index), strokes, frame).way.farthest());
     }) / frame.side();
     return {farthest.x, farthest.y};
 }

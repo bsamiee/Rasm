@@ -25,15 +25,6 @@ struct Resampler {
     float breadth;
     float place;
 
-    auto cubic(const float x) const -> float {
-        const float2 bend(shape.softness, shape.overshoot);
-        const float near = metal::fma(metal::fma(12.0F - metal::dot(bend, float2(9.0F, 6.0F)), x, metal::dot(bend, float2(12.0F, 6.0F)) - 18.0F), x * x, 6.0F - 2.0F * bend.x);
-        const float far = metal::fma(metal::fma(metal::fma(-metal::dot(bend, float2(1.0F, 6.0F)), x, metal::dot(bend, float2(6.0F, 30.0F))), x, -metal::dot(bend, float2(12.0F, 48.0F))),
-            x,
-            metal::dot(bend, float2(8.0F, 24.0F)));
-        return x < 1.0F ? near : x < 2.0F ? far : 0.0F;
-    }
-
     auto weight(const float tap) const -> float {
         const float away = tap + 0.5F - place;
         const float span = metal::abs(away) / metal::max(breadth, 1.0F);
@@ -45,7 +36,7 @@ struct Resampler {
         case imaging_resampling_filter_linear:
             return metal::max(1.0F - span, 0.0F);
         case imaging_resampling_filter_cubic:
-            return cubic(span);
+            return cubic_weight(span, float2(shape.softness, shape.overshoot));
         case imaging_resampling_filter_lanczos:
             return span < float(shape.lobes) ? sinc(span) * sinc(span / float(shape.lobes)) : 0.0F;
         }

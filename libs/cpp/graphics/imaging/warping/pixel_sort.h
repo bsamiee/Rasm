@@ -2,6 +2,7 @@
 
 #include "graphics/imaging/color/measures.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -9,6 +10,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/textures.h"
 #else
 #include "graphics/scheduling/plan.h"
 
@@ -19,7 +21,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { sort_view_run = 1U << 10U, sort_walk_taps = 1U << 8U };
+enum { sort_view_run = 1U << 10U, sort_walk_taps = 1U << 8U, sort_heading_cell = 4U, sort_constant_path = 0U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,7 +46,14 @@ typedef struct SUBJECT(pattern) Spans_parameters {
     metal_seed_parameters seed;
 } Spans_parameters;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_sort_path : uint32_t {
+    imaging_sort_path_lines MEANING("The table of sorted lines says where each pixel comes from"),
+    imaging_sort_path_field MEANING("Each pixel walks along the headings, over the levels"),
+    imaging_sort_path_held MEANING("The moves are given")
+} imaging_sort_path;
+
 typedef struct imaging_sort_frame {
+    metal_grid_origin origin MEANING("First pixel of the picture in the whole one, from whose corner lines and runs count");
     uint32_t width MEANING("Width and height of the picture");
     uint32_t height;
     uint32_t upright MEANING("1 where the lines run up or down. The rows of their table are then as long as the picture is high");
@@ -55,7 +64,7 @@ typedef struct imaging_sort_frame {
 } imaging_sort_frame;
 
 static_assert(sizeof(Spans_parameters) == 72U && alignof(Spans_parameters) == 4U && __builtin_offsetof(Spans_parameters, low) == 24U && __builtin_offsetof(Spans_parameters, seed) == 60U);
-static_assert(sizeof(imaging_sort_frame) == 28U && alignof(imaging_sort_frame) == 4U);
+static_assert(sizeof(imaging_sort_frame) == 36U && alignof(imaging_sort_frame) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -79,10 +88,23 @@ typedef struct SUBJECT(pattern) imaging_sort {
         parameter_unit_second, 0.0F, INFINITY, "Time over which runs give way to those of a new picture, through a cut as well. They move with the motion meanwhile. 0 takes each picture as it is")
         USUAL(0.0F, 2.0F);
     float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time since the frame before");
+    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. A run without a length can cross the whole picture, so its lines want all of it");
 } imaging_sort;
 
 [[gnu::nothrow]] MEANING("Passes that sort the pixels of a picture in runs along lines or along a field") size_t imaging_sort_plan(
     const imaging_sort* _Nonnull sort, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+MEANING("Farthest a pixel can take its color from, right and down in pixels. Past any picture along a line without a length after which its runs end") static inline packed_float2 imaging_sort_reach(
+    const Spans_parameters spans, const uint32_t follows) {
+    const float length = STATIC_CAST(float, spans.length);
+    const float walk = 0.5F * (spans.length > 0U ? length : STATIC_CAST(float, sort_walk_taps));
+    const float run = spans.length > 0U ? length + 2.0F * __builtin_ceilf(0.5F * length * spans.raggedness) : __FLT_MAX__;
+    const float across = __builtin_fabsf(__builtin_cosf(spans.angle));
+    const float down = __builtin_fabsf(__builtin_sinf(spans.angle));
+    const float longest = across > down ? across : down;
+    const packed_float2 reach = {follows != 0U ? walk : run * (across / longest), follows != 0U ? walk : run * (down / longest)};
+    return reach;
+}
 
 #ifdef __cplusplus
 }
@@ -104,11 +126,6 @@ template <typename Key>
     const auto each_key = [&](const auto start, const auto step, const auto... continuing) __attribute__((always_inline)) {
         return fold(Steps<sort_view_run>(count), start, [&](const uint at, const auto held) { return step(at, key(first + int(at)), held); }, continuing...);
     };
-    const auto bucket = [](const uint4 counts, const uint wanted) {
-        const uint4 before(0U, counts.x, counts.x + counts.y, counts.x + counts.y + counts.z);
-        const uint lane = uint(wanted >= before.y) + uint(wanted >= before.z) + uint(wanted >= before.w);
-        return uint2(lane, wanted - before[lane]);
-    };
     const uint2 range = each_key(uint2(own), [](const uint, const uint value, const uint2 held) { return uint2(metal::min(held.x, value), metal::max(held.y, value)); });
     const uint difference = range.x ^ range.y;
     const uint top = difference == 0U ? 0U : (key_bits - 1U - metal::clz(difference)) & ~(digit_bits - 1U);
@@ -119,21 +136,17 @@ template <typename Key>
             const bool alike = (value >> shift) >> digit_bits == held.x;
             return collected<4U>([&](const uint group) { return tally[group] + uint4(alike && (uint4(0U, 1U, 2U, 3U) + 4U * group == digit)); });
         });
-        const auto total = [&](const uint group) { return counts[group].x + counts[group].y + counts[group].z + counts[group].w; };
-        const uint2 group = bucket(uint4(total(0U), total(1U), total(2U), total(3U)), held.y);
-        const uint2 local = bucket(counts[group.x], group.y);
-        return uint3((held.x << digit_bits) | (4U * group.x + local.x), local.y, counts[group.x][local.x] == 1U ? shift : shift == 0U ? 0U : key_bits);
+        const auto alike = [&](const uint digit) { return counts[digit / 4U][digit % 4U]; };
+        const auto passed = [&](const uint digit, const uint2 left) { return uint2(digit + 1U, left.y - alike(digit)); };
+        const uint2 found = fold(Steps<(1U << digit_bits) - 1U>(), uint2(0U, held.y), passed, [&](const uint2 left) { return left.y >= alike(left.x); });
+        return uint3((held.x << digit_bits) | found.x, found.y, alike(found.x) == 1U ? shift : shift == 0U ? 0U : key_bits);
     };
-    const auto located = [&] {
-        const uint3 match =
-            fold(Steps<key_bits / digit_bits>(top / digit_bits + 1U), uint3((range.x >> top) >> digit_bits, rank, key_bits), refined, [](const uint3 held) { return held.z == key_bits; });
-        const auto next = [&](const uint at, const uint value, const uint2 held) {
-            const bool equal = value >> match.z == match.x;
-            return uint2(held.x + uint(equal), equal && held.x == match.y ? at : held.y);
-        };
-        return first + int(each_key(uint2(0U), next, [&](const uint2 held) { return held.x <= match.y; }).y);
+    const uint3 match = fold(Steps<key_bits / digit_bits>(top / digit_bits + 1U), uint3((range.x >> top) >> digit_bits, rank, key_bits), refined, [](const uint3 held) { return held.z == key_bits; });
+    const auto next = [&](const uint at, const uint value, const uint2 held) {
+        const bool equal = value >> match.z == match.x;
+        return uint2(held.x + uint(equal), equal && held.x == match.y ? at : held.y);
     };
-    return difference == 0U ? first + int(rank) : located();
+    return first + int(each_key(uint2(0U), next, [&](const uint2 held) { return held.x <= match.y; }).y);
 }
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -143,19 +156,17 @@ struct Lines {
     bool reversed;
     float slope;
     int breadth;
+    int2 first;
 
-    static auto over(const float angle, const uint2 picture, const bool upright) -> Lines {
+    static auto over(const float angle, const uint2 picture, const bool upright, const uint2 origin = uint2(0U)) -> Lines {
         const float2 heading = bearing(angle);
         const float2 axis = upright ? heading.yx : heading;
-        return {upright, axis.x < 0.0F, axis.y / axis.x, int(upright ? picture.x : picture.y)};
+        return {upright, axis.x < 0.0F, axis.y / axis.x, int(upright ? picture.x : picture.y), int2(upright ? origin.yx : origin)};
     }
 
-    auto aside(const int along) const -> int { return int(metal::floor(metal::fma(slope, float(along), 0.5F))); }
+    auto aside(const int along) const -> int { return int(metal::floor(metal::fma(slope, float(along + first.x), 0.5F))) - first.y; }
 
-    auto wrapped(const int across) const -> int {
-        const int rest = across % breadth;
-        return rest < 0 ? rest + breadth : rest;
-    }
+    auto wrapped(const int across) const -> int { return wrapped_index(metal_wrap_mode_code_periodic, across, breadth); }
 
     auto pixel(const int2 at) const -> int2 {
         const int2 placed(at.x, wrapped(at.y + aside(at.x)));
@@ -167,7 +178,7 @@ struct Lines {
         return int2(turned.x, wrapped(turned.y - aside(turned.x)));
     }
 
-    auto line(const int2 at) const -> int { return wrapped(at.y + aside(at.x)) - aside(at.x); }
+    auto counted(const int2 at) const -> int2 { return int2(at.x + first.x, wrapped(at.y + aside(at.x)) - aside(at.x)); }
 };
 
 struct Spans {
@@ -196,9 +207,9 @@ struct Spans {
 
     auto seam() const -> float { return 0.5F * (record.low + record.high); }
 
-    auto key(const float level, const bool held) const -> float4 {
-        const bool later = wrapped() && (level > seam()) == descending;
-        return held ? float4(descending ? -level : level, float(span_place_member), float(later), 0.0F) : float4(0.0F);
+    auto key(const float2 level) const -> float4 {
+        const bool later = wrapped() && (level.x > seam()) == descending;
+        return level.y > 0.5F ? float4(descending ? -level.x : level.x, float(span_place_member), float(later), 0.0F) : float4(0.0F);
     }
 
     auto order(const float level, const bool held) const -> uint {
@@ -219,16 +230,15 @@ struct Spans {
         return at.x < edge(nearest, at.y) ? nearest - 1 : at.x >= edge(nearest + 1, at.y) ? nearest + 1 : nearest;
     }
 
-    auto starts(const int2 at) const -> bool { return record.length > 1U && at.x > 0 && run(at) != run(at - int2(1, 0)); }
+    auto starts(const int2 at) const -> bool { return record.length > 1U && run(at) != run(at - int2(1, 0)); }
 
     template <typename Light>
     [[gnu::always_inline]] auto sorted_place(const int2 at, const int extent, const Light light) const -> int {
         constexpr uint cached_keys = 64U;
         const float moved = shift(at.y);
         const bool limited = record.length > 1U;
-        const int own_run = limited ? run(at) : 0;
-        const int first = limited ? metal::max(0, edge(own_run, at.y)) : 0;
-        const int last = limited ? metal::min(extent, edge(own_run + 1, at.y)) : extent;
+        const int first = limited ? metal::max(0, edge(run(at), at.y)) : 0;
+        const int last = limited ? metal::min(extent, edge(run(at) + 1, at.y)) : extent;
         const auto ordered = [&](const int index) __attribute__((always_inline)) {
             const float held = level(light(index), moved);
             return order(held, holds(held));
