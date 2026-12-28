@@ -87,10 +87,6 @@ struct Texture_picture {
     metal::texture2d<float> texture;
 
     auto extent() const -> float2 { return metal::is_null_texture(texture) ? float2(0.0F) : float2(texture_extent(texture)); }
-
-    auto levels() const -> uint { return texture.get_num_mip_levels(); }
-
-    auto read(const int2 at, const uint level) const -> float4 { return texture.read(uint2(at), level); }
 };
 
 struct Texture_volume {
@@ -103,26 +99,13 @@ struct Texture_volume {
     auto read(const int3 at, const uint level) const -> float4 { return texture.read(uint3(at), level); }
 };
 
-struct Picture_taps {
-    int4 texels;
-    metal::float3x4 weights;
+struct Picture_weights {
+    field_sampling sampling;
 
-    static auto of(const field_sampling sampling, const metal_wrap_mode_code wrap, const float place, const float size) -> Picture_taps {
-        const float grid = place * size - 0.5F;
-        const float base = metal::floor(grid);
-        const float share = grid - base;
-        const float2 t(share, 1.0F - share);
-        const auto smooth = [&] {
-            const float2 inner = 4.0F + t * t * (3.0F * t - 6.0F);
-            const float2 outer = t * t * t;
-            const float2 slope = 0.5F * t * (4.0F - 3.0F * t);
-            return metal::float3x4(float4(outer.y, inner, outer.x) / 6.0F, float4(-0.5F * t.y * t.y, -slope.x, slope.y, 0.5F * t.x * t.x), float4(t.y, 3.0F * t - 2.0F, t.x));
-        };
-        const float4 near = sampling == field_sampling_linear ? float4(0.0F, t.yx, 0.0F) : float4(0.0F, float(share < 0.5F), float(share >= 0.5F), 0.0F);
-        const float4 rise = sampling == field_sampling_linear ? float4(0.0F, -1.0F, 1.0F, 0.0F) : float4(0.0F);
-        const auto weights = sampling == field_sampling_smooth ? smooth() : metal::float3x4(near, rise, float4(0.0F));
-        const int4 reached = wrapped_index(wrap, int(base) + int4(-1, 0, 1, 2), int(size));
-        return {metal::select(reached, int4(-1), weights[0] == 0.0F && weights[1] == 0.0F), weights};
+    auto operator()(const float share) const -> metal::float3x4 {
+        const auto linear = [&] { return metal::float3x4(float4(0.0F, 1.0F - share, share, 0.0F), float4(0.0F, -1.0F, 1.0F, 0.0F), float4(0.0F)); };
+        const auto nearest = [&] { return metal::float3x4(float4(0.0F, float(share < 0.5F), float(share >= 0.5F), 0.0F), float4(0.0F), float4(0.0F)); };
+        return sampling == field_sampling_smooth ? Cubic_bspline{}(share) : sampling == field_sampling_linear ? linear() : nearest();
     }
 };
 
@@ -130,42 +113,26 @@ struct Picture_taps {
 
 // --- [PICTURES]
 
-template <typename Picture>
+template <typename Texture>
 [[gnu::always_inline]] static inline auto picture_level(
-    const Picture picture, const uint level, const float2 at, const metal::float2x2 steps, const field_sampling sampling, const metal_wrap_mode_code across, const metal_wrap_mode_code down)
+    const Texture_level<Texture> seen, const float2 at, const metal::float2x2 steps, const field_sampling sampling, const metal_wrap_mode_code across, const metal_wrap_mode_code down)
     -> Field_sample {
-    const float2 size = metal::max(metal::floor(picture.extent() / float(1U << level)), 1.0F);
-    const Picture_taps x = Picture_taps::of(sampling, across, at.x, size.x);
-    const Picture_taps y = Picture_taps::of(sampling, down, at.y, size.y);
-    const auto line = [&](const int row) __attribute__((always_inline)) {
-        const auto tap = [&](const int column) __attribute__((always_inline)) { return metal::min(column, row) >= 0 ? picture.read(int2(column, row), level) : float4(0.0F); };
-        return metal::float4x4(tap(x.texels.x), tap(x.texels.y), tap(x.texels.z), tap(x.texels.w));
-    };
-    const metal::array<metal::float4x4, 4> taps{{line(y.texels.x), line(y.texels.y), line(y.texels.z), line(y.texels.w)}};
-    const auto blended = [&](const int order_across, const int order_down) __attribute__((always_inline)) {
-        const float4 weights = x.weights[order_across];
-        return metal::float4x4(taps[0] * weights, taps[1] * weights, taps[2] * weights, taps[3] * weights) * y.weights[order_down];
-    };
+    const float2 size = float2(texture_extent(seen));
+    const Texture_slopes found = texture_slopes(seen, at * size, across, down, Picture_weights{sampling});
     const metal::float2x2 pixel(steps[0] * size, steps[1] * size);
-    const float twist = blended(1, 1).x;
-    const metal::float2x2 bend(float2(blended(2, 0).x, twist), float2(twist, blended(0, 2).x));
-    return with<&Field_sample::curvature>(Field_sample(blended(0, 0), metal::float2x4(blended(1, 0), blended(0, 1)) * pixel), metal::transpose(pixel) * bend * pixel);
+    const metal::float2x2 bend(float2(found.curvature[0].x, found.curvature[1].x), float2(found.curvature[1].x, found.curvature[2].x));
+    return with<&Field_sample::curvature>(Field_sample(found.value, found.slope * pixel), metal::transpose(pixel) * bend * pixel);
 }
 
-template <typename Picture>
+template <typename Texture>
 [[gnu::always_inline]] static inline auto picture_hidden(
-    const Picture picture, const uint level, const float2 at, const metal::float2x2 steps, const metal_wrap_mode_code across, const metal_wrap_mode_code down) -> float4 {
+    const Texture texture, const uint level, const float2 at, const metal::float2x2 steps, const metal_wrap_mode_code across, const metal_wrap_mode_code down) -> float4 {
     constexpr uint finest = 4U;
-    const float2 size = picture.extent();
     return fold(Steps<finest>(level), float4(0.0F), [&](const uint index, const float4 held) {
-        const uint finer = level - index - 1U;
-        const float2 texels = metal::max(metal::floor(size / float(1U << finer)), 1.0F);
+        const Texture_level finer{texture, level - index - 1U};
+        const float2 size = float2(texture_extent(finer));
         const float quarter = 0.25F / float(1U << index);
-        const auto tap = [&](const float2 side) {
-            const int2 near = int2(metal::floor((at + steps * (quarter * side)) * texels));
-            const int2 found(wrapped_index(across, near.x, int(texels.x)), wrapped_index(down, near.y, int(texels.y)));
-            return metal::all(found >= 0) ? picture.read(found, finer) : float4(0.0F);
-        };
+        const auto tap = [&](const float2 side) { return texel(finer, int2(metal::floor((at + steps * (quarter * side)) * size)), across, down); };
         const float4 a = tap(float2(-1.0F, -1.0F));
         const float4 b = tap(float2(1.0F, -1.0F));
         const float4 c = tap(float2(-1.0F, 1.0F));
@@ -175,29 +142,22 @@ template <typename Picture>
     });
 }
 
-template <typename Picture>
+template <typename Texture>
 [[gnu::always_inline]] static inline auto picture_sample(
-    const Picture picture, const float2 at, const metal::float2x2 steps, const field_sampling sampling, const metal_wrap_mode_code across, const metal_wrap_mode_code down) -> Field_sample {
-    const float2 size = picture.extent();
-    const float2 right = steps[0] * size;
-    const float2 below = steps[1] * size;
-    const float widest =
-        0.5F * (metal::length_squared(right) + metal::length_squared(below) + metal::length(float2(metal::length_squared(right) - metal::length_squared(below), 2.0F * metal::dot(right, below))));
-    const float coarsest = float(metal::max(picture.levels(), 1U) - 1U);
-    const float level = sampling == field_sampling_nearest ? 0.0F : metal::clamp(0.5F * metal::log2(metal::max(widest, 1.0F)), 0.0F, coarsest);
-    const uint below_level = uint(level);
-    const float share = level - float(below_level);
-    const auto sampled = [&] {
-        const Field_sample fine = picture_level(picture, below_level, at, steps, sampling, across, down);
-        const auto between = [&] {
-            const Field_sample coarse = picture_level(picture, below_level + 1U, at, steps, sampling, across, down);
-            const Field_sample mixed(metal::mix(fine.value, coarse.value, share), fine.slope * (1.0F - share) + coarse.slope * share);
-            return with<&Field_sample::curvature>(mixed, fine.curvature * (1.0F - share) + coarse.curvature * share);
-        };
-        const Field_sample seen = share > 0.0F ? between() : fine;
-        return with<&Field_sample::variance>(seen, picture_hidden(picture, uint(metal::ceil(level)), at, steps, across, down));
+    const Texture texture, const float2 at, const metal::float2x2 steps, const field_sampling sampling, const metal_wrap_mode_code across, const metal_wrap_mode_code down) -> Field_sample {
+    const float2 size = float2(texture_extent(texture));
+    const float widest = footprint_axes(metal::float2x2(steps[0] * size, steps[1] * size)).x;
+    const float level = sampling == field_sampling_nearest ? 0.0F : metal::min(metal::log2(metal::max(widest, 1.0F)), float(texture.get_num_mip_levels() - 1U));
+    const uint lower = uint(level);
+    const float share = level - float(lower);
+    const auto seen_at = [&](const uint wanted) __attribute__((always_inline)) { return picture_level(Texture_level{texture, wanted}, at, steps, sampling, across, down); };
+    const Field_sample fine = seen_at(lower);
+    const auto between = [&] {
+        const Field_sample coarse = seen_at(lower + 1U);
+        const Field_sample mixed(metal::mix(fine.value, coarse.value, share), fine.slope * (1.0F - share) + coarse.slope * share);
+        return with<&Field_sample::curvature>(mixed, fine.curvature * (1.0F - share) + coarse.curvature * share);
     };
-    return metal::all(size > 0.0F) && present(at) ? sampled() : Field_sample();
+    return with<&Field_sample::variance>(share > 0.0F ? between() : fine, picture_hidden(texture, uint(metal::ceil(level)), at, steps, across, down));
 }
 
 template <typename Read>
@@ -206,14 +166,16 @@ template <typename Read>
     const float2 size = source.extent();
     const auto fixed = [&] {
         const int2 found = int2(float2(texel));
-        return metal::all(found >= 0 && float2(found) < size) ? Field_sample(source.read(found, 0U)) : Field_sample();
+        return metal::all(found >= 0 && float2(found) < size) ? Field_sample(source.texture.read(uint2(found))) : Field_sample();
     };
     const auto placed_there = [&] {
         const bool whole = metal::any(float2(extent) <= 0.0F);
         const Field_site within = place(read.placed(at, whole ? field_basis_frame : place.basis));
         const float2 stretch = whole ? fitted_scale(fit, read.extent(), size) : 1.0F / float2(extent);
         const float2 middle = whole ? 0.5F * (1.0F - stretch) : float2(0.0F);
-        return picture_sample(source, within.point.xy * stretch + middle, metal::float2x2(within.dx.xy * stretch, within.dy.xy * stretch), sampling, across, down);
+        const float2 seen = within.point.xy * stretch + middle;
+        const auto sampled = [&] { return picture_sample(source.texture, seen, metal::float2x2(within.dx.xy * stretch, within.dy.xy * stretch), sampling, across, down); };
+        return metal::all(size > 0.0F) && present(seen) ? sampled() : Field_sample();
     };
     return sampling == field_sampling_fixed ? fixed() : placed_there();
 }
