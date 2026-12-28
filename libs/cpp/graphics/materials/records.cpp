@@ -45,6 +45,7 @@ struct Row {
     std::uint32_t list{};
     std::uint32_t index{};
     std::size_t start{};
+    std::uint32_t flags{};
 };
 
 struct Lane {
@@ -1047,6 +1048,8 @@ struct Writer {
         const auto followed = [&](const Follower& follower) -> std::expected<void, Refusal> {
             const auto spot = parameter.lanes == follower.lanes ? place : indexed(place, follower.first);
             const auto field = joined(spot, "field");
+            const bool once = (parameter.flags & (material_parameter_flags_piece | material_parameter_flags_surface)) != 0U;
+            const bool whole = ((parameter.flags | row.flags) & material_parameter_flags_surface) != 0U || follower.reach == field_reach_surface;
             const auto keep = [&](std::uint32_t number) {
                 return knots(follower.response, parameter, follower.lanes, joined(spot, "knots")).transform([&](const std::vector<field_knot>& rows) {
                     const auto bytes = std::as_bytes(std::span{rows});
@@ -1060,7 +1063,9 @@ struct Writer {
                                     .measure = follower.response.measure},
                             .field = number,
                             .lane = follower.lane,
-                            .reach = (parameter.flags & material_parameter_flags_piece) != 0U ? field_reach_piece : follower.reach,
+                            .reach = !once   ? follower.reach
+                                     : whole ? field_reach_surface
+                                             : field_reach_piece,
                             .offset = static_cast<std::uint32_t>(at.offset - row.start + follower.first * word),
                             .lanes = follower.lanes,
                             .scalar = parameter.scalar,
@@ -1107,7 +1112,9 @@ struct Writer {
                     const auto start = number * part->size;
                     const auto named = !is_list(parameter) ? spot : is_name(one.name) ? joined(spot, one.name) : indexed(spot, number);
                     const Row own_row{.list = static_cast<std::uint32_t>(own.offset) + 1U, .index = static_cast<std::uint32_t>(number), .start = start};
-                    return record(one, named, {.list = target, .offset = list ? start : own.offset + start}, !list ? row : at.list == 0U ? own_row : Row{}, &scope);
+                    auto inside = !list ? row : at.list == 0U ? own_row : Row{};
+                    inside.flags = row.flags | parameter.flags;
+                    return record(one, named, {.list = target, .offset = list ? start : own.offset + start}, inside, &scope);
                 });
             };
             const auto field = [&](const Source& from, const std::string& stated) {

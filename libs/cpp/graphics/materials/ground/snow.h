@@ -23,7 +23,7 @@
 
 typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_snow {
     material_matrix snow MEANING("Face of its grains with the specks of dirt on it, white where the snow is clean. Dark ground under thin snow adds to the water in its pores");
-    material_roughness swell MEANING("Rise and fall of its face as it came to lie, before crests, feet and thaw");
+    material_roughness swell MEANING("Rise and fall of its face as it came to lie, before crests, feet and thaw") PER_SURFACE;
     material_constituent ice MEANING("Ice inside the grains, whose faces scatter light by themselves");
     field_response density PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Share of its volume that is ice, by the years since it fell. 1 for a clear glaze of rain or sun")
         FOLLOWS(parameter_unit_year, 0.0F, 100.0F);

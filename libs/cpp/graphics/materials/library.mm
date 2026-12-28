@@ -22,14 +22,12 @@
 #include "composition.h"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "fields/types.hpp"
 #include "following.hpp"
 #include "graphics/materials/interface_digest.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/fields/control.h"
-#include "graphics/shading/fields/lowering.h"
 #include "interface.h"
 #include "weathering/exposure.h"
 
@@ -104,16 +102,10 @@ auto library_of(const material_program& program) -> const Library& { return *pro
 auto compile_program(const Library& library, Built made, id<NSObject> _Nullable backing) -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, Failure> {
     const auto measured = [](std::shared_ptr<const Program> program) static {
         const auto& graph = program->surfaces.graph;
-        const auto fields = field_nodes(viewed(graph.fields, graph.field_count), surface_field_types);
-        const auto varies = [&](const field_control& control) {
-            const field_graph asked{
-                .fields = fields.data(), .field_count = fields.size(), .controls = &control, .control_count = 1U, .added = surface_field_types.data(), .added_count = surface_field_types.size()
-            };
-            const field_storage nothing{};
-            return control.offset != offsetof(material_weathering, burnish) && field_graph_lower(&asked, &nothing).bytes != 0U;
-        };
+        const auto fields = field_nodes(viewed(graph.fields, graph.field_count));
+        const auto uneven = [&](const field_control& control) { return control.offset != offsetof(material_weathering, burnish) && varies(fields, control); };
         const auto even = [&](const Node& node) -> std::expected<void, Failure> {
-            return node.stage == weathering_stage && std::ranges::any_of(node.made.controls, varies)
+            return node.stage == weathering_stage && std::ranges::any_of(node.made.controls, uneven)
                        ? failure(Cause::unsupported, node.place + " follows a field that varies over the surface, and one storm meets all of it. Only burnish can. Shelter a part of it by its rain")
                        : std::expected<void, Failure>{};
         };

@@ -63,13 +63,13 @@ struct Evaluations {
 private:
     struct Chain {
         std::vector<std::byte> bytes{};
+        std::size_t handles{};
         std::vector<id<MTLTexture>> pictures{};
     };
 
     struct Evaluation {
         std::map<std::uint32_t, id<MTLTexture>> maps{};
         id<MTLBuffer> _Nullable chain{};
-        id<MTLBuffer> _Nullable pictures{};
         id<MTLBuffer> _Nullable samples{};
         std::vector<id<MTLAllocation>> textures{};
     };
@@ -82,7 +82,6 @@ private:
 
     struct Plane {
         field_grid grid;
-        Material_region region;
         material_field_map map;
         id<MTLTexture> texture;
     };
@@ -99,11 +98,11 @@ private:
         std::unique_ptr<field_distribution> found{};
     };
 
-    auto graph(std::span<const field_measurement> measurements) const -> field_graph;
-
     auto measurements() const -> std::vector<field_measurement>;
 
     auto chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, id<MTLTexture>>& maps) const -> std::expected<Chain, field_lowered>;
+
+    auto chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, id<MTLTexture>>& maps) const -> Chain;
 
     auto plane_over(packed_float2 extent, bool reduced) -> std::expected<Plane, scheduling::Failure>;
 

@@ -12,6 +12,7 @@ internal import simd
     public var across: SIMD3<Float>
     public var down: SIMD3<Float>
     public var inward: SIMD3<Float> = .zero
+    public var period: SIMD2<Float> = .zero
 
     public init(_ size: SIMD3<Float>, at corner: SIMD3<Float> = .zero) { self.init(corner: corner, across: SIMD3(size.x, 0, 0), down: SIMD3(0, size.y, 0), inward: SIMD3(0, 0, size.z)) }
 
@@ -22,7 +23,10 @@ internal import simd
     fileprivate func grid(of cells: SIMD3<Int>, extent: SIMD2<Float>, time: Double, shutter: Double) -> field_grid {
         let steps = (across / Float(cells.x), down / Float(cells.y), inward / Float(cells.z))
         let middle = corner + 0.5 * (steps.0 + steps.1 + steps.2)
-        return field_grid(origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent, time: Float(time), shutter: Float(max(0, shutter)), block: 0)
+        let repeats = period / simd_max(self.extent, SIMD2(repeating: .leastNormalMagnitude))
+        return field_grid(
+            origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent, right: packed(across * repeats.x), below: packed(down * repeats.y),
+            stretch: 1, time: Float(time), shutter: Float(max(0, shutter)), block: 0)
     }
 
     private func packed(_ vector: SIMD3<Float>) -> packed_float3 { packed_float3(x: vector.x, y: vector.y, z: vector.z) }

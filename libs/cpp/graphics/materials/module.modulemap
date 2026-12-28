@@ -17,7 +17,6 @@ module MaterialsLayout {
     exclude header "baking/surveys.hpp"
     exclude header "catalog.hpp"
     exclude header "design.hpp"
-    exclude header "fields/types.hpp"
     exclude header "following.hpp"
     exclude header "interface_digest.h"
     exclude header "library.hpp"

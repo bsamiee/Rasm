@@ -31,7 +31,6 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "design.hpp"
-#include "fields/types.hpp"
 #include "following.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
@@ -370,20 +369,10 @@ auto shown(const Graph& graph) -> std::vector<std::size_t> {
     return std::ranges::fold_left(std::views::iota(1UZ, count + 1U) | std::views::reverse, std::move(start), step).surfaces;
 }
 
-auto stated_fields(const Graph& graph) -> std::vector<field_node> { return field_nodes(viewed(graph.graph.fields, graph.graph.field_count), surface_field_types); }
-
-auto still(std::span<const field_node> fields) -> field_graph {
-    field_graph made{};
-    made.fields = fields.data();
-    made.field_count = fields.size();
-    made.added = surface_field_types.data();
-    made.added_count = surface_field_types.size();
-    return made;
-}
+auto stated_fields(const Graph& graph) -> std::vector<field_node> { return field_nodes(viewed(graph.graph.fields, graph.graph.field_count)); }
 
 auto followed_stages(const Graph& graph) -> std::expected<std::vector<Followed_stage>, Failure> {
-    const auto fields = stated_fields(graph);
-    return plan_fields(still(fields), viewed(graph.graph.nodes, graph.graph.count))
+    return plan_fields(stated_fields(graph), viewed(graph.graph.nodes, graph.graph.count))
         .transform([](Field_plan plan) static { return std::move(plan.stages); })
         .transform_error([&](const field_lowered& answer) {
             return Failure{.cause = Cause::invalid, .message = answer.field != 0U ? graph.fields[answer.field - 1U].place + " cannot be evaluated" : "a field of the design cannot be evaluated"};
@@ -523,7 +512,7 @@ auto layout_record(const material_design& design, std::span<const material_node>
         const auto kernels = [](const Part& part) static { return part.definition->name + "_units"; };
         const auto& stage = *design.catalog->record(held.stage);
         const auto fields = stated_fields(graph);
-        const auto made = settled(still(fields), followed.settled, held.made);
+        const auto made = settled(fields, followed.settled, held.made);
         const auto parts = parts_of(stage, made, {}, {});
         const auto layout = std::ranges::find_if(parts, [&](const Part& part) { return std::invoke(published, kernels(part) + "_listed"); });
         const auto found = [&] {

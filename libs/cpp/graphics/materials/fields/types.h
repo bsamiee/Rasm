@@ -5,9 +5,6 @@
 #include "graphics/materials/weathering/vines.h"
 #include "place.h"
 #include "reading.h"
-#ifdef __METAL_VERSION__
-#include "graphics/shading/fields/evaluation.h"
-#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -23,13 +20,3 @@
     APPLY(material_vine_reading) \
     APPLY(material_wheel_paths) \
     APPLY(material_setting)
-
-#ifdef __METAL_VERSION__
-
-#define SURFACE_FIELD_AFTER(type) , type
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto surface_fields() -> Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER) SURFACE_FIELDS(SURFACE_FIELD_AFTER)> { return {}; }
-
-#endif
