@@ -26,7 +26,7 @@ dependencies = [
     "rasm-blender-render",        # Renders of any part of a picture, inside Blender alone
     "rasm-cli",                   # Settings, folders, results as lines and exit statuses
     "rasm-lighting-design",       # Rig of each light, the day of a sun and the sun of a photographed sky
-    "rasm-rasters[photos,video]", # Texture statistics, color transfer, display codes of stills, clips, camera raw and HEIC
+    "rasm-rasters[lettering,photos,video]", # Texture statistics, color transfer, display codes of stills, clips, camera raw and HEIC
     "rasm-records",               # Fault results
     "rasm-render-jobs",           # Files sent to a worker and its results read back
     "rasm-solvers",               # Smoke and fire of a captured event

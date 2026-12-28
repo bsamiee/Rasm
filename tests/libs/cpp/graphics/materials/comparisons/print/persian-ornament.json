@@ -3,12 +3,19 @@
         "name": "medallion",
         "medium": "pattern",
         "reference": "persian-ornament",
+        "width": 0.172,
         "families": ["illumination", "illuminated manuscript", "arabesque", "persian ornament"],
-        "source": "Our own medallion of split leaves on spirals, from pictures/ornament.py. Gold, blue and line are painted by hand on such pages, so the plates stand in register, with no press marks and an uneven film. Films and their unevenness are estimates. Ultramarine has no measured ink here and Prussian blue takes its place",
-        "missing": "Writing, which four of the six pages carry",
+        "source": "Our own medallion of split leaves on spirals, from pictures/ornament.py. Gold, blue and line are painted by hand on such pages, so the plates stand in register, with no press marks and an uneven film. Films and their unevenness are estimates. Prussian blue takes the place of ultramarine. The width is that of our drawn page. The border, newly composed Persian phrases and ink allocation are design choices",
         "formed": [
             { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172 },
-            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172, "role": "artwork" },
+            {
+                "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172, "role": "artwork",
+                "cartouches": {
+                    "font": "DejaVu Sans:lang=fa", "language": "fa", "text": ["نقش باغ", "برگ و بار", "آب و آینه", "روشنای صبح"],
+                    "margin": 0.035, "height": 0.055, "length": 0.235, "gap": 0.016, "rule": 0.065, "lettering": 0.65,
+                    "border": [1, 0, 0], "ground": [0, 1, 0], "ink": [1, 0, 0]
+                }
+            },
             {
                 "stage": "print",
                 "base": "screen_print",
@@ -26,12 +33,19 @@
         "name": "medallion-beside-a-frontispiece",
         "medium": "pattern",
         "reference": "illumination",
+        "width": 0.172,
         "families": ["illumination", "illuminated manuscript", "arabesque", "persian ornament"],
-        "source": "Our own medallion of split leaves on spirals, from pictures/ornament.py. Gold, blue and line are painted by hand on such pages, so the plates stand in register, with no press marks and an uneven film. Films and their unevenness are estimates. Ultramarine has no measured ink here and Prussian blue takes its place",
-        "missing": "The band of cartouches of the real page, and a width, as that page lies open",
+        "source": "Our own medallion of split leaves on spirals, from pictures/ornament.py. Gold, blue and line are painted by hand on such pages, so the plates stand in register, with no press marks and an uneven film. Films and their unevenness are estimates. Prussian blue takes the place of ultramarine. The width is that of our drawn page. The border, newly composed Persian phrases and ink allocation are design choices",
         "formed": [
             { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172 },
-            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172, "role": "artwork" },
+            {
+                "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172, "role": "artwork",
+                "cartouches": {
+                    "font": "DejaVu Sans:lang=fa", "language": "fa", "text": ["نقش باغ", "برگ و بار", "آب و آینه", "روشنای صبح"],
+                    "margin": 0.035, "height": 0.055, "length": 0.235, "gap": 0.016, "rule": 0.065, "lettering": 0.65,
+                    "border": [1, 0, 0], "ground": [0, 1, 0], "ink": [1, 0, 0]
+                }
+            },
             {
                 "stage": "print",
                 "base": "screen_print",

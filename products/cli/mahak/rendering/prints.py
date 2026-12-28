@@ -20,6 +20,7 @@ from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Lookup, Provenance, Route
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.rasters.files.images import read_file
+from rasm.rasters.lettering import Cartouches
 from rasm.records.faults import combined, completed, Fault, keyed, named, Outcome, Reason
 from rasm.records.fields import Finite, Name, Positive
 from rasm.records.hashes import content_hash, file_hash
@@ -108,6 +109,7 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
     role: Name = "picture"
     width: Positive | None = None
     corner: tuple[Finite, Finite] | None = None
+    cartouches: Cartouches | None = None
 
     def placed(self, plane: NDArray[numpy.float16], sheet: tuple[float, float], /) -> tuple[tuple[float, float], tuple[float, float]]:
         """Meters it covers, and those from the middle of its sheet to its own."""
@@ -121,7 +123,8 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
         """Reads it as four channels, one to be printed as linear Rec.709 over its coverage."""
         config = PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
         light = read_file(path, config).bind(lambda image: image.converted(config, REC709_SCENE) if self.role == "picture" else Ok(image))
-        return light.map(lambda image: image.rgba().astype(numpy.float16))
+        plane = light.map(lambda image: image.rgba().astype(numpy.float16))
+        return plane.bind(self.cartouches.inscribed) if self.cartouches else plane
 
 
 class Sheet(msgspec.Struct, frozen=True, kw_only=True):
