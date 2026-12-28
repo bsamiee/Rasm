@@ -425,7 +425,7 @@ Rhino host harness:
 - Installed-app drivers use ordinary solution entries, reference the Rhino SDK packages themselves and name the plug-ins under test in `NxTestPackage`
 - In-process projects build the Windows framework form unless their `SupportedPlatforms` leave Windows out
 - On the Mac, `nx test-host Rasm.RhinoCommon.Tests` runs the local suite first. With the Forge `windows` command and a running guest it then runs the Windows form headless with the same seed and filters. Mac-only configurations stay local
-- Pass `--windows=only` to run just the guest suite or `--windows=off` to run just the local suite. Use `run-on darwin nx test-host Rasm.RhinoCommon.Tests --windows=only` from Ogden
+- Pass `--windows=only` to run just the guest suite or `--windows=off` to run just the local suite. Add `--excludeTaskDependencies` for a guest run without the Mac build, as in `run-on darwin nx test-host Rasm.RhinoCommon.Tests --windows=only --excludeTaskDependencies` from Ogden
 - Parallels shares the checkout. Windows builds under `.artifacts/dotnet-windows` and places reports in the suite’s `windows` subdirectory. The Mac and guest run one after the other to share the seat
 - `windows rhino` starts or resumes the guest for interactive sign-in. Close Rhino in Windows before the first batch run. `windows suspend` puts the guest to sleep
 - Rhino.Inside boots the target framework form matching this OS, the plain form on macOS and Linux

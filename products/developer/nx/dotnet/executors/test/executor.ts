@@ -1,7 +1,7 @@
 import { platform } from 'node:process';
 import { executor } from '@rasm/nx/executor';
 import { runProcess } from '@rasm/process/run';
-import { Cause, Config, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
+import { Cause, Config, Console, Effect, FileSystem, Function, Option, Path, Schema } from 'effect';
 import which from 'which';
 import { restoreExecutor } from '#/executors/restore/executor';
 
@@ -47,8 +47,8 @@ const testExecutor = executor(
                       .pipe(Effect.andThen(fs.makeDirectory(results)), Effect.andThen(runProcess(['windows', 'run', root, 'dotnet', 'test', '--project', project, '--artifacts-path', artifacts, ...options('Headless', results)], { cwd: root, stdout: 'inherit', stderr: 'inherit' })))
                 : Effect.void;
         });
-        const run = { only: guest, auto: local.pipe(Effect.andThen(guest)), off: local }[windows ?? 'off'];
-        yield* run.pipe(Effect.onExit(() => publish));
+        const suites = { only: [guest], auto: [local, guest], off: [local] }[windows ?? 'off'];
+        yield* Effect.validate(suites, Function.identity, { discard: true }).pipe(Effect.onExit(() => publish));
     },
 );
 
