@@ -26,9 +26,10 @@ class ScopeForm(bpy.types.PropertyGroup):
     scope: Annotated[str, bpy.props.EnumProperty(name="Scope", description="Owners the operator reaches", items=enum_items(Scope))]
     collection: Annotated[str, bpy.props.StringProperty(name="Collection", description="Collection whose objects a collection scope reaches")]
 
-    def chosen(self) -> Outcome[Scope]:
+    @staticmethod
+    def chosen(form: "ScopeForm", /) -> Outcome[Scope]:
         """Return the chosen scope, refusing a choice that names none."""
-        return converted_value(Scope, self, {Case.__struct_config__.tag_field: self.scope, "collection": self.collection})
+        return converted_value(Scope, form, {Case.__struct_config__.tag_field: form.scope, "collection": form.collection})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

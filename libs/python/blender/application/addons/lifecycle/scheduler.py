@@ -107,7 +107,7 @@ def host_blocked(jobs: "Iterable[rna_enums.WmJobTypeItems]" = ("RENDER", "RENDER
 class Scheduler(AbstractContextManager["Scheduler"]):
     """Owns a main-loop queue in the GUI and bounded synchronous work in background, refused while the operation that reached it locks the interface."""
 
-    __slots__ = ("_background", "_backoff", "_blocked", "_listeners", "_lock", "_max_seconds", "_max_steps", "_min_interval", "_on_fault", "_queue", "_scope")
+    __slots__ = ("_background", "_backoff", "_blocked", "_listeners", "_lock", "_max_seconds", "_max_steps", "_min_interval", "_on_fault", "_queue", "_repeating", "_scope")
 
     def __init__(
         self,
@@ -127,6 +127,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         self._max_steps, self._max_seconds = max_background_steps, max_background_seconds
         self._listeners, self._scope, self._lock = listeners or EventListeners(), ExitStack(), Lock()
         self._queue: list[WorkStep] | None = [] if self._background else None
+        self._repeating: dict[Callable[[], Outcome[float | None]], Callable[[], float | None]] | None = None
 
     @override
     def __enter__(self) -> Self:
@@ -136,7 +137,9 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             if not self._background:
                 timed(stack, self._tick, self._min_interval)
             stack.callback(self._reset, None)
+            stack.callback(self._stopped)
             self._reset([])
+            self._repeating = {}
             self._scope.push(stack.pop_all())
         return self
 
@@ -148,6 +151,12 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         with self._lock:
             pending, self._queue = self._queue, queue
         self._discard(pending or ())
+
+    def _stopped(self) -> None:
+        timers = bpy.app.timers
+        held, self._repeating = self._repeating, None
+        for tick in filter(timers.is_registered, (held or {}).values()):
+            timers.unregister(tick)
 
     def _discard(self, pending: Iterable[WorkStep], /) -> None:
         if faults := _discarded(pending):
@@ -218,6 +227,22 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         initial: Outcome[Option[WorkStep]] = Ok(Some(request))
         answers: Iterable[Outcome[Option[WorkStep]]] = accumulate(chain(periods, (0.0,)), advanced, initial=initial)
         return next(answer for answer in answers if answer.to_option().bind(lambda work: work).is_none()).map(lambda _: None)
+
+    def repeat(self, step: Callable[[], Outcome[float | None]], /, *, after: float = 0.0, persistent: bool = True) -> None:
+        """Call a step on the main loop until it returns `None`, waiting the seconds it returns between calls.
+
+        Asking for an equal step while it runs changes nothing, and once it stopped starts it again. A refusal is logged and stops it, as does the add-on's release.
+        No call is made while Blender renders or locks its interface, and none in background, where no main loop runs. A step that is not `persistent` ends when another file loads.
+        """
+        timers, running = bpy.app.timers, self._repeating
+        if running is None or self._background or ((held := running.get(step)) is not None and timers.is_registered(held)):
+            return
+
+        def tick() -> float | None:
+            return self._backoff if self._blocked() else bpy_call(step, step).bind(identity).map_error(self._on_fault).default_value(None)
+
+        running[step] = tick
+        timers.register(tick, first_interval=after, persistent=persistent)
 
     def captured(self) -> CapturedContext | None:
         """Capture the current editor on Blender's GUI thread."""
