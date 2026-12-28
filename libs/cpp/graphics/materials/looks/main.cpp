@@ -55,6 +55,8 @@ struct Shown {
     std::string stage;
     std::string name;
     std::string design;
+
+    auto key() const -> std::string { return stage.empty() ? name : std::format("{}.{}", stage, name); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -221,7 +223,7 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
         return bake_of(*program, domain)
             .and_then([&](const auto& bake) { return done_by([&](const material_error** error) { material_bake_write(bake.get(), &window, nullptr, 0U, nullptr, nullptr, error); }); })
             .and_then([&] {
-                const auto name = std::format("{}{}{}.webp", shown.stage, shown.stage.empty() ? "" : ".", shown.name);
+                const auto name = std::format("{}.webp", shown.key());
                 const auto width = domain.placement.texel * static_cast<float>(columns);
                 Appearance_measurement seen{};
                 return done_by([&](const material_error** error) {
@@ -245,7 +247,7 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
 
 // --- [CATALOG]
 
-auto write_looks(const material_library& library, const std::filesystem::path& listed, std::string_view shaders) -> std::vector<std::string> {
+auto write_looks(const material_library& library, const std::filesystem::path& listed, std::string_view shaders, std::span<const std::string> chosen) -> std::vector<std::string> {
     const auto pictures = listed.parent_path() / listed.stem();
     std::filesystem::create_directories(pictures);
     std::ifstream source{listed, std::ios::binary};
@@ -260,13 +262,17 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
     };
     const auto ground = ground_of(library);
     glz::generic::object_t made{{"ground", numbers(std::array{ground.x, ground.y, ground.z})}, {"stages", glz::generic::object_t{}}, {"chains", glz::generic::object_t{}}};
-    std::vector<std::string> refused{};
-    std::ranges::for_each(shown_by(library), [&](const Shown& shown) {
+    const auto offered = shown_by(library);
+    const auto asked = [&](const Shown& shown) { return chosen.empty() || std::ranges::contains(chosen, shown.key()); };
+    auto refused = chosen | std::views::filter([&](const std::string& name) { return !std::ranges::contains(offered, name, &Shown::key); }) | std::views::transform([](const std::string& name) static {
+        return std::format("{} is no look of the library", name);
+    }) | std::ranges::to<std::vector>();
+    std::ranges::for_each(offered | std::views::filter(asked), [&](const Shown& shown) {
         const auto digest = digest_of(library, shown, shaders);
         const auto held = kept(shown, digest);
         auto look = held ? std::expected<glz::generic, std::string>{*held} : look_of(library, shown, digest, pictures);
         auto& group = shown.stage.empty() ? made["chains"] : made["stages"][shown.stage];
-        look ? void(group[shown.name] = *std::move(look)) : void(refused.push_back(std::format("{} {}: {}", shown.stage, shown.name, look.error())));
+        look ? void(group[shown.name] = *std::move(look)) : void(refused.push_back(std::format("{}: {}", shown.key(), look.error())));
     });
     std::ofstream{listed, std::ios::binary} << glz::write_json(made).value_or("");
     return refused;
@@ -284,7 +290,8 @@ auto main(int count, char** words) -> int {
     material_library* opened{};
     material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, &opened, nullptr);
     const std::unique_ptr<material_library, std::constant_wrapper<material_library_destroy>> library{opened};
-    const auto refused = graphics::materials::write_looks(*library, arguments[1], std::string{std::istreambuf_iterator<char>{shaders}, {}});
+    const auto chosen = arguments.subspan(3U) | std::ranges::to<std::vector<std::string>>();
+    const auto refused = graphics::materials::write_looks(*library, arguments[1], std::string{std::istreambuf_iterator<char>{shaders}, {}}, chosen);
     std::ranges::for_each(refused, [](const std::string& reason) static { std::println(stderr, "{}", reason); });
     return EXIT_SUCCESS;
 }
