@@ -92,12 +92,6 @@ struct Terrain {
             bool hit;
         };
 
-        struct Bracket {
-            float2 span;
-            float above;
-            bool found;
-        };
-
         const float3 start = local(ray.origin - float3(ground.plane.origin));
         const float3 way = local(ray.direction);
         const float2 size = float2(extent());
@@ -115,21 +109,13 @@ struct Terrain {
             const float floor = ground.rise * read.bounds().x;
             const float below = way.z < 0.0F ? (floor - margin * metal::max(metal::abs(floor), 1.0F) - start.z) / way.z : INFINITY;
             const float2 span(crossed.x, metal::max(metal::min(crossed.y, below), crossed.x));
-            const auto over = [&](const float distance) {
+            const auto over = [&](const float distance, const float) {
                 const float3 point = place(distance);
                 return point.z - ground.rise * read.at(point.xy).x;
             };
-            const auto searched = [&](const uint index, const Bracket held) {
-                const float next = metal::mix(span.x, span.y, float(index + 1U) / float(parts));
-                const float above = over(next);
-                return Bracket{float2(held.span.y, next), above, held.above >= 0.0F && above < 0.0F};
-            };
-            const Bracket coarse = fold(Steps<parts>(), Bracket{float2(span.x), over(span.x), false}, searched, [](const Bracket held) { return !held.found; });
-            const float2 closed = fold(Steps<halvings>(coarse.found ? halvings : 0U), coarse.span, [&](const uint, const float2 held) {
-                const float middle = 0.5F * (held.x + held.y);
-                return over(middle) >= 0.0F ? float2(middle, held.y) : float2(held.x, middle);
-            });
-            return present(0.5F * (closed.x + closed.y), coarse.found);
+            const auto next = [&](const uint index, const Crossing<float>) { return metal::mix(span.x, span.y, float(index + 1U) / float(parts)); };
+            const Crossing<float> met = first_crossing<halvings>(Steps<parts>(), Crossing<float>{span.x, span.x, over(span.x, 0.0F)}, next, over);
+            return present(0.5F * (met.before + met.at), met.met);
         };
         const auto marched = [&](const uint, const March held) {
             const float3 point = place(held.distance);
