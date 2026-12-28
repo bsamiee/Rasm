@@ -30,6 +30,7 @@ from rasm.records.transactions import unwrap
 from rasm.render.capture.frames import source_file
 from rasm.render.capture.results import RENDERS
 from rasm.render.execution.engines import samples
+from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.images import frame_file, written_out
 from rasm.render.paths.templates import OutputPath, ScenePaths
@@ -60,13 +61,14 @@ class JobOutput(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def render_queue(scopes: tuple[JobScope, ...], folder: Path, /, *, namespace: str) -> Outcome[RenderQueue]:
+def render_queue(scopes: tuple[JobScope, ...], folder: Path, /, *, namespace: str, renderer: Renderer = NATIVE_RENDERER) -> Outcome[RenderQueue]:
     """Saves one file for each scope from the scenes that are open, unsaved changes included, and leaves the scenes as they were.
 
     Args:
         scopes: What each job renders, in the order they are taken.
         folder: Folder that receives `snapshots`, where every machine of the queue can read it.
         namespace: Prefix of the custom properties a `render` call of the same scenes uses.
+        renderer: What `work` renders the jobs with, whose own work marks a job as one Blender alone cannot render.
 
     Returns:
         A queue ready to submit, or the faults of a scope, a path, a file, or two jobs that would write the same one. A queue that could not be saved whole leaves nothing behind.
@@ -80,7 +82,8 @@ def render_queue(scopes: tuple[JobScope, ...], folder: Path, /, *, namespace: st
             with ExitStack() as held:
                 file = staging / job_name(part, scope)
                 output = combined(hold_scope(held, scene, scope), hold_paths(held, scene, source)).bind(lambda *_: frame_file(scene.render, scene.frame_start))
-                return output.map(lambda path: JobOutput(root=str(path.parent), templates={Output.PREVIEW: scene.render.filepath})).bind(
+                needed = output.bind(lambda path: renderer.prepares(scene, namespace=namespace).map(lambda prepares: (path, prepares)))
+                return needed.map(lambda found: JobOutput(root=str(found[0].parent), templates={Output.PREVIEW: scene.render.filepath}, extension_render=found[1])).bind(
                     lambda where: save_job(scene, scope, file, saved / file.name, where, source=bpy.data.filepath, namespace=namespace, held=held)
                 )
 
@@ -275,7 +278,7 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
         def routed(placed: OutputPath, active: bpy.types.ViewLayer) -> Outcome[tuple[Job, frozenset[str]]]:
             if scope.raw_source is not None:
                 scope_effect_outputs(dispatcher, scene)
-            prepares = dispatcher.render.prepares(addon, scene).bind(lambda required: Ok(True) if required else RENDERS[addon].finishes_animation(scene))
+            prepares = dispatcher.render.prepares(scene, namespace=addon.manifest.id).bind(lambda required: Ok(True) if required else RENDERS[addon].finishes_animation(scene))
             texts = accumulated(placed.template(active.name, output) for output in Output)
             return combined(prepares, texts).bind(
                 lambda required, held: save_job(

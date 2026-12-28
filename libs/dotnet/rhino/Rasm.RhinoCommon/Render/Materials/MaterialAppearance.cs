@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
@@ -13,6 +14,9 @@ public interface IAppearanceContent {
     public IO<MaterialAppearance> Appearance { get; }
 
     public Option<int> MappingChannel { get; }
+
+    [Description("The content it takes its look from. Whatever reaches that content reaches this one too")]
+    public Option<Guid> Follows => None;
 
     public IO<Unit> Prepare();
 

@@ -41,8 +41,9 @@ from rasm.records.transactions import commit
 from rasm.render.capture.results import RENDERS
 from rasm.render.capture.slots import added_slot
 from rasm.render.execution.render import render_scope, RenderCall
-from rasm.render.execution.renderers import NativeRenderer, Renderer
+from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
 from rasm.render.files.controls import FileOutputs, PassRouting
+from rasm.render.files.written import Written
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.resolution.overscan import remove_overscan
@@ -111,7 +112,7 @@ class RenderBinding(msgspec.Struct, frozen=True):
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render operators with temporary scene overrides, each render running through `render`."""
 
-    render: Renderer = NativeRenderer()
+    render: Renderer = NATIVE_RENDERER
     override: ClassVar[Attachment[RenderOverride]] = Attachment(key="render_override", form=RenderOverride, owner=bpy.types.Scene)
     presets: ClassVar[Preset[Snapshot]] = Preset(key="render_override", decoder=msgspec.json.Decoder(Snapshot))
     bakes: ClassVar[Preset[Snapshot]] = Preset(key="bake", decoder=msgspec.json.Decoder(Snapshot))
@@ -143,7 +144,11 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def render_slot(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Finished]:
         """Renders into the chosen slot under temporary scene overrides."""
-        return self.launched(bound, call, self.render.rendered, call.properties.layer if call.properties.use_layer else None)
+
+        def rendered(addon: Addon, scene: bpy.types.Scene, options: RenderCall) -> Outcome[tuple[Written, ...]]:
+            return self.render.render(scene, options, namespace=addon.manifest.id, finished=RENDERS[addon].delivery(scene, layers=options.layers))
+
+        return self.launched(bound, call, rendered, call.properties.layer if call.properties.use_layer else None)
 
     def render_viewport(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Finished]:
         """Renders the 3D view under temporary scene overrides."""
@@ -210,7 +215,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return commit(combined(outcome, bound.restored(scene)).map(lambda *_: Finished()), rollback)
 
         def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Finished]:
-            return bound.recovery.pending(scene).bind(lambda held: Error(Fault.of(BlenderReason.TAKEN, scene, member=bound.recovery.receipts.name)) if held else scene_render(scene, layer))
+            return bound.recovery.pending(scene).bind(lambda held: Error(Fault.of(BlenderReason.TAKEN, scene, member=bound.recovery.name)) if held else scene_render(scene, layer))
 
         def selected(scene: bpy.types.Scene) -> Outcome[Finished]:
             def run_in(layer: bpy.types.ViewLayer) -> Outcome[Finished]:

@@ -1,0 +1,129 @@
+"""Lights made of a mesh, which can show to the camera and shine on one side alone, in the Add Light menu."""
+
+from collections.abc import Callable
+from functools import partial
+from typing import Annotated, ClassVar
+
+from bl_ui.space_view3d import VIEW3D_MT_light_add
+import bpy
+from expression import NOTHING, Option
+from mathutils import Color
+import msgspec
+
+from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.properties import DataPath
+from rasm.addons.menus import Append
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished
+from rasm.addons.panels import Panel
+from rasm.addons.registration.declarations import Declarations
+from rasm.addons.settings.attachments import Attachment
+from rasm.addons.settings.definitions import reconciling
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.objects.creation import create_object
+from rasm.datablocks.objects.state import ObjectState
+from rasm.datablocks.rna.structs import bpy_type, context_member
+from rasm.datablocks.rna.writes import write
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.lights.emitters import TEMPERATURE, tinted, write_panel
+from rasm.nodes.expressions.values import Expr
+from rasm.records.faults import combined, Outcome
+from rasm.records.history import Retention
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class MeshLight(bpy.types.PropertyGroup):
+    """Rectangular mesh emitter with independent width and aspect."""
+
+    size: Annotated[float, bpy.props.FloatProperty(name="Width", description="Emitter width", subtype="DISTANCE", min=0.0, soft_min=0.05, soft_max=5.0, default=1.0)]
+    aspect: Annotated[float, bpy.props.FloatProperty(name="Aspect", description="Width divided by height", min=0.001, default=1.0)]
+    strength: Annotated[float, bpy.props.FloatProperty(name="Strength", description="Emission strength", min=0.0, soft_max=100.0, default=1.0)]
+    color: Annotated[Color, bpy.props.FloatVectorProperty(name="Color", description="Emission filter", subtype="COLOR", size=3, default=(1.0, 1.0, 1.0))]
+    use_temperature: Annotated[bool, bpy.props.BoolProperty(name="Blackbody", description="Filter a blackbody color", default=True)]
+    temperature: Annotated[float, TEMPERATURE]
+    single_sided: Annotated[bool, bpy.props.BoolProperty(name="Single Sided", description="Front face alone emits", default=True)]
+    constant: Annotated[bool, bpy.props.BoolProperty(name="Constant Falloff", description="Strength equal at every distance")]
+    camera: Annotated[bool, bpy.props.BoolProperty(name="Camera", description="Visible to camera")]
+
+
+class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
+    """Mesh light attachment, add operator, and panel."""
+
+    retention: Callable[[Addon], Outcome[Retention]] | None = None
+
+    @staticmethod
+    def reshaped(light: IdReference[bpy.types.Object], addon: Addon) -> Outcome[Option[str]]:
+        """Refresh a mesh light from its stored settings after a deferred edit."""
+        return light.resolve().bind(lambda item: MeshLights.attachment.read(addon, item).bind(lambda group: lit(group, item, addon))).map(lambda _: NOTHING)
+
+    attachment: ClassVar[Attachment[MeshLight]] = Attachment(key="mesh_light", form=MeshLight, owner=bpy.types.Object, update=reconciling(bpy.types.Object, reshaped))
+    light: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="mesh_light", persistence=Persistence.USED, single=False)
+    material: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="mesh_light", persistence=Persistence.USED)
+
+    def declarations(self, _addon: Addon) -> Outcome[Declarations]:
+        """Returns attachment, ownerships, add operator, its Add Light menu entry, and panel."""
+        return bpy_type(bpy.types.Menu, VIEW3D_MT_light_add.__name__).map(lambda menu: (self.attachment, self.light, self.material, Append(target=menu, items=(Button(mesh_light_add),)), self.panel))
+
+    @property
+    def panel(self) -> Panel:
+        """Settings of the active mesh light."""
+        return Panel(key="mesh_light", items=(Form(MeshLights.attachment, host=DataPath(bpy.types.LayerObjects, "active"), retention=self.retention),), default_closed=True)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def lit(record: MeshLight, item: bpy.types.Object, addon: Addon) -> Outcome[None]:
+    """Reconciles emitter geometry, material, and ray visibility."""
+    tint = tinted((*record.color[:], 1.0), record.temperature if record.use_temperature else None)
+    strength = Expr(kind=bpy.types.ShaderNodeLightFalloff, inputs=(("Strength", record.strength),), socket="Constant") if record.constant else record.strength
+    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", tint), ("Strength", strength)), socket="Emission")
+    surface = (
+        Expr(
+            kind=bpy.types.ShaderNodeMixShader,
+            inputs=(("Fac", Expr(kind=bpy.types.ShaderNodeNewGeometry, socket="Backfacing")), ("Shader", emission), ("Shader_001", Expr(kind=bpy.types.ShaderNodeBsdfTransparent, socket="BSDF"))),
+            socket="Shader",
+        )
+        if record.single_sided
+        else emission
+    )
+    return (
+        write_panel(item, record.size, record.aspect, surface, MeshLights.material, addon.manifest.id)
+        .bind(lambda material: write(material, {"cycles.emission_sampling": "FRONT" if record.single_sided else "AUTO"}))
+        .bind(lambda _: write(item, {"visible_camera": record.camera, "visible_shadow": False, "show_wire": True, "show_all_edges": True}))
+        .map(lambda _: None)
+    )
+
+
+@Operator.of(MeshLight)
+def mesh_light_add(call: Call[MeshLight]) -> Outcome[Finished]:
+    """Adds a mesh emitter at the 3D cursor."""
+    record, addon = call.properties, call.addon
+
+    def configured(scene: bpy.types.Scene, item: bpy.types.Object) -> Outcome[bpy.types.Object]:
+        return (
+            combined(MeshLights.attachment.read(addon, item), Snapshot.capture(record))
+            .bind(lambda group, held: write(group, held.values))
+            .bind(lambda _: ObjectState(placement=scene.cursor.matrix).apply(item))
+            .bind(lambda _: lit(record, item, addon))
+            .map(lambda _: item)
+        )
+
+    def made(scene: bpy.types.Scene, collection: bpy.types.Collection) -> Outcome[bpy.types.Object]:
+        name = "Mesh Light"
+        return build_id(
+            bpy_call(name, bpy.data.meshes.new, name), lambda mesh: MeshLights.light.acquire(addon.manifest.id, lambda: create_object(name, mesh, collection), fill=partial(configured, scene))
+        )
+
+    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.Collection)).bind(made).map(lambda item: Finished(reports=(("INFO", f"Added {item.name}"),)))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["MeshLights"]

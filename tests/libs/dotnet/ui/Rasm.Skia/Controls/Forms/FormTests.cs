@@ -3,6 +3,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
@@ -61,46 +62,35 @@ public sealed class FormTests(RasterFixture raster) {
     // --- [ROWS]
 
     [Fact]
-    public void AFieldRefusalReadsOnceInPlaceOfItsCaptionAndTheControlKeepsItsName() {
+    public void AFieldIsNamedByItsCaptionAndARefusalTakesThePlaceOfTheCaptionAlone() {
         Error refusal = Error.New("Up to 8.00. Enter takes it");
-        Property<Gauge, double> amount = Property.Of(static (Gauge gauge) => gauge.Amount);
-        Form<Gauge> plain = new(new Snapshot<Gauge>([new Gauge(3d)], static (_, _) => unitIO), [new Group<Gauge>(new Field<Gauge, double>(amount))]);
-        Form<Gauge> refused = plain with { State = plain.State with { Refused = HashMap((amount.Key, refusal)) } };
-        Seq<AccessibilityNode> nodes = raster.Open(refused, new SKSize(320f, 200f)).Accessibility[Pane].Flattened;
-        AccessibilityNode note = Assert.Single(nodes, node => node.Properties.StatusText == Some(refusal.Message));
-        AccessibilityNode control = Assert.Single(nodes, node => node.Properties.ErrorMessage == Some(note.Key));
+        Field<Gauge, double> amount = Row.Of(static (Gauge state) => state.Amount);
+        Form<Gauge> form = new(Held(new Gauge(3d)), new Group<Gauge>(amount));
+        Form<Gauge> refused = form with { State = form.State with { Refused = HashMap((amount.Member.Key, refusal)) } };
+        Seq<AccessibilityNode> Nodes(Form<Gauge> shown) => raster.Open(shown, s_size).Accessibility[Pane].Flattened;
 
-        Assert.Contains(amount.Name, Texts(Flattened(plain, raster.Context)), StringComparer.Ordinal);
-        Assert.DoesNotContain(amount.Name, Texts(Flattened(refused, raster.Context)), StringComparer.Ordinal);
-        Assert.Equal(Some(amount.Name), control.Properties.Label);
-        Assert.Equal(Some(refusal.Message), note.Text().Content);
-    }
-
-    [Fact]
-    public void AFieldControlPointsToTheCaptionThatNamesItAndTheCaptionReadsNoSecondName() {
-        Property<Gauge, double> amount = Property.Of(static (Gauge gauge) => gauge.Amount);
-        Form<Gauge> form = new(new Snapshot<Gauge>([new Gauge(3d)], static (_, _) => unitIO), [new Group<Gauge>(new Field<Gauge, double>(amount))]);
-        Seq<AccessibilityNode> nodes = raster.Open(form, new SKSize(320f, 200f)).Accessibility[Pane].Flattened;
-        AccessibilityNode control = Assert.Single(nodes, static node => node.Properties.LabelledBy.IsSome);
-        AccessibilityNode caption = Assert.Single(nodes, node => Some(node.Key) == control.Properties.LabelledBy);
-
-        Assert.Equal(Some(amount.Name), control.Properties.Label);
-        Assert.Equal(AccessibilityRole.Text, caption.Role);
+        AccessibilityNode named = Assert.Single(Nodes(form), static node => node.Properties.LabelledBy.IsSome);
+        AccessibilityNode caption = Assert.Single(Nodes(form), node => Some(node.Key) == named.Properties.LabelledBy);
+        Assert.Equal((Some("Amount"), AccessibilityRole.Text), (named.Properties.Label, caption.Role));
         Assert.True(caption.Properties.Label.IsNone);
+
+        AccessibilityNode note = Assert.Single(Nodes(refused), node => node.Properties.StatusText == Some(refusal.Message));
+        Assert.Equal(Some("Amount"), Assert.Single(Nodes(refused), node => node.Properties.ErrorMessage == Some(note.Key)).Properties.Label);
+        Assert.Contains("Amount", Texts(Flattened(form, raster.Context)), StringComparer.Ordinal);
+        Assert.DoesNotContain("Amount", Texts(Flattened(refused, raster.Context)), StringComparer.Ordinal);
     }
 
     [Fact]
     public void EditingOneLinkedComponentPreservesBothRatios() {
         Scaled held = new(new Extent(2d, 4d, 6d));
         Atom<Seq<Edit<Scaled>>> edits = Atom(Seq<Edit<Scaled>>());
-        Property<Scaled, Extent> scale = Property.Of<Scaled, Extent>(static model => model.Scale);
-        Form<Scaled> form = new(new Snapshot<Scaled>([held], (_, edit) => Observe(edits)(edit)), new Group<Scaled>(new Field<Scaled, Extent>(scale)));
-        BuildContext context = raster.Context with { Layout = Some(Remembered(new SessionLayout(Pane) { Linked = [scale.Key] })) };
+        Field<Scaled, Extent> scale = Row.Of(static (Scaled model) => model.Scale);
+        Form<Scaled> form = new(new Snapshot<Scaled>([held], (_, edit) => Observe(edits)(edit)), new Group<Scaled>(scale));
+        BuildContext context = raster.Context with { Layout = Some(Remembered(new SessionLayout(Pane) { Linked = [scale.Member.Key] })) };
 
-        Seq<View> drawn = Flattened(form.Build(context), context);
-        Assert.Single(drawn.OfType<Slider<Extent>>().DistinctBy(static bar => bar.Value.Key)).Value.Write(EditPhase.Commit, new Extent(6d, 4d, 6d)).Run();
-        Assert.Equal(new Extent(6d, 12d, 18d), edits.Value.Last.ToFin(Fault.Of(SkiaReason.Missing, scale.Key))
-            .Bind(edit => edit.Change(held)).Map(static model => model.Scale).ThrowIfFail());
+        Assert.Single(Flattened(form, context).OfType<Slider<Extent>>().DistinctBy(static bar => bar.Value.Key)).Value.Write(EditPhase.Commit, new Extent(6d, 4d, 6d)).Run();
+
+        Assert.Equal(new Extent(6d, 12d, 18d), edits.Value[^1].Change(held).ThrowIfFail().Scale);
     }
 
     [Fact]
@@ -137,12 +127,12 @@ public sealed class FormTests(RasterFixture raster) {
 
     [Fact]
     public void AStepStripSamplesTheMiddleOfEachUsualIntervalWithoutEditingTheField() {
-        Scale scale = Scale.Free.Within(0d, 40d) with { Usual = Some((4d, 12d)) };
+        Property<Exposed, double> exposure = Property.Of(static (Exposed item) => item.Exposure) with {
+            Domain = _ => new Domain<double>.Measured(Scale.Free.Within(0d, 40d) with { Usual = Some((4d, 12d)) }),
+        };
         Exposed initial = new(29d, "Sample", "clear");
         Atom<Seq<Edit<Exposed>>> writes = Atom(Seq<Edit<Exposed>>());
-        Field<Exposed, double> field = new Field<Exposed, double>(Property.Of(static (Exposed item) => item.Exposure) with {
-            Domain = _ => new Domain<double>.Measured(scale),
-        }).Sampled(Some<(int Count, Func<Exposed, Option<ItemPicture>> Picture)>((4, static item =>
+        Field<Exposed, double> field = Row.Of(exposure).Sampled(Some<(int Count, Func<Exposed, Option<ItemPicture>> Picture)>((4, static item =>
             Some<ItemPicture>(new ItemPicture.Drawn(new View.Mark(new Figure.Points([new Vector2((float)item.Exposure, 0f)])))))));
         Form<Exposed> form = new(new Snapshot<Exposed>([initial], (_, edit) => Observe(writes)(edit)), new Group<Exposed>(field));
         Slider<double> slider = Assert.Single(Flattened(form, raster.Context).OfType<Slider<double>>());
@@ -156,23 +146,16 @@ public sealed class FormTests(RasterFixture raster) {
     // --- [MEMORY]
 
     [Fact]
-    public void AFoldedGroupOpensWhenOnlyWhatItsPaneRemembersChanges() {
+    public void AFoldedGroupFollowsWhatItsPaneRemembersAndStandsOpenWhereNothingDoes() {
         Group<Exposed> advanced = new(Row.Of(static (Exposed state) => state.Note)) { Name = "Advanced", Folded = true };
         Form<Exposed> form = new(Held(new Exposed(0d, "sky", "clear")), advanced);
-        PaneContent Paned(params Seq<Key> unfolded)
-            => new(Pane, new Place.Floating(UnitPoint.Start), Tier.Panel, form) { Width = Sizing.Fill, Layout = Some(Remembered(new SessionLayout(Pane) { Unfolded = toHashSet(unfolded) })) };
-        Mount folded = raster.Over(new Stage(SKRect.Create(s_size), 1f)).Show([Paned()], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        Mount opened = folded.Show([Paned(advanced.Key.ToSeq())], NodaTime.Duration.FromMilliseconds(1)).ThrowIfFail().Next;
+        Seq<PaneContent> Paned(params Seq<Key> unfolded)
+            => [new(Pane, new Place.Floating(UnitPoint.Start), Tier.Panel, form) { Width = Sizing.Fill, Layout = Some(Remembered(new SessionLayout(Pane) { Unfolded = toHashSet(unfolded) })) }];
+        bool Shows(Mount mount) => mount.Accessibility[Pane].Flattened.Exists(static node => node.Properties.Label == Some("Note"));
+        Mount folded = raster.Over(new Stage(SKRect.Create(s_size), 1f)).Show(Paned(), NodaTime.Duration.Zero).ThrowIfFail().Next;
+        Mount opened = folded.Show(Paned(advanced.Key.ToSeq()), NodaTime.Duration.FromMilliseconds(1)).ThrowIfFail().Next;
 
-        Assert.DoesNotContain(folded.Accessibility[Pane].Flattened, static node => node.Properties.Label == Some("Note"));
-        Assert.Contains(opened.Accessibility[Pane].Flattened, static node => node.Properties.Label == Some("Note"));
-    }
-
-    [Fact]
-    public void AFoldedGroupStandsOpenWhereNothingRemembersIt() {
-        Group<Exposed> advanced = new(Row.Of(static (Exposed state) => state.Note)) { Name = "Advanced", Folded = true };
-
-        Assert.Contains("Note", Texts(Flattened(new Form<Exposed>(Held(new Exposed(0d, "sky", "clear")), advanced), raster.Context)), StringComparer.Ordinal);
+        Assert.Equal((false, true, true), (Shows(folded), Shows(opened), Shows(raster.Open(form, s_size))));
     }
 
     // --- [SEARCH]
@@ -195,14 +178,11 @@ public sealed class FormTests(RasterFixture raster) {
 
     [Fact]
     public void SearchingAValueRevealsItsFoldedGroupWithoutKeepingAnUnrelatedField() {
-        BuildContext context = raster.Context;
-        Snapshot<Exposed> state = new([new Exposed(42d, "secret-token", "full")], static (_, _) => unitIO);
-        Field<Exposed, double> exposure = new(Property.Of<Exposed, double>(static model => model.Exposure));
-        Group<Exposed> general = new(exposure, new Field<Exposed, string>(Property.Of<Exposed, string>(static model => model.Opacity)));
-        Group<Exposed> advanced = new(new Field<Exposed, string>(Property.Of<Exposed, string>(static model => model.Note))) { Name = "Advanced", Folded = true };
+        Group<Exposed> general = new(Row.Of(static (Exposed state) => state.Exposure), Row.Of(static (Exposed state) => state.Opacity));
+        Group<Exposed> advanced = new(Row.Of(static (Exposed state) => state.Note)) { Name = "Advanced", Folded = true };
+        Form<Exposed> filtered = new(Held(new Exposed(42d, "secret-token", "full")), general, advanced) { Filter = Search.Of("secret") };
 
-        Form<Exposed> filtered = new(state, general, advanced) { Filter = Search.Of("secret") };
-        Seq<string> texts = Texts(Flattened(filtered.Build(context), context));
+        Seq<string> texts = Texts(Flattened(filtered, raster.Context));
         Assert.Contains("Advanced", texts, StringComparer.Ordinal);
         Assert.Contains("Note", texts, StringComparer.Ordinal);
         Assert.DoesNotContain("Opacity", texts, StringComparer.Ordinal);

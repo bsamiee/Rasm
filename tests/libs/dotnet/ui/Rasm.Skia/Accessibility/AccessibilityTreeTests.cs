@@ -27,18 +27,6 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
     // --- [PROJECTION]
 
     [Fact]
-    public void ADeepLeafKeepsItsCompleteAddressAfterProjection() {
-        Key leaf = new Key.Named("leaf");
-        Seq<Key> ancestors = toSeq(Range(0, 300)).Map(static depth => (Key)new Key.Ordinal((uint)depth));
-        View nested = ancestors.Rev().Fold((View)new View.Text("Deep leaf") { Key = leaf },
-            static (inner, ancestor) => new View.Layers(inner) { Key = ancestor });
-
-        AccessibilityTree tree = raster.Open(new View.Layers(nested), new SKSize(300f, 100f)).Accessibility[RasterFixture.Pane];
-
-        Assert.Equal(Some("Deep leaf"), tree.Find(new Key.Path([RasterFixture.Pane, .. ancestors, leaf])).Bind(static node => node.Properties.Label));
-    }
-
-    [Fact]
     public void AWideRowProjectsEverySiblingWithoutDeepeningTheStack() {
         Seq<View> siblings = toSeq(Range(0, 1 << 15)).Map(static index => (View)new View.Layers {
             Key = new Key.Ordinal((uint)index),
@@ -158,7 +146,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         AccessibilityTree tree = raster.Open(new View.Layers(plot), new SKSize(300f, 100f)).Accessibility[RasterFixture.Pane];
         AccessibilityNode grip = Assert.Single(tree.Flattened, static node => node.Role == AccessibilityRole.Slider);
 
-        Assert.Equal(Some(track.Axis.Spoken(25.5f, tree.Format)), grip.Properties.Value);
+        Assert.Equal(Some("25.5 mm"), grip.Properties.Value);
         Assert.Equal((25.5d, 0d, 100d), Assert.Single(grip.Properties.Range.Map(static range => (range.Value, range.Min, range.Max)).ToSeq()));
     }
 

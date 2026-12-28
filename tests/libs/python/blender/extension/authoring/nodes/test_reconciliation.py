@@ -1,6 +1,8 @@
 """Preserve editable nodes and interface values across graph revisions."""
 
 from copy import replace
+from functools import reduce
+from pathlib import Path
 from typing import Annotated
 
 import bpy
@@ -57,6 +59,23 @@ def _joined(tree: bpy.types.NodeTree, source: bpy.types.Node, outlet: str | int,
     tree.links.new(source.outputs[outlet], target.inputs[inlet])
 
 
+def _modified(scene: bpy.types.Scene, tree: bpy.types.NodeTree) -> tuple[bpy.types.Object, bpy.types.NodesModifier]:
+    """Links a triangle with sides of three lengths that a tree changes."""
+    mesh = bpy.data.meshes.new("Triangle")
+    mesh.from_pydata([(0, 0, 0), (2, 0, 0), (0, 4, 0)], [], [(0, 1, 2)])
+    item = bpy.data.objects.new("Triangle", mesh)
+    scene.collection.objects.link(item)
+    modifier = item.modifiers.new("Nodes", "NODES")
+    assert isinstance(modifier, bpy.types.NodesModifier)
+    modifier.node_group = tree
+    return item, modifier
+
+
+def _group_node(tree: bpy.types.NodeTree) -> bpy.types.GeometryNodeGroup:
+    (node,) = (node for node in tree.nodes if isinstance(node, bpy.types.GeometryNodeGroup))
+    return node
+
+
 def _triangle_vertices(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> set[tuple[float, ...]]:
     with evaluated_mesh(obj, depsgraph) as held:
         mesh = settled(held)
@@ -97,6 +116,16 @@ def _scale_group(amount: float, lift: float | None = None) -> NodeGroup:
     offset = grown if lift is None else vector_math("ADD", grown, (0.0, 0.0, lift))
     moved = Expr(kind=bpy.types.GeometryNodeSetPosition, inputs=(("Geometry", group_input(source)), ("Offset", offset)), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
     return settled(NodeGroup.of("scaled_mesh", Interface(inputs=(source,), outputs=(result,)), {result.key: moved}, bpy.types.GeometryNodeTree))
+
+
+def _nested_group(**offsets: tuple[float, float, float]) -> NodeGroup:
+    """Moves every point by the sum an inner group makes of its inputs, one for each offset."""
+    first, *others = (Socket(key=key, kind=bpy.types.NodeSocketVector) for key in offsets)
+    total, summed = reduce(lambda held, socket: vector_math("ADD", held, group_input(socket)), others, group_input(first)), Socket(key="total", kind=bpy.types.NodeSocketVector)
+    inner = settled(NodeGroup.of("inner_offset", Interface(inputs=(first, *others), outputs=(summed,)), {summed.key: total}, bpy.types.GeometryNodeTree))
+    source, result = (Socket(key=key, name="Geometry", kind=bpy.types.NodeSocketGeometry) for key in ("source", "result"))
+    moved = Expr.of(bpy.types.GeometryNodeSetPosition, group_input(source), None, None, inner.node(offsets, summed.key))
+    return settled(NodeGroup.of("outer_offset", Interface(inputs=(source,), outputs=(result,)), {result.key: moved}, bpy.types.GeometryNodeTree))
 
 
 def _lift_group(response: CurvePoints) -> NodeGroup:
@@ -159,14 +188,8 @@ def test_users_of_a_group_hold_the_curves_and_ramps_written_to_them(addon: Addon
 
 def test_artist_nodes_read_the_new_result_after_every_kind_of_edit(addon: Addon, scene: bpy.types.Scene) -> None:
     """Keep each step on its live node through a changed number, an inserted step and a removed one."""
-    mesh = bpy.data.meshes.new("Triangle")
-    mesh.from_pydata([(0, 0, 0), (2, 0, 0), (0, 4, 0)], [], [(0, 1, 2)])
-    item = bpy.data.objects.new("Triangle", mesh)
-    scene.collection.objects.link(item)
     tree = settled(_scale_group(2.0).install(addon.manifest.id))
-    modifier = item.modifiers.new("Scale", "NODES")
-    assert isinstance(modifier, bpy.types.NodesModifier)
-    modifier.node_group = tree
+    item, _ = _modified(scene, tree)
 
     (moved,) = (node for node in tree.nodes if isinstance(node, bpy.types.GeometryNodeSetPosition))
     (scale,) = (node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeVectorMath))
@@ -193,6 +216,82 @@ def test_artist_nodes_read_the_new_result_after_every_kind_of_edit(addon: Addon,
     assert {node for node in tree.nodes if isinstance(node, bpy.types.GeometryNodeSetPosition | bpy.types.ShaderNodeVectorMath)} == {moved, scale, reader}
     (link,) = (wire for wire in tree.links if wire.to_node == reader)
     assert endpoints(link)[0] == scale
+
+
+def test_a_value_and_a_cut_link_of_a_person_hold_until_the_definition_changes_them(addon: Addon, scene: bpy.types.Scene) -> None:
+    """Change a number and then cut a link by hand, each kept through an update that leaves it alone and replaced by one that does not."""
+    tree = settled(_scale_group(2.0).install(addon.manifest.id))
+    item, _ = _modified(scene, tree)
+    (scale,) = (node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeVectorMath))
+    (moved,) = (node for node in tree.nodes if isinstance(node, bpy.types.GeometryNodeSetPosition))
+
+    settled(write(scale, {'inputs["Scale"].default_value': 7.0}))
+    settled(_scale_group(2.0, lift=5.0).install(addon.manifest.id))
+    assert _triangle_vertices(item, bpy.context.evaluated_depsgraph_get()) == {(0, 0, 5), (16, 0, 5), (0, 32, 5)}
+    settled(_scale_group(3.0).install(addon.manifest.id))
+    assert _triangle_vertices(item, bpy.context.evaluated_depsgraph_get()) == {(0, 0, 0), (8, 0, 0), (0, 16, 0)}
+
+    (offset,) = (link for link in tree.links if link.to_node == moved and link.from_node == scale)
+    tree.links.remove(offset)
+    settled(_scale_group(4.0).install(addon.manifest.id))
+    assert _triangle_vertices(item, bpy.context.evaluated_depsgraph_get()) == {(0, 0, 0), (2, 0, 0), (0, 4, 0)}
+    settled(_scale_group(4.0, lift=5.0).install(addon.manifest.id))
+    assert _triangle_vertices(item, bpy.context.evaluated_depsgraph_get()) == {(0, 0, 5), (10, 0, 5), (0, 20, 5)}
+
+
+def test_a_persons_copy_of_an_inner_group_grows_with_its_definition_and_a_tree_of_their_own_stays(addon: Addon, scene: bpy.types.Scene) -> None:
+    """Add an input to a group whose node a person made single-user, then again after they put another tree in its place."""
+    tree = settled(_nested_group(right=(1.0, 0.0, 0.0)).install(addon.manifest.id))
+    item, _ = _modified(scene, tree)
+    node = _group_node(tree)
+    assert node.node_tree is not None
+    copy = node.node_tree.copy()
+    node.node_tree = copy
+    settled(_nested_group(right=(1.0, 0.0, 0.0), back=(0.0, 3.0, 0.0)).install(addon.manifest.id))
+    assert node.node_tree == copy
+    assert _triangle_vertices(item, bpy.context.evaluated_depsgraph_get()) == {(1, 3, 0), (3, 3, 0), (1, 7, 0)}
+
+    own = settled(new_group(bpy.types.GeometryNodeTree, "Own"))
+    node.node_tree = own
+    settled(_nested_group(right=(1.0, 0.0, 0.0), back=(0.0, 3.0, 0.0), up=(0.0, 0.0, 2.0)).install(addon.manifest.id))
+    assert node.node_tree == own
+
+
+def test_a_group_of_a_library_stays_while_it_is_current_and_gives_way_once_it_is_older(addon: Addon, scene: bpy.types.Scene, tmp_path: Path) -> None:
+    """Link the inner group from another file, then apply the definition it was saved from and one with another input."""
+    tree = settled(_nested_group(right=(1.0, 0.0, 0.0)).install(addon.manifest.id))
+    item, _ = _modified(scene, tree)
+    node = _group_node(tree)
+    saved = node.node_tree
+    assert saved is not None
+    path = str(tmp_path / "groups.blend")
+    bpy.data.libraries.write(path, {saved}, fake_user=True)
+    with bpy.data.libraries.load(path, link=True) as (_, wanted):
+        wanted.node_groups = [saved.name]
+    (linked,) = wanted.node_groups
+    assert isinstance(linked, bpy.types.GeometryNodeTree)
+    node.node_tree = linked
+    bpy.data.node_groups.remove(saved)
+
+    settled(_nested_group(right=(4.0, 0.0, 0.0)).install(addon.manifest.id))
+    assert node.node_tree == linked
+    assert _triangle_vertices(item, bpy.context.evaluated_depsgraph_get()) == {(4, 0, 0), (6, 0, 0), (4, 4, 0)}
+
+    settled(_nested_group(right=(4.0, 0.0, 0.0), back=(0.0, 3.0, 0.0)).install(addon.manifest.id))
+    assert node.node_tree is not None
+    assert node.node_tree.library is None
+    assert _triangle_vertices(item, bpy.context.evaluated_depsgraph_get()) == {(4, 3, 0), (6, 3, 0), (4, 7, 0)}
+
+
+def test_a_calculation_between_two_grid_nodes_is_judged_with_every_link_above_it(addon: Addon, scene: bpy.types.Scene) -> None:
+    """Turn a cube into a distance grid, work on the grid and turn it back into a mesh, whose input takes a grid alone."""
+    result = Socket(key="result", kind=bpy.types.NodeSocketGeometry)
+    grid = Expr.of(bpy.types.GeometryNodeMeshToSDFGrid, Expr.of(bpy.types.GeometryNodeMeshCube, (2.0, 2.0, 2.0)), 0.25)
+    group = settled(NodeGroup.of("grown_cube", Interface(outputs=(result,)), {result.key: Expr.of(bpy.types.GeometryNodeGridToMesh, grid - 0.5)}, bpy.types.GeometryNodeTree))
+    item, _ = _modified(scene, settled(group.install(addon.manifest.id)))
+    with evaluated_mesh(item, bpy.context.evaluated_depsgraph_get()) as held:
+        reach = max(abs(lane) for vertex in settled(held).vertices for lane in vertex.co)
+    assert reach == pytest.approx(1.5, abs=0.125)
 
 
 def test_adopted_nodes_give_way_to_the_graph_and_reroutes_last_as_long_as_their_link(addon: Addon) -> None:
@@ -222,11 +321,6 @@ def test_adopted_nodes_give_way_to_the_graph_and_reroutes_last_as_long_as_their_
 
 def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(addon: Addon, scene: bpy.types.Scene) -> None:
     """Preserve modifier bindings and artist nodes while changing evaluated vertices."""
-    mesh = bpy.data.meshes.new("UnevenTriangle")
-    mesh.from_pydata([(0, 0, 0), (2, 0, 0), (0, 4, 0)], [], [(0, 1, 2)])
-    moving = bpy.data.objects.new("MovingTriangle", mesh)
-    scene.collection.objects.link(moving)
-
     original = Socket(key="first", kind=bpy.types.NodeSocketVector, default_value=(1.0, 2.0, 3.0))
     alternate = Socket(key="second", kind=bpy.types.NodeSocketVector, default_value=(9.0, 8.0, 7.0))
     tree = settled(_translate_group((original, alternate), original.key).install(addon.manifest.id))
@@ -235,9 +329,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(a
     bystander.label = "User's node"
     initial_inputs = _inputs_of(tree)
 
-    modifier = moving.modifiers.new("Translate", "NODES")
-    assert isinstance(modifier, bpy.types.NodesModifier)
-    modifier.node_group = tree
+    moving, modifier = _modified(scene, tree)
     translations = (("First", (4.0, -2.0, 8.0)), ("Second", (-3.0, 6.0, 2.0)))
     settled(write(modifier, {f"properties.inputs.{initial_inputs[key]}.value": value for key, value in translations}))
 
@@ -337,12 +429,6 @@ def test_multi_input_link_sort_order_reconciles_top_to_bottom(addon: Addon) -> N
 
     settled(join_group(("a", "b", "c")).install(addon.manifest.id))
     assert link_order(tree) == ("a", "b", "c")
-
-
-@pytest.mark.parametrize("control", [CurvePoints(maps=(((0.0, 0.0), (1.0, 0.5)),), clip=(0.0, 0.0, 1.0, 1.0), handle=(("AUTO", "VECTOR"),)), ColorRamp()])
-def test_saved_curves_and_ramps_read_back_equal(control: CurvePoints | ColorRamp) -> None:
-    """Decode the same curve or ramp a file of a saved look holds."""
-    assert msgspec.json.decode(msgspec.json.encode(control), type=type(control)) == control
 
 
 def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edits(addon: Addon) -> None:

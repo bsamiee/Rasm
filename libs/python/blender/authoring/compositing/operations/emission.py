@@ -5,13 +5,14 @@ from enum import auto
 from typing import Annotated
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.addons.addon import Addon
+from rasm.compositing.color.curves import ramp
+from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch
@@ -29,8 +30,6 @@ from rasm.render.compositor_effects import COLOR_INPUT
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type ColorField = Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor]
-
 type TemperatureField = Annotated[float, NodeInput(node=bpy.types.ShaderNodeBlackbody, input="Temperature")]
 type Spectrum = Tint | Incandescence | Gradient
 
@@ -38,8 +37,8 @@ type Spectrum = Tint | Incandescence | Gradient
 class Tint(Case, frozen=True, kw_only=True):
     """Color graded from start to end by field tone."""
 
-    start: Annotated[ColorField, msgspec.Meta(description="Scene-linear color at tone 0")] = (1.0, 1.0, 1.0, 1.0)
-    end: Annotated[ColorField, msgspec.Meta(description="Scene-linear color at tone 1")] = (1.0, 1.0, 1.0, 1.0)
+    start: Annotated[SceneColor, msgspec.Meta(description="Scene-linear color at tone 0")] = (1.0, 1.0, 1.0, 1.0)
+    end: Annotated[SceneColor, msgspec.Meta(description="Scene-linear color at tone 1")] = (1.0, 1.0, 1.0, 1.0)
 
 
 class Incandescence(Case, frozen=True, kw_only=True):
@@ -52,7 +51,7 @@ class Incandescence(Case, frozen=True, kw_only=True):
 class Gradient(Case, frozen=True, kw_only=True):
     """Color read from a color ramp at field tone."""
 
-    ramp: ColorRamp = ColorRamp()
+    ramp: Annotated[ColorRamp, bpy.types.NodeSocketClosure, msgspec.Meta(description="Color of each tone")] = ColorRamp()
 
 
 class SpectrumKind(DescribedEnum):
@@ -98,7 +97,7 @@ class Emission(Coloring, frozen=True, kw_only=True):
                 colors = {
                     SpectrumKind.TINT: mix(tone, self.tint.start, self.tint.end),
                     SpectrumKind.INCANDESCENCE: vector_math("DIVIDE", glowing, level),
-                    SpectrumKind.GRADIENT: self.gradient.ramp.node(tone),
+                    SpectrumKind.GRADIENT: ramp(self.gradient.ramp, tone),
                 }
                 return vector_math("SCALE", menu_switch(self.kind, colors), brightness)
 
@@ -117,19 +116,18 @@ class OptionalEmission(Emission, frozen=True, kw_only=True):
 
 
 def spectrum(
-    addon: Addon, request: Spectrum, tones: NDArray[numpy.float64], config: PyOpenColorIO.Config, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
+    namespace: str, request: Spectrum, tones: NDArray[numpy.float64], config: PyOpenColorIO.Config, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
 ) -> Outcome[NDArray[numpy.float64]]:
     """Samples authored RGB tints and ramps or maps unit-luminance blackbodies to the requested working space."""
     match request:
         case Tint(start=start, end=end):
             return Ok((1.0 - tones[:, None]) * numpy.asarray(start[:3]) + tones[:, None] * numpy.asarray(end[:3]))
-        case Gradient(ramp=ramp):
-            gradient = Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", named_attribute("w")),), content=Some(ramp), socket="Color", socket_type=bpy.types.NodeSocketColor)
-            return evaluate_fields(addon.manifest.id, {"w": tones}, gradient).map(lambda values: values[0][:, :3].astype(numpy.float64))
+        case Gradient(ramp=colors):
+            return evaluate_fields(namespace, {"w": tones}, colors.node(named_attribute("w"))).map(lambda values: values[0][:, :3].astype(numpy.float64))
         case Incandescence(cool=cool, hot=hot):
             return rgb(config, working, colorimetry.blackbody((1.0 - tones) * cool + tones * hot))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Coloring", "Emission", "Gradient", "Incandescence", "OptionalEmission", "Spectrum", "SpectrumKind", "Tint", "spectrum"]
+__all__ = ["Coloring", "Emission", "OptionalEmission", "SpectrumKind"]

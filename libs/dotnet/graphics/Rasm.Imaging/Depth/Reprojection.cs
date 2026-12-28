@@ -56,6 +56,9 @@ public closed record Reprojection : ProceduralField {
         [Description("Seconds from the first picture to the second")]
         public float Interval { get; init; } = 1f;
 
+        [Description("Halvings of the pictures at which their motion is found. 1 takes a quarter of the time and memory, and motion follows edges to two pixels")]
+        public int Halvings { get; init; }
+
         [Description("Motion of the first picture, as a renderer, a fluid or a drawn stroke gives it, its moment counted from that picture. Held alone it moves both, and without either the settings find it")]
         public Option<(Picture Vectors, motion_field Field)> Forward { get; init; }
 

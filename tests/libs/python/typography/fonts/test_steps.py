@@ -1,18 +1,19 @@
 """Digits, tails, cleanup, marks, joins, scale, word ligatures and ornaments, each step drawn alone over a probe font."""
 
 from collections.abc import Callable
-import functools
+import copy
 
 import msgspec
 import pytest
 
 from rasm.fonts.builds import drawn, Step
-from rasm.fonts.compiled import CompiledFont
 from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face, OrnamentFace, Proportions
+from rasm.fonts.opentype import OpenTypeFont
+from rasm.fonts.scripts.languages import Coverage
 from rasm.fonts.sources.glyphs import Anchor, Role, Source
 from rasm.fonts.sources.importing import imported
-from rasm.fonts.sources.lookups import ChainedSubstitution, SingleSubstitution
+from rasm.fonts.sources.lookups import ChainedSubstitution, Substitution
 from rasm.fonts.sources.outlines import Box, Outline, Point
 from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf
@@ -20,7 +21,7 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-NASKH = Face(family="Probe", style="Regular")
+NASKH = Face(family="Probe", style="Regular", coverage=Coverage(texts=Corpus(prose=frozendict(fa=()))))
 BEH = {"uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130)))}
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -35,7 +36,7 @@ def _box(source: Source, name: str, /) -> Box:
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_tnum_pnum(stepped: functools.partial[Source]) -> None:
+def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_tnum_pnum(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """Shared decimal values take Persian drawings, stroke outliers move toward median pen, zero scales to `zero * stem.height`, and tabular/proportional alternates wire `tnum`/`pnum`."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -48,9 +49,9 @@ def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_
         "uni0661": (500, ((50, 0, 450, 600),)),
         "uni0664": (500, ((100, 0, 400, 120), (280, 0, 400, 600))),
     }
-    face = Face(family="Probe", style="Regular", proportions=Proportions(zero_width=0.30))
+    face = copy.replace(NASKH, proportions=Proportions(zero_width=0.30))
     data = draw_ttf(glyphs)
-    before = settled(imported(CompiledFont(data=data), face))
+    before = settled(imported(OpenTypeFont(data=data), face))
     after = stepped(face, data, Step.DIGITS)
 
     assert after.drawn("uni0661").outline.area == pytest.approx(after.drawn("uni06F1").outline.area, rel=1e-3)
@@ -65,11 +66,11 @@ def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_
     assert len({round(after.named[name].advance, 2) for name in digit_names}) == 1
     alternates = {name: f"{name}.pnum" for name in digit_names}
     assert after.named.keys() >= set(alternates.values())
-    singles = {(tag, left, right) for lookup in after.lookups if isinstance(lookup, SingleSubstitution) for tag in lookup.features for left, right in lookup.mapping.items()}
+    singles = {(tag, left, right) for lookup in after.lookups if isinstance(lookup, Substitution) for tag in lookup.features for (left,), (right,) in lookup.rules.items()}
     assert singles >= {entry for left, right in alternates.items() for entry in (("pnum", left, right), ("tnum", right, left))}
 
 
-def test_digits_proportional_mode_prunes_stale_digit_mappings_and_keeps_other_features(stepped: functools.partial[Source]) -> None:
+def test_digits_proportional_mode_prunes_stale_digit_mappings_and_keeps_other_features(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """Proportional default mode sets distinct widths with uniform `.tnum` alternates and preserves unrelated feature tags sharing a prior lookup."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -80,16 +81,16 @@ def test_digits_proportional_mode_prunes_stale_digit_mappings_and_keeps_other_fe
         "B": (500, ((50, 0, 450, 600),)),
     }
     features = "lookup shared { sub uni06F1 by uni06F1.old; sub A by B; } shared;\nfeature tnum { lookup shared; } tnum;\nfeature ss01 { lookup shared; } ss01;"
-    face = Face(family="Probe", style="Regular", proportions=Proportions(proportional_digits=True))
+    face = copy.replace(NASKH, proportions=Proportions(proportional_digits=True))
     after = stepped(face, draw_ttf(glyphs, features=features), Step.DIGITS)
 
     assert after.named["uni06F1"].advance < after.named["uni06F3"].advance
     assert after.named["uni06F1.tnum"].advance == pytest.approx(after.named["uni06F3.tnum"].advance)
-    assert any(isinstance(lookup, SingleSubstitution) and "ss01" in lookup.features and lookup.mapping.get("A") == "B" for lookup in after.lookups)
-    assert {target for lookup in after.lookups if isinstance(lookup, SingleSubstitution) and "tnum" in lookup.features and (target := lookup.mapping.get("uni06F1")) is not None} == {"uni06F1.tnum"}
+    assert any(isinstance(lookup, Substitution) and "ss01" in lookup.features and lookup.rules.get(("A",)) == ("B",) for lookup in after.lookups)
+    assert {lookup.rules["uni06F1",] for lookup in after.lookups if isinstance(lookup, Substitution) and "tnum" in lookup.features and ("uni06F1",) in lookup.rules} == {("uni06F1.tnum",)}
 
 
-def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_short_or_initial(corpus: Corpus) -> None:
+def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_short_or_initial() -> None:
     """`Tails` shortens only final/isolated tail-group letters past `length * stem.height`, shifting dots and anchors proportionally while leaving short, initial, and non-tail glyphs unchanged."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -98,11 +99,11 @@ def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_shor
         "uni0628.init": (1200, ((0, 0, 1200, 120), (500, -200, 570, -130))),
         "uni0628.fina": (1200, ((0, 0, 1200, 120), (1080, 120, 1200, 300), (500, -200, 570, -130))),
     }
-    face = Face(family="Probe", style="Regular", proportions=Proportions(tail_length=1.0))
-    original = CompiledFont(data=draw_ttf(glyphs))
+    face = copy.replace(NASKH, proportions=Proportions(tail_length=1.0))
+    original = OpenTypeFont(data=draw_ttf(glyphs))
     loaded = settled(imported(original, face))
     anchored = loaded.replaced(msgspec.structs.replace(loaded.named["uni0628.fina"], anchors=(Anchor(name="top", x=600.0, y=350.0),)))
-    after = settled(drawn(anchored, original, corpus=corpus, steps=(Step.TAILS,)))
+    after = settled(drawn(anchored, steps=(Step.TAILS,)))
 
     cut = _box(anchored, "uni0628.fina").width - _box(after, "uni0628.fina").width
     assert cut > 100.0
@@ -123,7 +124,12 @@ def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_shor
     ],
 )
 def test_cleanup_keeps_a_letters_dots_apart_and_in_shape(
-    stepped: functools.partial[Source], outers: Callable[[Source, str], tuple[tuple[float, float], ...]], name: str, dots: tuple[tuple[int, int, int, int], ...], expected_count: int, elongation: float
+    stepped: Callable[[Face, bytes, Step], Source],
+    outers: Callable[[Source, str], tuple[tuple[float, float], ...]],
+    name: str,
+    dots: tuple[tuple[int, int, int, int], ...],
+    expected_count: int,
+    elongation: float,
 ) -> None:
     """Narrow dots survive spur-cutting, enlarged dots remain separate, and a two-dot dash retains its shape."""
     body = (0, 0, 500, 150)
@@ -133,7 +139,7 @@ def test_cleanup_keeps_a_letters_dots_apart_and_in_shape(
     assert measured[0][1] == pytest.approx(elongation, rel=0.02)
 
 
-def test_floor_holds_each_side_of_a_letter_apart(stepped: functools.partial[Source]) -> None:
+def test_floor_holds_each_side_of_a_letter_apart(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """A flourish drawn 10 units over a beh's body rises off it while the dot under the body stays at -200, as Shabtab's crescent and star do, never dragged through the body as one group."""
     glyphs = BEH | {"uni0628.medi": (600, ((0, 0, 600, 150), (200, 160, 400, 200), (265, -200, 335, -130)))}
     pieces = stepped(NASKH, draw_ttf(glyphs), Step.CLEANUP).drawn("uni0628.medi").outline.pieces
@@ -143,17 +149,17 @@ def test_floor_holds_each_side_of_a_letter_apart(stepped: functools.partial[Sour
     assert flourish.height == pytest.approx(40, abs=1)
 
 
-def test_join_bridge_leaves_a_dot_inside_the_band_apart(stepped: functools.partial[Source]) -> None:
+def test_join_bridge_leaves_a_dot_inside_the_band_apart(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """A final jeem's dot inside the band height near its joining edge stays a dot, the bridge running from the stroke at the edge, as Abnus ExtraBold's `ج` and `ن` keep theirs."""
     glyphs = BEH | {"uni0628.medi": (600, ((0, 0, 600, 150),)), **dict.fromkeys(("uni062C", "uni062C.fina"), (600, ((480, 0, 600, 150), (0, -300, 600, -200), (420, 30, 460, 90))))}
     assert len(stepped(NASKH, draw_ttf(glyphs), Step.JOINS).drawn("uni062C.fina").outline.pieces) == 3
 
 
-def test_cleanup_snaps_straight_art_drops_slivers_and_opens_narrow_counters(stepped: functools.partial[Source]) -> None:
+def test_cleanup_snaps_straight_art_drops_slivers_and_opens_narrow_counters(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """Points of straight art within the snap distance share a coordinate, a piece thinner than the sliver stroke goes, and a counter narrower than the counter width opens to it."""
 
     def face(proportions: Proportions, /) -> Face:
-        return Face(family="Probe", style="Regular", proportions=proportions)
+        return copy.replace(NASKH, proportions=proportions)
 
     slivered = draw_ttf({"uni0628": (600, ((0, 0, 600, 150), (100, 250, 102, 260)))})
     assert len(stepped(face(Proportions(sliver=0.005)), slivered, Step.CLEANUP).drawn("uni0628").outline.pieces) == 1
@@ -168,7 +174,7 @@ def test_cleanup_snaps_straight_art_drops_slivers_and_opens_narrow_counters(step
     assert counter.bounds.width == pytest.approx(80.0, abs=1.5)
 
 
-def test_marks_draw_each_missing_shape_and_open_a_narrow_sukun(corpus: Corpus) -> None:
+def test_marks_draw_each_missing_shape_and_open_a_narrow_sukun() -> None:
     """The marks step draws a mark of every shape the face lacks from its own letters, small ones smaller, and widens the counter of a sukun drawn nearly closed."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -179,15 +185,15 @@ def test_marks_draw_each_missing_shape_and_open_a_narrow_sukun(corpus: Corpus) -
         "uni064E": (0, ((-80, 0, 80, 60),)),
         "uni0652": (0, ((-100, 0, 100, 200),)),
     }
-    face = Face(family="Probe", style="Regular", proportions=Proportions(sukun_counter=0.5))
-    original = CompiledFont(data=draw_ttf(glyphs))
+    face = copy.replace(NASKH, proportions=Proportions(sukun_counter=0.5))
+    original = OpenTypeFont(data=draw_ttf(glyphs))
     loaded = settled(imported(original, face))
     narrow_ring = Outline((
         (Point(x=-100.0, y=0.0), Point(x=100.0, y=0.0), Point(x=100.0, y=200.0), Point(x=-100.0, y=200.0)),
         (Point(x=-10.0, y=90.0), Point(x=-10.0, y=110.0), Point(x=10.0, y=110.0), Point(x=10.0, y=90.0)),
     ))
     seeded = loaded.replaced(msgspec.structs.replace(loaded.named["uni0652"], outline=narrow_ring))
-    after = settled(drawn(seeded, original, corpus=corpus, steps=(Step.MARKS,)))
+    after = settled(drawn(seeded, steps=(Step.MARKS,)))
 
     synthesized = ("uni0650", "uni064B", "uni064F", "uni064C", "uni0651", "uni06DF", "uni0670", "uni06DB")
     assert all(name in after.named and after.named[name].advance == 0.0 and after.drawn(name).outline for name in synthesized)
@@ -200,7 +206,7 @@ def test_marks_draw_each_missing_shape_and_open_a_narrow_sukun(corpus: Corpus) -
     assert counter.bounds.width > 20.0
 
 
-def test_quranic_marks_synthesizes_small_letters_thickens_hairlines_and_composes_iqlab(corpus: Corpus) -> None:
+def test_quranic_marks_synthesizes_small_letters_thickens_hairlines_and_composes_iqlab() -> None:
     """Small letter marks are drawn from the letters their Unicode names spell, a hairline sign thickens, and a tanwin before the iqlab meem of its own side reduces to its vowel."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -214,26 +220,26 @@ def test_quranic_marks_synthesizes_small_letters_thickens_hairlines_and_composes
         "uni06ED": (0, ((-50, -100, 50, 0),)),
         "uni06DD": (500, ((240, 0, 252, 500),)),
     }
-    original = CompiledFont(data=draw_ttf(glyphs))
+    original = OpenTypeFont(data=draw_ttf(glyphs))
     before = settled(imported(original, NASKH))
-    after = settled(drawn(before, original, corpus=corpus, steps=(Step.QURANIC_MARKS,)))
+    after = settled(drawn(before, steps=(Step.QURANIC_MARKS,)))
 
     assert all(name in after.named and after.named[name].advance == 0.0 and after.drawn(name).outline for name in ("uni06DC", "uni06E8"))
     assert after.drawn("uni06DD").outline.area > before.drawn("uni06DD").outline.area
 
     ccmp = next(lookup for lookup in after.lookups if isinstance(lookup, ChainedSubstitution) and "ccmp" in lookup.features)
-    pairs = {(chain.input[0][0][0], chain.lookahead[0][0], single.mapping[chain.input[0][0][0]]) for chain in ccmp.rules for single in chain.input[0][1] if isinstance(single, SingleSubstitution)}
-    assert pairs == {("uni064B", "uni06E2", "uni064E"), ("uni064D", "uni06ED", "uni0650")}
+    pairs = {(chain.input[0][0], chain.lookahead[0], *single.rules.items()) for chain in ccmp.rules for single in chain.input[0][1]}
+    assert pairs == {((mark,), (meem,), ((mark,), (vowel,))) for mark, meem, vowel in (("uni064B", "uni06E2", "uni064E"), ("uni064D", "uni06ED", "uni0650"))}
 
 
-def test_word_ligatures_stack_rows_within_their_size_and_keep_drawn_ones(corpus: Corpus) -> None:
+def test_word_ligatures_stack_rows_within_their_size_and_keep_drawn_ones() -> None:
     """A word ligature of several words is set in rows no wider than 1.5 and no taller than 1.6 stem heights, one of a single word in a row, and one the face draws stays."""
     rect = ((50, 0, 250, 400),)
     codes = (0x0627, 0x0631, 0x0633, 0x0635, 0x0639, 0x0641, 0x0644, 0x0645, 0x0647, 0x0648, 0x0649, 0x064A, 0x0670, 0xFDF2)
     glyphs = {**dict.fromkeys((f"uni{code:04X}" for code in codes), (300, rect)), "uni0627": (300, ((100, 0, 200, 700),)), "uniFDF2": (300, ((0, 0, 120, 120),)), "space": (200, ())}
-    original = CompiledFont(data=draw_ttf(glyphs))
+    original = OpenTypeFont(data=draw_ttf(glyphs))
     before = settled(imported(original, NASKH))
-    after = settled(drawn(before, original, corpus=corpus, steps=(Step.WORD_LIGATURES,)))
+    after = settled(drawn(before, steps=(Step.WORD_LIGATURES,)))
 
     assert "uni060B" in after.named
     assert "uniFDFA" in after.named
@@ -243,7 +249,7 @@ def test_word_ligatures_stack_rows_within_their_size_and_keep_drawn_ones(corpus:
     assert _box(after, after.encoded[0xFDF2]) == _box(before, before.encoded[0xFDF2])
 
 
-def test_joins_sit_on_the_baseline_and_reach_into_their_neighbors(corpus: Corpus) -> None:
+def test_joins_sit_on_the_baseline_and_reach_into_their_neighbors(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """Joining strokes drawn from 80 to 200 move to the baseline and reach 12 units past each joining edge, `(1 - 2 * sqrt(1 - 0.87)) / 24` em rounded up, and the kashida is that stroke at a quarter em."""
     glyphs = {
         "uni0628": (500, ((50, 80, 450, 200),)),
@@ -252,31 +258,28 @@ def test_joins_sit_on_the_baseline_and_reach_into_their_neighbors(corpus: Corpus
         "uni0628.fina": (500, ((50, 80, 480, 200),)),
         "uni0640": (300, ((0, 80, 300, 200),)),
     }
-    original = CompiledFont(data=draw_ttf(glyphs))
-    after = settled(drawn(settled(imported(original, NASKH)), original, corpus=corpus, steps=(Step.JOINS,)))
+    after = stepped(NASKH, draw_ttf(glyphs), Step.JOINS)
     assert _box(after, "uni0628.medi") == Box(-12.0, 0.0, 512.0, 120.0)
     assert _box(after, "uni0628.init").xmin == pytest.approx(-12.0)
     assert _box(after, "uni0628.fina").xmax == pytest.approx(512.0)
     assert (_box(after, "uni0640"), after.named["uni0640"].advance) == (Box(-12.0, 0.0, 262.0, 120.0), 250.0)
 
 
-def test_scale_sets_the_alef_height_within_the_line_and_leaves_other_scripts_their_size(corpus: Corpus) -> None:
+def test_scale_sets_the_alef_height_within_the_line_and_leaves_other_scripts_their_size(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """An alef 500 of 1000 units tall is drawn 0.7 em tall while a Latin letter keeps its size, less where marked text would pass the greatest line pitch, and keeps its size where the face states no height."""
     data = draw_ttf({"uni0627": (300, ((100, 0, 200, 500),)), "A": (500, ((50, 0, 450, 600),)), "uni064E": (0, ((-50, 1200, 50, 1500),))})
-    original = CompiledFont(data=data)
 
-    def scaled(height: float | None, texts: Corpus, /) -> Source:
-        face = Face(family="Probe", style="Regular", proportions=Proportions(alef_height=height, line_pitch=(1.0, 1.5)))
-        return settled(drawn(settled(imported(original, face)), original, corpus=texts, steps=(Step.SCALE,)))
+    def scaled(height: float | None, /, *marked: str) -> Source:
+        return stepped(copy.replace(NASKH, proportions=Proportions(alef_height=height, line_height=(1.0, 1.5)), coverage=Coverage(texts=Corpus(marked=marked))), data, Step.SCALE)
 
-    free, capped, kept = scaled(0.70, corpus), scaled(0.70, msgspec.structs.replace(corpus, marked=("\u0627\u064e",))), scaled(None, corpus)
+    free, capped, kept = scaled(0.70), scaled(0.70, "\u0627\u064e"), scaled(None)
     assert free.upem == 2048
     assert (_box(free, "uni0627").ymax, _box(free, "A").ymax) == pytest.approx((0.70 * 2048, 0.6 * 2048), abs=2.0)
     assert _box(capped, "uni0627").ymax < _box(free, "uni0627").ymax
     assert _box(kept, "uni0627").ymax == pytest.approx(0.5 * 2048, abs=2.0)
 
 
-def test_ornaments_deduplicates_shapes_keeps_tiles_drops_text_and_adds_nbsp(stepped: functools.partial[Source]) -> None:
+def test_ornaments_deduplicates_shapes_keeps_tiles_drops_text_and_adds_nbsp(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """`Ornaments` drops text-encoded glyphs, merges near-identical shapes retaining existing PUA codes, centers non-tiles, preserves overlapping tiles' advance, and sets space + NBSP."""
     glyphs = {
         "space": (300, ()),
@@ -312,8 +315,16 @@ def test_ornaments_deduplicates_shapes_keeps_tiles_drops_text_and_adds_nbsp(step
         (Step.JOINS, "medial forms to read the joining stroke from (joins)"),
     ],
 )
-def test_a_step_names_the_glyph_it_measures_and_a_source_lacks(corpus: Corpus, step: Step, member: str) -> None:
+def test_a_step_names_the_glyph_it_measures_and_a_source_lacks(step: Step, member: str) -> None:
     """A face without an alef or medial forms is refused by the first step that measures one, the fault naming both."""
-    original = CompiledFont(data=draw_ttf({"uni0628": (500, ((0, 0, 500, 150),))}))
-    faults = refused(drawn(settled(imported(original, NASKH)), original, corpus=corpus, steps=(step,)), Reason.ABSENT)
+    original = OpenTypeFont(data=draw_ttf({"uni0628": (500, ((0, 0, 500, 150),))}))
+    faults = refused(drawn(settled(imported(original, NASKH)), steps=(step,)), Reason.ABSENT)
     assert faults[0].member == member
+
+
+def test_a_refused_outline_names_its_glyph_and_the_step_that_drew_it() -> None:
+    """An outline past what skia-pathops can represent fails the cleanup of its own glyph, whose name and step the fault gives."""
+    source = settled(imported(OpenTypeFont(data=draw_ttf(BEH | {"uni062A": (600, ((0, 0, 600, 150),))})), NASKH))
+    broken = source.replaced(copy.replace(source.named["uni062A"], outline=Box(0.0, 0.0, 1e39, 150.0).outline))
+    (fault,) = refused(drawn(broken, steps=(Step.CLEANUP,)), Reason.FAILED, subject="Probe-Regular cleanup")
+    assert "uni062A" in fault.message

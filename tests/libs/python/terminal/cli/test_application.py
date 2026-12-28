@@ -257,6 +257,27 @@ def test_a_stopped_command_counts_the_results_its_reader_has(script: Callable[..
     assert logged()[-1].attributes["results"] == taken.count(b"\n")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without asking it")
+def test_a_stopped_command_logs_every_fault_it_counts(script: Callable[..., subprocess.Popen[bytes]], logged: Callable[[], list[_Line]]) -> None:
+    """Wherever a signal lands, each fault counted is an entry of the log, and only the line being written can be missing from standard error."""
+    program = script("""
+        import itertools
+        from expression import Error
+        from rasm.records.faults import Fault, Reason
+
+        app.default(lambda: itertools.repeat(Error(Fault.of(Reason.FAILED, "judge"))))
+    """)
+    assert program.stderr is not None
+    shown = program.stderr.readline()
+    program.terminate()
+    shown += program.stderr.read()
+    assert program.wait() == 128 + signal.SIGTERM
+    entries = logged()
+    counted = sum(entry.body == "Fault reported" for entry in entries)
+    assert entries[-1].attributes["faults"] == counted
+    assert counted - shown.count(b"\n") in {0, 1}
+
+
 def test_a_reader_that_leaves_ends_the_command_quietly(script: Callable[..., subprocess.Popen[bytes]], logged: Callable[[], list[_Line]]) -> None:
     """A program whose standard output closes stops its iterator, prints nothing, and ends with the status of a closed pipe, which its log names."""
     program = script("import itertools\napp.default(itertools.count)")
@@ -270,10 +291,27 @@ def test_a_reader_that_leaves_ends_the_command_quietly(script: Callable[..., sub
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no pipe a program can share without blocking")
 def test_a_slow_reader_that_shares_its_pipe_without_blocking_gets_every_result(script: Callable[..., subprocess.Popen[bytes]]) -> None:
-    """Standard output a parent opened to never block, as Node does, takes each result once its reader has caught up."""
-    program = script("import os\nos.set_blocking(1, False)\napp.default(lambda: ('x' * 2**20, 'last'))")
+    """Standard output a parent opened to never block, as Node does, takes what the command printed itself and each result once its reader has caught up, and the program waits until then."""
+    program = script("""
+        import os, sys
+
+        @app.default
+        def draw():
+            os.set_blocking(1, False)
+            try:
+                while os.write(1, b"-" * 4096):
+                    pass
+            except BlockingIOError:
+                print("full", file=sys.stderr, flush=True)
+            print("\\nnote")
+            return "x" * 2**20, "last"
+    """)
     assert program.stdout is not None
-    assert program.stdout.read().splitlines()[1:] == [b'"last"']
+    assert program.stderr is not None
+    assert program.stderr.readline() == b"full\n"
+    with pytest.raises(subprocess.TimeoutExpired):
+        program.wait(timeout=0.5)
+    assert program.stdout.read().splitlines()[1:] == [b"note", b'"' + b"x" * 2**20 + b'"', b'"last"']
     assert program.wait() == 0
 
 

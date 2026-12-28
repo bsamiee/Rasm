@@ -32,10 +32,9 @@ from rasm.rasters.files.buffers import applied
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.cameras.framing import framed
-from rasm.render.capture.results import RENDERS
 from rasm.render.execution.engines import ENGINE_SAMPLES
-from rasm.render.execution.render import RenderCall
-from rasm.render.execution.renderers import NativeRenderer, Renderer
+from rasm.render.execution.render import private, RenderCall
+from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
 from rasm.render.previews.compositor import compose_preview, RoutedEntry, Staging
 from rasm.render.previews.readback import capture, Readback
 from rasm.render.previews.studio import CAMERA_OBJECT, CameraPose, CAMERAS, PreviewLighting, PreviewMesh, SUN_OBJECT, SURFACE_OBJECTS, White
@@ -47,7 +46,7 @@ from rasm.render.resolution.regions import RESOLUTION
 class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
     """Owned preview scene and final compositor readback."""
 
-    render: Renderer = NativeRenderer()
+    render: Renderer = NATIVE_RENDERER
     scene: ClassVar[Ownership[bpy.types.Scene]] = Ownership(kind=bpy.types.Scene, key="preview_scene", persistence=Persistence.RUNTIME)
     world: ClassVar[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="preview_world", persistence=Persistence.RUNTIME)
     image: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="preview_image", persistence=Persistence.RUNTIME)
@@ -62,7 +61,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         samples = option.of_optional(ENGINE_SAMPLES.get(scene.render.engine))
         render = scene.render
         captured = accumulated(Descriptor.resolve(bpy.types.Scene, final.partition(".")[0], bpy.types.Property) for final, _preview in samples.to_list()).bind(
-            lambda owners: Snapshot.capture(scene, Some(owners)) if owners else Ok(Snapshot.of(bpy.types.Scene, {}))
+            lambda owners: Snapshot.capture(scene, owners) if owners else Ok(Snapshot.of(bpy.types.Scene, {}))
         )
         previewed = accumulated(
             Descriptor.resolve(bpy.types.Scene, preview, bpy.types.Property).bind(
@@ -172,7 +171,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         def prepared(scene: bpy.types.Scene) -> Outcome[bpy.types.Scene]:
-            release.enter_context(RENDERS[addon].hidden(scene))
+            release.enter_context(private(scene))
             source = staging.source
             width, height = staging.size
             aspect = staging.rasters.map(lambda pair: float(pair[0].step[0] / pair[0].step[1])).default_value(1.0)
@@ -209,10 +208,10 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         """Stages the scene, renders it, and reads its compositor output."""
 
         def render(scene: bpy.types.Scene) -> Outcome[object]:
-            return self.render.rendered(addon, scene, RenderCall())
+            return self.render.render(scene, RenderCall(), namespace=addon.manifest.id)
 
         value = Some(addon.identifier(self.value)) if staging.value else NOTHING
-        with RENDERS[addon].hidden(staging.source), self.staged(addon, staging) as staged:
+        with private(staging.source), self.staged(addon, staging) as staged:
             return staged.bind(lambda scene: capture(addon, render, scene, size=staging.size, value=value))
 
     def sampled(
@@ -272,8 +271,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         return tuple(block for owner in self.ownerships for block, _ in owner.blocks(addon.manifest.id) if block.is_runtime_data)
 
     def declarations(self, _addon: Addon) -> Declarations:
-        """Registers staging and capture ownership with render tracking."""
-        return (*self.render.prerequisites, *self.ownerships)
+        """Registers the ownership of what staging and capture make."""
+        return self.ownerships
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

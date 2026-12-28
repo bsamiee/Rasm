@@ -33,12 +33,6 @@ def switch(gate: Input[float], off: Input, on: Input, /) -> Expr:
     )
 
 
-def enable_output(enable: Input, value: Input, /, *, socket_type: Option[type[bpy.types.NodeSocket]] = NOTHING) -> Expr:
-    """Pass the input through when enabled and use the socket default otherwise."""
-    shape = socket_type.map(base_socket).default_with(lambda: socket_type_of(value))
-    return Expr(kind=bpy.types.NodeEnableOutput, inputs=(("Enable", enable), ("Value", value)), members={"data_type": DATA_TYPES[shape]}, socket_type=shape)
-
-
 def menu_switch[C: MenuItem | Choice](selector: Input | C, cases: Mapping[C, Input], /, *, socket_type: Option[type[bpy.types.NodeSocket]] = NOTHING) -> Expr:
     """Builds Menu Switch over items, enum members or case classes in case order, a selector given as one of them fixing the choice."""
     kind = socket_type.map(base_socket).default_with(lambda: socket_type_of(*cases.values()))
@@ -75,7 +69,7 @@ def where(gate: Input, on: Input, off: Input) -> Expr:
 
     match socket_type_of(on, off):
         case bpy.types.NodeSocketColor as shape:
-            sides = tuple(Expr.of(bpy.types.ShaderNodeSeparateColor, broadcast(side, shape), members={"mode": "RGB"}) for side in (on, off))
+            sides = tuple(Expr.of(bpy.types.ShaderNodeSeparateColor, broadcast(side, shape), socket_type=bpy.types.NodeSocketFloat, members={"mode": "RGB"}) for side in (on, off))
             return combine_color(*(chosen(*(side.at(channel) for side in sides)) for channel in ("Red", "Green", "Blue", "Alpha")))
         case _:
             return chosen(on, off)
@@ -117,4 +111,4 @@ def compare(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["compare", "enable_output", "menu_switch", "menu_switches", "switch", "where"]
+__all__ = ["compare", "menu_switch", "menu_switches", "switch", "where"]

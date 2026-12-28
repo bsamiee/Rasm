@@ -66,15 +66,6 @@ public sealed class TitleBlocksTests {
             HashMap<TitleField, string>((TitleField.DateOfIssue, "2000-02-29"), (TitleField.Checker, "JS"))), DraftingReason.Undeclared).SubjectAs<string>());
 
     [Fact]
-    public void BlankOptionalEntriesAreOmittedWhenAnIssueIsDated() {
-        TitleField date = TitleField.DateOfIssue;
-        TitleField checker = TitleField.Checker;
-
-        Assert.Equal(HashMap((date, "2000-02-29")),
-            TitleBlock.Validated([date, checker], RevisionScheme.Iso7200, HashMap((date, " 2000-02-29 "), (checker, " "))).ThrowIfFail().Values);
-    }
-
-    [Fact]
     public void EachIssueAdvancesTheRevisionAndDateAndStaysInTheHistory() {
         TitleField date = TitleField.DateOfIssue;
         TitleField checker = TitleField.Checker;

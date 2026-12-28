@@ -45,7 +45,7 @@ internal import ShadingLayout
             let time = frame.context.looped(step.time)
             return try with { [changes] video in changes?(&video, time) }.plan(of: light, at: time, step, into: picture, on: stream)
         }
-        try textures.present(shown, as: encoding, in: frame, into: &graph)
+        try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
     }
 
     private func plan(of light: any MTLTexture, at time: Double, _ step: SimulationStep, into picture: any MTLTexture, on stream: Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan {

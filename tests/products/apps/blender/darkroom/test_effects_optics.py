@@ -238,7 +238,7 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(exten
     emission = extension.module(Tint.__module__)
     defaults = particles_mod.particles.record()
     tinted = defaults.cover.kind
-    linear_rgb = lambda req, tones: emission.spectrum(addon, req, tones, ocio_config)
+    linear_rgb = lambda req, tones: emission.spectrum(addon.manifest.id, req, tones, ocio_config)
 
     base = numpy.full((16, 16, 4), (0.1, 0.1, 0.1, 1.0), dtype=numpy.float32)
     base[2:8, 4:11, 3] = 0.4

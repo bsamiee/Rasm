@@ -1,7 +1,8 @@
 """Effects where they run: on a scene, on a strip or in a layer, with every value read and written by the key of its control."""
 
-from collections.abc import Callable, Mapping
-from contextlib import ExitStack, nullcontext
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
 from enum import auto, Enum
 from functools import partial
 from types import GenericAlias
@@ -12,7 +13,6 @@ from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm.addons.lifecycle.resources import Resource
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.datablocks.animation.curves import animate, Animation
@@ -39,6 +39,7 @@ from rasm.render.resolution.overscan import stated_rasters
 # --- [VALUES] ---------------------------------------------------------------------------
 
 VIEWER: Final[Identifier] = "viewer"
+_STAGED: Final = ContextVar[frozenset[int]](f"{__name__}_staged", default=frozenset())
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -77,7 +78,7 @@ class Pinned(msgspec.Struct, frozen=True, kw_only=True):
 
     def checked(self, context: bpy.types.Context, effect: bpy.types.SceneCompositorEffect) -> Outcome[None]:
         """Checks every condition the group needs against the effect that runs it."""
-        return accumulated(condition.check(context, Some(effect)) for condition in self.conditions).map(lambda _: None)
+        return accumulated(condition.check(context, effect) for condition in self.conditions).map(lambda _: None)
 
 
 class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -91,6 +92,11 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
     owner: GroupUser | bpy.types.CompositorNodeGroup
     namespace: str
     key: str = ""
+
+    @property
+    def ownership(self) -> Ownership[bpy.types.CompositorNodeTree]:
+        """Groups of the effect where it runs."""
+        return self.effect.ownership
 
     @property
     def group(self) -> Outcome[bpy.types.NodeTree]:
@@ -220,6 +226,10 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
 
     # --- [GROUPS]
 
+    def definition(self, structure: Entry[R], context: GroupContext, /, *, scope: ExitStack | None = None) -> Outcome[NodeGroup]:
+        """Returns the group a structure needs where the effect runs."""
+        return effect_group(self.effect, structure, context, scope=scope)
+
     def rebuild(self, structure: Entry[R] | None = None, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Builds the group again from the structure it stores, or from another, keeping every input value and every node an artist added."""
         codec = self.stored(self.namespace, self.effect.record)
@@ -229,7 +239,7 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
             rollback.callback(lambda: unwrap(codec.write(tree, held)))
             return (
                 group_context(self.scene, self.namespace)
-                .bind(lambda context: effect_group(self.effect, wanted, context, scope=rollback))
+                .bind(lambda context: self.definition(wanted, context, scope=rollback))
                 .bind(lambda group: reconcile_tree(viewed(group, tree, self.namespace), tree, self.namespace, scope=rollback))
                 .bind(lambda changed: codec.write(tree, wanted).map(lambda _: changed or wanted != held))
             )
@@ -245,7 +255,7 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
                 return Ok(tree)
             with ExitStack() as rollback:
                 copy = typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(
-                    lambda made: self.effect.ownership.adopt(self.namespace, made, source=self.scene, scope=rollback).bind(
+                    lambda made: self.ownership.adopt(self.namespace, made, source=self.scene, scope=rollback).bind(
                         lambda held: write(self.owner, {"node_group": held}, scope=rollback).map(lambda _: held)
                     )
                 )
@@ -255,6 +265,21 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@contextmanager
+def staged(*scenes: bpy.types.Scene) -> Generator[None]:
+    """Leaves the effects of scenes as a render sets them for the scope, so no update brings them back in step with their scene."""
+    token = _STAGED.set(_STAGED.get() | {scene.session_uid for scene in scenes})
+    try:
+        yield
+    finally:
+        _STAGED.reset(token)
+
+
+def is_staged(scene: bpy.types.Scene, /) -> bool:
+    """Whether a render sets the effects of a scene itself."""
+    return scene.session_uid in _STAGED.get()
 
 
 def group_context(scene: bpy.types.Scene, namespace: str, /) -> Outcome[GroupContext]:
@@ -315,10 +340,6 @@ def viewed(group: NodeGroup, tree: bpy.types.NodeTree, namespace: str, /) -> Nod
     graph = msgspec.structs.replace(group.graph, nodes={**group.graph.nodes, VIEWER: Node(kind=bpy.types.CompositorNodeViewer)}, links=(*group.graph.links, *links))
     return msgspec.structs.replace(group, graph=graph)
 
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-EXECUTING: Final = Resource[set[int]](made=lambda _addon: nullcontext(set()))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

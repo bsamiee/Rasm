@@ -23,8 +23,8 @@ def records() -> Records:
     interface = listed(
         {
             "slot": "void* texture; uint32_t slot",
-            "field_volume": "slot volume; float scale",
-            "effect_volume": "field_volume density; float amount",
+            "field_picture": "slot picture; float scale",
+            "effect_volume": "field_picture density; float amount",
             "effect_volume_scene": "uint32_t volume_count; effect_volume* volumes",
             "photograph": "float exposure",
             "fluid_scene": "float wind[3]",
@@ -37,7 +37,7 @@ def records() -> Records:
             "imaging_film_plan": "size_t(photograph* photograph, request* request)",
             "simulation_fluid_create": "status(simulation_world* world, domain* domain, fluid_scene* scene, simulation_fluid** fluid, void** error)",
             "simulation_fluid_edit": "status(simulation_fluid* fluid, fluid_scene* scene, void** error)",
-            "simulation_fluid_field_read": "status(simulation_fluid* fluid, simulation_frame* frame, quantity quantity, field_volume* volume, void** error)",
+            "simulation_fluid_field_read": "status(simulation_fluid* fluid, simulation_frame* frame, quantity quantity, field_picture* volume, void** error)",
         },
         {"status": ("done",), "quantity": ("velocity", "smoke"), "effect_volume_role": ("picture", "scene", "grid"), "imaging_film_role": ("scene", "picture")},
     )
@@ -86,7 +86,7 @@ def test_a_scene_is_checked_without_its_libraries(document: Path, records: Recor
         ({"layers[0].record.volumes[0].amout": 1}, Reason.ABSENT, "layers[0].volumes[0]", "amout"),
         ({"layers[1].record.exposure.keyframes[1]": [4, 20]}, Reason.OUTSIDE, "layers[1].exposure", "-8 to 8"),
         ({"layers[1].inputs": {"scene": {"layer": "film"}}}, Reason.ABSENT, "layers[1]", "film"),
-        ({"layers[0].inputs.scene": 3}, Reason.OUTSIDE, "layers[0].inputs.scene", "a file, a field of a solver or a layer"),
+        ({"layers[0].inputs.scene": 3}, Reason.OUTSIDE, "layers[0].inputs.scene", "a file, a field of a solver, a layer or a supplied picture"),
         ({"solvers.plume.scene.wnd": 1}, Reason.ABSENT, "solvers.plume.scene", "wnd"),
         ({"solvers.plume.domain": None}, Reason.UNMET, "solvers.plume", "domain"),
     ],

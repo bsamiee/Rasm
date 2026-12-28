@@ -79,10 +79,9 @@ class Shot(msgspec.Struct, frozen=True, kw_only=True):
         """Whether its camera looks straight down on a lit surface."""
         return bool(self.lights) and self.elevation == 90.0
 
-    def closing(self, share: float, end: float | None = None, /) -> float:
-        """Share of its first width a clip still spans once a share of it has passed, by equal steps of scale down to a stated `end` or that of the view."""
-        last = end if end is not None else self.closes / self.across if self.closes is not None and self.across is not None else 1.0
-        return math.pow(last, share)
+    def closing(self, share: float, /) -> float:
+        """Share of its first width a clip still spans once a share of it has passed, by equal steps of scale."""
+        return math.pow(self.closes / self.across, share) if self.closes is not None and self.across is not None else 1.0
 
 
 class View(FieldEnum):

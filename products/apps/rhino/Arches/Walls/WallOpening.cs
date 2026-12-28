@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Arches.Viewport.Drawing;
 using Rasm.Editing.Properties;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
@@ -197,15 +199,27 @@ internal static class WallOpening {
             from material in IO.lift(() => WallFit.Material(whole))
             from solid in WallFit.Solid(material)
             from made in Scopes.Acquired(Carved(solid, arches.Map(static arch => arch.State), tolerances))
-            from written in Written(doc, wall, _ => made, Some(new CutWall(new WallCuts(wall.Id, arches, CutWall.CornersOf(made)), whole)))
+            from openings in IO.lift(() => Lined(doc, solid.Brep, arches, tolerances))
+            from written in Written(doc, wall, _ => made, Some((new CutWall(new WallCuts(wall.Id, arches, CutWall.CornersOf(made)), whole), openings)))
             select unit).Bracket();
 
-    private static IO<Unit> Written(RhinoDoc doc, RhinoObject wall, Func<GeometryBase, GeometryBase> shape, Option<CutWall> cut)
+    private static Fin<Seq<Placed<MasonryOpening>>> Lined(RhinoDoc doc, Brep wall, Seq<CutArch> arches, Tolerances tolerances) {
+        double metres = LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters);
+        return arches.Traverse(arch => {
+            Option<ArchWall> fit = WallFit.Around(wall, arch.State, tolerances);
+            uint work = MemoryMarshal.Read<uint>(arch.Id.ToByteArray());
+            return ArchGeometry.Bays(arch.State).Bind(bays => bays.Map((bay, row) => (Bay: bay, Row: row)).Filter(held => fit.Exists(around => around.AtBay(held.Row).IsSome))
+                .Traverse(held => ArchGeometry.Lining(tolerances, held.Bay, new UnitAddress(held.Row, 0).Element(work), metres)).As());
+        }).As().Map(static rows => rows.Flatten().Strict());
+    }
+
+    private static IO<Unit> Written(RhinoDoc doc, RhinoObject wall, Func<GeometryBase, GeometryBase> shape, Option<(CutWall Wall, Seq<Placed<MasonryOpening>> Openings)> cut)
         => (from editable in IO.lift(() => Fault.Unless(!wall.IsReference && !wall.IsLocked, RhinoReason.Unwritable, wall.Id))
             from made in Scopes.Acquired(Calls.Copied(shape(wall.Geometry), static copy => copy.UserData.Purge()))
             from carried in AttachedData.Copy(wall.Geometry, made)
-            from stored in CutWall.Codec.Edit<GeometryBase>(_ => cut).Run(made)
+            from stored in CutWall.Codec.Edit<GeometryBase>(_ => cut.Map(static held => held.Wall)).Run(made)
             from placed in ObjectEdits.Replace(doc, wall.Id, made, ObjectModes.Ignored)
+            from stated in CutWall.Openings.Edit(doc, new ObjectTarget.Ids([wall.Id]), _ => cut.Map(static held => held.Openings), ObjectModes.Ignored)
             select unit).Bracket();
 
     // --- [FOLLOWING]

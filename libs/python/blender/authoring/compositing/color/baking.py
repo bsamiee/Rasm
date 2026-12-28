@@ -46,9 +46,9 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.rasters.files.luts import LutFormat, LutOutput
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.render.capture.files import exr_format
-from rasm.render.capture.results import RENDERS
 from rasm.render.compositor_effects import Enabled
+from rasm.render.execution.render import private
+from rasm.render.formats import OutputFormat
 from rasm.render.previews.fingerprints import content_fingerprint
 from rasm.render.previews.scene import PreviewScene
 
@@ -284,7 +284,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             match built:
                 case Ok(scene):
                     scope.callback(bpy.data.scenes.remove, scene)
-                    scope.enter_context(RENDERS[addon].hidden(scene))
+                    scope.enter_context(private(scene))
                 case Error():
                     pass
             yield built
@@ -308,7 +308,9 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         "render.filepath": str(look),
                         "frame_end": frame,
                     }
-                    written = color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(lambda linear: write(scene, {**settings, **exr_format(linear.getName()).members("render.image_settings")}))
+                    written = color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(
+                        lambda linear: write(scene, {**settings, **OutputFormat.lossless(linear.getName()).members("render.image_settings")})
+                    )
                     return combined(written, write(sequencer, {"name": space}), write(strip_space, {"name": space})).bind(
                         lambda *_: accumulated(
                             Snapshot.capture(modifier).bind(lambda snapshot: snapshot.apply(strip.modifiers.new(name=modifier.name, type=modifier.type)).outcome) for modifier in active.modifiers
@@ -345,7 +347,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def prerequisites(self) -> Declarations:
         """The preview that samples the effects, and what a strip is sampled in."""
-        return self.chain.preview, self.lattices, RENDERS
+        return self.chain.preview, self.lattices
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the commands."""

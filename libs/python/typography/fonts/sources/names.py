@@ -11,6 +11,8 @@ lazy from rasm.fonts.scripts.joining import JoiningType
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Code = Annotated[int, msgspec.Meta(ge=0, le=0x10FFFF)]
+
 
 class Form(StrEnum):
     """Positional form of a joining letter, each value its OpenType feature tag."""

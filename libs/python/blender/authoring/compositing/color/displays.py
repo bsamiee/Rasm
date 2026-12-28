@@ -86,7 +86,7 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
         return option.of_optional(context.scene).bind(preview).filter(pq if self.absolute else hdr).is_some()
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return self.formed(context) and any(window.support_hdr_color for window in option.of_optional(context.window).to_list())
 
     @property
@@ -136,4 +136,4 @@ def scene_view(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DISPLAY_NODE", "DisplayFollowing", "HdrWindow", "display_nodes", "scene_view"]
+__all__ = ["DisplayFollowing", "HdrWindow", "scene_view"]

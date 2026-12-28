@@ -268,7 +268,7 @@ def open_material_design(call: Call) -> Outcome[OperatorResult]:
 def save_material_design(call: Call) -> Outcome[OperatorResult]:
     """Writes the design of the active material to a file that states every value, painted images beside it."""
     design = LIBRARY[call.addon].library().bind(lambda library: _active_tree(call).bind(lambda tree: tree.design(library)))
-    return design.bind(lambda held: held.written(call.paths[0])).map(lambda path: Finished.wrote((path,)))
+    return design.bind(lambda held: held.write(call.paths[0])).map(lambda path: Finished.wrote((path,)))
 
 
 @Operator.of(condition=Offered(), icon="NODETREE")

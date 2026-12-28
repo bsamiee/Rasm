@@ -32,6 +32,9 @@ class Card(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid
     file: str = ""
 
 
+HORIZON: Final = 4.0
+
+
 class Frame(Conditions, frozen=True, kw_only=True):
     """One picture at one pixel for each pixel a judge sees.
 
@@ -77,11 +80,6 @@ class Frame(Conditions, frozen=True, kw_only=True):
     def identity(self) -> tuple[object, ...]:
         """What its pixels follow from: the picture it is cut out of, the part, the size and the light it is shown with."""
         return self.content, self.bounds, self.columns, self.rows, self.gain
-
-    @property
-    def title(self) -> str:
-        """What a person calls it, by its view, light, map and setting."""
-        return "/".join(self.names) or "pictures without a view"
 
     @property
     def uncut(self) -> tuple[object, ...]:
@@ -159,14 +157,24 @@ class Frame(Conditions, frozen=True, kw_only=True):
         match self.distance:
             case float(distance) if self.slanted:
                 turn = math.radians(self.elevation or 90.0)
-                height, back, horizon = distance * math.sin(turn), distance * math.cos(turn), 4.0
-                far, near = (height / max(height - edge * math.cos(turn), height / horizon) for edge in (down, -down))
+                height, back = distance * math.sin(turn), distance * math.cos(turn)
+                far, near = (height / max(height - edge * math.cos(turn), height / HORIZON) for edge in (down, -down))
                 return far * across, far * (back + down * math.sin(turn)) - back, far * across, back - near * (back - down * math.sin(turn))
             case _ if self.form is Form.OBJECT:
                 span = 2.0 * max(across, down)
                 return span, span, span, span
             case _:
                 return across, down, across, down
+
+    @property
+    def beyond(self) -> int:
+        """Rows from the top of a whole picture in which its camera sees the plane past its reach, or past its horizon."""
+        match self.extent, self.distance, self.bounds:
+            case (_, down), float(distance), None if self.slanted:
+                end = distance * math.tan(math.radians(self.elevation or 90.0)) * (1.0 - 1.0 / HORIZON)
+                return max(0, math.ceil(self.rows * (0.5 - end / down)))
+            case _:
+                return 0
 
     @property
     def pitch(self) -> float | None:
@@ -249,7 +257,7 @@ CONDITIONS: Final = (
     Condition(
         "scale",
         (Attribute.RELIEF, Attribute.VARIETY, Attribute.DETAIL),
-        "no measured width",
+        "no measured width, as `#80cm` behind a name states one",
         lambda frame, medium, _: medium.scaled and (frame.scale is not Scale.STATED if frame.width is not None else not frame.shot.whole),
         Condition.near(lambda frame: frame.extent if frame.pitch is None else None, share=0.02),
     ),
@@ -257,27 +265,31 @@ CONDITIONS: Final = (
     Condition(
         "exposure",
         (Attribute.COLOR,),
-        "no card or white that settles exposure",
+        "no `card` in a captures.json that settles exposure",
         lambda frame, medium, _: frame.white is None and _lights(frame, medium) > 0,
         Condition.near(lambda frame: frame.white, share=0.07),
     ),
     Condition(
         "light",
         (*_SHAPE, Attribute.LIGHT_WITHIN),
-        "no light named",
+        "no light named, as `#raking` behind a name does",
         lambda frame, medium, _: frame.light is None and frame.rig is None and _lights(frame, medium) > 1,
         lambda own, other: own.rig is None or other.rig is None or own.rig.alike(other.rig),
     ),
-    Condition("lamps", _SHAPE, "no angles of the lamps", lambda frame, *_: frame.light in {Light.SUN, Light.STUDIO, Light.RAKING} and frame.rig is None),
+    Condition("lamps", _SHAPE, "no angles of the lamps, which a `rig` in a captures.json states", lambda frame, *_: frame.light in {Light.SUN, Light.STUDIO, Light.RAKING} and frame.rig is None),
     Condition("path", (Attribute.MOTION,), "no angles of the lamps its turn starts from", lambda frame, *_: frame.moving and frame.shot.turn > 0.0 and frame.rig is None),
     Condition(
-        "elevation", _SHAPE, "no elevation of the camera", lambda frame, medium, _: frame.elevation is None and _lights(frame, medium) > 0, Condition.near(lambda frame: (frame.elevation,), within=2.0)
+        "elevation",
+        _SHAPE,
+        "no view named or elevation of the camera stated, as `#hand` tells of one that looks straight down",
+        lambda frame, medium, _: frame.elevation is None and _lights(frame, medium) > 0,
+        Condition.near(lambda frame: (frame.elevation,), within=2.0),
     ),
     Condition("distance", _SHAPE, "no distance of the camera", lambda frame, *_: frame.slanted and frame.distance is None, Condition.near(lambda frame: (frame.distance,), share=0.25)),
     Condition(
         "thickness",
         (Attribute.LIGHT_WITHIN,),
-        "no thickness the light crosses",
+        "no thickness the light crosses, as `--thickness` states one",
         lambda frame, *_: frame.light is Light.TRANSMITTED and frame.form is not Form.OBJECT and frame.thickness is None,
         Condition.near(lambda frame: (frame.thickness,), share=0.05),
     ),
@@ -292,7 +304,7 @@ CONDITIONS: Final = (
     Condition(
         "cadence",
         (Attribute.MOTION,),
-        "no cadence",
+        "no cadence, as `--rate` states one",
         lambda frame, *_: frame.moving and None in {frame.rate, frame.time},
         lambda own, other: own.rate is None or other.rate is None or abs(math.remainder(max(own.rate, other.rate), min(own.rate, other.rate))) <= 0.02 * max(own.rate, other.rate),
     ),

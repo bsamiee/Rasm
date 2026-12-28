@@ -16,12 +16,10 @@ lazy from uharfbuzz import ot_tag_to_language
 
 from rasm.fonts.corpora import Corpus
 from rasm.fonts.sources.lookups import Tag
-from rasm.records.fields import Name
+from rasm.fonts.sources.names import Code
+from rasm.records.fields import Name, Positive
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type Code = Annotated[int, msgspec.Meta(ge=0, le=0x10FFFF)]
-type Ratio = Annotated[float, msgspec.Meta(gt=0.0)]
 
 
 class Tashkil(StrEnum):
@@ -113,7 +111,7 @@ class Composite(msgspec.Struct, frozen=True, kw_only=True):
     over: tuple[Code, ...] = ()
     after: tuple[Code, ...] = ()
     gap: float = 1.0
-    height: Ratio | None = None
+    height: Positive | None = None
     reference: Code | None = None
     aligned: Literal["baseline", "raised", "centered"] | None = None
     slant: Annotated[float, msgspec.Meta(gt=-45.0, lt=45.0)] = 0.0
@@ -173,7 +171,7 @@ PERSIAN = Language(
     zero=0x06F0,
     localized=frozendict({0x0643: 0x06A9, 0x064A: 0x06CC, 0x0664: 0x06F4, 0x0665: 0x06F5, 0x0666: 0x06F6}),
     composites=(
-        Composite(code=0x06F7, base=0x06F8, turned=True, redrawn=True),
+        Composite(code=0x06F7, base=0x06F8, turned=True),
         Composite(code=0x066B, base=0x0631, reference=0x06F1, height=0.6),
         Composite(code=0x066B, base=0x002F, local=True),
         Composite(code=0x066C, base=0x060C, turned=True, reference=0x06F1, aligned="raised"),
@@ -210,6 +208,7 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         composites: Signs drawn from the face's other glyphs where it lacks them.
         excluded: Characters the face leaves unmapped by the reason they leave, presentation forms of them included.
         blocks: Unicode blocks whose other characters the face keeps where it draws or can compose them.
+        texts: Texts the face is measured and checked on, the languages' own where none are given.
     """
 
     languages: tuple[Language, ...] = (PERSIAN, ARABIC)
@@ -237,7 +236,6 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         }),
         "Subtending sign drawn at one width over any digit count": frozenset(range(0x0600, 0x0603 + 1)),
         "Soft hyphen, hosts hide it and draw their own hyphen at a break": frozenset({0x00AD}),
-        "Latin small capital N the originals hang a hamza sign on": frozenset({0x0274}),
         "Greek question mark, canonically U+003B and absent from normalized text": frozenset({0x037E}),
         "Control character no host draws": frozenset({0x0000, 0x000D}),
         "Private Use art, re-encoded in ornament sets alone": frozenset(range(0xE000, 0xF8FF + 1)),
@@ -258,6 +256,7 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         "Arabic Presentation Forms-A",
         "Arabic Presentation Forms-B",
     })
+    texts: Corpus | None = None
 
     @cached_property
     def required(self) -> frozenset[int]:
@@ -266,12 +265,12 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def corpus(self) -> Corpus:
-        """Texts of every language the face sets."""
-        return reduce(or_, (language.corpus for language in self.languages), Corpus())
+        """Texts the face is measured and checked on."""
+        return reduce(or_, (language.corpus for language in self.languages), Corpus()) if self.texts is None else self.texts
 
     def exclusion(self, code: int, /) -> str | None:
-        """Returns the reason a character is left out, by itself or by a character its decomposition names, `None` for one the face can map."""
-        named = {code, *(int(part, 16) for part in unicodedata.decomposition(chr(code)).split() if not part.startswith("<"))}
+        """Returns the reason a character is left out, by itself or by a character its decomposition names, `None` for one the face can map or a language needs."""
+        named = {code, *(int(part, 16) for part in unicodedata.decomposition(chr(code)).split() if not part.startswith("<"))} - self.required
         return next((reason for reason, codes in self.excluded.items() if named & codes), None)
 
     def missing(self, encoded: collections.abc.Set[int], /) -> tuple[int, ...]:

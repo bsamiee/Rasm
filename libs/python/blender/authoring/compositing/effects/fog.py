@@ -5,9 +5,10 @@ from math import log
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import msgspec
 
+from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.filters import antialiased, blurred
@@ -50,13 +51,13 @@ class FogLight(DescribedEnum):
 class Ambient(msgspec.Struct, frozen=True, kw_only=True):
     """Fog lit evenly in one color."""
 
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color of the fog")] = (HAZE_LEVEL, HAZE_LEVEL, HAZE_LEVEL, 1.0)
+    color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear color of the fog")] = (HAZE_LEVEL, HAZE_LEVEL, HAZE_LEVEL, 1.0)
 
 
 class Diffused(msgspec.Struct, frozen=True, kw_only=True):
     """Fog glowing with the light of the scene behind it."""
 
-    tint: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color multiplying the spread light")] = (GRAY, GRAY, GRAY, 1.0)
+    tint: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear color multiplying the spread light")] = (GRAY, GRAY, GRAY, 1.0)
     radius: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius of the spread light over greater frame side")] = 0.75
 
 
@@ -137,7 +138,7 @@ fog: Final = CompositorEffect(
     category="Creative",
     mix=Mix.RESULT,
     synonyms=("atmosphere", "haze", "mist", "smog", "depth fog", "height fog", "ground fog", "aerial perspective", "scattering", "beer-lambert"),
-    check=lambda placed: camera_type("PERSP", "ORTHO").check(bpy.context, Some(placed.scene)),
+    check=lambda placed: camera_type("PERSP", "ORTHO").check(bpy.context, placed.scene),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

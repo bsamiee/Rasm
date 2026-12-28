@@ -184,9 +184,8 @@ class Outline(msgspec.Struct, frozen=True, dict=True):
 
     def overlap(self, other: Outline, /) -> float:
         """Returns the shared area over the joint area of two outlines, 0 when both are empty."""
-        one, two = self._path(), other._path()
-        joint = float(pathops.op(one, two, pathops.PathOp.UNION, keep_starting_points=False).area)
-        return float(pathops.op(one, two, pathops.PathOp.INTERSECTION, keep_starting_points=False).area) / joint if joint else 0.0
+        joint = (self | other).area
+        return (self & other).area / joint if joint else 0.0
 
     # --- [PARTS]
 

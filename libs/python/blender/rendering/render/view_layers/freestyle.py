@@ -65,13 +65,11 @@ class Freestyle(msgspec.Struct, frozen=True, kw_only=True):
             match option.of_optional(held.linestyle):
                 case Some(linestyle):
                     modifiers = {stack: tuple(StyleModifier(name=item.name, kind=item.type) for item in getattr(linestyle, stack)) for stack in STACKS}
-                    return combined(Snapshot.capture(held, Some(LINESET)), Snapshot.capture(linestyle)).map(
-                        lambda capture, style: LineSet(name=held.name, values=capture, style=style, modifiers=modifiers)
-                    )
+                    return combined(Snapshot.capture(held, LINESET), Snapshot.capture(linestyle)).map(lambda capture, style: LineSet(name=held.name, values=capture, style=style, modifiers=modifiers))
                 case _:
-                    return Snapshot.capture(held, Some(LINESET)).map(lambda values: LineSet(name=held.name, values=values))
+                    return Snapshot.capture(held, LINESET).map(lambda values: LineSet(name=held.name, values=values))
 
-        return combined(Snapshot.capture(settings, Some(SETTINGS)), accumulated(map(lineset, settings.linesets))).map(lambda capture, linesets: cls(settings=capture, linesets=linesets))
+        return combined(Snapshot.capture(settings, SETTINGS), accumulated(map(lineset, settings.linesets))).map(lambda capture, linesets: cls(settings=capture, linesets=linesets))
 
     def write(self, layer: bpy.types.ViewLayer, namespace: str, /) -> Outcome[WriteReport]:
         """Writes the settings onto a layer and makes its line sets these, matched by name in order.

@@ -1,8 +1,10 @@
 """Commands that bake an object, export what it wears and show baked maps on one."""
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Generator
 from functools import partial
+from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 from typing import Annotated, Final
 
 import bpy
@@ -148,6 +150,14 @@ def _set_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, form:
     seq.iter(partial(layout.prop, form))(("profile", "use_object", *(() if form.use_object else ("texels",))))
 
 
+def _packed(profile: TextureProfile, path: Path, folder: Path, stem: str, /) -> Generator[float, None, Outcome[Delivery]]:
+    match MaterialFile.read(path):
+        case Ok(file):
+            return (yield from profile.write(file, folder, stem))
+        case Error(faults):
+            return Error(faults)
+
+
 @Operator.of(SetChoices, invoke=OpenFolder(), draw=_set_controls, icon="EXPORT")
 @in_steps
 def export_material_textures(call: Call[SetChoices]) -> Outcome[Steps]:
@@ -163,20 +173,23 @@ def export_material_textures(call: Call[SetChoices]) -> Outcome[Steps]:
         material, unread = design.id_data, design.required.map(lambda tree: tuple(sorted(tree.attributes))).default_value(())
         match design.tile(library, scene_unit(bpy.context), texels=texels):
             case Ok(raster):
-                delivery = yield from chained(raster.reading(), lambda held: profile.write(held, folder, bpy.path.clean_name(material.name)), share=0.8)
+                stem = bpy.path.clean_name(material.name)
+                with TemporaryDirectory(dir=folder, prefix=".", ignore_cleanup_errors=True) as held:
+                    formed = MaterialMaps.stream(Path(held) / f"{stem}{_EXR}", raster.shape, lambda window: raster.reading(window=window), repeats=raster.repeats)
+                    delivery = yield from chained(formed, lambda path: _packed(profile, path, folder, stem), share=0.8)
                 return finished(delivery, unread)
             case Error(faults):
                 return Error(faults)
 
     def worn(bake: ObjectBake, /) -> Steps:
-        stem, tiles, delivered = bpy.path.clean_name(bake.item.name), bake.tiles, list[Outcome[Delivery]]()
-        for index, tile in enumerate(tiles):
-            name = stem if len(tiles) == 1 else f"{stem}.{tile}"
-            written = chained(bake.maps(tile=tile), lambda held, name=name: profile.write(held, folder, name), share=0.8)
-            delivered.append((yield from portion(written, start=index / len(tiles), share=1.0 / len(tiles))))
-            if delivered[-1].is_error():
-                break
-        lost = node_losses(bake.nodes.values())
+        stem, delivered, lost = bpy.path.clean_name(bake.item.name), list[Outcome[Delivery]](), node_losses(bake.nodes.values())
+        with TemporaryDirectory(dir=folder, prefix=".", ignore_cleanup_errors=True) as held:
+            baked = yield from portion(bake.write(Path(held), name=stem), start=0.0, share=0.8)
+            if isinstance(baked, Error):
+                return Error(baked.error)
+            for index, (tile, file) in enumerate(baked.ok.items()):
+                written = profile.write(file, folder, stem if len(baked.ok) == 1 else f"{stem}.{tile}")
+                delivered.append((yield from portion(written, start=0.8 + 0.2 * index / len(baked.ok), share=0.2 / len(baked.ok))))
         return finished(completed(delivered).map(lambda held: Delivery(tuple(path for one in held for path in one.paths), (*lost, *(loss for one in held for loss in one.losses)))))
 
     if form.use_object:

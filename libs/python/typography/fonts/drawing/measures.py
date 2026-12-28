@@ -1,7 +1,7 @@
 """Measurements the drawing steps and the checks share: the original's scale in source units, glyph maps, the join, the nuqta, and vowels seated on a base."""
 
 from statistics import median
-lazy from collections.abc import Collection, Mapping
+lazy from collections.abc import Callable, Collection, Mapping
 lazy import copy
 lazy from functools import cache
 
@@ -9,8 +9,9 @@ lazy from expression import option
 lazy from expression.collections import Block
 lazy from expression.extra.result import catch, traverse
 lazy from fontTools.misc.transform import Transform
+lazy from pathops import PathOpsError
 
-lazy from rasm.fonts.compiled import CompiledFont
+lazy from rasm.fonts.opentype import OpenTypeFont
 lazy from rasm.fonts.scripts.languages import Script
 lazy from rasm.fonts.sources.glyphs import Anchor, Component, Glyph, Role, Side, Source
 lazy from rasm.fonts.sources.names import Form, GlyphName
@@ -61,11 +62,24 @@ def mapped(source: Source, matrices: Mapping[str, Transform], /) -> Source:
     return copy.replace(source, glyphs=tuple(map(changed, source.glyphs)))
 
 
+def naming[T](change: Callable[[Glyph], T], /) -> Callable[[Glyph], T]:
+    """Returns a change of one glyph that names the glyph in the error of an outline skia-pathops refuses."""
+
+    def named(glyph: Glyph, /) -> T:
+        try:
+            return change(glyph)
+        except PathOpsError as error:
+            raise PathOpsError(f"{glyph.name}: {error}") from error
+
+    return named
+
+
 # --- [ORIGINAL]
 
 
-def placement(source: Source, original: CompiledFont, stem: int, /) -> Outcome[tuple[Glyph, Box, Transform]]:
-    """Returns the source's stem letter, its extent, and the map from the original's drawing to the source's by the height and foot of that letter."""
+def placement(source: Source, stem: int, /) -> Outcome[tuple[Glyph, Box, Transform]]:
+    """Returns the source's stem letter, its extent, and the map from its original's drawing to its own by the height and foot of that letter."""
+    original = source.original
     return combined(
         bounded(source, stem),
         option
@@ -75,7 +89,7 @@ def placement(source: Source, original: CompiledFont, stem: int, /) -> Outcome[t
     ).map(lambda held, extent: (*held, Transform(scale := held[1].height / extent.height, 0, 0, scale, 0, held[1].ymin - scale * extent.ymin)))
 
 
-def text_outline(original: CompiledFont, text: str, /) -> Outline:
+def text_outline(original: OpenTypeFont, text: str, /) -> Outline:
     """Returns the drawing of a text set in a font, missing glyphs left out."""
     run = original.shaped(text)
     return Outline.union(*(outline for glyph, outline in zip(run.glyphs, original.outlines(run), strict=True) if glyph.name != original.order[0]))
@@ -97,11 +111,11 @@ def join(source: Source, /) -> tuple[float, float] | None:
     return (middle(tuple(box.ymin for box in edges)), middle(tuple(box.ymax for box in edges))) if edges else None
 
 
-def dotted(glyph: Glyph, nuqta: float, /) -> tuple[Outline, tuple[Outline, ...]]:
-    """Splits a letter into its body and its dots and hamzas, any piece, with the pieces inside it, of up to two and a half nuqtas that does not cross the baseline at a joining edge, none for a zero nuqta."""
+def dotted(glyph: Glyph, nuqta: float, /, sizes: tuple[float, float] = (0.0, 2.5)) -> tuple[Outline, tuple[Outline, ...]]:
+    """Splits a letter into its body and its dots and hamzas, any piece, with the pieces inside it, of a size in nuqtas that does not cross the baseline at a joining edge, none for a zero nuqta."""
     match glyph.outline.groups if nuqta else ():
         case (body, *rest):
-            loose, joined = Block(rest).partition(lambda piece: piece.area <= 2.5 * nuqta and not joining(glyph.name.form, glyph.advance, piece.bounds))
+            loose, joined = Block(rest).partition(lambda piece: sizes[0] * nuqta <= piece.area <= sizes[1] * nuqta and not joining(glyph.name.form, glyph.advance, piece.bounds))
             return sum(joined, start=body), tuple(loose)
         case _:
             return glyph.outline, ()

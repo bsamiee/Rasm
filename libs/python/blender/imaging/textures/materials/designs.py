@@ -419,7 +419,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         return self.library.device.bind(lambda device: completed(texture(device, image) for image in self.images).bind(lambda pictures: compiled(device, pictures)))
 
-    def written(self, path: Path, /) -> Outcome[Path]:
+    def write(self, path: Path, /) -> Outcome[Path]:
         """Writes the design for any machine, its image paths relative to the new folder and supplied planes saved in `textures` there.
 
         A plane is named by its content, so designs in one folder share the file of a plane they share.
@@ -561,4 +561,4 @@ def _pixels(path: Path, /, *, color: bool) -> Outcome[Plane]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Copied", "Design", "Entry", "Moved", "Picture", "PresetValues", "Step", "Variant", "Varying"]
+__all__ = ["Copied", "Design", "Moved", "PresetValues", "Step", "Variant", "Varying"]

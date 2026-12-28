@@ -18,8 +18,6 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.socket_types import StructureType
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.records.iterables import grouped
-from rasm.records.trees import Node, Tree
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -123,15 +121,11 @@ class EditorSettings(NodeSettings, frozen=True, kw_only=True):
         """Members of every point by the path of its collection."""
 
     @property
-    def tree(self) -> Tree[Value, str, str]:
-        """Editor values under their owners, each point collection as long as its declaration."""
+    def values(self) -> Mapping[str, Value]:
+        """Editor values by data path, each point collection as long as its declaration."""
         points = self.points
-        held = grouped((path.rpartition(".")[0], path) for path in points)
-        indexed = {path: tuple(f"{path}[{index}]" for index in range(len(rows))) for path, rows in points.items()}
-        children = {**held, **indexed, "": (*held.get("", ()), *filter(None, held))}
-        members = {"": self.members, **{f"{path}[{index}]": point for path, rows in points.items() for index, point in enumerate(rows)}}
-        rows = {key: tuple(held.items()) for key, held in members.items()}
-        return Tree(roots=("",), rows=tuple((key, Node(rows=rows.get(key, ()), children=children.get(key, ()))) for key in dict.fromkeys((*children, *rows))))
+        placed = {f"{path}[{index}].{name}": value for path, rows in points.items() for index, point in enumerate(rows) for name, value in point.items()}
+        return {**self.members, **{path: len(rows) for path, rows in points.items()}, **placed}
 
     @property
     def stamp(self) -> ContentHash:
@@ -146,7 +140,7 @@ class EditorSettings(NodeSettings, frozen=True, kw_only=True):
 
         def replaced(editor: BpyStruct, prior: Snapshot) -> Outcome[bool]:
             rollback.callback(lambda: shown().bind(lambda live: prior.apply(live).outcome))
-            report, owner = msgspec.structs.replace(prior, tree=self.tree).apply(editor), editor.id_data
+            report, owner = msgspec.structs.replace(prior, values=self.values).apply(editor), editor.id_data
             if report.written and owner is not None:
                 owner.update_tag()
             return report.required(editor).map(lambda _: bool(report.written))

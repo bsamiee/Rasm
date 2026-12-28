@@ -34,7 +34,7 @@ def opened(registered: Registered, tmp_path: Path) -> Callable[[], tuple[StoredR
 
     def session() -> tuple[StoredRenders, list[frozenset[ContentHash]]]:
         gone: list[frozenset[ContentHash]] = []
-        return StoredRenders(folder=tmp_path / "history", log=log, changed=gone.append, interval=0.0), gone
+        return StoredRenders(folder=tmp_path / "history", log=log, changed=gone.append, interval=0.0, patience=datetime.timedelta()), gone
 
     return session
 
@@ -43,7 +43,7 @@ def opened(registered: Registered, tmp_path: Path) -> Callable[[], tuple[StoredR
 
 
 def test_two_sessions_keep_each_others_renders_notes_and_removals(opened: Callable[[], tuple[StoredRenders, list[frozenset[ContentHash]]]]) -> None:
-    """Store from both sessions, note in one, store the same picture again and remove in the other."""
+    """Store from both sessions, note in one, store the same picture again and remove in the other. A note written while the picture is stored again is refused, not lost."""
     (ours, _), (theirs, heard) = opened(), opened()
     first, second = _render(1), _render(2)
     settled(ours.add(first, _filled))
@@ -53,6 +53,12 @@ def test_two_sessions_keep_each_others_renders_notes_and_removals(opened: Callab
     noted = settled(ours.annotate(first.key, "client pick"))
     assert theirs.get(first.key) == Some(noted)
     assert settled(theirs.add(first, _filled)).note == "client pick"
+
+    def noted_meanwhile(files: RenderFiles) -> Outcome[int]:
+        refused(ours.annotate(first.key, "never kept"), Reason.LOCKED)
+        return _filled(files)
+
+    assert settled(theirs.add(first, noted_meanwhile)).note == "client pick"
 
     settled(ours.remove((first.key,)))
     assert theirs.renders == (second,)

@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable
 import copy
 from functools import partial
-from itertools import chain, starmap
+from itertools import chain
 import math
 from pathlib import Path
 
@@ -14,10 +14,10 @@ from numpy.typing import NDArray
 
 from rasm.mahak.subjects.captures import Capture, Captures, clip_of, Evidence
 from rasm.mahak.views.frames import Card, Frame, Side
-from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, srgb_oetf
-from rasm.rasters.files.buffers import reduced
-from rasm.rasters.files.clips import Clip
-from rasm.rasters.files.images import display_size, read_display, write_codes
+from rasm.rasters.analysis.registration import magnified
+from rasm.rasters.color.colorimetry import srgb_eotf
+from rasm.rasters.files.clips import Clip, Part, read_parts
+from rasm.rasters.files.images import display_size, write_codes
 from rasm.records.faults import combined, completed, Outcome
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
@@ -52,19 +52,22 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
         time = stated.index / stated.rate if stated.time is None and stated.index is not None and stated.rate is not None else stated.time
         frame = copy.replace(stated, specimen=stated.specimen or captures.provenance.specimen, time=time)
 
-        def moving(clip: Clip, /) -> tuple[Frame, ...]:
-            start, end = capture.time or 0.0, None if capture.closes is None or capture.width is None else capture.closes / capture.width
-            widths = (None if capture.width is None else capture.width * frame.shot.closing(time / (clip.times[-1] or 1.0), end) for time in clip.times)
-            return tuple(
-                copy.replace(frame, content=digest.hex(), index=index, time=start + time, rate=clip.rate or capture.rate, width=width, columns=clip.size[0], rows=clip.size[1])
+        def moving(clip: Clip, shares: tuple[float, ...], /) -> tuple[Frame, ...]:
+            one = copy.replace(frame, columns=clip.size[0], rows=clip.size[1])
+            widths = (None if capture.width is None else capture.width * share for share in shares)
+            pictures = tuple(
+                copy.replace(one, content=digest.hex(), index=index, time=(capture.time or 0.0) + time, rate=clip.rate or capture.rate, width=width)
                 for index, (time, digest, width) in enumerate(zip(clip.times, clip.hashes, widths, strict=True))
             )
+            return pictures if len(pictures) > 1 else (copy.replace(one, content=clip.hashes[0].hex()),)
 
         def filed(held: tuple[Frame, ...], white: tuple[float, float, float] | None, digest: bytes, /) -> tuple[tuple[Frame, Path], ...]:
             return tuple((copy.replace(item, white=white, source=digest.hex(), content=item.content or digest.hex()), path) for item in held)
 
         return combined(
-            clip_of(path).map(moving) if path.suffix.lower() in Clip.suffixes else display_size(path).map(lambda size: (copy.replace(frame, columns=size[0], rows=size[1]),)),
+            clip_of(path).bind(lambda clip: closing(clip, capture).map(partial(moving, clip)))
+            if path.suffix.lower() in Clip.suffixes
+            else display_size(path).map(lambda size: (copy.replace(frame, columns=size[0], rows=size[1]),)),
             Ok(frame.white) if card is None else measured(Path(card.file) if card.file else path, card),
             file_hash(path),
         ).map(filed)
@@ -73,9 +76,29 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
     counted = {at: place for group in alike.values() for place, at in enumerate(group)}
     return completed(framed(capture, counted.get(at, capture.place or 0)) for at, capture in enumerate(captures.captures)).map(
         lambda groups: Evidence(
-            frames=tuple(chain.from_iterable(groups)), identity=content_hash(Captures, sorted({frame.source for frame, _ in chain.from_iterable(groups)})).hex(), provenance=captures.provenance
+            frames=tuple(chain.from_iterable(groups)),
+            identity=content_hash(Captures, sorted({frame.source for frame, _ in chain.from_iterable(groups)})).hex(),
+            provenance=captures.provenance,
+            omitted=captures.omitted,
         )
     )
+
+
+def closing(clip: Clip, capture: Capture, /) -> Outcome[tuple[float, ...]]:
+    """Shares of its first width each picture of a clip spans, between stated ends as its own pictures show it coming nearer, and else as its view does."""
+    match capture:
+        case Capture(width=float(width), closes=float(closes)):
+            numbers = tuple(dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(clip.times) - 1, min(48, len(clip.times)))))
+            planes = clip.frames(numbers, lambda _, codes: Ok(codes[:: max(1, min(codes.shape[:2]) // 512), :: max(1, min(codes.shape[:2]) // 512)].mean(-1)))
+        case _:
+            return Ok(tuple(capture.shot.closing(time / (clip.times[-1] or 1.0)) for time in clip.times))
+
+    def shares(nearer: tuple[float, ...], /) -> tuple[float, ...]:
+        steps, whole = numpy.log(nearer), math.log(width / closes)
+        seen = steps / steps[-1] if whole and math.isclose(steps[-1], whole, rel_tol=0.35) else numpy.linspace(0.0, 1.0, len(numbers))
+        return tuple(numpy.exp(-whole * numpy.interp(numpy.arange(len(clip.times)), numbers, seen)).tolist())
+
+    return planes.map(magnified).map(shares)
 
 
 def measured(path: Path, card: Card, /) -> Outcome[tuple[float, float, float] | None]:
@@ -95,36 +118,17 @@ def measured(path: Path, card: Card, /) -> Outcome[tuple[float, float, float] | 
 
 
 def displayed(frame: Frame, source: Path, /) -> Outcome[Codes]:
-    """Reads the part of its source a frame shows, at the size it shows it."""
-    if source.suffix.lower() in Clip.suffixes:
-        return clip_of(source).bind(lambda clip: clip.frames((frame.index or 0,), lambda _, codes: _cut(frame, codes, (0, 0)))).map(lambda held: held[0])
-    left, top, width, height = frame.native
-    x, y = math.floor(left), math.floor(top)
-    return read_display(source, window=(x, y, math.ceil(left + width - 1e-6) - x, math.ceil(top + height - 1e-6) - y)).bind(lambda codes: _cut(frame, codes, (x, y)))
+    """Reads the part of its source a frame shows, at the size and in the light it shows it."""
+    return visited(((frame, source),), lambda _, codes: Ok(codes)).map(lambda held: held[0])
 
 
 def shown(requests: Iterable[Request], /) -> Outcome[None]:
-    """Writes the part each frame shows at its size, holding one source picture at a time and decoding each clip once."""
-
-    def written(source: Path, group: tuple[Request, ...], /) -> Outcome[object]:
-        if source.suffix.lower() not in Clip.suffixes:
-            return completed(displayed(request.frame, source).bind(partial(write_codes, request.target)) for request in group)
-        numbered = grouped((request.frame.index or 0, request) for request in group)
-        each: Callable[[int, Codes], Outcome[tuple[Path, ...]]] = lambda number, codes: completed(
-            _cut(request.frame, codes, (0, 0)).bind(partial(write_codes, request.target)) for request in numbered[number]
-        )
-        return clip_of(source).bind(lambda clip: clip.frames(sorted(numbered), each))
-
-    return completed(starmap(written, grouped((request.source, request) for request in requests).items())).map(lambda _: None)
+    """Writes the part each frame shows, as it shows it."""
+    asked = tuple(requests)
+    return visited(((request.frame, request.source) for request in asked), lambda at, codes: write_codes(asked[at].target, codes)).map(lambda _: None)
 
 
-def _cut(frame: Frame, codes: Codes, corner: tuple[int, int], /) -> Outcome[Codes]:
-    left, top, width, height = frame.native
-    held = reduced(codes, (left - corner[0], top - corner[1], width, height), (frame.columns, frame.rows))
-    levels = numpy.rint(255.0 * srgb_oetf(numpy.clip(frame.gain * srgb_eotf(numpy.arange(256) / 255.0), 0.0, 1.0))).astype(numpy.uint8)
-    return held if frame.gain == 1.0 else held.map(lambda shown: levels[shown])
-
-
-def luminance(frame: Frame, source: Path, /) -> Outcome[float]:
-    """Mean light of the part of a picture a frame shows, as the display gives it."""
-    return displayed(frame, source).map(lambda codes: float(srgb_eotf(numpy.arange(256) / 255.0)[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))
+def visited[T](frames: Iterable[tuple[Frame, Path]], use: Callable[[int, Codes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
+    """Hands over what each frame shows of its source, with its number, one picture in memory at a time."""
+    parts = (Part(path=source, picture=frame.index or 0, region=frame.native, size=(frame.columns, frame.rows), gain=frame.gain) for frame, source in frames)
+    return read_parts(parts, use, clip=clip_of)

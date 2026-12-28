@@ -1,9 +1,10 @@
 """The definition, location, bounds, and typed access of an RNA property."""
 
 from base64 import b64encode
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
 import inspect
+from itertools import chain
 import math
 from operator import length_hint
 import os
@@ -18,8 +19,23 @@ import numpy
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.paths import indexed, joined, prefixes, split
-from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member, defined, definition_at, disabled, effective, is_collection, property_at, rna_definition, RnaOwner, struct_at, target_type
+from rasm.datablocks.rna.paths import element, joined, prefixes, split
+from rasm.datablocks.rna.structs import (
+    bpy_type,
+    BpyStruct,
+    collection_items,
+    context_member,
+    defined,
+    definition_at,
+    disabled,
+    effective,
+    is_collection,
+    property_at,
+    rna_definition,
+    RnaOwner,
+    struct_at,
+    target_type,
+)
 from rasm.datablocks.rna.values import DTYPES, float_bounds, is_stored, scalar_value, storable_floats, storable_text, Value
 from rasm.records.faults import converted_value, Fault, Outcome, Reason, typed
 
@@ -39,16 +55,17 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
     owner: str = ""
     coordinates: tuple[int, ...] = ()
 
-    def element(self, coordinates: tuple[int, ...], /) -> "Descriptor[P]":
-        """Address an element of the same array property."""
-        return self if self.coordinates == coordinates else msgspec.structs.replace(self, coordinates=coordinates)
-
     # --- [RESOLUTION]
 
     @property
     def path(self) -> str:
         """Data path from root to property with element coordinates."""
-        return indexed(self.member, self.coordinates)
+        return element(self.member, self.coordinates)
+
+    @property
+    def name(self) -> str:
+        """Property with element coordinates, its path from the struct holding it."""
+        return element(self.prop.identifier, self.coordinates)
 
     @property
     def member(self) -> str:
@@ -58,8 +75,8 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
     @property
     def whole(self) -> "Descriptor":
         """The outermost curve or collection holding the property, else the property without an array index."""
-        held = (found for prefix in prefixes(self.owner) for found in Descriptor.resolve(self.root, prefix, bpy.types.Property).to_option().to_list() if found.compound)
-        return next(held, self.element(()))
+        own: Descriptor = Descriptor(root=self.root, owner=self.owner, prop=self.prop)
+        return next((found for prefix in prefixes(self.owner) for found in Descriptor.resolve(self.root, prefix, bpy.types.Property).to_option().to_list() if found.compound), own)
 
     @property
     def array_index(self) -> Option[int]:
@@ -67,7 +84,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
         return Some(self.coordinates).filter(bool).map(lambda at: int(numpy.ravel_multi_index(at, self.dimensions(self.prop))))
 
     @staticmethod
-    def resolve[K: bpy.types.Property](root: type[BpyStruct] | RnaOwner, path: str, kind: type[K]) -> Outcome["Descriptor[K]"]:
+    def resolve[K: bpy.types.Property](root: type[RnaOwner] | RnaOwner, path: str, kind: type[K]) -> Outcome["Descriptor[K]"]:
         """Resolve a property by path and require the requested RNA type."""
         if not is_definition(root):
             return Descriptor.located(root, path, kind).map(snd)
@@ -109,7 +126,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
         def within(prop: bpy.types.Property) -> bool:
             return not coordinates or (len(coordinates) == len(dimensions := Descriptor.dimensions(prop)) and all(0 <= coordinate < size for coordinate, size in zip(coordinates, dimensions)))
 
-        path = joined(owner, indexed(name, coordinates))
+        path = joined(owner, element(name, coordinates))
         return (
             option
             .of_optional(try_downcast(bpy.types.Property, definition.properties.get(name)))
@@ -120,7 +137,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
 
     @staticmethod
     def saved(
-        root: type[BpyStruct] | RnaOwner, where: Callable[[bpy.types.Property], bool] = lambda _: True, *, owned: Callable[[str], bool] = lambda _: False, inactive: bool = False
+        root: type[RnaOwner] | RnaOwner, where: Callable[[bpy.types.Property], bool] = lambda _: True, *, owned: Callable[[str], bool] = lambda _: False, inactive: bool = False
     ) -> "tuple[Descriptor, ...]":
         """List enabled properties stored in the file, excluding identity, hidden and dynamically registered properties."""
         held, kind = rna_definition(root), root if is_definition(root) else type(root)
@@ -148,9 +165,9 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             and where(prop)
         )
 
-    def owner_of(self, context: RnaOwner, item: Option[RnaOwner] = NOTHING, *, inactive: bool = False) -> Option[RnaOwner]:
-        """Returns live property owner from item, root, or context."""
-        match item.filter(lambda value: isinstance(value, self.root)).default_value(context):
+    def owner_of(self, context: RnaOwner, item: RnaOwner | None = None, *, inactive: bool = False) -> Option[RnaOwner]:
+        """Returns the live struct holding the property, reached from the item where that is of the root type, else from the context or root given."""
+        match item if isinstance(item, self.root) else context:
             case start if isinstance(start, self.root):
                 found: Option[RnaOwner] = Some(start)
             case bpy.types.Context() as start:
@@ -178,7 +195,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
 
     @property
     def compound(self) -> bool:
-        """Whether a native capture holds the member whole: a collection of non-ID structs, or a curve mapping or profile pointer."""
+        """Whether the member only means something whole: a collection of structs, a curve mapping or a curve profile."""
         match self.prop:
             case bpy.types.CollectionProperty() as prop:
                 kind = target_type(prop)
@@ -189,24 +206,15 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             case _:
                 return False
 
-    def valued(self, *, native: bool = False) -> bool:
-        """Whether a capture holds the member as a value, a native capture adding compounds and writable pointers."""
+    def valued(self) -> bool:
+        """Whether the member can be written and holds a value of its own, a data-block among them."""
         match self.prop:
-            case bpy.types.CollectionProperty() | bpy.types.PointerProperty(is_readonly=True):
-                return native and self.compound
-            case bpy.types.PointerProperty() as prop:
-                return native or ((kind := target_type(prop)) is not None and issubclass(kind, bpy.types.ID))
-            case _:
-                return not self.prop.is_readonly
-
-    @property
-    def meta(self) -> msgspec.Meta:
-        """Record constraint of the member: hard range of a number."""
-        match self.prop:
-            case bpy.types.IntProperty() | bpy.types.FloatProperty() as number:
-                return msgspec.Meta(ge=number.hard_min, le=number.hard_max)
-            case _:
-                return msgspec.Meta()
+            case bpy.types.CollectionProperty():
+                return False
+            case bpy.types.PointerProperty(is_readonly=False) as prop:
+                return (kind := target_type(prop)) is not None and issubclass(kind, bpy.types.ID)
+            case prop:
+                return not prop.is_readonly
 
     @staticmethod
     def dimensions(prop: bpy.types.Property) -> tuple[int, ...]:
@@ -226,22 +234,12 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             raise TypeError(held)
         return held
 
-    def shape(self, owner: BpyStruct) -> tuple[int, ...]:
-        """Returns live array dimensions, outer length read from the owner's uncoerced array."""
-        return self._shape(owner, self.array(owner))
-
     def _shape(self, owner: BpyStruct, array: "bpy.types.bpy_prop_array[bool | int | float]") -> tuple[int, ...]:
         return (length_hint(array), *self.dimensions(rna_definition(owner).properties[self.prop.identifier])[1:])
 
     def read(self, owner: RnaOwner) -> Value:
         """Returns scalar, flat array, element, enum identifiers, `IdName`, struct identifier, or None."""
-        match self.live(owner):
-            case bpy.types.ID() as block:
-                return IdName.of(block)
-            case bpy.types.bpy_struct() as pointed:
-                return rna_definition(pointed).identifier
-            case value:
-                return value
+        return portable(self.live(owner))
 
     def live(self, owner: RnaOwner) -> Value | BpyStruct:
         """Returns the member's value as `read` holds it, a pointer's struct itself in place of its `IdName` or identifier."""
@@ -257,7 +255,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                     case held:
                         return held
             case bpy.types.BoolProperty(is_array=True) | bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) if struct is not None and self.coordinates:
-                return scalar_value(struct.path_resolve(indexed(name, self.coordinates)))
+                return scalar_value(struct.path_resolve(element(name, self.coordinates)))
             case bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) as prop if struct is not None:
                 array = self.array(struct)
                 buffer: numpy.ndarray[tuple[int], numpy.dtype[numpy.bool | numpy.int32 | numpy.float32]] = numpy.empty(math.prod(self._shape(struct, array)), DTYPES[type(prop)])
@@ -272,16 +270,18 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                 return scalar_value(getattr(owner, name))
 
     def restorable(self, owner: RnaOwner) -> Option[Value | BpyStruct]:
-        """Returns the live value where writing it back would hold, Nothing for an enum on no item."""
+        """Returns the live value where writing it back would hold, Nothing for an enum on no item or an empty pointer Blender never leaves empty."""
         match self.prop, self.live(owner):
-            case bpy.types.EnumProperty(is_enum_flag=False), "":
+            case (bpy.types.EnumProperty(is_enum_flag=False), "") | (bpy.types.PointerProperty(is_never_none=True), None):
                 return NOTHING
             case _, value:
                 return Some(value)
 
     def equal(self, held: Value | BpyStruct, desired: object) -> bool:
-        """Compares floats by float32 bits, other values exactly."""
+        """Compares floats by float32 bits, a data-block with the name a record keeps of it, other values exactly."""
         match self.prop, desired:
+            case _, IdName() if isinstance(held, bpy.types.ID):
+                return IdName.of(held) == desired
             case bpy.types.StringProperty(subtype="BYTE_STRING"), bytes():
                 return held == b64encode(desired).decode("ascii")
             case bpy.types.StringProperty(), bytes():
@@ -298,8 +298,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
     def write(self, owner: RnaOwner, value: Value | bytes | BpyStruct) -> Outcome[Option[Value | BpyStruct]]:
         """Assign the native property and return its prior value only when the write changes it."""
         prior = self.live(owner)
-        held = IdName.of(prior) if isinstance(prior, bpy.types.ID) and isinstance(value, IdName) else prior
-        if self.equal(held, value):
+        if self.equal(prior, value):
             return Ok(NOTHING)
 
         name = self.prop.identifier
@@ -311,7 +310,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                     limits = float_bounds(owner, real)
                     return converted_value(float | tuple[float, ...], real, value).bind(partial(storable_floats, real, limits=limits)).map(lambda target: target if target.ndim else float(target))
                 case bpy.types.IntProperty() as integer, _:
-                    bounded = Annotated[int, self.meta]
+                    bounded = Annotated[int, msgspec.Meta(ge=integer.hard_min, le=integer.hard_max)]
                     return converted_value(bounded | tuple[bounded, ...], integer, value)
                 case bpy.types.StringProperty(subtype="BYTE_STRING") as text, str(encoded):
                     return converted_value(bytes, text, encoded).bind(partial(storable_text, text))
@@ -372,7 +371,61 @@ def _is_array(value: object, /) -> TypeIs["bpy.types.bpy_prop_array[bool | int |
     return isinstance(value, bpy.types.bpy_prop_array)
 
 
-def is_definition(root: type[BpyStruct] | RnaOwner, /) -> TypeIs[type[BpyStruct]]:
+def contents(
+    source: RnaOwner, selection: tuple[Descriptor, ...] | None = None, /, *, owned: Callable[[str], bool] = lambda _: False, inactive: bool = False, indexed: bool = False
+) -> dict[str, Value | BpyStruct]:
+    """Reads a struct and all it holds, or the selected members alone.
+
+    `indexed` reaches items by position and reads their names, for a collection whose items a write makes again.
+
+    Returns:
+        Each value by data path, and each collection by its length, without a struct reached a second time or a collection whose items hold nothing.
+    """
+    entered: set[tuple[int, str]] = set()
+
+    def struct(holder: RnaOwner, path: str, /) -> Iterator[tuple[str, Value | BpyStruct]]:
+        definition = rna_definition(holder)
+        address = holder.as_pointer() if isinstance(holder, bpy.types.bpy_struct) else id(holder), definition.identifier
+        if address not in entered:
+            entered.add(address)
+            name = definition.name_property if indexed else None
+            named = () if name is None or name.is_readonly else (Descriptor(root=type(holder), prop=name),)
+            for descriptor in (*named, *Descriptor.saved(holder, owned=owned, inactive=inactive)):
+                yield from member(descriptor, holder, path)
+
+    def member(descriptor: Descriptor, holder: RnaOwner, path: str, /, *, selected: bool = False) -> Iterator[tuple[str, Value | BpyStruct]]:
+        prop, at = descriptor.prop, joined(path, element(descriptor.prop.identifier, descriptor.coordinates))
+        match prop:
+            case bpy.types.CollectionProperty() if descriptor.compound:
+                items = collection_items(holder, prop, indexed=indexed)
+                held = tuple(chain.from_iterable(struct(item, joined(at, step)) for step, item in items))
+                if held or selected or not items:
+                    yield at, len(items)
+                    yield from held
+            case bpy.types.PointerProperty(is_readonly=True):
+                child, kind = getattr(holder, prop.identifier), target_type(prop)
+                if child is not None and (kind is None or not issubclass(kind, bpy.types.ID)) and (inactive or effective(child)):
+                    yield from struct(child, at)
+            case _:
+                yield from ((at, value) for value in (descriptor.restorable(holder).to_list() if descriptor.valued() else ()))
+
+    if selection is None:
+        return dict(struct(source, ""))
+    return dict(row for descriptor in selection for holder in descriptor.owner_of(source, inactive=inactive).to_list() for row in member(descriptor, holder, descriptor.owner, selected=True))
+
+
+def portable(value: Value | BpyStruct, /) -> Value:
+    """Returns a value another file can hold: a data-block by its name, another struct by its type."""
+    match value:
+        case bpy.types.ID() as block:
+            return IdName.of(block)
+        case bpy.types.bpy_struct() as pointed:
+            return rna_definition(pointed).identifier
+        case held:
+            return held
+
+
+def is_definition(root: type[RnaOwner] | RnaOwner, /) -> TypeIs[type[RnaOwner]]:
     """Distinguishes a static RNA class from a live struct or collection."""
     return isinstance(root, type)
 

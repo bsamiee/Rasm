@@ -47,7 +47,7 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_foaming {
         const auto strayed = [&](const uint stream) { return undulation(face, float3(0.5F * width), branch(largest.seed, stream)) * (0.5F * irregularity * width); };
         const Surface_location at = irregularity > 0.0F ? face.moved(float3(1.0F, 0.0F, 0.0F), strayed(1U)).moved(float3(0.0F, 1.0F, 0.0F), strayed(2U)) : face;
         const auto open = [&](const Surface_location place) -> Dual<2> {
-            const Dual<2> below = max(cut - place.along(axes * float3(0.0F, 0.0F, 1.0F)), 0.0F);
+            const Dual<2> below = max(cut - place.along(float3(0.0F, 0.0F, 1.0F)) + face.point.z, 0.0F);
             return 1.0F - (skin > 0.0F ? exp(below * (-1.0F / skin)) : Dual<2>(1.0F)) * closing;
         };
         const Dual<2> sunk = fold(Steps<field_rows_limit>(cells.count), Dual<2>(), [&](const uint index, const Dual<2> before) {

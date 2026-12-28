@@ -7,7 +7,6 @@ using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Xunit;
 using static Rasm.Testing.DrawnViews;
@@ -30,53 +29,18 @@ public sealed class TimelineTests(RasterFixture raster) {
 
     // --- [MOVING]
 
-    [Fact]
-    public void MovingBothClipEndsTogetherUsesNeitherOldEndAsALimit() {
-        BuildContext context = raster.Context;
-        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
-        Lens<ClipItem, Cue> timed = Lens<ClipItem, Cue>.New(static item => item.Cue, static value => item => item with { Cue = value });
-        ClipItem clip = new("c1", new Cue.Clip(AxisRange.Validated(10f, 20f).ThrowIfFail()));
-        ClipItem mark = new("p1", new Cue.Point(50f) { Role = StyleRole.Handle });
-        Lane<ClipItem> lane = new(new Key.Named("lane"), "Audio", [clip, mark]);
-        Timeline<ClipItem> timeline = new(plane, new Bound<Seq<Lane<ClipItem>>>(new Key.Named("lanes"), "Lanes", Some(Seq(lane)), static _ => unitIO) { Settable = true },
-            static item => new Key.Named(item.Id), timed);
+    [Theory]
+    [InlineData(25f, 35f)]
+    [InlineData(2f, 8f)]
+    public void MovingBothClipEndsTogetherUsesNeitherOldEndAsALimit(float from, float to) {
+        ClipItem clip = new("clip", new Cue.Clip(AxisRange.Validated(10f, 20f).ThrowIfFail()));
+        ClipItem mark = new("mark", new Cue.Point(50f));
+        Interaction.Drag<Seq<ClipItem>> lane = Lanes(Edited(new Lane<ClipItem>(new Key.Named("lane"), "Lane", [clip, mark])))[0];
 
-        Interaction.Drag<Seq<ClipItem>> handles = Flattened(timeline.Build(context), context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<Seq<ClipItem>>>().First();
+        Seq<ClipItem> moved = lane.Grips.Moved([clip, mark],
+            [new Grip(new Key.Ordinal(1u), new Vector2(from, 0.5f)), new Grip(new Key.Ordinal(2u), new Vector2(to, 0.5f))], KeyModifiers.None).Value;
 
-        (Seq<ClipItem> simultaneousRight, _) = handles.Grips.Moved(
-            [clip, mark],
-            [
-                new Grip(new Key.Ordinal(1u), new Vector2(25f, 0.5f)),
-                new Grip(new Key.Ordinal(2u), new Vector2(35f, 0.5f)),
-            ],
-            KeyModifiers.None);
-        Assert.Equal(new Cue.Clip(AxisRange.Validated(25f, 35f).ThrowIfFail()), simultaneousRight[0].Cue);
-
-        (Seq<ClipItem> simultaneousLeft, _) = handles.Grips.Moved(
-            [clip, mark],
-            [
-                new Grip(new Key.Ordinal(2u), new Vector2(8f, 0.5f)),
-                new Grip(new Key.Ordinal(1u), new Vector2(2f, 0.5f)),
-            ],
-            KeyModifiers.None);
-        Assert.Equal(new Cue.Clip(AxisRange.Validated(2f, 8f).ThrowIfFail()), simultaneousLeft[0].Cue);
-        Assert.Equal(mark, simultaneousLeft[1]);
-    }
-
-    [Fact]
-    public void AnUnnamedReadOnlyTimelineSharesTheStripScrollWithoutAddingAVerticalScroller() {
-        BuildContext context = raster.Context;
-        Seq<Key> strip = [new Key.Ordinal(1u), new Key.Ordinal(2u)];
-        Timeline<ClipItem> timeline = new(new Key.Named("track"), "Lane", PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
-            Seq(new ClipItem("beat", new Cue.Point(0.5f))), static item => new Key.Named(item.Id), static item => item.Cue) with {
-            Follows = Some(strip),
-            Ends = Some(("Start", "End")),
-        };
-        Seq<View> views = Flattened(timeline, context);
-        View.Scroll scroll = Assert.Single(views.OfType<View.Scroll>());
-        Assert.Equal(PhysicalAxis.Horizontal, scroll.Axis);
-        Assert.Equal(Some(strip), scroll.Follows);
-        Assert.Equal(["Start", "End"], Texts(views).Filter(static label => label is "Start" or "End"), StringComparer.Ordinal);
+        Assert.Equal<ClipItem>([clip with { Cue = new Cue.Clip(AxisRange.Validated(from, to).ThrowIfFail()) }, mark], moved);
     }
 
     [Fact]

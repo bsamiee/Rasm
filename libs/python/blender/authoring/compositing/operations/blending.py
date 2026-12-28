@@ -1,8 +1,10 @@
 """Mix a result back over the picture it started from, by a blend mode, an opacity and masks."""
 
+from collections.abc import Callable, Iterable
 from enum import Enum
 import functools
-from typing import Annotated, Final, TYPE_CHECKING
+from itertools import count
+from typing import Annotated, Final, Protocol, TYPE_CHECKING
 
 import bpy
 import msgspec
@@ -10,7 +12,6 @@ import psdtags
 import PyOpenColorIO
 
 from rasm.compositing.color.transforms import straight
-from rasm.compositing.keys import keyed
 from rasm.compositing.operations.masks import Mask, MaskSource
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.conditions import menu_switch, switch
@@ -39,6 +40,14 @@ MIX_RESULT: Final = Socket(key="result", kind=bpy.types.NodeSocketColor)
 MIX_WEIGHT: Final = msgspec.structs.replace(OPACITY, key="weight")
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Keyed(Protocol):
+    """Record that states its key, empty until it joins others."""
+
+    @property
+    def key(self) -> Identifier:
+        """Name of the record among its neighbors."""
 
 
 class MaskOperation(Enum):
@@ -92,6 +101,29 @@ class Blend(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def keyed[T: Keyed](items: Iterable[T], stem: Callable[[T], Identifier], /, *, taken: frozenset[Identifier] = frozenset()) -> tuple[T, ...]:
+    """Gives each item without a key the first free one, as `mask_2`.
+
+    Returns:
+        The items in order, the others under the keys they had.
+
+    Raises:
+        ValueError: Two items state one key, or an item states one of `taken`.
+    """
+    held = tuple(items)
+    stated = tuple(item.key for item in held if item.key)
+    used = {*taken, *stated}
+    if len(used) < len(taken) + len(stated):
+        raise ValueError(f"Two items share a key: {', '.join(stated)}")
+
+    def fresh(name: Identifier) -> Identifier:
+        key = next(key for number in count(1) if (key := f"{name}_{number}") not in used)
+        used.add(key)
+        return key
+
+    return tuple(item if item.key else msgspec.structs.replace(item, key=fresh(stem(item))) for item in held)
+
+
 def started(cover: Expr, operation: Input[MaskOperation], /) -> Expr:
     """Coverage the first mask leaves, one that takes away starting from the whole picture."""
     return menu_switch(operation, {MaskOperation.ADD: cover, MaskOperation.SUBTRACT: math("SUBTRACT", 1.0, cover), MaskOperation.MULTIPLY: cover})
@@ -142,4 +174,4 @@ def mixback() -> Outcome[NodeGroup]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Blend", "BlendMask", "MaskOperation", "mixed_back", "photoshop"]
+__all__ = ["Blend", "BlendMask", "MaskOperation"]

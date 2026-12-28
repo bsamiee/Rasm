@@ -145,4 +145,4 @@ def drawn(case: Basis, point: Expr, time: Input[float], offset: Expr, loss: Inpu
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Perlin", "TextureBasis", "TextureKind", "Voronoi", "drawn"]
+__all__ = ["Perlin", "TextureBasis", "TextureKind"]

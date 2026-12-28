@@ -10,7 +10,6 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>

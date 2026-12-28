@@ -80,8 +80,7 @@ def unlink_light(light: bpy.types.Object, link: Descriptor, owner: bpy.types.Obj
     """Lets a light reach everything again where the owner's collection limits it. A collection a person chose stays."""
     slot = light.light_linking
     mine = struct_at(slot, link.path, bpy.types.Collection).bind(lambda held: LINK_SETS[link].tag(namespace, held)).filter(lambda tag: tag.source == owner)
-    with ExitStack() as rollback:
-        return commit(write(slot, {link.prop.identifier: None} if mine.is_some() else {}, scope=rollback).map(lambda _: None), rollback, scope)
+    return write(slot, {link.prop.identifier: None} if mine.is_some() else {}, scope=scope).map(lambda _: None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

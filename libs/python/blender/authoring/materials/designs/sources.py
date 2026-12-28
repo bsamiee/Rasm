@@ -23,8 +23,7 @@ from rasm.image_data.images import read_image
 from rasm.image_data.pixels import write_pixels
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.evaluation import attach_modifier
-from rasm.nodes.geometry.meshes import join_geometry
-from rasm.nodes.geometry.queries import object_info, transform_geometry
+from rasm.nodes.geometry.meshes import transform_geometry
 from rasm.nodes.groups.functions import node_group
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.names import label
@@ -117,10 +116,10 @@ def open_picture(path: str, plane: Plane | None, folder: Path, name: str, scope:
 @node_group(bpy.types.GeometryNodeTree)
 def _strokes(source: Annotated[Expr, bpy.types.NodeSocketObject]) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
     """Every curve and Grease Pencil stroke of an object as the points Blender draws it through, in the world."""
-    drawn, shape = object_info(source), bpy.types.NodeSocketGeometry
+    drawn, shape = Expr.of(bpy.types.GeometryNodeObjectInfo, source, socket="Geometry"), bpy.types.NodeSocketGeometry
     whole = transform_geometry(Expr.of(bpy.types.GeometryNodeRealizeInstances, drawn, socket_type=shape), drawn.at("Transform", bpy.types.NodeSocketMatrix))
     inked = Expr(kind=bpy.types.GeometryNodeGreasePencilToCurves, inputs=(("Grease Pencil", whole), ("Layers as Instances", False)), socket="Curves", socket_type=shape)
-    return Expr(kind=bpy.types.GeometryNodeResampleCurve, inputs=(("Curve", join_geometry(whole, inked)), ("Mode", "Evaluated")), socket="Curve", socket_type=shape)
+    return Expr(kind=bpy.types.GeometryNodeResampleCurve, inputs=(("Curve", Expr.of(bpy.types.GeometryNodeJoinGeometry, (whole, inked))), ("Mode", "Evaluated")), socket="Curve", socket_type=shape)
 
 
 def read_strokes(source: bpy.types.Object, receiver: Receiver, namespace: str, /, *, relative: bool) -> Outcome[tuple[Mapping[str, object], ...]]:

@@ -144,4 +144,4 @@ def _followed(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneCom
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["entering_space", "output_origin"]
+__all__ = ["entering_space", "origin_space", "output_origin"]

@@ -17,9 +17,8 @@ from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.evaluation.geometry import attribute_values, evaluated_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.image_data.pixels import read_pixels
-from rasm.materials.baking.cycles import bake_maps
+from rasm.materials.baking.cycles import Bake, bake_maps
 from rasm.materials.baking.nodes import node_losses, node_surface
-from rasm.materials.baking.passes import Bake
 from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject
 from rasm.materials.baking.surfaces import install_maps
 from rasm.materials.surfaces.fields import SurfaceFields
@@ -358,7 +357,7 @@ def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(add
     tree = settled(tree_of(settled(install_surface(material, cut(_Cut(depth=depth)), addon.manifest.id))))
     group = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup))
     keys = settled(KeyedTree.used_by(group, addon.manifest.id))
-    settled(keys.interface_socket("height", side="OUTPUT")).name = "Wear"
+    keys.resolved["OUTPUT", "height"].name = "Wear"
     maps = settled(run_steps(bake_maps(bpy.context, receiver, {"height": Bake(image=(26, 13))}, uv_map=uv.name, namespace=addon.manifest.id, groups={material: group})))
     numpy.testing.assert_allclose(settled(read_pixels(maps["height"]))[..., :3], depth)
 

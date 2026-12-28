@@ -31,8 +31,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
-from rasm.lights.emitters import emitters, emitting, objects_in, strengths
-from rasm.lights.photometry import TEMPERATURE
+from rasm.lights.emitters import emitters, emitting, objects_in, strengths, TEMPERATURE
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.transactions import commit
 
@@ -77,13 +76,8 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
     def panel(self) -> Panel:
         """Emitter list, controls of the active light, and operator buttons."""
 
-        def light(kind: type[bpy.types.Light], _addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Light]:
-            return (
-                context_member(context, bpy.types.ViewLayer)
-                .to_option()
-                .bind(lambda layer: option.of_optional(layer.objects.active))
-                .bind(lambda item: option.of_optional(try_downcast(kind, item.data)))
-            )
+        def light(kind: type[bpy.types.Light], addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Light]:
+            return active_item(addon, context).bind(lambda item: option.of_optional(try_downcast(kind, item.data)))
 
         return Panel(
             key="light_list",
@@ -132,6 +126,11 @@ def _shown(addon: Addon, items: "bpy.types.bpy_prop_collection[bpy.types.Object]
     items.foreach_get("session_uid", uids)
     shown: list[bool] = numpy.isin(uids, tuple(found[scene_uid])).tolist()
     return shown
+
+
+def active_item(_addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Object]:
+    """Returns the active object, the light a panel shows."""
+    return context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active))
 
 
 def select_only(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types.ViewLayer) -> Outcome[None]:

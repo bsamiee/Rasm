@@ -26,7 +26,7 @@ def patterned(material: bpy.types.Material) -> None:
     noise.inputs["Scale"].default_value, noise.inputs["Detail"].default_value = 7.0, 3.0
     ramp.color_ramp.elements[0].color = (0.1, 0.2, 0.4, 1.0)
     shader.inputs["Metallic"].default_value, shader.inputs["Anisotropic"].default_value = 1.0, 0.5
-    relief.inputs["Distance"].default_value = 0.01
+    shader.inputs["Transmission Weight"].default_value, relief.inputs["Distance"].default_value = 0.5, 0.01
     for source, target in (
         (place.outputs["Object"], noise.inputs["Vector"]),
         (noise.outputs[0], ramp.inputs[0]),
@@ -50,6 +50,7 @@ def described(material: bpy.types.Material) -> dict[str, object]:
         "detail": round(noise.inputs["Detail"].default_value, 4),
         "color": tuple(round(lane, 4) for lane in ramp.color_ramp.elements[0].color),
         "metallic": round(shader.inputs["Metallic"].default_value, 4),
+        "transmission": round(shader.inputs["Transmission Weight"].default_value, 4),
         "anisotropic": round(shader.inputs["Anisotropic"].default_value, 4),
         "distance": round(relief.inputs["Distance"].default_value, 4),
         "linked": {socket.name for socket in shader.inputs if socket.is_linked} - {"Tangent"},

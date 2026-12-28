@@ -15,9 +15,8 @@ lazy from fontTools.pens.basePen import AbstractPen
 lazy from fontTools.pens.filterPen import DecomposingFilterPen
 lazy from fontTools.unicodedata import script
 
-from rasm.fonts.compiled import FontInfo
 from rasm.fonts.faces import Face, OrnamentFace
-from rasm.fonts.metrics import VerticalMetrics
+from rasm.fonts.opentype import FontInfo, OpenTypeFont, VerticalMetrics
 from rasm.fonts.sources.lookups import Lookup
 from rasm.fonts.sources.names import Form, GlyphName
 from rasm.fonts.sources.outlines import Box, Outline
@@ -141,9 +140,10 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Editable font: the face it is drawn to, its units per em, glyphs in glyph order, name records, metrics and lookups."""
+    """Editable font: the face it is drawn to, the font it was imported from, its units per em, glyphs in glyph order, name records, metrics and lookups."""
 
     face: Face | OrnamentFace
+    original: OpenTypeFont
     upem: int
     glyphs: tuple[Glyph, ...]
     info: FontInfo
@@ -192,11 +192,6 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def replaced(self, *glyphs: Glyph) -> Source:
         """Returns the source with each glyph replacing the one of its name, or appended where no glyph holds it."""
         return copy.replace(self, glyphs=tuple((self.named | {glyph.name.text: glyph for glyph in glyphs}).values()))
-
-    def without(self, *names: str) -> Source:
-        """Returns the source without the glyphs of some names."""
-        removed = frozenset(names)
-        return copy.replace(self, glyphs=tuple(glyph for glyph in self.glyphs if glyph.name.text not in removed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

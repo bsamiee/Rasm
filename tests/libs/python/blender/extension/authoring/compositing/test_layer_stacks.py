@@ -5,20 +5,28 @@ from typing import Annotated
 import bpy
 import pytest
 
+from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
+from rasm.compositing.color.grading import Gain, LiftGammaGain, Linear, Strength
 from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
+from rasm.compositing.effects.color.posterize import gradient_map, GradientMap
+from rasm.compositing.effects.color.primary import primary_grade, PrimaryGrade
 from rasm.compositing.effects.declaration import CompositorEffect, Entry, PassThrough
 from rasm.compositing.effects.entries import Toward
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.blending import Blend, BlendMask, MaskOperation
 from rasm.compositing.operations.masks import MaskShape, TrackMatte
+from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, RenderPass, StackLayer, StackPlace
+from rasm.compositing.stacks.looks import Look
 from rasm.compositing.stacks.recombination import LightGroup, LightGroups
 from rasm.compositing.stacks.store import SceneStacks
+from rasm.compositing.strips import StripEffects
 from rasm.datablocks.animation.curves import numeric_value, sample
 from rasm.datablocks.rna.values import parse_length
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.sockets import Fixed
+from rasm.nodes.settings.curves import ColorRamp, ColorStop
 from rasm.records.faults import Reason
 from rasm.render.compositor_effects import Enabled
 from rasm.testing.outcomes import refused, settled
@@ -57,7 +65,7 @@ TAIL = CompositorEffect(_Tail, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"
 CATALOG = EffectCatalog(phases=(Phase(key="first", members=(GLARE,)), Phase(key="rivals", members=(RIVALS,)), Phase(key="last", members=(TAIL,))))
 
 
-def _order(effects: SceneEffects) -> list[str]:
+def _order(effects: SceneEffects | StripEffects) -> list[str]:
     return [held.effect.kind for held in effects.entries()]
 
 
@@ -99,6 +107,19 @@ def test_effects_run_in_order_and_hold_scene_settings_until_the_last_one_goes(sc
     assert scene.render.film_transparent is True
     settled(effects.remove(second.owner.name))
     assert scene.render.film_transparent is False
+
+
+def test_a_rival_on_a_strip_leaves_its_place_and_blend_to_the_one_that_replaces_it(scene: bpy.types.Scene) -> None:
+    """Swap one effect of a strip for its rival, between two others."""
+    editor = scene.sequence_editor_create()
+    strip = editor.strips.new_effect("Plate", "COLOR", 1, 1, length=24)
+    effects = StripEffects(strip, CATALOG, STUDIO)
+    for record in (_Tail(), _RivalA(), _Glare()):
+        settled(effects.place(Entry(record, blend=Blend(opacity=0.5))))
+    assert _order(effects) == ["glare", "rival_a", "tail"]
+    replaced = settled(effects.place(Entry(_RivalB())))
+    assert _order(effects) == ["glare", "rival_b", "tail"]
+    assert settled(replaced.read()).blend == Blend(opacity=0.5)
 
 
 def test_a_key_stays_with_its_layer_effect_and_mask_through_every_edit() -> None:
@@ -208,3 +229,31 @@ def test_recipes_change_what_they_name_and_leave_what_is_locked(scene: bpy.types
     assert result[glare.name] == held[glare.name]
     assert (result[rival.name].record, result[rival.name].enables) == (_RivalA(gain=4.0), frozenset({Enabled.PREVIEW}))
     assert scene.compositor_effects.active == glare
+
+
+def test_a_change_of_working_space_converts_light_and_keeps_amounts_and_display_colors(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
+    """Change the space of a reopened file whose effect and layer hold a drawn ramp, a gain on scene light and the same gain on log values."""
+    catalog = EffectCatalog(phases=(Phase(key="grade", members=(primary_grade,)), Phase(key="finish", members=(gradient_map,))))
+    commands, wheel = EffectCommands(catalog=catalog), (1.1, 1.0, 0.9)
+    addon = registered((commands,))
+    drawn = ColorRamp(stops=(ColorStop(position=0.0, color=(0.25, 0.0, 0.0)), ColorStop(position=1.0, color=(1.0, 0.75, 0.5))))
+    grade = PrimaryGrade(linear=Linear(gain=Gain(color=wheel)), lift_gamma_gain=LiftGammaGain(gain=Strength(color=wheel)))
+    placed = commands.on(addon, scene)
+    settled(placed.place(Entry(grade)))
+    settled(settled(placed.place(Entry(GradientMap()))).enter({"gradient": drawn}))
+    settled(SceneStacks(placed).add(LayerStack((StackLayer("Print", Adjustment(), (Entry(grade), Entry(GradientMap(gradient=drawn)))),))))
+
+    found = blend_file.reload()
+    effects = commands.on(addon, found)
+    stack = settled(SceneStacks(effects).find())
+    saved = Look.of(settled(stack.read()))
+    assert bpy.ops.wm.set_working_color_space(working_space="ACEScg") == {"FINISHED"}
+    found.update_tag()
+    found.view_layers[0].update()
+
+    layered = settled(stack.read())
+    for graded, mapped in (tuple(entry.record for entry in settled(effects.read()).values()), tuple(entry.record for entry in layered.layers[0].effects)):
+        assert graded.linear.gain.color == pytest.approx((1.0566, 1.0057, 0.9151), abs=1e-3)
+        assert graded.lift_gamma_gain.gain.color == pytest.approx(wheel)
+        assert mapped == GradientMap(gradient=drawn)
+    assert settled(saved.matches(layered))

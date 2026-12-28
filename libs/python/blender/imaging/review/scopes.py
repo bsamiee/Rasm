@@ -1,150 +1,102 @@
-"""Scopes of the picture an editor shows: histogram, vectorscope and chromaticity, counted off-draw and cached."""
+"""Scopes of the picture an editor shows: histogram, vectorscope and chromaticity, counted between draws."""
 
-from collections.abc import Callable, Generator
-from contextlib import contextmanager, nullcontext
+from collections.abc import Callable, Mapping
 from enum import auto, Enum
 from functools import cached_property, partial
-from itertools import chain
 import math
 from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Option, snd, Some
-from expression.collections import seq
+from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.drawing.overlays import Overlay, RedrawSignal
+from rasm.addons.drawing.overlays import Overlay
 from rasm.addons.drawing.plots import GridLines, Plot, PlotLabel
 from rasm.addons.drawing.shaders import Geometry
-from rasm.addons.lifecycle.callbacks import Subscription
-from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.addons.screens.image_editor import image_editors, image_shown
 from rasm.addons.theme import Color
 from rasm.datablocks.rna.conditions import Condition
+from rasm.datablocks.rna.structs import context_member
 from rasm.image_data.color import display_view
 from rasm.rasters.analysis.scopes import Chromaticity, density_trace, StopHistogram, Vectorscope
 from rasm.rasters.color.colorimetry import diagram_extent, spectral_locus
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
-from rasm.records.faults import accumulated, Outcome
-from rasm.render.capture.slots import shown_slot, slots_of
-from rasm.render.previews.cache import PreviewCache, scheduled, visible_editors
-from rasm.render.previews.fingerprints import PreviewState, REVISIONS
-from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewQueue
+from rasm.records.faults import combined, Outcome
+from rasm.render.previews.feeds import PictureFeed
+from rasm.review.frames import Frame, Frames, FrameSource, Place
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type ScopeSample = tuple[NDArray[numpy.float32], Option[NDArray[numpy.float32]], str]
-
 
 class ScopeKind(Enum):
-    """Cached off-draw scope family."""
+    """Scope of a picture."""
 
     STOP_HISTOGRAM = auto()
     VECTORSCOPE = auto()
     CHROMATICITY = auto()
 
 
-class ScopeRequest(msgspec.Struct, frozen=True, kw_only=True):
-    """What a scope charts: the state of the scene and what its editor shows."""
-
-    fingerprint: PreviewState
-    view: tuple[int, str | None, str, str, int | None]
-
-
 class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False):
-    """Displays a cached scope for the currently selected native image source, `units` button heights wide."""
+    """Draws one scope of the picture an Image Editor shows, `units` button heights wide, on the screens that have it on."""
 
     kind: ScopeKind
-    source: Callable[[Addon, bpy.types.Scene], Outcome[Option[ScopeSample]]]
+    frames: Frames
     enabled: Callable[[Addon, bpy.types.Screen], Outcome[bool]] = lambda _addon, _screen: Ok(True)
-    shown: Condition = msgspec.field(default_factory=lambda: image_shown("RENDER_RESULT"))
+    shown: Condition = msgspec.field(default_factory=lambda: image_shown("RENDER_RESULT", "IMAGE"))
     units: float = 10.0
     anchor: float = 0.0
 
     @cached_property
-    def _charts(self) -> Resource[PreviewCache[AreaRef, ScopeRequest, Plot]]:
-        """Holds published charts for the visible editors of this scope."""
-        return Resource(made=lambda _addon: nullcontext(PreviewCache()))
+    def charts(self) -> PictureFeed[Place, tuple[FrameSource, DisplayView | None], Plot]:
+        """Charts by the picture on screen, the last few kept for looking back at one."""
+        return PictureFeed(wanted=self.requests, make=self.plot, limit=16, follows=(self.frames.pictures.changed,))
+
+    def requests(self, addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[Place, tuple[FrameSource, DisplayView | None]]]:
+        """Asks for a chart of each picture on a screen that has the scope on. The chromaticity diagram shows the display's gamut as well."""
+
+        def asked(editor: bpy.types.Context, source: FrameSource) -> Outcome[Option[tuple[FrameSource, DisplayView | None]]]:
+            on = context_member(editor, bpy.types.Screen).bind(partial(self.enabled, addon))
+            view = context_member(editor, bpy.types.Scene).map(lambda scene: display_view(scene, adjusted=False) if self.kind is ScopeKind.CHROMATICITY else None)
+            return combined(on, view).map(lambda held, display: Some((source, display)) if held else NOTHING)
+
+        return self.frames.each(addon, context, asked)
+
+    def plot(self, addon: Addon, _place: Place, request: tuple[FrameSource, DisplayView | None]) -> Outcome[Plot]:
+        """Counts the pixels of a frame."""
+        source, view = request
+
+        def counted(frame: Frame) -> Outcome[Plot]:
+            match self.kind, view:
+                case ScopeKind.STOP_HISTOGRAM, _:
+                    first, second = (frame.linear, NOTHING) if frame.before is None else (frame.before, Some(frame.linear))
+                    return stop_histogram_scope(frame.config, first, working=frame.working, graded=second, units=self.units, anchor=self.anchor)
+                case ScopeKind.CHROMATICITY, DisplayView() as display:
+                    return chromaticity_scope(frame.config, frame.linear, display, working=frame.working, units=self.units, anchor=self.anchor)
+                case _:
+                    return vectorscope_scope(frame.config, frame.linear, working=frame.working, units=self.units, anchor=self.anchor)
+
+        return self.frames.read(addon, source).bind(counted)
 
     def chart(self, addon: Addon) -> Outcome[Option[Plot]]:
-        """Reads the chart for the slot and source selected in the drawing editor."""
-        context = bpy.context
-        match context.window, context.area, context.scene, context.space_data:
-            case bpy.types.Window() as window, bpy.types.Area() as area, bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as editor:
-                effective, _, view = displayed(scene, editor)
-                revision = REVISIONS[addon].revision(effective)
-                return self.enabled(addon, window.screen).map(
-                    lambda on: AreaRef.of(window, area).filter(lambda _: on).bind(self._charts[addon].shown).filter(lambda row: (row[0].fingerprint.revision, row[0].view) == (revision, view)).map(snd)
-                )
-            case _:
-                return Ok(NOTHING)
+        """Returns the chart of the picture the drawing editor shows, once it is ready."""
+        place = self.frames.place(addon, bpy.context)
+        found = place.bind(partial(self.charts.shown, addon)).bind(lambda made: made.to_option())
+        return context_member(bpy.context, bpy.types.Screen).bind(partial(self.enabled, addon)).map(lambda on: found if on else NOTHING)
 
-    def fed(self, signal: RedrawSignal, editors: AreaQuery, addon: Addon, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
-        """Queues missing charts for each visible editor and exact native source."""
-        latest = self._charts[addon]
+    @property
+    def prerequisites(self) -> Declarations:
+        """The frames and the charts of them."""
+        return self.frames, self.charts
 
-        def queued(ref: AreaRef, scene: bpy.types.Scene, editor: bpy.types.SpaceImageEditor) -> Outcome[tuple[PreviewJob, ...]]:
-            effective, slot, view = displayed(scene, editor)
-            request = ScopeRequest(fingerprint=REVISIONS[addon].fingerprint(effective, slot=slot), view=view)
-            return scheduled(latest, signal, ref, request, partial(self._evaluated, signal, addon, ref, request))
-
-        def prepared(visible: tuple[EditorArea, ...]) -> Outcome[tuple[PreviewJob, ...]]:
-            wanted = {ref: (at.window.scene, space) for at in visible for space in (at.area.spaces.active,) if isinstance(space, bpy.types.SpaceImageEditor) for ref in at.ref.to_list()}
-            seq.iter(latest.held.__delitem__)(latest.held.keys() - wanted.keys())
-            return accumulated(queued(ref, *source) for ref, source in wanted.items()).map(lambda batches: tuple(chain.from_iterable(batches)))
-
-        return visible_editors(context, editors, partial(self.enabled, addon)).bind(prepared)
-
-    def _evaluated(self, signal: RedrawSignal, addon: Addon, ref: AreaRef, request: ScopeRequest, token: object) -> Outcome[None]:
-        """Samples inside the editor that requested the chart."""
-
-        def built(scene: bpy.types.Scene, sample: ScopeSample) -> Outcome[Plot]:
-            ungraded, graded, working = sample
-            config = PyOpenColorIO.GetCurrentConfig()
-            pixels = graded.default_value(ungraded)
-            match self.kind:
-                case ScopeKind.STOP_HISTOGRAM:
-                    return stop_histogram_scope(config, ungraded, working=working, graded=graded, units=self.units, anchor=self.anchor)
-                case ScopeKind.VECTORSCOPE:
-                    return vectorscope_scope(config, pixels, working=working, units=self.units, anchor=self.anchor)
-                case ScopeKind.CHROMATICITY:
-                    return chromaticity_scope(config, pixels, display_view(scene), working=working, units=self.units, anchor=self.anchor)
-
-        def in_region(scene: bpy.types.Scene, at: EditorArea) -> Outcome[None]:
-            def publish(sample: ScopeSample) -> Outcome[None]:
-                return built(scene, sample).bind(lambda chart: signal.fired(changed=self._charts[addon].published(ref, token, chart)))
-
-            with at.override:
-                return self.source(addon, scene).bind(lambda found: found.map(publish).default_value(Ok(None)))
-
-        match ref.resolve():
-            case Some(EditorArea(area=bpy.types.Area(spaces=spaces)) as at) if isinstance(editor := spaces.active, bpy.types.SpaceImageEditor):
-                scene, _, view = displayed(at.window.scene, editor)
-                return at.within().bind(partial(in_region, scene)) if view == request.view else Ok(None)
-            case _:
-                return Ok(None)
-
-    @contextmanager
-    def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
-        """Holds scope cache, event-driven feed, and cached `POST_PIXEL` chart overlay."""
-        signal = RedrawSignal()
-        overlay = Overlay(area=image_editors(self.shown), read=lambda _metrics: self.chart(addon), draw=Plot.drawn, triggers=(signal,))
-        feed = partial(self.fed, signal, overlay.area)
-
-        def changed() -> Outcome[None]:
-            PreviewQueue.invalidate(addon, feed=feed)
-            return signal.fired()
-
-        with PreviewCache.invalidating(addon, self._charts, lambda req, scene: req.fingerprint.scene_uid == scene.session_uid, signal.fired) as lifecycle:
-            editor = bpy.types.SpaceImageEditor
-            yield Ok((*lifecycle, PreviewFeed(feed=feed), overlay, Subscription(editor, ("image", "render_slot", "render_stage", "render_display_compositor"), changed)))
+    def declarations(self, addon: Addon) -> Declarations:
+        """Returns the drawing of the chart."""
+        return (Overlay(area=image_editors(self.shown), read=lambda _metrics: self.chart(addon), draw=Plot.drawn, triggers=(self.charts.changed(addon),)),)
 
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -152,15 +104,6 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 _MAJOR: Final[Color] = (1.0, 1.0, 1.0, 0.5)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def displayed(scene: bpy.types.Scene, editor: bpy.types.SpaceImageEditor) -> tuple[bpy.types.Scene, int | None, tuple[int, str | None, str, str, int | None]]:
-    """Reads the native scene, slot, and display selection made in an editor."""
-    effective = (editor.render_scene or scene) if editor.is_render_viewer else scene
-    slot = shown_slot(effective, editor).map(lambda shown: shown[1]).to_optional()
-    index = None if slot is None else slots_of(effective).index(slot)
-    image = editor.image
-    return effective, index, (effective.session_uid, None if slot is None else slot.name, editor.render_stage, editor.render_display_compositor, image.session_uid if image is not None else None)
 
 
 # --- [PIXELS]
@@ -337,4 +280,4 @@ def vectorscope_plot(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ScopeKind", "ScopeOverlay", "ScopeSample", "chromaticity_scope", "stop_histogram_plot", "stop_histogram_scope", "vectorscope_plot", "vectorscope_scope"]
+__all__ = ["ScopeKind", "ScopeOverlay", "chromaticity_scope", "stop_histogram_plot", "stop_histogram_scope", "vectorscope_plot", "vectorscope_scope"]

@@ -1,22 +1,47 @@
 """A finish kept outside a scene, with the working space its colors were picked in."""
 
+from contextlib import ExitStack
 from functools import partial
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import GenericAlias
-from typing import final, Self
+from typing import Final, final, Self
 
 import bpy
+from expression import Error, Ok
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
+import OpenImageIO
 import PyOpenColorIO
 
 from rasm.compositing.color.working_space import converted
-from rasm.compositing.effects.catalog import EffectCatalog
+from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import Entry
 from rasm.compositing.operations.blending import Blend
-from rasm.compositing.stacks.layers import LayerStack, StackLayer
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.compositing.preparation.render import StagedRender
+from rasm.compositing.stacks.layers import Adjustment, IMAGE_OUTPUT, LayerStack, RenderPass, StackLayer
+from rasm.compositing.stacks.store import SceneStacks
+from rasm.datablocks.ids.blocks import remove_ids
+from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import write
+from rasm.rasters.color.processors import space_processor
+from rasm.rasters.files.buffers import pixels
+from rasm.rasters.files.images import ImageFile
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.transactions import unwrap
+from rasm.render.capture.color_origins import origin_space, output_origin
 from rasm.render.compositor_effects import Enabled
+from rasm.render.execution.render import RenderCall
+from rasm.render.execution.replay import COLOR_PASS, LayerPasses, Tile
+from rasm.render.formats import OutputFormat
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+PICTURE: Final = "Picture"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -54,12 +79,96 @@ class Look[T: LayerStack | StackLayer | Entry](msgspec.Struct, frozen=True, kw_o
         """Returns the finish with its colors in the working space of the open file."""
         return converted(self.content, self.working_space, bpy.data.colorspace.working_space_interop_id, PyOpenColorIO.GetCurrentConfig())
 
+    def graded(self, image: ImageFile, catalog: EffectCatalog, /, *, namespace: str, frame: int = 1) -> Outcome[ImageFile]:
+        """Puts the look on a finished picture, in a scene of its own that is gone afterwards.
+
+        Layers that read view layers all read the picture. A stack without any works on the picture beneath it.
+
+        Args:
+            image: Picture with its colorspace.
+            catalog: Catalog the effects of the look are from.
+            namespace: Owner of the groups built for it.
+            frame: Frame of effects that move, such as grain.
+
+        Returns:
+            The picture at its size, in the colorspace the look leaves it in, or the faults of a colorspace, an effect or the render, and of each layer and
+            effect that reads what a finished picture lacks, as depth.
+        """
+        config = PyOpenColorIO.GetCurrentConfig()
+        linear = space_processor(config, image.colorspace, PyOpenColorIO.ROLE_SCENE_LINEAR)
+        return combined(self.converted().bind(_pictorial), linear).bind(partial(_graded, image, catalog, config, namespace, frame))
+
     def matches(self, content: T, /) -> Outcome[bool]:
         """Whether a finish read from the open file holds the values of the look, in the single precision Blender stores them with."""
         return self.converted().map(lambda own: _stored(own) == _stored(content))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _pictorial(content: LayerStack | StackLayer | Entry, /) -> Outcome[LayerStack | Entry]:
+    """Returns a finish as a picture alone can show it, or a fault for each layer and effect that reads more of a render."""
+    layers = () if isinstance(content, Entry) else content.layers if isinstance(content, LayerStack) else (content,)
+    entries = (content,) if isinstance(content, Entry) else tuple(entry for layer in layers for entry in layer.effects)
+    pictures = tuple(layer for layer in layers if isinstance(layer.source, RenderPass) and layer.source.output == IMAGE_OUTPUT)
+    refused = partial(Fault.of, Reason.OUTSIDE, "A finished picture")
+    others = (layer for layer in layers if layer not in pictures and not isinstance(layer.source, Adjustment))
+    reading = (entry for entry in entries if (request := entry.record.requested) is not None and (request.passes or request.engines))
+    faults = (
+        *(Error(refused(layer.name, member="layers that read the picture of a view layer")) for layer in others),
+        *(Error(refused(type(entry.record), member="effects that read no render pass")) for entry in reading),
+    )
+    beneath = () if pictures else (StackLayer(PICTURE, RenderPass(layer=PICTURE)),)
+    return accumulated(faults).map(lambda _: content if isinstance(content, Entry) else LayerStack((*beneath, *layers)))
+
+
+def _graded(
+    image: ImageFile, catalog: EffectCatalog, config: PyOpenColorIO.Config, namespace: str, frame: int, content: LayerStack | Entry, linear: PyOpenColorIO.CPUProcessor, /
+) -> Outcome[ImageFile]:
+    """Renders a scene whose view layers answer with the picture, under the finish, and reads what it wrote."""
+    height, width = image.pixels.shape[:2]
+    aspect = image.header.get_float_attribute("PixelAspectRatio", 1.0)
+    tile = Tile(planes=((COLOR_PASS, image.transformed(linear, PyOpenColorIO.ROLE_SCENE_LINEAR).rgba()),))
+    sources = () if isinstance(content, Entry) else tuple(layer.source.layer for layer in content.layers if isinstance(layer.source, RenderPass))
+    names = tuple(dict.fromkeys(sources or (PICTURE,)))
+    passes = dict.fromkeys(names, LayerPasses(passes=(COLOR_PASS,), tiles=lambda _: (Ok(tile),)))
+    before = frozenset(block.session_uid for block in bpy.data.all_ids)
+
+    with ExitStack() as scope, TemporaryDirectory(dir=bpy.app.tempdir) as folder:
+        scope.callback(lambda: unwrap(remove_ids(tuple(block for block in bpy.data.all_ids if block.session_uid not in before))))
+        target = Path(folder, "graded.exr")
+        scene, camera = bpy.data.scenes.new(PICTURE), bpy.data.objects.new(PICTURE, bpy.data.cameras.new(PICTURE))
+        scene.collection.objects.link(camera)
+        scene.view_layers[0].name = names[0]
+        seq.iter(scene.view_layers.new)(names[1:])
+        settings: dict[str, Value | BpyStruct] = {
+            "camera": camera,
+            "frame_current": frame,
+            "render.resolution_x": width,
+            "render.resolution_y": height,
+            "render.resolution_percentage": 100,
+            "render.pixel_aspect_x": max(1.0, aspect),
+            "render.pixel_aspect_y": max(1.0, 1.0 / aspect),
+            "render.use_sequencer": False,
+            "render.compositor_device": "CPU",
+            "render.compositor_precision": "FULL",
+            "render.use_file_extension": False,
+            "render.filepath": os.fsdecode(bpy.path.template_escape(str(target))),
+            **OutputFormat.lossless().members("render.image_settings"),
+        }
+
+        def placed() -> Outcome[object]:
+            effects = SceneEffects(scene, catalog, namespace)
+            return effects.place(msgspec.structs.replace(content, enables=frozenset(Enabled))) if isinstance(content, Entry) else SceneStacks(effects).add(content, files=False)
+
+        def read() -> Outcome[ImageFile]:
+            left = output_origin(config, (entry for entry in scene.compositor_effects if entry.enable_for_render)).bind(partial(origin_space, config))
+            space = left.to_result_with(partial(Fault.of, Reason.ABSENT, type(content), member="colorspace of its result"))
+            shown = slice(None) if image.alpha_channel is not None else slice(3)
+            return combined(space, pixels(OpenImageIO.ImageBuf(str(target)))).map(lambda name, values: msgspec.structs.replace(image, pixels=values[..., shown], colorspace=name))
+
+        call = RenderCall(write=True, passes=lambda _scene, _frame: Ok(passes))
+        return write(scene, settings).bind(lambda _: placed()).bind(lambda _: StagedRender(catalog=catalog).render(scene, call, namespace=namespace)).bind(lambda _: read())
 
 
 def _stored(content: LayerStack | StackLayer | Entry, /) -> object:

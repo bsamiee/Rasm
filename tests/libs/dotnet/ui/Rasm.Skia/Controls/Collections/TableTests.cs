@@ -3,13 +3,11 @@ using NodaTime;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
-using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
 using Xunit;
@@ -23,53 +21,30 @@ namespace Rasm.Skia.Tests.Controls.Collections;
 public sealed class TableTests(RasterFixture ui) {
     internal sealed record Sample(string Name, double Count, Option<LocalDate> Taken);
 
-    private sealed record TableRow(Key Key, string Name, string Group);
-
     private static CollectionView<T> Tabled<T>(Seq<T> rows, Func<T, Key> identity, params Seq<Column<T>> columns) where T : notnull
         => new(Bound.ReadOnly(Pane, "Rows", rows), Item.Of, identity) { Arrangement = new Arrangement.Table(), Columns = columns };
 
-    private static bool Shows(AccessibilityNode node, Key key)
-        => node.Key is Key.Path { Segments: var path }
-            && path.Last == Some(key) && !path.Init.Exists(segment => segment == key);
-
-    [Fact]
-    public void NumericCollationBreaksTiesWithinEachGroup() {
-        BuildContext context = ui.Context;
-        Key nameCol = new Key.Named("name");
-        Key groupCol = new Key.Named("group");
-        Seq<TableRow> items = [
-            new(new Key.Ordinal(0u), "item 10", "B"),
-            new(new Key.Ordinal(1u), "item 20", "A"),
-            new(new Key.Ordinal(2u), "item 2", "B"),
-        ];
-        Seq<Column<TableRow>> columns = [
-            new(nameCol, nameof(TableRow.Name)) { Text = Some<Func<TableRow, string>>(static row => row.Name) },
-            new(groupCol, nameof(TableRow.Group)) { Text = Some<Func<TableRow, string>>(static row => row.Group) },
-        ];
-        CollectionView<TableRow> table = Tabled<TableRow>(items, static row => row.Key, columns) with {
-            Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort",
-                Some(Seq((groupCol, ListSortDirection.Ascending), (nameCol, ListSortDirection.Ascending))), static _ => unitIO),
+    private Seq<string> Sorted(Seq<Sample> samples, params Seq<(Field<Sample> By, ListSortDirection Direction)> sorts) {
+        CollectionView<Sample> table = Tabled(samples, static sample => new Key.Named(sample.Name), sorts.Map(static sort => new Column<Sample>(sort.By))) with {
+            Sort = Bound.ReadOnly(new Key.Named("sort"), "Sort", sorts.Map(static sort => (Column: sort.By.Property.Key, sort.Direction))),
         };
-
-        Seq<View> drawn = Flattened(table.Build(context), context);
-        View.List body = Assert.Single(drawn.OfType<View.List>());
-        Assert.Equal<Key>([items[1].Key, items[2].Key, items[0].Key], body.Keys);
+        return Assert.Single(Flattened(table, ui.Context).OfType<View.List>()).Keys.Map(static key => key.Identifier);
     }
 
-    [Theory]
-    [InlineData(ListSortDirection.Ascending, "b,a,c", "a,b,c")]
-    [InlineData(ListSortDirection.Descending, "c,a,b", "b,a,c")]
-    public void AFieldColumnSortsByItsValueAndKeepsBlanksLast(ListSortDirection direction, string counts, string dates) {
-        Seq<Sample> samples = [new("a", 0.5d, new LocalDate(2025, 12, 3)), new("b", 0.25d, new LocalDate(2026, 2, 13)), new("c", 1200d, None)];
-        string Sorted<T>(Field<Sample, T> field) where T : notnull {
-            CollectionView<Sample> table = Tabled<Sample>(samples, static sample => new Key.Named(sample.Name), [new Column<Sample>(field)]) with {
-                Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort", Some(Seq((field.Property.Key, direction))), static _ => unitIO),
-            };
-            return string.Join(',', Assert.Single(Flattened(table, ui.Context).OfType<View.List>()).Keys.Map(static key => key.Identifier));
-        }
+    [Fact]
+    public void NamesSortByTheNumbersInThemWithinEachEqualCount()
+        => Assert.Equal(["item 20", "item 2", "item 10"], Sorted([new("item 10", 2d, None), new("item 20", 1d, None), new("item 2", 2d, None)],
+            (Row.Of(static (Sample sample) => sample.Count), ListSortDirection.Ascending), (Row.Of(static (Sample sample) => sample.Name), ListSortDirection.Ascending)),
+            StringComparer.Ordinal);
 
-        Assert.Equal(counts, Sorted(Row.Of(static (Sample sample) => sample.Count)));
-        Assert.Equal(dates, Sorted(Row.Of(static (Sample sample) => sample.Taken)));
+    [Theory]
+    [InlineData(ListSortDirection.Ascending, new[] { "b", "a", "c" }, new[] { "a", "b", "c" })]
+    [InlineData(ListSortDirection.Descending, new[] { "c", "a", "b" }, new[] { "b", "a", "c" })]
+    public void AFieldColumnSortsByItsValueAndKeepsBlanksLast(ListSortDirection direction, string[] counts, string[] dates) {
+        Seq<Sample> samples = [new("a", 0.5d, new LocalDate(2025, 12, 3)), new("b", 0.25d, new LocalDate(2026, 2, 13)), new("c", 1200d, None)];
+
+        Assert.Equal(counts, Sorted(samples, (Row.Of(static (Sample sample) => sample.Count), direction)), StringComparer.Ordinal);
+        Assert.Equal(dates, Sorted(samples, (Row.Of(static (Sample sample) => sample.Taken), direction)), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -133,23 +108,19 @@ public sealed class TableTests(RasterFixture ui) {
 
     [Fact]
     public void AThirdHeaderPressRemovesTheSort() {
-        Key colA = new Key.Named("a");
-        const string Title = "Alpha";
+        Key column = new Key.Named("name");
         Atom<Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>> sorts = Atom(Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>());
-        Func<View> draw = () => Tabled<TableRow>([new(new Key.Ordinal(0u), "one", "g")], static row => row.Key,
-            [new Column<TableRow>(colA, Title) { Width = new Sizing.Fixed(new StyleLength(120f)), Text = Some<Func<TableRow, string>>(static row => row.Name) }]) with {
+        Func<View> draw = () => Tabled<Key>([new Key.Named("brick")], identity, [new Column<Key>(column, "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) }]) with {
             Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort", Some(Latest(sorts, [])), Observe(sorts)) { Settable = true },
         };
-
         Mount mount = ui.Open(draw(), new SKSize(400f, 300f));
-        SKRect header = Assert.Single(mount.Accessibility[RasterFixture.Pane].Flattened, node => Shows(node, colA) && node.Properties.Label == Some(Title)).Frame;
+        SKRect header = Assert.Single(mount.Accessibility[Pane].Flattened, node => node.Path.Last == Some(column) && node.Properties.Label == Some("Name")).Frame;
         SKPoint center = new(header.MidX, header.MidY);
 
-        _ = Dispatch(mount, (Pointer(EditPhase.Begin, center), 10, None), (Pointer(EditPhase.Commit, center), 20, Some(draw)),
-            (Pointer(EditPhase.Begin, center), 30, None), (Pointer(EditPhase.Commit, center), 40, Some(draw)),
-            (Pointer(EditPhase.Begin, center), 50, None), (Pointer(EditPhase.Commit, center), 60, None));
+        _ = Enumerable.Range(0, 3).Aggregate(mount, (held, press) => Dispatch(held,
+            (Pointer(EditPhase.Begin, center), press * 20 + 10, None), (Pointer(EditPhase.Commit, center), press * 20 + 20, Some(draw))));
 
-        Assert.Equal<Seq<(Key Column, ListSortDirection Direction)>>([[(colA, ListSortDirection.Ascending)], [(colA, ListSortDirection.Descending)], []],
+        Assert.Equal<Seq<(Key Column, ListSortDirection Direction)>>([[(column, ListSortDirection.Ascending)], [(column, ListSortDirection.Descending)], []],
             sorts.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change([]).ThrowIfFail()));
     }
 }

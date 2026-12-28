@@ -43,7 +43,8 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Quad, StMap
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
-from rasm.review.calibration.patches import ChartImage, Charting, Need, PlacedChart
+from rasm.review.calibration.patches import ChartImage, Charting, PlacedChart
+from rasm.review.errors import ReviewReason
 from rasm.review.history import HISTORY
 
 if TYPE_CHECKING:
@@ -106,7 +107,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             placement = record.placement
             return (
                 placement.aligned
-                .bind(lambda aligned: aligned.to_result_with(partial(Fault.of, Need.PLACED, image.name)))
+                .bind(lambda aligned: aligned.to_result_with(partial(Fault.of, ReviewReason.PLACED, image.name)))
                 .bind(lambda homography: move(each, homography.quad.samples))
                 .map(lambda samples: record.positioned(placement.realigned(Quad.of(samples))))
             )
@@ -124,7 +125,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 if image == shown
                 else self.charting
                 .kept(chart, image)
-                .bind(lambda kept: kept.to_result_with(partial(Fault.of, Need.PLACED, image.name)))
+                .bind(lambda kept: kept.to_result_with(partial(Fault.of, ReviewReason.PLACED, image.name)))
                 .map(lambda kept: self.charting.centered(chosen, ratio, kept.placement.panorama))
             )
             return placement.bind(lambda held: self.charting.placed.write(chart.struct(image), PlacedChart(placement=held)))
@@ -149,7 +150,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     return f"Patches {', '.join(names[index] for index in patches)} leave image"
 
         def kept(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], file: ImageFile) -> Outcome[OperatorResult]:
-            means = record.placement.means(file.pixels).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.PLACED, image.name)))
+            means = record.placement.means(file.pixels).bind(lambda found: found.to_result_with(lambda: Fault.of(ReviewReason.PLACED, image.name)))
 
             def saved(measurements: Colors, findings: Option[tuple[Finding, ...]]) -> Outcome[OperatorResult]:
                 revised = msgspec.structs.replace(record, samples=measurements, colorspace=file.colorspace)
@@ -237,7 +238,9 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             image, record, _ = found
             placement = record.placement
             view = Some(placement) if placement.panorama is not None else placement.framed(call.properties.share)
-            return view.to_result_with(partial(Fault.of, Need.PLACED, image.name)).bind(lambda aligned: HISTORY[call.addon].image(image, config, raw=True).bind(partial(baked, *found, aligned)))
+            return view.to_result_with(partial(Fault.of, ReviewReason.PLACED, image.name)).bind(
+                lambda aligned: HISTORY[call.addon].image(image, config, raw=True).bind(partial(baked, *found, aligned))
+            )
 
         return self.located(call.addon, call.context).bind(framed_chart)
 

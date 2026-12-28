@@ -13,7 +13,7 @@ from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.values import Expr, Input, socket_type_of
 from rasm.nodes.expressions.zones import closure_zone, InputRecord, itemized, items, projected
 from rasm.nodes.interfaces.items import ItemCollection, SocketItems
-from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
+from rasm.nodes.interfaces.socket_types import base_socket
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -35,22 +35,10 @@ STORED_ATTRIBUTES: Final[Mapping[type[bpy.types.NodeSocket], tuple["rna_enums.At
 # --- [ATTRIBUTES]
 
 
-def attribute_type(value: Input, /) -> "rna_enums.AttributeTypeItems":
-    """Storage format of the attribute a term evaluates to."""
-    return STORED_ATTRIBUTES[socket_type_of(value)][0]
-
-
 def named_attribute(name: Input, socket_type: type[bpy.types.NodeSocket] | None = None, *, default: Input = None) -> Expr:
     """Reads a named attribute as a native field in the receiving geometry context, whether it exists at output `Exists`, or its default on geometry without it."""
     shape = socket_type or socket_type_of(default)
-    field = Expr(
-        kind=bpy.types.GeometryNodeInputNamedAttribute,
-        inputs=(("Name", name),),
-        members={"data_type": STORED_ATTRIBUTES[base_socket(shape)][0]},
-        socket="Attribute",
-        socket_type=shape,
-        structure_type="FIELD",
-    )
+    field = Expr.of(bpy.types.GeometryNodeInputNamedAttribute, name, socket="Attribute", socket_type=shape, structure_type="FIELD", data_type=STORED_ATTRIBUTES[base_socket(shape)][0])
     return field if default is None else switch(field.at("Exists", bpy.types.NodeSocketBool), default, field)
 
 
@@ -58,30 +46,14 @@ INDEX: Final = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.N
 POSITION: Final = named_attribute("position", bpy.types.NodeSocketVector)
 
 
-def store_named_attribute(geometry: Input, name: Input, value: Input, /, *, domain: "rna_enums.AttributeDomainItems" = "POINT", selection: Input = True) -> Expr:
-    """Stores a field as a named attribute on the selected elements of a geometry domain."""
-    return Expr.of(
-        bpy.types.GeometryNodeStoreNamedAttribute, geometry, selection, name, value, socket_type=bpy.types.NodeSocketGeometry, members={"data_type": attribute_type(value), "domain": domain}
-    )
-
-
 def capture_attribute[S: InputRecord](geometry: Input, domain: "rna_enums.AttributeDomainItems", fields: S, /, *, selection: Input = True) -> tuple[Expr, S]:
     """Evaluates a record or mapping of fields on a geometry domain and returns the geometry and anonymous attributes."""
-    section = ItemCollection.CAPTURE
-    node = Expr(
-        kind=bpy.types.GeometryNodeCaptureAttribute, inputs=(("Geometry", geometry), ("Selection", selection)), members={"domain": domain}, socket="Geometry", socket_type=bpy.types.NodeSocketGeometry
-    )
-    held = itemized(node, section, fields)
+    section, given = ItemCollection.CAPTURE, (("Geometry", geometry), ("Selection", selection))
+    held = itemized(Expr(kind=bpy.types.GeometryNodeCaptureAttribute, inputs=given, members={"domain": domain}, socket="Geometry", socket_type=bpy.types.NodeSocketGeometry), section, fields)
     return held, projected(fields, held, section, lambda _: "FIELD")
 
 
 # --- [EVALUATION]
-
-
-def evaluate_at_index(value: Input, domain: "rna_enums.AttributeDomainItems", index: Input, /) -> Expr:
-    """Evaluates a field at an element of the current geometry on the given domain."""
-    members = {"domain": domain, "data_type": attribute_type(value)}
-    return Expr.of(bpy.types.GeometryNodeFieldAtIndex, value, index, members=members, socket_type=socket_type_of(value), structure_type="FIELD")
 
 
 def field_to_list[S: InputRecord](count: Input, fields: S, /) -> S:
@@ -99,13 +71,12 @@ def closure_to_list[S: InputRecord](count: Input, body: Callable[[Expr], S], /) 
     return projected(closure.results, node, section, lambda _: "LIST")
 
 
-def field_to_grid[S: InputRecord](topology: Input, fields: S, /, *, topology_type: type[bpy.types.NodeSocket] | None = None) -> S:
+def field_to_grid[S: InputRecord](topology: Input, fields: S, /) -> S:
     """Evaluates a record of fields over an existing grid's active voxels."""
     section = ItemCollection.GRID
-    node = Expr(kind=bpy.types.GeometryNodeFieldToGrid, members={"data_type": DATA_TYPES[base_socket(topology_type or socket_type_of(topology))]}, inputs=(("Topology", topology),))
-    return projected(fields, itemized(node, section, fields), section, lambda _: "GRID")
+    return projected(fields, itemized(Expr.of(bpy.types.GeometryNodeFieldToGrid, topology), section, fields), section, lambda _: "GRID")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["INDEX", "POSITION", "capture_attribute", "closure_to_list", "evaluate_at_index", "field_to_grid", "field_to_list", "named_attribute", "store_named_attribute"]
+__all__ = ["INDEX", "POSITION", "capture_attribute", "closure_to_list", "field_to_grid", "field_to_list", "named_attribute"]

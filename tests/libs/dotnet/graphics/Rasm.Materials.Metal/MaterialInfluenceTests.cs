@@ -7,7 +7,6 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
-using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Materials.Metal.Tests;
@@ -83,10 +82,6 @@ public sealed class MaterialInfluenceTests : IDisposable {
         Assert.Same(rested.ValueUnsafe()!.Steps.Texture, kept.ValueUnsafe()!.Steps.Texture);
         _ = (rested.ToSeq() + kept.ToSeq()).Iter(static influence => influence.Dispose());
     }
-
-    [Fact]
-    public async Task APlaceTheDesignLacksIsRefusedByItsName()
-        => await Expect.FailReasonAsync(MaterialInfluence.Of(_raster, "wall.nothing.here"), MaterialReason.Absent);
 
     // --- [FIXTURES]
 

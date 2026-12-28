@@ -105,6 +105,8 @@ public sealed class FormedMaterial : DefinedMaterial<FormedMaterial, FormedSurfa
 
     public Option<int> MappingChannel => Binding.Read().Map(static surface => surface.Channel).ToOption();
 
+    public Option<Guid> Follows => Binding.Read().Map(static surface => surface.Design).ToOption();
+
     public IO<Unit> Prepare()
         => (from held in IO.lift(() => (Bake: Shown, Document: Optional(DocumentAssoc)))
             from gamma in MaterialBake.Decoding(held.Document)

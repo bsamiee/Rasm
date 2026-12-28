@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Text.Json;
@@ -139,6 +140,14 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
     public IO<Unit> Remove<T>(DictionaryCodec<T> codec) => Edit(target => codec.Write(target, None, Transform.Identity));
 }
 
+[Description("A value laid on an object in axes of its own, which move, turn and scale with the object")]
+public sealed record Placed<T>(Point3d Origin, Vector3d X, Vector3d Y, Vector3d Z, T Value) {
+    [Description("From the axes of the value to the model")]
+    public Transform ToModel => Transform.ChangeBasis(Origin, X, Y, Z, Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.ZAxis);
+
+    internal Placed<T> Moved(Transform motion) => this with { Origin = motion * Origin, X = motion * X, Y = motion * Y, Z = motion * Z };
+}
+
 file sealed record Coordinate(UnitsNet.Angle Latitude, UnitsNet.Angle Longitude);
 
 file sealed record CustomUnit(string Name, double MetersPerUnit);
@@ -203,6 +212,11 @@ public static class DictionaryCodec {
 
     public static DictionaryCodec<T> Json<T>(string name, int version, params Seq<Func<JsonNode, Fin<JsonNode>>> upgrades)
         => Of<T>(name, version, Info<T>()) with { Upgrades = upgrades.Map(step => fun((ArchivableDictionary stored) => Upgraded(name, stored, step))).Strict() };
+
+    public static DictionaryCodec<Seq<Placed<T>>> Placed<T>(string name, int version, params Seq<Func<JsonNode, Fin<JsonNode>>> upgrades)
+        => Json<Seq<Placed<T>>>(name, version, upgrades) with {
+            Transformed = Some<Func<Seq<Placed<T>>, Transform, Fin<Seq<Placed<T>>>>>(static (values, motion) => values.Map(value => value.Moved(motion)).Strict()),
+        };
 
     private static Fin<ArchivableDictionary> Upgraded(string name, ArchivableDictionary stored, Func<JsonNode, Fin<JsonNode>> step)
         => from bytes in stored.Required<byte[]>(Entry(CodecKind.Json))

@@ -12,6 +12,7 @@ import PyOpenColorIO
 
 from rasm.compositing.color.grading import Contrast, LiftGammaGain, Linear, Log, tone, Zone
 from rasm.compositing.color.transforms import AXES, color_balance, converted_color, matrixed
+from rasm.compositing.color.working_space import Unmanaged
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
@@ -46,8 +47,8 @@ class PrimaryGrade(CompositorRecord, frozen=True, kw_only=True):
     style: Annotated[Input[Style], msgspec.Meta(description="Controls the grade uses")] = Style.LINEAR
     space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_COLOR_TIMING
     linear: Linear = Linear()
-    log: Log = Log()
-    lift_gamma_gain: LiftGammaGain = LiftGammaGain()
+    log: Annotated[Log, Unmanaged] = Log()
+    lift_gamma_gain: Annotated[LiftGammaGain, Unmanaged] = LiftGammaGain()
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:

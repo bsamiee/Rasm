@@ -68,7 +68,7 @@ class Timeline(msgspec.Struct, kw_only=True, eq=False):
             return driven.bind(lambda _: simulation.advance(time, pace=pace, progress=progress)).map(self._kept(target))
 
         held = self._simulation
-        return (self._start() if held is None or time < held.earliest else Ok(held)).bind(reached)
+        return (self._start() if held is None or target < self._index(held.earliest) else Ok(held)).bind(reached)
 
     def edit(self, settings: Mapping[str, Settings], /) -> Outcome[None]:
         """Takes other settings, and solves again from the first frame they differ at. What makes a solver starts all of them anew."""
