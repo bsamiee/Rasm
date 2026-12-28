@@ -91,34 +91,11 @@ typedef struct ROLE(wear, 0.3F) material_dust {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/composition.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/boolean_model.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [COATING_OPTICS]
-
-static inline auto matte(const metal_surface_properties surface, const float roughness) -> metal_surface_properties { return with<&metal_surface_properties::roughness>(surface, roughness); }
-
-static inline auto beneath(const metal_surface_properties host, const float3 color) -> metal_surface_properties {
-    return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::transmission, &metal_surface_properties::subsurface>(
-        host, float4(color, 1.0F), float4(host.conductor.rgb, 0.0F), float4(host.transmission.rgb, 0.0F), float4(host.subsurface.rgb, 0.0F));
-}
-
-static inline auto overlaid(const metal_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth) -> metal_surface_properties {
-    const float4 seen(passed * metal::mix(float3(1.0F), bed.coat.rgb, bed.coat.a), 1.0F);
-    return with<&metal_surface_properties::coat,
-        &metal_surface_properties::coat_ior,
-        &metal_surface_properties::coat_roughness,
-        &metal_surface_properties::coat_anisotropy,
-        &metal_surface_properties::coat_darkening,
-        &metal_surface_properties::coat_thickness>(bed, seen, index, roughness, float2(0.0F), 1.0F, depth);
-}
-
-static inline auto grown_over(const Surface_state held, const Dual<2> rise) -> Surface_state {
-    const float thickness = held.surface.thickness;
-    return held.with<&Surface_state::surface>(with<&metal_surface_properties::thickness>(held.surface, metal::max(thickness + rise.value, 0.0F) * float(thickness > 0.0F))).raised(rise);
-}
 
 // --- [ABRASION]
 
@@ -168,7 +145,7 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
         0.0F,
         touched,
         [&](const float over, const float drawn, const Strewn_level sieve) { return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value); });
-    const auto grease = matte(held.surface, metal::max(roughness, held.surface.roughness));
+    const auto grease = with<&metal_surface_properties::roughness>(held.surface, metal::max(roughness, held.surface.roughness));
     return held.replaced(grease, pressed, held.constituent).replaced(beneath(grease, float3(color)), hiding * pressed, held.constituent);
 }
 

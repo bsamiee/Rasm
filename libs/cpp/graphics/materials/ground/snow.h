@@ -3,7 +3,7 @@
 #include "granular.h"
 #include "graphics/materials/composition.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/solids.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,7 +37,7 @@ inline auto material_snow::operator()(const Surface_state substrate) const -> Su
     const float inside = metal::dot(inclusions, float3(1.0F / 3.0F));
     const float forward = metal::mix(asymmetry, ice.asymmetry, safe_div(inside, inside + boundaries));
     const float depth = metal::max(cover.thickness + deposition.coat.value - substrate.coat.value * cover.leveling, 0.0F);
-    const auto body = filled(deposition.surface, material_medium{absorption, inclusions + boundaries, forward, ice.ior, ice.dispersion}, depth);
+    const auto body = material_medium{absorption, inclusions + boundaries, forward, ice.ior, ice.dispersion}.filling(deposition.surface, depth);
     const auto snow = with<&metal_surface_properties::transmission>(recolored(body, body.subsurface.rgb * drift.grain_tone), float4(body.transmission.rgb, 0.0F));
     const auto beneath = with<&metal_surface_properties::roughness, &metal_surface_properties::ior, &metal_surface_properties::haze>(substrate.surface, snow.roughness, snow.ior, snow.haze);
     const float buried = 1.0F - metal::exp(-safe_div(depth, radius));

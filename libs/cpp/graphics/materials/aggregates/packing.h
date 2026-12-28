@@ -1,11 +1,12 @@
 #pragma once
 
-#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
+#include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "matrix.h"
@@ -147,6 +148,9 @@ typedef struct material_particle_kind {
     float stretch PARAMETER(parameter_unit_one, 1.0F, 40.0F, "Length of the figure along the particle over its width") USUAL(1.0F, 6.0F);
     float nacre PARAMETER(parameter_unit_micrometer, 0.0F, 2.0F, "Mean thickness of the plates that color its reflection, 0 for none") USUAL(0.3F, 0.6F);
     float abrasion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the binder's wear depth removed from this mineral under the same traffic") USUAL(0.05F, 0.75F);
+#ifdef __METAL_VERSION__
+    auto surface() const -> metal_surface_properties;
+#endif
 } material_particle_kind;
 
 typedef struct material_aggregate_part {
@@ -399,17 +403,6 @@ struct Particle_window {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [SURFACE_FIELDS]
-
-static inline auto recolored(const metal_surface_properties surface, const float3 color) -> metal_surface_properties {
-    const float3 kept = metal::saturate(color);
-    return with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(surface, float4(kept, surface.base.a), float4(kept, surface.subsurface.a));
-}
-
-static inline auto retoned(const metal_surface_properties surface, const float tone, const float smoothing = 0.0F) -> metal_surface_properties {
-    return with<&metal_surface_properties::roughness>(recolored(surface, surface.base.rgb * tone), metal::saturate(surface.roughness * (1.0F - smoothing)));
-}
 
 // --- [SHAPE]
 
@@ -1123,33 +1116,19 @@ static inline auto granular_field(const material_fracture_walls walls, const Sur
     };
 }
 
-static inline auto blend_particle_material(const material_constituent first, const material_constituent second, const float share) -> material_constituent {
-    const auto mixed = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
-    const auto fourth = [](const float value) { return value * value * (value * value); };
-    return {
-        .color = mixed(float3(first.color), float3(second.color)),
-        .free_path = mixed(float3(first.free_path), float3(second.free_path)),
-        .scattering = mixed(first.scattering, second.scattering),
-        .roughness = metal::sqrt(metal::sqrt(mixed(fourth(first.roughness), fourth(second.roughness)))),
-        .ior = mixed(first.ior, second.ior),
-        .metalness = mixed(first.metalness, second.metalness),
-        .relief = mixed(first.relief, second.relief)
-    };
-}
-
-static inline auto blend_particle_material(const material_particle_kind first, const material_particle_kind second, const float share) -> material_particle_kind {
+static inline auto mixed(const material_particle_kind first, const material_particle_kind second, const float share) -> material_particle_kind {
     const float clarity = metal::mix(first.clarity, second.clarity, share);
     const float through = safe_div(share * second.clarity, clarity);
     return {
-        .body = blend_particle_material(first.body, second.body, share),
+        .body = mixed(first.body, second.body, share),
         .clear = metal::mix(float3(first.clear), float3(second.clear), through),
         .clarity = clarity,
         .depth = metal::mix(first.depth, second.depth, through)
     };
 }
 
-static inline auto surfaced(const material_particle_kind stone) -> metal_surface_properties {
-    return with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth>(surfaced(stone.body), float4(float3(stone.clear), stone.clarity), stone.depth);
+inline auto material_particle_kind::surface() const -> metal_surface_properties {
+    return with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth>(body.surface(), float4(float3(clear), clarity), depth);
 }
 
 inline auto material_aggregate::weight(const uint index) const -> float4 { return parts[index].share * metal::exp(parts[index].fining * float4(0.0F, 1.0F, 2.0F, 3.0F)); }
@@ -1176,8 +1155,9 @@ inline auto material_aggregate::surface(const Aggregate_sample found, const mate
         return max(saturate(2.0F * stone.clouding * draw.z + 2.0F * metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field(1)), vein);
     };
     const Dual<2> share = stone.pitch > 0.0F ? figured() : Dual<2>();
-    const auto drawn = with<&material_particle_kind::body>(stone, share.value > 0.0F ? mingled(stone.body, stone.figure, share.value) : stone.body);
-    const auto made = retoned(surfaced(drawn), lognormal(stone.variety, normal_quantile(draw.w)));
+    const auto drawn = with<&material_particle_kind::body>(stone, share.value > 0.0F ? mixed<Mixing::intimate>(stone.body, stone.figure, share.value) : stone.body);
+    const auto plain = drawn.surface();
+    const auto made = recolored(plain, plain.base.rgb * lognormal(stone.variety, normal_quantile(draw.w)));
     const auto face = with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness>(made, float(stone.nacre > 0.0F), stone.nacre * metal::mix(plates.x, plates.y, draw.y));
     return {face, mix(stone.body.relief, stone.figure.relief, share), stone.abrasion};
 }
@@ -1195,10 +1175,10 @@ inline auto material_aggregate::mean(const Dual_vector<material_packing_grades, 
         const Dual<2> part = dot(share, safe_div(weight(index), weights));
         const Dual<2> sum = held.weight + part;
         const float figured = stone.pitch > 0.0F ? stone.clouding : 0.0F;
-        const auto plain = with<&material_particle_kind::body>(stone, blend_particle_material(stone.body, stone.figure, figured));
-        return Sum{blend_particle_material(held.kind, plain, safe_div(part.value, sum.value)), held.relief + part * plain.body.relief, held.abrasion + part * stone.abrasion, sum};
+        const auto plain = with<&material_particle_kind::body>(stone, mixed(stone.body, stone.figure, figured));
+        return Sum{mixed(held.kind, plain, safe_div(part.value, sum.value)), held.relief + part * plain.body.relief, held.abrasion + part * stone.abrasion, sum};
     });
-    return {surfaced(total.kind), safe_div(total.relief, total.weight), safe_div(total.abrasion, total.weight)};
+    return {total.kind.surface(), safe_div(total.relief, total.weight), safe_div(total.abrasion, total.weight)};
 }
 
 // --- [AGGREGATE_SURFACE]

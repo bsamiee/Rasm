@@ -1,11 +1,12 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/solids.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/boolean_model.h"
 #endif
 
@@ -279,7 +280,7 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
     const float occupied = metal::max(leaf, coverage(stalk_edge).value);
     const float lost = metal::saturate(fading * uneven(at.point, mottle, brownian, mottling, pixel, branch(veins.seed, 1U)));
     const float turned = lost * (1.0F - (1.0F - fading) * metal::exp(-safe_div(net.nearest.value, guard, INFINITY)));
-    const material_medium tissue = blended(blended(blade, withered, turned), wood, net.cover.value);
+    const material_medium tissue = mixed(mixed(blade, withered, turned), wood, net.cover.value);
     const float deep = metal::max(thickness + (relief + relief_beneath) * net.rise.value, 0.0F);
     const auto half_of = [&](const float way) {
         const float3 absorption = (1.0F + way * grading) * float3(tissue.absorption);

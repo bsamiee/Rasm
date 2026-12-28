@@ -5,7 +5,7 @@
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
 #ifdef __METAL_VERSION__
-#include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/structure/constituents.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,8 +28,8 @@ inline auto material_rubble::operator()(const Surface_state held) const -> Surfa
     const Surface_state block = laid.state;
     const float tone = lognormal(variety, normal_quantile(unit_draws(pcg(uint4(block.element, rind.seed, 1U, 0U))).x));
     const Surface_state split = block >> stone >> rind;
-    const Surface_state faced =
-        split.with<&Surface_state::surface, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent>(retoned(split.surface, tone), block.element, block.edge, 0U);
+    const Surface_state faced = split.with<&Surface_state::surface, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent>(
+        recolored(split.surface, split.surface.base.rgb * tone), block.element, block.edge, 0U);
     return laid.clipped(faced >> pointing);
 }
 

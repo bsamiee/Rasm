@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -217,7 +217,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
                 return sum + metal::float2x4(float4(body.free_path, body.scattering), float4(body.ior, body.metalness, body.relief, 0.0F)) * top.parts[index];
             });
             const material_constituent matter{top.finish.rgb, channels[0].xyz, channels[0].w, metal::sqrt(metal::sqrt(top.finish.w)), channels[1].x, channels[1].y, channels[1].z};
-            const Surface_state leaf = substrate.raised(top.rise - ground).with<&Surface_state::surface>(surfaced(matter));
+            const Surface_state leaf = substrate.raised(top.rise - ground).with<&Surface_state::surface>(matter.surface());
             const Surface_state face = covered(substrate, leaf, top.cover);
             const float ground_area = (1.0F - top.cover.value) * substrate.surface.opacity;
             const float piece_area = top.cover.value * top.support * leaf.surface.opacity;

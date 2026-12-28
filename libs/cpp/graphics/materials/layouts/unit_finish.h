@@ -4,7 +4,7 @@
 #include "graphics/shading/primitives.h"
 #include "units.h"
 #ifdef __METAL_VERSION__
-#include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/structure/constituents.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

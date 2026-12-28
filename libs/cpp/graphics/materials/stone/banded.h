@@ -2,6 +2,7 @@
 
 #include "finish.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/grain.h"
 #include "graphics/materials/structure/layering.h"
@@ -631,12 +632,12 @@ inline auto material_banded::sectioned(const Surface_state held, const float ope
     };
     const Dual<2> hollow = recession > 0.0F && bedding ? weathered() : Dual<2>();
     const float walls = metal::sqrt(metal::sqrt(safe_div(texture.wall_power, texture.pores.value)));
-    const auto face_surface = with<&metal_surface_properties::diffuse_roughness>(surfaced(made, held.surface), metal::mix(held.surface.diffuse_roughness, walls, texture.pores.value * open));
+    const auto face_surface = with<&metal_surface_properties::diffuse_roughness>(made.surface(held.surface), metal::mix(held.surface.diffuse_roughness, walls, texture.pores.value * open));
     const auto transmitted = [&] {
         const float3 extinction = 1.0F / metal::max(float3(made.free_path), FLT_EPSILON);
         const float3 albedo = shading::scattering_albedo(float3(made.color), 0.0F);
         const material_medium body{extinction * (1.0F - albedo), extinction * albedo, 0.0F, made.ior, 0.0F};
-        return filled(face_surface, body, thickness);
+        return body.filling(face_surface, thickness);
     };
     const auto stone = held.replaced(thickness > 0.0F ? transmitted() : face_surface, 1.0F, texture.dominant())
                            .with<&Surface_state::pores, &Surface_state::local_visibility, &Surface_state::element>(texture.pores, held.local_visibility * (1.0F - open * texture.obscured), element)
@@ -652,7 +653,7 @@ inline auto material_filling::operator()(const Surface_state held) const -> Surf
         .color = color, .free_path = held.surface.subsurface_radius.rgb, .scattering = held.surface.subsurface.a, .roughness = roughness, .ior = held.surface.ior, .metalness = 0.0F, .relief = 0.0F
     };
     const auto level = [&] {
-        const Surface_state filled = held.replaced(surfaced(filler, held.surface), share, held.constituent).with<&Surface_state::pores>(held.pores * (1.0F - opacity));
+        const Surface_state filled = held.replaced(filler.surface(held.surface), share, held.constituent).with<&Surface_state::pores>(held.pores * (1.0F - opacity));
         return held.height.value < -sag ? planed(filled, 1.0F - opacity, -sag * opacity) : filled;
     };
     return share.value > 0.0F ? level() : held;
@@ -678,7 +679,7 @@ inline auto material_banded_stone::operator()(const Surface_state held) const ->
     };
     const Surface_state dressed = marked(level.raised((panel - 1.0F) * margin.depth), margin.marks, 1.0F - panel, material_banded_tools);
     const auto face = fold(Steps<material_banded_tools>(), dressed, [&](const uint index, const Surface_state worked) { return marked(worked, tooling[index], panel, index); });
-    const Dual<2> intact = stated(vein.body) ? (1.0F - vein.share) * (1.0F - vein.margin) : Dual<2>(1.0F);
+    const Dual<2> intact = vein.body.stated() ? (1.0F - vein.share) * (1.0F - vein.margin) : Dual<2>(1.0F);
     const Dual<2> shown = filling.opacity > 0.0F ? intact * safe_div(1.0F - section.stone.pores, 1.0F - level.pores) : intact;
     const Stone_cut cut = Stone_cut{}.over(section.cut, shown).over(abrasive.plain(), 1.0F - shown);
     return abrasive.applied(finish, face, cut);

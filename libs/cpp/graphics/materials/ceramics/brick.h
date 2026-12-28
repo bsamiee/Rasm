@@ -8,6 +8,7 @@
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/texel.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/gradient_noise.h"
