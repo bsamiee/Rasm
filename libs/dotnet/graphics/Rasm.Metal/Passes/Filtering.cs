@@ -69,6 +69,7 @@ internal static class Filtering {
             ImageFilter.Photographed film => Pass(target => Films.Photographed(target, film)),
             ImageFilter.Worn film => Pass(target => Films.Worn(target, film)),
             ImageFilter.Burned burned => Pass(target => Films.Burned(target, burned)),
+            ImageFilter.Heated { Film: var film } => Pass(target => Films.Heated(target, film), static _ => Films.Cells),
             ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured)),
             ImageFilter.NormalScores => Pass(static target => Answered(target, imaging_measurement_role.scores)),
             ImageFilter.Residual residual => Pass(target =>
@@ -137,6 +138,7 @@ internal static class Filtering {
     internal static Fin<EffectReach> Reach(ImageFilter filter) {
         return filter switch {
             ImageFilter.Photographed film => Bounded(Films.Planned(film)),
+            ImageFilter.Burned film => Bounded(Films.Planned(film)),
             ImageFilter.NoiseReduction noise => Restoration.Planned(noise).Bind(Bounded),
             ImageFilter.Worn worn => Films.Reach(worn),
             _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),

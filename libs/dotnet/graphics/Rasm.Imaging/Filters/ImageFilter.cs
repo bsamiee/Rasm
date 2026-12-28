@@ -111,7 +111,9 @@ public closed record ImageFilter {
     [Description("A finished picture as worn film shows it")]
     public sealed record Worn(WornFilm Film, FilmRun Run, Gamut Working) : ImageFilter;
     [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha")]
-    public sealed record Burned(FilmBurn Burn, NodaTime.Duration Time, HashSeed Strip) : ImageFilter;
+    public sealed record Burned(FilmBurn Burn, FilmRun Run) : ImageFilter;
+    [Description("Heat of the film that Photographed or Burned burns, over the whole frame. Taken once from a small picture of the frame, it lets a picture of any size and any part of one burn alike")]
+    public sealed record Heated(ImageFilter Film) : ImageFilter;
     public sealed record Captured(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {
         [Description("Size of the whole picture and the first pixel of this part in it")]
         public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
