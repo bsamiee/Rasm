@@ -65,7 +65,6 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             Library, or a fault for a missing or unreadable file or a listing of another build.
         """
-        path = path.with_suffix("")
         beside = path.with_suffix(".metallib")
         sources = tuple(shaders) or (beside,) * beside.is_file()
 

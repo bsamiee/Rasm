@@ -1,6 +1,6 @@
 """Compiled designs, the texels they lie on, and the surface properties read from those whole, in windows or in steps."""
 
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 import ctypes
 from functools import cached_property
 import math
@@ -18,10 +18,10 @@ from rasm.bindings.library import Handle
 from rasm.bindings.listing import named
 from rasm.bindings.metal import Texture
 from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
-from rasm.records.progress import portion, run_steps
+from rasm.records.progress import run_steps
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Channel, Listing, Plane
-from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
+from rasm.textures.materials.maps import COVERAGE, in_bands, MaterialMaps, Window
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -299,6 +299,43 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return run_steps(self.reading(channels, window=window, reduction=reduction))
 
 
+# --- [PATTERNS]
+
+
+class Spacing(msgspec.Struct, frozen=True, kw_only=True):
+    """A regular pattern of a design, and what repeating it on a tile does to it.
+
+    - `place`, `pattern`: Record that lays it, as an edit takes it, and its number there, which name it after an edit too
+    - `steps`, `angle`: Two steps in meters after which it comes round as designed, right and down in its own frame, and the radians that frame is turned by
+    - `spacing`: Share the distances between its lines change by, across and along them, below 0 for closer
+    - `lean`: Radians those lines turn
+    - `change`: Both as the one share the `stretch` of a tile is compared with, under 0.0001 where the pattern closes as designed
+    - `cuts`: Sides where the tile cuts the pattern instead, `across` or `down`
+    - `edits`: Number nearest the stated one that closes the pattern and the `change` it leaves, for the place of each length or angle that moves it
+    """
+
+    place: str
+    pattern: int
+    steps: tuple[tuple[float, float], tuple[float, float]]
+    angle: float
+    spacing: tuple[float, float]
+    lean: tuple[float, float]
+    change: float
+    cuts: frozenset[str]
+    edits: Mapping[str, tuple[float, float]]
+
+
+class Closing(msgspec.Struct, frozen=True, kw_only=True):
+    """What repeating a design on a tile does to its regular patterns.
+
+    - `widths`, `heights`: Nearest shorter and longer side in meters that every pattern closes on, `None` where there is none within 64 times the side asked for
+    """
+
+    patterns: tuple[Spacing, ...]
+    widths: tuple[float | None, float | None]
+    heights: tuple[float | None, float | None]
+
+
 # --- [PROGRAMS]
 
 
@@ -512,7 +549,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return Error(faults)
             case Ok((scene, view, (texture, target), paced, way)):
                 shot = native.read("material_scene_shot_read", scene, view, columns / rows)
-                total, shot.sampling.method = shot.sampling.samples if samples is None else samples, way
+                total, shot.sampling.method = int(shot.sampling.samples) if samples is None else samples, way
                 for start in range(0, total, _SAMPLED):
                     shot.sampling.samples = min(_SAMPLED, total - start)
                     match native.call("material_scene_render", self.name, scene, None, ctypes.byref(shot), 1, ctypes.byref(target), paced, None):
@@ -521,6 +558,49 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         case Ok(_):
                             yield min(start + _SAMPLED, total) / total
                 return Ok(numpy.ascontiguousarray(texture.read(), numpy.float32))
+
+    def closing(self, tile: Tile, /, *, places: Collection[str] | None = None) -> Outcome[Closing]:
+        """Tells what a tile does to the regular patterns of the design, with the sizes and the numbers that close them.
+
+        For example, `design.edited({place: number})` closes a pattern by one of its `edits`. The first call
+        forms each pattern on the device and later ones take what it found, so a slider can ask as it moves.
+
+        Args:
+            tile: Tile that repeats, its `stretch` the most a pattern may change by.
+            places: Records whose patterns the sizes have to close, all of them where unstated.
+
+        Returns:
+            Every pattern with the nearest sizes, or a fault where one cannot be formed.
+        """
+        native = self.library.native
+        structure, sides = native.records.types.structure, native.records.listing.interface.cases["pattern_side_flags"]
+        texel, (rows, columns), (down, across) = tile.texel(self.width), tile.shape, tile.repeats
+        ends = structure("material_tile")(width=columns * texel * across, height=rows * texel * down, stretch=tile.stretch)
+        laid, count = ctypes.POINTER(structure("material_spacing"))(), ctypes.c_size_t()
+
+        def pattern(row: ctypes.Structure, /) -> Spacing:
+            fit, steps = native.read("material_spacing_fit_read", row.steps, ends), row.steps
+            moved = ((control.place.decode(), native.read("material_spacing_value_read", steps, control.number, ends)) for control in row.controls[: row.control_count])
+            return Spacing(
+                place=row.place.decode(),
+                pattern=row.pattern,
+                steps=((steps.along.x, steps.along.y), (steps.up.x, steps.up.y)),
+                angle=steps.angle,
+                spacing=(fit.spacing.x, fit.spacing.y),
+                lean=(fit.lean.x, fit.lean.y),
+                change=fit.change,
+                cuts=frozenset(name for name, side in sides.items() if fit.cuts & side),
+                edits={place: (found.value, found.change) for place, found in moved},
+            )
+
+        def told(_: None, /) -> Closing:
+            patterns = tuple(laid[: count.value])
+            chosen = tuple(row.steps for row in patterns if places is None or row.place.decode() in places)
+            near = (native.read(name, (structure("Pattern_steps") * len(chosen))(*chosen), len(chosen), ends) for name in ("material_spacings_across_read", "material_spacings_down_read"))
+            widths, heights = ((found.shorter or None, found.longer or None) for found in near)
+            return Closing(patterns=tuple(map(pattern, patterns)), widths=widths, heights=heights)
+
+        return native.call("material_program_spacings_read", self.name, self.handle, ctypes.byref(laid), ctypes.byref(count)).map(told)
 
     def sample(self, points: Plane, channel: str, /, *, footprint: float) -> Outcome[Plane]:
         """Evaluates one property at `(count, 3)` points in meters, each covering `footprint` meters.
@@ -565,23 +645,31 @@ def stepped(form: Callable[[Window], Generator[float, None, Outcome[Mapping[str,
         Share of the window done.
     """
     height, width = window.height // reduction, window.width // reduction
-    first, planes = dict[str, Plane](), dict[str, Plane]()
-    for band in Window.cut((height, width), (max(1, rows), width)):
-        area = Window(window.left, window.top + band.top * reduction, window.width, band.height * reduction)
-        match (yield from portion(form(area), start=band.top / height, share=band.height / height)):
-            case Error(faults):
-                return Error(faults)
-            case Ok(formed):
-                for name, plane in formed.items():
-                    even = first.setdefault(name, plane[:1, :1].copy())
-                    if name not in planes and (plane != even).any():
-                        planes[name] = plane if band.height == height else numpy.empty((height, width, plane.shape[-1]), numpy.float32)
-                        planes[name][: band.top] = even
-                    if name in planes and planes[name] is not plane:
-                        planes[name][band.top :][: band.height] = plane
-    return Ok({**first, **planes})
+
+    def laid(held: tuple[dict[str, Plane], dict[str, Plane]], band: Window, /) -> Generator[float, None, Outcome[tuple[dict[str, Plane], dict[str, Plane]]]]:
+        formed = yield from form(Window(window.left, window.top + band.top * reduction, window.width, band.height * reduction))
+        first, planes = held
+
+        def placed(name: str, plane: Plane, /) -> None:
+            even = first.setdefault(name, plane[:1, :1].copy())
+            if name not in planes and (plane != even).any():
+                planes[name] = plane if band.height == height else numpy.empty((height, width, plane.shape[-1]), numpy.float32)
+                planes[name][: band.top] = even
+            if name in planes and planes[name] is not plane:
+                planes[name][band.top :][: band.height] = plane
+
+        def filled(found: Mapping[str, Plane], /) -> tuple[dict[str, Plane], dict[str, Plane]]:
+            for name, plane in found.items():
+                placed(name, plane)
+            return held
+
+        return formed.map(filled)
+
+    start: Outcome[tuple[dict[str, Plane], dict[str, Plane]]] = Ok(({}, {}))
+    whole = yield from in_bands((height, width), start, laid, texels=max(1, rows) * width)
+    return whole.map(lambda held: {**held[0], **held[1]})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Atlas", "Program", "Raster", "RasterOptions", "Tile"]
+__all__ = ["Atlas", "Closing", "Program", "Raster", "RasterOptions", "Tile"]

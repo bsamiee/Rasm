@@ -21,7 +21,8 @@ from rasm.records.files import RecordFile
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SHIPPED: Final = Path(__file__).parent / "shaders" / "materials.metallib"
+SHIPPED: Final = Path(__file__).parent / "shaders" / "materials"
+"""Folder and name the files of the packaged library share."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

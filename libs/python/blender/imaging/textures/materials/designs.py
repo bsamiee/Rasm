@@ -257,7 +257,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Reads a design from its file, its text or a mapping of the same form, `folder` holding the images it names.
 
         A mapping takes a plane wherever the text takes the path of an image, and a `Varying` in place
-        of a control's value.
+        of a control's value. A weaving file (WIF) or its text is read as a cloth of its draft and yarns.
 
         Returns:
             Design, or a fault naming the place refused and what it accepts.
@@ -320,7 +320,9 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         or field opens a place too, and `formed[]` adds to a list. A number ends what a control followed. A mapping
         changes the members it states, one with a `stage` replaces what stands there, a plane stands for an
         image, and `None` removes an entry or restores its preset value. Another `Design` is laid with its
-        fields, and `Moved`, `Copied`, `Variant` and `PresetValues` say what else happens at a place.
+        fields, and `Moved`, `Copied`, `Variant` and `PresetValues` say what else happens at a place. Text of
+        several lines is that of a file, so the text of a weaving file gives a weave its draft and stripes
+        and leaves its yarns.
 
         Returns:
             The edited design, or a fault at the first refused change with none of them made.
@@ -344,6 +346,8 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 case Design():
                     planes.update(value.planes)
                     return "design", None, ctypes.c_void_p.from_buffer_copy(value.handle).value
+                case str() if "\n" in value:
+                    return "text", value.encode(), None
                 case _:
                     text, supplied = _encoded(value)
                     planes.update(supplied)
@@ -374,6 +378,11 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         lifted = self.library.native.create("material_design_lift", "design", self.handle, place.encode())
         return lifted.map(partial(self._opened, self.library, self.folder, self.planes))
 
+    def weaving(self, place: str, /) -> Outcome[str]:
+        """States the weave at a place as the text of a weaving file, which weaving programs and looms open, over one repeat of its draft and stripes."""
+        native, text = self.library.native, ctypes.c_char_p()
+        return native.call("material_design_weave_read", "design", self.handle, place.encode(), ctypes.byref(text)).map(lambda _: (text.value or b"").decode())
+
     def changes(self, other: Self | None = None, /) -> tuple[str, ...]:
         """Lists the places where another design differs, or those that differ from the presets this one stands on."""
         if other is None:
@@ -391,7 +400,8 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         def divided(boundary: int, /) -> Outcome[Self]:
             stages = tuple(stage for _, stage in order)
-            return self._restated({**self.document, "formed": stages[:boundary], "weathered": stages[boundary:]}, self.folder)
+            stated = msgspec.json.encode({**self.document, "formed": stages[:boundary], "weathered": stages[boundary:]})
+            return self._read(self.library, stated, self.folder, self.planes)
 
         return named({name: index for index, (name, _) in enumerate(order, 1)}, place, "design").bind(divided)
 
@@ -445,9 +455,6 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return completed(map(saved, self.planes)).bind(rebased).bind(lambda design: atomic_write(path, design.text.encode()))
 
     # --- [NATIVE]
-
-    def _restated(self, document: Mapping[str, object], folder: Path, /) -> Outcome[Self]:
-        return self._read(self.library, msgspec.json.encode(document), folder, self.planes)
 
     @classmethod
     def _read(cls, library: MaterialLibrary, text: bytes, folder: Path, planes: Mapping[str, Plane] = MappingProxyType({}), /) -> Outcome[Self]:
