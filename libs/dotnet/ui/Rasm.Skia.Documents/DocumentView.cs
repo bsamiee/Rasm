@@ -310,7 +310,7 @@ public sealed record DocumentView(string Source) : View.Component {
         internal Option<int> PartOf(Key key) => key switch {
             Key.Named { Name: var name } => _named.TryGetValue(name, out int part) ? Some(part) : None,
             Key.Ordinal { Index: var index } when index < Leaves.Count => Some((int)index),
-            Key.Ordinal or Key.Position or Key.Slot or Key.Path => None,
+            Key.Ordinal { } or Key.Position { } or Key.Slot { } or Key.Path { } => None,
         };
 
         internal Option<int> PartIn(int row) => Leaves.Map(static (leaf, part) => (leaf.Row, Part: part)).Find(leaf => leaf.Row == row).Map(static leaf => leaf.Part);
