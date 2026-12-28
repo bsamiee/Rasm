@@ -3,7 +3,7 @@ using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Shading;
 
-namespace Rasm.Materials.Metal;
+namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

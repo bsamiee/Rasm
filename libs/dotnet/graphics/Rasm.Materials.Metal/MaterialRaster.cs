@@ -5,6 +5,7 @@ using Rasm.ClangSharp;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
@@ -153,11 +154,11 @@ public sealed unsafe class MaterialRaster : IDisposable {
                        material_domain over = planned;
                        material_environment around = domain.Surroundings.Parameters(pins);
                        material_bake* made = null;
-                       material_status status = MaterialLibrary.Table->bake_create(form, instance, &over, &around, memory, pace.Parameters, &made, error);
+                       material_status status = MetalMaterials.Interface->bake_create(form, instance, &over, &around, memory, pace.Parameters, &made, error);
                        GC.KeepAlive(domain);
                        return (status, (nint)made);
                    }, address => {
-                       MaterialLibrary.Table->bake_destroy((material_bake*)address);
+                       MetalMaterials.Interface->bake_destroy((material_bake*)address);
                        ignore(Abandoned(unfinished));
                    })
                    select new MaterialRaster(session, unfinished, extent, domain.Placement(planned));
@@ -176,7 +177,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
 
     public MaterialCost Cost
         => _session.Read(static address => {
-            material_cost cost = MaterialLibrary.Table->bake_cost_read((material_bake*)address);
+            material_cost cost = MetalMaterials.Interface->bake_cost_read((material_bake*)address);
             return new MaterialCost(checked((long)cost.bytes), checked((long)cost.least), checked((long)cost.allowed),
                 double.IsFinite(cost.seconds) ? Some(NodaTime.Duration.FromSeconds(cost.seconds)) : None, checked((int)cost.parts));
         });
@@ -193,7 +194,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
     public IO<Unit> Edit(MaterialDesign design, Option<MaterialInstance> instance = default) => _session.InTurn(Edited(design, instance));
 
     private IO<Unit> Edited(MaterialDesign design, Option<MaterialInstance> instance)
-        => from changed in _session.Edited(design, instance, static (address, program, owner, error) => MaterialLibrary.Table->bake_edit((material_bake*)address, program, owner, error))
+        => from changed in _session.Edited(design, instance, static (address, program, owner, error) => MetalMaterials.Interface->bake_edit((material_bake*)address, program, owner, error))
            from left in IO.lift(() => changed ? Abandoned(_unfinished) : unit)
            select left;
 
@@ -212,7 +213,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
                             from found in _session.Beside(other, (address, second, instance, cancelled, share, error) => {
                                 material_threshold visible = least;
                                 material_difference difference;
-                                material_status status = MaterialLibrary.Table->bake_compare(
+                                material_status status = MetalMaterials.Interface->bake_compare(
                                     (material_bake*)address, second, instance, &visible, (void*)(nint)steps.Texture.Handle, cancelled, share, &difference, error);
                                 return (status, difference);
                             }, [steps])
@@ -232,7 +233,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
         => _session.Watched((address, cancelled, share, error) => {
             material_measure measure;
             ulong rows = asked.Fold(0ul, static (held, property) => held | property.Rows);
-            material_status status = MaterialLibrary.Table->bake_measure((material_bake*)address, rows, parts, cancelled, share, &measure, error);
+            material_status status = MetalMaterials.Interface->bake_measure((material_bake*)address, rows, parts, cancelled, share, &measure, error);
             return (status, (measure, *share));
         }, nameof(Measure), progress);
 
@@ -261,7 +262,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
     private static material_status Sent(MaterialWindow window, IMTLCommandBuffer? commands, uint parts, uint* cancelled, double* share, nint address, material_error** error) {
         using PinnedMemory pins = new();
         material_window stated = window.Parameters(pins);
-        material_status status = MaterialLibrary.Table->bake_write((material_bake*)address, &stated, commands is null ? null : (void*)(nint)commands.Handle, parts, cancelled, share, error);
+        material_status status = MetalMaterials.Interface->bake_write((material_bake*)address, &stated, commands is null ? null : (void*)(nint)commands.Handle, parts, cancelled, share, error);
         GC.KeepAlive(window);
         GC.KeepAlive(commands);
         return status;

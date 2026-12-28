@@ -1,5 +1,5 @@
 using Rasm.Editing;
-using Rasm.Materials.Metal;
+using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;

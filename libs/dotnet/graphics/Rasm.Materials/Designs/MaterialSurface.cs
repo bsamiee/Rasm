@@ -5,7 +5,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 
-namespace Rasm.Materials.Metal;
+namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ public static class MaterialSlot {
     public static MaterialSlot<TStage> Rows<TStage, TList, TRow>(MaterialMember<TStage, TList> member, params ReadOnlySpan<TRow> rows)
         where TStage : unmanaged where TList : unmanaged where TRow : unmanaged {
         TRow[] held = rows.ToArray();
-        return new((listing, step) => MaterialMembers.Rows(listing, step, member).Set<TRow>(held));
+        return new((listing, step) => MaterialMembers.Rows(listing, step, "", member).Set<TRow>(held));
     }
 
     private static MaterialSlot<TStage> At<TStage, TControl>(MaterialMember<TStage, TControl> member, Func<string, MaterialEdit> edit, Option<MaterialField> field = default)

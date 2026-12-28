@@ -6,6 +6,7 @@ using Metal;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
@@ -156,7 +157,7 @@ public sealed class MaterialPainter : ISurfacePainter {
     private IO<Unit> Painted(Subject subject, HashMap<Guid, ulong> views)
         => from forgotten in Forgotten(views)
            from former in Formed(subject)
-           from lit in IO.lift(subject.Design.Library).Bind(Lit)
+           from lit in MetalMaterials.For(subject.Design).Bind(Lit)
            from first in toSeq(views.AsIterable()).Filter(row => !_shown.Value.Find(row.Key).Exists(held => held.Generation == row.Value && held.Subject == subject)).Strict()
                .IterM(row => Present(Opened(former, row.Key, row.Value).Bind(look => Passed(former, subject, look))))
            from finer in Scopes.Replace(_finer, Scopes.Forked(Reported(Refined(former, subject, toSeq(views.Keys).Strict()))))
@@ -172,7 +173,7 @@ public sealed class MaterialPainter : ISurfacePainter {
         => _former.Value.Map(static held => held.Value).Filter(held => held.Domain == subject.Domain).Match(
             Some: held => unless(held.Sampler.Design == subject.Design, held.Sampler.Edit(subject.Design)).As().Map(_ => held),
             None: () => Scopes.Replace(_former,
-                from library in IO.lift(subject.Design.Library)
+                from library in MetalMaterials.For(subject.Design)
                 from device in IO.lift(library.Device.ToFin(Fault.Of(RhinoReason.Unavailable, nameof(library.Device))))
                 from renderer in use(MetalRenderer.For(device))
                 from program in use(library.Compile(subject.Design))
@@ -181,7 +182,7 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     // --- [LIGHT]
 
-    private IO<Unit> Lit(MaterialLibrary library)
+    private IO<Unit> Lit(MetalMaterials library)
         => (from gamma in MaterialBake.Decoding(Some(_document))
             from environment in RenderSettingsSource.Read(_document, settings => IO.lift(() => Optional(_document.RenderEnvironments.Find(
                 settings.RenderEnvironmentId(RenderSettings.EnvironmentUsage.Reflection, RenderSettings.EnvironmentPurpose.Standard))))).OnMainThread

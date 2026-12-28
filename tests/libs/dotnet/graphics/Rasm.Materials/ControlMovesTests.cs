@@ -1,11 +1,12 @@
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Xunit;
 
-namespace Rasm.Materials.Metal.Tests;
+namespace Rasm.Materials.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class ParameterMovesTests {
+public sealed class ControlMovesTests {
     private const double Part = 1d / 20d;
 
     private static readonly MaterialParameter.Number s_share = new() {
@@ -64,7 +65,7 @@ public sealed class ParameterMovesTests {
         };
 
     private static (Seq<Seq<double>> Values, double Times) Moved(MaterialParameter.Valued parameter, params Seq<Seq<double>> held)
-        => parameter.Moved(held, Part).IfNone(static () => throw new InvalidOperationException(nameof(ParameterMoves.Moved)));
+        => parameter.Moved(held, Part).IfNone(static () => throw new InvalidOperationException(nameof(ControlMoves.Moved)));
 
     private static (double Value, double Times) Single(MaterialParameter.Valued parameter, double value) => Moved(parameter, [value]) switch { var (values, times) => (values[0][0], times) };
 }

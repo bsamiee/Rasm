@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Pixels;
 
-namespace Rasm.Materials.Metal;
+namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

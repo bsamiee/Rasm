@@ -4,6 +4,7 @@ using System.Runtime.Intrinsics;
 using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
 using Rasm.Metal.Frames;
@@ -22,7 +23,7 @@ public sealed class MaterialProgramTests : IDisposable {
 
     private static readonly MaterialDomain.Tile s_panel = Panel(32, 16);
 
-    private readonly MaterialLibrary _library = MaterialLibrary.Open(Some(Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false))).Run();
+    private readonly MetalMaterials _library = MetalMaterials.Open(Some(Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false))).Run();
 
     public void Dispose() => _library.Dispose();
 
@@ -114,7 +115,7 @@ public sealed class MaterialProgramTests : IDisposable {
         using TextureLease target = await Target(s_panel.Extent, lanes: 4).RunAsync(token);
         MaterialWindow window = new() { Planes = [new(target.Texture, MaterialPlane.Every(material_property.conductor))] };
         Vector4[] cleared = GC.AllocateArray<Vector4>(s_panel.Extent.Width * s_panel.Extent.Height, pinned: true);
-        await Expect.FailReasonAsync(Encoded(raster, window), MetalReason.Unsupported);
+        await Expect.FailReasonAsync(Encoded(raster, window), MaterialReason.Unsupported);
         await raster.Write(window).RunAsync(token);
         target.Texture.ReplaceRegion(MTLRegion.Create2D(0, 0, s_panel.Extent.Width, s_panel.Extent.Height), 0,
             Marshal.UnsafeAddrOfPinnedArrayElement(cleared, 0), (nuint)(s_panel.Extent.Width * Marshal.SizeOf<Vector4>()));

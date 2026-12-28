@@ -4,6 +4,7 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -167,7 +168,7 @@ internal closed record MaterialTile {
         => MaterialBake.InBackground(this switch {
             Stored { Entry: { Finish.IsNone: true } entry } => Surface(doc, entry),
             _ => IO.lift(Design.ToFin(Fault.Of(RhinoReason.Missing, Name)).Bind(identity)).Bind(design => DesignMaterial.Resolve(design, doc))
-                .Bind(design => (from library in IO.lift(design.Library)
+                .Bind(design => (from library in MetalMaterials.For(design)
                                  from extent in IO.lift(PixelExtent.Validated(LookPixels, LookPixels))
                                  from frame in use(library.Scenes.Draw(MaterialScene.Swatch(design, design.Width, extent), extent))
                                  from picture in frame.Pixels
@@ -219,7 +220,7 @@ internal closed record MaterialTile {
 
     private static IO<Rasm.Skia.Media.ImageSource> Drawn(StudioState state, MaterialDesign design, SKSizeI size, Option<Key> edited = default)
         => (from resolved in DesignMaterial.Resolve(design, state.Document)
-            from library in IO.lift(resolved.Library)
+            from library in MetalMaterials.For(resolved)
             from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
             let scene = MaterialScene.Swatch(resolved, state.Bench.Gallery.Width, extent)
             from frame in use(edited.Match(

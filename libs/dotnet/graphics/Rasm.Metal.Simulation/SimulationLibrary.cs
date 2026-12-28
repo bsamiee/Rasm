@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Shading;
 
 namespace Rasm.Metal.Simulation;

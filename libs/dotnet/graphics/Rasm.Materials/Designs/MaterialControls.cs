@@ -13,7 +13,7 @@ using UnitsNet;
 using UnitsNet.Units;
 using Wacton.Unicolour;
 
-namespace Rasm.Materials.Metal;
+namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

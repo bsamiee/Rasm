@@ -5,6 +5,7 @@ using Rasm.ClangSharp;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 
 namespace Rasm.Materials.Metal;

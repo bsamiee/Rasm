@@ -10,11 +10,10 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
-using Rasm.Metal;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 
-namespace Rasm.Materials.Metal;
+namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,13 +50,13 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         internal Held(MaterialLibrary library, nint design) {
             Library = library;
             Native = (material_design*)design;
-            _resource = new NativeResource(design, static address => MaterialLibrary.Table->design_destroy((material_design*)address), library.Native);
+            _resource = new NativeResource(design, address => library.Table->design_destroy((material_design*)address), library.Native);
             _text = new(() => {
-                string text = Retained(() => MaterialLibrary.Text(MaterialLibrary.Table->design_text_read(Native)));
+                string text = Retained(() => MaterialLibrary.Text(Library.Table->design_text_read(Native)));
                 return (text, text.GetHashCode(StringComparison.Ordinal));
             });
             _document = new(() => Optional(JsonNode.Parse(Text)));
-            Graph = MaterialLibrary.Table->design_graph_read(Native);
+            Graph = library.Table->design_graph_read(Native);
             Fields = Laid(Graph->fields, (int)Graph->field_count);
             Steps = Laid(Graph->nodes, (int)Graph->count);
             Images = toSeq(new ReadOnlySpan<material_image>(Graph->images, (int)Graph->image_count).ToArray())
@@ -114,8 +113,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     [Description("Reads the text a design is saved as, with the library every design uses unless another is given")]
     public static Fin<MaterialDesign> From(string value)
-        => OperatingSystem.IsMacOS() ? MaterialLibrary.Default.RunSafe().Bind(library => library.Design(value))
-            : new MaterialDesign(value, Fault.Of(MetalReason.Unsupported, nameof(MaterialLibrary)));
+        => MaterialLibrary.Default.RunSafe().Match<Fin<MaterialDesign>>(Succ: library => library.Design(value), Fail: error => new MaterialDesign(value, error));
 
     public string To() {
         MaterialDesign whole = Whole();
@@ -145,7 +143,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         using PinnedMemory pins = new();
         sbyte* bytes = pins.Text(text);
         nuint size = (nuint)Encoding.UTF8.GetByteCount(text);
-        return Made(library, (native, made, error) => MaterialLibrary.Table->design_read(native, bytes, size, made, error), nameof(MaterialDesign), origin.Map(Path.GetFullPath), HashMap<string, PixelFrame>());
+        return Made(library, (native, made, error) => library.Table->design_read(native, bytes, size, made, error), nameof(MaterialDesign), origin.Map(Path.GetFullPath), HashMap<string, PixelFrame>());
     }
 
     private static unsafe Fin<MaterialDesign> Made(MaterialLibrary library, Making call, object subject, Option<string> origin, HashMap<string, PixelFrame> pictures)
@@ -222,8 +220,13 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     public MaterialPart<TPart> Part<TStage, TPart>(string step, MaterialMember<TStage, TPart> member) where TStage : unmanaged where TPart : unmanaged
         => new(Listing, step, MaterialMembers.Place(Listing, member).Map(static place => place.Path));
 
+    [Description("Every part of one record, in any stage or field. A stage that is that record counts as one")]
+    public Seq<MaterialPart<TPart>> Parts<TPart>() where TPart : unmanaged
+        => toSeq((Steps + Fields).DistinctBy(static step => step.Place)).Bind(step => (string.Equals(step.Stage.Name, typeof(TPart).Name, StringComparison.Ordinal) ? "".Cons(step.Parts<TPart>()) : step.Parts<TPart>())
+            .Map(path => new MaterialPart<TPart>(Listing, step.Key, path, step.Entry(path).Bind(static entry => entry.Name)))).Strict();
+
     [Description("A list of a stage, or an array of records it holds")]
-    public MaterialRows Rows<TStage, TList>(string step, MaterialMember<TStage, TList> member) where TStage : unmanaged where TList : unmanaged => MaterialMembers.Rows(Listing, step, member);
+    public MaterialRows Rows<TStage, TList>(string step, MaterialMember<TStage, TList> member) where TStage : unmanaged where TList : unmanaged => MaterialMembers.Rows(Listing, step, "", member);
 
     [Description("What an editor shows for the control at a place, as a refused edit or a comparison names it")]
     public Option<Field<MaterialDesign>> Field(string place) => Located(place).Bind(static held => MaterialControls.Field(held.Step, held.Path));
@@ -244,7 +247,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     [Description("Texts of the entries of a list")]
     internal Seq<string> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static row => row?.ToJsonString() ?? "").Strict();
 
-    private MaterialListing Listing => Library.Map(static library => library.Listing).IfFail(MaterialListing.Current);
+    internal MaterialListing Listing => Library.Map(static library => library.Listing).IfFail(MaterialListing.Current);
 
     [Description("Stage or field that holds a place, and the rest of the place inside it, as wall and kiln.heat")]
     public Option<(MaterialStep Step, string Path)> Located(string place)
@@ -276,7 +279,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         material_edit* first = pins.Of<material_edit>(changes.Map(change => change.Parameters(pins)).ToArray());
         nuint count = (nuint)changes.Count;
         Fin<MaterialDesign> made = held.Retained(() => Made(held.Library,
-            (_, changed, error) => MaterialLibrary.Table->design_edit(held.Native, first, count, changed, error), changes.Map(static change => change.Place), Origin, pictures));
+            (_, changed, error) => held.Library.Table->design_edit(held.Native, first, count, changed, error), changes.Map(static change => change.Place), Origin, pictures));
         GC.KeepAlive(changes);
         return made;
     }
@@ -286,11 +289,15 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         => Bound.Bind(held => {
             using PinnedMemory pins = new();
             sbyte* at = pins.Text(place);
-            return held.Retained(() => Made(held.Library, (_, part, error) => MaterialLibrary.Table->design_lift(held.Native, at, part, error), place, Origin, Pictures));
+            return held.Retained(() => Made(held.Library, (_, part, error) => held.Library.Table->design_lift(held.Native, at, part, error), place, Origin, Pictures));
         });
 
+    [Description("The design as another library holds it, with the pictures it has in memory")]
+    internal Fin<MaterialDesign> Under(MaterialLibrary library) => Under(library, Origin);
+
     private Fin<MaterialDesign> Under(MaterialLibrary library, Option<string> origin)
-        => (Library.Exists(own => ReferenceEquals(own, library)) ? Fin.Succ(this) : library.Design(To(), Origin).Map(read => read with { Pictures = Pictures }))
+        => (Library.Exists(own => ReferenceEquals(own, library)) ? Fin.Succ(this) : library.Design(To(), Origin).Map(read => read with { Pictures = Pictures })
+                .Bind(read => State.Match(Some: read.In, None: () => Fin.Succ(read))))
             .Bind(design => design.Origin == origin ? design : design.Placed(origin, identity));
 
     // --- [STATES]
@@ -326,7 +333,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
            };
 
     public bool Equals([NotNullWhen(true)] MaterialDesign? other)
-        => ReferenceEquals(this, other) || (other is not null && Origin == other.Origin && State == other.State && Library.Equals(other.Library) && Collected.IsNone && other.Collected.IsNone
+        => ReferenceEquals(this, other) || (other is not null && Origin == other.Origin && State == other.State && ReferenceEquals(Listing, other.Listing) && Collected.IsNone && other.Collected.IsNone
             && string.Equals(To(), other.To(), StringComparison.Ordinal));
 
     public override int GetHashCode() {

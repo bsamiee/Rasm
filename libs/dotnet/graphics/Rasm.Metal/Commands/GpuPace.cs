@@ -8,13 +8,13 @@ namespace Rasm.Metal.Commands;
 [Description("How work takes turns on the GPU. It is cut into commands, and what takes a share under 1 rests after each and lets frames go first")]
 public sealed record GpuPace {
     [Description("For renders and exports, which leave the display its share")]
-    public static GpuPace Shared { get; } = new(SchedulingTypes.scheduling_pace_shared);
+    public static GpuPace Shared { get; } = new(PaceTypes.scheduling_pace_shared);
 
     [Description("For a frame somebody waits to see")]
-    public static GpuPace Frame { get; } = new(SchedulingTypes.scheduling_pace_frame);
+    public static GpuPace Frame { get; } = new(PaceTypes.scheduling_pace_frame);
 
-    private static readonly GpuPace s_least = new(SchedulingTypes.scheduling_pace_least);
-    private static readonly GpuPace s_most = new(SchedulingTypes.scheduling_pace_most);
+    private static readonly GpuPace s_least = new(PaceTypes.scheduling_pace_least);
+    private static readonly GpuPace s_most = new(PaceTypes.scheduling_pace_most);
 
     [Description("Longest a command should hold the GPU")]
     public NodaTime.Duration Slice { get; }

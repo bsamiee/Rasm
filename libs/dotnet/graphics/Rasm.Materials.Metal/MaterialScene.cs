@@ -7,6 +7,7 @@ using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;

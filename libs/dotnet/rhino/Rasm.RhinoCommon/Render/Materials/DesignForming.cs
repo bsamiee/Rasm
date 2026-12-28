@@ -2,8 +2,8 @@ using System.ComponentModel;
 using System.Runtime.Versioning;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
-using Rasm.Materials.Metal;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Render.Materials;

@@ -8,7 +8,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Shading;
 
-namespace Rasm.Materials.Metal;
+namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -142,8 +142,8 @@ public sealed class MaterialPart<TPart> where TPart : unmanaged {
 
     public string Step { get; }
 
-    [Description("As wall.joints.beds, or why the stage has no such part")]
-    public Fin<string> Place => _path.Map(path => $"{Step}.{path}");
+    [Description("As wall.joints.beds, or why the stage has no such part. The stage itself where that is the record")]
+    public Fin<string> Place => _path.Map(path => MaterialMembers.Joined(Step, path));
 
     [Description("""
         The part as one value of a design. Writing it changes the numbers that differ, as one edit,
@@ -157,7 +157,26 @@ public sealed class MaterialPart<TPart> where TPart : unmanaged {
 
     internal MaterialPart(MaterialListing listing, string step, Fin<string> path, Option<string> entry = default) => (_listing, Step, _path, _entry) = (listing, step, path, entry);
 
+    // --- [READING]
+
     public Option<TPart> In(MaterialDesign design) => from path in _path.ToOption() from step in design.Step(Step) from held in step.Record<TPart>(path) select held;
+
+    [Description("Name of the preset it stands on")]
+    public Option<string> Base(MaterialDesign design) => from path in _path.ToOption() from step in design.Step(Step) from entry in step.Entry(path) from preset in entry.Base select preset;
+
+    // --- [MEMBERS]
+
+    public MaterialControl<TControl> Control<TControl>(MaterialMember<TPart, TControl> member) where TControl : unmanaged => MaterialMembers.Control(_listing, Step, _path, member);
+
+    public MaterialPart<TInner> Part<TInner>(MaterialMember<TPart, TInner> member) where TInner : unmanaged
+        => new(_listing, Step, from path in _path from place in MaterialMembers.Place(_listing, member) select MaterialMembers.Joined(path, place.Path));
+
+    public MaterialRows Rows<TList>(MaterialMember<TPart, TList> member) where TList : unmanaged => MaterialMembers.Rows(_listing, Step, _path, member);
+
+    // --- [EDITS]
+
+    [Description("Starts the part from a preset, which the design keeps")]
+    public MaterialEdit Set(MaterialPreset<TPart> preset) => Place.Match(Succ: place => MaterialEdit.Preset(place, preset.Name), Fail: MaterialEdit.Failed);
 
     [Description("Puts a record in place of the part. Its preset goes, and so does what its controls followed")]
     public MaterialEdit Set(TPart value)
@@ -196,7 +215,7 @@ public sealed class MaterialRows {
 
     [Description("One control of an entry")]
     public MaterialControl<TControl> Control<TRow, TControl>(string row, MaterialMember<TRow, TControl> member) where TRow : unmanaged where TControl : unmanaged
-        => MaterialMembers.Control(_listing, Step, _path.Map(path => $"{Entry(path, row)}."), member);
+        => MaterialMembers.Control(_listing, Step, _path.Map(path => Entry(path, row)), member);
 
     private static string Entry(string path, string row) => row.StartsWith('[') ? path + row : $"{path}.{row}";
 
@@ -271,7 +290,7 @@ internal static class MaterialMembers {
         where TStage : unmanaged where TControl : unmanaged {
         Fin<MaterialPlace> found = Place(listing, member)
             .Bind(place => Fault.Unless(place.Parameter is MaterialParameter.Valued, MaterialReason.Unfit, new MaterialRefusal($"{step}.{place.Path}")).Map(_ => place));
-        return new(step, from outer in within from place in found select outer + place.Path,
+        return new(step, from outer in within from place in found select Joined(outer, place.Path),
             value => found.ToOption().Bind(place => Lanes(place, value)).IfNone([]), lanes => found.ToOption().Map(place => Value(place, lanes)),
             counts: found.Exists(static place => place.Parameter is MaterialParameter.Entry or MaterialParameter.Surface or MaterialParameter.Field or MaterialParameter.Word));
 
@@ -288,9 +307,9 @@ internal static class MaterialMembers {
         }
     }
 
-    internal static MaterialRows Rows<TStage, TList>(MaterialListing listing, string step, MaterialMember<TStage, TList> member) where TStage : unmanaged where TList : unmanaged {
+    internal static MaterialRows Rows<TStage, TList>(MaterialListing listing, string step, Fin<string> within, MaterialMember<TStage, TList> member) where TStage : unmanaged where TList : unmanaged {
         Fin<MaterialPlace> found = Place(listing, member);
-        return new(listing, step, found.Map(static place => place.Path), found.Bind(place => (place.Parameter switch {
+        return new(listing, step, from outer in within from place in found select Joined(outer, place.Path), found.Bind(place => (place.Parameter switch {
             MaterialParameter.Rows rows => listing.Record(rows.Record),
             MaterialParameter.Part { Count.IsSome: true } part => listing.Record(part.Record),
             _ => None,

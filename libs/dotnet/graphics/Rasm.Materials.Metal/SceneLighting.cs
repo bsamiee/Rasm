@@ -294,10 +294,10 @@ internal sealed unsafe class NativeLighting : IDisposable {
 
     internal NativeResource Native { get; }
 
-    private NativeLighting(MaterialLibrary library, nint lighting, SceneLighting rig, HashMap<LightPicture, TextureLease> pictures) {
+    private NativeLighting(MetalMaterials library, nint lighting, SceneLighting rig, HashMap<LightPicture, TextureLease> pictures) {
         (_library, _rig, _pictures) = (library, rig, pictures);
         Native = new NativeResource(lighting, address => {
-            MaterialLibrary.Table->lighting_destroy((material_lighting*)address);
+            MetalMaterials.Interface->lighting_destroy((material_lighting*)address);
             _ = toSeq(_pictures.Values).Iter(static lease => lease.Dispose());
         }, library.Native);
     }
@@ -314,11 +314,11 @@ internal sealed unsafe class NativeLighting : IDisposable {
 
     // --- [STATING]
 
-    internal static IO<NativeLighting> Of(MaterialLibrary library, TexturePool textures, SceneLighting rig)
+    internal static IO<NativeLighting> Of(MetalMaterials library, TexturePool textures, SceneLighting rig)
         => (from pictures in Pictured(textures, rig, HashMap<LightPicture, TextureLease>())
             from lighting in IO.lift(() => Stated(rig, pictures, stated => library.Created((native, error) => {
                 material_lighting* made = null;
-                return (MaterialLibrary.Table->lighting_create(native, stated, &made, error), (nint)made);
+                return (MetalMaterials.Interface->lighting_create(native, stated, &made, error), (nint)made);
             }, nameof(SceneLighting), made => new NativeLighting(library, made, rig, pictures))))
             select lighting).BracketFail();
 
@@ -327,7 +327,7 @@ internal sealed unsafe class NativeLighting : IDisposable {
         => rig == _rig ? unitIO
             : (from pictures in Pictured(textures, rig, _pictures)
                from edited in IO.lift(() => Stated(rig, pictures, stated => Native.Retained(address => _library.Called((_, error) =>
-                   (MaterialLibrary.Table->lighting_edit((material_lighting*)address, stated, error), unit), nameof(SceneLighting)))))
+                   (MetalMaterials.Interface->lighting_edit((material_lighting*)address, stated, error), unit), nameof(SceneLighting)))))
                from replaced in IO.lift(() => {
                    ignore(toSeq(_pictures.Filter((picture, _) => !pictures.ContainsKey(picture)).Values).Iter(static lease => lease.Dispose()));
                    (_rig, _pictures) = (rig, pictures);
@@ -375,7 +375,7 @@ internal sealed unsafe class NativeLighting : IDisposable {
         => Native.Retained(static address => {
             void* radiance = null;
             void* filtered = null;
-            metal_environment environment = MaterialLibrary.Table->lighting_environment_read((material_lighting*)address, &radiance, &filtered);
+            metal_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered);
             return (environment, Texture(radiance), Texture(filtered));
 
             static IMTLTexture Texture(void* native) => Runtime.GetINativeObject<IMTLTexture>((nint)native, owns: false)!;

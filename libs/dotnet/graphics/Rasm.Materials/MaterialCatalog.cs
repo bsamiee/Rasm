@@ -3,7 +3,7 @@ using System.Text;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Analysis;
 
-namespace Rasm.Materials.Metal;
+namespace Rasm.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ public sealed unsafe class MaterialCatalog : IDisposable {
 
     private MaterialCatalog(MaterialLibrary library, Seq<MaterialCandidate.Own> own, nint search) {
         _library = library;
-        _search = new NativeResource(search, static address => MaterialLibrary.Table->search_destroy((material_search*)address), library.Native);
+        _search = new NativeResource(search, address => library.Table->search_destroy((material_search*)address), library.Native);
         Materials = own.Map<MaterialCandidate>(static material => material) + MaterialCandidate.Of(library.Listing);
         _listed = Materials.Map(static (material, index) => (Material: material, Index: index)).Choose(static row => row.Material switch {
             MaterialCandidate.Preset { Record.Name: var record, Look.Name: var preset } => Some((Name: (record, preset), row.Index)),
@@ -42,7 +42,7 @@ public sealed unsafe class MaterialCatalog : IDisposable {
         }).ToArray());
         return library.Created((native, error) => {
             material_search* made = null;
-            return (MaterialLibrary.Table->search_create(native, (material_search_entry*)entries, (nuint)own.Count, &made, error), (nint)made);
+            return (library.Table->search_create(native, (material_search_entry*)entries, (nuint)own.Count, &made, error), (nint)made);
         }, nameof(MaterialCatalog), made => new MaterialCatalog(library, own, made));
     }
 
@@ -69,13 +69,13 @@ public sealed unsafe class MaterialCatalog : IDisposable {
         nint typed = (nint)pins.Text(text);
         return _search.Retained(search => _library.Created((_, error) => {
             material_matches* found = null;
-            return (MaterialLibrary.Table->search_find((material_search*)search, (sbyte*)typed, (nuint)Encoding.UTF8.GetByteCount(text), 0f, &found, error), (nint)found);
+            return (_library.Table->search_find((material_search*)search, (sbyte*)typed, (nuint)Encoding.UTF8.GetByteCount(text), 0f, &found, error), (nint)found);
         }, text, Read));
     }
 
     private MaterialAnswers Read(nint found) {
         try {
-            material_search_match_list list = MaterialLibrary.Table->matches_read((material_matches*)found);
+            material_search_match_list list = _library.Table->matches_read((material_matches*)found);
             int words = checked((int)list.word_count);
             return new MaterialAnswers(
                 toSeq(new ReadOnlySpan<material_word>(list.words, words).ToArray()).Map(static word => word.weight).Strict(),
@@ -83,7 +83,7 @@ public sealed unsafe class MaterialCatalog : IDisposable {
                     .Choose(match => Place(match).Map(place => (Place: place, Row: Row(match, words))))
                     .Fold(HashMap<int, (Option<string> Design, Seq<Option<MaterialAnswer>> Words)>(), static (rows, match) => rows.TryAdd(match.Place, match.Row)));
         } finally {
-            MaterialLibrary.Table->matches_destroy((material_matches*)found);
+            _library.Table->matches_destroy((material_matches*)found);
         }
     }
 

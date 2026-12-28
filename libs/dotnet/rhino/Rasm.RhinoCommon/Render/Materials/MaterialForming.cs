@@ -6,6 +6,7 @@ using Metal;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
 using Rasm.Metal;
@@ -22,10 +23,10 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
 
     // --- [MAPS]
 
-    private static IO<(MaterialLibrary Library, UInt128 Design)> Stated(MaterialDesign design)
-        => from library in IO.lift(design.Library)
+    private static IO<(MetalMaterials Library, UInt128 Design)> Stated(MaterialDesign design)
+        => from library in MetalMaterials.For(design)
            from assets in design.AssetDigest
-           select (library, new XxHash128().Id(typeof(MaterialLibrary).Assembly.ManifestModule.ModuleVersionId).Integer(library.ShaderDigest).Text(design.To()).Integer(assets).GetCurrentHashAsUInt128());
+           select (library, new XxHash128().Id(typeof(MetalMaterials).Assembly.ManifestModule.ModuleVersionId).Integer(library.ShaderDigest).Text(design.To()).Integer(assets).GetCurrentHashAsUInt128());
 
     public IO<FinishMaps> Maps(MaterialFinish finish)
         => Stated(finish.Design).Map(stated => new FinishMaps(
@@ -38,7 +39,7 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
     public IO<FinishMaps> Maps(MaterialFinish finish, LaidObject surface)
         => Stated(finish.Design).Map(stated => new FinishMaps(
             ContentKeys.Of(nameof(LaidObject), hash => hash.Integer(stated.Design).Integer(surface.Digest)),
-            (extent, properties) => (from device in IO.lift(stated.Library.Device.ToFin(Fault.Of(RhinoReason.Unavailable, nameof(MaterialLibrary.Device))))
+            (extent, properties) => (from device in IO.lift(stated.Library.Device.ToFin(Fault.Of(RhinoReason.Unavailable, nameof(MetalMaterials.Device))))
                                      from renderer in use(MetalRenderer.For(device))
                                      from program in use(stated.Library.Compile(finish.Design))
                                      from maps in surface.Formed(extent, chart => MaterialBake.Reused(
@@ -62,7 +63,7 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
         => use(IO.lift(() => textures.Leased(new TextureShape(extent, format, MTLTextureUsage.ShaderRead), rows.Span.AsSpan2D(extent.Height, extent.Width))));
 
     public IO<Unit> Write(MaterialFinish finish, int texels, Stream stream)
-        => (from library in IO.lift(finish.Design.Library)
+        => (from library in MetalMaterials.For(finish.Design)
             from extent in IO.lift(PixelExtent.Validated(texels, texels))
             from program in use(library.Compile(finish.Design))
             from raster in use(program.Raster(Repeat(finish, extent)))
@@ -78,7 +79,7 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
     // --- [PICTURES]
 
     public IO<Option<PixelFrame>> Picture(MaterialDesign design, DesignPicture asked)
-        => (from library in IO.lift(design.Library)
+        => (from library in MetalMaterials.For(design)
             from scene in IO.lift(() => Scene(design, asked))
             from drawn in asked.Subject.Match(
                 Some: subject => library.Scenes.Follow(subject, scene, asked.Extent),

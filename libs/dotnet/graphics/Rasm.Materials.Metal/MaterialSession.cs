@@ -2,7 +2,7 @@ using System.ComponentModel;
 using LanguageExt.UnsafeValueAccess;
 using Microsoft.VisualStudio.Threading;
 using Rasm.ClangSharp;
-using Rasm.Metal;
+using Rasm.Materials.Designs;
 using Rasm.Metal.Textures;
 
 namespace Rasm.Materials.Metal;
@@ -32,7 +32,7 @@ internal sealed unsafe class MaterialSession : IDisposable {
 
     internal MaterialProgram Program { get; private set; }
     internal MaterialInstance Instance { get; private set; }
-    internal MaterialLibrary Library => Program.Library;
+    internal MetalMaterials Library => Program.Library;
     internal long Edition => Interlocked.Read(ref _edition);
 
     private MaterialSession(nint address, Action<nint> destroy, MaterialProgram program, MaterialInstance instance) {
@@ -82,7 +82,7 @@ internal sealed unsafe class MaterialSession : IDisposable {
             using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(env.Token, _dropped);
             return NativeCall.Watched(either.Token, progress.ValueUnsafe(), (cancelled, share) =>
                 _native.Retained(address => Library.Called((_, error) => call(address, cancelled, share, error), subject)));
-        }).Catch(static error => error.HasReason(MetalReason.Stalled), error => IO.lift(() =>
+        }).Catch(static error => error.HasReason(MaterialReason.Stalled), error => IO.lift(() =>
             (Program.Cons(second.ToSeq()).Iter(static held => held.Pictures.Detached()), targets.Iter(static lease => ignore(lease.Detached())))).Bind(_ => IO.fail<T>(error)));
 
     [Description("Compiles another design for one call beside the one that is formed, which stays")]

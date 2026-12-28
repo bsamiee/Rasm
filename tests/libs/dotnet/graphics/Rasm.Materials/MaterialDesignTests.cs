@@ -1,15 +1,16 @@
 using System.Runtime.InteropServices;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Materials.Metal.Tests;
+namespace Rasm.Materials.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MaterialDesignTests : IDisposable {
-    private readonly MaterialLibrary _library = MaterialLibrary.Open(None).Run();
+    private readonly MaterialLibrary _library = MaterialLibrary.Open().Run();
 
     public void Dispose() => _library.Dispose();
 

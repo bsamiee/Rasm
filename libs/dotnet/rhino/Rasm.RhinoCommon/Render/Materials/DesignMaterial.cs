@@ -11,6 +11,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
@@ -160,7 +161,7 @@ public sealed class DesignMaterial : DefinedMaterial<DesignMaterial, MaterialFin
     // --- [DESIGNS]
 
     private static Option<string> Sources(MaterialDesign design)
-        => design.Library.ToOption().Filter(static library => !library.ShaderLibraries.IsEmpty)
+        => design.Library.ToOption().Bind(static library => Optional(library as MetalMaterials)).Filter(static library => !library.ShaderLibraries.IsEmpty)
             .Map(static library => JsonSerializer.Serialize<IEnumerable<string>>(library.ShaderLibraries));
 
     private static Fin<MaterialFinish> Reconstructed(MaterialFinish finish, string text) {
@@ -169,12 +170,12 @@ public sealed class DesignMaterial : DefinedMaterial<DesignMaterial, MaterialFin
             .Map(static design => new MaterialFinish(design));
 
         Fin<MaterialDesign> Reopen(string shaders)
-            => from paths in DictionaryCodec.Decoded(nameof(MaterialLibrary.ShaderLibraries), () => JsonSerializer.Deserialize<string[]>(shaders))
-               from standard in finish.Design.Library
-               from design in Session.Run(Scopes.Transfer(MaterialLibrary.Open(standard.Device, shaderLibraries: toSeq(paths)), Parse))
+            => from paths in DictionaryCodec.Decoded(nameof(MetalMaterials.ShaderLibraries), () => JsonSerializer.Deserialize<string[]>(shaders))
+               from standard in MetalMaterials.For(finish.Design).RunSafe()
+               from design in Session.Run(Scopes.Transfer(MetalMaterials.Open(standard.Device, shaderLibraries: toSeq(paths)), Parse))
                select design;
 
-        IO<MaterialDesign> Parse(MaterialLibrary library) => IO.lift(() => library.Design(text, origin));
+        IO<MaterialDesign> Parse(MetalMaterials library) => IO.lift(() => library.Design(text, origin));
 
         Fin<MaterialDesign> Read(MaterialDesign design)
             => string.Equals(design.To(), text, StringComparison.Ordinal) && design.Origin == origin ? design

@@ -1,6 +1,6 @@
 using Rasm.Editing;
 using Rasm.Materials;
-using Rasm.Materials.Metal;
+using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents.Host;
 
 namespace MaterialStudio.Library;

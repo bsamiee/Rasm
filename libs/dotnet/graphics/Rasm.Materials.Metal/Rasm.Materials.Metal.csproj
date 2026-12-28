@@ -5,6 +5,7 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Procedural materials formed on Metal from composable stages, baked to textures or sampled at points</Description>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <InterfaceLibrary>rasm-materials</InterfaceLibrary>
     </PropertyGroup>
 
@@ -25,19 +26,11 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../geometry/Rasm.Geometry.Meshes/Rasm.Geometry.Meshes.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../Rasm.Materials/Rasm.Materials.csproj" />
         <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Bindings">
-        <InterfaceHeader Include="$(NativeSources)materials/**/*.h" />
-        <BindingHeader Include="@(MaterialInterface)" Exclude="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
-        <BindingHeader Include="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(InterfaceLibrary)" Using="Rasm.Geometry.Meshes;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>
 </Project>

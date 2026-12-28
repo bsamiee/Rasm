@@ -11,6 +11,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Interchange;
 using Rasm.Metal;
 using Rasm.Metal.Commands;
@@ -85,16 +86,16 @@ public sealed class SceneRenderer : IDisposable {
     private readonly Func<MaterialImage, IO<PixelFrame>> _opened;
     private volatile bool _closed;
 
-    public MaterialLibrary Library { get; }
+    public MetalMaterials Library { get; }
 
     [Description("A renderer apart from the one its library shares, for more subjects or another reader. Of the subjects followed, the ones used last keep what they formed, and another forms again when it returns. Pictures designs name are read from their files unless a reader is given")]
-    public SceneRenderer(MaterialLibrary library, int subjects = 8, Func<MaterialImage, IO<PixelFrame>>? opened = null) {
+    public SceneRenderer(MetalMaterials library, int subjects = 8, Func<MaterialImage, IO<PixelFrame>>? opened = null) {
         (Library, _opened) = (library, opened ?? (static image => image.Open()));
         _streams = new ConcurrentLruBuilder<object, SceneStream>().WithCapacity(int.Max(subjects, LeastKept)).AsScopedCache().WithAtomicGetOrAdd().Build();
     }
 
     public unsafe bool Supports(SceneMethod method)
-        => Library.Native.Retained(address => MaterialLibrary.Table->method_supports((material_library*)address, method.Code));
+        => Library.Native.Retained(address => MetalMaterials.Interface->method_supports((material_library*)address, method.Code));
 
     // --- [DRAWING]
 
@@ -140,7 +141,7 @@ public sealed class SceneRenderer : IDisposable {
     }
 }
 
-internal sealed class SceneStream(MaterialLibrary library, Func<MaterialImage, IO<PixelFrame>> opened) : IDisposable {
+internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO<PixelFrame>> opened) : IDisposable {
     private sealed record Standing(NativeScene Native, MaterialScene Scene, HashMap<SceneShape.Contents, ulong> Contents, Seq<MaterialProgram> Used,
         HashMap<MaterialDesign, MaterialProgram> Programs, HashMap<MeshBody, PinnedMesh> Meshes) {
         internal HashMap<MaterialDesign, MaterialProgram> Current => Programs.Filter(static (design, program) => program.Shows(design));
@@ -296,7 +297,7 @@ internal sealed class SceneStream(MaterialLibrary library, Func<MaterialImage, I
                     _drawn = Some((scene, texture));
                     return total;
                 });
-            }).Catch(static error => error.HasReason(MetalReason.Stalled), error =>
+            }).Catch(static error => error.HasReason(MaterialReason.Stalled), error =>
                 IO.lift(() => (lighting.Detached(), standing.Used.Iter(static program => ignore(program.Pictures.Detached())))) >> IO.fail<uint>(error));
 
         IO<Unit> Shown(uint samples) => shown is null ? unitIO : use(aim.Frame(samples)).Bind(shown).Bracket();
@@ -318,47 +319,47 @@ internal sealed unsafe class NativeScene : IDisposable {
     private readonly MaterialLibrary _library;
     private readonly NativeResource _native;
 
-    private NativeScene(MaterialLibrary library, nint scene)
-        => (_library, _native) = (library, new NativeResource(scene, static address => MaterialLibrary.Table->scene_destroy((material_scene*)address), library.Native));
+    private NativeScene(MetalMaterials library, nint scene)
+        => (_library, _native) = (library, new NativeResource(scene, static address => MetalMaterials.Interface->scene_destroy((material_scene*)address), library.Native));
 
     public void Dispose() => _native.Dispose();
 
     internal static Fin<NativeScene> Stated(
-        MaterialLibrary library, Option<NativeScene> held, Seq<MaterialProgram> programs, Func<PinnedMemory, material_shape[]> shapes, CancellationToken cancellation) {
+        MetalMaterials library, Option<NativeScene> held, Seq<MaterialProgram> programs, Func<PinnedMemory, material_shape[]> shapes, CancellationToken cancellation) {
         using PinnedMemory pins = new();
         Func<Fin<NativeScene>> stated = () => {
             material_shape[] rows = shapes(pins);
             material_shape* first = pins.Of<material_shape>(rows);
             return NativeCall.Watched(cancellation, progress: null, (cancelled, _) => held.Match(
                 Some: scene => scene._native.Retained(address => library.Called((_, error) =>
-                    (MaterialLibrary.Table->scene_edit((material_scene*)address, first, (nuint)rows.Length, cancelled, error), scene), nameof(MaterialScene))),
+                    (MetalMaterials.Interface->scene_edit((material_scene*)address, first, (nuint)rows.Length, cancelled, error), scene), nameof(MaterialScene))),
                 None: () => library.Created((native, error) => {
                     material_scene* made = null;
-                    return (MaterialLibrary.Table->scene_create(native, first, (nuint)rows.Length, cancelled, &made, error), (nint)made);
+                    return (MetalMaterials.Interface->scene_create(native, first, (nuint)rows.Length, cancelled, &made, error), (nint)made);
                 }, nameof(MaterialScene), made => new NativeScene(library, made))));
         };
         return programs.Fold(stated, static (inner, program) => () => program.Design.Bound.Bind(design => design.Retained(() => program.Native.Retained(_ => inner()))))();
     }
 
     internal (Vector3 Least, Vector3 Most) Bounds => _native.Retained(static address => {
-        material_bounds bounds = MaterialLibrary.Table->scene_bounds_read((material_scene*)address);
+        material_bounds bounds = MetalMaterials.Interface->scene_bounds_read((material_scene*)address);
         return (bounds.least, bounds.most);
     });
 
     internal shading_camera_view View(material_view view, PixelExtent extent)
-        => _native.Retained(address => MaterialLibrary.Table->scene_shot_read((material_scene*)address, view, (float)extent.Width / extent.Height)).view;
+        => _native.Retained(address => MetalMaterials.Interface->scene_shot_read((material_scene*)address, view, (float)extent.Width / extent.Height)).view;
 
-    internal uint Samples(IMTLTexture radiance) => _native.Retained(address => MaterialLibrary.Table->scene_samples_read((material_scene*)address, (void*)(nint)radiance.Handle));
+    internal uint Samples(IMTLTexture radiance) => _native.Retained(address => MetalMaterials.Interface->scene_samples_read((material_scene*)address, (void*)(nint)radiance.Handle));
 
     [Description("Samples the picture holds afterwards, whole ones also where the call was stopped")]
     internal Fin<uint> Render(ScenePicture picture, material_shot[] shots, NativeLighting lighting, GpuPace pace, CancellationToken stop)
         => NativeCall.Watched(stop, progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
             material_picture planes = picture.Parameters;
             fixed (material_shot* first = shots) {
-                material_status status = MaterialLibrary.Table->scene_render(
+                material_status status = MetalMaterials.Interface->scene_render(
                     (material_scene*)address, (material_lighting*)light, first, (nuint)shots.Length, &planes, pace.Parameters, cancelled, error);
                 bool holds = status is material_status.done or material_status.cancelled;
-                uint samples = holds ? MaterialLibrary.Table->scene_samples_read((material_scene*)address, planes.radiance) : 0u;
+                uint samples = holds ? MetalMaterials.Interface->scene_samples_read((material_scene*)address, planes.radiance) : 0u;
                 GC.KeepAlive(picture);
                 return (holds ? material_status.done : status, samples);
             }

@@ -4,6 +4,7 @@ using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 
 namespace Rasm.Materials.Metal.Benchmarks;
@@ -35,7 +36,7 @@ public class MaterialRasterBenchmarks {
         MaterialSurface surface = MaterialSurface.Of(new material_texture { color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), ior = 1.5f },
                 MaterialSlot.Follow(static (ref material_texture stage) => ref stage.roughness, ramp, (0d, 0.25f), (1d, 0.75f)))
             .Then(new material_displacement { height = Below }).Then(new material_displacement()).Named("cover");
-        (MaterialDesign design, MaterialRaster raster) = (from library in MaterialLibrary.Default
+        (MaterialDesign design, MaterialRaster raster) = (from library in MetalMaterials.Default
                                                           from made in IO.lift(MaterialDesign.Of(surface, library))
                                                           from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
                                                           from program in use(library.Compile(made))
