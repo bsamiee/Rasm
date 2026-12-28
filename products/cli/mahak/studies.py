@@ -171,6 +171,14 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         ))
 
 
+class Listed(Grade, frozen=True, kw_only=True, omit_defaults=True):
+    """A grade among others, which reads as one line."""
+
+    @override
+    def __str__(self) -> str:
+        return self.headline
+
+
 class Round(msgspec.Struct, frozen=True, kw_only=True):
     """One run of a study: its folder and how it is called again, its judges, the grades given so far and where the next go."""
 
@@ -216,7 +224,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         refused = tuple((word, outcome.error) for word, outcome in (*found, *ready) if isinstance(outcome, Error))
         held = frozenset(row.candidate.word for row in rows)
         accounts = tuple(own for own in self.accounts() if refused and own.word not in held and any(own.word == word or own.word.startswith((f"{word}#", f"{word}/")) for word, _ in refused))
-        return rows, tuple(faults for _, faults in refused), accounts
+        return rows, tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values()), accounts
 
     def accounts(self) -> tuple[Comparison, ...]:
         """The newest account the study holds of each comparison."""
@@ -401,7 +409,7 @@ def _listed(history: Outcome[tuple[Grade, ...]], file: Path, /) -> tuple[Outcome
         case Ok(()):
             return (Error(Fault.of(Reason.ABSENT, file, "Compare with `mahak CANDIDATE --reference REFERENCE`", member="grade")),)
         case Ok(held):
-            return tuple(map(Ok, (*standing(held), *scales(held).values())))
+            return tuple(map(Ok, (*(msgspec.convert(grade, Listed, from_attributes=True) for grade in standing(held)), *scales(held).values())))
 
 
 def _asking(plans: tuple[Plan, ...], /) -> tuple[str, ...]:

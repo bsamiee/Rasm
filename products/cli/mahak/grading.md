@@ -250,7 +250,7 @@ Views of each medium:
 Pictures of one view, light, setting and place stand beside each other. Pictures without a light stand beside the other whatever that one says, and those without a view beside any that has no partner.
 
 - Drawings take the width, camera, light, thickness, exposure, pixel count and moments of the picture opposite, up to 8192 pixels a side or `--pixels`
-- Drawings beside a picture without a light stand in the first of `--lights`, else in `overcast`
+- Drawings beside a picture without a light stand in the first `--light`, else in `overcast`
 - Pictures of different widths are cropped to the meters both hold, around the middle
 - Finer pictures are reduced once, in linear light, to the texel size of the coarser. No picture is enlarged
 - Pictures of an object, and those of a camera that looks along the plane, keep their frame and need equal widths
@@ -338,17 +338,65 @@ Known limits of what is on disk:
 
 ## [06]-[STUDIES]
 
-Run `mahak CANDIDATE --reference OPPONENT`. Either word is a still, a clip, a folder holding the pictures or the maps of one thing, a capture manifest or a title of the `--library`. Several candidates are several words. `--medium` says what loose pictures are graded as, and `--rate` makes a folder of numbered pictures a clip.
+Name what was made and what it stands beside:
 
-- A picture without a manifest takes its size behind its name: `wall.jpg#0.8` is 0.8 m across, `print.tif#600dpi` a scan, and `wall.jpg#812,1040,3120,1052=0.3` holds 0.3 m between two pixels
-- `--plan` says how each word was read, what will be drawn, what each judge will be asked, what the pictures settle and what is missing, and stops there
-- `mahak capture SETTINGS` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
+```bash
+mahak wall.jpg#0.8 --reference photo.jpg#0.8 --medium material
+mahak my_frames/ --reference their_frames/ --medium film --rate 24
+mahak sheet.tif#600dpi --reference specimen.tif#600dpi --medium print
+mahak material_weave/denim --reference denim-photographs/ --source libs/cpp
+```
+
+Without a judge, `mahak` draws what is left to draw and prints how far the textures of both sides stand apart, the furthest first with what each means (`relief too even`, `gloss follows color`). At 1 they differ as much as two parts of the reference do. Numbers find faults and pass nothing.
+
+[WORDS]: Each word names one thing. Several candidates are several words.
+- Still, clip, folder with the pictures or the maps of one thing, capture manifest, or title in a `--library`
+- Size of a picture without a manifest, behind its name: `wall.jpg#0.8` spans 0.8 m, `print.tif#600dpi` is a scan, and `wall.jpg#812,1040,3120,1052=0.3` holds 0.3 m between two pixels
+- Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `list.json#name` for one row
+- Presets (`material_weave/denim`) and design JSON of materials and prints, formed by the native library at `--source`. Blender draws them on this machine, or on those `--worker` reaches
+
+[COMMANDS]:
 - `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes. Pictures named as it names them (`hand-raking.jpg`) need no manifest
-- A comparison list is a JSON array of `{"candidate": WORD, "reference": WORD}`, its paths starting at the list. `list.json#name` runs one row
-- Preset chains (`material_weave/denim`) and design JSON of materials and prints take `--source`, the include root of the native library. Blender draws them here, or on the machine `--worker` reaches
-- `mahak draw DESIGN --view sheet hand loupe microscope tilted` draws a design for its maker with no reference and no judge
-- `--study NAME` names a study, and the name alone resumes it from any folder. Grades go to `grades.jsonl` in the state folder or to `--record`
+- `mahak draw SUBJECT --width 0.02 0.3 --light raking` draws a design or map set for its maker, and `--view sheet hand loupe` as a study shows it
+- `mahak capture SETTINGS` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
 - `mahak` alone lists the latest grade of each subject and what the scale of each judge is worth
+
+### [06.1]-[ROUNDS]
+
+A round is a list of comparisons run as one study:
+
+```bash
+mahak rounds/stone --plan                                  # what is read, drawn, asked and missing
+mahak rounds/stone --judge claude gemini --study stone-1   # evening
+mahak --study stone-1                                      # goes on where the last run stopped
+mahak --study stone-1 --judge claude reader:gpt-6.3-astra  # with another panel
+```
+
+- Comparisons fail apart. One that cannot go on says in one line what stopped it and what to type once that is mended, while the others reach their grade
+- Drawing machines that die are asked again for the pictures they left. A judge out of quota is asked nothing more in that run, and the grade says how many of its questions are left
+- Later runs draw, measure and ask what is missing alone. Rows added to the list join, and a mended photograph brings its row back
+- Without `--study` the same candidates and reference come back to the same study, whose name is printed at the start
+- Candidates typed with `--study` state anew what it compares. Without them, each option typed takes the place of the one the study holds
+
+Studies lie in `studies/<name>` of the state folder:
+
+```text
+stone-1/
+├── study.json           # candidates and settings
+├── comparisons/         # account of each comparison, with the defects a grade marks
+├── pictures/            # what judges were shown
+├── answers/             # what each judge answered
+└── judges/              # questions for judges who answer by hand
+```
+
+- The folder opens on another machine: copy or zip it, then run `mahak --study FOLDER` there
+- Comparisons are known by their pictures, by what is stated of them and by their settings. Paths and names play no part, so answers hold wherever the pictures lie
+- Where the photographs or the native library are missing, a study goes on from the pictures it holds. A judge's closer look needs the originals
+- Paths below the home folder are kept from there, so a list at the same place on both machines needs no second typing
+- Drawn views and developed photographs lie in the cache folder. Cleaning it costs drawing time and no answer
+- Grades are added to `grades.jsonl` in the state folder, or to the file of `--record`. Judge scales are read from both
+
+### [06.2]-[MANIFESTS]
 
 Print designs list what a print shop is given, in the order it is set up. Lengths are in meters, and values left out stay as their preset has them.
 
@@ -398,7 +446,7 @@ Source files already use the intended display transform. Straight alpha is shown
 
 Use `photograph` for a direct specimen capture, `scan` for a digitized surface, film, tape, sheet or screen, `gpu` for native Metal output, `host` for a picture out of Rhino, Blender or an app, and `exchange` for a reopened file. Include the physical specimen or object, source revision, renderer, relevant design and output transform so the record can identify what was assessed. For a scan set read as maps, Mahak records the Cycles presentation separately from its source. The CPU-lowered shader route uses the selected shader source and a Cycles scene. It evaluates pointwise stages. Neighborhood-dependent weathering takes a native capture.
 
-### [06.1]-[BLIND]
+### [06.3]-[BLIND]
 
 Each question goes to a judge that has seen nothing before it, and holds one matter with the few pictures it needs:
 
@@ -413,7 +461,7 @@ Clips reach every judge as stills in order: five moments spread over the clip, t
 
 Findings say who marked their place blind. A place nobody marked reads `first named after the reveal`, and the record lists marks the reference did not bear out.
 
-### [06.2]-[JUDGES]
+### [06.4]-[JUDGES]
 
 `--judge NAME[:MODEL]` names a judge and can be repeated. Mahak asks three models itself, over their own services, so the judge gets the pictures as they are and nothing about the maker or the machine:
 
@@ -423,9 +471,9 @@ Findings say who marked their place blind. A place nobody marked reads `first na
 |  [02]   | `gpt`    | `gpt-6.3-astra`   | `OPENAI_API_KEY`                              | `OPENAI_BASE_URL`        |
 |  [03]   | `gemini` | `gemini-4-carbon` | `GEMINI_API_KEY` or `GOOGLE_API_KEY`          | `GOOGLE_GEMINI_BASE_URL` |
 
-Nobody is asked without `--judge`. The run then assembles the study, says how many questions and pictures each available judge would get, and leaves a provisional grade out of the record. `mahak --study NAME --judge NAME` has it judged. `MAHAK_JUDGE` holds a default of your own, its names apart by spaces.
+Nobody is asked without `--judge`. The run then says how many questions and pictures each available judge would get, and `mahak --study NAME --judge NAME` has it judged. `MAHAK_JUDGE` holds a default of your own, its names apart by spaces.
 
-A study keeps the judges it was opened with and says so before it asks them. Other names given later do not join it, so a new panel takes a new study. A judge asked with a model of your choice (`gemini:gemini-4-neon`) goes by the name of that model, so two models of one service can sit side by side. Set a base address to reach a service through another host.
+A study keeps the judges it was opened with, whatever `MAHAK_JUDGE` names. Judges typed beside its name take their place, and answers already given stay. A judge asked with a model of your choice (`gemini:gemini-4-neon`) goes by the name of that model, so two models of one service can sit side by side. Set a base address to reach a service through another host.
 
 Any other name is a person or an outside agent, and answers in a folder:
 
@@ -436,7 +484,7 @@ Any other name is a person or an outside agent, and answers in a folder:
 
 Models are paid by the picture. A run states the questions and pictures each judge will get before it starts, and each judgment keeps the tokens it took. Answers belong to the study, the judge, its model, the question and the exact pictures. The same study asks only for what is missing.
 
-### [06.3]-[DECISION]
+### [06.5]-[DECISION]
 
 - Score each attribute using the weaker of two blind judges or the lower middle of a larger set. The lowest supported view counts for each judge. With two judges, disagreement over half a point below 9, or any disagreement at 9 and above, leaves the attribute provisional
 - Require two independent judges for materials, scenes and film, and three for effects, prints, patterns and interfaces. Both sides need matched pictures that settle all ten attributes
@@ -460,7 +508,7 @@ Counts carry their proof. Each share is printed with the least the true share ca
 - A thing told no more often than a guess allows shows it in 37 of 100 studies with 8 specimens, in 63 with 16 and in 86 with 28. One told half the time passes in fewer than 5 of 100 at any size
 - A smaller study reports the same numbers with what they prove. It stays provisional and is never refused
 
-### [06.4]-[RETURN]
+### [06.6]-[RETURN]
 
 Each recorded grade holds provenance, file identity, the independent ratings of both sides, missing evidence, the counts, any cap and what the answers cost. The study keeps the pictures, and every answer with its question and the part of the evidence behind each neutral picture name. Findings keep a marked crop and the source coordinates in the orientation shown by the source image.
 
