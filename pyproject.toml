@@ -510,7 +510,7 @@ enable_error_code  = ["redundant-self", "truthy-bool", "unused-awaitable"] # ty 
 untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "pygit2.repository.Repository.checkout_tree", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [[tool.mypy.overrides]]
-module                 = ["flip_evaluator.*", "fontTools.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"]
+module                 = ["bidi.*", "flip_evaluator.*", "fontTools.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
