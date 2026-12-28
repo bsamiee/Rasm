@@ -118,12 +118,15 @@ internal static class QueuePlanning {
             workspace.View.Entry, entry => ViewRows.Stand(workspace, entry));
         View.Layers compare = PanelLayout.Button(Wording.Write(LocalText.Culture, "Views.Compare"), Some(Workspace.Write(workspace.Document, view =>
             view.Wall is WallState.Every ? (workspace with { View = view }).ShutWall().View : view with { Wall = new WallState.Every(view.Wall.Seen) })));
-        View title = PanelLayout.Heading(Wording.Write(LocalText.Culture, "Views.CountTitle"), Wording.Write(LocalText.Culture,
-            "Views.Count", ("tonight", chosen.Count), ("total", entries.Count)),
-            compare with { Views = Overlays.IconFor("Wall").Map<View>(static icon => new View.Glyph(icon)).ToSeq() },
-            PanelLayout.Button(Wording.Write(LocalText.Culture, "AddView.Open"), Some(ViewRows.Added(workspace))) with {
-                Views = Overlays.IconFor("Add").Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
-            });
+        View title = new Heading(Wording.Write(LocalText.Culture, "Views.CountTitle")) {
+            Summary = Wording.Write(LocalText.Culture, "Views.Count", ("tonight", chosen.Count), ("total", entries.Count)),
+            Actions = [
+                compare with { Views = Overlays.IconFor("Wall").Map<View>(static icon => new View.Glyph(icon)).ToSeq() },
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "AddView.Open"), Some(ViewRows.Added(workspace))) with {
+                    Views = Overlays.IconFor("Add").Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
+                },
+            ],
+        };
         Option<string> hint = run.Summary(DarkroomPlugIn.Zone, now)
             || run.SpaceShortage.Map(shortage => Wording.Write(LocalText.Culture, "Night.NoRoom", ("frames", shortage.MissingFrames),
                 ("missing", Wording.FormatBytes(shortage.MissingBytes, LocalText.Culture))))

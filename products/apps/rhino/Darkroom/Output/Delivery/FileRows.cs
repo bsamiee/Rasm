@@ -33,12 +33,11 @@ internal static class FileRows {
     public static Seq<Group<Workspace>> Groups => [new(OpenFile, Export, Marked)];
 
     private static View Heading(Workspace workspace, string waiting)
-        => PanelLayout.Heading(Wording.Write(LocalText.Culture, "Files.Title"),
-            workspace.Delivery.Plan.Filter(static plan => !plan.Files.IsEmpty).Map(plan => Wording.Write(LocalText.Culture, "Files.Summary",
+        => new Heading(Wording.Write(LocalText.Culture, "Files.Title")) {
+            Summary = workspace.Delivery.Plan.Filter(static plan => !plan.Files.IsEmpty).Map(plan => Wording.Write(LocalText.Culture, "Files.Summary",
                 ("count", plan.Files.Count), ("size", SizeText(plan.Size)))).IfNone(waiting),
-            workspace.Delivery.Plan.Map<View>(plan => new View.Text(Wording.Write(LocalText.Culture, "Files.Free", ("size", Bytes(plan.FreeBytes)))) {
-                Role = TypeRole.Note,
-            }).ToSeq());
+            Actions = workspace.Delivery.Plan.Map<View>(plan => PanelLayout.Note(Wording.Write(LocalText.Culture, "Files.Free", ("size", Bytes(plan.FreeBytes))))).ToSeq(),
+        };
 
     internal static View Body(Workspace workspace, (PhysicalAxis Axis, float Height) layout, Form<Workspace> form) {
         OutputCapture files = workspace.Delivery.Active.Bind(_ => workspace.Delivery.Plan).Map(static plan => plan.Capture).IfNone(workspace.Queue.Output);

@@ -7,6 +7,7 @@ using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
@@ -71,14 +72,6 @@ internal static class PanelLayout {
         }.Grown();
     }
 
-    internal static View Heading(string title, string summary, params Seq<View> end)
-        => new View.Flex(PhysicalAxis.Horizontal, [
-            new View.Flex(PhysicalAxis.Vertical, new View.Text(title) {
-                Role = TypeRole.Title, MaxLines = 1, Spoken = Accessible.Derived with { Role = AccessRole.Heading },
-            }, Note(summary)) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal),
-            .. end,
-        ]) { Align = UnitPoint.Leading };
-
     internal static View Line(string caption, View value, TypeRole? role = null, float height = 25f) {
         Key label = new Key.Named(caption).Caption();
         return new View.Flex(PhysicalAxis.Horizontal,
@@ -90,9 +83,8 @@ internal static class PanelLayout {
     }
 
     internal static View Section(string caption, Seq<View> rows, Option<View> reading = default)
-        => new View.Flex(PhysicalAxis.Vertical, [
-            Rule, Line(caption, reading.IfNone(static () => new View.Layers()), TypeRole.Heading, 30f), .. rows,
-        ]) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal);
+        => new Disclosure(new Heading(caption) { Role = TypeRole.Heading, Actions = reading.ToSeq() },
+            () => new View.Flex(PhysicalAxis.Vertical, rows) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal)) { Divided = true };
 
     internal static View Rule { get; } = PanelInterface.Rule(PhysicalAxis.Horizontal);
 

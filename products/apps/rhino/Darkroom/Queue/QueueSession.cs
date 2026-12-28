@@ -130,7 +130,7 @@ internal static class QueueSession {
                 Conversions.Present(!available.IsEmpty, Workspace.Write(workspace.Document, view => view with {
                     LeftOut = clear ? view.LeftOut.Union(available) : view.LeftOut.Except(available),
                 }))))) : list;
-        View heading = PanelLayout.Heading(title, summary, figure.Map<View>(value => new View.Text(value) { Role = morning ? TypeRole.Title : TypeRole.Figure }).ToSeq());
+        View heading = new Heading(title) { Summary = summary, Actions = figure.Map<View>(value => new View.Text(value) { Role = morning ? TypeRole.Title : TypeRole.Figure }).ToSeq() };
         Seq<View> controls = morning ? [
             PanelLayout.Button(selected.IsEmpty ? Wording.Write(LocalText.Culture, "Files.Choose")
                 : Wording.Write(LocalText.Culture, "Morning.Deliver", ("count", selected.Count)),
