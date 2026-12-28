@@ -67,7 +67,7 @@ typedef struct scheduling_memory {
 } scheduling_memory;
 
 typedef struct scheduling_opening {
-    const char* _Nullable archives MEANING("Folder of compiled pipelines the library owns, null to compile them each time");
+    const char* _Nullable archives MEANING("Folder for pipelines missing from the shipped archives. Null to compile those again on each opening");
     const char* _Nullable shipped MEANING("Optional archive to read before the .mtl4archive beside each shader file or the library that embeds it. Only the cache folder takes writes");
     const char* _Nullable script MEANING("File that takes the script metal-tt compiles such a file from, written after each call that built a pipeline. No stored pipeline is read then, so the script "
                                          "names every one. Null to write none");
