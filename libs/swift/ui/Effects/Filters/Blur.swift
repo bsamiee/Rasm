@@ -24,7 +24,7 @@ internal enum FilterFunction: String, EffectFunction {
 @MemberwiseInit(.public) public struct Blur: RenderedEffect {
     public enum Opening: Equatable, Sendable {
         case even(softness: Float = 0.42)
-        case lens(Aperture, highlights: Float = 0)
+        case lens(Lens_pupil, highlights: Float = 0)
         case picture(Image, highlights: Float = 0)
     }
 
@@ -42,7 +42,7 @@ internal enum FilterFunction: String, EffectFunction {
         let (opening, softness, pupil, highlights): (imaging_blur_opening, Float, Lens_pupil, Float) =
             switch opening {
             case .even(let softness): (.even, softness, Lens_pupil(), 0)
-            case .lens(let aperture, let highlights): (.lens, 0.42, aperture.pupil, highlights)
+            case .lens(let pupil, let highlights): (.lens, 0.42, pupil.closed(), highlights)
             case .picture(_, let highlights): (.picture, 0.42, Lens_pupil(), highlights)
             }
         return imaging_blur(

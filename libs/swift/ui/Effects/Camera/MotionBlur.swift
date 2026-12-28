@@ -12,7 +12,7 @@ public import SwiftUI
 
 internal enum CameraFunction: String, EffectFunction {
     case path = "imaging_path_blur"
-    case defocus = "imaging_defocus_view"
+    case defocus = "effect_defocus"
     case star = "imaging_diffraction_view"
     case glare = "effect_glare"
     case shafts = "effect_shafts"
@@ -25,7 +25,7 @@ internal enum CameraFunction: String, EffectFunction {
         case .shafts, .flare: rawValue
         }
     }
-    var usage: Shader.UsageType { self == .flare ? .colorEffect : .layerEffect }
+    var usage: Shader.UsageType { .layerEffect }
     var dithersColor: Bool { true }
 }
 

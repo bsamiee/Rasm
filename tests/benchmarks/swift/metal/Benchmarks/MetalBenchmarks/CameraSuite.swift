@@ -10,10 +10,11 @@ internal import SwiftUI
 private let extent = Resolution.fullHD
 
 private let focus = [
-    EffectCase(Defocus(radius: .share(0.006)), answer: changes(detail: 0.05...0.25)),
+    EffectCase(Defocus(.even(.share(0.006))), answer: changes(detail: 0.05...0.25)),
     EffectCase(answer: changes(detail: 0.05...0.8)) { surfaces throws(RenderingError) in
-        try LensDefocus(
-            depth: surfaces.depth(), focus: Lens_focus(focal_length: 0.015, f_number: 2, sensor_height: 0.024, distance: 0.4, tilt: .init(x: 0, y: 0), curvature: 0), aperture: Aperture(blades: 6))
+        try Defocus(.depth(.picture(.texture(surfaces.depth()), lanes: 0..<1))).with { defocus in
+            defocus.look.lens.focus = Lens_focus(focal_length: 0.015, f_number: 2, sensor_height: 0.024, distance: 0.4, tilt: .zero, curvature: 0)
+        }
     }, EffectCase(Diffraction(), answer: changes(light: 0.93...1.03, detail: 0.1...0.8))
 ]
 

@@ -1,5 +1,6 @@
 internal import EffectsLayout
 internal import Foundation
+public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -11,7 +12,7 @@ public import SwiftUI
     public var lights: Scatter = Scatter(spacing: 0.21, size: 0.033, density: 0.32, brightness: -1.05, evenness: 0.4, levels: 3, growth: 1.15, rise: 0.25)
     public var speed: Double = 0.007
     public var direction: Angle = .degrees(-40)
-    public var aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 1)
+    public var pupil: Lens_pupil = Lens_pupil(blades: 6, rotation: .degrees(60), roundness: 1)
     public var rim: Double = 0.55
     public var rimWidth: Double = 0.22
     public var softness: Double = 0.25
@@ -38,7 +39,7 @@ public import SwiftUI
         var placed = lights
         (placed.layers, placed.recession) = (layers, pow(max(1, depth), 1 / Double(layers)))
         let lens = population_lens(
-            iris: aperture.record, defocus: Float(max(0, defocus)), focus: Float(pow(max(1, depth), -focus)), spread: Float(pow(max(1, depth), max(0, variation) / Double(layers))),
+            iris: pupil.closed().iris, defocus: Float(max(0, defocus)), focus: Float(pow(max(1, depth), -focus)), spread: Float(pow(max(1, depth), max(0, variation) / Double(layers))),
             fringe: Float(fringe), clipping: Float(min(max(catEye, 0), 1)), rim: Float(max(0, rim)), rim_width: Float(min(max(rimWidth, 0), 1)))
         let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(time * speed)
         return shader_population_field(

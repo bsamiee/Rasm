@@ -13,24 +13,24 @@ public import SwiftUI
 @MemberwiseInit(.public) public struct Diffraction: RenderedEffect {
     public var radius: EffectLength = .share(2.0 / 1080)
     public var reach: EffectLength = .share(32.0 / 1080)
-    public var aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 0)
+    public var pupil: Lens_pupil = Lens_pupil(blades: 6, rotation: .degrees(60), roundness: 0)
     public var glass: Lens_glass = .clear
     public var dispersion: Float = 1
     public var share: Float = 1
     public var threshold: Float = 0
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        (lhs.radius, lhs.reach, lhs.aperture, lhs.dispersion, lhs.share, lhs.threshold) == (rhs.radius, rhs.reach, rhs.aperture, rhs.dispersion, rhs.share, rhs.threshold)
+        (lhs.radius, lhs.reach, lhs.pupil, lhs.dispersion, lhs.share, lhs.threshold) == (rhs.radius, rhs.reach, rhs.pupil, rhs.dispersion, rhs.share, rhs.threshold)
             && identical(lhs.glass, rhs.glass)
     }
 
     private var spreading: Float { min(max(share, 0), 1) }
-    private var isEven: Bool { aperture.skew == .zero && aperture.play == 0 && lens_glass_clear(glass) }
+    private var isEven: Bool { pupil.iris.skew == 0 && pupil.iris.play == 0 && lens_glass_clear(glass) }
 
     // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let iris = aperture.record
+        let iris = pupil.closed().iris
         let sides = Int(iris.blades)
         let mostRays = Int(imaging_diffraction_ray_limit)
         let spokes = iris.roundness == 1 ? mostRays : sides << (sides % 2)
@@ -79,7 +79,7 @@ public import SwiftUI
         let pixels = { (length: EffectLength) in max(frame.points(length) / Double(frame.context.pixelLength), 0) }
         let side = 2 * Int(min(pixels(reach).rounded(.up), 4096)) + 1
         let star = imaging_diffraction(
-            iris: aperture.record, glass: glass, radius: Float(max(pixels(radius), 1)), dispersion: min(max(dispersion, 0), 1),
+            iris: pupil.closed().iris, glass: glass, radius: Float(max(pixels(radius), 1)), dispersion: min(max(dispersion, 0), 1),
             gamut: frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding.primaries.gamut)
         let version = star.version
         let spread = try textures.session.resources(of: Self.self, for: (version, side), in: graph) { allocator throws(RenderingError) in

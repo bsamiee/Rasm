@@ -61,14 +61,6 @@ typedef struct imaging_defocus_level {
     uint32_t layered MEANING("1 where the alpha of the scene is the share of a pixel it holds");
 } imaging_defocus_level;
 
-typedef struct imaging_defocus_view {
-    float radius MEANING("Blur in points, below 0 in front of the focus");
-    float widest MEANING("Largest size the radius reaches anywhere on the layer");
-    Lens_pupil pupil;
-    float highlights PARAMETER(parameter_unit_one, 0.0F, 12.0F, "Stops by which clipped white was brighter than the layer holds") USUAL(0.0F, 4.0F);
-    float scale MEANING("Points in one unit of length, 0 where lengths are shares of the short side");
-} imaging_defocus_view;
-
 typedef struct imaging_defocus_shapes {
     Lens_pupil pupil;
     Lens_glass glass;
@@ -83,13 +75,24 @@ typedef struct imaging_defocus_shapes {
 static_assert(sizeof(imaging_defocus) == 288U && alignof(imaging_defocus) == 4U && __builtin_offsetof(imaging_defocus, glass) == 192U && __builtin_offsetof(imaging_defocus, zone) == 228U
               && __builtin_offsetof(imaging_defocus, radius) == 260U);
 static_assert(sizeof(imaging_defocus_level) == 36U && alignof(imaging_defocus_level) == 4U);
-static_assert(sizeof(imaging_defocus_view) == 76U && alignof(imaging_defocus_view) == 4U);
 static_assert(sizeof(imaging_defocus_shapes) == 144U && alignof(imaging_defocus_shapes) == 4U && __builtin_offsetof(imaging_defocus_shapes, channel_scale) == 96U
               && __builtin_offsetof(imaging_defocus_shapes, columns) == 136U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
+// --- [RADIUS]
+
+[[gnu::always_inline]] static inline auto lens_blur(const thread imaging_defocus& defocus, const float depth, const float2 uv) -> float {
+    const float inverse = inverse_distance(depth);
+    const float sharp = defocus.lens.sharp(uv * extent_of(defocus.lens.projection));
+    const float2 kept = float2(defocus.zone) * sharp;
+    const float nearer = kept.x < 1.0F ? sharp / (1.0F - kept.x) : INFINITY;
+    const float farther = sharp / (1.0F + kept.y);
+    const float apart = inverse < farther ? farther - inverse : inverse > nearer ? nearer - inverse : 0.0F;
+    return lens_spread(defocus.lens.focus) * (apart < 0.0F ? defocus.strength.x : defocus.strength.y) * apart;
+}
 
 // --- [HIGHLIGHTS]
 
@@ -126,15 +129,18 @@ struct Pupil_light {
 
 template <typename Tap, typename Radius>
 [[gnu::always_inline]] static inline auto defocused(
-    const imaging_defocus_view view, const float2 position, const float4 bounds, const float pixel, const uint reads, const Tap tap, const Radius radius_at) -> float4 {
+    const thread imaging_defocus& defocus, const float2 position, const float4 bounds, const float pixel, const uint reads, const float turn, const bool even, const Tap tap, const Radius radius_at)
+    -> float4 {
     constexpr uint most_reads = 256U;
+    const Lens_pupil pupil = defocus.lens.pupil;
+    const float4 scale(defocus.channel_scale);
     const float4 center = tap(position);
     const float own = radius_at(position);
-    const float widest = metal::abs(view.widest) * lens_reach(view.pupil);
+    const float widest = bounds.w * defocus.limit * lens_reach(pupil) * metal::max(metal::max3(scale.r, scale.g, scale.b), scale.a);
     const float texels = M_PI_F * widest * widest / (pixel * pixel);
     const Steps<most_reads> steps(metal::min(metal::ceil(texels), float(reads)));
     const auto gathered = [&]() __attribute__((always_inline)) {
-        const auto opening = lens_opening(view.pupil, field_offset(position - bounds.xy - 0.5F * bounds.zw, bounds.zw));
+        const auto opening = lens_opening(pupil, defocus.lens.field(position - bounds.xy, bounds.zw));
         const float each_read = texels / float(steps.count);
 
         struct Sides {
@@ -144,15 +150,17 @@ template <typename Tap, typename Radius>
 
         const Pupil_light none{float4(0.0F), float4(0.0F)};
         const Sides sides = fold(steps, Sides{none, none}, [&](const uint index, const Sides held) {
-            const float2 offset = widest * fibonacci_point(index, steps.count).disc();
+            const Sample_point point = fibonacci_point(index, steps.count, float2(turn, 0.5F));
+            const float2 offset = widest * (even ? point.disc() : point.around(point.scalar()));
+            const float covered = even ? each_read : 2.0F * point.scalar() * each_read;
             const float radius = radius_at(position + offset);
             const float carried = radius < 0.0F ? -radius : own < 0.0F ? -own : metal::min(radius, own);
-            const float4 share = carried > 0.0F ? each_read * opening(-offset / pixel, float4(carried / pixel), radius < 0.0F ? -1.0F : 1.0F) : float4(0.0F);
-            const auto arrived = [&] { return Pupil_light{share * highlights_raised(tap(position + offset), view.highlights), share}; };
+            const float4 share = carried > 0.0F ? covered * opening(-offset / pixel, scale * (carried / pixel), radius < 0.0F ? -1.0F : 1.0F) : float4(0.0F);
+            const auto arrived = [&] { return Pupil_light{share * highlights_raised(tap(position + offset), defocus.highlights), share}; };
             return !metal::any(share > 0.0F) ? held : radius < 0.0F ? Sides{held.front + arrived(), held.back} : Sides{held.front, held.back + arrived()};
         });
-        const Pupil_light whole = sides.front.over((sides.back.over({highlights_raised(center, view.highlights) * 0x1p-10F, float4(0x1p-10F)})).filling());
-        return highlights_lowered(safe_div(whole.light, whole.share), view.highlights);
+        const Pupil_light whole = sides.front.over((sides.back.over({highlights_raised(center, defocus.highlights) * 0x1p-10F, float4(0x1p-10F)})).filling());
+        return highlights_lowered(safe_div(whole.light, whole.share), defocus.highlights);
     };
     return texels > 1.0F ? gathered() : center;
 }

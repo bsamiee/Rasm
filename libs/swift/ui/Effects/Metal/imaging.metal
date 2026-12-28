@@ -28,7 +28,7 @@ INSTANTIATE_VIEW(imaging_path_blur);
 
 // --- [CAMERA]
 
-INSTANTIATE_VIEW(imaging_defocus_view);
+INSTANTIATE_VIEW(effect_defocus);
 INSTANTIATE_VIEW(imaging_diffraction_view);
 INSTANTIATE_VIEW(effect_glare);
 INSTANTIATE_VIEW(effect_shafts);

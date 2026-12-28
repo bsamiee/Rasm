@@ -168,17 +168,6 @@ struct Blurred_levels {
     return lens_opening(lens.pupil, lens.field(place * extent, extent), glass_of(glass, lens.pupil.iris.circumradius));
 }
 
-// --- [RADIUS]
-
-[[gnu::always_inline]] inline auto lens_blur(const Lens lens, const float2 zone, const float2 strength, const float inverse, const float2 uv) -> float {
-    const float sharp = lens.sharp(uv * extent_of(lens.projection));
-    const float2 kept = zone * sharp;
-    const float nearer = kept.x < 1.0F ? sharp / (1.0F - kept.x) : INFINITY;
-    const float farther = sharp / (1.0F + kept.y);
-    const float apart = inverse < farther ? farther - inverse : inverse > nearer ? nearer - inverse : 0.0F;
-    return lens_spread(lens.focus) * (apart < 0.0F ? strength.x : strength.y) * apart;
-}
-
 // --- [GATHERING]
 
 inline auto left_open(const float3 taken) -> float3 { return metal::saturate(1.0F - (1.0F + 0x1p-5F) * taken); }
@@ -254,7 +243,7 @@ template <typename Opening>
     const auto stated = [&] {
         const Field_site site(Surface_location{float3(at, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)}, plain.time, plain.lens.exposure.shutter.seconds);
         const imaging_defocus here = fields_followed(fields, shared_fields(fields_form), site, Field_textures::behind(fields, extent), plain);
-        const auto measured = [&] { return lens_blur(here.lens, float2(here.zone), float2(here.strength), inverse_distance(depth.read(position).r), at / extent); };
+        const auto measured = [&] { return lens_blur(here, depth.read(position).r, at / extent); };
         return metal::is_null_texture(depth) ? here.radius : measured();
     };
     const auto finite = [](const float value) { return metal::isfinite(value) ? value : 0.0F; };
