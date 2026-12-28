@@ -4,12 +4,18 @@
         "reference": "Basketweave Oak Wood Flooring, Natural Oak_14073_Poliigon",
         "width": 0.58,
         "formed": [
-            { "stage": "material_units", "base": "basket", "edge": { "width": 0.00045, "depth": 0.00015 }, "joint": [0.00012, 0.00012], "depth": 0.00026 },
+            { "stage": "material_units", "base": "basket", "edge": { "width": 0.00045, "depth": 0.000067 }, "joint": [0.00012, 0.00012], "depth": 0.000115 },
             { "stage": "material_sawing", "base": "mixed_sawn" },
-            { "stage": "material_log", "base": "oak", "wood": { "ring": 0.00218, "heartwood": [0.53, 0.371, 0.208], "extractive_share": 0.04 }, "stem": { "years": { "vigor": 0.28 } }, "grain": { "fibers": { "variety": 0.16, "clouding": 0.068, "bundle": 0.00073, "contrast": 0.235, "soaking": 0.095 } } },
-            { "stage": "material_tooling", "base": "sanded", "proud": 0.00025 },
+            {
+                "stage": "material_log",
+                "base": "oak",
+                "wood": { "ring": 0.00218, "heartwood": [0.594, 0.385, 0.2], "extractive_share": 0.04, "earlywood_vessels": { "diameter": 0.000118 } },
+                "stem": { "years": { "vigor": 0.28 } },
+                "grain": { "fibers": { "variety": 0.16, "clouding": 0.068, "bundle": 0.00048, "contrast": 0.235, "soaking": 0.095 } }
+            },
+            { "stage": "material_tooling", "base": "sanded", "proud": 0.000082 },
             { "stage": "material_oiling", "base": "brown", "tint": [0.99, 0.81, 0.426], "roughness": 0.56, "uptake": 0.24 },
-            { "stage": "material_pointing", "base": "floor_dirt", "joint": { "recess": 0.00017 } }
+            { "stage": "material_pointing", "base": "floor_dirt", "joint": { "recess": 0.000066 } }
         ]
     },
     {
@@ -90,11 +96,10 @@
         "formed": [
             { "stage": "material_units", "base": "plank_floor", "angle": 1.5707963, "size": [1.19, 0.188] },
             { "stage": "material_sawing", "base": "mixed_sawn", "distance": 0.13, "pith_scatter": 0.019, "face_scatter": 0.03, "rift_share": 0.78 },
-            { "stage": "material_log", "base": "oak", "wood": { "ring": 0.0032 }, "stem": { "years": { "vigor": 0.28 } }, "grain": { "fibers": { "variety": 0.36, "clouding": 0.068, "bundle": 0.00073, "contrast": 0.29 } } },
+            { "stage": "material_log", "base": "oak", "wood": { "ring": 0.0032 }, "stem": { "years": { "vigor": 0.28 } }, "grain": { "fibers": { "variety": 0.16, "clouding": 0.068, "bundle": 0.00073, "contrast": 0.18 } } },
             { "stage": "material_tooling", "base": "brushed", "proud": 0.00025 },
             { "stage": "material_oiling", "base": "brown", "tint": [0.571, 0.469, 0.357], "roughness": 0.56 },
-            { "stage": "material_pointing", "base": "floor_dirt" },
-            { "stage": "material_abrasion", "base": "trodden", "passes": [{ "base": "foot_traffic", "whitening": 0.00062 }], "years": 7 }
+            { "stage": "material_pointing", "base": "floor_dirt" }
         ]
     },
     {
@@ -118,11 +123,11 @@
         "width": 2,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_units", "base": "plank_floor", "size": [2.4, 0.124], "joint": [0.00028, 0.00028], "angle": 1.5708, "bond": "stack", "depth": 0.00055 },
+            { "stage": "material_units", "base": "plank_floor", "size": [0.68, 0.11], "joint": [0.00028, 0.00028], "angle": 1.5708, "depth": 0.00055 },
             { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "base": "spruce", "grain": { "fibers": { "variety": 0.97, "soaking": 0.76, "contrast": 0.78, "bundle": 0.00186, "length": 0.046 } }, "wood": { "heartwood": [0.0085, 0.008, 0.009], "sapwood": [0.016, 0.014, 0.017], "deposit": [0.01, 0.009, 0.011], "living_variety": 0.96 } },
+            { "stage": "material_log", "base": "spruce", "grain": { "fibers": { "variety": 0.68, "soaking": 0.76, "contrast": 0.63, "bundle": 0.00186, "length": 0.046 } }, "wood": { "heartwood": [0.0085, 0.008, 0.009], "sapwood": [0.016, 0.014, 0.017], "deposit": [0.01, 0.009, 0.011], "living_variety": 0.84 } },
             { "stage": "material_tooling", "base": "bandsawn" },
-            { "stage": "material_dye", "base": "logwood", "color": [0.004, 0.0037, 0.0045], "depth": 0.55, "absorption": 0.79, "retention": 0.28, "mottling": 0.016, "reach": 0.003 }
+            { "stage": "material_dye", "base": "logwood", "color": [0.004, 0.0037, 0.0045], "depth": 0.4, "absorption": 0.79, "retention": 0.28, "mottling": 0.046, "reach": 0.019 }
         ]
     },
     {

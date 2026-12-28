@@ -199,16 +199,16 @@
             {
                 "stage": "material_log",
                 "base": "maple",
-                "stem": { "base": "burl", "radius": 0.58, "branches": { "color": [0.184, 0.092, 0.047] }, "eccentricity": 0.055, "taper": 0.005, "swells": { "amplitude": 0.0084 } },
+                "stem": { "base": "burl", "radius": 0.58, "branches": { "color": [0.183, 0.066, 0.021] }, "eccentricity": 0.055, "taper": 0.005, "swells": { "amplitude": 0.0084 } },
                 "grain": {
                     "base": "burl",
-                    "buds": { "rim": 2.36, "spacing": 0.0052, "size": 0.0053, "depth": 0.0037, "core": 0.27, "share": 0.38, "cluster": 0.045, "clustering": 2.75, "swelling": 0.0081, "stretch": 1.17, "raggedness": 0.55, "spread": 0.58 },
-                    "fibers": { "fray": 0.00019, "clouding": 0.13, "contrast": 0.055, "hue": 0.016, "variety": 0.03 }
+                    "buds": { "rim": 1.54, "spacing": 0.0052, "size": 0.0053, "depth": 0.0037, "core": 0.27, "share": 0.38, "cluster": 0.045, "clustering": 2.75, "swelling": 0.0081, "stretch": 1.17, "raggedness": 0.55, "spread": 0.58 },
+                    "fibers": { "fray": 0.00011, "clouding": 0.13, "contrast": 0.055, "hue": 0.009, "variety": 0.03 }
                 },
-                "wood": { "earlywood_vessels": { "plugged": 0.33 }, "deposit_share": 0.62, "deposit": [0.058, 0.021, 0.009], "ring": 0.00224, "heartwood": [0.307, 0.193, 0.096], "sapwood": [0.39, 0.254, 0.124] }
+                "wood": { "earlywood_vessels": { "plugged": 0.33 }, "deposit_share": 0.62, "deposit": [0.071, 0.024, 0.005], "ring": 0.00224, "heartwood": [0.33, 0.19, 0.082], "sapwood": [0.39, 0.254, 0.124] }
             },
             { "stage": "material_tooling", "base": "sanded" },
-            { "stage": "material_oiling", "base": "antique", "tint": [0.179, 0.112, 0.063], "roughness": 0.22, "haze": 0.25, "uptake": 0.83 }
+            { "stage": "material_oiling", "base": "antique", "tint": [0.211, 0.126, 0.067], "roughness": 0.22, "haze": 0.021, "uptake": 0.83 }
         ]
     },
     {
