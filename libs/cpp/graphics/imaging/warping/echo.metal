@@ -11,13 +11,13 @@
 #include "graphics/shading/textures.h"
 #include "maps.h"
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Echo_layer {
     shading_texture_table picture;
 };
+
+namespace {
 
 struct Exposure {
     float4 light;
