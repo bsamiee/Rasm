@@ -42,7 +42,7 @@ struct Height_cell {
     auto at(const float2 point) const thread -> float3 {
         const float2 base = metal::floor(point - 0.5F);
         const float2 share = point - 0.5F - base;
-        const int2 first = metal::clamp(int2(base) - cell + 1, 0, 1);
+        const int2 first = metal::select(int2(0), int2(1), base >= float2(cell));
         const auto weights = [](const float t) { return 0.5F * float4(t * (t * (2.0F - t) - 1.0F), t * t * (3.0F * t - 5.0F) + 2.0F, t * (t * (4.0F - 3.0F * t) + 1.0F), t * t * (t - 1.0F)); };
         const auto rates = [](const float t) { return 0.5F * float4(t * (4.0F - 3.0F * t) - 1.0F, t * (9.0F * t - 10.0F), t * (8.0F - 9.0F * t) + 1.0F, t * (3.0F * t - 2.0F)); };
         const float4 across = weights(share.x);
@@ -72,7 +72,7 @@ struct Terrain {
     }
 
     auto surface(const float2 point, const float3 eye) const thread -> graphics::viewport::Surface {
-        const uint2 cell = uint2(metal::clamp(int2(metal::floor(point)), int2(0), int2(extent()) - 1));
+        const uint2 cell = uint2(metal::clamp(point, float2(0.0F), float2(extent() - 1U)));
         const Height_cell read = Height_cell::read(heights, cell);
         const float3 found = ground.rise * read.at(point);
         const float2 slope = found.yz / float2(ground.cell);
