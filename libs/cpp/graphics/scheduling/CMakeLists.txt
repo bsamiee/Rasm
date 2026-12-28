@@ -10,6 +10,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_library(
         ${PROJECT_NAME}
         STATIC
+        clock.m
         encoding.mm
         operations.mm
         pipelines.mm

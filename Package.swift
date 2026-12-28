@@ -456,7 +456,7 @@ let layouts: [Target] = [
     layout(
         "SchedulingLayout", "libs/cpp/graphics/scheduling", ["ShadingLayout"],
         exclude: ["ordering.metal"],
-        sources: ["ordering.cpp", "pace.cpp"]),
+        sources: ["clock.m", "ordering.cpp", "pace.cpp"], c: cSettings + [.unsafeFlags([nativeInclude])]),
     layout(
         "ShadingLayout", "libs/cpp/graphics/shading",
         exclude: [
