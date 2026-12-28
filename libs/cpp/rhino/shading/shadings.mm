@@ -709,11 +709,7 @@ auto Shading::redraw() const -> void {
 
 auto Shadings::add(std::uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     return all(values::require_callbacks(callbacks), values::document_of(document).transform([](const CRhinoDoc&) static {})).and_then([&] {
-        return shadings_.add([&] {
-            auto shading = std::make_shared<Shading>(document, flags, values::Registration{callbacks, closing_});
-            shading->Enable(document);
-            return require(shading->IsEnabled(), values::Rhino_error::declined).and_then([&] { return values::Live_registration::adopt(std::move(shading)); });
-        });
+        return shadings_.add([&] { return viewport::adopt_enabled(std::make_shared<Shading>(document, flags, values::Registration{callbacks, closing_}), document); });
     });
 }
 

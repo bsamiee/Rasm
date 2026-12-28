@@ -21,6 +21,7 @@
 
 #include "lettering.hpp"
 #include "rhino/identities.h"
+#include "rhino/identities.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hpp"

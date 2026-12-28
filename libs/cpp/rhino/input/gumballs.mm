@@ -1398,10 +1398,7 @@ auto Drag_options::run(CRhinoDoc& document, const CRhinoGumball& base, std::span
     };
     const auto outcome = steps ? stepped() : whole();
     return feedback.status().and_then([&outcome] { return outcome; }).and_then([&](const rhino_gumball_drag& ended) {
-        values::Text_rows units;
-        return decode_optional(command, [&units](const ON_wString& label) { return units.try_view(label); }).and_then([&](const auto& row) {
-            return values::answer(command_text, row).transform([&ended] { return ended; });
-        });
+        return values::answer_texts(command_text, command).transform([&ended] { return ended; });
     });
 }
 

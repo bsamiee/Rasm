@@ -135,10 +135,7 @@ auto read_colors(const Value_slot& slot, const rhino_rows& receiver) -> std::exp
 }
 
 auto read_strings(const Value_slot& slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    return values_at(slot, &ON_HistoryRecord::GetStringValues).and_then([&receiver](const ON_ClassArray<ON_wString>& found) {
-        values::Text_rows texts;
-        return traverse(found, [&texts](const ON_wString& text) { return texts.try_view(text); }).and_then([&receiver](const auto& rows) { return values::answer(receiver, rows); });
-    });
+    return values_at(slot, &ON_HistoryRecord::GetStringValues).and_then([&receiver](const ON_ClassArray<ON_wString>& found) { return values::answer_texts(receiver, found); });
 }
 
 auto read_geometries(const Value_slot& slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {

@@ -552,20 +552,17 @@ auto change_captives(const CRhinoMorphControl& control, std::vector<ON_UUID> ids
 }
 
 extern "C" rhino_status rhino_captives_read(rhino_object object, rhino_uuid* control, rhino_rows captives) noexcept {
-    return values::boundary(
-        borrowed(control),
-        [&object](const rhino_rows& receiver) {
-            return values::object_of(object).and_then(controller_of).and_then([&receiver](const CRhinoMorphControl& owner) {
-                return present(captive_ids_of(owner), values::Rhino_error::declined).and_then([&](const ON_UuidList& held) {
-                    const auto address = values::identity_of(owner);
-                    const auto rows = std::views::counted(held.Array(), held.Count()) | std::views::transform([document = address.document](ON_UUID id) {
-                        return rhino_captive{.id = std::bit_cast<rhino_uuid>(id), .live = live_object(document, id).has_value(), .reserved = {}};
-                    }) | std::ranges::to<std::vector>();
-                    return values::answer(receiver, rows).transform([&address] { return address.id; });
-                });
+    return values::boundary(borrowed(control), [&] {
+        return values::object_of(object).and_then(controller_of).and_then([&captives](const CRhinoMorphControl& owner) {
+            return present(captive_ids_of(owner), values::Rhino_error::declined).and_then([&](const ON_UuidList& held) {
+                const auto address = values::identity_of(owner);
+                const auto rows = std::views::counted(held.Array(), held.Count()) | std::views::transform([document = address.document](ON_UUID id) {
+                    return rhino_captive{.id = std::bit_cast<rhino_uuid>(id), .live = live_object(document, id).has_value(), .reserved = {}};
+                }) | std::ranges::to<std::vector>();
+                return values::answer(captives, rows).transform([&address] { return address.id; });
             });
-        },
-        values::receiver_of(captives));
+        });
+    });
 }
 
 extern "C" rhino_status rhino_captives_change(rhino_object control, rhino_captive_change change, const rhino_uuid* _Nullable captives, size_t count, rhino_rows changed, int32_t* refused) noexcept {

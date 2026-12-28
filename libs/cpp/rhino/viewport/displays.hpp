@@ -277,6 +277,12 @@ auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
 
 auto camera_distances(CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::expected<std::vector<float>, values::Rhino_error>;
 
+template <std::derived_from<CRhinoDisplayConduit> Conduit, typename... Document>
+auto adopt_enabled(std::shared_ptr<Conduit> conduit, Document... document) -> std::expected<std::shared_ptr<Conduit>, values::Rhino_error> {
+    conduit->Enable(document...);
+    return data::outcomes::require(conduit->IsEnabled(), values::Rhino_error::declined).and_then([&conduit] { return values::Live_registration::adopt(std::move(conduit)); });
+}
+
 // --- [IMAGES]
 
 auto drawable(ON_2iSize size) -> bool;
