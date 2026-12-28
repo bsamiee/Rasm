@@ -134,7 +134,8 @@ inline auto material_blisters::operator()(const Surface_location at, const uint 
             const Dual<2> domes = level.share * level.radius * slope * (1.0F - level.seen) / 3.0F + at.hidden(4.0F / 3.0F * level.share * slope * slope, level.seen);
             return with<&Layer_loss::share, &Layer_loss::lift>(found, found.share * level.seen + open.covered(), found.lift * level.seen + domes);
         };
-        return boolean_fold<2, boolean_layer_visits>(Boolean_model{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Layer_loss{}, lifted, merged);
+        return boolean_fold<2, boolean_layer_visits>(
+            Boolean_model{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Layer_loss{}, lifted, merged);
     };
     return share * radius > 0.0F ? strewed() : Layer_loss{};
 }
@@ -199,11 +200,12 @@ inline auto material_detachment::lost(const Surface_state ground, const Layer_ho
     const auto parted = [&] {
         const Dual<2> level = torn.level(ground.stock);
         const Dual<2> share = torn.covered(level);
-        return worn.joined({.share = share,
-            .inside = (level + normal_quantile(torn.share)) * (-quarter_wave * torn.size),
-            .since = share.value > 0.0F ? age : INFINITY,
-            .loosened = share,
-            .standing = share.value > 0.0F ? age : 0.0F});
+        return worn.joined(
+            {.share = share,
+                .inside = (level + normal_quantile(torn.share)) * (-quarter_wave * torn.size),
+                .since = share.value > 0.0F ? age : INFINITY,
+                .loosened = share,
+                .standing = share.value > 0.0F ? age : 0.0F});
     };
     return torn.share * torn.size > 0.0F ? parted() : worn;
 }

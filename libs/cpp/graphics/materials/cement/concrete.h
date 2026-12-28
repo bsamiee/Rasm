@@ -67,8 +67,8 @@ typedef struct material_sawn_joints {
 } material_sawn_joints;
 
 typedef struct ROLE(substance, 1.5F) material_concrete {
-    material_matrix matrix MEANING(
-        "Hardened paste at half its weight of water with four fifths of the cement set, its skin what the form closed over the sand, its relief that of the face a tear leaves");
+    material_matrix matrix
+        MEANING("Hardened paste at half its weight of water with four fifths of the cement set, its skin what the form closed over the sand, its relief that of the face a tear leaves");
     material_cement cement;
     material_batch_rows batches MEANING("Mixes the lifts or sheets were cast from, one gray where none is stated");
     material_aggregate aggregate MEANING("Stone and sand in the mix, its film the paste the form keeps over the stones");
