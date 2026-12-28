@@ -168,8 +168,14 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def advance(scene: bpy.types.Scene, domain: bpy.types.Object, layer: bpy.types.ViewLayer) -> Outcome[None]:
             start, stride = self.span.start, self.stride
-            zones = () if moments else tuple(item for item in layer.objects if _zones(item))
-            first = None if moments else min(_starts(scene, layer, self.span, zones), default=None)
+            zones, first = (), None
+            if not moments:
+                graph = evaluated_depsgraph(layer)
+                if isinstance(graph, Error):
+                    return graph
+                objects = tuple(dict.fromkeys((*layer.objects, *(item for block in graph.ok.ids if isinstance(item := block.original, bpy.types.Object)))))
+                zones = tuple(filter(_zones, objects))
+                first = min(_starts(scene, objects, self.span, zones), default=None)
             manager = bpy.context.window_manager if first is not None else None
             with ExitStack() as restore:
                 SceneFrame.preserve(restore, scene)
@@ -202,6 +208,8 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     answer = evaluated_depsgraph(layer).bind(partial(self.moment, scene, domain, moments[-1] if moments else None))
                     if isinstance(answer, Error):
                         return answer
+                    if moments:
+                        moments[-1] = msgspec.structs.replace(moments[-1], placements={})
                     moments.append(answer.ok)
                     if manager is not None:
                         manager.progress_update(len(moments) / count)
@@ -272,7 +280,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     scene=scene,
                     dyed=any(row.dyed for row in sources),
                     burning=burning,
-                    placements={key: placement for key, _, placement, row in found if row is not None},
+                    placements={key: placement for key, _, placement, _ in found},
                     location=_three(location),
                     travel=None if before is None else _three(travel),
                 )
@@ -432,32 +440,30 @@ def _zones(item: bpy.types.Object, /) -> bool:
     return any(isinstance(node, bpy.types.GeometryNodeSimulationOutput) for tree in nested(groups) for node in tree.nodes)
 
 
-def _starts(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, span: range, zones: tuple[bpy.types.Object, ...], /) -> Iterable[int]:
+def _starts(scene: bpy.types.Scene, objects: tuple[bpy.types.Object, ...], span: range, zones: tuple[bpy.types.Object, ...], /) -> Iterable[int]:
     """First frames of the simulations that have to advance one whole frame at a time."""
 
-    def caches() -> Iterable[bpy.types.PointCache]:
-        world = scene.rigidbody_world
-        if world is not None and world.enabled:
-            yield world.point_cache
-        for item in layer.objects:
-            yield from (particle.point_cache for particle in item.particle_systems)
-            for modifier in item.modifiers:
-                match modifier:
-                    case bpy.types.ClothModifier(point_cache=cache) | bpy.types.SoftBodyModifier(point_cache=cache):
-                        yield cache
-                    case bpy.types.DynamicPaintModifier(canvas_settings=bpy.types.DynamicPaintCanvasSettings(canvas_surfaces=surfaces)):
-                        yield from (surface.point_cache for surface in surfaces)
-                    case _:
-                        continue
+    def unbaked(caches: Iterable[bpy.types.PointCache]) -> Iterable[int]:
+        return (cache.frame_start for cache in caches if not cache.is_baked and cache.frame_start < span.stop)
 
-    yield from (cache.frame_start for cache in caches() if not cache.is_baked and cache.frame_start < span.stop)
+    world = scene.rigidbody_world
+    if world is not None and world.enabled:
+        yield from unbaked((world.point_cache,))
+    for item in objects:
+        yield from unbaked(particle.point_cache for particle in item.particle_systems)
+        for modifier in item.modifiers:
+            match modifier:
+                case bpy.types.ClothModifier(point_cache=cache) | bpy.types.SoftBodyModifier(point_cache=cache):
+                    yield from unbaked((cache,))
+                case bpy.types.DynamicPaintModifier(canvas_settings=bpy.types.DynamicPaintCanvasSettings(canvas_surfaces=surfaces)):
+                    yield from unbaked(surface.point_cache for surface in surfaces)
+                case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings(has_cache_baked_data=False) as domain):
+                    yield domain.cache_frame_start
+                case _:
+                    continue
     for item in zones:
         yield scene.frame_start
         yield from (bake.frame_start for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) for bake in modifier.bakes if bake.use_custom_simulation_frame_range)
-    for item in layer.objects:
-        for modifier in item.modifiers:
-            if isinstance(modifier, bpy.types.FluidModifier) and (domain := modifier.domain_settings) is not None and not domain.has_cache_baked_data:
-                yield domain.cache_frame_start
 
 
 def _recording(addon: Addon, reader: _Reader, /) -> Generator[float, None, Outcome[Recording]]:
