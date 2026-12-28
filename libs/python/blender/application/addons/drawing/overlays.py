@@ -6,7 +6,8 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import identity, NOTHING, Ok, Option, option, Some
+from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -18,11 +19,12 @@ from rasm.addons.registration.lifetimes import Handlers, scoped
 from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import Metrics
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.evaluation.updates import UpdateKind, when_updated
 from rasm.datablocks.rna.conditions import AllOf, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import accumulated, Fault, Outcome
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -75,7 +77,7 @@ class RedrawSignal:
 class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
     """A drawing over every editor a query matches, or under the pointer in editors of the `cursor` space type.
 
-    `read` returns the state to draw at each redraw, or nothing to draw nothing. Its faults are logged once.
+    `read` returns the state to draw at each redraw, or nothing to draw nothing. What either function refuses or raises is logged once.
     """
 
     area: AreaQuery
@@ -89,10 +91,10 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
 
     def acquired(self, addon: Addon, *, region: "rna_enums.RegionTypeItems | None" = None) -> tuple[Declarations, DrawCallback]:
         """Returns what the drawing holds while registered, and the function a draw handler or a tool calls to draw it."""
-        reported = addon.log.logging_faults(self.read)
+        space, editors = self.area.space, msgspec.structs.replace(self.area, shows=None)
 
         def refreshed() -> Outcome[None]:
-            self.area.redraw(region=region)
+            editors.redraw(region=region)
             return Ok(None)
 
         def callback(pointer: Option[tuple[int, int]]) -> None:
@@ -100,10 +102,14 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
             area, live = context.area, context.region
             if area is None or live is None or region not in {None, live.type} or not self.area.matches(area):
                 return
-            canvas = Canvas.of(area, live, "POST_PIXEL" if pointer.is_some() else self.draw_type, pointer)
-            if (state := reported(canvas.metrics)).is_some() and (held := state.value).is_some():
-                with canvas.drawn():
-                    self.draw(held.value, canvas)
+
+            def drawn(state: Option[S]) -> None:
+                for held in state.to_list():
+                    canvas = Canvas.of(area, live, "POST_PIXEL" if pointer.is_some() else self.draw_type, pointer)
+                    with canvas.drawn():
+                        self.draw(held, canvas)
+
+            addon.log.faults(bpy_call(space, self.read, Metrics.read()).bind(identity).bind(partial(bpy_call, space, drawn)))
 
         return (GPU_OBJECTS, *triggered(addon, self.triggers, refreshed)), callback
 
@@ -122,7 +128,6 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
             self.area
         )
         held, callback = msgspec.structs.replace(self, area=area).acquired(addon, region=self.region)
-        windows = bpy.types.WindowManager
         handler = (
             scoped(
                 f"{space.__name__}, {self.region}, {self.draw_type}",
@@ -131,14 +136,23 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
                 exception=TypeError,
             )
             if self.cursor is None
-            else scoped(
-                f"WindowManager.draw_cursor_add, {self.region}",
-                partial(windows.draw_cursor_add, lambda at: callback(Some(at)), (), self.cursor, self.region),
-                windows.draw_cursor_remove,
-                exception=TypeError,
-            )
+            else self._under_pointer(addon, self.cursor, callback)
         )
         return (*held, Interface(lambda: handler))
+
+    @contextmanager
+    def _under_pointer(self, addon: Addon, space: "rna_enums.SpaceTypeItems", callback: DrawCallback) -> Generator[Outcome[None]]:
+        """Holds a drawing under the pointer, adding it again after each file load, as Blender drops it with the window manager the file replaces."""
+        windows = bpy.types.WindowManager
+
+        def added() -> None:
+            drawing.callback(windows.draw_cursor_remove, windows.draw_cursor_add(lambda at: callback(Some(at)), (), space, self.region))
+
+        with ExitStack() as stack:
+            drawing = stack.enter_context(ExitStack())
+            addon.listeners.attached(stack, lambda *_: drawing.close(), bpy.app.handlers.load_pre)
+            addon.listeners.attached(stack, lambda *_: added(), bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail)
+            yield catch(added, exception=TypeError)().map_error(partial(Fault.of, BlenderReason.UNREGISTERED, f"WindowManager.draw_cursor_add, {self.region}"))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -149,7 +163,7 @@ def triggered(addon: Addon, triggers: tuple[RedrawTrigger, ...], refresh: Callab
 
     @contextmanager
     def opened() -> Generator[Outcome[None]]:
-        with addon.scheduler.deferred(lambda: refresh().map(lambda _: NOTHING)) as later, ExitStack() as stack:
+        with addon.scheduler.deferred(lambda: refresh().map(lambda _: NOTHING), captured=lambda: None) as later, ExitStack() as stack:
 
             def deferring(*_: object) -> Outcome[None]:
                 later()
