@@ -248,7 +248,7 @@ internal static class PanelInterface {
 
     internal static ColorValue.Ink Inked(Fraction opacity) => new(Ink.Strong) { Alpha = opacity };
 
-    private static ViewStyle Filled(float opacity) => ViewStyle.Unpainted with { Fills = Seq<Paint>(Inked(Fraction.Create(opacity))) };
+    private static ViewStyle Filled(float opacity) => ViewStyle.Unpainted with { Fills = Seq<Paint>(Inked(Fraction.Clamped(opacity))) };
 
     private static ViewStyle Ruled(ColorValue ink) => ViewStyle.Unpainted with { Strokes = Seq(new Stroke(ink)), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })] };
 
