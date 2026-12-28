@@ -1,4 +1,6 @@
 internal import Algorithms
+internal import AsyncAlgorithms
+internal import Concurrency
 public import Denoising
 internal import Dispatch
 public import Foundation
@@ -31,14 +33,6 @@ internal import Synchronization
         public var memory: UInt64? = nil
     }
 
-    public final class Progress: Sendable {
-        fileprivate let done = AtomicCell(0.0)
-
-        public init() {}
-
-        public var share: Double { done.value }
-    }
-
     public let queue: any MTLCommandQueue
     private let interface: denoising_interface
     private let filter: denoising_filter
@@ -67,12 +61,13 @@ internal import Synchronization
 
     deinit { unsafe interface.filter_destroy(filter) }
 
-    @concurrent public func denoise(_ request: Request, after producers: [GPUSubmission] = [], reporting progress: Progress? = nil) async throws(RenderingError) {
+    @concurrent public func denoise(_ request: Request, after producers: [GPUSubmission] = [], progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
         try await GPUSubmission.awaitSuccess(of: producers)
-        let cancelled = AtomicCell<UInt32>(0)
+        let (cancelled, share) = (AtomicCell<UInt32>(0), AtomicCell(0.0))
         defer { cancelled.value = 1 }
+        async let _ = AsyncTimerSequence(interval: .milliseconds(100), clock: .continuous).prefix(progress == nil ? 0 : .max).forEach { _ in await progress?(share.value) }
         try await withTaskCancellationHandler { () async throws(RenderingError) in
-            try await schedule.run(on: worker) { [self] () throws(RenderingError) in try execute(request, reporting: progress, until: cancelled) }
+            try await schedule.run(on: worker) { [self] () throws(RenderingError) in try execute(request, sharing: progress == nil ? nil : share, until: cancelled) }
         } onCancel: {
             cancelled.value = 1
         }
@@ -86,7 +81,7 @@ internal import Synchronization
         }
     }
 
-    private func execute(_ request: Request, reporting progress: Progress?, until cancelled: AtomicCell<UInt32>) throws(RenderingError) {
+    private func execute(_ request: Request, sharing share: AtomicCell<Double>?, until cancelled: AtomicCell<UInt32>) throws(RenderingError) {
         let (kind, guides, encoding, inputScale): (denoising_kind, Guides?, denoising_encoding, Float?) =
             switch request.subject {
             case .beauty(let guides, let encoding, let scale): (.beauty, guides, encoding, scale)
@@ -98,9 +93,9 @@ internal import Synchronization
         @unsafe func unretained(_ texture: any MTLTexture) -> Unmanaged<any MTLTexture> { unsafe .passUnretained(texture) }
         let record = unsafe denoising_request(
             image: unretained(request.image), output: request.output.map(unretained), albedo: (guides?.albedo).map(unretained), normal: (guides?.normal).map(unretained),
-            cancelled: cancelled.address, share: progress?.done.address, finished: nil, context: nil, memory: request.memory ?? 0, kind: kind, quality: request.quality, encoding: encoding,
+            cancelled: cancelled.address, share: share?.address, finished: nil, context: nil, memory: request.memory ?? 0, kind: kind, quality: request.quality, encoding: encoding,
             guides: guides?.state ?? .noisy, input_scale: inputScale ?? 0)
-        defer { withExtendedLifetime((self, request, progress, cancelled)) {} }
+        defer { withExtendedLifetime((self, request, share, cancelled)) {} }
         try withUnsafePointer(to: record) { record throws(RenderingError) in
             try unsafe RenderingError.settling { error in unsafe interface.filter_execute(filter, record, error) }
         }
