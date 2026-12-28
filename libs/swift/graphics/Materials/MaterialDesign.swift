@@ -1,5 +1,4 @@
 internal import Concurrency
-internal import Encoding
 public import Foundation
 internal import Imaging
 internal import MaterialsLayout
@@ -26,7 +25,6 @@ internal import Synchronization
     }
 
     let handle: material_design
-    private let document = Mutex<JSONValue?>(nil)
     public let library: MaterialLibrary
     private let directory: URL?
     private let held: [String: FieldPicture]
@@ -115,16 +113,6 @@ internal import Synchronization
             let start = [step.place, step.name].compactMap(\.self).first { start in place.hasPrefix("\(start).") }
             return start.flatMap { start in inner(step.controls, step.place + place.dropFirst(start.count)) }
         }.first
-    }
-
-    fileprivate func word(at place: String) -> String {
-        let whole = document.withLock { held in
-            held = held ?? (try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)))
-            return held
-        }
-        let keys = place.split { letter in letter == "." || letter == "[" || letter == "]" }
-        let found: JSONValue? = keys.reduce(whole) { held, key in held?[String(key)] ?? Int(key).flatMap { index in held?.array?.dropFirst(index).first } }
-        return found?.string ?? ""
     }
 
     // --- [EDITS]
@@ -311,11 +299,14 @@ extension MaterialDesign {
     private let place: String
     private let design: MaterialDesign
     private let stated: Set<String>
+    private let names: [String: String]
     private let followed: [(control: field_control, isHeld: Bool)]
 
     init(_ node: material_node, at place: String, of design: MaterialDesign) {
         (self.place, self.design) = (place, design)
         unsafe stated = Set(UnsafeBufferPointer(start: node.stated, count: node.stated_count).map { place in unsafe String(cString: place) })
+        let entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).map { entry in unsafe MaterialDesign.Entry(entry) }
+        names = Dictionary(entries.compactMap { entry in entry.name.map { name in (entry.place, name) } }) { first, _ in first }
         unsafe followed = UnsafeBufferPointer(start: node.controls, count: node.control_count).map { control in unsafe (control, false) }
             + UnsafeBufferPointer(start: node.held, count: node.held_count).map { control in unsafe (control, true) }
     }
@@ -352,7 +343,9 @@ extension MaterialDesign {
             return chosen.isEmpty ? .numbers(numbers) : .choice(Array(chosen.keys))
         case .entry, .surface, .field: return unsafe .reference(Int(parameter.numbers(at: place, count: 1).first ?? 0))
         case .picture: return .picture(design.images.first { image in image.place == "\(self.place).\(position.path)" })
-        case .word: return .word(design.word(at: "\(self.place).\(position.path)"))
+        case .word:
+            let path = position.path
+            return .word(names[parameter.name == "name" ? String(path.dropLast(path == "name" ? 4 : 5)) : path] ?? "")
         case .response: return unsafe .response(FieldResponse(place.loadUnaligned(as: field_response.self)))
         case .guide:
             let guide = unsafe place.loadUnaligned(as: material_guide.self)
