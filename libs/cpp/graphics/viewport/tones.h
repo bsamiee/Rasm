@@ -85,6 +85,25 @@ typedef struct viewport_toning {
 } viewport_toning;
 #endif
 
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET viewport_tone_table viewport_tone_table_captured = {
+    .across = {.tone = viewport_tone_right, .range = {-1.0F, 1.0F}}, .down = {.tone = viewport_tone_up, .range = {1.0F, -1.0F}}, .light = {0.4F, 0.6F, 0.7F}, .material = 1.0F, .shininess = 32.0F
+};
+
+PRESET viewport_tone_table viewport_tone_table_lit = {
+    .across = {.tone = viewport_tone_light, .range = {-1.0F, 1.0F}},
+    .down = {.tone = viewport_tone_depth, .range = {0.0F, INFINITY}},
+    .light = {0.4F, 0.6F, 0.7F},
+    .material = 0.4F,
+    .highlight = 0.5F,
+    .shininess = 32.0F
+};
+
+PRESET viewport_relief viewport_relief_creased = {.pixel = 1.0F, .ridge = 0.6F, .valley = 0.8F, .reach = 0.5F, .near_radius = 1.0F, .far_radius = 1.0F};
+
+PRESET viewport_relief viewport_relief_edged = {.pixel = 1.0F, .edge = 1.4F, .reach = INFINITY, .near_radius = 2.0F, .far_radius = 8.0F, .far_share = 0.45F};
+
 static_assert(sizeof(viewport_tone_axis) == 12U && alignof(viewport_tone_axis) == 4U);
 static_assert(sizeof(viewport_tone_table) == 216U && alignof(viewport_tone_table) == 4U);
 static_assert(__builtin_offsetof(viewport_tone_table, light) == 184U && __builtin_offsetof(viewport_tone_table, turn) == 196U);

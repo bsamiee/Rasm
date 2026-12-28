@@ -115,6 +115,38 @@ static_assert(sizeof(viewport_sun) == 16U && alignof(viewport_sun) == 4U);
 static_assert(sizeof(viewport_exposure) == 216U && alignof(viewport_exposure) == 4U);
 static_assert(__builtin_offsetof(viewport_exposure, reading) == 172U && __builtin_offsetof(viewport_exposure, lift) == 196U);
 
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET viewport_occlusion viewport_occlusion_standard = {
+    .occlusion = {.radius = 0.6F, .thickness = 0.15F, .power = 1.2F, .slices = 2U, .steps = 6U}, .filter = {.smoothing = 0.4F, .normal_power = 8.0F, .stride = 2U}
+};
+
+PRESET viewport_shadow viewport_shadow_contact = {
+    .contact = {.thickness = 0.12F, .growth = 1.0F, .soft = {0.15F, 0.4F}, .fade = 0.3F, .steps = 12U},
+    .sun = {0.0F, 0.0F, 1.0F},
+    .sun_cosine = 1.0F,
+    .reach = 0.8F,
+    .lift = 0.01F,
+    .strength = 1.0F,
+    .samples = 1U
+};
+
+PRESET viewport_reflection viewport_reflection_ground = {
+    .environment = {0.15F, 0.2F, 0.28F, 1.0F},
+    .reach = 12.0F,
+    .thickness = 0.25F,
+    .steps = 32.0F,
+    .reflectance = 0.04F,
+    .tolerance = 0.01F,
+    .lift = 0.02F,
+    .roughness = 0.15F,
+    .edge_fade = 0.12F,
+    .alignment = 0.75F,
+    .distance_fade = 0.75F
+};
+
+PRESET viewport_exposure viewport_exposure_standard = {.up = {0.0F, 0.0F, 1.0F}, .reading = viewport_exposure_reading_received, .rim = 1.0F, .rays = 1U, .lift = 0.01F, .reach = 1000.0F, .mask = 255U};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__

@@ -81,6 +81,7 @@ extension viewport_relief: NativeRecord {}
     public var pixel: Float = 1
     public var colors: [SIMD4<Float>] = []
     public var cuts: [ModelPlane] = []
+    public var context: EffectContext = .idle
     @Init(.ignore) var number: @Sendable (Int) -> UInt32? = { material in UInt32(exactly: material) }
 }
 
@@ -109,21 +110,6 @@ private enum Shading {
 }
 
 // --- [TONES] ---------------------------------------------------------------------------
-
-extension viewport_tone_table {
-    public static let captured = Self(
-        camera: .init(), across: .init(tone: .right, range: SIMD2(-1, 1)), down: .init(tone: .up, range: SIMD2(1, -1)), light: packed_float3(x: 0.4, y: 0.6, z: 0.7), turn: 0, material: 1,
-        highlight: 0, shininess: 32, colors: 0)
-
-    public static let lit = Self(
-        camera: .init(), across: .init(tone: .light, range: SIMD2(-1, 1)), down: .init(tone: .depth, range: SIMD2(0, .infinity)), light: packed_float3(x: 0.4, y: 0.6, z: 0.7), turn: 0, material: 0.4,
-        highlight: 0.5, shininess: 32, colors: 0)
-}
-
-extension viewport_relief {
-    public static let creased = Self(camera: .init(), pixel: 1, ridge: 0.6, valley: 0.8, edge: 0, reach: 0.5, near_radius: 1, far_radius: 1, far_share: 0)
-    public static let edged = Self(camera: .init(), pixel: 1, ridge: 0, valley: 0, edge: 1.4, reach: .infinity, near_radius: 2, far_radius: 8, far_share: 0.45)
-}
 
 extension SurfacePicture {
     public func encode(
@@ -160,11 +146,11 @@ extension SurfacePicture {
         case .measured(let measure, let scale, let shade):
             let (values, read) = try measured(measure, graph: &graph)
             let light = try shade.map { shade throws(RenderingError) in (shade: shade, measured: try measured(.light(shade.light), graph: &graph)) }
-            let colored = try scale.pass(values, covering: .y, lit: light.map { light in (light.measured.values, light.shade.levels) }, into: picture)
+            let colored = try scale.pass(values, covering: .y, lit: light.map { light in (light.measured.values, light.shade.levels) }, into: picture, resolving: context)
             return [read] + [light?.measured.pass].compactMap(\.self) + [colored]
         case .exposed(_, let scale, _):
             switch light {
-            case let light?: return [try scale.pass(light, covering: .y, into: picture)]
+            case let light?: return [try scale.pass(light, covering: .y, into: picture, resolving: context)]
             case nil: throw .unmet(.requiredInput)
             }
         case .lit(let light):

@@ -64,6 +64,12 @@ typedef struct viewport_measuring {
 } viewport_measuring;
 #endif
 
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET viewport_measure viewport_measure_standard = {.reading = viewport_reading_angle, .axis = {0.0F, 0.0F, 1.0F}, .north = {0.0F, 1.0F, 0.0F}, .tolerance = 0.005F, .reach = 0.01F, .aspect = 1.0F};
+
+PRESET viewport_normal_fit viewport_normal_fit_scan = {.reach = 0.05F, .samples = 32U};
+
 static_assert(sizeof(viewport_measure) == 220U && alignof(viewport_measure) == 4U);
 static_assert(__builtin_offsetof(viewport_measure, axis) == 164U && __builtin_offsetof(viewport_measure, tolerance) == 200U);
 static_assert(sizeof(viewport_normal_fit) == 168U && alignof(viewport_normal_fit) == 4U);

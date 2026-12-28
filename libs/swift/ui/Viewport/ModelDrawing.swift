@@ -171,6 +171,7 @@ struct ModelPicture {
         let nearest: (any MTLTexture)?
     }
 
+    let context: EffectContext
     let style: ModelStyle
     let bodies: ModelBodies
     let buffer: any MTLBuffer
@@ -204,7 +205,7 @@ struct ModelPicture {
 
         var picture = SurfacePicture(
             points: .positions(held.planes.positions), normals: style.isFaceted ? nil : held.planes.normals, identities: held.planes.identities, tint: held.planes.colors, camera: camera, pixel: pixel,
-            colors: scene.materials.map(\.color), cuts: style.section.planes)
+            colors: scene.materials.map(\.color), cuts: style.section.planes, context: context)
         picture.number = { material in scene.number(of: material) }
         picture.lit = light?.lit(numbered: bodies.numbering)
         let isRefining = try studied(&picture, as: surfaces, face: face, graph: &graph)
@@ -333,7 +334,7 @@ extension ModelScene {
         let light = try style.surface.light.map { light throws(RenderingError) in
             try retained.light.shown(for: LitModel.Subject(bodies, shown: shares.surfaces, by: light, from: pose, width: width, height: height))
         }
-        let view = ModelPicture(style: style, bodies: bodies, buffer: buffer, shares: shares, rays: rays, light: light?.light, retained: retained, session: session)
+        let view = ModelPicture(context: frame.context, style: style, bodies: bodies, buffer: buffer, shares: shares, rays: rays, light: light?.light, retained: retained, session: session)
         let drawn =
             switch try pose.lens.isRound {
             case false: try view.drawn(from: pose, width: width, height: height, pixel: pixel, graph: &graph)

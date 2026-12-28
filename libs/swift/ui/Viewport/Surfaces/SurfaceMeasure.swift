@@ -79,14 +79,6 @@ extension SurfaceShade {
 
 // --- [MEASURES] ------------------------------------------------------------------------
 
-extension viewport_measure {
-    public static let standard = Self(
-        camera: .init(), reading: .angle, axis: packed_float3(x: 0, y: 0, z: 1), north: packed_float3(x: 0, y: 1, z: 0), origin: .init(), tolerance: 0.005, reach: 0.01, ambient: 0, aspect: 1, lamps: 0
-    )
-}
-
-extension viewport_normal_fit { public static let scan = Self(camera: .init(), reach: 0.05, samples: 32) }
-
 func direction(_ vector: SIMD3<Double>) throws(RenderingError) -> packed_float3 {
     let unit = simd_normalize(vector)
     try RenderingError.require(unit.x.isFinite && unit.y.isFinite && unit.z.isFinite, .parameters)

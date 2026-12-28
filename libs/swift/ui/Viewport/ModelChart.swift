@@ -36,13 +36,13 @@ public struct ModelReading: Sendable {
 
 private final class ChartPicture: Sendable {
     let texture: any MTLTexture
-    private let drawn = Mutex<ModelChart?>(nil)
+    private let drawn = Mutex<(chart: ModelChart, context: EffectContext)?>(nil)
 
     init(_ texture: any MTLTexture) { self.texture = texture }
 
-    func shows(_ chart: ModelChart) -> Bool { drawn.withLock { held in held?.draws(as: chart) ?? false } }
+    func shows(_ chart: ModelChart, in context: EffectContext) -> Bool { drawn.withLock { held in held.map { held in held.chart.draws(as: chart) && held.context.isContentEqual(to: context) } ?? false } }
 
-    func hold(_ chart: ModelChart) { drawn.withLock { held in held = chart } }
+    func hold(_ chart: ModelChart, in context: EffectContext) { drawn.withLock { held in held = (chart, context) } }
 }
 
 // --- [DRAWING] -------------------------------------------------------------------------
@@ -57,11 +57,12 @@ extension SurfacePicture {
             ChartPicture(
                 try allocator.texture(width: max(1, width), height: max(1, height), pixelFormat: .rgba16Float, label: "Viewport.Chart", usage: [.shaderRead, .shaderWrite, .renderTarget]))
         }
-        switch held.shows(chart) {
+        let context = context.with { context in context.destination = .extendedLinearSRGB }
+        switch held.shows(chart, in: context) {
         case true: ()
         case false:
-            try chart.frame.encode(chart.layers, into: held.texture, size: chart.page, in: EffectContext(destination: .extendedLinearSRGB), session: session, graph: &graph)
-            graph.onSubmission(of: held) { held.hold(chart) }
+            try chart.frame.encode(chart.layers, into: held.texture, size: chart.page, in: context, session: session, graph: &graph)
+            graph.onSubmission(of: held) { held.hold(chart, in: context) }
         }
         let board = viewport_board(
             camera: try camera.view(of: picture), plane: chart.plane.record(from: camera.origin), size: SIMD2<Float>(chart.size), opacity: chart.opacity, hidden: chart.hidden, back: chart.back,

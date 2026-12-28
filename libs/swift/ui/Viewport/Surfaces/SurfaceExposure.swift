@@ -32,11 +32,7 @@ internal import simd
     public var includesCurves: Bool = false
 }
 
-extension viewport_exposure: NativeRecord {
-    public static let standard = Self(
-        camera: .init(), up: packed_float3(x: 0, y: 0, z: 1), reading: .received, suns: 0, rim: 1, falloff: 0, rays: 1, contrast: 0, lift: 0.01, reach: 1_000, mask: UInt32(UInt8.max), sequence: 0,
-        whole: 0)
-}
+extension viewport_exposure: NativeRecord {}
 
 // --- [ROUNDS] --------------------------------------------------------------------------
 
