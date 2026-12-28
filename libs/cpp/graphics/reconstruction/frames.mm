@@ -496,9 +496,7 @@ auto check_values(const reconstruction_frame& frame, Effect effect) -> std::expe
     const auto lasts = [](float seconds) static { return seconds > 0.0F && std::isfinite(seconds); };
     return valid(
         {{.holds = !moving || finite(frame.view.jitter), .reason = "must be finite", .control = "view.jitter"},
-            {.holds = !moving || (frame.view.depth.scale != 0.0F && std::isfinite(frame.view.depth.scale) && std::isfinite(frame.view.depth.offset)),
-                .reason = "must state how depth is stored",
-                .control = "view.depth"},
+            {.holds = !moving || shading_camera_codes_depth(frame.view.depth), .reason = "must state how depth is stored", .control = "view.depth"},
             {.holds = !moving
                       || (vectors.span < 0.0F && std::isfinite(vectors.span) && vectors.moment == 0.0F && vectors.across.y == 0.0F && vectors.down.x == 0.0F
                           && finite(packed_float2{vectors.across.x, vectors.down.y})),

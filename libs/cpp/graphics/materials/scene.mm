@@ -35,6 +35,7 @@
 #include "baking/domain.hxx"
 #include "baking/steps.hxx"
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/reconstruction/frames.h"
@@ -637,8 +638,9 @@ auto surface_key(const material_shape& shape, const material_surface& surface, s
 
 auto domain_of(const material_program& program, const material_shape& shape, const material_surface& surface, packed_float2 extent) -> material_domain {
     const auto texels = surface.texels != 0U ? surface.texels : usual_texels;
-    const auto texel = std::max(extent.x, extent.y) / static_cast<float>(texels);
-    auto domain = material_program_domain_read(&program, extent.x, whole(extent.x / texel), whole(extent.y / texel));
+    const auto longest = static_cast<double>(std::max(extent.x, extent.y));
+    const auto count = [&](float side) { return std::max(1U, static_cast<std::uint32_t>(std::rint(static_cast<double>(side) / longest * texels))); };
+    auto domain = material_program_domain_read(&program, extent.x, count(extent.x), count(extent.y));
     domain.placement.origin = {.x = surface.corner.x, .y = surface.corner.y, .z = 0.0F};
     const auto alone = [&] {
         domain.across = domain.down = shading_texture_wrap_clamp;
@@ -1659,7 +1661,8 @@ auto usual_rig(const Library& library) -> Placed_rig {
 }
 
 auto rig_key(const material_light_sources& rig) -> std::uint64_t {
-    return digest_of(rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain, rig.reflection, rig.background, rig.sun, rig.size, rig.side, rig.filtered_side, rig.lights.count, rig.masks.count)
+    const std::array counts{rig.lights.count, rig.masks.count, rig.emitters.count};
+    return digest_of(rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain, rig.reflection, rig.background, rig.sun, rig.size, rig.side, rig.filtered_side, counts)
         .add(std::as_bytes(rows_of(rig.lights)))
         .add(std::as_bytes(rows_of(rig.masks)))
         .add(std::as_bytes(rows_of(rig.emitters)))
@@ -1858,11 +1861,14 @@ auto maps_of(const Library& library, const material_light_sources& rig, const st
 
 auto make_lighting(const Library& library, const material_light_sources& wanted, const std::shared_ptr<const Lighting>& former) -> std::expected<std::shared_ptr<const Lighting>, Failure> {
     const auto rig = sized(wanted);
-    const auto key = rig_key(rig);
+    const auto key = rig_key(wanted);
     const auto alternate = [&](const material_surroundings& scene, std::optional<Surrounding_maps> Lighting::* previous) -> std::expected<std::optional<Surrounding_maps>, Failure> {
-        const auto source = sized(material_light_sources{.panorama = scene.panorama, .radiance = scene.radiance, .backdrop = scene.backdrop, .side = wanted.side, .filtered_side = rig.filtered_side});
-        return scene.enabled != 0U ? maps_of(library, source, former ? (*former).*previous : std::nullopt, false).transform([](const Surrounding_maps& maps) static { return std::optional{maps}; })
-                                   : std::expected<std::optional<Surrounding_maps>, Failure>{};
+        const auto load = [&] {
+            const auto source =
+                sized(material_light_sources{.panorama = scene.panorama, .radiance = scene.radiance, .backdrop = scene.backdrop, .side = wanted.side, .filtered_side = rig.filtered_side});
+            return maps_of(library, source, former ? (*former).*previous : std::nullopt, false).transform([](const Surrounding_maps& maps) static { return std::optional{maps}; });
+        };
+        return scene.enabled != 0U ? load() : std::expected<std::optional<Surrounding_maps>, Failure>{};
     };
     const auto lit = [&](const Surrounding_maps& maps, const std::optional<Surrounding_maps>& reflection, const std::optional<Surrounding_maps>& background) {
         const auto environment = [](const Surrounding_maps& around, const auto& source) static {
@@ -1892,15 +1898,14 @@ auto make_lighting(const Library& library, const material_light_sources& wanted,
         lighting->rig.lights.first = lighting->lights.data();
         lighting->rig.masks.first = lighting->masks.data();
         lighting->rig.emitters.first = lighting->emitters.data();
-        const auto known = former != nullptr ? former->leveled : decltype(Lighting::leveled){};
         std::set<id<MTLTexture> _Nullable> given{};
         std::ranges::for_each(lighting->lights, [&](const shading_light& light) { given.insert_range(std::array{supplied(light.picture), supplied(light.profile)}); });
         std::ranges::for_each(lighting->masks, [&](const shading_light_mask& mask) { given.insert(supplied(mask.picture)); });
         given.erase(nil);
         const auto encoded = [&](Schedule& schedule) {
             return each(given, [&](id<MTLTexture> image) {
-                const auto held = known.find(image);
-                return (held != known.end() ? std::expected<id<MTLTexture>, Failure>{held->second} : leveled(library, schedule, image)).transform([&](id<MTLTexture> ready) {
+                const auto held = former ? data::outcomes::find(former->leveled, image) : std::nullopt;
+                return (held ? std::expected<id<MTLTexture>, Failure>{*held} : leveled(library, schedule, image)).transform([&](id<MTLTexture> ready) {
                     lighting->leveled.emplace(image, ready);
                     lighting->reached.push_back(ready);
                 });
@@ -1925,15 +1930,14 @@ auto usable(const shading_camera_view& view) -> bool {
     auto lens = view.camera.lens;
     lens.width = std::max(lens.width, 1U);
     lens.height = std::max(lens.height, 1U);
-    return std::isfinite(volume) && volume != 0.0F && lens.kind <= shading_camera_projection_panini && shading_camera_exists(lens);
+    return std::isfinite(volume) && volume != 0.0F && std::isfinite(view.jitter.x) && std::isfinite(view.jitter.y) && shading_camera_exists(lens);
 }
 
 auto usable(const imaging_lens_focus& focus) -> bool {
-    const bool stated = focus.focal_length > 0.0F && std::isfinite(focus.focal_length) && focus.distance > 0.0F && std::isfinite(focus.curvature) && std::isfinite(focus.tilt.x + focus.tilt.y);
-    return focus.f_number == 0.0F || (focus.f_number > 0.0F && stated);
+    const bool stated = focus.focal_length > 0.0F && std::isfinite(focus.focal_length) && focus.distance > 0.0F && std::isfinite(focus.distance) && std::isfinite(focus.curvature)
+                        && std::isfinite(focus.tilt.x) && std::isfinite(focus.tilt.y);
+    return focus.f_number == 0.0F || (focus.f_number > 0.0F && std::isfinite(focus.f_number) && stated);
 }
-
-auto codes_depth(const shading_camera_view& view) -> bool { return view.depth.scale != 0.0F && std::isfinite(view.depth.scale) && std::isfinite(view.depth.offset); }
 
 auto sized(shading_camera_view view, MTLSize size) -> shading_camera_view {
     view.camera.lens.width = static_cast<std::uint32_t>(size.width);
@@ -2223,14 +2227,9 @@ auto settled(scheduling_status status, NSError* _Nullable error) -> std::expecte
     return status == scheduling_status_done ? std::expected<void, Failure>{} : failure(error, "a denoised picture", static_cast<Cause>(status));
 }
 
-auto filters(id<MTLDevice> device, const shading_camera_view& view) -> bool {
-    const auto matrices = shading_camera_matrices_of(view);
-    return reconstruction_support_read(device).denoised_enlargement.metal4 == 0U || matrices.exact == 0U || matrices.stores_depth == 0U;
-}
-
 auto resized(const Library& library, material_scene::Denoiser held, MTLSize traced, MTLSize shown, bool filters) -> std::expected<material_scene::Denoiser, Failure> {
     const auto device = library.device();
-    const bool scales = reconstruction_support_read(device).temporal_enlargement.metal4 != 0U;
+    const bool scales = !filters || reconstruction_support_read(device).temporal_enlargement.metal4 != 0U;
     const auto stated = std::span{frame_planes}.first(filters ? frame_planes.size() : 1U + guide_count);
     const auto plane = [](MTLPixelFormat format, MTLSize extent) static {
         return Transient{.content = Shape{.format = format, .extent = extent, .usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget}};
@@ -2378,7 +2377,7 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
                 ruled(sampling.samples != 0U && sampling.samples <= most_samples, "takes 1 to 65,536 samples"),
                 ruled(walks, "takes up to 64 bounces and 1 to 256 scattering events"),
                 ruled(sampling.scale >= 0.0F && std::isfinite(sampling.scale), "has a negative or endless scale"),
-                ruled(codes_depth(shot.view) || (planes[depth_plane] == nil && sampling.method != material_method_denoised), "codes no depth, which its picture needs"),
+                ruled(shading_camera_codes_depth(shot.view.depth) || (planes[depth_plane] == nil && sampling.method != material_method_denoised), "codes no depth, which its picture needs"),
                 ruled(sampling.settled < most_samples, "takes up to 65,535 samples to finish a picture at rest")});
     };
     return valid({{.holds = !shots.empty() && radiance != nil && radiance.width >= shots.size() && radiance.width % shots.size() == 0U,
@@ -2479,7 +2478,8 @@ auto draw_shot(Drawing& drawing, Schedule& schedule, const material_shot& shot, 
 
     const auto cleaned = [&] {
         const auto device = library.device();
-        const bool filtered = filters(device, shot.view);
+        const auto matrices = shading_camera_matrices_of(shot.view);
+        const bool filtered = matrices.exact == 0U || matrices.stores_depth == 0U || reconstruction_support_read(device).denoised_enlargement.metal4 == 0U;
         const auto rendered = reconstruction_render_size(
             device, {.width = static_cast<std::uint32_t>(size.width), .height = static_cast<std::uint32_t>(size.height)}, sampling.scale > 0.0F ? 1.0F / sampling.scale : 1.0F);
         const auto traced = MTLSizeMake(rendered.width, rendered.height, 1U);

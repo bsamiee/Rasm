@@ -344,11 +344,12 @@ MEANING("The view of a part of a picture, drawn this many pixels wide and high. 
 
 MEANING("Whether a lens can exist: it has pixels and a window, and its projection reaches the edge of its sweep") static inline bool shading_camera_exists(const shading_camera_lens lens) {
     const float half = 0.5F * lens.sweep;
-    const bool window = lens.width > 0U && lens.height > 0U && lens.size.x > 0.0F && lens.size.y > 0.0F && lens.size.x - lens.size.x == 0.0F && lens.size.y - lens.size.y == 0.0F;
-    const bool centered = lens.center.x - lens.center.x == 0.0F && lens.center.y - lens.center.y == 0.0F && lens.sweep >= 0.0F;
+    const bool window = lens.width > 0U && lens.height > 0U && lens.size.x > 0.0F && lens.size.y > 0.0F && __builtin_isfinite(lens.size.x) && __builtin_isfinite(lens.size.y);
+    const bool centered = __builtin_isfinite(lens.center.x) && __builtin_isfinite(lens.center.y) && lens.sweep >= 0.0F && __builtin_isfinite(lens.sweep);
     const bool round = (lens.factor > 0.0F && lens.factor * half < 1.5707963F) || (lens.factor <= 0.0F && lens.factor * half >= -1.5707964F);
-    const bool wide = lens.panini.x >= 0.0F && shading_camera_panini_rise(lens, __builtin_cosf(half)) > 0.0F;
-    return window && centered && (lens.kind != shading_camera_projection_fisheye || round) && (lens.kind != shading_camera_projection_panini || wide);
+    const bool wide =
+        lens.panini.x >= 0.0F && __builtin_isfinite(lens.panini.x) && lens.panini.y >= 0.0F && __builtin_isfinite(lens.panini.y) && shading_camera_panini_rise(lens, __builtin_cosf(half)) > 0.0F;
+    return lens.kind <= shading_camera_projection_panini && window && centered && (lens.kind != shading_camera_projection_fisheye || round) && (lens.kind != shading_camera_projection_panini || wide);
 }
 
 MEANING("The same lens with a window in which this many pixels span an angle, centered on the axis") static inline shading_camera_lens shading_camera_spanning(
@@ -436,6 +437,8 @@ shading_camera_look_at(const packed_float3 eye, const packed_float3 target, cons
     return pose;
 }
 
+static inline bool shading_camera_codes_depth(const shading_camera_depth depth) { return depth.scale != 0.0F && __builtin_isfinite(depth.scale) && __builtin_isfinite(depth.offset); }
+
 MEANING("Matrices of a view for a system that takes no other camera") static inline shading_camera_matrices shading_camera_matrices_of(const shading_camera_view view) {
     const shading_camera_lens lens = view.camera.lens;
     const packed_float4 right = view.camera.view_to_world.rows[0];
@@ -443,7 +446,7 @@ MEANING("Matrices of a view for a system that takes no other camera") static inl
     const packed_float4 back = view.camera.view_to_world.rows[2];
     const packed_float4 eye = view.camera.view_to_world.rows[3];
     const bool perspective = lens.kind == shading_camera_projection_rectilinear;
-    const bool states = (perspective ? view.depth.reciprocal != 0U : view.depth.reciprocal == 0U) && view.depth.scale != 0.0F;
+    const bool states = (perspective ? view.depth.reciprocal != 0U : view.depth.reciprocal == 0U) && shading_camera_codes_depth(view.depth);
     const float scale = states ? 1.0F / view.depth.scale : 1.0F;
     const float offset = states ? view.depth.offset * scale : 0.0F;
     const float across = 2.0F / lens.size.x;
