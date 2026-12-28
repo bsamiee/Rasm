@@ -77,6 +77,24 @@
             "rim_width": 0.00012
         },
         "garnet": { "body": { "free_path": [0.0004, 0.0001, 0.0001], "ior": 1.8, "roughness": 0.05, "hardness": 0.72 }, "grain": { "mottle": 0.6, "pitch": 0.0009, "hurst": 0.6, "length": 1.0, "strings": -0.6, "width": 0.12 }, "spread": 0.35, "rim": -0.5, "rim_width": 0.00025 },
+        "moonstone": {
+            "source": "Orthoclase with sheets of albite about 100 nm wide, by the electron microscope, Fleet and Ribbe 1963, read in summaries. Sheets that thin scatter by the fourth power of the wavelength, which gives the blue, and thicker ones a white. Indices of 1.518 to 1.526. How much light they return, how wide it spreads and the color of the body are designed",
+            "body": { "color": [0.42, 0.42, 0.41], "free_path": [0.004, 0.004, 0.004], "ior": 1.522, "roughness": 0.04, "hardness": 0.6 },
+            "luster": { "rim": [0.22, 0.42, 1.0], "core": [0.9, 0.95, 1.0], "zoning": 0.25 },
+            "grain": { "mottle": 0.25, "pitch": 0.006, "hurst": 0.9, "length": 2.0 },
+            "crossing": { "pitch": 0.01, "variation": 0.8, "bend": 0.3, "turn": 0.1 },
+            "spread": 0.08,
+            "glance": 0.35,
+            "luster_roughness": 0.4
+        },
+        "tigers_eye": {
+            "source": "Quartz in columns over 0.1 mm wide and up to 10 mm long around fibers of crocidolite, which return the light, Heaney and Fisher 2003, doi.org/10.1130/0091-7613(2003)031<0323:NIOTOO>2.0.CO;2, read in summaries. Colors mixed from the spectra of limonite and white oligoclase, USGS splib06a, 15 % of limonite in the body and 4 % on the fibers. Both shares and the width of the flash are designed",
+            "body": { "color": [0.369, 0.246, 0.123], "free_path": [0.0008, 0.0005, 0.0002], "ior": 1.544, "roughness": 0.04, "hardness": 0.7 },
+            "luster": { "rim": [0.583, 0.46, 0.294] },
+            "grain": { "mottle": 0.5, "pitch": 0.0001, "hurst": 0.5, "length": 30.0 },
+            "glance": 0.6,
+            "luster_roughness": 0.25
+        },
         "groundmass": { "body": { "free_path": [0.00015, 6e-5, 6e-5], "ior": 1.56, "roughness": 0.05, "hardness": 0.62 }, "spread": 0.35 }
     },
     "material_granite_phase": {
@@ -88,6 +106,8 @@
         "garnet": { "growth": { "habit": "granular" }, "mineral": "garnet" },
         "ore": { "growth": { "habit": "granular" }, "mineral": "ore" },
         "pyroxene": { "growth": { "habit": "anhedral", "generation": 2 }, "mineral": "pyroxene" },
+        "moonstone": { "growth": { "habit": "subhedral", "generation": 1 }, "mineral": "moonstone" },
+        "tigers_eye": { "growth": { "habit": "anhedral", "generation": 1 }, "mineral": "tigers_eye" },
         "groundmass": { "growth": { "habit": "anhedral", "generation": 2 }, "mineral": "groundmass" }
     },
     "material_layering": {
@@ -219,6 +239,22 @@
             ],
             "growth": { "confluent": 1, "seed": 17 },
             "synonyms": ["star galaxy", "black gabbro"]
+        },
+        "moonstone": {
+            "source": "One mineral, material_granite_mineral/moonstone, in crystals wide enough to cut a stone from. Their width and how nearly their sheets lie along the face are designed",
+            "phases": [{ "name": "moonstone", "base": "moonstone", "growth": { "habit": { "size": 0.06, "spread": 0.4, "alignment": 0.85 }, "population": { "share": 1.0 } } }],
+            "growth": { "attitude": "along_face", "merging": 0.0001, "confluent": 1, "seed": 23 },
+            "synonyms": ["adularia", "hecatolite", "orthoclase moonstone"]
+        },
+        "tigers_eye": {
+            "source": "One vein of material_granite_mineral/tigers_eye cut along its fibers. The fibers lie up to 30 degrees off the columns of quartz, Heaney and Fisher 2003, read in summaries, so they rise and sink through the face here and bands of flash cross them, each lighting up at an angle of its own. Distance between the bands is designed",
+            "motions": [
+                { "folds": [{ "name": "crinkle", "amplitude": 0.0003, "wavelength": 0.009, "hinge": 0.05, "persistence": 0.02, "bearing": 1.5708, "roughness": 0.5, "octaves": 3 }], "attitude": "along_face", "seed": 3 },
+                { "folds": [{ "name": "sway", "amplitude": 0.0006, "wavelength": 0.02, "hinge": 0.05, "persistence": 0.03, "roughness": 0.4, "octaves": 2 }], "seed": 4 }
+            ],
+            "phases": [{ "name": "fibers", "base": "tigers_eye", "growth": { "habit": { "size": 0.5, "alignment": 1.0 }, "population": { "share": 1.0 } } }],
+            "growth": { "attitude": "along_face", "confluent": 1, "seed": 29 },
+            "synonyms": ["tiger eye", "tiger's-eye quartz", "crocidolite quartz", "چشم ببر"]
         },
         "imperial_porphyry": {
             "source": "No measured fabric was found, so shares, sizes and colors are estimates",
