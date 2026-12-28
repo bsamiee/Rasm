@@ -40,7 +40,8 @@ typedef struct SUBJECT(light) effect_sky_night {
     metal_packed_float3x3 turn SUPPLIED("Turn of a star's direction into the scene, as effect_sky_bodies gives it");
     uint32_t count SUPPLIED("Stars in the list given, up to effect_sky_most_stars. 0 draws at random as many as the sky holds down to the faintest");
     float faintest PARAMETER(parameter_unit_one, -1.0F, 10.9F, "Magnitude of the faintest star drawn at random. 6.5 is where the eye ends, with 8,800 stars over the whole sky") USUAL(4.0F, 9.0F);
-    float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those that lie along the Milky Way") USUAL(0.2F, 0.5F);
+    float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those of magnitude 4.5 that lie along the Milky Way. Fainter ones crowd it more, twice as much 5 magnitudes on")
+        USUAL(0.0F, 0.5F);
     float gain PARAMETER(parameter_unit_stop, -16.0F, 16.0F, "Light every star gains") USUAL(0.0F, 6.0F);
     float color PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share of its own color a star keeps, 0 for white stars") USUAL(0.5F, 2.0F);
     float spread PARAMETER(parameter_unit_radian, 1.0e-6F, 0.05F, "Deviation of a star's image, by the air, the lens and the eye") USUAL(2.0e-5F, 1.0e-3F);
@@ -126,7 +127,7 @@ static_assert(__builtin_offsetof(effect_star_field, spread) == 544U && __builtin
 PRESET effect_sky_night effect_sky_night_clear = {
     .turn = {.c0 = {1.0F, 0.0F, 0.0F}, .c1 = {0.0F, 1.0F, 0.0F}, .c2 = {0.0F, 0.0F, 1.0F}},
     .faintest = 6.5F,
-    .gathered = 0.35F,
+    .gathered = 0.31F,
     .color = 1.0F,
     .spread = 1.5e-4F,
     .twinkle = 0.6F,
@@ -215,9 +216,13 @@ static inline auto star_light(const effect_sky_star star, const float color) -> 
 // --- [PLACES]
 
 static inline auto star_temperature(const float draw, const float magnitude) -> float {
-    constexpr float cool = 0.43F;
-    constexpr float white = 0.2F;
-    const float blue = metal::clamp(0.31F - 0.05F * (magnitude - 3.3F), 0.04F, 0.35F);
+    const auto fallen = [magnitude](const float from, const float width) {
+        const float past = metal::max(magnitude - from, 0.0F) / width;
+        return metal::exp(-past * past);
+    };
+    const float cool = metal::mix(0.43F, 0.46F, metal::saturate((magnitude - 4.0F) / 2.5F));
+    const float white = 0.21F * fallen(6.5F, 4.6F);
+    const float blue = metal::min(0.235F * fallen(4.0F, 3.12F) + 0.077F * metal::max(4.0F - magnitude, 0.0F), 0.35F);
     const float yellow = 0.25F * (1.0F - cool - white - blue);
     const metal::array<float, 7> shares{{0.0F, 0.11F, cool, cool + yellow, cool + 4.0F * yellow, 1.0F - blue, 1.0F}};
     return fold(Steps<6U>(), star_temperatures[0], [&](const uint index, const float held) {
@@ -238,9 +243,10 @@ static inline auto star_drawn(const constant effect_sky_night& night, const uint
     const uint field = seeded(night.seed);
     const float4 place = unit_draws(field, index, 0U);
     const float4 kind = unit_draws(field, index, 1U);
-    const float height = kind.x < night.gathered ? metal::sin(metal::clamp(thickness * metal::log(place.x / (1.0F - place.x)), -M_PI_2_F, M_PI_2_F)) : 2.0F * place.x - 1.0F;
-    const float3 galactic(metal::sqrt(1.0F - height * height) * bearing(math_tau * place.y), height);
     const float magnitude = metal::max(star_magnitude(effect_sky_star_count_log(night.faintest) + metal::log10(kind.y)), brightest);
+    const float gathered = night.gathered * (1.0F + 0.194F * (magnitude - 4.5F));
+    const float height = kind.x < gathered ? metal::sin(metal::clamp(thickness * metal::log(place.x / (1.0F - place.x)), -M_PI_2_F, M_PI_2_F)) : 2.0F * place.x - 1.0F;
+    const float3 galactic(metal::sqrt(1.0F - height * height) * bearing(math_tau * place.y), height);
     return {packed_float3(galactic_axes * galactic), magnitude, star_temperature(kind.z, magnitude)};
 }
 

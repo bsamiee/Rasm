@@ -180,7 +180,7 @@ auto bolt_of(const effect_lightning& lightning) -> Bolt {
     const auto struck_again = [&](const Sum& held, std::uint32_t stroke) {
         const auto drawn = [&](Use use) { return std::exp(double{flash.variety} * ((2.0 * double{draws.steady(stroke, use)}) - 1.0)); };
         const auto start = held.start + (double{flash.pause} * drawn(Use::pause));
-        const auto light = std::pow(double{flash.repeat}, stroke) * drawn(Use::current);
+        const auto light = double{flash.repeat} * drawn(Use::current);
         return Sum{.start = start, .flash = held.flash + (light * kept(start, flash.decay)), .afterglow = held.afterglow + (light * kept(start, flash.cooling))};
     };
     const Sum first{.start = struck, .flash = kept(struck, flash.decay), .afterglow = kept(struck, flash.cooling)};
