@@ -2,6 +2,7 @@
 
 #include "formwork.h"
 #include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/ground/bed.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/parameter.h"
@@ -19,7 +20,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 1.0F) material_printed_wall {
-    material_matrix paste MEANING("Concrete, clay or lime the nozzle lays");
+    material_matrix paste MEANING("Concrete, clay or lime the nozzle lays, its skin the fines the nozzle drew over the bead");
+    material_stones stones MEANING("Stone in the mix, which the skin of a bead hides until weather or a grind takes it, their recess what was washed from between them");
     material_lifts beads MEANING("Beads laid one on the other, their seam the depth a bead stands back where it was laid on one already stiff");
     float waits PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the beads laid so") USUAL(0.0F, 0.2F);
     float bulge PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance the middle of a bead stands before the seam to its neighbor") USUAL(0.001F, 0.02F);
@@ -35,7 +37,10 @@ typedef struct ROLE(substance, 1.0F) material_printed_wall {
     float splice PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length of the restart before the nozzle feeds a full bead");
     float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the travel distance by which restarts are shifted from bead to bead");
     material_roughness drag MEANING("Skin as the nozzle dragged it, long along the bead");
-    uint32_t seed MEANING("Draw of the print");
+    uint32_t seed SEED("Draw of the print");
+#ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 3>;
+#endif
     STAGE
 } material_printed_wall;
 
@@ -43,15 +48,19 @@ typedef struct ROLE(substance, 1.0F) material_printed_wall {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+inline auto material_printed_wall::spacings() const -> metal::array<Pattern_steps, 3> {
+    const auto along = [](const float span) { return Pattern_steps{float2(span, 0.0F), float2(0.0F), 0.0F}; };
+    return {{along(surge > 0.0F ? pulse : 0.0F), along(weave > 0.0F ? wavelength : 0.0F), along(splice > 0.0F ? run : 0.0F)}};
+}
+
 inline auto material_printed_wall::operator()(const Surface_state substrate) const -> Surface_state {
     const Surface_location at = substrate.site;
     const Dual<2> travel = plane_axis(at, float2(1.0F, 0.0F));
     const auto closed = [&](const float span) { return Lattice_repeat::fitted(substrate.period, float2(span, beads.height)); };
     const material_lifts courses = with<&material_lifts::height>(beads, closed(0.0F).pitch.y);
-    const Lift bead = courses.laid(at);
-    const uint key = branch(seed, as_type<uint>(bead.standard));
+    const Lift bead = courses.laid(at, substrate.period);
+    const uint key = branch(seed, bead.key);
     const float4 draw = unit_draws(key);
-    const float order = metal::rint(plane_axis(at, float2(0.0F, 1.0F)).value / courses.height - 0.5F);
     const Dual<2> seen = bead.visibility(at);
     const Dual<2> place = bead.fraction();
     const Dual<2> mean = Dual<2>(fullness / (fullness + 1.0F)) + hidden(place, 4.0F * fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0.5F), seen.value);
@@ -81,11 +90,14 @@ inline auto material_printed_wall::operator()(const Surface_state substrate) con
     const auto swinging = [&] {
         const Lattice_repeat swing = closed(wavelength);
         const float led = swing.count.y > 0.0F ? metal::rint(shift * swing.count.y) / swing.count.y : shift;
-        return beat(swing.pitch.x, order * led) * weave;
+        return beat(swing.pitch.x, float(bead.course) * -led) * weave;
     };
     const Dual<2> swung = wavelength * weave > 0.0F ? swinging() : Dual<2>();
     const Dual<2> back = draw.z < waits ? exp(-max(bead.above, 0.0F) * safe_div(2.0F, courses.seam)) * courses.seam * seen : Dual<2>();
-    const Surface_state skin = substrate >> paste >> with<&material_lifts::seam>(courses, 0.0F);
+    const bool stony = stones.aggregate.packing.volume > 0.0F;
+    const Particle_bed laid = paste.formed(substrate, {.diameter = stony ? stones.aggregate.packing.grading.diameter() : 0.0F, .lost = stones.exposure.recess});
+    const Surface_state body = stony ? stones.settled(laid, stones.exposure.recess * (1.0F - laid.covered), stones.exposure.hold) : laid.surface();
+    const Surface_state skin = body >> with<&material_lifts::seam>(courses, 0.0F);
     const Dual<2> relief = (profile * (bulge + (strayed + pumped) * seen) + drag(at, branch(seed, 2U))) * feed + swung * seen - back;
     return skin.with<&Surface_state::element>(key).raised(relief);
 }
