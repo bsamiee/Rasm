@@ -13,7 +13,7 @@ using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
-namespace Rasm.Skia.Controls.Sequences;
+namespace Rasm.Skia.Controls.Timelines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
