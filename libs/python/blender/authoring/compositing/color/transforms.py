@@ -8,6 +8,7 @@ from typing import Final, Literal
 
 import bpy
 from expression import NOTHING, Ok, Option, option
+import numpy
 import PyOpenColorIO
 
 from rasm.datablocks.rna.values import Value
@@ -115,31 +116,42 @@ def logarithmic(direction: PyOpenColorIO.TransformDirection, image: Input) -> Ou
 @cache
 def logarithmic_group(direction: PyOpenColorIO.TransformDirection) -> Outcome[NodeGroup]:
     """Builds OCIO channel stop coordinates from LogCamera parameters."""
-    log_tx = lin_to_log()
-    base, forward = log_tx.getBase(), direction == PyOpenColorIO.TRANSFORM_DIR_FORWARD
-    log_slope, log_offset, lin_slope, lin_offset, lin_break = (
-        log_tx.getLogSideSlopeValue(),
-        log_tx.getLogSideOffsetValue(),
-        log_tx.getLinSideSlopeValue(),
-        log_tx.getLinSideOffsetValue(),
-        log_tx.getLinSideBreakValue(),
-    )
-    argument = tuple(slope * point + offset for slope, point, offset in zip(lin_slope, lin_break, lin_offset))
-    log_break = tuple(side * log(value, base) + shift for side, value, shift in zip(log_slope, argument, log_offset))
-    linear_slope = log_tx.getLinearSlopeValue() if log_tx.isLinearSlopeValueSet() else tuple(side * slope / (value * log(base)) for side, slope, value in zip(log_slope, lin_slope, argument))
-    linear_offset = tuple(held - slope * point for held, slope, point in zip(log_break, linear_slope, lin_break))
+    forward = direction == PyOpenColorIO.TRANSFORM_DIR_FORWARD
+    channel = logged(lin_to_log(), forward=forward)
+    key, title = ("lin_to_log", "Lin to Log") if forward else ("log_to_lin", "Log to Lin")
+    return rgb_converter_group(key, title, lambda red, green, blue: (channel(red, 0), channel(green, 1), channel(blue, 2)))
+
+
+def logged(operation: PyOpenColorIO.LogAffineTransform | PyOpenColorIO.LogCameraTransform, /, *, forward: bool) -> Callable[[Expr, int], Expr]:
+    """Response of a channel, given its value and index, that encodes light on a logarithmic scale or decodes it, a camera curve running straight below its break."""
+    base = operation.getBase()
+    log_slope, log_offset, slope, offset = operation.getLogSideSlopeValue(), operation.getLogSideOffsetValue(), operation.getLinSideSlopeValue(), operation.getLinSideOffsetValue()
+    tiny = float(numpy.finfo(numpy.float32).tiny)
 
     def encoded(value: Expr, at: int) -> Expr:
-        logged = math("MULTIPLY_ADD", math("LOGARITHM", math("MULTIPLY_ADD", value, lin_slope[at], lin_offset[at]), base), log_slope[at], log_offset[at])
-        return where(value < lin_break[at], math("MULTIPLY_ADD", value, linear_slope[at], linear_offset[at]), logged)
+        argument = math("MAXIMUM", math("MULTIPLY_ADD", value, slope[at], offset[at]), tiny)
+        return math("MULTIPLY_ADD", math("LOGARITHM", argument, base), log_slope[at], log_offset[at])
 
     def decoded(value: Expr, at: int) -> Expr:
-        powered = math("POWER", base, math("MULTIPLY_ADD", value, 1.0 / log_slope[at], -log_offset[at] / log_slope[at]))
-        linear = math("MULTIPLY_ADD", value, 1.0 / linear_slope[at], -linear_offset[at] / linear_slope[at])
-        return where(value < log_break[at], linear, math("MULTIPLY_ADD", powered, 1.0 / lin_slope[at], -lin_offset[at] / lin_slope[at]))
+        power = math("POWER", base, math("MULTIPLY_ADD", value, 1.0 / log_slope[at], -log_offset[at] / log_slope[at]))
+        return math("MULTIPLY_ADD", power, 1.0 / slope[at], -offset[at] / slope[at])
 
-    key, title, channel = ("lin_to_log", "Lin to Log", encoded) if forward else ("log_to_lin", "Log to Lin", decoded)
-    return rgb_converter_group(key, title, lambda red, green, blue: (channel(red, 0), channel(green, 1), channel(blue, 2)))
+    curve = encoded if forward else decoded
+    match operation:
+        case PyOpenColorIO.LogCameraTransform():
+            breaks = operation.getLinSideBreakValue()
+
+            def broken(value: Expr, at: int) -> Expr:
+                argument = slope[at] * breaks[at] + offset[at]
+                line = operation.getLinearSlopeValue()[at] if operation.isLinearSlopeValueSet() else log_slope[at] * slope[at] / (argument * log(base))
+                end = log_slope[at] * log(argument, base) + log_offset[at]
+                shift = end - line * breaks[at]
+                straight = math("MULTIPLY_ADD", value, line, shift) if forward else math("MULTIPLY_ADD", value, 1.0 / line, -shift / line)
+                return where(value < (breaks[at] if forward else end), straight, curve(value, at))
+
+            return broken
+        case _:
+            return curve
 
 
 def hsy(config: PyOpenColorIO.Config, direction: PyOpenColorIO.TransformDirection, image: Input) -> Outcome[Expr]:
