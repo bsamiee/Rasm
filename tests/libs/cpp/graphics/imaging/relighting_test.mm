@@ -2,14 +2,19 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <ranges>
+#include <span>
+#include <string_view>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "depth/surface.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/depth/relighting.h"
@@ -34,6 +39,17 @@ constexpr auto relighting = [](const Image& image, metal_depth_coding coding, fl
         .roughness = 0.5F,
         .lamps = lamps
     };
+};
+
+constexpr auto planned = [](const Relit_scene& scene, const scheduling_request& request) static {
+    std::vector<std::byte> storage(imaging_relight_plan(&scene, &request, nullptr, 0U, nullptr));
+    REQUIRE(!storage.empty());
+    REQUIRE(imaging_relight_plan(&scene, &request, storage.data(), storage.size(), nullptr) == storage.size());
+    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+#pragma clang unsafe_buffer_usage begin
+    const std::span passes{plan.passes, plan.pass_count};
+#pragma clang unsafe_buffer_usage end
+    return std::ranges::count(passes, std::string_view{"imaging_present_light"}, [](const scheduling_pass& pass) static { return std::string_view{pass.function}; });
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -82,6 +98,18 @@ TEST_CASE("Relighting reads a depth buffer as it reads a picture of depth", "[gp
         CHECK(pictured.front()[0] > 0.5F);
         CHECK(relit(buffer, {test::metal::Render_pass{.depth = test::metal::Depth_attachment{.texture = buffer, .clear = 0.5}}}) == pictured);
     });
+}
+
+TEST_CASE("Present light is estimated only where a caller asks for it and holds none", "[depth]") {
+    const Relighting_lamp lamp{.radiance = {.x = 1, .y = 1, .z = 1}};
+    const auto passes = [&](float retained, std::uint32_t taps, std::uint64_t also) {
+        const Relit_scene scene{.relighting = {.retained = retained, .lamps = 1U}, .present = {.reach = 0.4F, .likeness = 0.08F, .taps = taps}, .lamps = &lamp};
+        return planned(scene, {.width = 64U, .height = 64U, .held = (1U << relighting_role_scene) | (1U << relighting_role_depth) | also});
+    };
+    CHECK(passes(0.0F, 96U, 0U) == 4);
+    CHECK(passes(0.0F, 0U, 0U) == 0);
+    CHECK(passes(0.0F, 96U, 1U << relighting_role_light) == 0);
+    CHECK(passes(1.0F, 96U, 1U << relighting_role_albedo) == 0);
 }
 
 }
