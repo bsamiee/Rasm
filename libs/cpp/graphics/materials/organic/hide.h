@@ -157,14 +157,16 @@ struct Follicle_relief {
                 const int2 next = run(members[uint(index)]);
                 const auto opened = [&] {
                     const float draw = unit_draws(pcg(uint4(as_type<uint2>(next + own), seed, 1U))).x;
-                    return before.met(length(meters_to(levels[uint(index)] - levels[home], steps), 0.5F * skin.pixel), lognormal(grain.spread, normal_quantile(draw)));
+                    const Dual<2> distance = meters_to(levels[uint(index)] - levels[home], steps);
+                    return before.met(max(distance, FLT_EPSILON * narrow), lognormal(grain.spread, normal_quantile(draw)));
                 };
                 return metal::any(next != own) ? opened() : before;
             });
             const auto bordered = [&]() __attribute__((always_inline)) -> Crease_relief {
                 const Dual<2> away = borders.away();
                 const Dual<2> depth = borders.weight();
-                const Dual<2> profile = crease_profile(away, reach, grain.fullness, 0.0F);
+                const Dual<2> breadth = length(Dual<2>(reach), 0.5F * skin.pixel);
+                const Dual<2> profile = (reach / breadth) * crease_profile(away, breadth, grain.fullness, 0.0F);
                 return {profile * depth, -away, profile * min(depth, 1.0F)};
             };
             return metal::isfinite(borders.least) ? bordered() : Crease_relief{};
