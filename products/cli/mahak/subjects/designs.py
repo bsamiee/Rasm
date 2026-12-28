@@ -67,7 +67,7 @@ class Entry(Stated, frozen=True, kw_only=True):
 
     @classmethod
     def chain(cls, word: str, /) -> "Entry | None":
-        """Reads `satin_copper+material_scratches/ticks`: finished materials by name, and stages, which alone open with `material_`, with a preset."""
+        """Reads `patched_corrugated_roof+material_scratches/ticks`: finished materials by name, and stages, which alone open with `material_`, with a preset."""
         parts = tuple(re.fullmatch(r"(?P<stage>material_\w+|\w+(?=/))(?:/(?P<base>[\w-]+))?|(?P<chain>\w+)", part.strip()) for part in word.split("+"))
         formed = tuple({key: text for key, text in part.groupdict().items() if text} for part in parts if part is not None)
         return cls(formed=formed) if len(formed) == len(parts) else None
