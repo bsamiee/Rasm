@@ -482,6 +482,19 @@ template <typename Below>
     return with<&metal_surface_properties::metamerism>(recolored(surface, reflected.color(), smoothing), reflected.metamerism());
 }
 
+MEANING("Light that layers inside a body send back in a color of their own, taken from what the body returns. The body may be darker than it") [[gnu::always_inline]] static inline auto flashing(
+    const metal_surface_properties body, const float3 flash, const float roughness, const float2 lean) -> metal_surface_properties {
+    const float3 left = (1.0F - flash) * shading::sheet_light(body).reflected;
+    const float3 part = safe_div(flash, flash + left);
+    const float share = metal::max3(part.x, part.y, part.z);
+    const float3 whole = metal::max(metal::min(safe_div(left, float3(1.0F - share)), 1.0F), safe_div(flash, float3(share)));
+    return with<&metal_surface_properties::haze,
+        &metal_surface_properties::haze_roughness,
+        &metal_surface_properties::haze_within,
+        &metal_surface_properties::haze_lean,
+        &metal_surface_properties::edge>(recolored(body, whole), float4(safe_div(flash, share * whole), share), roughness, 1.0F, lean, float3(1.0F));
+}
+
 [[gnu::always_inline]] static inline auto sheeted(const metal_surface_properties body) -> metal_surface_properties {
     const auto flesh = material_constituent{.color = body.subsurface.rgb, .free_path = body.subsurface_radius.rgb, .asymmetry = body.subsurface_radius.a}.matter();
     const shading::Sheet covered{body.base.rgb * (body.base.a * (1.0F - body.subsurface.a)), float3(0.0F)};

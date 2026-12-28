@@ -97,19 +97,7 @@ inline auto material_nacre::operator()(const Surface_state held) const -> Surfac
         const float3 straight = returned(1.0F);
         const float3 tilted = safe_div(returned(oblique), metal::max(straight, faintest * metal::max3(straight.x, straight.y, straight.z)), float3(1.0F));
         const float3 flash = straight * (weight * facing * facing);
-        const float3 left = (1.0F - flash) * shading::sheet_light(held.surface).reflected;
-        const float3 part = safe_div(flash, flash + left);
-        const float share = metal::max3(part.x, part.y, part.z);
-        const float3 whole = metal::max(metal::min(safe_div(left, float3(1.0F - share)), 1.0F), safe_div(flash, float3(share)));
-        const auto pearly = with<&metal_surface_properties::haze,
-            &metal_surface_properties::haze_roughness,
-            &metal_surface_properties::haze_within,
-            &metal_surface_properties::haze_lean,
-            &metal_surface_properties::edge>(recolored(held.surface, whole),
-            float4(safe_div(flash, share * whole), share),
-            metal::max(held.surface.roughness, mosaic),
-            1.0F,
-            across.xy * metal::sign(facing),
+        const auto pearly = with<&metal_surface_properties::edge>(flashing(held.surface, flash, metal::max(held.surface.roughness, mosaic), across.xy * metal::sign(facing)),
             metal::max(1.0F + (tilted - 1.0F) * ((1.0F - conductor_edge_cosine * conductor_edge_cosine) / (1.0F - oblique * oblique)), 0.0F));
         return held.with<&Surface_state::surface>(pearly);
     };
