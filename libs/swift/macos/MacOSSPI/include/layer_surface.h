@@ -61,6 +61,7 @@ __attribute__((objc_runtime_visible))
 @property CGRect lumaSubrect;
 @end
 
+__attribute__((external_source_symbol(language = "Objective-C", defined_in = "QuartzCore")))
 @protocol CABackdropLayerDelegate <CALayerDelegate>
 @optional
 - (void)backdropLayer:(CABackdropLayer*)layer didChangeLuma:(double)luma;
