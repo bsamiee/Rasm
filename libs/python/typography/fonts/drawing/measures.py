@@ -111,11 +111,11 @@ def join(source: Source, /) -> tuple[float, float] | None:
     return (middle(tuple(box.ymin for box in edges)), middle(tuple(box.ymax for box in edges))) if edges else None
 
 
-def dotted(glyph: Glyph, nuqta: float, /) -> tuple[Outline, tuple[Outline, ...]]:
-    """Splits a letter into its body and its dots and hamzas, any piece, with the pieces inside it, of up to two and a half nuqtas that does not cross the baseline at a joining edge, none for a zero nuqta."""
+def dotted(glyph: Glyph, nuqta: float, /, sizes: tuple[float, float] = (0.0, 2.5)) -> tuple[Outline, tuple[Outline, ...]]:
+    """Splits a letter into its body and its dots and hamzas, any piece, with the pieces inside it, of a size in nuqtas that does not cross the baseline at a joining edge, none for a zero nuqta."""
     match glyph.outline.groups if nuqta else ():
         case (body, *rest):
-            loose, joined = Block(rest).partition(lambda piece: piece.area <= 2.5 * nuqta and not joining(glyph.name.form, glyph.advance, piece.bounds))
+            loose, joined = Block(rest).partition(lambda piece: sizes[0] * nuqta <= piece.area <= sizes[1] * nuqta and not joining(glyph.name.form, glyph.advance, piece.bounds))
             return sum(joined, start=body), tuple(loose)
         case _:
             return glyph.outline, ()

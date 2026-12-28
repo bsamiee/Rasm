@@ -27,7 +27,7 @@ lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face, OrnamentFace
 lazy from rasm.fonts.opentype import OpenTypeFont
 lazy from rasm.fonts.scripts.joining import JoiningType
-lazy from rasm.fonts.sources.glyphs import Side
+lazy from rasm.fonts.sources.glyphs import Glyph, Side
 lazy from rasm.fonts.sources.lookups import native_layout, subtables
 lazy from rasm.fonts.sources.names import GlyphName
 lazy from rasm.fonts.sources.outlines import Box, Outline
@@ -211,28 +211,20 @@ class _Report(msgspec.Struct, frozen=True, kw_only=True):
 
 @dataclass(frozen=True, kw_only=True)
 class _Letters:
+    """Glyphs of a font parted into bodies and dots, none apart where its letters are drawn in pieces."""
+
     font: OpenTypeFont
-    apart: bool = True
+    pieced: bool = False
 
     @cached_property
     def nuqta(self) -> float:
         """Median area of the pieces apart from the largest across the mapped letters, the dot most of them draw."""
-        return measures.middle(tuple(piece.area for code, name in self.font.encoded.items() if chr(code).isalpha() for piece in self.font.outline(name).groups[1:]))
+        return 0.0 if self.pieced else measures.middle(tuple(piece.area for code, name in self.font.encoded.items() if chr(code).isalpha() for piece in self.font.outline(name).groups[1:]))
 
     @cached_property
     def split(self) -> Callable[[str], tuple[Outline, tuple[Outline, ...]]]:
-        """Body of a glyph and its dots and hamzas, the pieces apart from its largest of a quarter to 3.5 nuqtas off the baseline at its joining edges, a larger one a split body part, a smaller one a fragment, one crossing the baseline at a joining edge its stroke."""
-
-        @cache
-        def parted(name: str, /) -> tuple[Outline, tuple[Outline, ...]]:
-            outline = self.font.outline(name)
-            if not self.apart or not self.nuqta:
-                return outline, ()
-            form, advance = GlyphName.parse(name).form, self.font.tables["hmtx"][name][0]
-            loose = tuple(piece for piece in outline.groups[1:] if _DOTS[0] * self.nuqta <= piece.area <= _DOTS[1] * self.nuqta and not measures.joining(form, advance, piece.bounds))
-            return sum((piece for piece in outline.groups if piece not in loose), start=Outline()), loose
-
-        return parted
+        """Body of a glyph and its dots and hamzas, a piece over 3.5 nuqtas a split body part and one under a quarter a fragment."""
+        return cache(lambda name: measures.dotted(Glyph(name=GlyphName.parse(name), advance=self.font.tables["hmtx"][name][0], outline=self.font.outline(name)), self.nuqta, _DOTS))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -253,8 +245,8 @@ class _Subject:
 
     @cached_property
     def letters(self) -> _Letters:
-        """Letters of the font parted into bodies and dots, none apart where the face draws its letters in pieces."""
-        return _Letters(font=self.font, apart=isinstance(self.face, Face) and self.face.dotted is not None)
+        """Letters of the font."""
+        return _Letters(font=self.font, pieced=isinstance(self.face, OrnamentFace) or self.face.dotted is None)
 
     def lines(self, *texts: tuple[str, ...]) -> Iterator[tuple[str, str | None]]:
         """Each text once under each language of the corpus."""
