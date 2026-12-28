@@ -219,8 +219,7 @@ private:
                 constexpr uint quarters = 4U;
                 return fold(Steps<quarters>(), Look{}, [&](const uint index, const Look sum) {
                     const float2 across = bearing(math_tau * float(index) / float(quarters));
-                    const float3 axis = frame * float3(-sines[1], cosines[1] * across);
-                    return look(sum, Mirror_lobe::lambertian(axis), float3(1.0F / float(quarters)));
+                    return look(sum, Mirror_lobe::lambertian(frame * float3(-sines[1], cosines[1] * across)), float3(1.0F / float(quarters)));
                 });
             };
             const Look diffuse = metal::any(scattered > 0.0F) ? cone() : Look{};
@@ -254,10 +253,10 @@ private:
 
         MEANING("One of its three lobes as a room lights it, with half its light as near the middle") auto blob(const uint order, const float nearer) const -> Mirror_lobe {
             constexpr float normal_quartile = 0.6744898F;
-            const float3 axis = frame * float3(-sines[order], cosines[order] * bearing(headings[order]).yx);
+            const float3 middle = frame * float3(-sines[order], cosines[order] * bearing(headings[order]).yx);
             const float area = normal_quartile * metal::sqrt(variances[order]) * logistic_width() * metal::atanh(0.5F * nearer) * cosines[order];
             const float width = metal::clamp(Mirror_lobe::width_over_quartile * metal::sqrt(area), Mirror_lobe::narrowest, 1.0F);
-            return {.axis = axis, .normal = axis, .along = width, .across = width};
+            return {.axis = middle, .normal = middle, .along = width, .across = width};
         }
 
         static auto scaled_bessel(const float4 argument) -> float4 {
