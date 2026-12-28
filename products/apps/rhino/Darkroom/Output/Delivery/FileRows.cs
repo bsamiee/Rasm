@@ -131,7 +131,7 @@ internal static class FileRows {
             .. plan.Filter(_ => !prints.IsEmpty).Map(current => ProofRows.Listed(workspace, current, form)).ToSeq(),
             .. delivery.Failure.Filter(_ => delivery.Refused.IsEmpty).Map(error => PanelLayout.Line(error.Message,
                 IsFolderFailure(error) ? PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.ChangeFolder"), Browse(workspace)) : new View.Layers())).ToSeq(),
-        ], Some<View>(new View.Text(count) { Role = TypeRole.Note }));
+        ], [new View.Text(count) { Role = TypeRole.Note }]);
         string verb = (delivery.Failure.IsSome, selected) switch {
             (true, _) => Wording.Write(LocalText.Culture, "Files.Retry"),
             (_, 0) => Wording.Write(LocalText.Culture, "Files.Deliver"),

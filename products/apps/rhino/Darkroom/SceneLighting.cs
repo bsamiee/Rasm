@@ -305,8 +305,7 @@ internal static class SceneLighting {
             },
             Row.Run<Workspace>(Word("Save"), static workspace => Clicked(workspace.Document, Saved(workspace.Document))) with { Shown = static workspace => CanEdit(workspace) && !workspace.SceneLights.IsEmpty },
         ],
-    }
-;
+    };
 
     private static Item<LightState> Face(Workspace workspace, LightState light)
         => new(Named(light)) {
