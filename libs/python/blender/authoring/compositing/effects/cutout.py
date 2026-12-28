@@ -15,11 +15,12 @@ from rasm.bindings.metal import Queue, Texture
 from rasm.compositing.effects.declaration import Capture, CompositorEffect, EffectScale, Mix, Prepared, Stage, Start
 from rasm.compositing.effects.drawn import backward_motion, Drawing, DrawnEffect, own_folder
 from rasm.compositing.effects.graphs import GroupContext
+from rasm.compositing.operations.coordinates import dimensions, PixelGrid, uv_mapped
 from rasm.compositing.operations.motion import rate
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.values import combine_color, Expr, Input
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.settings.images import FileImage, image_texture
 from rasm.rasters.files.buffers import rgba
@@ -116,7 +117,7 @@ class Cutout(DrawnEffect, frozen=True, kw_only=True):
                 case CutoutOutput.COMPOSED, None:
                     return Error(Fault.of(Reason.ABSENT, self.output, member="replacement picture"))
                 case CutoutOutput.COMPOSED, str(path):
-                    background = {"scene": image_texture(FileImage(path=path))}
+                    background = {"scene": covering(image_texture(FileImage(path=path)), entering)}
                 case _:
                     background = {}
             return self._coverage(context, entering).map(lambda matte: {"matte": combine_color(matte, matte, matte), **background})
@@ -154,8 +155,8 @@ class Cutout(DrawnEffect, frozen=True, kw_only=True):
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
-        """Names a layer whose alpha contains no outline before looking for stored frames."""
-        if self.matte is MatteSource.LAYER and (matte := stage.pictures.get("matte")) is not None and numpy.all(matte[..., 0] >= 1.0):
+        """Names a layer without an outline before looking for stored frames. A transparent render has one even where its subject fills the frame."""
+        if self.matte is MatteSource.LAYER and not stage.scene.render.film_transparent and (matte := stage.pictures.get("matte")) is not None and numpy.all(matte[..., 0] >= 1.0):
             layer = self.view_layer or stage.layer or next((held.name for held in rendered_layers(stage.scene)), stage.name)
             return Error(Fault.of(Reason.ABSENT, layer, member="layer matte"))
         return super().prepare(stage)
@@ -178,6 +179,18 @@ class Cutout(DrawnEffect, frozen=True, kw_only=True):
         return combined(
             queue.upload(picture), queue.upload(stage.pictures["matte"][..., 0]), Ok(None) if background is None else queue.upload(background), Ok(None) if before is None else queue.upload(before)
         ).map(drawn)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def covering(image: Expr, frame: Expr) -> Expr:
+    """Lays an image over the whole frame in its own proportions, middle on middle, and cuts what stands past it."""
+    share = vector_math("DIVIDE", dimensions(frame), dimensions(image))
+    greater = math("MAXIMUM", share["X"], share["Y"])
+    centered = vector_math("SUBTRACT", PixelGrid.of(frame).base, (0.5, 0.5, 0.0))
+    place = vector_math("MULTIPLY_ADD", centered, combine_xyz(share["X"] / greater, share["Y"] / greater, 1.0), (0.5, 0.5, 0.0))
+    return uv_mapped(image, place, extension=("Extend", "Extend"))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
