@@ -4,29 +4,16 @@
         "reference": "Honed Travertine Large Format Wall Cladding, Cream_12119_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.5, 0.833], "joint": [0.001, 0.001], "depth": 0.002, "bond": "running", "cut": [1.6, 1.6, 1.6], "turns": 2 },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.48, 1.42], "joint": [0.001, 0.001], "depth": 0.002, "bond": "running", "cut": [1.6, 1.6, 1.6], "turns": 1 },
             {
                 "stage": "material_rock",
                 "base": "travertine_classico",
-                "slabs": { "turn": 1.5708 },
+                "slabs": { "turn": 0 },
                 "minerals": { "calcite": { "body": { "color": [0.52, 0.405, 0.29] } }, "ochre": { "body": { "color": [0.28, 0.195, 0.125] } }, "clay": { "body": { "color": [0.32, 0.265, 0.2] } }, "spar": { "body": { "color": [0.63, 0.53, 0.41] } } },
-                "inclusions": {
-                    "fenestrae": {
-                        "bodies": {
-                            "grading": {
-                                "sieves": [
-                                    { "opening": 0.012, "passing": 1 },
-                                    { "opening": 0.000748, "passing": 0 }
-                                ]
-                            },
-                            "clustering": { "reach": [0.14, 0.14, 0.14] },
-                            "volume": 0.039
-                        }
-                    }
-                },
+                "inclusions": { "fenestrae": { "bodies": { "grading": { "sieves": [{ "opening": 0.012, "passing": 1 }, { "opening": 0.000748, "passing": 0 }] }, "clustering": { "reach": [0.14, 0.14, 0.14] }, "volume": 0.039 } } },
                 "veils": { "size": 0.018, "stretch": 2, "contrast": 0.87, "hurst": 0.38 },
                 "mottle": { "size": 0.08, "stretch": 2.7, "contrast": 0.84, "hurst": 0.48 },
-                "layering": { "folds": { "terrace": { "amplitude": 0.033, "roughness": 0.56 }, "ripple": { "amplitude": 0.0046 } }, "beds": { "thickness": 0.022 }, "laminae": { "thickness": 0.0024 } }
+                "layering": { "folds": { "terrace": { "amplitude": 0.033, "roughness": 0.56 }, "ripple": { "amplitude": 0.0046 } }, "beds": { "thickness": 0.022 }, "laminae": { "thickness": 0.0024 }, "attitude": { "strike": 1.56 } }
             },
             { "stage": "material_abrasion", "base": "honed" },
             { "stage": "material_shade_variation", "base": "slight" }
@@ -110,12 +97,12 @@
                         "bodies": {
                             "grading": { "sieves": [{ "opening": 0.021, "passing": 1 }, { "opening": 0.012, "passing": 0.42 }, { "opening": 0.003 }] },
                             "shape": { "flatness": 0.49, "elongation": 0.8, "roundness": 0.88, "raggedness": 0.41, "fraying": 0.65 },
-                            "volume": 0.073,
-                            "clustering": { "reach": [0.165, 0.021, 0.11], "contrast": 0.86 },
+                            "volume": 0.033,
+                            "clustering": { "reach": [0.164, 0.009, 0.078], "contrast": 1.51 },
                             "alignment": 0.45
                         },
                         "lining": 0.00044,
-                        "openness": 0.145,
+                        "openness": 0.35,
                         "concentration": 0.98,
                         "draping": 0.19,
                         "mineral": "clay"
@@ -129,10 +116,10 @@
                     "laminae": { "thickness": 0.0024 }
                 },
                 "minerals": {
-                    "calcite": { "body": { "color": [0.635, 0.522, 0.449] } },
+                    "calcite": { "body": { "color": [0.76, 0.675, 0.567] } },
                     "ochre": { "body": { "color": [0.367, 0.283, 0.198] } },
                     "clay": { "body": { "color": [0.169, 0.124, 0.085] }, "gathering": -0.14, "beds": { "contrast": 0.19 }, "laminae": { "contrast": 0.24 } },
-                    "spar": { "body": { "color": [0.609, 0.51, 0.439] } }
+                    "spar": { "body": { "color": [0.79, 0.708, 0.612] } }
                 }
             },
             { "stage": "material_abrasion", "base": "honed" }
@@ -185,32 +172,27 @@
         "reference": "Large Travertine Stone Tile Sidewalk_12395_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "bond": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "chips": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.0015, 0.0015], "depth": 0.002, "bond": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "chips": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },
             {
                 "stage": "material_rock",
                 "base": "travertine_classico",
                 "slabs": { "dip": 1.554 },
-                "minerals": { "calcite": { "body": { "color": [0.483, 0.389, 0.326] } }, "ochre": { "body": { "color": [0.255, 0.177, 0.111] } }, "clay": { "body": { "color": [0.272, 0.211, 0.168] } }, "spar": { "body": { "color": [0.699, 0.589, 0.48] } } },
+                "minerals": { "calcite": { "body": { "color": [0.573, 0.397, 0.235] } }, "ochre": { "body": { "color": [0.255, 0.177, 0.111] } }, "clay": { "body": { "color": [0.11, 0.063, 0.031] } }, "spar": { "body": { "color": [0.699, 0.589, 0.48] } } },
                 "mottle": { "size": 0.08, "stretch": 2.7, "contrast": 0.84, "hurst": 0.48 },
                 "inclusions": {
                     "fenestrae": {
-                        "bodies": {
-                            "grading": {
-                                "sieves": [
-                                    { "opening": 0.0252, "passing": 1 },
-                                    { "opening": 0.00158, "passing": 0 }
-                                ]
-                            },
-                            "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.64 },
-                            "volume": 0.039
-                        }
+                        "bodies": { "grading": { "sieves": [{ "opening": 0.0252, "passing": 1 }, { "opening": 0.00158, "passing": 0 }] }, "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.64 }, "volume": 0.039 },
+                        "mineral": "clay",
+                        "lining": 0.00065,
+                        "concentration": 0.84,
+                        "openness": 0.42
                     }
                 },
                 "veils": { "size": 0.018, "stretch": 2, "contrast": 0.87, "hurst": 0.38 },
                 "layering": { "folds": { "terrace": { "amplitude": 0.033, "roughness": 0.56 }, "ripple": { "amplitude": 0.0046 } }, "beds": { "thickness": 0.022 }, "laminae": { "thickness": 0.0024 } }
             },
             { "stage": "material_abrasion", "base": "rubbed" },
-            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.13, 0.12, 0.11] } } }, "joint": { "recess": 0.002 } },
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.431, 0.307, 0.19] } } }, "joint": { "recess": 0.0004 } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.18, 0.2, 0.24] } } }
         ]
     }
