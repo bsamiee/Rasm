@@ -29,7 +29,7 @@
             "source": "studies/evidence/masonry/cement.md, Adobe, cob and coursed mud: Munsell 10YR 6/4, shrinkage of cob with fiber 1 to 5% by volume. Crack spacing 3.6 thicknesses where the backing grips. Relief and hardness are estimates",
             "mix": {
                 "sand": { "color": [0.52, 0.355, 0.19], "dark": [0.2, 0.13, 0.07], "opacity": 0.5, "size": 0.0022, "share": 0.3, "relief": 0.3, "raggedness": 0.2, "roughness": 0.88, "halvings": 2, "seed": 31 },
-                "color": [0.414, 0.273, 0.137],
+                "body": { "color": [0.414, 0.273, 0.137], "roughness": 0.93, "ior": 1.5 },
                 "porosity": 0.35,
                 "relief": 0.0005,
                 "pitch": 0.03,
@@ -38,7 +38,6 @@
                 "mottle": 0.08,
                 "patch": 0.09,
                 "marbling": 0.7,
-                "roughness": 0.93,
                 "seed": 30
             },
             "fibers": "long_straw",
@@ -49,7 +48,7 @@
         "pressed_earth": {
             "base": "adobe",
             "source": "studies/evidence/masonry/cement.md, Pressed-earth block of 102 x 254 x 356 mm, Munsell 5YR 4/4. Hardness is an estimate for 6% cement",
-            "mix": { "color": [0.211, 0.096, 0.05], "sand": { "color": [0.28, 0.13, 0.07], "dark": [0.1, 0.045, 0.025], "size": 0.0012, "share": 0.2 }, "relief": 0.00012, "skin": 0.85, "mottle": 0.04, "roughness": 0.88 },
+            "mix": { "body": { "color": [0.211, 0.096, 0.05], "roughness": 0.88 }, "sand": { "color": [0.28, 0.13, 0.07], "dark": [0.1, 0.045, 0.025], "size": 0.0012, "share": 0.2 }, "relief": 0.00012, "skin": 0.85, "mottle": 0.04 },
             "fibers": { "strands": { "density": 0.0 } },
             "drying": { "loss": 0.0 },
             "hardness": 0.28
@@ -57,7 +56,7 @@
         "chineh": {
             "base": "adobe",
             "source": "studies/evidence/masonry/cement.md, Munsell 10YR 7/3, straw 5 to 10% by weight in Persian mud",
-            "mix": { "color": [0.538, 0.402, 0.257], "sand": { "color": [0.63, 0.49, 0.33], "dark": [0.26, 0.19, 0.12] }, "relief": 0.0011, "pitch": 0.08, "skin": 0.2, "seed": 37 },
+            "mix": { "body": { "color": [0.538, 0.402, 0.257] }, "sand": { "color": [0.63, 0.49, 0.33], "dark": [0.26, 0.19, 0.12] }, "relief": 0.0011, "pitch": 0.08, "skin": 0.2, "seed": 37 },
             "fibers": "chopped_straw",
             "drying": { "depth": 0.08, "spacing": 0.06, "loss": 0.012, "seed": 38 }
         },
@@ -65,7 +64,7 @@
             "base": "adobe",
             "source": "studies/evidence/masonry/cement.md, Red Devon clay near Munsell 5YR 4/4, shrinkage 13% by volume bare and 1 to 5% with fiber",
             "mix": {
-                "color": [0.211, 0.096, 0.05],
+                "body": { "color": [0.211, 0.096, 0.05] },
                 "sand": { "color": [0.29, 0.15, 0.08], "dark": [0.1, 0.05, 0.03] },
                 "grit": { "color": [0.25, 0.2, 0.15], "dark": [0.1, 0.08, 0.06], "opacity": 0.9, "size": 0.02, "share": 0.06, "relief": 0.25, "raggedness": 0.25, "roughness": 0.85, "halvings": 2, "seed": 41 },
                 "relief": 0.0016,
@@ -79,7 +78,7 @@
         "daub": {
             "base": "cob",
             "source": "Clay daub over wattle, smeared by hand. Its cracks follow the 13% by volume bare red clay shrank in studies/evidence/masonry/cement.md, Shrinkage cracks. The rest are estimates",
-            "mix": { "color": [0.388, 0.278, 0.169], "sand": { "color": [0.47, 0.34, 0.21], "dark": [0.18, 0.13, 0.08] }, "relief": 0.0022 },
+            "mix": { "body": { "color": [0.388, 0.278, 0.169] }, "sand": { "color": [0.47, 0.34, 0.21], "dark": [0.18, 0.13, 0.08] }, "relief": 0.0022 },
             "drying": { "depth": 0.03, "spacing": 0.055, "loss": 0.03, "seed": 45 }
         }
     },

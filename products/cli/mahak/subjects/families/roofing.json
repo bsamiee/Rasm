@@ -14,7 +14,7 @@
         "width": 2.0,
         "formed": [
             { "stage": "material_units", "base": "plain_tiles", "size": [0.166, 0.334] },
-            { "stage": "material_matrix", "base": "clay_terracotta", "color": [0.19, 0.086, 0.039] },
+            { "stage": "material_matrix", "base": "clay_terracotta", "body": { "color": [0.19, 0.086, 0.039] } },
             { "stage": "material_firing", "base": "clamp", "kiln": { "rim": 0.35 } }
         ]
     },
@@ -35,7 +35,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.5, 0.312], "joint": [0.004, 0], "depth": 0.005, "cell": "running", "lap": [0, 0.02], "tolerance": "machined", "edge": { "base": "chamfered", "corner": 0.05 } },
-            { "stage": "material_matrix", "base": "clay_buff", "color": [0.216, 0.188, 0.168], "roughness": 0.82, "sand": { "color": [0.34, 0.3, 0.27], "dark": [0.08, 0.07, 0.06], "size": 0.0016, "share": 0.9, "relief": 0.6, "opacity": 0.8 } }
+            { "stage": "material_matrix", "base": "clay_buff", "body": { "color": [0.216, 0.188, 0.168], "roughness": 0.82 }, "sand": { "color": [0.34, 0.3, 0.27], "dark": [0.08, 0.07, 0.06], "size": 0.0016, "share": 0.9, "relief": 0.6, "opacity": 0.8 } }
         ]
     },
     {
@@ -67,7 +67,7 @@
                 "crown": { "rise": [0.0026, 0], "fullness": 2, "share": 1, "rolls": 1 },
                 "lap": [0, 0.045]
             },
-            { "stage": "material_matrix", "base": "clay_buff", "color": [0.17, 0.123, 0.062], "porosity": 0.3, "relief": 4e-5, "mottle": 0.12, "roughness": 0.85, "sand": { "share": 0 }, "grit": { "share": 0 } },
+            { "stage": "material_matrix", "base": "clay_buff", "body": { "color": [0.17, 0.123, 0.062], "roughness": 0.85 }, "porosity": 0.3, "relief": 4e-5, "mottle": 0.12, "sand": { "share": 0 }, "grit": { "share": 0 } },
             { "stage": "material_unit_variety", "base": "slight", "density": [0.3, 0.32, 0.36], "roughness": 0.05, "rise": 0.001 }
         ]
     },
