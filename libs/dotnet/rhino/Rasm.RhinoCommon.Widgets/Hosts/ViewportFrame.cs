@@ -328,8 +328,10 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                select new Point3d((pointer.X - box.Left) / box.Width, (pointer.Y - box.Top) / box.Height, 0d);
 
         bool LabelHit(Primitive.Label label, WidgetAppearance look, bool ring)
-            => Options(viewport, screen, label.Readout, model * label.At.Value(evaluated), row.Places(label), label.Along.Map(direction => model * direction), look, ring)
-                .Head.Exists(option => option.Placed.Contains(pointer, (float)radius));
+            => !ring && row.Spaced.IsSome
+                ? row.Spaced.Exists(held => held.Exists(entry => ReferenceEquals(entry.Source, label) && entry.Placed.Contains(pointer, (float)radius)))
+                : Options(viewport, screen, label.Readout, model * label.At.Value(evaluated), row.Places(label), label.Along.Map(direction => model * direction), look, ring)
+                    .Head.Exists(option => option.Placed.Contains(pointer, (float)radius));
 
         double LabelGap(Primitive.Label label)
             => LabelHit(label, appearance, ring: false) || focused.Exists(look => LabelHit(label, look, ring: true)) ? 0d : double.PositiveInfinity;
@@ -676,7 +678,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     [Description("Labels and ruler numbers share places by priority, then nearness. A plate reserves its area for its own words and those standing on it. A label moves when another free place saves more than its height")]
     private ILookup<object, Lettering> Spaced(DisplayPipeline pipeline, RhinoViewport viewport, ViewportScreen screen, Seq<Placement> rows) {
-        Option<ILookup<object, Lettering>> before = _spaced.Find(viewport.Id);
+        Option<ILookup<object, Lettering>> before = pipeline.IsCapturing ? None : _spaced.Find(viewport.Id);
+        (Point3d camera, Vector3d gaze) = (viewport.CameraLocation, viewport.CameraDirection);
         double dpi = pipeline.DpiScale * Presence.EffectiveScale;
         RectangleF room = new(PointF.Empty, screen.Port.Size);
         Transform model = pipeline.ModelTransform;
@@ -691,13 +694,13 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Primitive.Ruler ruler => row.Rulers.Filter(held => ReferenceEquals(held.Ruler, ruler)).Bind(static held => held.Numbers),
             _ => Seq<Caption>(),
         }).Map(text => (Row: row, Text: text, At: model * text.At, Priority: text.Source is Primitive.Label label ? label.Priority : 0)))
-                .OrderBy(held => (-(long)held.Priority, (held.At - viewport.CameraLocation) * viewport.CameraDirection)))
+                .OrderBy(held => (-(long)held.Priority, (held.At - camera) * gaze)))
             .Fold(Seq<(WidgetPart Part, Lettering Text)>(), (kept, next) => screen.Project(next.At)
-                .Bind(root => Best(next.Row, next.Text, next.At, root, kept.Map(static held => held.Text.Placed.Bounds)))
+                .Bind(root => Best(next.Row, next.Text, next.At, root, kept))
                 .Map(best => kept.Add((next.Row.Part, best))).IfNone(kept))
             .ToLookup(static held => held.Part, static held => held.Text, System.Collections.Generic.ReferenceEqualityComparer.Instance);
 
-        Option<Lettering> Best(Placement row, Caption text, Point3d at, Point2d root, Seq<RectangleF> taken) {
+        Option<Lettering> Best(Placement row, Caption text, Point3d at, Point2d root, Seq<(WidgetPart Part, Lettering Text)> taken) {
             double most = text.Source is Primitive.Ruler ruler ? double.Max(ruler.TickSpacing, text.Appearance.Style.Gap.IfNone(0d))
                 : text.Source is Primitive.Label label ? label.Most : double.PositiveInfinity;
             Seq<LabelPlace> places = text.Source is Primitive.Label word ? word.Places.Filter(place => place.Cost <= most) : LabelPlace.On;
@@ -707,11 +710,11 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                         && ReferenceEquals(row.Part.Group.IfNone(row.Part), panel.Row.Part.Group.IfNone(panel.Row.Part))))
                     && !(panel.Row.Order < row.Order && panel.Row.Menu.IsNone && (row.Menu.IsSome || panel.Plate.Supports(viewport, screen, root, at))))
                 .Map(static panel => panel.Plate);
-            return Ranked.First(Options(viewport, screen, text.Text, at, places, text.Along.Map(direction => model * direction), text.Appearance)
+            return Ranked.First(Options(viewport, screen, text.Text, at, places, text.Along.Map(axis => model * axis), text.Appearance, projected: Some(root))
                 .Choose(option => {
                     RectangleF box = option.Placed.Bounds;
                     bool retained = previous.Exists(place => place == option.Place);
-                    return Conversions.Present(room.Contains(box) && !taken.Exists(box.IntersectsWith) && !obstacles.Exists(plate => plate.Meets(box)), option.Place.Cost)
+                    return Conversions.Present(room.Contains(box) && !taken.Exists(prior => box.IntersectsWith(prior.Text.Placed.Bounds)) && !obstacles.Exists(plate => plate.Meets(box)), option.Place.Cost)
                         .Map(cost => cost + lines.Filter(line => line.Box.IntersectsWith(box)).Sum(line => line.Weight * Within(line.Line, box)) / dpi)
                         .Filter(cost => cost <= most)
                         .Map(cost => (Text: new Lettering(text.Source, option.Place, option.Placed), Rank: (cost - (retained ? box.Height / dpi : 0d), !retained)));
@@ -746,13 +749,13 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     }
 
     private Seq<(LabelPlace Place, PlacedReadout Placed)> Options(RhinoViewport viewport, ViewportScreen screen, Readout readout, Point3d at,
-        Seq<LabelPlace> places, Option<Vector3d> along, WidgetAppearance appearance, bool focused = false)
-        => (from anchor in screen.Project(at)
-            let format = RhinoQuantities.Of(viewport.ParentView?.Document ?? _document, Viewports.SpaceIn(Some(viewport)), coordinates: true)
-            let angle = along.Bind(direction => screen.Project(at + direction)).Map(end => end - anchor)
-                .Filter(static axis => !axis.IsTiny()).Map(static axis => (float)double.Ieee754Remainder(double.Atan2(axis.Y, axis.X), double.Pi)).IfNone(0f)
-            let placeAt = readout.Placer(fonts, theme, appearance, format, anchor, radians: angle, focused: focused)
-            select toSeq(places.OrderBy(static place => place.Cost)).Choose(place => placeAt(place).Map(placed => (Place: place, Placed: placed)))).IfNone([]);
+        Seq<LabelPlace> places, Option<Vector3d> along, WidgetAppearance appearance, bool focused = false, Option<Point2d> projected = default)
+        => places.IsEmpty ? [] : (from anchor in projected.IsSome ? projected : screen.Project(at)
+                                  let format = RhinoQuantities.Of(viewport.ParentView?.Document ?? _document, Viewports.SpaceIn(Some(viewport)), coordinates: true)
+                                  let angle = along.Bind(direction => screen.Project(at + direction)).Map(end => end - anchor)
+                                      .Filter(static axis => !axis.IsTiny()).Map(static axis => (float)double.Ieee754Remainder(double.Atan2(axis.Y, axis.X), double.Pi)).IfNone(0f)
+                                  let placeAt = readout.Placer(fonts, theme, appearance, format, anchor, radians: angle, focused: focused)
+                                  select toSeq(places.OrderBy(static place => place.Cost)).Choose(place => placeAt(place).Map(placed => (Place: place, Placed: placed)))).IfNone([]);
 
     private Unit Lettered(DisplayPipeline pipeline, Readout readout, Point3d at, Seq<LabelPlace> places, Option<Vector3d> along,
         WidgetAppearance appearance, bool focused)
