@@ -35,9 +35,9 @@ from rasm.records.fields import NonNegative
 class CDL(CompositorRecord, frozen=True, kw_only=True):
     """Slope, offset, power and saturation as exchanged between set, dailies and grading."""
 
-    slope: Annotated[Input[tuple[float, float, float]], msgspec.Meta(ge=0.0, description="Factor of red, green and blue", extra={"usual": (0.5, 2.0)})] = (1.0, 1.0, 1.0)
+    slope: Annotated[Input[tuple[NonNegative, NonNegative, NonNegative]], msgspec.Meta(description="Factor of red, green and blue", extra={"usual": (0.5, 2.0)})] = (1.0, 1.0, 1.0)
     offset: Annotated[Input[tuple[float, float, float]], msgspec.Meta(description="Value added to red, green and blue after the slope", extra={"usual": (-0.2, 0.2)})] = (0.0, 0.0, 0.0)
-    power: Annotated[Input[tuple[float, float, float]], msgspec.Meta(ge=0.0, description="Power of red, green and blue after the offset", extra={"usual": (0.5, 2.0)})] = (1.0, 1.0, 1.0)
+    power: Annotated[Input[tuple[NonNegative, NonNegative, NonNegative]], msgspec.Meta(description="Power of red, green and blue after the offset", extra={"usual": (0.5, 2.0)})] = (1.0, 1.0, 1.0)
     saturation: Annotated[Input[NonNegative], msgspec.Meta(description="Color intensity, gray at 0 and unchanged at 1", extra={"usual": (0.0, 2.0)})] = 1.0
     space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_COLOR_TIMING
 

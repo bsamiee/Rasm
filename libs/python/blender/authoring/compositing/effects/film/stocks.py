@@ -55,7 +55,7 @@ STOCKS: Final[Mapping[str, Film]] = MappingProxyType({
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Filter = Annotated[tuple[Unit, Unit, Unit], Unmanaged, msgspec.Meta(extra={"color": True})]
-type Triple = tuple[float, float, float]
+type Triple[T = float] = tuple[T, T, T]
 
 
 class Negative(msgspec.Struct, frozen=True, kw_only=True):
@@ -70,11 +70,10 @@ class Negative(msgspec.Struct, frozen=True, kw_only=True):
 class Printer(msgspec.Struct, frozen=True, kw_only=True):
     """Light of the printer shining through the negative."""
 
-    lights: Annotated[Input[Triple], msgspec.Meta(ge=-50.0, le=50.0, description="Red, green and blue printer points, 12 to a stop, more for more of that color", extra={"usual": (-12.0, 12.0)})] = (
-        0.0,
-        0.0,
-        0.0,
-    )
+    lights: Annotated[
+        Input[Triple[Annotated[float, msgspec.Meta(ge=-50.0, le=50.0)]]],
+        msgspec.Meta(description="Red, green and blue printer points, 12 to a stop, more for more of that color", extra={"usual": (-12.0, 12.0)}),
+    ] = (0.0, 0.0, 0.0)
 
 
 class Print(msgspec.Struct, frozen=True, kw_only=True):
@@ -90,10 +89,16 @@ class Print(msgspec.Struct, frozen=True, kw_only=True):
 class Dyes(msgspec.Struct, frozen=True, kw_only=True):
     """Layers sensitive to red, green and blue, and how far their dyes overlap."""
 
-    purity: Annotated[Input[Triple], msgspec.Meta(ge=1.0, le=8.0, description="Separation of the red, green and blue layers, 1 without overlap", extra={"usual": (1.0, 1.5)})] = BASE.scales
-    hue: Annotated[Input[Triple], msgspec.Meta(ge=-tau / 12.0, le=tau / 12.0, description="Hue turn of the red, green and blue layers", extra={"unit": "rad"})] = BASE.rotations
-    gain: Annotated[Input[Triple], msgspec.Meta(ge=0.01, le=16.0, description="Speed of the red, green and blue layers against each other", extra={"usual": (0.8, 1.25)})] = BASE.gains
-    weights: Annotated[Input[Triple], msgspec.Meta(ge=0.001, le=1.0, description="Share of the red, green and blue layers in brightness")] = BASE.weights
+    purity: Annotated[
+        Input[Triple[Annotated[float, msgspec.Meta(ge=1.0, le=8.0)]]], msgspec.Meta(description="Separation of the red, green and blue layers, 1 without overlap", extra={"usual": (1.0, 1.5)})
+    ] = BASE.scales
+    hue: Annotated[Input[Triple[Annotated[float, msgspec.Meta(ge=-tau / 12.0, le=tau / 12.0)]]], msgspec.Meta(description="Hue turn of the red, green and blue layers", extra={"unit": "rad"})] = (
+        BASE.rotations
+    )
+    gain: Annotated[
+        Input[Triple[Annotated[float, msgspec.Meta(ge=0.01, le=16.0)]]], msgspec.Meta(description="Speed of the red, green and blue layers against each other", extra={"usual": (0.8, 1.25)})
+    ] = BASE.gains
+    weights: Annotated[Input[Triple[Annotated[float, msgspec.Meta(ge=0.001, le=1.0)]]], msgspec.Meta(description="Share of the red, green and blue layers in brightness")] = BASE.weights
 
 
 class Characteristic(msgspec.Struct, frozen=True, kw_only=True):

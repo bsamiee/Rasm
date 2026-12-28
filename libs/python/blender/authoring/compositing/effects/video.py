@@ -39,6 +39,8 @@ LUMA: Final = (RED_WEIGHT, 1.0 - RED_WEIGHT - BLUE_WEIGHT, BLUE_WEIGHT)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type BlockSide = Annotated[float, msgspec.Meta(ge=1e-6)]
+
 # --- [DIGITAL]
 
 
@@ -92,7 +94,7 @@ class DigitalGlitch(CompositorRecord, frozen=True, kw_only=True):
     """Blocks of a damaged video buffer, shifted and miscolored, with the color channels pulled apart."""
 
     coverage: Annotated[Input[Unit], msgspec.Meta(description="Share of blocks damaged at once")] = 0.2
-    block: Annotated[Input[tuple[float, float]], msgspec.Meta(ge=1e-6, description="Block width and height over greater frame side")] = (0.03, 0.03)
+    block: Annotated[Input[tuple[BlockSide, BlockSide]], msgspec.Meta(description="Block width and height over greater frame side")] = (0.03, 0.03)
     amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest sideways shift of a block over greater frame side", extra={"usual": (0.0, 0.1)})] = 0.02
     dispersion: Annotated[Input[NonNegative], msgspec.Meta(description="Distance between red and blue across the whole picture, over greater frame side", extra={"usual": (0.0, 0.02)})] = 0.002
     miscolor: Annotated[Input[Unit], msgspec.Meta(description="Change of the colors in damaged blocks")] = 0.6
