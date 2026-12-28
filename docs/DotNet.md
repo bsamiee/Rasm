@@ -367,7 +367,7 @@ Projects under `tests/` state their references and the host they run in. Names, 
 - Projects in a folder named `rhino` run in Rhino. `TestHost` or `BenchHost` names another host, and an empty `<TestHost />` none
 - `*.Pure.Tests` projects there read Rhino's assemblies without starting it, as do suites that set `RhinoRuntimeAssetsOnly`
 - `Harness.props` references `Rasm.Testing` for suites and `LanguageExt.Core` for suites and benchmarks. Suites compiling with Roslyn get neither
-- The SDK imports `Harness.props` between the project body and its own targets through `BeforeMicrosoftNETSdkTargets`, so harnesses read what a project states
+- `BeforeMicrosoftNETSdkTargets` loads `Harness.props` after the project body, so harnesses read what a project states before the SDK does
 - `tests/Directory.Build.targets` adds xUnit and the hang dump and crash dump extensions
 - Suites and benchmarks outside a host application start through `dotnet exec`, as a Linux app host's system loader loads a Nix runtime on NixOS alone
 - MSBuild copies `tests/testconfig.json` beside each test assembly as `$(AssemblyName).testconfig.json`, so direct launches match `dotnet test`
@@ -383,10 +383,10 @@ Projects under `tests/` state their references and the host they run in. Names, 
 Register `Fixtures` as an xunit assembly fixture and take resources inside the test body. `TakeAsync` registers result-aware settlement and `OwnAsync` registers async disposal. The test scope settles resources in reverse registration order and attempts every settlement after cancellation or failure. Use `Expect.FailedReason` for an expected reason and `Expect.Close` for a numerical tolerance with its units and norm chosen by the case. Build image expectations from an independent sample function through `PixelSamples` so the implementation under test cannot generate its own oracle.
 
 Rhino host harness:
-- `RhinoHost.targets` runs suites and benchmarks inside Rhino and references the library its sources open sessions with. Projects reference what their own sources name
+- `RhinoHost.targets` runs suites and benchmarks inside Rhino and references the library its sources open sessions with
 - `RhinoInstalled.targets` drives the installed app for a suite with `RhinoInProcess` false (`tests/e2e/rhino/`)
 - `RhinoAssemblies.targets` gives suites Rhino's assemblies without Rhino, on every system
-- `RhinoInstallation.targets` finds Rhino for all three and takes its major and lowest build from `RhinoSdkLine`
+- `RhinoInstallation.targets` finds Rhino for each of them and takes its major and lowest build from `RhinoSdkLine`
 - Installed-app drivers use ordinary solution entries, reference the Rhino SDK packages themselves and name the plug-ins under test in `NxTestPackage`
 - In-process projects build the Windows framework form unless their `SupportedPlatforms` leave Windows out
 - Rhino.Inside boots the target framework form matching this OS, the plain form on macOS and Linux
@@ -419,7 +419,8 @@ Rhino host harness:
 Other hosts and benchmarks:
 - Metal suites and benchmarks set `TestHost` or `BenchHost` to `metal`. Eto suites use `TestHost` `appkit`
 - Eto suite sets `wpf` on Windows, where `WpfHost` runs the Eto WPF application on its own STA thread
-- `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts build a library that compiles none of its sources and references its projects for build order alone, so the project graph is the same there
+- `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts build a library that compiles no source
+- That library references its projects for build order alone, which keeps the project graph the same on every system
 - Hosts other than Rhino commit the lock of the macOS app, and restores on other systems write theirs in `obj`
 - `MacOSTestHost` runs xunit in-process on a worker thread while the main thread pumps the run loop, and fixtures reach AppKit through the main queue
 - `MacOSHost.targets` places the test configuration beside the managed assembly inside the app bundle
