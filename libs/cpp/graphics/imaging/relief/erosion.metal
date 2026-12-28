@@ -414,10 +414,12 @@ struct Level {
         return float4(sum.a > FLT_MIN ? sum.rgb / sum.a : loose.rgb, loose.a + (1.0F - loose.a) * wet * absorbed);
     };
     const auto crusted = [&] {
-        const float2 dissolved = float2(bed.dissolving) * control(imaging_erosion_role_sources, float4(0.0F)).xy * (travel * wet);
+        const float storms = dose.y * travel;
+        const float2 taken = metal::min(float2(bed.dissolving) * wet, safe_div(salts.zw, float2(storms))) * float2(bed.redissolving);
+        const float2 dissolved = (float2(bed.dissolving) * control(imaging_erosion_role_sources, float4(0.0F)).xy * wet + taken) * travel;
         const float2 hung = (metal::max(salts.xy + float2(exchange.gain.dissolved), 0.0F) + dissolved) * staying;
         const float2 carrying = left > 0.0F ? hung * (1.0F - absorbed) * metal::exp(-float2(bed.fixing) * travel) : float2(0.0F);
-        return float4(carrying, salts.zw + dose.y * (hung - carrying));
+        return float4(carrying, metal::max(salts.zw - storms * taken, 0.0F) + dose.y * (hung - carrying));
     };
     const bool ending = !metal::is_null_texture(made[plane_runoff]);
     const float4 salted = metal::is_null_texture(held[plane_crust]) ? float4(0.0F) : crusted();
