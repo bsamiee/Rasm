@@ -4,9 +4,11 @@ using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
 using Rasm.Metal;
@@ -20,6 +22,8 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
+    private const long HeldTexels = 1L << 24;
+    private static readonly MaterialExr s_kept = new() { Compression = ExrCompression.Uncompressed };
 
     // --- [MAPS]
 
@@ -29,11 +33,17 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
            select (library, new XxHash128().Id(typeof(MetalMaterials).Assembly.ManifestModule.ModuleVersionId).Integer(library.ShaderDigest).Text(design.To()).Integer(assets).GetCurrentHashAsUInt128());
 
     public IO<FinishMaps> Maps(MaterialFinish finish)
-        => Stated(finish.Design).Map(stated => new FinishMaps(
-            ContentKeys.Of(nameof(Repeat), hash => hash.Integer(stated.Design).Number(finish.Formed.Meters.ToDouble())),
-            (extent, properties) => (from program in use(stated.Library.Compile(finish.Design))
-                                     from maps in program.Bake(Repeat(finish, extent), properties)
-                                     select maps).Bracket()));
+        => Stated(finish.Design).Map(stated => {
+            UInt128 identity = ContentKeys.Of(nameof(Repeat), hash => hash.Integer(stated.Design).Number(finish.Formed.Meters.ToDouble()));
+            return new FinishMaps(identity, (extent, properties) => (
+                from program in use(stated.Library.Compile(finish.Design))
+                from raster in use(program.Raster(Repeat(finish, extent)))
+                from maps in (long)extent.Width * extent.Height > HeldTexels
+                    ? MaterialBake.Reused(ContentKeys.Of(nameof(FinishMaps), hash => hash.Integer(identity).Integer(extent.Width).Integer(extent.Height)
+                        .Rows(properties, static (rows, property) => rows.Integer((int)property))), stream => raster.Archive(stream, properties, s_kept))
+                    : raster.Maps(properties)
+                select maps).Bracket());
+        });
 
     [SupportedOSPlatform("macos")]
     public IO<FinishMaps> Maps(MaterialFinish finish, LaidObject surface)
@@ -44,20 +54,21 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
                                      from program in use(stated.Library.Compile(finish.Design))
                                      from maps in surface.Formed(extent, chart => MaterialBake.Reused(
                                          ContentKeys.Of(nameof(LaidChart), hash => hash.Integer(stated.Design).Integer(chart.Identity).Rows(properties, static (rows, property) => rows.Integer((int)property))),
-                                         Formed(renderer.Textures, program, surface, extent, chart, properties)))
+                                         stream => Formed(renderer.Textures, program, surface, extent, chart, properties, stream)))
                                      select maps).Bracket()));
 
     [SupportedOSPlatform("macos")]
-    private static IO<MaterialMaps> Formed(TexturePool textures, MaterialProgram program, LaidObject surface, PixelExtent extent, LaidChart chart, Seq<material_property> properties)
+    private static IO<Unit> Formed(TexturePool textures, MaterialProgram program, LaidObject surface, PixelExtent extent, LaidChart chart, Seq<material_property> properties, Stream stream)
         => (from rows in chart.Rows
             from points in Filled(textures, chart.Extent, MTLPixelFormat.RGBA32Float, rows.Points)
             from shape in Filled(textures, chart.Extent, MTLPixelFormat.RGBA32Float, rows.Shape)
             from supply in Filled(textures, chart.Extent, MTLPixelFormat.RG32Float, rows.Supply)
-            from maps in program.Bake(new MaterialDomain.Object(new MaterialAtlas(points.Texture, surface.Texel(extent))) {
+            from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points.Texture, surface.Texel(extent))) {
                 Instance = MaterialInstance.Of(surface.Units.On(new LayoutWall())) with { Strokes = chart.Strokes },
                 Surroundings = new() { Mesh = Some(shape.Texture), Supply = Some(supply.Texture) },
-            }, properties)
-            select maps).Bracket();
+            }))
+            from written in raster.Archive(stream, properties, s_kept)
+            select written).Bracket();
 
     private static IO<TextureLease> Filled<T>(TexturePool textures, PixelExtent extent, MTLPixelFormat format, ReadOnlyMemory<T> rows) where T : unmanaged
         => use(IO.lift(() => textures.Leased(new TextureShape(extent, format, MTLTextureUsage.ShaderRead), rows.Span.AsSpan2D(extent.Height, extent.Width))));

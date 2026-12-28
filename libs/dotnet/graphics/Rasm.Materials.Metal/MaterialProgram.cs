@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
@@ -119,7 +118,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
     [Description("Forms properties of a domain into memory at once, all stored ones where none is named")]
     public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<material_property> properties = default, Option<IProgress<double>> progress = default)
         => (from raster in use(Raster(domain))
-            from maps in raster.Maps(properties, progress)
+            from maps in raster.Maps(properties, progress: progress)
             select maps).Bracket();
 
     // --- [SAMPLING]
@@ -149,10 +148,10 @@ public sealed unsafe class MaterialProgram : IDisposable {
         return () => new ReadOnlySpan2D<float>((void*)address, extent.Height, width, pitch);
     }
 
-    internal static PixelFrame Read(IMTLTexture texture, PixelExtent size, int lanes, PixelContent content, Point origin = default, PixelExtent? extent = null) {
+    internal static PixelFrame Read(IMTLTexture texture, PixelExtent size, int lanes, PixelContent content) {
         int stored = Stored(lanes);
         Func<ReadOnlySpan2D<float>> samples = Samples(texture, size, lanes);
-        return new(origin, size, extent ?? size, content, stored switch {
+        return new(default, size, size, content, stored switch {
             4 => pixels => samples().CopyTo(pixels),
             _ => Expanded,
         });

@@ -131,15 +131,26 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
                select formed)
            select bake;
 
-    [Description("Maps formed under this key before, else formed now and kept beside the pictures")]
-    internal static IO<MaterialMaps> Reused(UInt128 key, IO<MaterialMaps> maps)
+    [Description("Maps formed under this key before, else formed now into a file beside the pictures. They are read from that file where they are looked at, so a wall takes the memory of what is worked on")]
+    internal static IO<MaterialMaps> Reused(UInt128 key, Func<Stream, IO<Unit>> form)
         => from folder in IO.lift(Store)
-           let file = Path.Join(folder, $"{key.ToString("x32", CultureInfo.InvariantCulture)}{ImageFormat.Exr.Extension}")
-           from held in File.Exists(file)
-               ? +(new MaterialExr().Read(file).Map(static read => read.Head.Map(static import => import.Maps)) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<MaterialMaps>.None)))
+           from file in IO.lift(FilePath.From(Path.Join(folder, $"{key.ToString("x32", CultureInfo.InvariantCulture)}{ImageFormat.Exr.Extension}")))
+           let read = new MaterialExr().Read(file.To()).Bind(static found => IO.lift(found.Head.Map(static import => import.Maps).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialMaps)))))
+           from held in File.Exists(file.To())
+               ? +(read.Map(static maps => Some(maps)) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<MaterialMaps>.None)))
                : IO.pure(Option<MaterialMaps>.None)
-           from found in held.Match(Some: IO.pure, None: () => maps.Bind(made => new MaterialExr().Write(made, file).Map(_ => made)))
-           select found;
+           from maps in held.Match(Some: IO.pure, None: () => from written in FilePublication.Write(file, form, durability: Durability.Atomic)
+                                                              from formed in read
+                                                              from swept in IO.lift(() => Swept(folder))
+                                                              select formed)
+           select maps;
+
+    [Description("Drops the oldest files of formed maps once all take over an eighth of the free room. One that is still looked at can be read until it is let go")]
+    private static Unit Swept(string folder) {
+        Seq<FileInfo> kept = toSeq(new DirectoryInfo(folder).EnumerateFiles($"{new string('?', 32)}{ImageFormat.Exr.Extension}").OrderByDescending(static file => file.LastWriteTimeUtc)).Strict();
+        long room = new DriveInfo(folder).AvailableFreeSpace / 8L;
+        return kept.Zip(kept.Scan(0L, static (sum, file) => sum + file.Length).Tail, static (file, through) => (File: file, Through: through)).Filter(row => row.Through > room).Iter(static row => row.File.Delete());
+    }
 
     private bool IsPictured(MaterialSlot slot) => slot.Textured && File.Exists(Path.Join(Folder, slot.Picture));
 

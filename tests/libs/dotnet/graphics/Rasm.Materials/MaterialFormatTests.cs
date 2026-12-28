@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -84,6 +85,34 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         material_texel texel = Sampled((await ReturnedAsync(new MaterialExr(), maps, "material.exr")).Maps, 0);
 
         Assert.All(material_texel.Stored, channel => Assert.Equal(expected.Values(channel.Property), texel.Values(channel.Property)));
+    }
+
+    [Fact]
+    public async Task ABrickSwappedOnAWallKeptUncompressedChangesItsOwnBytesAlone() {
+        MaterialExr format = new() { Compression = ExrCompression.Uncompressed };
+        (Rectangle whole, Rectangle brick) = (new(0, 0, s_size.Width, s_size.Height), new(16, 8, 8, 4));
+        string path = await fixtures.PathAsync("wall.exr");
+        _ = await format.Write(Formed(whole, 1f), path).RunAsync(TestContext.Current.CancellationToken);
+        byte[] first = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        MaterialMaps kept = (await OpenedAsync(format, path)).Maps;
+        _ = await format.Write(kept.With(Formed(brick, 8f)).ThrowIfFail(), path).RunAsync(TestContext.Current.CancellationToken);
+        byte[] second = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        MaterialMaps returned = (await OpenedAsync(format, path)).Maps;
+
+        Assert.All(Enumerable.Range(0, s_size.Width * s_size.Height).Select(static index => new Point(index % s_size.Width, index / s_size.Width)), texel => {
+            Assert.Equal(Height(texel) * (brick.Contains(texel) ? 8f : 1f), Sampled(returned, texel.X, texel.Y).height);
+            Assert.Equal(Height(texel), Sampled(kept, texel.X, texel.Y).height);
+        });
+        Assert.Equal((0f, 8f * Height(new(23, 11))), (returned.Range(material_property.height).Least.X, returned.Range(material_property.height).Most.X));
+        Assert.Equal(first.Length, second.Length);
+        Assert.InRange(first.Zip(second).Count(static pair => pair.First != pair.Second), 1, (brick.Width * brick.Height * sizeof(float)) + (2 * 16));
+
+        static float Height(Point texel) => (texel.X + (64 * texel.Y)) / 1_024f;
+
+        static MaterialMaps Formed(Rectangle window, float raised) => MaterialMaps.Of(s_size, window, [material_property.height, material_property.specular_roughness], index => {
+            Point texel = new(window.X + (index % window.Width), window.Y + (index / window.Width));
+            return material_texel.Unformed.With(material_property.height, [raised * Height(texel)]).With(material_property.specular_roughness, [texel.X / 64f]);
+        }).ThrowIfFail();
     }
 
     [Theory]
