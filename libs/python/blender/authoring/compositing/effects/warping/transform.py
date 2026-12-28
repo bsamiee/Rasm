@@ -14,7 +14,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import Border, dimensions, extended, FrameSpace, PIN_ROWS, pin_rows, pinned
-from rasm.compositing.operations.motion import Clock, LENGTH, OPENING, origin, RATE, shutter, ShutterPoses, timing, trailed
+from rasm.compositing.operations.motion import Clock, origin, SHUTTER, ShutterPoses, trailed
 from rasm.compositing.operations.optics import camera_info, turned_camera
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import switch
@@ -110,7 +110,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
         """
         frame, lens, share, source = inputs.space, camera_info("Projection Matrix"), inputs.frame.scale, inputs.color
         first, second, third = (inputs.input(socket) for socket in PIN_ROWS)
-        length, opening, rate = inputs.input(LENGTH), inputs.input(OPENING), inputs.input(RATE)
+        length, opening, rate = map(inputs.input, SHUTTER)
 
         def at(side: int) -> tuple[Transform, Expr]:
             """The record with its controls at one end of the exposure, and that end in shutter lengths from the frame."""
@@ -211,7 +211,7 @@ transform: Final = CompositorEffect(
     main=(Transform.placement, Placement.rotation),
     synonyms=("move", "rotate", "scale", "zoom", "flip", "mirror", "shear", "skew", "corner pin", "keystone", "perspective", "tilt", "camera shake", "handheld", "jitter", "motion blur"),
     check=checked,
-    derives=(timing, DerivedInputs(of=pinned_rows, sockets=PIN_ROWS), DerivedInputs(of=POSES.posed, sockets=POSES.poses, reads=shutter.reads)),
+    derives=(DerivedInputs(of=pinned_rows, sockets=PIN_ROWS), POSES.derived),
     animates=POSES.keyed,
 )
 
