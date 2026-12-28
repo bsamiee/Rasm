@@ -8,7 +8,6 @@ from functools import partial, reduce
 from itertools import chain, starmap
 import operator
 from pathlib import Path
-import re
 import shlex
 import sys
 from typing import Annotated, Final, override
@@ -269,8 +268,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         """Draws what is left, brings both sides together, asks the judges, and measures and grades once they have answered."""
 
         async def judged(comparison: Comparison, /) -> Outcome[Grade]:
-            place = re.sub(r"[^\w+.]+", "-", Path(held.subject.name).name).strip("-")
-            judgments = await consulted(comparison, self.panel, self.folder / f"{place}-{comparison.digest[:8]}")
+            judgments = await consulted(comparison, self.panel, self.folder / comparison.digest[:8])
             return await to_thread.run_sync(self._settled, held, comparison, judgments)
 
         def shown(sides: tuple[Evidence, ...], /) -> Outcome[Comparison]:
@@ -284,9 +282,10 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
     def _settled(self, held: Prepared, comparison: Comparison, judgments: tuple[Judgment, ...], /) -> Outcome[Grade]:
         """Measures only once every judge has answered, and records a grade unless the same study already gave it."""
         subject, coverage = held.subject, held.coverage(comparison)
+        families = subject.families if held.reference is None else subject.families | held.reference.families
 
         def given(numbers: tuple[Mapping[str, float], Mapping[str, float]], /) -> Outcome[Grade]:
-            return grade(comparison, coverage, subject.word, subject.families, judgments, *numbers, self.history, at=datetime.now(UTC))
+            return grade(comparison, coverage, subject.word, families, judgments, *numbers, self.history, at=datetime.now(UTC))
 
         def kept(own: Grade, /) -> Outcome[Grade]:
             prior = next((earlier for earlier in reversed(self.history) if earlier.study == own.study and earlier.digest == own.digest), None)
