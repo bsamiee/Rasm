@@ -1,8 +1,9 @@
 internal import AVFoundation
+public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreVideo
 public import Foundation
-public import ImageIO
+internal import ImageIO
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
