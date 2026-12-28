@@ -518,7 +518,7 @@ internal static class UsdPackage {
     private static IO<ReadOnlyMemory<byte>> Held(BlobSource source) => source switch {
         BlobSource.Bytes bytes => IO.pure(bytes.Data),
         BlobSource.Writer writer => MaterialPictures.Held(writer.Encode).Map(static data => (ReadOnlyMemory<byte>)data),
-        BlobSource.File or BlobSource.Input or BlobSource.PathWriter or BlobSource.Stored => IO.fail<ReadOnlyMemory<byte>>(Fault.Of(ImagingReason.Unsupported, source)),
+        BlobSource.File or BlobSource.PathWriter or BlobSource.Stored => IO.fail<ReadOnlyMemory<byte>>(Fault.Of(ImagingReason.Unsupported, source)),
     };
 
     private static byte[] Local((string Name, uint Checksum, uint Size, uint At) entry) {

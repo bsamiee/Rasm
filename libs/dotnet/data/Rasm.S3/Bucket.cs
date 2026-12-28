@@ -222,8 +222,8 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             .Bind(response => IO.lift(read(response))));
 
     internal IO<Option<(ObjectMetadata Metadata, Stream Content)>> Read(string key, BlobRead read, Option<Revision> revision = default, Option<string> version = default) {
-        return Found((read, _downloads) switch {
-            (BlobRead.Full or BlobRead.Verified, { } downloads) => IO.liftAsync(env => _download.WaitAsync(0, env.Token)).Transferring(
+        return Found((read.IsPart, _downloads) switch {
+            (false, { } downloads) => IO.liftAsync(env => _download.WaitAsync(0, env.Token)).Transferring(
                     admitted => admitted ? Open(Send(key, (_, token) => downloads.OpenStreamWithResponseAsync(new TransferUtilityOpenStreamRequest {
                         BucketName = Name,
                         Key = StorageKey(key),
@@ -236,7 +236,7 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
                         static response => (response.ResponseStream, response.ETag, response.LastModified, response.Headers, response.Metadata, response.VersionId),
                         static response => response.Headers.ContentLength, () => _download.Release()) : Direct(),
                     admitted => IO.lift(() => admitted ? _download.Release() : 0).Map(static _ => unit)),
-            (BlobRead.Full or BlobRead.Verified, null) or (BlobRead.Range, _) => Direct(),
+            _ => Direct(),
         });
 
         IO<(ObjectMetadata Metadata, Stream Content)> Direct()
@@ -245,19 +245,17 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
                 Key = StorageKey(key),
                 EtagToMatch = revision.Map(static tag => tag.To()).ValueUnsafe(),
                 VersionId = version.ValueUnsafe(),
-                ByteRange = read is BlobRead.Range { Offset: var offset, Length: var length }
-                        ? length.Filter(count => count - 1 <= long.MaxValue - offset)
-                            .Map(count => new ByteRange(offset, offset + (count - 1)))
-                            .IfNone(() => new ByteRange(string.Create(CultureInfo.InvariantCulture, $"bytes={offset}-")))
+                ByteRange = read.IsPart
+                        ? read.Length.Filter(count => count - 1 <= long.MaxValue - read.Offset)
+                            .Map(count => new ByteRange(read.Offset, read.Offset + (count - 1)))
+                            .IfNone(() => new ByteRange(string.Create(CultureInfo.InvariantCulture, $"bytes={read.Offset}-")))
                         : null,
             }, token), StorageReason.Conflict),
                     static response => (response.ResponseStream, response.ETag, response.LastModified, response.Headers, response.Metadata, response.VersionId),
-                    response => read switch {
-                        BlobRead.Range range => RangeLength(key, response, range.Offset, range.Length),
-                        BlobRead.Full or BlobRead.Verified => Fault.Unless(
-                            response.HttpStatusCode is HttpStatusCode.OK, StorageReason.Unreadable, (key, response.HttpStatusCode))
-                            .Map(_ => response.Headers.ContentLength),
-                    });
+                    response => read.IsPart
+                        ? RangeLength(key, response, read.Offset, read.Length)
+                        : Fault.Unless(response.HttpStatusCode is HttpStatusCode.OK, StorageReason.Unreadable, (key, response.HttpStatusCode))
+                            .Map(_ => response.Headers.ContentLength));
 
         IO<(ObjectMetadata Metadata, Stream Content)> Open<T>(IO<T> acquired,
             Func<T, (Stream Content, string? ETag, DateTime? Modified, HeadersCollection Headers, MetadataCollection Metadata, string? Version)> describe,
@@ -383,7 +381,7 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     internal IO<ObjectMetadata> Digested(ObjectMetadata held, DigestKind kind)
         => held.Digests.ContainsKey(kind)
             ? IO.pure(held)
-            : Read(held.Blob.Key, new BlobRead.Full(), Some(held.Blob.Revision), held.Version)
+            : Read(held.Blob.Key, new BlobRead(), Some(held.Blob.Revision), held.Version)
                 .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.NotFound, held.Blob.Key))))
                 .Using(opened => ContentDigest.Compute(kind, opened.Content, held.Blob.ByteCount),
                     static opened => IO.liftVAsync(() => opened.Content.DisposeAsync().ToUnit()))

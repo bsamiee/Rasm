@@ -378,7 +378,7 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
             || string.Equals(folder + LeaseSuffix, key, StringComparison.Ordinal) || string.Equals(folder + CompletionSuffix, key, StringComparison.Ordinal);
 
     private IO<Option<T>> ReadJson<T>(string key, StoreCodec<T> codec)
-        => new BlobRead.Full().Use(owner.Read(key, new BlobRead.Full()).Map(static found => found.Map(static opened => (opened.Metadata.Blob, opened.Content))),
+        => new BlobRead().Use(owner.Read(key, new BlobRead()).Map(static found => found.Map(static opened => (opened.Metadata.Blob, opened.Content))),
             (_, stream) => codec.Read(stream));
 
     private IO<Revision> PutJson<T>(string key, T value, StoreCodec<T> codec, Option<Precondition> when, Option<string> provenance = default)

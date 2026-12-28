@@ -142,7 +142,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         using GetObjectResponse saved = await server.Client.GetObjectAsync(address.Bucket, key, token);
         Assert.Equal(digest, await SHA256.HashDataAsync(saved.ResponseStream, token));
         Assert.Equal(saved.ETag, Assert.Single(outcome.Value.Revision.ToSeq()).To());
-        _ = Assert.IsType<WriteOutcome<FileReceipt>.Created>(outcome);
+        Assert.False(outcome.Deduplicated);
         ListMultipartUploadsResponse pending = await server.Client.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = address.Bucket, Prefix = key }, token);
         Assert.Equal(matches ? [] : [upload.UploadId], (pending.MultipartUploads ?? []).Select(static item => item.UploadId), StringComparer.Ordinal);
     }

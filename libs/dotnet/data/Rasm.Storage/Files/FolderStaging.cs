@@ -287,7 +287,7 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
                    .Bind(existing => files.ReadCopy(existing, stored.Key, (encode, inherited) => files.WithHeaders(path, encode, headers.Over(inherited)))),
                BlobSource.PathWriter native when headers != new BlobHeaders() => FileStage.Use(path, stage => stage.Write(path, native)
                    .Bind(staged => files.WithHeaders(path, BlobSource.Copy(() => IO.lift(staged.OpenRead)), headers))),
-               BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.Input or BlobSource.PathWriter
+               BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.PathWriter
                    => headers == new BlobHeaders() ? FilePublication.Together([(path, source)], FileWriteMode.Overwrite, files.Contained)
                        : IO.lift(source.Encoder).Bind(encode => files.WithHeaders(path, encode, headers)),
            }

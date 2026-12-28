@@ -238,7 +238,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
     internal IO<Revision> Sent()
         => Body is UploadBody.Stored { Source: var source } && !Store.Has(Single ? Copy : S3Conditions.CopyPartSource | Completion)
             ? IO.lift(Store.Requires(S3Conditions.ReadMatching)).Bind(_ => UploadBody.Encode(Store.WriterSpillBytes, DigestKind.Xxh128,
-                output => Store.Read(source.Blob.Key, new BlobRead.Full(), Some(source.Blob.Revision), source.Version)
+                output => Store.Read(source.Blob.Key, new BlobRead(), Some(source.Blob.Revision), source.Version)
                     .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.NotFound, source.Blob.Key))))
                     .Map(static opened => opened.Content)
                     .Using(input => IO.liftAsync(env => input.CopyToAsync(output, env.Token).ToUnit())),
@@ -279,11 +279,11 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 from verified in Store.Digested(held, digest.Kind)
                 let receipt = new FileReceipt(Key, Body.Length, digest, Revision: verified.Blob.Revision) { Headers = Some(verified.Blob.Headers) }
                 from matches in IO.lift(Fault.Unless(verified.Holds(receipt), StorageReason.Corrupt, Key))
-                select receipt).Map<WriteOutcome<FileReceipt>>(static receipt => new WriteOutcome<FileReceipt>.Deduplicated(receipt));
+                select receipt).Map(static receipt => new WriteOutcome<FileReceipt>(receipt, Deduplicated: true));
     }
 
     private WriteOutcome<FileReceipt> Outcome(ContentDigest digest, Revision revision)
-        => new WriteOutcome<FileReceipt>.Created(new FileReceipt(Key, Body.Length, digest, Revision: revision) { Headers = Some(Headers with { ContentType = Some(ContentType) }) });
+        => new(new FileReceipt(Key, Body.Length, digest, Revision: revision) { Headers = Some(Headers with { ContentType = Some(ContentType) }) });
 
     // --- [MULTIPART]
 
@@ -407,7 +407,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         },
                 source switch {
                     BlobSource.Stored { Key: var key } => store.ValidKey(key).Map(static _ => unit),
-                    BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.Input or BlobSource.PathWriter => unit,
+                    BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.PathWriter => unit,
                 },
                 ObjectMetadata.Validated(headers))
             .Apply((destination, _, effective) => Available(store, source, destination.When, continuation.IsSome)
@@ -451,8 +451,6 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                         || Some(AmazonS3Util.MimeTypeFromExtension(Path.GetExtension(path.To()))).Filter(static type => type is not MediaTypeNames.Application.Octet),
                 }),
             BlobSource.Writer { Encode: var encode } => Encoded(typeof(BlobSource.Writer), encode, headers),
-            BlobSource.Input { Open: var open } => Encoded(typeof(BlobSource.Input),
-                output => open().Using(input => IO.liftAsync(env => input.CopyToAsync(output, env.Token).ToUnit())), headers),
             BlobSource.PathWriter native => IO.lift(() => Directory.CreateTempSubdirectory()).Using(
                 folder => from name in IO.lift(() => Path.ChangeExtension(Path.GetRandomFileName(), native.Suffix.Map(static ext => ext.To()).ValueUnsafe()))
                           from path in IO.lift(FilePath.From(Path.Combine(folder.FullName, name)))

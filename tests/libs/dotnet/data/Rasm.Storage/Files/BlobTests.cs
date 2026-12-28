@@ -146,7 +146,7 @@ public abstract class BlobTests() : ListingTests(
 
         byte[] expected = SHA256.HashData(data);
         Assert.Equal($"objects/{Convert.ToHexStringLower(expected)}", only.Key);
-        _ = Assert.Single(results, static outcome => outcome is WriteOutcome<FileReceipt>.Deduplicated);
+        _ = Assert.Single(results, static outcome => outcome.Deduplicated);
         Assert.All(results, outcome => {
             Assert.Equal(only.Key, outcome.Value.Key);
             Assert.Equal(Some(only.Revision), outcome.Value.Revision);
@@ -176,7 +176,7 @@ public abstract class BlobTests() : ListingTests(
                 await using MemoryStream copy = new();
                 await stream.CopyToAsync(copy, env.Token).ConfigureAwait(false);
                 return copy.ToArray();
-            }), new BlobRead.Range(offset, length));
+            }), new BlobRead(offset, length));
 
         await Gen.Int[0, data.Length - 1].Select(Gen.Int[1, data.Length * 2]).SampleAsync(async (offset, length) => {
             byte[] actual = Assert.Single((await store.Run(Slice(offset, length)).RunAsync(token)).ToSeq());
@@ -193,7 +193,7 @@ public abstract class BlobTests() : ListingTests(
     public async Task InvalidRangesAreRejectedBeforeOpeningEvenAMissingObject(long offset, long length) {
         StoreAddress address = await AddressAsync();
         await using Store store = await address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
-        _ = Expect.FailedReason(store.Check(Blob.Read("missing", static (_, _) => IO.pure(unit), new BlobRead.Range(offset, length))), StorageReason.RangeNotSatisfiable);
+        _ = Expect.FailedReason(store.Check(Blob.Read("missing", static (_, _) => IO.pure(unit), new BlobRead(offset, length))), StorageReason.RangeNotSatisfiable);
     }
 
     [Fact]
@@ -210,7 +210,7 @@ public abstract class BlobTests() : ListingTests(
         _ = await Expect.FailReasonAsync(store.Run(Blob.Delete(target.Key, match)), delete);
 
         Option<byte[]> digest = await store.Run(Blob.Read(target.Key, static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)),
-            new BlobRead.Verified())).RunAsync(token);
+            new BlobRead(Verified: true))).RunAsync(token);
         Assert.Equal(SHA256.HashData("new"u8), Assert.Single(digest.ToSeq()));
     }
 }
@@ -269,7 +269,7 @@ public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
         File.SetLastWriteTimeUtc(path, written);
 
         _ = await Expect.FailReasonAsync(store.Run(Blob.Read("file", (_, stream) =>
-            IO.liftVAsync(env => stream.ReadAtLeastAsync(new byte[consumed], consumed, throwOnEndOfStream: false, env.Token)), new BlobRead.Verified())),
+            IO.liftVAsync(env => stream.ReadAtLeastAsync(new byte[consumed], consumed, throwOnEndOfStream: false, env.Token)), new BlobRead(Verified: true))),
             StorageReason.Corrupt);
     }
 
@@ -310,7 +310,7 @@ public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
         _ = await store.Run(Blob.Write(new BlobTarget.Named("first"), new BlobSource.Bytes("one"u8.ToArray()))).RunAsync(token);
         _ = await store.Run(Blob.Write(new BlobTarget.Named("second"), new BlobSource.Bytes("two"u8.ToArray()))).RunAsync(token);
         Operation<Option<Unit>> opened = Blob.Read("first", static (_, _) => IO.pure(unit));
-        Operation<Option<Unit>> refused = Blob.Read("second", static (_, _) => IO.pure(unit), new BlobRead.Range("two"u8.Length));
+        Operation<Option<Unit>> refused = Blob.Read("second", static (_, _) => IO.pure(unit), new BlobRead("two"u8.Length));
 
         _ = await Expect.FailReasonAsync(store.Run(Operation.Apply(opened.Map<Func<Option<Unit>, Option<Unit>>>(static _ => static held => held), refused).As()),
             StorageReason.RangeNotSatisfiable);
