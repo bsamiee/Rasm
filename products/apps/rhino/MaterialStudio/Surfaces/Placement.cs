@@ -179,20 +179,25 @@ internal static class Placement {
         DesignMaterial.Mapping.Under(StudioTools.Finished),
         new Group<StudioState>(
             Row.Of(Property.Of(static (StudioState state) => state.Bench.Shape) with {
-                Domain = static _ => new Domain<TextureMappingType>.Offered([TextureMappingType.None, TextureMappingType.BoxMapping,
-                    TextureMappingType.PlaneMapping, TextureMappingType.SurfaceParameters, TextureMappingType.OcsMapping]),
+                Domain = static _ => new Domain<TextureMappingType>.Offered([TextureMappingType.None, TextureMappingType.MeshMappingPrimitive,
+                    TextureMappingType.BoxMapping, TextureMappingType.PlaneMapping, TextureMappingType.CylinderMapping, TextureMappingType.SphereMapping,
+                    TextureMappingType.SurfaceParameters, TextureMappingType.OcsMapping]),
             }) with {
                 Name = "Mapping",
                 Face = static (_, shape) => new Item<TextureMappingType>(shape switch {
                     TextureMappingType.None => "As it is",
+                    TextureMappingType.MeshMappingPrimitive => "Around corners",
                     TextureMappingType.BoxMapping => "Box",
+                    TextureMappingType.CylinderMapping => "Cylinder",
+                    TextureMappingType.SphereMapping => "Sphere",
                     TextureMappingType.PlaneMapping => "Planar",
                     TextureMappingType.SurfaceParameters => "Surface",
                     TextureMappingType.OcsMapping => "OCS",
                     _ => StateShape.Worded(shape.ToString()),
                 }),
                 Shown = static state => state.HasMaps,
-                Help = "Box and planar mapping start at the point you pick. A face takes its own channel.",
+                Help = "The pattern starts at the point you pick. Around Corners runs over everything selected, corners and reveals included. "
+                    + "A round tower shows a joint opposite that point unless whole repeats fit around it, and on a dome the pattern narrows toward the crown.",
             },
             Row.Of(static (StudioState state) => state.Bench.SizesAtPick) with {
                 Name = "Size with a second point",
@@ -220,6 +225,11 @@ internal static class Placement {
             Row.Run<StudioState>("Assign a Baked Copy", MaterialFiles.BakedCopy) with {
                 Shown = static state => state.Finish.IsSome && !state.Selected.IsEmpty,
                 Help = "A Physically Based material that keeps its source design.",
+            },
+            Row.Run<StudioState>("Lay the New Faces", static state => UnfoldedPlacement.Renew(state.Document, "Lay the New Faces",
+                state.Selected.Map(static row => row.Target.Object).Distinct().Strict()).Map(static _ => unit)) with {
+                Shown = static state => Worn(state).IsSome,
+                Help = "After a wall is cut, carry its pattern onto the faces that came with the cut. The others stay where they were.",
             },
             Row.Run<StudioState>("Texture Mapping in Rhino", static state => new HostPanel(Rhino.UI.PanelIds.ObjectProperties).Show(state.Document)) with {
                 Shown = static state => !state.Selected.IsEmpty,
@@ -351,15 +361,16 @@ internal static class Placement {
         bool Accept(FaceHit hit) => SurfaceTarget.Accepts(hit.Object) && hit.Object.Document?.RuntimeSerialNumber == state.Document.RuntimeSerialNumber
             && (!face || SurfaceTarget.IsFace(hit.Face)) && (shape is TextureMappingType.None || (hit.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None);
 
-        MaterialTarget On(FaceHit hit) => new MaterialTarget.Surfaces(new SurfaceTarget(hit.Object.Id, face ? hit.Face : ComponentIndex.Unset)) {
+        MaterialTarget On(FaceHit hit) => new MaterialTarget.Surfaces(shape is TextureMappingType.MeshMappingPrimitive && state.Selected.Exists(row => row.Target.Object == hit.Object.Id)
+            ? state.Selected.Map(static row => row.Target).Strict() : [new SurfaceTarget(hit.Object.Id, face ? hit.Face : ComponentIndex.Unset)]) {
             Faces = state.Bench.ReplacesFaces ? RenderMaterial.AssignToSubFaceChoices.Remove : RenderMaterial.AssignToSubFaceChoices.Keep,
         };
 
-        MaterialPlacement At(FaceHit hit) => new MappedPlacement(shape) {
+        MaterialPlacement At(FaceHit hit) => ((MaterialPlacement)(shape is TextureMappingType.MeshMappingPrimitive ? new UnfoldedPlacement() : new MappedPlacement(shape)) with {
             Frame = hit.Plane.IfNone(hit.Frame),
             Width = state.Appearance.Bind(static held => held.Repeat)
                 || Some(Quantities.From(hit.Object.Geometry.GetBoundingBox(accurate: false).Diagonal.Length, state.Units.Length)),
-        }.Aligned();
+        }).Aligned();
 
         IO<Unit> Show(Option<(MaterialTarget Target, MaterialPlacement Placement)> at) => state.Bring(bench => bench with { Pointed = at });
 
