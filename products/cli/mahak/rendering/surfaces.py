@@ -1,8 +1,10 @@
 """Surfaces under a window, formed at any place and pitch or held by maps: what they are at some texels, and what drawing finds of them."""
 
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from functools import cache, partial
 import math
 from pathlib import Path
+from typing import Final
 
 import msgspec
 import numpy
@@ -19,9 +21,14 @@ from rasm.records.transactions import unwrap
 from rasm.textures.geometry import MeshPlacement, MeshScene, MeshShape, Openness, Rain
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import MaterialMaps, OpenPBR, Window
-from rasm.textures.materials.programs import Atlas, Program, Raster, Supply, Tile
+from rasm.textures.materials.programs import Atlas, Program, Raster, RasterOptions, Supply, Tile
 from rasm.textures.materials.surfaces import SurfaceLibrary
 from rasm.textures.materials.texture_sets import TextureSet
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+FORMING: Final[RasterOptions] = {"pace": {"share": 1.0}}
+"""All of the processor, as Blender waits while a surface is formed."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -29,6 +36,7 @@ from rasm.textures.materials.texture_sets import TextureSet
 class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """A surface under a window, whatever holds it: the columns and rows of its texels and the meters they cover, past which a `tiled` one starts again.
 
+    - `body`, `back`: Object it was measured on, and what a shader reads over its far side
     - `plots`: Property each map of a study shows
     - `baked`: Properties named, or all a shader reads without a name, over some columns and rows
     - `coarse`: What a shader reads, at one texel a vertex of the body
@@ -39,7 +47,7 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     covered: tuple[float, float]
     tiled: bool = False
     body: Body | None = None
-    back: MaterialMaps | None = None
+    back: Callable[[], MaterialMaps] | None = None
     plots: Mapping[Channel, str]
     baked: Callable[[Box, Collection[str]], MaterialMaps]
     coarse: Callable[[], MaterialMaps]
@@ -56,11 +64,9 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Reads all of it at one texel a vertex, the meters those span, and the height of each vertex."""
         maps = self.coarse()
         if self.body is not None:
-            side = maps.extent[0]
-            span = self.covered[0] * side * math.ceil(self.shape[0] / CELLS) / self.shape[0]
-            samples = numpy.linspace(-0.5, self.covered[0] / span * side - 0.5, CELLS + 1)
-            heights = map_coordinates(maps.outermost[..., 0], numpy.meshgrid(samples, samples, indexing="ij"), order=1, mode="nearest")
-            return maps, ((0.0, span), (0.0, span)), heights
+            rows, columns = (numpy.linspace(-0.5, count - 0.5, CELLS + 1) for count in maps.extent)
+            heights = map_coordinates(numpy.broadcast_to(maps.outermost[..., 0], maps.extent), numpy.meshgrid(rows, columns, indexing="ij"), order=1, mode="nearest")
+            return maps, ((0.0, self.covered[0]), (0.0, self.covered[1])), heights
         wide, high = ((-0.5 * span / CELLS, span + 0.5 * span / CELLS) for span in self.covered)
         return maps, (wide, high), numpy.broadcast_to(maps.outermost[..., 0], (CELLS + 1, CELLS + 1))
 
@@ -77,10 +83,14 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [SURFACES]
 
 
-def wrapped(former: Program, window: windows.Window, up: tuple[float, float, float], /) -> tuple[Body, Raster, Raster]:
-    """Measures both faces of the same mesh. A single drainage crosses its charts and every part of the picture."""
-    across, first = window.across[0], window.frames[0]
-    body = solid(across, first.thickness or 0.2 * across)
+def wrapped(former: Program, window: windows.Window, up: tuple[float, float, float], /) -> tuple[Body, Callable[[int, int], Raster]]:
+    """Measures both faces of the mesh a window is laid on. A single drainage crosses its charts and every part of the picture.
+
+    Returns:
+        The body, and the surface over its front, 0, or its back, 1, by the texels of a side. Each reads what is known of the object at the spacing of its mesh.
+    """
+    across = window.across[0]
+    body = solid(across, window.frames[0].thickness)
     chart = body.charted("object", ((0.0, across), (0.0, across)), separate=True)
     library = former.library.native.files[0].with_name("rasm-meshes")
     (mesh,) = unwrap(MeshShape.of((UnwrappedMesh.of(body.mesh, chart),), library=library))
@@ -88,30 +98,28 @@ def wrapped(former: Program, window: windows.Window, up: tuple[float, float, flo
     rain, radii = unwrap(scene.drainage(Rain(up=up))), former.radii
     x, y = window.origin
 
-    def face(tile: int, size: int, /) -> Raster:
-        """Reads positions at every texel and the fields of the object at the spacing of its mesh."""
-        corner, cells = (float(tile), 0.0), min(CELLS, size)
-        measured = unwrap(mesh.atlas((cells, cells), corner=corner))
-        places = measured.texels(scene=scene)
+    @cache
+    def known(face: int, /) -> tuple[Supply, ...]:
+        places = unwrap(mesh.atlas((CELLS, CELLS), corner=(float(face), 0.0))).texels(scene=scene)
         sky, _ = unwrap(places.openness(Openness(toward=up)))
         water = unwrap(places.water(rain))
         wet = numpy.divide(water.arriving, water.unsheltered, out=numpy.zeros_like(water.arriving), where=water.unsheltered > 0.0)
-        bends = unwrap(places.curvature(radii)) if radii else ()
-        known = (
+        return (
             Supply(sky, ("sky", "visibility"), basis="object"),
             Supply(numpy.dstack((unwrap(places.facing(up=up))[..., :3], water.splash)), ("facing", "splash"), basis="object"),
             Supply(numpy.dstack((water.runoff, wet, sky[..., 3])), ("flow", "rain", "dustfall"), basis="object"),
-            *(Supply(plane, ("convexity",), radius, basis="object") for radius, plane in zip(radii, bends, strict=True)),
+            *(Supply(plane, ("convexity",), radius, basis="object") for radius, plane in zip(radii, unwrap(places.curvature(radii)), strict=True)),
         )
-        atlas = measured if size == cells else unwrap(mesh.atlas((size, size), corner=corner))
-        points, charts = numpy.empty((size, size, 4), numpy.float32), numpy.empty((size, size), numpy.uint32)
-        for part in Window.cut(atlas.shape, (CELLS, size)):
+
+    def raster(face: int, side: int, /) -> Raster:
+        atlas = unwrap(mesh.atlas((side, side), corner=(float(face), 0.0)))
+        points, charts = numpy.empty((side, side, 4), numpy.float32), numpy.empty((side, side), numpy.uint32)
+        for part in Window.cut(atlas.shape, (CELLS, side)):
             band = part.texels()
             points[band], _, charts[band] = unwrap(atlas.texels(msgspec.structs.astuple(part)).position_sites())
-        domain = Atlas(points, charts, atlas.pitch, given=known)
-        return unwrap(former.raster(domain, origin=(x + 0.5 * across, y + 0.5 * across)))
+        return unwrap(former.raster(Atlas(points, charts, atlas.pitch, given=known(face)), origin=(x + 0.5 * across, y + 0.5 * across), **FORMING))
 
-    return body, face(0, window.texels[0]), face(1, min(CELLS, window.texels[0]))
+    return body, raster
 
 
 def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surface:
@@ -122,14 +130,10 @@ def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surfa
     given = () if first.slope is None else (Supply(numpy.array([[up]], numpy.float32), ("facing",), basis="object"),)
 
     def raster(pitch: float, shape: tuple[int, int], right: float = 0.0, down: float = 0.0, /) -> Raster:
-        return unwrap(former.raster(Tile(shape, pitch=pitch, across="clamp", down="clamp", given=given), origin=(x + right, y + down)))
+        return unwrap(laid(Tile(shape, pitch=pitch, across="clamp", down="clamp", given=given), origin=(x + right, y + down)))
 
     def coarse() -> MaterialMaps:
         """Takes texels as wide as the narrower side of a cell, the middle of the first on the first vertex."""
-        if body is not None:
-            step = math.ceil(columns / CELLS)
-            side = columns // step
-            return faced(unwrap(whole.maps(shading, window=Window(0, 0, side * step, side * step), reduction=step)))
         pitch = min(window.across) / CELLS
         wide, high = (round(span / pitch) for span in window.across)
         return picked(faced(unwrap(raster(pitch, (high + 1, wide + 1), -0.5 * pitch, -0.5 * pitch).maps(shading))), (high, wide), 0.5)
@@ -144,20 +148,22 @@ def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surfa
         shifted = [xyz_to_oklab(color(window.pitch, 64, shift * window.pitch / 16.0) @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
         return {"drift": float(numpy.ptp(means, 0).max() / max(float(means.mean()), 1e-4)), "flicker": float(numpy.std(shifted, 0).mean())}
 
+    laid = partial(former.raster, **FORMING) if isinstance(former, Program) else former.raster
     match former, first.form:
         case Program(), Form.OBJECT:
-            body, whole, back = wrapped(former, window, up)
+            body, around = wrapped(former, window, up)
+            whole, rough, back = around(0, columns), lambda: faced(unwrap(around(0, CELLS).maps(shading))), lambda: faced(unwrap(around(1, CELLS).maps(shading)))
         case _:
-            body, whole, back = None, raster(window.pitch, (rows, columns)), None
+            body, whole, rough, back = None, raster(window.pitch, (rows, columns)), coarse, None
     shading = *OpenPBR.properties(whole.listing), "slope", "coat_slope", "color"
     return Surface(
         body=body,
-        back=None if back is None else faced(unwrap(back.maps(shading))),
+        back=back,
         shape=window.texels,
         covered=window.across,
         plots={Channel.COLOR: "color", Channel.ROUGHNESS: "joined_roughness", Channel.HEIGHT: "coat_height"},
         baked=lambda area, names: unwrap(whole.maps(names, window=windowed(area))) if names else faced(unwrap(whole.maps(shading, window=windowed(area)))),
-        coarse=coarse,
+        coarse=rough,
         found=lambda maps, limits: Report(faults=tuple(voids(maps, tuple(limits))), motion=moved() if first.moving and first.index in {None, 0} else {}),
     )
 
@@ -222,12 +228,14 @@ def coded(light: Plane, /) -> NDArray[numpy.uint8]:
 
 
 def voids(maps: MaterialMaps, limits: tuple[Mapping[str, Plane], ...], /) -> Iterator[str]:
-    """Names impossible readings and a surface that neither returns nor passes nor gives off any light."""
+    """Names impossible readings, numbers the library lost, and a surface that neither returns nor passes nor gives off any light."""
     ranges = {name: (numpy.min([held[name][0] for held in limits], 0), numpy.max([held[name][1] for held in limits], 0)) for name in limits[0]}
     for name, (lows, highs) in ranges.items():
         held, low, high = maps.listing.channels[name], float(lows.min()), float(highs.max())
         least, most = -math.inf if held.least is None else held.least, math.inf if held.most is None else held.most
-        if not (math.isfinite(low) and math.isfinite(high) and least - 1e-5 <= low <= high <= most + 1e-5):
+        if not (math.isfinite(low) and math.isfinite(high)):
+            yield f"{name} holds a number the library lost"
+        elif not least - 1e-5 <= low <= high <= most + 1e-5:
             yield f"{name} runs from {low:.4g} to {high:.4g}, outside {least:g} to {most:g}"
     least_color, most_color = ranges["color"]
     lobes = {"transmission_color", "subsurface_color", "specular_color", "coat_color", "fuzz_color", "emission_color"}

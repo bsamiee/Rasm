@@ -303,11 +303,10 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Reads what the document states at an edit place, including named and indexed members, `None` where it states nothing."""
         return stated(self.document, place)
 
-    def identity(self, /, *, files: Mapping[str, Path] = MappingProxyType({})) -> Outcome[ContentHash]:
-        """Hashes the design text, its images and the library. Images found elsewhere can be given by their stated paths in `files`."""
-        names = dict.fromkeys(image.path for image in self.images if image.path and image.path not in self.planes)
-        paths = (files.get(name, self.folder / name) for name in names)
-        return combined(self.library.native.identity, accumulated(map(file_hash, paths))).map(lambda library, pictures: content_hash(Design, self.text, library, *pictures))
+    def identity(self) -> Outcome[ContentHash]:
+        """Hashes what decides the texels of a bake: the text, the content of every image it names and the library that forms it."""
+        files = dict.fromkeys(self.folder / image.path for image in self.images if image.path and image.path not in self.planes)
+        return combined(self.library.native.identity, accumulated(map(file_hash, files))).map(lambda library, pictures: content_hash(Design, self.text, library, *pictures))
 
     # --- [EDITS]
 

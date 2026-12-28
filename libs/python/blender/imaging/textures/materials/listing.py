@@ -205,15 +205,13 @@ class Stage(Part, frozen=True, kw_only=True, eq=False, dict=True):
     """One process that forms or changes a surface, joins two, or gives a field.
 
     `surfaces` counts the surfaces it takes, or the earlier fields a field combines. `width` is the
-    meters across which a picture shows it, `lanes` the channels a field gives, and `neighbors`
-    whether it reads more than its own point.
+    meters across which a picture shows it, and `lanes` the channels a field gives.
     """
 
     surfaces: int
     role: Role
     width: float
     lanes: int = 1
-    neighbors: bool = False
 
     @override
     def document(self, preset: Preset | str = "", /) -> dict[str, object]:
@@ -366,7 +364,6 @@ class _Record(Described, frozen=True, kw_only=True):
     surfaces: int = 0
     width: float = 0.0
     lanes: int = 1
-    neighbors: bool = False
 
 
 class _Document(Shipped, frozen=True, kw_only=True):

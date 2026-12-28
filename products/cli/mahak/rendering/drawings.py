@@ -2,9 +2,10 @@
 
 from collections.abc import Iterable, Mapping
 import copy
+from functools import cache
 from itertools import chain, starmap
 from pathlib import Path
-from typing import override, Self
+from typing import Final, override, Self
 
 from expression import Ok
 import msgspec
@@ -12,13 +13,18 @@ import msgspec
 from rasm.mahak.subjects.sources import Provenance
 from rasm.mahak.views.frames import Factor, Frame
 from rasm.mahak.views.windows import Window
-from rasm.records.faults import completed, Outcome
+from rasm.records.faults import completed, keyed, Outcome
+from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.programs import Program
 from rasm.textures.materials.surfaces import SurfaceLibrary
 from rasm.textures.materials.texture_sets import Area, TextureSet
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+LIBRARY: Final = "materials"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -127,11 +133,30 @@ class Mapped(Drawing, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+@cache
+def packed(library: MaterialLibrary, /) -> Outcome[tuple[str, Mapping[str, Path]]]:
+    """Finds the files another machine opens a library by, each under the name `LIBRARY` gives it there.
+
+    The library of meshes, which measures an object, lies beside it or, where both were built, in a folder of its own name.
+
+    Returns:
+        What their content names all of them, and the files, or the fault of one that is missing.
+    """
+    binary, *shaders = library.native.files
+    base, meshes = binary.stem.removeprefix("lib"), "rasm-meshes"
+    measuring = next((folder for folder in (binary.parent, binary.parent.with_name(meshes)) if (folder / f"{meshes}.json").is_file()), binary.parent)
+    files = {
+        **{file.name.replace(base, LIBRARY): file for file in (binary, *shaders, binary.with_name(f"{base}.json"))},
+        **{name: measuring / name for name in (binary.name.replace(base, meshes), f"{meshes}.json")},
+    }
+    return keyed((name, file_hash(file)) for name, file in files.items()).map(lambda held: (content_hash(MaterialLibrary, held).hex(), files))
+
+
 def opened(folder: Path, /) -> Outcome[Program | SurfaceLibrary]:
     """Opens the design with the library that read it, or the surface a press built."""
     if (folder / "surface.so").is_file():
         return SurfaceLibrary.open(folder)
-    return MaterialLibrary.open(path=folder / "materials").bind(lambda library: Design.read(library, folder / "design.json")).bind(Design.program)
+    return MaterialLibrary.open(path=folder / LIBRARY).bind(lambda library: Design.read(library, folder / "design.json")).bind(Design.program)
 
 
 def jobs(drawing: Drawing, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:

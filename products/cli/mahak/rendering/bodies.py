@@ -142,8 +142,9 @@ def sheet(across: tuple[float, float], spans: tuple[float, float], around: float
     return Body(points=points, places=(read(x, spans[0]), read(y, spans[1])), depth=depth)
 
 
-def solid(across: float, depth: float, /) -> Body:
-    """Lays a window around a slab half as wide, over its rounded rim and down sides a break left uneven."""
+def solid(across: float, thickness: float | None, /) -> Body:
+    """Lays a window around a slab half as wide, a fifth as deep where nobody states its `thickness`, over its rounded rim and down sides a break left uneven."""
+    depth = thickness or 0.2 * across
     steps = numpy.linspace(0.0, across, CELLS + 1)
     plane = numpy.stack(numpy.meshgrid(steps - 0.5 * across, 0.5 * across - steps), -1)
     reach, half, radius = numpy.abs(plane).max(-1), 0.25 * across, min(0.02 * across, 0.5 * depth)

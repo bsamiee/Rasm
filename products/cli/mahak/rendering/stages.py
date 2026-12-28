@@ -45,6 +45,10 @@ def staged(name: str, /) -> bpy.types.Scene:
     A path of any kind can turn 256 times, as many as Cycles gives one below a skin. By default it stops one after 5 in a cloudy
     body or off matte walls, which leaves opal glass dark. Elsewhere paths end by their light long before that.
 
+    Its usual blur of a clear face behind a matte or cloudy place stays, as only through it does a lamp as small as the sun
+    light what lies behind glass. Its usual cut at ten whites stays too. A path that meets the sun by chance adds 45 whites to one
+    pixel in 50.
+
     Returns:
         The scene, its layer counting the samples of each pixel.
     """
@@ -62,8 +66,6 @@ def staged(name: str, /) -> bpy.types.Scene:
                 "cycles.adaptive_threshold": BOUND,
                 "cycles.adaptive_min_samples": CHECKED,
                 "cycles.use_denoising": False,
-                "cycles.sample_clamp_indirect": 0.0,
-                "cycles.blur_glossy": 0.0,
                 **{f"cycles.{kind}_bounces": 256 for kind in ("max", "diffuse", "glossy", "transmission", "volume", "transparent_max")},
             },
         )

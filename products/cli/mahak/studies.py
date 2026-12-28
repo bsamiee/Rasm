@@ -85,21 +85,21 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
         return RecordFile(path=home / "study.json", decoder=msgspec.json.Decoder(Study, dec_hook=lambda kind, text: kind(text)), encoder=lambda study: msgspec.json.encode(study, enc_hook=str))
 
     def over(self, held: "Study", /, *, called: bool) -> "Study":
-        """Lays what is typed over the study a folder holds, candidates in place of all of it, and judges in place of its own where they are typed or nobody `called` the study by its name."""
+        """Lays what is typed over the study a folder holds, candidates in place of all of it, and judges in place of its own where they are typed or nobody `called` the study by its name.
+
+        It goes on by the library it was drawn by until a source is typed. One a variable names stands in only where it has none.
+        """
 
         def laid[S: (Settings, Sources)](typed: S, own: S, /) -> S:
             plain = type(typed)()
             return replace(own, **{option.name: value for option in fields(typed) if (value := getattr(typed, option.name)) != getattr(plain, option.name)})
 
-        settings, sources = (self.settings, self.sources) if self.candidates else (laid(self.settings, held.settings), laid(self.sources, held.sources))
+        named = self.sources.source is not None and not isinstance(self.sources.source, Configured)
+        typed = self.sources if named or held.sources.source is None else replace(self.sources, source=held.sources.source)
+        earlier = replace(held.sources, revision="") if named else held.sources
+        settings, sources = (self.settings, typed) if self.candidates else (laid(self.settings, held.settings), laid(typed, earlier))
         judge = self.settings.judge if isinstance(self.settings.judge, Typed) or not called else held.settings.judge or self.settings.judge
-        explicit = self.sources.source is not None and not isinstance(self.sources.source, Configured)
-        materials = "" if explicit or self.candidates else held.materials
-        if materials:
-            sources = replace(sources, source=held.sources.source)
-        elif explicit:
-            sources = replace(sources, revision=self.sources.revision)
-        return Study(name=held.name, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judge,)), sources=sources, materials=materials)
+        return Study(name=held.name, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judge,)), sources=sources, materials="" if named else held.materials)
 
 
 class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):

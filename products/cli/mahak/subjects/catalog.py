@@ -16,7 +16,7 @@ from rasm.mahak.rendering.prints import Edition, Print
 from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture, captured, MANIFEST, pictured, pictures
-from rasm.mahak.subjects.designs import Entry, Material
+from rasm.mahak.subjects.designs import Entry, Material, STAGES
 from rasm.mahak.subjects.maps import mapped, SUPPLIED
 from rasm.mahak.subjects.sources import Lookup, Place, Provenance, spelled, Subject
 from rasm.records.faults import converted_value, Fault, Faults, named, Outcome, Reason
@@ -31,9 +31,6 @@ from rasm.textures.materials.library import MaterialLibrary
 LIST: Final = "comparisons.json"
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-type _Row = dict[str, object]
 
 
 class Catalog(Lookup, frozen=True, kw_only=True):
@@ -58,11 +55,12 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         match self.found(name):
             case Ok(path):
                 return self.read(Place.of(path, said.removeprefix("#")))
-            case Error((Fault(reason=Reason.ABSENT),)) if re.fullmatch(r"[\w-]+(?:/[\w-]+)?(?:\s*\+\s*[\w-]+(?:/[\w-]+)?)*", name):
-                stages = tuple(_stage(part.strip()) for part in name.split("+"))
-                return (self.entered({"formed": stages}, name, Place(path=self.folder, word=word, said=said.removeprefix("#"))),)
-            case Error((Fault(reason=Reason.ABSENT, cause=None) as lost,)) if not self.library and not Path(name).suffix:
-                return (Error((copy.replace(lost, cause="A title needs the --library that holds it"),)),)
+            case Error((Fault(reason=Reason.ABSENT) as lost,)):
+                hinted = copy.replace(lost, cause=lost.cause or (None if self.library or Path(name).suffix else "A title needs the --library that holds it"))
+                if re.fullmatch(r"[\w-]+(?:/[\w-]+)?(?:\s*\+\s*[\w-]+(?:/[\w-]+)?)*", name) is None:
+                    return (Error((hinted,)),)
+                laid = self.entered({"formed": tuple(map(_stage, name.split("+")))}, name, Place(path=self.folder, word=word, said=said.removeprefix("#")))
+                return (laid.map_error(lambda refused: (hinted, *refused)),)
             case Error() as refused:
                 return (refused,)
 
@@ -100,18 +98,18 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         path, near = place.path, copy.replace(self, folder=place.path.parent)
         title, (chosen, _, said) = path.parent.name if path.name in {LIST, MANIFEST} else path.stem, place.said.partition("#")
 
-        def decoded(raw: bytes, /) -> Outcome[tuple[_Row, ...] | _Row]:
+        def decoded(raw: bytes, /) -> Outcome[tuple[dict[str, object], ...] | dict[str, object]]:
             if raw.lstrip()[:1] not in {b"{", b"["}:
                 return Error(Fault.of(Reason.UNREADABLE, path, f"Nothing here reads {path.suffix or 'such a file'}. Export a picture as TIFF, PNG or JPEG"))
-            return catch(msgspec.json.Decoder(tuple[_Row, ...] | _Row).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, path))
+            return catch(msgspec.json.Decoder(tuple[dict[str, object], ...] | dict[str, object]).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, path))
 
-        def only(name: str, rows: tuple[_Row, ...], /) -> Outcome[Subject]:
+        def only(name: str, rows: tuple[dict[str, object], ...], /) -> Outcome[Subject]:
             if len(rows) != 1:
                 return Error(Fault.of(Reason.INVALID, path, f"{len(rows)} rows are named {name}"))
             called = copy.replace(place, word=f"{spelled(path)}#{place.said or name}", said=said)
             return near.entered(rows[0], f"{title}/{name}", called, title).map_error(partial(owned, f"{title}/{name}"))
 
-        def read(held: tuple[_Row, ...] | _Row, /) -> tuple[Outcome[Subject], ...]:
+        def read(held: tuple[dict[str, object], ...] | dict[str, object], /) -> tuple[Outcome[Subject], ...]:
             match held:
                 case dict():
                     return (near.entered(held, str(held.get("name") or title), place),)
@@ -124,35 +122,36 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         return content.bind(decoded).map(read).default_with(lambda faults: (Error(faults),))
 
     def entered(self, row: Mapping[str, object], name: str, place: Place, family: str = "", /) -> Outcome[Subject]:
-        """Reads a row, leaving the design to its library."""
-        stated = {key: value for key, value in row.items() if key in Entry.__struct_fields__}
-        document = {key: value for key, value in row.items() if key not in stated}
+        """Reads a row. What it states beside the fields of an entry is a design, which a press or the material library reads."""
+        own = {key: value for key, value in row.items() if key in Entry.__struct_fields__}
+        design = {key: value for key, value in row.items() if key not in own}
+        formed = not design.keys().isdisjoint(STAGES)
+        if design and not formed:
+            return Error(Fault.of(Reason.OUTSIDE, name, ", ".join(design), member=f"{', '.join((*Entry.__struct_fields__, *STAGES))} or what else a design holds"))
 
         def read(entry: Entry, /) -> Outcome[Subject]:
             near = copy.replace(self, medium=entry.medium or self.medium, width=entry.width or self.width, provenance=layered(self.provenance, entry.provenance))
             variant = place.said
-            match entry, document:
-                case Entry(candidate=""), {} if not document and (entry.captures or not family):
+            match entry:
+                case Entry(candidate="", captures=()) if formed and near.provenance != Provenance():
+                    return Error(Fault.of(Reason.OUTSIDE, name, "a `provenance`, which Mahak states itself once it draws them", member="the stages of a design alone"))
+                case Entry(candidate="", captures=()) if formed:
+                    found = self.designed({**design, **({"source": entry.source} if entry.source else {})}, place)
+                case Entry(candidate="") if not formed and (entry.captures or not family):
                     called = copy.replace(near, provenance=layered(near.provenance, Provenance(specimen=entry.name)))
                     found, variant = captured(called, place, entry.captures or (Capture(),)), ""
-                case Entry(candidate="", captures=()), _ if document:
-                    if near.provenance != Provenance():
-                        return Error(Fault.of(Reason.OUTSIDE, name, "a `provenance`, which Mahak states itself once it draws them", member="the stages of a design alone"))
-                    given = {**document, **({"source": entry.source} if entry.source else {})}
-                    found = self.designed(given, place)
-                case Entry(captures=()), _ if entry.candidate and not document:
+                case Entry(captures=()) if entry.candidate and not formed:
                     found = near.subject("#".join(filter(None, (entry.candidate, variant))))
                 case _:
                     return Error(Fault.of(Reason.UNMET, name, member="either a candidate, captures or the stages of a design"))
-            title = "-".join(filter(None, (name, variant)))
-            families = frozenset(filter(None, (family,)))
+            title, families = "-".join(filter(None, (name, variant))), frozenset(filter(None, (family,)))
             return found.map(lambda held: layered(Subject(name=title, word=place.word, source=held.source, folder=self.folder if entry.reference else held.folder, families=families), entry, held))
 
-        return converted_value(Entry, name, stated).bind(read)
+        return converted_value(Entry, name, own).bind(read)
 
     def designed(self, document: Mapping[str, object], place: Place, /) -> Outcome[Subject]:
         """Sends a press its edition and all other designs to the material library."""
-        stages = (stage for key in ("formed", "weathered") if isinstance(rows := document.get(key), (list, tuple)) for stage in rows)
+        stages = (stage for key in STAGES if isinstance(rows := document.get(key), (list, tuple)) for stage in rows)
         if any(isinstance(stage, Mapping) and stage.get("stage") == "print" for stage in stages):
             edition = converted_value(Edition, place.word, document)
             chosen = edition.bind(lambda held: held.sheet(place.said)) if place.said else edition
@@ -161,16 +160,18 @@ class Catalog(Lookup, frozen=True, kw_only=True):
 
     def material(self, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:
         """Reads and selects a design by the same library that forms it."""
+        chosen = {"variant": place.said} if place.said else {}
+        written = document.name if isinstance(document, Path) else msgspec.json.encode({**document, **chosen}).decode()
         design = self.materials().bind(lambda library: Design.read(library, document, folder=self.folder))
-        chosen = design.bind(lambda held: held.edited({"": Variant(place.said)})) if place.said else design
-        return chosen.map(lambda held: Subject(word=place.word, source=Material(held, self), medium=Medium.MATERIAL))
+        held = design.bind(lambda design: design.edited({"": Variant(place.said)})) if chosen else design
+        return held.map(lambda design: Subject(word=place.word, source=Material(design, written, self), medium=Medium.MATERIAL))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _stage(word: str, /) -> Mapping[str, str]:
-    name, _, preset = word.partition("/")
+    name, _, preset = word.strip().partition("/")
     if preset:
         return {"stage": name if name.startswith("material_") else f"material_{name}", "base": preset}
     return {"stage": name} if name.startswith("material_") else {"chain": name}

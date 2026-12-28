@@ -27,6 +27,8 @@ from rasm.records.hashes import content_hash, file_hash
 # --- [VALUES] ---------------------------------------------------------------------------
 
 HOSTS: Final = tuple(map(Path(__file__).with_name, ("print.cpp", "print.metal")))
+PROOF: Final = "imaging_print_proof"
+"""Native record of a sheet, whose presets the listing states as constants that open with its name."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -123,7 +125,7 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
 
 
 class Sheet(msgspec.Struct, frozen=True, kw_only=True):
-    """A printed sheet: a look of `imaging_print_proof`, its size in meters, its number in the edition, and the places in a design, counted from 1, of the sheet it lies on and of the print on its back."""
+    """A printed sheet: its look, its size in meters, its number in the edition, and the places in a design, counted from 1, of the sheet it lies on and of the print on its back."""
 
     look: Mapping[str, object]
     pictures: tuple[Picture, ...]
@@ -137,7 +139,7 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
         size, place = self.pictures[0].placed(planes[0], self.size) if self.pictures else (self.size, (0.0, 0.0))
         pictures = ", ".join(f'{{imaging_print_role_{picture.role}, "{picture.role}{at}", {plane.shape[1]}, {plane.shape[0]}}}' for picture, plane in zip(self.pictures, planes, strict=True))
         placed = f".size = {{{size[0]}F, {size[1]}F}}, .place = {{{place[0]}F, {place[1]}F}}, .impression = {self.impression}, .beneath = {self.beneath}, .back = {self.back}"
-        return f"{{.proof = &print_proof_sheet{at}, .pictures = {{{pictures}}}, {placed}}}"
+        return f"{{.proof = &{PROOF}_sheet{at}, .pictures = {{{pictures}}}, {placed}}}"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -155,7 +157,7 @@ def printed(design: Print, source: Shaders, subject: str, /) -> Outcome[Drawing]
         with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
             header, out = Path(scratch, "design.h"), Path(scratch, "looks.h")
             header.write_bytes(b'#include "graphics/imaging/print/proof.h"\n')
-            header.with_suffix(".json").write_bytes(msgspec.json.encode({"imaging_print_proof": {f"sheet{at}": sheet.look for at, sheet in enumerate(held)}}))
+            header.with_suffix(".json").write_bytes(msgspec.json.encode({PROOF: {f"sheet{at}": sheet.look for at, sheet in enumerate(held)}}))
             return source.listed(out, header).map(lambda _: re.sub(r"^#(?:pragma|include) .*\n", "", out.read_text(encoding="utf-8"), flags=re.MULTILINE))
 
     def given(picture: Picture, /) -> Outcome[tuple[str, NDArray[numpy.float16]]]:

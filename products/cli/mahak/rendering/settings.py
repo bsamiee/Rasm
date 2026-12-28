@@ -1,6 +1,6 @@
 """The options every command that draws shares: what is drawn, where designs and references are looked up, and which machines draw them."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 import functools
@@ -13,6 +13,7 @@ from cyclopts import Group, Parameter
 from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
 from expression import Error, Ok
 
+from rasm.mahak.rendering.drawings import LIBRARY, packed
 from rasm.mahak.rendering.shaders import Shaders, shaders
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.media import Medium
@@ -22,7 +23,6 @@ from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, copy_files
-from rasm.records.hashes import ContentHash
 from rasm.textures.materials.library import MaterialLibrary
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -115,38 +115,26 @@ class Sources:
 
         @once
         def library() -> Outcome[MaterialLibrary]:
-            folder = cache / "materials"
+            """Opens the library a study was drawn by, else the one named or installed, and keeps it by its content, so a later build at its place changes no study."""
+            home, build = cache / "materials", "`nx run-many -t build -p rasm-materials rasm-meshes -c release` makes one, and --source takes its path"
             if self.revision:
-                cause = "A Git revision applies to print source alone. A built library is identified by its content"
-                return Error(Fault.of(Reason.INVALID, "--revision", f"{cause}. Build with `nx build rasm-materials -c release` and give --source the path of the library"))
+                return Error(Fault.of(Reason.OUTSIDE, "--revision", f"a material, whose library is known by its content. {build}", member="the source of a press alone"))
+            if materials and (home / materials).is_dir():
+                return MaterialLibrary.open(path=home / materials / LIBRARY)
 
-            if materials:
-                return MaterialLibrary.open(path=folder / materials / "materials")
-
-            def kept(library: MaterialLibrary, /) -> Outcome[MaterialLibrary]:
-                files = library.native.files
-                binary = files[0]
-                base = binary.stem.removeprefix("lib")
-                meshes = "rasm-meshes"
-                beside = (binary.parent, binary.parent.parent / meshes)
-                paths = (*files, binary.with_name(f"{base}.json"))
-                names = {file.name.replace(base, "materials"): file for file in paths}
-                other = (binary.name.replace(base, meshes), f"{meshes}.json")
-                names.update(next(({name: directory / name for name in other} for directory in beside if (directory / other[0]).is_file()), {}))
-
-                def saved(identity: ContentHash, /) -> Outcome[MaterialLibrary]:
-                    revision = identity.hex()
-                    home = folder / revision
-                    stored = Ok(home) if home.is_dir() else atomic_write(home, lambda stage: copy_files((file, stage / name) for name, file in names.items()))
-                    return stored.bind(lambda path: MaterialLibrary.open(path=path / "materials")).bind(lambda opened: remember(revision).map(lambda _: opened))
-
-                return library.native.identity.bind(saved)
+            def kept(held: tuple[str, Mapping[str, Path]], /) -> Outcome[MaterialLibrary]:
+                (own, files), target = held, home / held[0]
+                if materials not in {"", own}:
+                    return Error(Fault.of(Reason.ABSENT, home, f"This study was drawn by it. --source with {own} draws it anew", member=f"material library {materials}"))
+                stored = Ok(target) if target.is_dir() else atomic_write(target, lambda stage: copy_files((file, stage / name) for name, file in files.items()), overwrite=False)
+                found = stored.or_else_with(lambda faults: Ok(target) if target.is_dir() else Error(faults)).bind(lambda path: MaterialLibrary.open(path=path / LIBRARY))
+                return found.bind(lambda library: remember(own).map(lambda _: library))
 
             if source is None or root:
-                return MaterialLibrary.open().bind(kept)
-            path = source.with_suffix("") if source.suffix in {".so", ".dylib", ".dll", ".json"} else source
-            base = path.with_name(path.name.removeprefix("lib")) if source.suffix in {".so", ".dylib"} else path
-            return MaterialLibrary.open(path=base).bind(kept)
+                installed = MaterialLibrary.open().map_error(lambda faults: Fault.of(Reason.UNMET, "a material", f"{faults[0].message}. {build}", member="a built material library"))
+                return installed.bind(packed).bind(kept)
+            path = source.with_suffix("") if source.suffix in {".so", ".dylib", ".dll", ".json", ".metallib"} else source
+            return MaterialLibrary.open(path=path.with_name(path.name.removeprefix("lib"))).bind(packed).bind(kept)
 
         with ExitStack() as scope:
 

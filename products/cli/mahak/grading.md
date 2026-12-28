@@ -401,7 +401,7 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 [WORDS]: Each word names one thing. Several candidates are several words.
 - Still, clip, GIF or animated PNG and WebP, folder with the pictures or the maps of one thing, capture manifest, or title in a `--library`
 - Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `stone#granite` for one row. A row holds a `candidate`, a design by its stages, or what a [manifest](#062-manifests) states
-- Materials by name, stage and preset (`material_weave/denim`), design JSON or a weaving draft in WIF. The texture package includes the library. Use `--source` with a built library to choose another
+- Materials by name, stage and preset (`material_weave/denim`), design JSON or a weaving draft in WIF. An installed texture package has the library. A checkout builds it by `nx run-many -t build -p rasm-materials rasm-meshes -c release`, and `--source` takes its path
 - Prints by design JSON take the include root at `--source` and an optional Git `--revision`. Blender draws materials and prints here or on machines `--worker` reaches
 - Print designs with `variants` are drawn once for each, `{"variants": {"Dürer": {"edits": {"formed.0.file": "durer.tif"}}}}`. Each sheet is a specimen of its own, and photographs of several sheets are shared out among them in order, the first sheet beside the first real one. `prints.json#Dürer` takes one variant of any design
 
@@ -467,7 +467,8 @@ stone-1/
 - Comparisons are known by their pictures, by what is stated of them and by their settings. Paths and names play no part, so answers hold wherever the pictures lie. A name counts where the same one stands on both sides or on several pieces, as it decides what stands beside what
 - Where the photographs or the native library are missing, a study goes on from the pictures it holds. A judge's closer look needs the originals
 - Paths below the home folder are kept from there, so a list at the same place on both machines needs no second typing
-- Studies keep the material library and its listing in the cache by content hash. A study reuses its pictures and answers while its library, design, pictures and their stated conditions stay the same. A new `--source` selects another build
+- A study keeps the material library it was drawn by in the cache folder and goes on by it, whatever is built later. A typed `--source` takes its place, and `MAHAK_SOURCE` only where a study has none. Pictures and answers hold while the library, the design, its pictures and the stated conditions stay the same
+- Once the cache folder was cleaned, a study needs `--source` with the same library to draw more, or another to be drawn anew
 - Drawn views and developed photographs lie in the cache folder. Cleaning it costs drawing time and no answer
 - Grades are added to `grades.jsonl` in the state folder, or to the file of `--record`, and to the one in the study. Judge scales are read from all of them
 
@@ -525,7 +526,7 @@ Source files already use the intended display transform. Straight alpha is shown
 }
 ```
 
-Use `photograph` for a direct specimen capture, `scan` for a digitized surface, film, tape, sheet or screen, `render` for a picture out of Rhino, Blender or an app, `gpu` for native Metal output, and `exchange` for a reopened file. A photograph or a scan states its `producer`, a render its `renderer`, and the last two also their `revision`. Include the physical specimen or object, source revision, renderer, relevant design and output transform so the record can identify what was assessed. For a scan set read as maps, Mahak records the Cycles presentation separately from its source. Materials record the library hash, design and identity of the design with its pictures. The drawing machine forms the full design, including fields and weathering, before Cycles draws it.
+Use `photograph` for a direct specimen capture, `scan` for a digitized surface, film, tape, sheet or screen, `render` for a picture out of Rhino, Blender or an app, `gpu` for native Metal output, and `exchange` for a reopened file. A photograph or a scan states its `producer`, a render its `renderer`, and the last two also their `revision`. Include the physical specimen or object, source revision, renderer, relevant design and output transform so the record can identify what was assessed. For a scan set read as maps, Mahak records the Cycles presentation separately from its source. Materials record the content of their library, the design as its author wrote it and the identity of all they are formed from. The drawing machine forms the full design, including fields and weathering, before Cycles draws it.
 
 ### [06.3]-[BLIND]
 

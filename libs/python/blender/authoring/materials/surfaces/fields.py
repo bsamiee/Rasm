@@ -14,6 +14,7 @@ from expression import Error, Ok
 from mathutils import Color
 import msgspec
 import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.image_data.settings import ImageSettings
@@ -31,7 +32,7 @@ from rasm.records.files import remove_file
 from rasm.records.hashes import content_hash
 from rasm.records.names import label
 from rasm.records.progress import portion
-from rasm.textures.materials.listing import Listing, Plane
+from rasm.textures.materials.listing import Listing, Plane, Preset
 from rasm.textures.materials.maps import beside, COVERAGE, extremes, in_bands, MaterialFile, MaterialMaps, widest, Window
 from rasm.textures.materials.mixtures import Mixture, Part
 
@@ -318,6 +319,69 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         return placed | (signals[0] if len(signals) == 1 else _joined(_layered(mix_shader, factors, plain), factors, fields, signals, meters_per_unit)) | placed
 
 
+class Medium(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """What light crosses inside a solid, one matter throughout.
+
+    A renderer finds its way through a medium that differs from place to place by chance, which takes a tinted pane
+    thousands of samples. What a place takes beyond the rest is left to the faces, where it lies as light crosses the
+    body straight. It absorbs and scatters per meter and band.
+
+    - `depth`: Meters from face to face, 0 for a thin wall and for a body without a far side
+    - `dispersion`: Reciprocal of its Abbe number
+    """
+
+    depth: float
+    absorbed: tuple[float, float, float]
+    scattered: tuple[float, float, float]
+    anisotropy: float
+    dispersion: float
+
+    @classmethod
+    def of(cls, maps: MaterialMaps, depth: float | None = None, /) -> Self:
+        """Reads it from the texels that pass at least half as much light as the clearest, as deep as those say where no depth is stated.
+
+        It takes as little as 2 in 100 of them, so a seed or a speck decides nothing, or as much as most do where no far side ends it.
+        """
+        passed = maps["transmission_color"][..., 3:]
+        clear = (passed > 0.0) & (passed >= 0.5 * passed.max())
+        if not clear.any():
+            return cls(depth=depth or 0.0, absorbed=(0.0, 0.0, 0.0), scattered=(0.0, 0.0, 0.0), anisotropy=0.0, dispersion=0.0)
+
+        def among(plane: Plane, /) -> Plane:
+            held, seen = numpy.broadcast_arrays(plane, clear)
+            return held[seen[..., 0]]
+
+        body, *lost = map(among, _crossed(maps))
+        thick, forward, spread = (float(numpy.median(among(maps[name]))) for name in ("thickness", "transmission_scatter_anisotropy", "dispersion"))
+        across = depth or thick * float(body.any())
+        (red, green, blue), (warm, middle, cold) = (numpy.quantile(plane, share, axis=0).tolist() for plane, share in zip(lost, (0.02 if across else 0.5, 0.5), strict=True))
+        return cls(depth=across, absorbed=(red, green, blue), scattered=(warm, middle, cold), anisotropy=forward, dispersion=spread)
+
+    def face(self, maps: MaterialMaps, /) -> MaterialMaps:
+        """Leaves to one of two faces half the color its places take beyond the medium over its depth, and to a thin wall its tint."""
+        (body, taken, _), color, none = _crossed(maps), maps["transmission_color"], numpy.zeros((1, 1, 3), numpy.float32)
+        beyond = numpy.exp(0.5 * self.depth * numpy.minimum(numpy.asarray(self.absorbed, numpy.float32) - taken, 0.0))
+        held = {
+            "transmission_color": beside(numpy.where(body, beyond, color[..., :3]).astype(numpy.float32), color[..., 3:]),
+            "transmission_depth": none[..., :1],
+            "scattering": none,
+            "dispersion": numpy.full((1, 1, 1), self.dispersion, numpy.float32),
+        }
+        return msgspec.structs.replace(maps, values={**maps.values, **held}, limits={name: limit for name, limit in maps.limits.items() if name not in held})
+
+    def shader(self, meters_per_unit: float = 1.0, /) -> Expr | None:
+        """Builds the volume behind the faces, `None` where light crosses it unchanged."""
+        absorbed, scattered = (numpy.asarray([[bands]], numpy.float32) for bands in (self.absorbed, self.scattered))
+        if not (lost := absorbed + scattered).any():
+            return None
+        across = self.depth or 1.0 / float(lost.max())
+        passed = numpy.clip(_converted(numpy.exp(-lost * across)), numpy.finfo(numpy.float32).tiny, 1.0)
+        taken = -numpy.log(passed) / across
+        turned = numpy.minimum(_converted(scattered), taken)
+        rates = {name: tuple((plane[0, 0] * meters_per_unit).tolist()) for name, plane in (("Absorption Coefficients", taken - turned), ("Scatter Coefficients", turned))}
+        return Expr.of(bpy.types.ShaderNodeVolumeCoefficients, inputs={**rates, "Anisotropy": self.anisotropy}, socket_type=bpy.types.NodeSocketShader)
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [SHADING]
@@ -458,41 +522,49 @@ class _Spectrum(msgspec.Struct, frozen=True):
 
 
 def _measured(maps: MaterialMaps, /) -> dict[str, Plane]:
-    """Uses a listed metal's index where its head-on reflection and edge tint remain intact.
+    """Uses a listed metal's index where nothing but a film lies on it, as the color of a film turns on the phase the metal sends back.
 
-    A coat, a colored haze, a glow or a mix of metals needs the full OpenPBR closure. A film can lie directly
-    on the measured conductor, and shares its normal and both highlights. Each band keeps the extinction measured
-    there, as far as the listed color allows it, and takes the index that returns that color, which light of every
-    wavelength makes. Three wavelengths alone show gold paler than the same gold beside it under a lacquer.
+    A coat, a colored haze or a glow needs the full OpenPBR closure. Each band keeps the extinction measured there,
+    as far as the listed color allows it, and takes the index that returns that color, which light of every
+    wavelength makes. Three wavelengths alone show gold paler than the same gold beside it under a lacquer. An
+    oxide veils its metal a little and lowers its share, so under a film a color within a twentieth is that metal's.
+    Each texel decides by itself, so windows of one surface agree.
 
     Returns:
-        One index and extinction in three bands and the area they cover, or nothing for an unmatched finish.
+        Index and extinction in three bands, the share of the surface they cover and the metal left beside it, or nothing without a listed metal.
     """
     metal, edge = maps["conductor"], maps["edge_tint"]
-    part = maps.listing.parts.get("shading_conductor")
-    if part is None or not (metal[..., 3] == 1.0).any():
+    part = next((part for part in maps.listing.records if {"reflectance", "edge"} <= {control.path for control in part.controls}), None)
+    covers = (maps[name][..., 3:] == 0.0 for name in ("coat_color", "fuzz_color", "emission_color"))
+    exposed = reduce(numpy.logical_and, covers, (metal[..., 3:] > 0.0) & (maps["conductor_weight"] == 1.0) & (numpy.ptp(maps["haze"][..., :3], axis=-1, keepdims=True) == 0.0))
+    if part is None or not exposed.any():
         return {}
-    plain = (maps["conductor_weight"][..., 0] == 1.0) & reduce(numpy.logical_and, (maps[name][..., 3] == 0.0 for name in ("coat_color", "fuzz_color", "emission_color")))
-    bare = plain & (metal[..., 3] == 1.0) & (numpy.ptp(maps["haze"][..., :3], axis=-1) == 0.0)
-    if not bare.any():
+    least, most = extremes(edge)
+    within = numpy.where(maps["thin_film_weight"] > 0.0, 0.05, _HALF)
+
+    def stated(preset: Preset, name: str, /) -> Plane:
+        return numpy.array([[preset.values[name]]], numpy.float32)
+
+    def matched(preset: Preset, /) -> NDArray[numpy.bool]:
+        tinted, colored = (numpy.abs(plane - stated(preset, name)).max(axis=-1, keepdims=True) for plane, name in ((edge, "edge"), (metal[..., :3], "reflectance")))
+        return numpy.asarray(exposed & (tinted <= _HALF) & (colored <= within), numpy.bool)
+
+    def bands(preset: Preset, /) -> tuple[Plane, Plane]:
+        record, returned = part.document(preset), numpy.minimum(_converted(stated(preset, "reflectance")), 1.0 - 2.0**-20)
+        index, measured = (msgspec.convert(record[name], _Spectrum).bands for name in ("index", "extinction"))
+        middle = (1.0 + returned) / (1.0 - returned)
+        extinction = numpy.minimum(measured, numpy.sqrt(middle**2 - 1.0))
+        far = middle + numpy.sqrt(numpy.maximum(middle**2 - 1.0 - extinction**2, 0.0))
+        return numpy.where(index < middle, (1.0 + extinction**2) / far, far), extinction
+
+    listed = (preset for preset in part.settings if (least - _HALF <= stated(preset, "edge")).all() and (stated(preset, "edge") <= most + _HALF).all())
+    found = tuple((under, *bands(preset)) for preset in listed if (under := matched(preset)).any())
+    if not found:
         return {}
-
-    def span(plane: Plane, /) -> Plane:
-        held, exposed = numpy.broadcast_arrays(plane, bare[..., None])
-        return numpy.stack((held.min((0, 1), where=exposed, initial=numpy.inf), held.max((0, 1), where=exposed, initial=-numpy.inf)))
-
-    face, rim = span(metal[..., :3]), span(edge)
-    for preset in part.settings:
-        color, tint = (numpy.asarray([[preset.values[name]]], numpy.float32) for name in ("reflectance", "edge"))
-        if numpy.allclose(face, color, rtol=_HALF) and numpy.allclose(rim, tint, rtol=_HALF):
-            record, returned = part.document(preset), numpy.minimum(_converted(color), 1.0 - 2.0**-20)
-            index, measured = (msgspec.convert(record[name], _Spectrum).bands for name in ("index", "extinction"))
-            middle = (1.0 + returned) / (1.0 - returned)
-            extinction = numpy.minimum(measured, numpy.sqrt(middle**2 - 1.0))
-            far = middle + numpy.sqrt(numpy.maximum(middle**2 - 1.0 - extinction**2, 0.0))
-            near = (1.0 + extinction**2) / far
-            return {"conductor_ior": numpy.where(index < middle, near, far), "conductor_extinction": extinction, "conductor_share": bare[..., None].astype(numpy.float32)}
-    return {}
+    covered = reduce(numpy.logical_or, (under for under, *_ in found))
+    index, extinction = (reduce(lambda held, row, lane=lane: numpy.where(row[0], row[lane], held), found[1:], found[0][lane]) for lane in (1, 2))
+    share, rest = (numpy.where(held, metal[..., 3:], 0.0).astype(numpy.float32) for held in (covered, ~covered))
+    return {"conductor_ior": index, "conductor_extinction": extinction, "conductor_share": share, "base_metalness": rest}
 
 
 def _converted(color: Plane, /) -> Plane:
@@ -528,51 +600,18 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]
     }
 
 
-def interior(maps: MaterialMaps, coordinates: Input, /, *, meters_per_unit: float = 1.0, extension: Literal["REPEAT", "EXTEND", "CLIP", "MIRROR"] = "EXTEND") -> tuple[MaterialMaps, Expr | None]:
-    """Separates the medium of a solid from its interfaces, leaving a thin wall its surface tint.
-
-    `coordinates` locate a point inside the body on its maps without a surface UV. Pass `None` on
-    another face or a detail layer around the same medium. The whole shell takes one material.
-
-    Returns:
-        Maps for the surface and the volume shader, absent where the medium neither absorbs nor scatters.
-    """
-    color, depth = maps["transmission_color"], maps["transmission_depth"]
-    if not depth.any() or not color[..., 3].any():
-        return maps, None
-    bulk = (depth > 0.0) & (maps["geometry_thin_walled"] < 0.5)
-    tint = beside(numpy.where(bulk, 1.0, color[..., :3]), color[..., 3:])
-    clear = {"transmission_color": tint, "transmission_depth": numpy.zeros((1, 1, 1), numpy.float32), "scattering": numpy.zeros((1, 1, 3), numpy.float32)}
-    face = msgspec.structs.replace(maps, values={**maps.values, **clear}, limits={key: held for key, held in maps.limits.items() if key not in clear})
-    if coordinates is None or not bulk.any():
-        return face, None
-    tiny = numpy.finfo(numpy.float32).tiny
-    passed, rate = numpy.clip(color[..., :3], tiny, 1.0), numpy.where(bulk, meters_per_unit, 0.0).astype(numpy.float32) / numpy.maximum(depth, tiny)
-    loss = -numpy.log(numpy.clip(_converted(passed), tiny, 1.0)) * rate
-    if not loss.any():
-        return face, None
-
-    def sample(name: str, plane: Plane, /) -> Input:
-        least, most = extremes(plane)
-        if numpy.array_equal(least, most):
-            return float(least[0]) if least.size == 1 else tuple(least.tolist())
-        image = image_texture(ImagePlane(name, (plane,)), coordinates, members={"extension": extension})
-        return image["Red"] if least.size == 1 else image
-
-    scatter = numpy.minimum(_converted(-numpy.log(passed) * maps["scattering"]) * rate, loss)
-    rates = {
-        "Absorption Coefficients": sample("Absorption", loss - scatter),
-        "Scatter Coefficients": sample("Scattering", scatter),
-        "Anisotropy": sample("Anisotropy", maps["transmission_scatter_anisotropy"]),
-    }
-    return face, Expr.of(bpy.types.ShaderNodeVolumeCoefficients, inputs=rates, socket_type=bpy.types.NodeSocketShader)
+def _crossed(maps: MaterialMaps, /) -> tuple[NDArray[numpy.bool], Plane, Plane]:
+    """Tells which texels have a body to cross, which a thin wall has not, and what it absorbs and scatters per meter and band."""
+    depth, tiny = maps["transmission_depth"] * (maps["geometry_thin_walled"] < 0.5), numpy.finfo(numpy.float32).tiny
+    lost = numpy.where(depth > 0.0, -numpy.log(numpy.clip(maps["transmission_color"][..., :3], tiny, 1.0)) / numpy.maximum(depth, tiny), 0.0)
+    return depth > 0.0, lost * (1.0 - maps["scattering"]), lost * maps["scattering"]
 
 
 def _clouded(maps: MaterialMaps, terms: Mapping[str, Plane], /) -> dict[str, Plane]:
     """Takes the light that a clear body turns around inside from the share that passes through, where it differs over the surface.
 
-    A UV map locates no point inside a body. Without separate coordinates for the `interior`, only uniform
-    coefficients carry through the whole volume.
+    Cycles and EEVEE read no UV map inside a body, so its whole inside has the color and the cloud of one texel.
+    What is the same everywhere is left to them.
 
     Returns:
         The share of clear body that lets light straight through, nothing where it stays as stated.
@@ -778,4 +817,4 @@ def _joined(shader: Expr, factors: tuple[Input[float], ...], fields: tuple[Surfa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SurfaceFields", "interior"]
+__all__ = ["Medium", "SurfaceFields"]

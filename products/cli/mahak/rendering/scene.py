@@ -22,7 +22,7 @@ from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
 from rasm.mahak.rendering.surfaces import coded, formed, plotted, scanned, Surface
 from rasm.mahak.views.shots import Form
 from rasm.mahak.views.windows import Window
-from rasm.materials.surfaces.fields import interior, SurfaceFields
+from rasm.materials.surfaces.fields import Medium, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.expressions import values
 from rasm.nodes.expressions.values import Expr
@@ -43,17 +43,14 @@ RULING: Final = 0.01
 # --- [BODIES]
 
 
-def laid(surface: Surface, window: Window, maps: MaterialMaps, /) -> Body:
-    """Lays a window on the object its pictures show, or on a panel that goes on past them unless they show the whole of it, some meters deep."""
+def laid(surface: Surface, window: Window, maps: MaterialMaps, /) -> tuple[Body, Medium]:
+    """Lays a window on the object its pictures show, or on a panel that goes on past them unless they show the whole of it, and finds what light crosses inside."""
     first, across = window.frames[0], window.across
-    if first.form is Form.OBJECT:
-        return solid(across[0], first.thickness or 0.2 * across[0])
-    passed = maps["transmission_color"][..., 3:]
-    clear = (passed >= 0.5 * passed.max()) & (passed > 0.0) & (maps["geometry_thin_walled"] < 0.5)
-    thick, held = numpy.broadcast_arrays(maps["thickness"], clear)
-    depth = first.thickness or (float(numpy.median(thick[held])) if held.any() else 0.0)
-    around = 0.0 if first.shot.whole else max(0.25 * max(across), 4.0 * depth)
-    return sheet(across, across if surface.tiled else surface.covered, around, depth)
+    whole = surface.body or (solid(across[0], first.thickness) if first.form is Form.OBJECT else None)
+    crossed = Medium.of(maps, first.thickness if whole is None else whole.depth)
+    medium = crossed if not crossed.dispersion or fringed(window, maps, crossed) else msgspec.structs.replace(crossed, dispersion=0.0)
+    around = 0.0 if first.shot.whole else max(0.25 * max(across), 4.0 * medium.depth)
+    return whole or sheet(across, across if surface.tiled else surface.covered, around, medium.depth), medium
 
 
 def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
@@ -64,25 +61,28 @@ def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
     square(scene, "backdrop", 4.0 * span, Expr.of(bpy.types.ShaderNodeBsdfTranslucent, paper)).location = (0.0, 0.0, -depth)
 
 
-def projected(window: Window, extent: Extent, /) -> Expr:
-    """Locates a point inside the body on the ground maps, in the same meters as the surface."""
-    (left, right), (top, bottom) = extent
-    width, height = window.across
-    point = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=bpy.types.NodeSocketVector)
-    offset = values.vector_math("ADD", point, (0.5 * width - left, bottom - 0.5 * height, 0.0))
-    return values.vector_math("DIVIDE", offset, (right - left, bottom - top, 1.0))
+def fringed(window: Window, maps: MaterialMaps, medium: Medium, /) -> bool:
+    """Tells whether red and blue part by a pixel behind a body, as in a bead or cut glass, by the slant nine tenths of its face stay under.
+
+    Where they do not, dispersion adds the grain of rays of one color each and nothing else.
+    """
+    first, facing = window.frames[0], maps["geometry_coat_normal"]
+    camera, index = Camera.of(first, window), float(numpy.median(maps["specular_ior"]))
+    lean, slant = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2), float(numpy.quantile(numpy.hypot(facing[..., 0], facing[..., 1]) / facing[..., 2], 0.9))
+    parted = medium.depth * lean * (1.0 + lean**2) / index + (first.backdrop or camera.away) * slant
+    return first.form is Form.OBJECT or medium.dispersion * (index - 1.0) * parted > window.pitch
 
 
 # --- [PICTURES]
 
 
-def dressed(body: Body, volume: Expr | None, layers: Mapping[str, SurfaceFields], /) -> None:
+def dressed(body: Body, medium: Medium, layers: Mapping[str, SurfaceFields], /) -> None:
     """Shades a body by one material around what light crosses inside, each layer over those before it where the body is marked by its name.
 
     Light leaves a medium only through the material it came in by, so a face with another one would keep it inside.
     """
     (_, first), *over = layers.items()
-    terms = {**first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over)), "volume": volume}
+    terms = {**first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over)), "volume": medium.shader()}
     method = "BOTH" if any(fields.bumped for fields in layers.values()) else "DISPLACEMENT"
     body.mesh.materials.append(unwrap(install_surface(NAMESPACE, terms, NAMESPACE, method=method)))
 
@@ -113,17 +113,17 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
 
     maps, extent, *heights = surface.fine(((0, CELLS), (0, CELLS))) if surface.tiled or math.prod(surface.shape) <= TEXELS else surface.rough()
     passed("forming")
-    body = surface.body or laid(surface, window, maps)
+    body, medium = laid(surface, window, maps)
     unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
     if first.backdrop is not None:
         ruled(scene, max(window.across), first.backdrop + body.depth)
-    face, volume = interior(maps, projected(window, extent) if body.depth else None, extension="REPEAT" if surface.tiled else "MIRROR")
-    ground, limits = layer(body, "ground", face, extent), [maps.surveyed.limits]
+    ground, limits = layer(body, "ground", medium.face(maps), extent), [maps.surveyed.limits]
     backs: dict[str, SurfaceFields] = {}
     if surface.back is not None:
+        behind = surface.back()
         body.marked("back", numpy.zeros(1, numpy.bool), back=True)
-        backs["back"] = layer(body, "back", interior(surface.back, None)[0], ((0.0, window.across[0]), (0.0, window.across[1])))
-        limits.append(surface.back.surveyed.limits)
+        backs["back"] = layer(body, "back", medium.face(behind), ((0.0, window.across[0]), (0.0, window.across[1])))
+        limits.append(behind.surveyed.limits)
 
     def near(cells: Box, /) -> SurfaceFields:
         """Lays the surface at its own texels over some cells."""
@@ -131,14 +131,14 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         limits.append(held.surveyed.limits)
         passed("forming")
         body.marked("near", body.reading(cells))
-        return msgspec.structs.replace(layer(body, "near", interior(held, None)[0], reach), mesh_height=ground.outermost)
+        return msgspec.structs.replace(layer(body, "near", medium.face(held), reach), mesh_height=ground.outermost)
 
     @lru_cache(maxsize=1)
     def shaded(cells: Box | None, /) -> None:
         """Shades the body anew for a part that needs other cells at full texels than the last."""
         body.mesh.materials.clear()
         bpy.data.orphans_purge(do_recursive=True)
-        dressed(body, volume, {"ground": ground, **({} if cells is None else {"near": near(cells)}), **backs})
+        dressed(body, medium, {"ground": ground, **({} if cells is None else {"near": near(cells)}), **backs})
         passed("building")
 
     taken, parts, samples = tuple(frame for frame in window.frames if frame.channel is None), list[int](), defaultdict[str, float](float)
