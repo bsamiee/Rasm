@@ -177,7 +177,7 @@ struct Row_borders {
     MEANING("All of them joined into one, so that no line shows where a farther member comes or goes") auto met(const Dual<2> away, const float weight = 1.0F) const -> Row_borders {
         const float next = metal::min(least, away.value);
         const float kept = mass.value > 0.0F ? metal::powr(next / least, falling) : 0.0F;
-        const Dual<2> share = powr(away / next, -falling);
+        const Dual<2> share = powr(away.without_unresolved_variance() / next, -falling);
         return {falling, next, mass * kept + share, weighed * kept + share * weight};
     }
 
