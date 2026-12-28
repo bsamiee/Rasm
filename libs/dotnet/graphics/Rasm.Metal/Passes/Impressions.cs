@@ -87,7 +87,8 @@ internal static unsafe class Impressions {
     private static Seq<Slot> Ground(PrintedSheet sheet) {
         Option<SheetSurface> beneath = sheet.Ground.Map(ground => ground.Under(sheet.View));
         return [Slot.Of(print_role.beneath, beneath.Map(static surface => surface.Reflectance).ToSeq()), Slot.Of(print_role.beneath_relief, beneath.Bind(static surface => surface.Relief).ToSeq()),
-            Slot.Of(print_role.back, sheet.Back.Map(back => back.Behind(sheet.View)).ToSeq())];
+            Slot.Of(print_role.back, sheet.Back.Map(back => back.Behind(sheet.View)).ToSeq()), Slot.Of(print_role.stock, sheet.Formed.Map(static formed => formed.Face).ToSeq()),
+            Slot.Of(print_role.stock_light, sheet.Formed.Map(static formed => formed.Within).ToSeq())];
     }
 
     // --- [ROWS]
