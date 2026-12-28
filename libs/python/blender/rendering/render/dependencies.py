@@ -139,10 +139,10 @@ def _by_name(found: Mapping[Reached, ContentHash | None], /) -> Mapping[str, str
     trees = {tree: owner for owner in owners.values() if isinstance(tree := getattr(owner, "node_tree", None), bpy.types.NodeTree) and tree.is_embedded_data}
 
     def name(owner: bpy.types.ID | bpy.types.ViewLayer) -> str:
-        return f"{owner.bl_rna.name} {owner.name_full if isinstance(owner, bpy.types.ID) else owner.name}"
+        return f"{owner.bl_rna.name} {owner.name_full if isinstance(owner, bpy.types.ID) else f'{owner.name} of {owner.id_data.name_full}'}"
 
     joined = grouped((name(trees.get(owners[subject], owners[subject])), digest) for subject, digest in found.items())
-    return {key: None if None in digests else content_hash(_Content, *digests).hex() for key, digests in joined.items()}
+    return {key: None if None in digests else content_hash(_Content, *dict.fromkeys(digests)).hex() for key, digests in joined.items()}
 
 
 # --- [CONTENT]
@@ -187,7 +187,9 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
             case bpy.types.ViewLayer(id_data=bpy.types.Scene() as scene) as layer:
                 items = tuple(item for item in layer.objects if not item.hide_render or item.animation_data is not None)
                 world = option.of_optional(layer.world_override or scene.world).to_list()
-                return _sealed(layer, ((layer, _seen(layer)),), refers=(*(items if layer.material_override is None else ((item,) for item in items)), *world))
+                return _sealed(
+                    layer, ((layer, _seen(layer)),), tuple(sorted(item.name_full for item in items)), refers=(*(items if layer.material_override is None else ((item,) for item in items)), *world)
+                )
             case bpy.types.Object() as item:
                 earlier = tuple(takewhile(lambda modifier: item not in roots or modifier.name != before_modifier, item.modifiers))
                 own = Descriptor.saved(item, lambda prop: prop != bpy.types.Object.bl_rna.properties["modifiers"])

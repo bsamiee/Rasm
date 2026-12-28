@@ -1,6 +1,6 @@
 """What a queue renders: scenes, layers, cameras and frames chosen from the open file, and the version each output takes."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import copy
 import datetime
 from enum import auto, Enum
@@ -25,11 +25,15 @@ from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
 from rasm.render.cameras import camera_cuts
+from rasm.render.dependencies import dependencies
 from rasm.render.paths.templates import OutputPath, ScenePaths
+from rasm.render.resolution.framing import Framing
 from rasm.render.sets.members import Members
 from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import NumberKey, OutputName, TextKey
-from rasm.render_jobs.queues.jobs import Frames, JobCamera, Marker
+from rasm.render_jobs.queues.files import Watched
+from rasm.render_jobs.queues.jobs import Frames, Job, JobCamera, Marker
+from rasm.render_jobs.queues.progress import Status
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -37,11 +41,15 @@ SNAPSHOTS: Final = "snapshots"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type MadeFrom = tuple[str | None, Mapping[str, str | None]]
+"""Hash of all the data-blocks a picture is made from, `None` where nobody can tell one, and the hash of each by its type and name."""
+
 
 class RenderScope(Enum):
     """Part of the open file a queue renders."""
 
     SETS = auto()
+    SET_LAYERS = auto()
     SCENE = auto()
     LAYER = auto()
     CAMERAS = auto()
@@ -67,6 +75,7 @@ class QueueScope(bpy.types.PropertyGroup):
             name="Tile Size", description="Side of the tiles each frame is rendered and shared in, so a stopped machine loses one tile. Whole frames at 0", subtype="PIXEL", min=0, soft_max=8192
         ),
     ]
+    changed: Annotated[bool, bpy.props.BoolProperty(name="Changed Alone", description="Leave out what would come out as the last queue that finished it rendered it")]
 
 
 class JobScope(msgspec.Struct, frozen=True, kw_only=True):
@@ -83,6 +92,7 @@ class JobScope(msgspec.Struct, frozen=True, kw_only=True):
         version: Number in its output path, given when the plan is sent.
         raw_frames: Frames whose passes stay on disk for another job.
         raw_source: Position in the plan of the job whose passes it reads.
+        changed: Data-blocks that are others now than when the last queue finished it, as `changed_scopes` found them.
     """
 
     scene: str
@@ -95,11 +105,17 @@ class JobScope(msgspec.Struct, frozen=True, kw_only=True):
     version: int | None = None
     raw_frames: tuple[int, ...] = ()
     raw_source: int | None = None
+    changed: tuple[str, ...] = ()
 
     @classmethod
     def of(cls, scene: bpy.types.Scene, /, *, layer: str | None = None, camera: str | None = None, frames: Frames | None = None, tile: int | None = None) -> Self:
         """Returns the job of a scene through its own camera and markers, or through one camera."""
         return cls(scene=scene.name, camera=scene_camera(scene) if camera is None else JobCamera(camera=camera), layer=layer, frames=frames, tile=tile)
+
+    @property
+    def title(self) -> str:
+        """Names the scene and the layer."""
+        return " ".join(filter(None, (self.scene, self.layer)))
 
 
 class Plan(msgspec.Struct, frozen=True, kw_only=True):
@@ -112,8 +128,8 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def title(self) -> str:
         """Names the scene and layer of the first job, with how many others there are."""
-        names = tuple(" ".join(filter(None, (scope.scene, scope.layer))) for scope in self.scopes)
-        return f"{names[0]} and {len(names) - 1} more" if len(names) > 1 else "".join(names)
+        first, *others = self.scopes
+        return f"{first.title} and {len(others)} more" if others else first.title
 
 
 class VersionReservations(msgspec.Struct, frozen=True, kw_only=True):
@@ -187,6 +203,8 @@ def plan_scenes(context: bpy.types.Context, chosen: QueueScope, members: Members
         match RenderScope[chosen.scope]:
             case RenderScope.SETS:
                 return members.rendered(context).map(lambda rows: tuple(job(held, layer=layer.map(lambda value: value.name).to_optional()) for held, layer in rows))
+            case RenderScope.SET_LAYERS:
+                return members.rendered(context).map(lambda rows: tuple(job(held, layer=layer.name) for held in dict.fromkeys(scene for scene, _ in rows) for layer in rendered_layers(held)))
             case RenderScope.SCENE:
                 return Ok((job(scene),))
             case RenderScope.LAYER:
@@ -196,6 +214,59 @@ def plan_scenes(context: bpy.types.Context, chosen: QueueScope, members: Members
 
     scopes = context_member(context, bpy.types.Scene).bind(reached).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, context, member=chosen.scope))
     return scopes.map(lambda held: Plan(moment=datetime.datetime.now(datetime.UTC), scopes=held))
+
+
+# --- [CHANGES]
+
+
+def made_from(scopes: tuple[JobScope, ...], /) -> Outcome[tuple[MadeFrom, ...]]:
+    """Returns the data-blocks that the pictures of each scope are made from, under a hash of all of them that is `None` where nobody can tell one."""
+
+    def hashed(scope: JobScope, blocks: Mapping[str, str | None]) -> MadeFrom:
+        return None if None in blocks.values() else content_hash(JobScope, scope.values, blocks).hex(), blocks
+
+    parts = accumulated(scene_of(scope.scene).map(lambda scene, scope=scope: (scene, scope.layer)) for scope in scopes)
+    return parts.bind(lambda held: dependencies(*held)).map(lambda found: tuple(map(hashed, scopes, found)))
+
+
+def changed_scopes(
+    scopes: tuple[JobScope, ...], runs: tuple[Watched, ...], /, *, framing: Callable[[bpy.types.Scene], Outcome[Framing]] = lambda scene: Ok(Framing.of(scene.render))
+) -> Outcome[tuple[JobScope, ...]]:
+    """Leaves out each scope whose pictures would come out as the last queue that finished it rendered them.
+
+    Args:
+        scopes: What a queue would render.
+        runs: Queues sent before, the last one first.
+        framing: Framing a scene renders with.
+
+    Returns:
+        The other scopes, each with the data-blocks that changed since, or with none where no queue finished it at this size and over these frames, or the faults of a scene.
+    """
+
+    def compared(scope: JobScope, made: MadeFrom, scene: bpy.types.Scene, frame: Framing) -> JobScope | None:
+        key, blocks = made
+        wanted, frames = (scope.scene, scope.layer, scope.camera, frame.pixels()), frozenset((scope.frames or ranged(scene)).numbers)
+        finished = (
+            (run.queue, job)
+            for run in runs
+            for name, job in run.queue.keyed.items()
+            if (job.scene, job.layer, job.camera, job.pixels) == wanted and frames.issubset(job.frames.numbers) and run.progress.job(run.queue, name).status is Status.SUCCEEDED
+        )
+        match next(finished, None):
+            case None:
+                return copy.replace(scope, changed=())
+            case _, Job(made_from=str(then)) if then == key:
+                return None
+            case queue, _:
+                return copy.replace(scope, changed=tuple(sorted(name for name, digest in blocks.items() if digest is None or queue.data_blocks.get(name) != digest)))
+
+    def told(scope: JobScope, made: MadeFrom) -> Outcome[JobScope | None]:
+        return scene_of(scope.scene).bind(lambda scene: framing(scene).map(partial(compared, scope, made, scene)))
+
+    return made_from(scopes).bind(lambda held: accumulated(map(told, scopes, held))).map(lambda found: tuple(scope for scope in found if scope is not None))
+
+
+# --- [VERSIONS]
 
 
 def reserved(plan: Plan, addon: Addon, *, source: Path | None = None) -> Outcome[Plan]:
@@ -266,4 +337,4 @@ def _with_versions(plan: Plan, versions: Mapping[int, int], /) -> Plan:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["JobScope", "Plan", "RenderScope"]
+__all__ = ["JobScope", "Plan", "RenderScope", "changed_scopes"]

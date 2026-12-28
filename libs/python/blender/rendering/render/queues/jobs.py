@@ -13,6 +13,7 @@ import bpy
 from expression import Error, Ok
 from expression.collections import seq
 from expression.extra.result import catch
+import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.blend_files.paths import rewrite_paths
@@ -35,7 +36,7 @@ from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.images import frame_file, written_out
 from rasm.render.paths.templates import OutputPath, relative_text, ScenePaths
-from rasm.render.queues.plans import JobScope, Plan, ranged, reserved, scene_of, SNAPSHOTS
+from rasm.render.queues.plans import JobScope, made_from, MadeFrom, Plan, ranged, reserved, scene_of, SNAPSHOTS
 from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import PassFlags
 from rasm.render.view_layers.selection import rendered_layers
@@ -80,29 +81,31 @@ def render_queue(scopes: tuple[JobScope, ...], folder: Path, /, *, namespace: st
 
     with ExitStack() as rollback:
         rollback.callback(remove_folder, saved)
-        return commit(accumulated(starmap(job, enumerate(scopes))).bind(partial(queued, extension="")), rollback)
+        return commit(made_from(scopes).bind(lambda made: accumulated(starmap(job, enumerate(scopes))).bind(partial(queued, made, extension=""))), rollback)
 
 
 def captured_queue(addon: Addon, renderer: Renderer, plan: Plan, folder: Path, /) -> Outcome[RenderQueue]:
     """Saves the file of each job of a plan into a folder, from the file captured as the plan was sent, which is open. Every output gets its version first."""
     capture, source = Path(bpy.data.filepath), Path(plan.source or bpy.data.filepath)
 
-    def saved(held: Plan) -> Outcome[RenderQueue]:
+    def saved(held: Plan, made: tuple[MadeFrom, ...]) -> Outcome[RenderQueue]:
         jobs = (captured_job(addon, renderer, capture, source, folder / job_name(part, scope), held.moment.astimezone().date(), scope) for part, scope in enumerate(held.scopes))
-        return accumulated(jobs).bind(partial(queued, extension=addon.manifest.version))
+        return accumulated(jobs).bind(partial(queued, made, extension=addon.manifest.version))
 
-    return reserved(plan, addon, source=source).bind(saved)
+    return combined(reserved(plan, addon, source=source), made_from(plan.scopes)).bind(saved)
 
 
-def queued(jobs: tuple[SavedJob, ...], /, *, extension: str) -> Outcome[RenderQueue]:
-    """Returns the queue of saved jobs, or a fault for every file that two of them would write over each other."""
+def queued(made: tuple[MadeFrom, ...], jobs: tuple[SavedJob, ...], /, *, extension: str) -> Outcome[RenderQueue]:
+    """Returns the queue of saved jobs with what each is made from, or a fault for every file that two of them would write over each other."""
     clashes = (
         Error(Fault.of(BlenderReason.TAKEN, path, member=Path(one.file).stem))
         for (one, files), (other, more) in combinations(jobs, 2)
         if one.whole_output or other.whole_output or not frozenset(one.frames.numbers).isdisjoint(other.frames.numbers)
         for path in sorted(files & more)
     )
-    return accumulated(clashes).map(lambda _: RenderQueue(jobs=tuple(job for job, _ in jobs), blender=bpy.app.version_string, extension=extension))
+    known = tuple(msgspec.structs.replace(job, made_from=key) for (job, _), (key, _) in zip(jobs, made, strict=True))
+    blocks = {name: digest for _, held in made for name, digest in held.items()}
+    return accumulated(clashes).map(lambda _: RenderQueue(jobs=known, blender=bpy.app.version_string, extension=extension, data_blocks=blocks))
 
 
 # --- [SCENES]

@@ -87,7 +87,10 @@ class Task(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
 
 
 class Job(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Scene or view layer render over a frame range, each frame in square tiles of `tile` pixels a side when set. A whole output commits every frame together."""
+    """Scene or view layer render over a frame range, each frame in square tiles of `tile` pixels a side when set. A whole output commits every frame together.
+
+    `made_from` is a hash of all data-blocks its pictures are made from, `None` where nobody can tell one of them.
+    """
 
     file: str
     digest: Annotated[bytes, msgspec.Meta(min_length=hashlib.sha256().digest_size, max_length=hashlib.sha256().digest_size)]
@@ -107,6 +110,7 @@ class Job(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     raw_frames: tuple[int, ...] = ()
     raw_source: int | None = None
     extension_render: bool = False
+    made_from: str | None = None
 
     @property
     def stores_frames(self) -> bool:
@@ -138,11 +142,13 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Jobs in render order, with the Blender and the extension that saved them and alone render them the same.
 
     A queue for machines that mount a drive at different places holds its paths relative to the folder it is saved in, so its keys are the same on each.
+    `data_blocks` holds a hash of each data-block that a picture of its jobs is made from, by type and name.
     """
 
     jobs: Annotated[tuple[Job, ...], msgspec.Meta(min_length=1)]
     blender: str
     extension: str
+    data_blocks: Mapping[str, str | None] = msgspec.field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Validates prerequisites as acyclic job indices."""
