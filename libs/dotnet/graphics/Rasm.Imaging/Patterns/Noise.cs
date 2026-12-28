@@ -111,8 +111,11 @@ public sealed record NoiseSource(
     // --- [RECORDS]
 
     [Description("The noise a native record states")]
-    public static NoiseSource Of(field_noise stated)
-        => new(
+    public static Fin<NoiseSource> Of(field_noise stated)
+        => from across in ShortSideLength.Validated(stated.wavelength.X)
+           from down in ShortSideLength.Validated(stated.wavelength.Y)
+           from depth in ShortSideLength.Validated(stated.wavelength.Z)
+           select new NoiseSource(
             stated.basis switch {
                 shading_noise_basis.voronoi => new Voronoi {
                     Draw = stated.drawn != 0u,
@@ -128,15 +131,15 @@ public sealed record NoiseSource(
                 shading_noise_basis.white => White.Default,
                 _ => new Perlin { Fractal = (Fractal)stated.perlin.fractal, Offset = stated.perlin.offset, Gain = stated.perlin.gain },
             },
-            ShortSideLength.Create(stated.wavelength.X), ShortSideLength.Create(stated.wavelength.Y)) {
-            ScaleZ = ShortSideLength.Create(stated.wavelength.Z),
-            Period = NodaTime.Duration.FromSeconds(stated.period),
-            Octaves = new Octaves {
-                Detail = stated.octaves.detail, Roughness = stated.octaves.roughness, Lacunarity = stated.octaves.lacunarity, Damping = stated.octaves.damping,
-                Advection = stated.octaves.advection, Turn = Angle.FromRadians(stated.octaves.turn),
-            },
-            Distortion = stated.distortion, Stages = (int)stated.stages, DriftX = stated.drift.X, DriftY = stated.drift.Y, Evolution = stated.evolution, Seed = unchecked((int)stated.seed),
-        };
+            across, down) {
+               ScaleZ = depth,
+               Period = NodaTime.Duration.FromSeconds(stated.period),
+               Octaves = new Octaves {
+                   Detail = stated.octaves.detail, Roughness = stated.octaves.roughness, Lacunarity = stated.octaves.lacunarity, Damping = stated.octaves.damping,
+                   Advection = stated.octaves.advection, Turn = Angle.FromRadians(stated.octaves.turn),
+               },
+               Distortion = stated.distortion, Stages = (int)stated.stages, DriftX = stated.drift.X, DriftY = stated.drift.Y, Evolution = stated.evolution, Seed = unchecked((int)stated.seed),
+           };
 
     [Description("The noise as a native record states it, its lengths as the reader counts them and its motion by the time of the reader")]
     public field_noise Parameters() {
