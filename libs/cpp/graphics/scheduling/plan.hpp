@@ -516,7 +516,10 @@ private:
                     const auto& step = steps_[index];
                     const bool placed = std::ranges::any_of(arguments_of(step), [axis](const scheduling_argument& argument) { return std::span{argument.reach}[axis] != 0U; });
                     std::uint32_t decided = step.counted != 0U && !placed ? whole : 0U;
-                    touches(step, [&](std::uint32_t resource, scheduling_access access) { decided = access != scheduling_access_read ? std::max(decided, margins[resource]) : decided; });
+                    touches(step, [&](std::uint32_t resource, scheduling_access access) {
+                        const bool fills_whole = resource != 0U && resources_[resource - 1U].step == stands_whole;
+                        decided = access != scheduling_access_read ? std::max(decided, fills_whole ? whole : margins[resource]) : decided;
+                    });
                     std::ranges::for_each(arguments_of(step) | std::views::filter([&](const scheduling_argument& argument) {
                         return argument.resource != 0U && argument.access == scheduling_access_read && resources_[argument.resource - 1U].step != stands_whole;
                     }),
