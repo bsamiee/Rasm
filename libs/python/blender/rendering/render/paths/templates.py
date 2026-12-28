@@ -209,9 +209,9 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
 
         return path.scene_output(scene).bind(place)
 
-    def refreshed(self, addon: Addon, day: datetime.date, saving: Option[Path] = NOTHING) -> Outcome[None]:
-        """Recomposes stored scenes at `day` except owned runtime scenes."""
-        return accumulated(self.recomposed(scene, day, saving) for scene in bpy.data.scenes if self.attached.stored(scene) and not addon.owns_scene(scene)).map(lambda _: None)
+    def refreshed(self, day: datetime.date, saving: Option[Path] = NOTHING) -> Outcome[None]:
+        """Recomposes stored scenes at `day` except runtime scenes."""
+        return accumulated(self.recomposed(scene, day, saving) for scene in bpy.data.scenes if self.attached.stored(scene) and not scene.is_runtime_data).map(lambda _: None)
 
     def took(self, scene: bpy.types.Scene, day: datetime.date) -> Outcome[int]:
         """Writes next take from one settings snapshot."""
@@ -313,7 +313,7 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
         """Returns commands and refresh handlers, deferring msgbus notifications to the main-thread scheduler."""
 
         def refreshed(saving: Option[Path]) -> Outcome[None]:
-            return self.bound(addon).bind(lambda pathed: pathed.refreshed(addon, today(), saving))
+            return self.bound(addon).bind(lambda pathed: pathed.refreshed(today(), saving))
 
         current = partial(refreshed, NOTHING)
         with addon.scheduler.deferred(lambda: current().map(lambda _: NOTHING)) as schedule:
@@ -334,6 +334,12 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
             )
 
 
+def path_version(addon: Addon, scene: bpy.types.Scene, /) -> int | None:
+    """Returns the version in the path a scene renders to, `None` where its template has none or the add-on composes no paths."""
+    path = ScenePaths().bound(addon).bind(lambda paths: paths.path(scene, today())).to_option().filter(lambda held: NumberKey.VERSION in held.name.keys)
+    return path.bind(lambda held: option.of_optional(held.fields.numbers.get(NumberKey.VERSION))).to_optional()
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["NodePaths", "OutputPath", "Outputs", "Pathed", "ScenePaths", "output_folder", "output_take", "today"]
+__all__ = ["NodePaths", "OutputPath", "Outputs", "Pathed", "ScenePaths", "output_folder", "output_take", "path_version", "today"]

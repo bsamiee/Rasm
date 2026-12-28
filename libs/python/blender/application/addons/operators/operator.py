@@ -4,6 +4,7 @@ from abc import abstractmethod
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial, wraps
 import inspect
+import logging
 from pathlib import Path
 from types import FunctionType, MappingProxyType, MethodType
 from typing import override, Protocol, TYPE_CHECKING, TypedDict, TypeIs, Unpack
@@ -22,7 +23,7 @@ from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Faults, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
 
 type Draw[T] = Callable[[bpy.types.UILayout, bpy.types.Context, T, Addon], None]
 type Poll = classmethod[type, [bpy.types.Context], bool]
+type Run[T: bpy.types.PropertyGroup] = Callable[[Call[T]], Outcome[OperatorResult | None] | None]
 
 
 class Call[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
@@ -81,7 +83,7 @@ class Options[T: bpy.types.PropertyGroup](TypedDict, total=False):
 class OperatorType(msgspec.Struct, frozen=True, kw_only=True):
     """What Blender registers for an operator or macro: its key, text, condition, icon and flags.
 
-    Two of one class and key are one operator, whatever functions they hold, so an add-on that reaches one twice registers it once.
+    Two of one class and key are one operator, so an add-on that reaches one twice registers it once.
     """
 
     key: Identifier = ""
@@ -139,9 +141,10 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
     """Operator running a function over an optional form of settings.
 
     The function's name is the key and the first paragraph of its docstring the tooltip, unless stated. `seed` fills settings nobody set when it opens.
+    A function with nothing to report returns `None`, and the operator has finished. Two functions under one key are refused.
     """
 
-    run: Callable[[Call[T]], Outcome[OperatorResult]]
+    run: Run[T]
     form: type[T] | None = None
     callbacks: Callable[[Addon], Mapping[str, PropertyCallbacks[T]]] | None = None
     invoke: Invoke[T] | Callable[[Addon], Invoke[T]] | None = None
@@ -161,10 +164,17 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
             msgspec.structs.force_setattr(self, "description", " ".join(text.split("\n\n")[0].split()).removesuffix("."))
         super().__post_init__()
 
+    @override
+    def __eq__(self, other: object) -> bool:
+        """Whether the other runs the same function under the same key, whatever each binds to it."""
+        return isinstance(other, Operator) and other.key == self.key and _code(other.run) == _code(self.run)
+
+    @override
+    def __hash__(self) -> int:
+        return hash((type(self), self.key))
+
     @staticmethod
-    def of[U: bpy.types.PropertyGroup = bpy.types.PropertyGroup](
-        form: type[U] | None = None, /, **options: Unpack[Options[U]]
-    ) -> Callable[[Callable[[Call[U]], Outcome[OperatorResult]]], "Operator[U]"]:
+    def of[U: bpy.types.PropertyGroup = bpy.types.PropertyGroup](form: type[U] | None = None, /, **options: Unpack[Options[U]]) -> Callable[[Run[U]], "Operator[U]"]:
         """Declare the decorated function as an operator, with a form when it has settings."""
         return lambda run: Operator(form=form, run=run, **options)
 
@@ -262,7 +272,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
                 (seeded(self.definition.seed) if self.definition.seed is not None else Ok(None))
                 .bind(opened)
                 .map(lambda answer: {"INTERFACE"} if answer is None else set(answer))
-                .default_with(lambda faults: set(self.noted(operator, map(report, faults), "CANCELLED")))
+                .default_with(lambda faults: set(self.refused(operator, faults)))
             )
 
         return invoke
@@ -300,7 +310,12 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
 
     def performed(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Outcome[OperatorResult]:
         """Run the function in the add-on's log."""
-        return self.addon.log.traced(operator.bl_idname, lambda: self.definition.run(self.call(operator, context, paths)))
+
+        def run() -> Outcome[OperatorResult]:
+            answer = self.definition.run(self.call(operator, context, paths))
+            return Ok(Finished()) if answer is None else answer.map(lambda result: Finished() if result is None else result)
+
+        return self.addon.log.traced(operator.bl_idname, run)
 
     def chose(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...], /) -> set["rna_enums.OperatorReturnItems"]:
         """Run the function over the paths chosen in a browser, refusing a choice of none."""
@@ -324,31 +339,37 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         seq.iter(lambda entry: operator.report({entry[0]}, entry[1]))(reports)
         return {outcome}
 
-    @staticmethod
-    def reported(operator: bpy.types.Operator, result: Outcome[set["rna_enums.OperatorReturnItems"]], /) -> set["rna_enums.OperatorReturnItems"]:
-        """Return Blender's flags, or report the faults and cancel."""
-        return result.default_with(lambda faults: Body.noted(operator, map(report, faults), "CANCELLED"))
+    def refused(self, operator: bpy.types.Operator, faults: Faults, /) -> set["rna_enums.OperatorReturnItems"]:
+        """Log and report the faults, and cancel."""
+        self.addon.log.record(faults, level=logging.WARNING)
+        return self.noted(operator, map(report, faults), "CANCELLED")
 
-    @staticmethod
-    def finished(operator: bpy.types.Operator, result: Outcome[OperatorResult], /) -> set["rna_enums.OperatorReturnItems"]:
+    def reported(self, operator: bpy.types.Operator, result: Outcome[set["rna_enums.OperatorReturnItems"]], /) -> set["rna_enums.OperatorReturnItems"]:
+        """Return Blender's flags, or refuse with the faults."""
+        return result.default_with(partial(self.refused, operator))
+
+    def finished(self, operator: bpy.types.Operator, result: Outcome[OperatorResult], /) -> set["rna_enums.OperatorReturnItems"]:
         """Report the result, a skipped fault as a warning, and return its flag."""
         match result.merge():
             case Finished(reports=reports, skipped=skipped):
-                return Body.noted(operator, (*reports, *(("WARNING", report(fault)[1]) for fault in skipped)), "FINISHED")
+                self.addon.log.record(skipped, level=logging.WARNING)
+                return self.noted(operator, (*reports, *(("WARNING", report(fault)[1]) for fault in skipped)), "FINISHED")
             case Cancelled(reason=reason):
-                return Body.noted(operator, (("INFO", reason),), "CANCELLED")
-            case tuple(faults):
-                return Body.noted(operator, map(report, faults), "CANCELLED")
+                return self.noted(operator, (("INFO", reason),), "CANCELLED")
+            case faults:
+                return self.refused(operator, faults)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def with_service[S, T: bpy.types.PropertyGroup](bind: Callable[[Addon], Outcome[S]], step: Callable[[S, Call[T]], Outcome[OperatorResult]], /) -> Callable[[Call[T]], Outcome[OperatorResult]]:
+def with_service[S, T: bpy.types.PropertyGroup](
+    bind: Callable[[Addon], Outcome[S]], step: Callable[[S, Call[T]], Outcome[OperatorResult | None]], /
+) -> Callable[[Call[T]], Outcome[OperatorResult | None]]:
     """Return an operator function running a step over what `bind` reads from the add-on. The step names and describes the operator."""
 
     @wraps(step)
-    def run(call: Call[T], /) -> Outcome[OperatorResult]:
+    def run(call: Call[T], /) -> Outcome[OperatorResult | None]:
         return bind(call.addon).bind(lambda service: step(service, call))
 
     return run
@@ -356,14 +377,24 @@ def with_service[S, T: bpy.types.PropertyGroup](bind: Callable[[Addon], Outcome[
 
 def documented(run: object, /) -> tuple[str, str]:
     """Return the name and docstring of the function under any wrappers and partials."""
-    unwrapped: object = inspect.unwrap(run) if callable(run) else run
-    match unwrapped:
+    found = _unwrapped(run)
+    return found.__name__ if isinstance(found, FunctionType | MethodType) else type(found).__name__, inspect.getdoc(found) or ""
+
+
+def _unwrapped(run: object, /) -> object:
+    match inspect.unwrap(run) if callable(run) else run:
         case partial(func=func):
-            return documented(func)
-        case FunctionType() | MethodType() as found:
-            return found.__name__, inspect.getdoc(found) or ""
-        case _:
-            return type(unwrapped).__name__, inspect.getdoc(unwrapped) or ""
+            return _unwrapped(func)
+        case found:
+            return found
+
+
+def _code(run: object, /) -> object:
+    match _unwrapped(run):
+        case FunctionType(__code__=code) | MethodType(__func__=FunctionType(__code__=code)):
+            return code
+        case found:
+            return type(found)
 
 
 def polled(condition: Condition | None) -> Mapping[str, Poll]:

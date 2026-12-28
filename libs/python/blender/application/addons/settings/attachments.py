@@ -7,7 +7,7 @@ from functools import partial
 import inspect
 from itertools import pairwise
 from types import MappingProxyType
-from typing import ClassVar, Final, Never, TYPE_CHECKING
+from typing import ClassVar, Final, Never, TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import Error, fst, NOTHING, Ok, Option, option, Some
@@ -245,11 +245,8 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         with ExitStack() as stack:
 
             def callbacks(build: Callable[[Addon], Mapping[str, PropertyCallbacks[Never]] | AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]]]) -> Mapping[str, PropertyCallbacks[Never]]:
-                match build(addon):
-                    case AbstractContextManager() as scope:
-                        return stack.enter_context(scope)
-                    case held:
-                        return held
+                answer = build(addon)
+                return stack.enter_context(answer) if _is_scope(answer) else answer
 
             groups, form = scoped_form(
                 addon,
@@ -265,6 +262,12 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _is_scope(
+    answer: Mapping[str, PropertyCallbacks[Never]] | AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]], /
+) -> TypeIs[AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]]]:
+    return isinstance(answer, AbstractContextManager)
 
 
 @contextmanager

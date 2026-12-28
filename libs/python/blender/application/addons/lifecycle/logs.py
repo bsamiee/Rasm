@@ -100,8 +100,8 @@ class Log(AbstractContextManager["Log"]):
 
     # --- [RECORDING]
 
-    def record(self, faults: tuple[Fault, ...], /) -> None:
-        """Log one occurrence of each fault per open file."""
+    def record(self, faults: tuple[Fault, ...], /, *, level: int = logging.ERROR) -> None:
+        """Log one occurrence of each fault per open file, as a warning where a caller or the user hears of it as well."""
         with self._lock:
             fresh = {message: fault for fault in faults if (message := fault.message) not in self._recorded}
             self._recorded.update(fresh)
@@ -114,7 +114,7 @@ class Log(AbstractContextManager["Log"]):
                     detail = {"exc_info": cause}
                 case _:
                     detail = {}
-            self.logger.error("Callback failed", report=report(fault)[0], message=message, **detail)
+            self.logger.log(level, "Refused", report=report(fault)[0], message=message, **detail)
 
     def faults[T](self, result: Outcome[T], /) -> None:
         """Log any faults of a result."""
@@ -134,12 +134,22 @@ class Log(AbstractContextManager["Log"]):
 
         return called
 
+    @contextmanager
+    def logging_raises(self) -> Generator[None]:
+        """Log an exception leaving the scope with its traceback."""
+        try:
+            yield
+        except Exception as error:
+            self.logger.log(logging.ERROR, "Raised", exc_info=error)
+            raise
+
     # --- [OPERATIONS]
 
     def traced[T](self, name: str, operation: Callable[[], Outcome[T]], /) -> Outcome[T]:
-        """Run a named operator or command and log its duration. A log with tracing records it as a span."""
+        """Run a named operator or command and log its duration and any exception it raises. A log with tracing records it as a span."""
         started = monotonic()
-        result = operation()
+        with self.logging_raises():
+            result = operation()
         self.logger.debug("Operation ended", operation=name, seconds=round(monotonic() - started, 3), succeeded=result.is_ok())
         return result
 

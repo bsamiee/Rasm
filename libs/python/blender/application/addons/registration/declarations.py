@@ -5,7 +5,8 @@ from contextlib import AbstractContextManager, contextmanager, ExitStack
 from enum import auto, Enum
 from functools import partial
 from itertools import chain
-from typing import Protocol, runtime_checkable, TypeIs
+import logging
+from typing import Final, Protocol, runtime_checkable, TypeIs
 
 import bpy
 from expression import Error, Ok
@@ -84,23 +85,30 @@ class Registration:
     """`register` and `unregister` of one extension over its declarations.
 
     Settings and resources register as they are reached, then preferences, operators, interface classes with shortcuts, and last the callbacks.
-    Equal declarations register once. A refusal releases everything registered before it, `register` raising its faults and `opened` returning them.
+    Equal declarations register once. A refusal is logged and releases everything registered before it, `register` raising its faults and `opened` returning them.
     """
 
-    __slots__ = ("_held", "declarations", "log", "package")
+    __slots__ = ("declarations", "log", "package")
 
     def __init__(self, package: str, declarations: Declarations, /, *, log: type[Log] = Log) -> None:
         """Take the extension's `__name__`, its declarations and the log it writes, `Telemetry` for one with spans."""
-        self.package, self.declarations, self.log, self._held = package, declarations, log, ExitStack()
+        self.package, self.declarations, self.log = package, declarations, log
 
     def register(self) -> None:
-        """Register the declarations until `unregister`."""
+        """Register the declarations until `unregister`, first releasing what the package still holds.
+
+        Reload Scripts runs an extension's `__init__.py` again and makes a second registration of it, which releases what the first one registered.
+
+        Raises:
+            RuntimeError: The faults of what was refused, which Blender shows where the extension was enabled.
+        """
+        self.unregister()
         with ExitStack() as stack:
             match stack.enter_context(self.opened()):
                 case Error(faults):
                     raise RuntimeError("\n".join(report(fault)[1] for fault in faults))
                 case Ok():
-                    self._held.push(stack.pop_all())
+                    _ENABLED[self.package] = stack.pop_all()
 
     @contextmanager
     def opened(self) -> Generator[Outcome[Addon]]:
@@ -108,13 +116,14 @@ class Registration:
         with ExitStack() as stack:
 
             def acquired(addon: Addon) -> Outcome[Addon]:
-                return (
-                    catch(stack.enter_context, exception=OSError)(addon.log)
-                    .map_error(partial(Fault.of, Reason.UNWRITABLE, addon.folder))
-                    .map(lambda _: stack.enter_context(addon.scheduler))
-                    .bind(lambda _: self._installed(stack, addon))
-                    .map(lambda _: addon)
-                )
+                def installed(_: Log) -> Outcome[Addon]:
+                    stack.enter_context(addon.log.logging_raises())
+                    stack.enter_context(addon.scheduler)
+                    answer = self._installed(stack, addon).map(lambda _: addon)
+                    addon.log.record(answer.swap().default_value(()), level=logging.WARNING)
+                    return answer
+
+                return catch(stack.enter_context, exception=OSError)(addon.log).map_error(partial(Fault.of, Reason.UNWRITABLE, addon.folder)).bind(installed)
 
             result = Addon.read(self.package, log=self.log).bind(acquired)
             if result.is_error():
@@ -136,6 +145,8 @@ class Registration:
             return entered(addon, settings, forms, groups).bind(lambda _: completed(map(reached, held))).map(lambda _: None)
 
         def reached(item: Declaration) -> Outcome[None]:
+            if _is_held(item):
+                return settings.enter_context(item)
             match item:
                 case type() as kind:
                     if not issubclass(kind, bpy.types.PropertyGroup):
@@ -144,12 +155,10 @@ class Registration:
                 case Interface():
                     waiting[_Stage.INTERFACE][item] = None
                     return Ok(None)
-                case AbstractContextManager():
-                    return settings.enter_context(item)
                 case _ if item in declared:
                     return Ok(None)
                 case _ if id(item) in expanding:
-                    return Error(Fault.of(BlenderReason.UNREGISTERED, type(item).__name__, member="cyclic declaration prerequisites"))
+                    return Error(Fault.of(BlenderReason.UNREGISTERED, type(item).__name__, "it is among its own prerequisites"))
                 case _:
                     expanding.add(id(item))
                     try:
@@ -190,10 +199,15 @@ class Registration:
 
     def unregister(self) -> None:
         """Release everything the extension registered."""
-        self._held.close()
+        if (held := _ENABLED.pop(self.package, None)) is not None:
+            held.close()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _is_held(item: Declaration, /) -> TypeIs[AbstractContextManager[Outcome[None]]]:
+    return isinstance(item, AbstractContextManager)
 
 
 def _is_scope(answer: _Answer, /) -> TypeIs[AbstractContextManager[Declarations | Outcome[Declarations]]]:
@@ -204,6 +218,10 @@ def declared_by(items: Iterable[object], /) -> Declarations:
     """Return the items that declare something, leaving out draw functions, native operators and other plain values."""
     return tuple(item for item in items if isinstance(item, Registrable | Gathering | Dependent | OwnedIds))
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+_ENABLED: Final[dict[str, ExitStack]] = {}
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

@@ -176,7 +176,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
         return context_member(context, bpy.types.BlendData).bind(
             lambda data: accumulated(
-                refresh(scene) for scene in data.scenes if scene.is_editable if not self.addon.owns_scene(scene) if any(self.routing.stored(layer) for layer in scene.view_layers)
+                refresh(scene) for scene in data.scenes if scene.is_editable if not scene.is_runtime_data if any(self.routing.stored(layer) for layer in scene.view_layers)
             ).map(lambda _: None)
         )
 
