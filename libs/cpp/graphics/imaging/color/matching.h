@@ -84,10 +84,10 @@ static_assert(sizeof(imaging_match_row) == 52U && alignof(imaging_match_row) == 
 #pragma clang assume_nonnull begin
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_match_role : uint32_t {
-    imaging_match_role_scene MEANING("Picture to change, in linear light with Rec.709 primaries, premultiplied by its coverage"),
-    imaging_match_role_picture MEANING("The finished picture"),
-    imaging_match_role_kept MEANING("Share of each pixel, in red, that keeps its own color"),
-    imaging_match_role_mattes MEANING("First of the mattes, one for each region: its share of each pixel, in red. A region without one takes what the others leave"),
+    imaging_match_role_scene MEANING("Picture to change, in linear light with Rec.709 primaries, premultiplied by its coverage") = 0U,
+    imaging_match_role_picture MEANING("The finished picture") = 1U,
+    imaging_match_role_kept MEANING("Share of each pixel, in red, that keeps its own color") = 2U,
+    imaging_match_role_mattes MEANING("First of the mattes, one for each region: its share of each pixel, in red. A region without one takes what the others leave") = 3U,
     imaging_match_role_changes MEANING(
         "First of the tables, one for each region: the change of each color in Oklab. Taken from one frame and given to the rest of a shot, it keeps the match from drifting") =
             imaging_match_role_mattes
