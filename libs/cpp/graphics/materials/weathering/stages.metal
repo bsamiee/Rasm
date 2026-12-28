@@ -6,15 +6,15 @@
 #include "handling.h"
 #include "leaks.h"
 #include "liquids.h"
+#include "soiling.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [HANDLING_AND_DEPOSITS]
+// --- [HANDLING]
 
 MATERIAL_STAGE(material_scratches);
 MATERIAL_JOIN(material_stripping);
 MATERIAL_STAGE(material_fingerprints);
-MATERIAL_STAGE(material_condensation);
 MATERIAL_STAGE(material_dust);
 
 // --- [ENVIRONMENTAL_EXPOSURE]
@@ -25,3 +25,4 @@ MATERIAL_STAGE(material_frost);
 MATERIAL_STAGE(material_growth);
 MATERIAL_STAGE(material_leaks);
 MATERIAL_STAGE(material_liquid);
+MATERIAL_STAGE(material_condensation);

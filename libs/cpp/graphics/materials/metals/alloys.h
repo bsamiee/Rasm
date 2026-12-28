@@ -5,6 +5,7 @@
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/materials/weathering/handling.h"
+#include "graphics/materials/weathering/soiling.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/color/spectra.h"
 
