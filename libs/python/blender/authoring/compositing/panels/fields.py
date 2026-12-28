@@ -109,9 +109,8 @@ class Field(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the record with another value in the field, a whole number for an integer, or why the type refuses it."""
         subject = ".".join((type(record).__name__, *self.names))
         rounded = round(value) if isinstance(value, float) and isinstance(field_form(self.annotation), msgspec.inspect.IntType) else value
-        return (
-            converted_value(self.annotation, subject, rounded)
-            .bind(lambda decoded: Lens(self.lens).modify(object, record, lambda _: decoded).to_result_with(partial(Fault.of, Reason.ABSENT, subject)))
+        return converted_value(self.annotation, subject, rounded).bind(
+            lambda decoded: Lens(self.lens).modify(object, record, lambda _: decoded).to_result_with(partial(Fault.of, Reason.ABSENT, subject))
         )
 
 
