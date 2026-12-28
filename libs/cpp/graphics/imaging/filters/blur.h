@@ -82,7 +82,7 @@ typedef struct imaging_path_blur {
 
 #ifdef __METAL_VERSION__
     auto middle(float2 place) const -> float;
-    auto passing(float place) const -> float;
+    auto passing(float place, float finest) const -> float;
     auto travelled(float2 position, float4 bounds) const -> float2;
 #endif
 } imaging_path_blur;
@@ -517,7 +517,7 @@ template <typename Place, typename Picture, typename Flow>
     const Streamline line = streamline(site.position, span + gap * float2(-0.5F, 0.5F), record.zoom == 0.0F && record.spin == 0.0F && record.shutter.seconds == 0.0F, length / walk.gap, flow);
     const auto read = [&](const float time) __attribute__((always_inline)) {
         const float covered = metal::saturate((metal::min(time + 0.5F * gap, span.y) - metal::max(time - 0.5F * gap, span.x)) / gap);
-        const float weight = covered * record.passing(2.0F * (metal::clamp(time, span.x, span.y) / length - middle));
+        const float weight = covered * record.passing(2.0F * (metal::clamp(time, span.x, span.y) / length - middle), gap / length);
         const float2 at = line(time);
         const float shown = bounded(record.edge) ? weight * inside(site, at) : weight;
         return metal::float2x4(shown > 0.0F ? shown * picture(at, uint(stage)) : float4(0.0F), float4(record.edge == imaging_blur_edge_transparent ? weight : shown));
@@ -568,8 +568,10 @@ template <typename Place, typename Picture, typename Shape>
 
 inline auto imaging_path_blur::middle(const float2 place) const -> float { return shutter.phase + safe_div(metal::dot(float2(shutter.readout), place - 0.5F), float(shutter.seconds)); }
 
-inline auto imaging_path_blur::passing(const float place) const -> float {
-    return metal::max(imaging_shutter_open(shutter, 0.5F + 0.5F * place) * gaussian_weight(place * place, softness), blurs::faintest);
+inline auto imaging_path_blur::passing(const float place, const float finest) const -> float {
+    const imaging_shutter resolved =
+        with<&imaging_shutter::opening, &imaging_shutter::closing>(shutter, shutter.opening > finest ? shutter.opening : 0.0F, shutter.closing > finest ? shutter.closing : 0.0F);
+    return metal::max(imaging_shutter_open(resolved, 0.5F + 0.5F * place) * gaussian_weight(place * place, softness), blurs::faintest);
 }
 
 inline auto imaging_path_blur::travelled(const float2 position, const float4 bounds) const -> float2 {
