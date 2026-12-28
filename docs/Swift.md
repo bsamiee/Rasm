@@ -316,7 +316,7 @@ Suites, fixtures, and runs:
 - Run cases that can hang or crash in a child with `await #expect(processExitsWith: .success) { try await GPU.provide(.metal4) { gpu in … } }`
 - Use the `gpu` argument in the child. The parent's task-local `GPU.current` stays in the parent
 - Use `Watchdog(limit:).run { … }` inside the child for blocking work. On expiry it records an issue and terminates the process
-- Tables of refused arguments come from the accepted range (`(0.0...1).valuesOutside`), which holds its neighbors, extremes, infinities and NaN
+- Derive rejected inputs from the public bounds. Include the nearest values on both sides and any nonfinite values the operation must reject
 - Default cases pass Rendering a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` via `xcodebuild` switches, allowing 600 seconds per test
