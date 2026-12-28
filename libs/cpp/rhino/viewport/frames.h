@@ -84,8 +84,6 @@ typedef struct rhino_frame_pass {
     int32_t framebuffer_width;
     int32_t framebuffer_height;
     double dpi_scale;
-    const rhino_frame_plane* _Nullable clip_planes;
-    size_t clip_plane_count;
 } rhino_frame_pass;
 
 typedef enum rhino_frame_mask_kind : uint32_t {
@@ -117,11 +115,6 @@ typedef struct rhino_frame_image {
 } rhino_frame_image;
 
 // --- [DRAWING]
-
-typedef struct rhino_frame_drawer {
-    rhino_status (*on)(void* _Nullable context, const rhino_frame* frame, const rhino_frame_pass* pass);
-    void* _Nullable context;
-} rhino_frame_drawer;
 
 typedef struct rhino_frame_nested {
     const rhino_uuid* _Nullable mode;
@@ -189,13 +182,11 @@ typedef struct rhino_frame_projection {
 
 // --- [READS]
 
-[[gnu::nothrow]] rhino_status rhino_frame_read(CRhinoDisplayPipeline* pipeline, double tolerance, rhino_frame* frame, rhino_frame_pass* _Nullable pass);
+[[gnu::nothrow]] rhino_status rhino_frame_read(CRhinoDisplayPipeline* pipeline, double tolerance, bool draws, rhino_frame* frame, rhino_frame_pass* _Nullable pass, rhino_rows clip_planes);
 
 [[gnu::nothrow]] rhino_status rhino_frame_image_read(CRhinoDisplayPipeline* pipeline, const rhino_frame_image* image, rhino_rows pixels);
 
 // --- [DRAWING]
-
-[[gnu::nothrow]] rhino_status rhino_frame_draw(CRhinoDisplayPipeline* pipeline, double tolerance, rhino_frame_drawer draw);
 
 [[gnu::nothrow]] rhino_status rhino_frame_draw_nested(CRhinoDisplayPipeline* pipeline, const rhino_frame_nested* nested);
 

@@ -428,7 +428,7 @@ TEST_CASE_METHOD(Frame, "Frame metadata and explicit display modes cannot access
     const auto mode = test::new_uuid();
     rhino_frame frame{};
     frame.serial = 1U;
-    CHECK(test::off_main_thread(rhino_frame_read, &pipeline, ON_ZERO_TOLERANCE, &frame, nullptr) == rhino_status_declined);
+    CHECK(test::off_main_thread(rhino_frame_read, &pipeline, ON_ZERO_TOLERANCE, false, &frame, nullptr, rhino_rows{}) == rhino_status_declined);
     CHECK(frame.serial == 0U);
 
     rhino_frame_image image{};
