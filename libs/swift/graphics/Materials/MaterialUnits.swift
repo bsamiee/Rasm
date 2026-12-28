@@ -232,24 +232,25 @@ extension MaterialWall: Equatable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialBake.Instance.Given {
-    public static func marks(columns: Int, rows: Int, reading letter: (SIMD2<Float>) -> UInt32) -> Self {
+    public static func marks(columns: UInt32, rows: UInt32, reading letter: (SIMD2<Float>) -> UInt32) -> Self {
         let marks = (0..<rows).flatMap { row in
-            let y = material_cell_middle(UInt32(row), UInt32(rows))
-            return (0..<columns).map { column in material_bond_mark(letter: letter(SIMD2(material_cell_middle(UInt32(column), UInt32(columns)), y))) }
+            let y = material_cell_middle(row, rows)
+            return (0..<columns).map { column in material_bond_mark(letter: letter(SIMD2(material_cell_middle(column, columns), y))) }
         }
         return Self(marks)
     }
 
-    public static func marks<Pixel>(columns: Int, rows: Int, picture: [Pixel], width: Int, letter: (Pixel) -> UInt32) -> Self {
+    public static func marks<Pixel>(columns: UInt32, rows: UInt32, picture: [Pixel], width: Int, letter: (Pixel) -> UInt32) throws(RenderingError) -> Self {
+        try RenderingError.require(width > 0 && !picture.isEmpty && picture.count.isMultiple(of: width), .parameters)
         let height = picture.count / width
         return marks(columns: columns, rows: rows) { at in
-            let x = min(Int(at.x * Float(width)), width - 1)
-            let y = min(Int(at.y * Float(height)), height - 1)
+            let x = min(Int(Double(at.x) * Double(width)), width - 1)
+            let y = min(Int(Double(at.y) * Double(height)), height - 1)
             return letter(picture[y * width + x])
         }
     }
 
-    public static func marks(columns: Int, rows: Int, path: CGPath, in frame: CGRect, stroke: CGFloat = 0, ink: UInt32, ground: UInt32) -> Self {
+    public static func marks(columns: UInt32, rows: UInt32, path: CGPath, in frame: CGRect, stroke: CGFloat = 0, ink: UInt32, ground: UInt32) -> Self {
         let area = stroke > 0 ? path.copy(strokingWithWidth: stroke, lineCap: .round, lineJoin: .round, miterLimit: 0) : path
         return marks(columns: columns, rows: rows) { at in
             let place = CGPoint(x: frame.minX + CGFloat(at.x) * frame.width, y: frame.minY + CGFloat(at.y) * frame.height)
