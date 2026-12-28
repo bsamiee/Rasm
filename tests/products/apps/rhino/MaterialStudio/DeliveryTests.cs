@@ -64,6 +64,21 @@ public sealed class DeliveryTests {
     }
 
     [Fact]
+    public void AnObjectInMillimetersWithZUpLeavesInMetersWithYUpAtItsPlace() {
+        using Mesh wall = new();
+        _ = wall.Vertices.AddVertices([new Point3d(1_000d, 2_000d, 3_000d), new Point3d(3_000d, 2_000d, 3_000d), new Point3d(3_000d, 2_000d, 7_000d), new Point3d(1_000d, 2_000d, 7_000d)]);
+        _ = wall.Faces.AddFace(0, 1, 2, 3);
+        _ = wall.Normals.ComputeNormals();
+        (Seq<Vector3> corners, (double X, double Y, double Z) origin, Vector3 facing) = ObjectMaps.Body(wall, meters: 0.001) switch {
+            var body => (toSeq(body.Positions.ToArray()).Map(at => Vector3.Transform(at, body.Frame)).Strict(), body.Origin, Vector3.TransformNormal(body.Normals.Values.Span[0], body.Frame)),
+        };
+
+        Assert.Equal((2d, 5d, -2d), (double.Round(origin.X, 9), double.Round(origin.Y, 9), double.Round(origin.Z, 9)));
+        Assert.Equal([new(-1f, -2f, 0f), new(1f, -2f, 0f), new(1f, 2f, 0f), new(-1f, 2f, 0f)], corners.Map(static at => Vector3.Round(at, 5)));
+        Assert.True(facing.Z > 0f);
+    }
+
+    [Fact]
     public void PicturesOfDifferentSizesMakeNoMaps() {
         HashMap<TextureType, PixelFrame> pictures = HashMap(
             (TextureType.PBR_BaseColor, PixelFrame.Row([Vector4.One, Vector4.One], new PixelContent.Values()).ThrowIfFail()),

@@ -1,12 +1,15 @@
 using System.Drawing;
 using System.Numerics;
+using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Traversals;
 using Rhino;
@@ -50,6 +53,34 @@ internal static class ObjectMaps {
                   select (Slots: textures.Filter(static texture => texture.Enabled).Map(static texture => texture.TextureType).Distinct()
                       .Map(static role => new MaterialSlot(role, [], Textured: true)).Strict(), Emission: 1d)).Bracket().OnMainThread,
         };
+
+    // --- [MESH]
+
+    internal static IO<Option<MaterialShape>> Shape(RhinoDoc doc, RhinoObject found)
+        => (from mapping in use(Calls.Of(TextureMapping.CreateSurfaceParameterMapping))
+            from meshes in Calls.Many(() => found.GetMeshes(MeshType.Render))
+            from copies in meshes.MapM(mesh => Scopes.Acquired(Calls.Copied(mesh, copy => copy.SetTextureCoordinates(mapping, Transform.Identity, lazy: true))))
+            from whole in use(static () => new Mesh())
+            from joined in IO.lift(() => {
+                whole.Append(copies);
+                return whole.Normals.Count == whole.Vertices.Count || whole.Normals.ComputeNormals();
+            })
+            select Conversions.Present(joined && whole.TextureCoordinates.Count == whole.Vertices.Count && whole.Faces.Count > 0, whole)
+                .Map<MaterialShape>(mesh => new MaterialShape.Mesh(Body(mesh, Quantities.From(1d, doc.ModelUnits).Meters.ToDouble())))).Bracket().OnMainThread;
+
+    internal static MeshBody Body(Mesh mesh, double meters) {
+        float scale = (float)meters;
+        Point3d middle = mesh.GetBoundingBox(accurate: false).Center;
+        uint[] triangles = [.. mesh.Faces.ToIntArray(asTriangles: true).Select(static corner => (uint)corner)];
+        return new(mesh.Vertices.ToPoint3dArray().Select(point => new Vector3((float)(point.X - middle.X), (float)(point.Y - middle.Y), (float)(point.Z - middle.Z))).ToArray(), triangles) {
+            Origin = (middle.X * meters, middle.Z * meters, -middle.Y * meters),
+            Frame = new Matrix4x4(scale, 0f, 0f, 0f, 0f, 0f, -scale, 0f, 0f, scale, 0f, 0f, 0f, 0f, 0f, 1f),
+            Normals = new(mesh.Normals.Select(static normal => new Vector3(normal.X, normal.Y, normal.Z)).ToArray(), triangles),
+            Coordinates = new(mesh.TextureCoordinates.Select(static at => new Vector2(at.X, at.Y)).ToArray(), triangles),
+        };
+    }
+
+    // --- [MAPS]
 
     private static Fin<PixelFrame> Measured(PixelFrame picture)
         => picture.Content.Encoding.IsSome ? picture.Converted(ColorMetadata.LinearSrgb.Encoding) : picture;

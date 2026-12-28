@@ -7,7 +7,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
-using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -147,7 +146,8 @@ internal static class MaterialFiles {
 
     private static IO<Unit> Tiled(RhinoDoc doc, MaterialFinish finish, int texels, MaterialFormat format, FilePath file)
         => from source in finish.Maps(Some(doc))
-           from maps in MaterialBake.InBackground(source.Read(texels, format.Properties))
+           from extent in IO.lift(PixelExtent.Validated(texels, texels))
+           from maps in MaterialBake.InBackground(source.Read(extent, format.Properties))
            from laid in IO.lift(() => maps.At(finish.Width))
            from saved in MaterialBake.InBackground(format.Write(laid, file.To()))
            select unit;
@@ -177,8 +177,15 @@ internal static class MaterialFiles {
         => from format in IO.lift(offered.Format.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFormat))))
            from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
            from maps in ObjectMaps.Read(state.Document, found, part, state.Bench.Delivery)
-           from saved in MaterialBake.InBackground(format.Write(maps, file.To()))
-           from told in Notice.Tell($"{Path.GetFileName(file.To())} holds the maps of this object, in its own texture space.")
+           from shape in ObjectMaps.Shape(state.Document, found)
+           from saved in MaterialBake.InBackground((format switch {
+               GltfMaterials gltf => gltf with { Shape = shape },
+               UsdMaterials usd => usd with { Shape = shape },
+               _ => format,
+           }).Write(maps, file.To()))
+           from told in Notice.Tell(shape.IsSome && format is GltfMaterials or UsdMaterials
+               ? $"{Path.GetFileName(file.To())} holds this object at its place in the model, with its maps."
+               : $"{Path.GetFileName(file.To())} holds the maps of this object, in its own texture space.")
            select unit;
 
     // --- [CONTROLS]
@@ -226,7 +233,7 @@ internal static class MaterialFiles {
             Row.Of(static (StudioState state) => state.Bench.Delivery.Side) with { Name = "Side" },
             OfferedFile.Listed("Formats for an object", OfferedFile.OfObject, "Bake…", OnObject)) {
             Name = "This object",
-            Help = "The selected object or face with everything the building does to it, in its own texture space. It fits that object alone.",
+            Help = "The selected object with everything the building does to it. glTF and USD hold its mesh too. The maps fit that object alone.",
             Shown = static state => state.Finish.IsSome,
         },
         new Group<StudioState>(
