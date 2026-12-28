@@ -8,18 +8,18 @@ use std::sync::Arc;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use jiff::ZonedDateTime;
+use rasm_typst::files::Files;
 use rasm_typst::files::http::Downloader;
 use rasm_typst::files::template::Template;
-use rasm_typst::files::Files;
 use rasm_typst::{Project, TypstError, fonts};
 use rstest::rstest;
+use typst::World as _;
 use typst::diag::{FileError, PackageError};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::layout::Ratio;
 use typst::syntax::package::PackageSpec;
 use typst::syntax::{RootedPath, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontStyle};
-use typst::World as _;
 use typst_kit::downloader::Downloader as _;
 use typst_kit::files::FileLoader as _;
 use typst_kit::fonts::FontSource;
@@ -48,7 +48,7 @@ fn overlay_precedes_disk_and_preserves_physical_resolution() -> Result<(), Failu
     let mut project = Project::open(folder, doc_id.vpath().clone(), "2026-05-01T00:00Z[UTC]".parse()?)?;
     assert_eq!(project.file(doc_id)?.as_slice(), b"from-disk");
     project.revise_files(|files| files.overlay.extend([(doc_id, Bytes::from_string("from-overlay"))]));
-    let files = project.files.loader();
+    let files = &project.files.loader;
     assert_eq!(project.file(doc_id)?.as_slice(), b"from-overlay");
     assert_eq!(project.at(disk_id).main(), disk_id);
 
@@ -70,7 +70,7 @@ fn project_root_does_not_read_through_symlink_to_parent() -> Result<(), Failure>
     fs_err::os::unix::fs::symlink("../neighbor.typ", base.join("linked.typ"))?;
     let id = file_id("linked.typ")?;
     let project = Project::open(base, id.vpath().clone(), "2026-05-01T00:00Z[UTC]".parse()?)?;
-    let files = project.files.loader();
+    let files = &project.files.loader;
     assert_matches!(files.load(id), Err(FileError::AccessDenied));
     assert_matches!(files.resolve(id), Err(FileError::AccessDenied));
     Ok(())
@@ -96,19 +96,16 @@ fn prepared_template_keeps_package_metadata_and_instantiates_only_starter_files(
     let folder = tempdir()?;
     let spec: PackageSpec = "@local/field-notes:0.1.0".parse()?;
     let thumbnail = rasm_testing::fixtures::PNG_1X1;
-    let manifest = b"[package]\nname = 'field-notes'\nversion = '0.1.0'\nentrypoint = 'lib.typ'\n[template]\npath = 'starter'\nentrypoint = 'main.typ'\nthumbnail = 'preview.png'\n[tool.catalog]\ncategory = 'survey'\n";
-    let packages = local_package(
-        folder.path(),
-        &spec,
-        &[
-            ("typst.toml", manifest),
-            ("lib.typ", b"package import"),
-            ("preview.png", thumbnail),
-            ("starter/main.typ", b"#include \"notes/field.typ\""),
-            ("starter/notes/field.typ", b"= Field Notes"),
-            ("starter/notes/plan.png", thumbnail),
-        ],
-    )?;
+    let manifest = b"[package]\nname = 'field-notes'\nversion = '0.1.0'\nentrypoint = 'lib.typ'\n\
+                    [template]\npath = 'starter'\nentrypoint = 'main.typ'\nthumbnail = 'preview.png'\n[tool.catalog]\ncategory = 'survey'\n";
+    let packages = local_package(folder.path(), &spec, &[
+        ("typst.toml", manifest),
+        ("lib.typ", b"package import"),
+        ("preview.png", thumbnail),
+        ("starter/main.typ", b"#include \"notes/field.typ\""),
+        ("starter/notes/field.typ", b"= Field Notes"),
+        ("starter/notes/plan.png", thumbnail),
+    ])?;
 
     let package = packages.obtain(&spec)?;
     let files = Files { packages: Some(packages), ..Files::default() };
@@ -166,7 +163,7 @@ async fn http_downloader_streams_body_and_maps_http_status_to_io_error_kind() ->
 #[cfg(unix)]
 #[test]
 fn a_missing_registry_socket_remains_a_network_failure() -> Result<(), Failure> {
-    let folder = tempfile::tempdir()?;
+    let folder = tempdir()?;
     let client = reqwest::blocking::Client::builder().unix_socket(folder.path().join("socket")).build()?;
     let downloader = Downloader(client);
     let spec: PackageSpec = "@preview/atlas:1.2.3".parse()?;
@@ -219,10 +216,10 @@ fn font_store_prefers_supplied_faces_and_loads_fallbacks_on_demand() -> Result<(
 fn font_discovery_preserves_collection_face_identity() -> Result<(), Failure> {
     let collection = Bytes::new(COLLECTION);
     let discovered = fonts::discover([collection.clone()]).ok()?;
-    assert_eq!(
-        discovered.iter().map(|(face, info)| (face.buffer, face.index, &face.data, info.family.as_str(), info.variant.style)).collect::<Vec<_>>(),
-        [(0, 0, &collection, "Cousine", FontStyle::Normal), (0, 1, &collection, "Cousine", FontStyle::Italic)]
-    );
+    assert_eq!(discovered.iter().map(|(face, info)| (face.buffer, face.index, &face.data, info.family.as_str(), info.variant.style)).collect::<Vec<_>>(), [
+        (0, 0, &collection, "Cousine", FontStyle::Normal),
+        (0, 1, &collection, "Cousine", FontStyle::Italic)
+    ]);
     let loaded = fonts::load([collection]).ok()?;
     assert_eq!(discovered.into_iter().map(|(face, _)| face.load()).collect::<Option<Vec<_>>>(), Some(loaded));
     Ok(())

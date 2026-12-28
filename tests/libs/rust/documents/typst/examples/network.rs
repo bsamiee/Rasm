@@ -12,9 +12,9 @@ use merman::svg::export::NativeFontLimits;
 use merman::{OperationControl, Renderer};
 use merman_layout_shoal::{Direction, Options, ShapeContourHint};
 use rasm_typst::diagrams::flows::Flows;
-use rasm_typst::diagrams::network::{Edge, Marker, Network, Panel};
 use rasm_typst::export::publication::Publication;
 use rasm_typst::export::{Output, Plan, timestamp};
+use rasm_typst::figures::network::{Edge, Marker, Network, Panel};
 use rasm_typst::files::{Files, project_id};
 use rasm_typst::{Project, diagrams, layout};
 use typst::diag::SourceResult;
@@ -76,9 +76,7 @@ fn lettering(value: impl Display, family: &str, size: f64, color: Color) -> Cont
         .styled(TextElem::fill.set(color.into()))
 }
 
-fn label(layout: &mut layout::Layout<'_, '_>, content: &Content) -> SourceResult<Frame> {
-    layout.frame(content, Region::new(Size::splat(Abs::inf()), Axes::splat(false)))
-}
+fn label(layout: &mut layout::Layout<'_, '_>, content: &Content) -> SourceResult<Frame> { layout.frame(content, Region::new(Size::splat(Abs::inf()), Axes::splat(false))) }
 
 fn point(x: f64, y: f64) -> Point { Point::new(Abs::pt(x), Abs::pt(y)) }
 
@@ -91,10 +89,7 @@ fn moon(width: Abs, paper: &Color, sky: &Color) -> Frame {
         let half = width * ((8.0 - f64::from(row)) / 16.0);
         let y = Abs::pt(38.0 + 4.0 * f64::from(row));
         let crest = Geometry::Rect(Size::new(half * 2.0, Abs::pt(1.2)));
-        [
-            (Point::new(Abs::zero(), y), shape(Geometry::Rect(Size::new(width, Abs::pt(4.0))), sky.clone())),
-            (Point::new(middle - half, y), shape(crest, paper.clone())),
-        ]
+        [(Point::new(Abs::zero(), y), shape(Geometry::Rect(Size::new(width, Abs::pt(4.0))), sky.clone())), (Point::new(middle - half, y), shape(crest, paper.clone()))]
     }));
     frame
 }
@@ -102,35 +97,41 @@ fn moon(width: Abs, paper: &Color, sky: &Color) -> Frame {
 // --- [ROUTES] --------------------------------------------------------------------------
 
 fn crossings(project: &Project, calls: &BTreeMap<Call, (ShapeContourHint, Color)>, bookings: &Flows<Call, u16>, sky: &Color, paper: &Color) -> Result<Frame, Box<dyn Error>> {
-    let (panels, links) = layout::with_context(project, &EmptyIntrospector, Context::none(), |layout| {
-        let panels = calls.iter().map(|(&call, (contour, paint))| {
-            let name = lettering(call.pier, SERIF, 14.0, sky.clone()).styled(TextElem::weight.set(FontWeight::BOLD));
-            let clock = lettering(call.at.strftime("%H:%M"), MONO, 9.0, sky.clone());
-            let title = label(layout, &name)?;
-            let time = label(layout, &clock)?;
-            let mut body = Frame::soft(Size::new(title.width().max(time.width()) + Abs::pt(15.0), title.height() + time.height() + Abs::pt(21.0)));
-            body.push_frame(Point::new((body.width() - title.width()) / 2.0, Abs::pt(7.0)), title);
-            body.push_frame(Point::new((body.width() - time.width()) / 2.0, body.height() - time.height() - Abs::pt(7.0)), time);
-            Ok((call, *contour, Panel { body: Some(body), fill: Some(paint.clone().into()), ..Panel::default() }))
-        }).collect::<SourceResult<Vec<_>>>()?;
-        let arrow = Geometry::Curve(Curve(vec![
-            CurveItem::Move(Point::zero()), CurveItem::Line(point(-8.0, -4.0)), CurveItem::Line(point(-6.0, 0.0)), CurveItem::Line(point(-8.0, 4.0)), CurveItem::Close,
-        ]));
-        let links = bookings.transfers().map(|(leg @ [from, to], passengers)| {
-            let paint = &calls[to].1;
-            let mut body = label(layout, &lettering(format_args!("{} min", to.at.duration_since(from.at).as_mins()), MONO, 9.5, paper.clone()))?;
-            body.resize(body.size() + Size::new(Abs::pt(10.0), Abs::pt(7.0)), Axes::splat(FixedAlignment::Center));
-            let sign = Geometry::Rect(body.size()).filled_and_stroked(sky.clone(), FixedStroke::from_pair(paint.clone(), Abs::pt(0.5)));
-            body.prepend(Point::zero(), FrameItem::Shape(sign, Span::detached()));
-            Ok((leg, Edge {
-                labels: [None, Some(body), None],
-                stroke: Some(FixedStroke::from_pair(paint.clone(), Abs::pt(f64::from(passengers).sqrt() / 3.0))),
-                markers: [None, Some(Marker::new(arrow.clone().filled(paint.clone()), Abs::pt(5.0)))],
-                ..Edge::default()
-            }))
-        }).collect::<SourceResult<Vec<_>>>()?;
+    let (panels, links) = layout::with_context(project, &EmptyIntrospector, &Context::none(), |layout| {
+        let panels = calls
+            .iter()
+            .map(|(&call, (contour, paint))| {
+                let name = lettering(call.pier, SERIF, 14.0, sky.clone()).styled(TextElem::weight.set(FontWeight::BOLD));
+                let clock = lettering(call.at.strftime("%H:%M"), MONO, 9.0, sky.clone());
+                let title = label(layout, &name)?;
+                let time = label(layout, &clock)?;
+                let mut body = Frame::soft(Size::new(title.width().max(time.width()) + Abs::pt(15.0), title.height() + time.height() + Abs::pt(21.0)));
+                body.push_frame(Point::new((body.width() - title.width()) / 2.0, Abs::pt(7.0)), title);
+                body.push_frame(Point::new((body.width() - time.width()) / 2.0, body.height() - time.height() - Abs::pt(7.0)), time);
+                Ok((call, *contour, Panel { body: Some(body), fill: Some(paint.clone().into()), ..Panel::default() }))
+            })
+            .collect::<SourceResult<Vec<_>>>()?;
+        let arrow =
+            Geometry::Curve(Curve(vec![CurveItem::Move(Point::zero()), CurveItem::Line(point(-8.0, -4.0)), CurveItem::Line(point(-6.0, 0.0)), CurveItem::Line(point(-8.0, 4.0)), CurveItem::Close]));
+        let links = bookings
+            .transfers()
+            .map(|(leg @ [from, to], passengers)| {
+                let paint = &calls[to].1;
+                let mut body = label(layout, &lettering(format_args!("{} min", to.at.duration_since(from.at).as_mins()), MONO, 9.5, paper.clone()))?;
+                body.resize(body.size() + Size::new(Abs::pt(10.0), Abs::pt(7.0)), Axes::splat(FixedAlignment::Center));
+                let sign = Geometry::Rect(body.size()).filled_and_stroked(sky.clone(), FixedStroke::from_pair(paint.clone(), Abs::pt(0.5)));
+                body.prepend(Point::zero(), FrameItem::Shape(sign, Span::detached()));
+                Ok((leg, Edge {
+                    labels: [None, Some(body), None],
+                    stroke: Some(FixedStroke::from_pair(paint.clone(), Abs::pt(f64::from(passengers).sqrt() / 3.0))),
+                    markers: [None, Some(Marker::new(arrow.clone().filled(paint.clone()), Abs::pt(5.0)))],
+                    ..Edge::default()
+                }))
+            })
+            .collect::<SourceResult<Vec<_>>>()?;
         Ok((panels, links))
-    })?.output;
+    })?
+    .output;
     let mut network = Network::new(panels)?;
     links.into_iter().try_for_each(|(leg, edge)| network.edge(leg, leg, edge).map(|_| ()))?;
     let mut options = Options::default();
@@ -174,10 +175,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let directory = env::args_os().nth(1).ok_or("expected an output directory")?;
     let stem = VirtualPath::new("night-crossings")?;
     let project = Project::new(project_id(stem.clone()), Files::default(), ZonedDateTime::now());
-    let bookings = Flows::new(BOOKINGS.iter()
-        .flat_map(|booking| booking.route.array_windows().map(move |&pair| (pair, booking.passengers)))
-        .sorted_by_key(|&(leg, _)| leg))?;
-    let calls = BOOKINGS.iter().flat_map(|booking| booking.route.into_iter().enumerate())
+    let bookings = Flows::new(BOOKINGS.iter().flat_map(|booking| booking.route.array_windows().map(move |&pair| (pair, booking.passengers))).sorted_by_key(|&(leg, _)| leg))?;
+    let calls = BOOKINGS
+        .iter()
+        .flat_map(|booking| booking.route.into_iter().enumerate())
         .unique_by(|&(_, stop)| stop)
         .map(|(stage, stop)| {
             let (outline, color) = match stage {
@@ -187,28 +188,26 @@ fn main() -> Result<(), Box<dyn Error>> {
                 _ => (ShapeContourHint::Stadium, 0xFF9E_80FF),
             };
             (stop, (outline, Color::from_u32(color)))
-        }).collect::<BTreeMap<_, _>>();
+        })
+        .collect::<BTreeMap<_, _>>();
     let sky = Color::from_u32(0x1128_3CFF);
     let paper = Color::from_u32(0xFFF9_EBFF);
     let routes = crossings(&project, &calls, &bookings, &sky, &paper)?;
     let description = bookings.transfers().format_with(". ", |([from, to], count), write| write(&format_args!("{from} to {to}, {count} passengers"))).to_string();
-    let source = bookings.source(
-        |call| (call.pier.into(), Some(calls[call].1.clone())),
-        dict! {
-            "description" => description.as_str(),
-            "config" => dict! {
-                "themeVariables" => dict! { "fontFamily" => SERIF, "mainBkg" => paper.to_hex() },
-                "sankey" => dict! { "height" => 230, "labelStyle" => "outlined" },
-            },
+    let source = bookings.source(|call| (call.pier.into(), Some(calls[call].1.clone())), dict! {
+        "description" => description.as_str(),
+        "config" => dict! {
+            "themeVariables" => dict! { "fontFamily" => SERIF, "mainBkg" => paper.to_hex() },
+            "sankey" => dict! { "height" => 230, "labelStyle" => "outlined" },
         },
-    )?;
+    })?;
     let renderer = Renderer::new();
     let control = OperationControl::new();
     let request = diagrams::svg_request(&project.fonts, [SERIF], renderer.default_svg_request(), NativeFontLimits::default(), &control)?;
     let diagram = diagrams::Compiler::new(renderer, request).render(&source, &control)?;
     let vectors = [(VirtualPath::new("passengers.svg")?, diagram.image.source.derived.data.clone())].into_iter().collect();
     let passengers = BOOKINGS.iter().map(|booking| u32::from(booking.passengers)).sum();
-    let page = layout::with_context(&project, &EmptyIntrospector, Context::none(), |layout| plate(layout, routes, diagram.image, passengers, &sky, &paper))?.output;
+    let page = layout::with_context(&project, &EmptyIntrospector, &Context::none(), |layout| plate(layout, routes, diagram.image, passengers, &sky, &paper))?.output;
     let body = layout::embed(page, description)
         .styled(PageElem::width.set(Smart::Auto))
         .styled(PageElem::height.set(Smart::Auto))
@@ -221,7 +220,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         Output::Pdf { path: stem.with_extension("pdf"), document: (&document).into(), options: &pdf },
         Output::Svg { stem, document: &document.output, ranges: None, options: &svg },
         Output::Files(&vectors),
-    ]).ok().map_err(|errors| errors.iter().format("\n").to_string())?;
+    ])
+    .ok()
+    .map_err(|errors| errors.iter().format("\n").to_string())?;
     fs_err::create_dir_all(&directory)?;
     let output = Dir::open_ambient_dir(directory, ambient_authority())?;
     Publication::new(output).publish(&plan).errors.into_iter().next().map_or(Ok(()), |error| Err(error.into()))

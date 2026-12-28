@@ -51,8 +51,8 @@ pub enum Content {
 pub enum PartError {
     #[error("leaf ranges must partition the page tree starting at page {0}")]
     Partition(usize),
-    #[error("page {0} lies outside the part hierarchy")]
-    Selection(usize),
+    #[error("page {page} lies outside the part hierarchy from {start} to {end} (exclusive)")]
+    Selection { page: usize, start: usize, end: usize },
     #[error("the projected page range exceeds the page index representation")]
     Overflow,
     #[error("object {id:?} {violation}")]
@@ -130,7 +130,7 @@ impl Parts {
 
     pub(crate) fn selected(&self, selections: &[(usize, ObjectId)], offset: usize) -> Result<Vec<Self>, PdfError> {
         let span = self.root.pages();
-        selections.iter().try_for_each(|&(page, _)| span.contains(&page).ok_or(PartError::Selection(page)))?;
+        selections.iter().try_for_each(|&(page, _)| span.contains(&page).ok_or(PartError::Selection { page, start: span.start, end: span.end }))?;
         offset.checked_add(selections.len()).ok_or(PartError::Overflow)?;
         selections
             .chunk_by(|left, right| self.record_level != Some(0) || left.0 < right.0)
@@ -188,11 +188,15 @@ impl Projection<'_> {
     fn branch(&mut self, children: &NEVec<Part>, mut run: &[(usize, ObjectId)], depth: usize) -> Result<Content, PdfError> {
         Content::branch(iter::from_fn(|| {
             let &(first, _) = run.first()?;
-            Some(child_at(children, first).ok_or(PartError::Selection(first).into()).and_then(|child| {
-                let end = child.boundary(NEVec::last).end;
-                let count = run.chunk_by(|left, right| left.0 < right.0 && right.0 < end).next().ok_or(PartError::Empty)?.len();
-                self.node(child, run.split_off(..count).ok_or(PartError::Empty)?, depth)
-            }))
+            Some(
+                child_at(children, first)
+                    .ok_or_else(|| PartError::Selection { page: first, start: children.first().boundary(NEVec::first).start, end: children.last().boundary(NEVec::last).end }.into())
+                    .and_then(|child| {
+                        let end = child.boundary(NEVec::last).end;
+                        let count = run.chunk_by(|left, right| left.0 < right.0 && right.0 < end).next().ok_or(PartError::Empty)?.len();
+                        self.node(child, run.split_off(..count).ok_or(PartError::Empty)?, depth)
+                    }),
+            )
         }))
     }
 }

@@ -33,7 +33,7 @@ mod sync;
 pub(crate) fn dispatch(ctx: &Context, command: Command) -> Result<u8, AppError> {
     match command {
         Command::Start => start::run(ctx),
-        Command::Run(args) => run::run(ctx, &args),
+        Command::Run(args) => run::run(ctx, args),
         Command::Serve(args) => serve::run(ctx, args),
         Command::Fetch(args) => fetch::run(ctx, &args),
         Command::Status => status::run(ctx),

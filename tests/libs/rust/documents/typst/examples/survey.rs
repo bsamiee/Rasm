@@ -75,16 +75,22 @@ fn publish(project: &mut Project, directory: &Path, requested: impl Fn(&Opening)
     let paged = project.compile::<PagedDocument>()?;
     let web = project.compile::<HtmlDocument>()?;
     let metadata = MetadataElem::ELEM.select();
-    let schedule = paged.query_iter::<Opening>(&metadata).map(|entry| {
-        let row = entry?;
-        let position = row.position.and_then(DocumentPosition::as_paged).ok_or_else(|| format!("{} has no page", row.value.mark))?;
-        Ok((row.value, position))
-    }).collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-    let anchors = web.query_iter::<Opening>(&metadata).map(|entry| {
-        let row = entry?;
-        let anchor = row.anchor.ok_or_else(|| format!("{} has no link target", row.value.mark))?;
-        Ok((row.value.record, anchor))
-    }).collect::<Result<HashMap<_, _>, Box<dyn Error>>>()?;
+    let schedule = paged
+        .query_iter::<Opening>(&metadata)
+        .map(|entry| {
+            let row = entry?;
+            let position = row.position.and_then(DocumentPosition::as_paged).ok_or_else(|| format!("{} has no page", row.value.mark))?;
+            Ok((row.value, position))
+        })
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+    let anchors = web
+        .query_iter::<Opening>(&metadata)
+        .map(|entry| {
+            let row = entry?;
+            let anchor = row.anchor.ok_or_else(|| format!("{} has no link target", row.value.mark))?;
+            Ok((row.value.record, anchor))
+        })
+        .collect::<Result<HashMap<_, _>, Box<dyn Error>>>()?;
 
     let (opening, reprint) = schedule.iter().find(|(row, _)| requested(row)).ok_or_else(|| format!("no reprint target in {}", directory.display()))?;
     let revision = opening.revision;
@@ -95,7 +101,10 @@ fn publish(project: &mut Project, directory: &Path, requested: impl Fn(&Opening)
     let stock = Stock { size: Size::new(trim.x + trim.x, trim.y), trim, .. };
     let layout = Layout::Grid {
         dimensions: Axes::new(const { NonZero::new(2).unwrap() }, NonZero::<usize>::MIN),
-        reading: typst::layout::Dir::LTR, gutter: Size::default(), duplex: None, cut_and_stack: false,
+        reading: typst::layout::Dir::LTR,
+        gutter: Size::default(),
+        duplex: None,
+        cut_and_stack: false,
     };
     let job = layout.impose(&paged.output, &sequence, |_| stock)?;
 
@@ -103,23 +112,29 @@ fn publish(project: &mut Project, directory: &Path, requested: impl Fn(&Opening)
     let html = project.main.vpath().with_extension("html");
     let press = VirtualPath::new("press.pdf")?;
     let edition = Edition {
-        revision, register, reading: reading.get_without_slash(), press: press.get_without_slash(),
-        marks: schedule.len(), units: schedule.iter().map(|(row, _)| row.units).sum(),
-        locations: schedule.into_iter().map(|(opening, position)| {
-            let anchor = anchors.get(&opening.record).ok_or_else(|| format!("{} is absent from the HTML register", opening.mark))?;
-            Ok(Location {
-                opening, html: format!("{}#{anchor}", html.get_without_slash()), position: position.into(),
-                occurrences: job.positions(position).map(Position::from).collect(),
+        revision,
+        register,
+        reading: reading.get_without_slash(),
+        press: press.get_without_slash(),
+        marks: schedule.len(),
+        units: schedule.iter().map(|(row, _)| row.units).sum(),
+        locations: schedule
+            .into_iter()
+            .map(|(opening, position)| {
+                let anchor = anchors.get(&opening.record).ok_or_else(|| format!("{} is absent from the HTML register", opening.mark))?;
+                Ok(Location { opening, html: format!("{}#{anchor}", html.get_without_slash()), position: position.into(), occurrences: job.positions(position).map(Position::from).collect() })
             })
-        }).collect::<Result<_, Box<dyn Error>>>()?,
+            .collect::<Result<_, Box<dyn Error>>>()?,
     };
-    let [pdf, sheets] = [true, false].map(|tagged| PdfOptions { tagged, timestamp: timestamp(&project.now), ..PdfOptions::default() });
+    let pdf = PdfOptions { timestamp: timestamp(&project.now), ..PdfOptions::default() };
     let screen = HtmlOptions::default();
-    let plan = Plan::new([
-        Output::Pdf { path: reading.clone(), document: (&paged).into(), options: &pdf },
-        Output::Html { path: html, document: (&web).into(), options: &screen },
-        Output::Pdf { path: press.clone(), document: (Some(&paged.world), job.document()), options: &sheets },
-    ]).ok().map_err(|errors| errors.into_nonempty_iter().next().0)?;
+    let plan = Plan::new([Output::Pdf { path: reading.clone(), document: (&paged).into(), options: &pdf }, Output::Html { path: html, document: (&web).into(), options: &screen }, Output::Press {
+        path: press.clone(),
+        document: (Some(&paged.world), &job),
+        options: PdfOptions { timestamp: pdf.timestamp, ..PdfOptions::default() },
+    }])
+    .ok()
+    .map_err(|errors| errors.into_nonempty_iter().next().0)?;
     let mut publication = Publication::new(output);
     publication.publish(&plan).errors.into_iter().next().map_or(Ok(()), Err)?;
     publication.sink.write("publication.json", serde_json::to_vec_pretty(&edition)?)?;

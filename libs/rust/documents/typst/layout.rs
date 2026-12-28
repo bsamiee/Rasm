@@ -1,5 +1,4 @@
 use core::borrow::Borrow;
-use std::sync::LazyLock;
 
 use typst::World;
 use typst::comemo::Track as _;
@@ -7,14 +6,14 @@ use typst::diag::{SourceResult, Warned};
 use typst::engine::{Engine, Route, Sink, Traced};
 use typst::foundations::{Content, Context, Style, StyleChain, Target, TargetElem};
 use typst::introspection::{Introspector, Locator, LocatorLink, SplitLocator};
-use typst::layout::{Abs, Fragment, Frame, Point, Rect, Region, Regions, Size};
+use typst::layout::{Fragment, Frame, Point, Rect, Region, Regions, Size};
 use typst_kit::diagnostics::DiagnosticWorld;
 use typst_syntax::Span;
 use typst_utils::{LazyHash, Protected};
 
+use self::frame::union;
 use crate::TypstError;
 use crate::compilation::with_diagnostics;
-use self::frame::union;
 
 pub(crate) mod curve;
 pub(crate) mod frame;
@@ -24,13 +23,12 @@ pub mod partition;
 pub use self::frame::ink_bounds;
 pub use self::illustration::embed;
 
-static PAGED: LazyLock<LazyHash<Style>> = LazyLock::new(|| TargetElem::target.set(Target::Paged).wrap());
-
 #[derive(derive_more::Debug)]
 pub struct Layout<'scope, 'world> {
     #[debug(skip)]
     engine: &'scope mut Engine<'world>,
     styles: StyleChain<'scope>,
+    target: LazyHash<Style>,
     #[debug(skip)]
     locator: SplitLocator<'scope>,
 }
@@ -38,53 +36,40 @@ pub struct Layout<'scope, 'world> {
 impl<'scope, 'world> Layout<'scope, 'world> {
     #[must_use]
     pub fn new(engine: &'scope mut Engine<'world>, styles: StyleChain<'scope>, locator: Locator<'scope>) -> Self {
-        Self { engine, styles, locator: locator.split() }
+        Self { engine, styles, target: TargetElem::target.set(Target::Paged).wrap(), locator: locator.split() }
     }
 
     pub fn frame(&mut self, content: &Content, region: Region) -> SourceResult<Frame> {
-        (self.engine.library.routines.layout_frame)(self.engine, content, self.locator.next(&content.span()), self.styles.chain(&*PAGED), region)
+        (self.engine.library.routines.layout_frame)(self.engine, content, self.locator.next(&content.span()), self.styles.chain(&self.target), region)
     }
 
     pub fn fragment(&mut self, content: &Content, regions: Regions<'_>) -> SourceResult<Fragment> {
-        typst_layout::layout_fragment(self.engine, content, self.locator.next(&content.span()), self.styles.chain(&*PAGED), regions)
+        typst_layout::layout_fragment(self.engine, content, self.locator.next(&content.span()), self.styles.chain(&self.target), regions)
     }
 
-    pub fn first_fit<T>(
-        &mut self,
-        available: Size,
-        candidates: impl IntoIterator<Item = (T, Region, impl Borrow<Content>)>,
-    ) -> SourceResult<Option<(T, Frame)>> {
+    pub fn first_fit<T>(&mut self, available: Size, candidates: impl IntoIterator<Item = (T, Region, impl Borrow<Content>)>) -> SourceResult<Option<(T, Frame)>> {
         let locator = self.locator.next(&());
-        let styles = self.styles.chain(&*PAGED);
-        candidates.into_iter().find_map(|(key, region, content)| {
-            (self.engine.library.routines.layout_frame)(self.engine, content.borrow(), locator.relayout(), styles, region)
-                .map(|frame| {
-                    let bounds = occupied_bounds(&frame);
-                    available.zip_map(bounds.size(), Abs::fits).all(|fits| *fits).then(|| (key, enclose(frame, bounds)))
-                })
-                .transpose()
-        }).transpose()
+        let styles = self.styles.chain(&self.target);
+        candidates
+            .into_iter()
+            .find_map(|(key, region, content)| {
+                (self.engine.library.routines.layout_frame)(self.engine, content.borrow(), locator.relayout(), styles, region)
+                    .map(|frame| {
+                        let bounds = occupied_bounds(&frame);
+                        available.fits(bounds.size()).then(|| (key, enclose(frame, bounds)))
+                    })
+                    .transpose()
+            })
+            .transpose()
     }
 }
 
-pub fn with_context<T>(
-    world: &dyn DiagnosticWorld,
-    introspector: &dyn Introspector,
-    context: Context<'_>,
-    run: impl FnOnce(&mut Layout<'_, '_>) -> SourceResult<T>,
-) -> Result<Warned<T>, TypstError> {
+pub fn with_context<T>(world: &dyn DiagnosticWorld, introspector: &dyn Introspector, context: &Context<'_>, run: impl FnOnce(&mut Layout<'_, '_>) -> SourceResult<T>) -> Result<Warned<T>, TypstError> {
     let library = world.library();
     let traced = Traced::default();
     let mut sink = Sink::new();
     let compiler_world: &dyn World = world;
-    let mut engine = Engine {
-        world: compiler_world.track(),
-        library,
-        introspector: Protected::new(introspector.track()),
-        traced: traced.track(),
-        sink: sink.track_mut(),
-        route: Route::default(),
-    };
+    let mut engine = Engine { world: compiler_world.track(), library, introspector: Protected::new(introspector.track()), traced: traced.track(), sink: sink.track_mut(), route: Route::default() };
     let link = context.location.map(|location| LocatorLink::measure(location, Span::detached()));
     let locator = link.as_ref().map_or_else(Locator::root, Locator::link);
     let styles = context.styles.unwrap_or_else(|| StyleChain::new(&library.styles));

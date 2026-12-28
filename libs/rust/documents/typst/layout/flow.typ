@@ -14,8 +14,11 @@
   let cuts = ((0, 0),) + items.windows(2).enumerate(start: 1)
     .map(((index, (left, right))) => (index, penalty(left, right)))
     .filter(cut => cut.last() != none) + ((items.len(), 0),)
-  let groups = cuts.windows(2).map(((first, last)) => (first.first(), last.first()))
-  let spans = groups.map(((start, end)) => items.slice(start, end).any(span))
+  let groups = cuts.windows(2).map((((start, cost), (end, _))) => (
+    records: bodies.slice(start, end),
+    span: items.slice(start, end).any(span),
+    cost: cost,
+  ))
   let columns = calc.clamp(columns, 1, groups.len())
   let gutter = calc.max(0pt, gutter.to-absolute())
   let gap = calc.max(0pt, gap.to-absolute())
@@ -28,18 +31,14 @@
       "column-width:" + dimension(minimum, unit: "cqi"),
       "column-gap:" + dimension(gutter),
     ).join(";")
-    let records = bodies.map(body =>
-      html.elem("div", attrs: (style: "display:flow-root;margin-block-end:" + dimension(gap)), body)
-    )
-    let body = html.elem("div", attrs: (style: style, dir: direction()), groups.enumerate().map(((index, (start, end))) => {
-      let style = if spans.at(index) { "column-span:all" } else { "break-inside:avoid-column" }
-      html.elem("div", attrs: (style: style), records.slice(start, end).join())
+    let record = (style: "display:flow-root;margin-block-end:" + dimension(gap),)
+    let body = html.elem("div", attrs: (style: style, dir: direction()), groups.map(group => {
+      let style = if group.span { "column-span:all" } else { "break-inside:avoid-column" }
+      html.elem("div", attrs: (style: style), group.records.map(body => html.elem("div", attrs: record, body)).join())
     }).join())
     return html.elem("div", attrs: (style: "container-type:inline-size"), body)
   }
 
-  let records = groups.enumerate().map(((index, (start, end))) =>
-    arguments(bodies.slice(start, end), spans.at(index), cuts.at(index).last())
-  )
+  let records = groups.map(group => arguments(group.records, group.span, group.cost))
   sys.paginate(records, columns, minimum, height, gap, gutter)
 }

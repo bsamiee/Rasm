@@ -73,6 +73,8 @@ pub(crate) struct Reconnect<'run> {
 #[derive(Debug, Default, serde::Serialize)]
 pub(crate) struct Caller {
     pub(crate) directory: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) scratch: Option<PathBuf>,
     pub(crate) input: bool,
     #[serde(skip)]
     pub(crate) root: Option<String>,
@@ -89,6 +91,7 @@ pub(crate) enum RunMode<'run> {
 
 #[derive(Debug)]
 pub(crate) struct RunInput<'run> {
+    pub(crate) nonce: Uuid,
     pub(crate) caller: &'run Caller,
     pub(crate) command: &'run str,
     pub(crate) credentials: &'run RunCredentials,
@@ -120,7 +123,7 @@ impl Session<'_> {
         let listed = (previous.and_then(|state| state.refs_digest.as_ref()) != Some(&self.digest)).then_some(self.listed.as_slice());
         let (pack, sent) = match prepared {
             Some(pack) => (pack, sent),
-            None => self.pack(previous, listed.is_some(), Outcome { nonce: Uuid::new_v4(), ..sent })?,
+            None => self.pack(previous, listed.is_some(), sent)?,
         };
         let exchange = self.exchange(&sent, &pack, listed, sink)?;
         let sent = Outcome { cancelled: exchange.cancelled, ..sent };
@@ -195,6 +198,8 @@ impl Session<'_> {
             ("spec", host.spec.map(|spec| spec.hash.clone())),
             ("command", run.map(|run| run.command.to_owned())),
             ("directory", run.and_then(|run| run.caller.directory.clone())),
+            ("scratch", run.and_then(|run| run.caller.scratch.as_ref()).map(|_| "1".to_owned())),
+            ("activation", run.filter(|run| run.caller.scratch.is_some()).and(project.config.run.script.as_deref()).map(|script| script.trim().to_owned())),
             ("workspace", run.and_then(|run| run.workspace).map(str::to_owned)),
         ];
         let shallow = self.pack.shallow.iter().flat_map(|id| line(*b"shallow", id.to_string().into_bytes()));
@@ -285,7 +290,8 @@ fn session(host: &Host<'_>, request: &MirrorRequest<'_>, run: Option<&RunInput<'
     let branch = snapshot.branch.iter().flat_map(|name| line(*b"branch", name.iter().copied()));
     let checkout: Vec<_> = branch.chain(endpoint).collect();
     let digest = content_hash(&[history.to_string().as_bytes(), &checkout, &listed].concat());
-    Session { host, request, run, cancel, listed, digest, pack, checkout }.send(sink, Outcome { sync: held.clone(), ..Outcome::default() }, None)
+    let nonce = run.map_or_else(Uuid::new_v4, |input| input.nonce);
+    Session { host, request, run, cancel, listed, digest, pack, checkout }.send(sink, Outcome { nonce, sync: held.clone(), ..Outcome::default() }, None)
 }
 
 fn line(key: impl IntoIterator<Item = u8>, value: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8> { iter::chain(key, *b" ").chain(value).chain(*b"\n") }

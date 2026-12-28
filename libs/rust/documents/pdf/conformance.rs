@@ -118,7 +118,8 @@ pub(crate) fn declared(structure: &lopdf::Document) -> Result<impl Iterator<Item
     let archival = identification(xmp, Family::Archival, Namespace::PdfAId.url(), ARCHIVAL_PROPERTIES, |[part, variant, revision, amendment, correction]| {
         let levels = [Archival::A1_A, Archival::A1_B, Archival::A2_A, Archival::A2_B, Archival::A2_U, Archival::A3_A, Archival::A3_B, Archival::A3_U, Archival::A4, Archival::A4F, Archival::A4E];
         let number = part?;
-        let level = levels.into_iter().find(|&level| archival_id(level).is_some_and(|(id, kind)| id == number && variant.map_or_else(|| kind.is_empty(), |value| kind.eq_ignore_ascii_case(value))))?;
+        let conforms = |kind: &str| variant.map_or(kind.is_empty(), |value| kind.eq_ignore_ascii_case(value));
+        let level = levels.into_iter().find(|&level| archival_id(level).is_some_and(|(id, kind)| id == number && conforms(kind)))?;
         let current = match level {
             Archival::A4 | Archival::A4E | Archival::A4F => revision == Some("2020") && correction.is_none_or(str::is_empty),
             Archival::A1_A | Archival::A1_B => revision.is_none_or(str::is_empty) && matches!(correction, None | Some("" | "1:2007" | "2:2011")),

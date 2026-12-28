@@ -100,11 +100,12 @@ impl Text {
                     glyphs => Either::Right(coalesced(glyphs.iter().map(|position| covering_graphemes(&span.text, position.bytes.clone())))),
                 };
                 let previous = fragments.filter_map(|bytes| span.text.get(bytes.clone()).map(|text| (bytes, text))).enumerate().fold(previous, |prior, (fragment, (bytes, text))| {
-                    let gap = match fragment {
-                        0 => prior.map(|prior| separator(prior, span)),
-                        _ => Some(" "),
+                    let gap = match (fragment, prior) {
+                        (0, Some(last)) => separator(last, span),
+                        (0, None) => "",
+                        _ => " ",
                     };
-                    gap.into_iter().for_each(|separator| content.push_str(separator));
+                    content.push_str(gap);
                     let start = content.len();
                     content.push_str(text);
                     let scope = || span.mcid_scope.clone().unwrap_or(McidScope::Page(index));
