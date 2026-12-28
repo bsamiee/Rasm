@@ -43,6 +43,12 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 
     public abstract Property<TOuter> Under<TOuter>(Property<TOuter, TState> owner) where TOuter : notnull;
 
+    [Description("The same property with its scale changed, where it has one")]
+    public abstract Property<TState> Scaled(Func<Scale, Scale> change);
+
+    [Description("The same property with the value it has in another state as its default")]
+    public abstract Property<TState> Defaulted(Func<TState, TState> rest);
+
     public abstract Seq<Difference<TState>> Differences(TState start, TState end);
 }
 
@@ -201,6 +207,16 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Default = Default.Map<Func<TState, Option<T>>>(own => state => own(state).Bind(rest => Domain<T>.Multiplied(rest, Times(state, factor)).ToOption())),
             ResolvedShape = ResolvedShape,
         };
+
+    public override Property<TState, T> Scaled(Func<Scale, Scale> change)
+        => this with {
+            Domain = state => Domain(state) switch {
+                Domain<T>.Measured { Scale: var scale } => new Domain<T>.Measured(change(scale)),
+                var other => other,
+            },
+        };
+
+    public override Property<TState, T> Defaulted(Func<TState, TState> rest) => this with { Default = Some<Func<TState, Option<T>>>(state => Read(rest(state))) };
 
     private double Times(TState state, Func<TState, double> factor) => Domain(state).Times(factor(state)).IfNone(1d);
 

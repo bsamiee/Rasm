@@ -173,7 +173,7 @@ internal static class ToneScope {
                 Face = static (_, mode) => new Item<(ScopeKind, WaveformSignal)>(Title(LocalText.Culture, mode)),
             },
             workspace.Picture.Levels.Match<Row<Workspace>>(
-                Some: levels => new Field<Workspace, float>(LightPoint.Light) {
+                Some: levels => new Field<Workspace, float>(BaseAdjustments.Light) {
                     Name = None,
                 }.Styled(arrangement: new Arrangement.Frames()).Drawn(exposure => Expanded(workspace, levels, exposure, size)),
                 None: () => Row.Show<Workspace>(Title(LocalText.Culture, (workspace.View.Scope, workspace.View.Waveform)),

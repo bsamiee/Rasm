@@ -21,6 +21,9 @@ public abstract record Field<TState> : Row<TState> where TState : notnull {
 
     public abstract override Field<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
 
+    [Description("The same field with the value it has in another state as its default")]
+    public abstract Field<TState> Defaulted(Func<TState, TState> rest);
+
     internal abstract override Field<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change);
 
     private protected TField Changed<TField, TRow>(TField field, Func<TRow, Option<TRow>> change) where TField : Field<TState> where TRow : Row
@@ -61,6 +64,8 @@ public sealed record Field<TState, T>(Property<TState, T> Member) : Field<TState
             Face = Faced(Face, scope),
             Presets = Presets.Map(preset => (scope.Worded(preset.Name), preset.Value)),
         }, scope);
+
+    public override Field<TState, T> Defaulted(Func<TState, TState> rest) => this with { Member = Member.Defaulted(rest) };
 
     internal override Field<TState, T> Beneath<TRow>(Func<TRow, Option<TRow>> change)
         => Changed(this, change) with { Face = (state, value) => Face(state, value).Rewritten(change) };
@@ -127,6 +132,8 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
             Removable = Removable,
         }, scope);
     }
+
+    public override Items<TState, T> Defaulted(Func<TState, TState> rest) => this with { Member = Member.Defaulted(rest) };
 
     internal override Items<TState, T> Beneath<TRow>(Func<TRow, Option<TRow>> change)
         => Changed(this, change) with {
