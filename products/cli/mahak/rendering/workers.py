@@ -209,6 +209,10 @@ def drawing_code() -> str:
     """Identifies the code a window is drawn by, the scene and every module of this namespace it reaches, without the strings that only explain it."""
     namespace, explained = f"{__name__.partition('.')[0]}.", (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 
+    @cache
+    def parsed(file: Path, /) -> ast.Module:
+        return ast.parse(file.read_bytes())
+
     def named(node: ast.AST, /) -> tuple[str, ...]:
         match node:
             case ast.ImportFrom(module=str(module), names=names):
@@ -226,15 +230,14 @@ def drawing_code() -> str:
         return (place for folder in folders for place in (Path(folder, f"{leaf}.py"), Path(folder, leaf, "__init__.py")) if place.is_file())
 
     def imported(file: Path, /) -> Iterator[Path]:
-        names = chain.from_iterable(map(named, ast.walk(ast.parse(file.read_bytes()))))
+        names = chain.from_iterable(map(named, ast.walk(parsed(file))))
         return chain.from_iterable(located(name) for name in names if name.startswith(namespace))
 
     def told(file: Path, /) -> str:
-        tree = ast.parse(file.read_bytes())
-        for node in ast.walk(tree):
+        for node in ast.walk(parsed(file)):
             if isinstance(node, explained):
                 node.body = [held for held in node.body if not (isinstance(held, ast.Expr) and isinstance(held.value, ast.Constant))]
-        return ast.dump(tree)
+        return ast.dump(parsed(file))
 
     return content_hash(Renderer, *sorted(map(told, reachable((SCENE,), imported)))).hex()
 
