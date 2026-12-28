@@ -22,6 +22,7 @@ public struct RecordLayout: Equatable, Sendable {
         let place: Range<Int>
         let isReal: Bool
         let limits: ClosedRange<Double>
+        private let part: Range<Int>
 
         private var length: Int { place.count }
         private var isSigned: Bool { limits.lowerBound.isFinite && limits.lowerBound < 0 }
@@ -35,7 +36,7 @@ public struct RecordLayout: Equatable, Sendable {
             }
         }
 
-        fileprivate init?(_ field: Field) {
+        fileprivate init?(_ field: Field, within part: Range<Int>? = nil) {
             let stated = field.parameter.flatMap { parameter in parameter.kind == .color ? nil : parameter.limits } ?? -.infinity ... .infinity
             switch (field.scalar, field.length) {
             case (.real, 2): limits = Double(Float16(stated.lowerBound))...Double(Float16(stated.upperBound))
@@ -43,7 +44,7 @@ public struct RecordLayout: Equatable, Sendable {
             case (.real, _), (.integer, ...4): limits = stated
             case (.integer, _), (.opaque, _), (.sampler, _), (.allocation, _), (.unreflected, _): return nil
             }
-            (place, isReal) = (field.place, field.scalar == .real)
+            (place, isReal, self.part) = (field.place, field.scalar == .real, part ?? field.place)
         }
 
         func shown(_ value: Double) -> Double {
@@ -83,7 +84,9 @@ public struct RecordLayout: Equatable, Sendable {
 
         @unsafe fileprivate func hold(in record: UnsafeMutableRawBufferPointer) -> Double? {
             let value = unsafe value(in: UnsafeRawBufferPointer(record))
-            let held = min(max(value, limits.lowerBound), limits.upperBound)
+            let nearest = min(max(value, limits.lowerBound), limits.upperBound)
+            let isUnused = unsafe value == 0 && nearest != 0 && record[part].allSatisfy { byte in byte == 0 }
+            let held = isUnused ? value : nearest
             unsafe store(held, in: record)
             return held == value || value == 0 || abs(value - held) <= abs(held) * 0x1p-22 ? nil : shown(value)
         }
@@ -142,7 +145,17 @@ public struct RecordLayout: Equatable, Sendable {
         self.stride = stride
         self.isRecord = isRecord
         self.fields = fields
-        numbers = fields.map(\.number)
+        numbers = zip(fields, Self.parts(of: fields)).map { field, part in Number(field, within: part) }
+    }
+
+    private static func parts(of fields: [Field]) -> [Range<Int>] {
+        func owner(of name: some StringProtocol) -> String { name.lastIndex(of: ".").map { end in String(name[..<end]) } ?? "" }
+        let extents = fields.reduce(into: [String: Range<Int>]()) { extents, field in
+            sequence(first: owner(of: field.name)) { part in part.isEmpty ? nil : owner(of: part) }.forEach { part in
+                extents[part] = extents[part].map { held in min(held.lowerBound, field.offset)..<max(held.upperBound, field.place.upperBound) } ?? field.place
+            }
+        }
+        return fields.map { field in extents[owner(of: field.name)] ?? field.place }
     }
 
     public init<Element: BitwiseCopyable>(of type: Element.Type) {
