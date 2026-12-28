@@ -18,6 +18,7 @@ from rasm.textures.materials.devices import Texture
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Channel, Listing, named, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
+from rasm.textures.materials.progress import run_steps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -243,13 +244,7 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def maps(self, channels: str | Iterable[str] | None = None, /, *, window: Window | None = None, reduction: int = 1) -> Outcome[MaterialMaps]:
         """Reads what `reading` reads without stopping between its steps."""
-        steps = self.reading(channels, window=window, reduction=reduction)
-        while True:
-            try:
-                next(steps)
-            except StopIteration as finished:
-                read: Outcome[MaterialMaps] = finished.value
-                return read
+        return run_steps(self.reading(channels, window=window, reduction=reduction))
 
 
 # --- [PROGRAMS]
