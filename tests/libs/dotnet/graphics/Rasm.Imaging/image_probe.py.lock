@@ -7,7 +7,7 @@ prerelease-mode = "allow"
 
 [manifest]
 requirements = [
-    { name = "imaging-stubs", directory = "../../../../../libs/python/stubs/imaging-stubs" },
+    { name = "imaging-stubs", directory = "../../../../../libs/python/graphics/imaging-stubs" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "openexr" },
@@ -18,7 +18,7 @@ requirements = [
 [[package]]
 name = "imaging-stubs"
 version = "0.1.0"
-source = { directory = "../../../../../libs/python/stubs/imaging-stubs" }
+source = { directory = "../../../../../libs/python/graphics/imaging-stubs" }
 
 [package.metadata]
 

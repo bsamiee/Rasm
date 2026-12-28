@@ -23,7 +23,10 @@ const [BEFORE_HEADERS = '', AFTER_HEADERS = ''] = Formatter.formatJson({
             ...Struct.Record(['test', 'packable', 'publishable', 'portable'], false),
             ...Struct.Record(['testHost', 'benchHost', 'version', 'releases'], null),
             ...Struct.Record(['testResults', 'assets', 'artifactsName'], ''),
-            ...Struct.Record(['benchmarks', 'declared', 'references', 'imports', 'testInputs', 'supplied', 'assemblies', 'bases', 'packages', 'locks', 'restored', 'platforms', 'implicit', 'nativeAssets', 'nativeRuntimes', 'testPackages', 'environment', 'runtime', 'externalPaths', 'checks', 'workloads'], []),
+            ...Struct.Record(
+                ['benchmarks', 'declared', 'references', 'imports', 'testInputs', 'supplied', 'assemblies', 'bases', 'packages', 'locks', 'restored', 'platforms', 'implicit', 'nativeAssets', 'boundLibraries', 'nativeRuntimes', 'testPackages', 'environment', 'runtime', 'externalPaths', 'checks', 'workloads'],
+                [],
+            ),
             inputs: ['@headers@'],
             lookups: Struct.Record(['missing', 'present', 'variables'], []),
         },

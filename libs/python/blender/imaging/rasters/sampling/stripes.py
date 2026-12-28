@@ -5,8 +5,8 @@ from collections.abc import Callable
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.rasters.frames import Raster
 
-from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.noise import uniforms
 from rasm.records.fields import NonNegative, Positive
 

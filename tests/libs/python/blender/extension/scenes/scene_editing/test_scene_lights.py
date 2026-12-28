@@ -7,16 +7,15 @@ from mathutils import Vector
 import numpy
 import pytest
 
-from rasm.addons.settings.attachments import Attachment
-from rasm.blender_host.plugin import CallOp, Registered
-from rasm.datablocks.rna.writes import written
+from rasm.blender_host.addons import Registered
+from rasm.datablocks.objects.collections import created, deleted, duplicated, grouped, instanced, ungrouped
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.writes import write
+from rasm.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
+from rasm.lights.panels.lists import light_bulk, light_solo, light_unsolo
+from rasm.lights.panels.sun import sun_place, sun_remove, SUN_SETTINGS
 from rasm.records.faults import Reason
-from rasm.scene_editing.cameras.framing import framed, widened
-from rasm.scene_editing.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
-from rasm.scene_editing.lights.lists import light_bulk, light_solo, light_unsolo
-from rasm.scene_editing.lights.solar_studies import SunSetup
-from rasm.scene_editing.lights.sun import sun_place, sun_remove
-from rasm.scene_editing.objects.collections import created, deleted, duplicated, grouped, instanced, ungrouped
+from rasm.render.cameras.framing import framed, widened
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -110,12 +109,11 @@ def test_cameras_widened_and_framed(scene: bpy.types.Scene) -> None:
     refused(framed(cam_obj, numpy.array([[numpy.nan, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=numpy.float32), depsgraph), Reason.OUTSIDE)
 
 
-def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
+def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, scene: bpy.types.Scene) -> None:
     """`light_solo`/`light_unsolo` restore prior visibility, `light_bulk` scales power, `light_split`/`light_unsplit` manage per-lobe children, and `sun_place`/`sun_remove` key a multi-frame study."""
-    sun_att = Attachment(key="sun", form=SunSetup, owner=bpy.types.Scene)
-    active = registered((sun_att, light_solo, light_unsolo, light_bulk, light_groups_assign, light_split, light_split_toggle, light_unsplit, sun_place, sun_remove))
+    active = registered((SUN_SETTINGS, light_solo, light_unsolo, light_bulk, light_groups_assign, light_split, light_split_toggle, light_unsplit, sun_place, sun_remove))
 
-    settled(written(scene.render, ("engine",), "CYCLES"))
+    settled(write(scene.render, {"engine": "CYCLES"}))
     l1_data = bpy.data.lights.new("KeyLight", "AREA")
     assert isinstance(l1_data, bpy.types.AreaLight)
     l1_data.energy = 100.0
@@ -132,40 +130,40 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, cal
     view_layer.objects.active = l1
     l1.select_set(state=True)
 
-    settled(call_op(active, light_solo.key))
+    settled(call_operator(active.name(bpy.types.Operator, light_solo.key), {}))
     assert (l1.hide_render, l2.hide_render, l2.hide_viewport) == (False, True, True)
-    settled(call_op(active, light_unsolo.key))
+    settled(call_operator(active.name(bpy.types.Operator, light_unsolo.key), {}))
     assert (l2.hide_render, l2.hide_viewport) == (True, False)
 
-    settled(call_op(active, light_bulk.key, {"factor": 2.0, "use_temperature": True, "temperature": 5500.0}))
+    settled(call_operator(active.name(bpy.types.Operator, light_bulk.key), {"factor": 2.0, "use_temperature": True, "temperature": 5500.0}))
     assert (l1_data.energy, l2_data.energy) == pytest.approx((200.0, 80.0))
     assert l1_data.use_temperature
     assert l1_data.temperature == pytest.approx(5500.0)
 
-    settled(call_op(active, light_groups_assign.key, {"lights": "PerEmitter"}))
+    settled(call_operator(active.name(bpy.types.Operator, light_groups_assign.key), {"lights": "PerEmitter"}))
     assert l1.lightgroup == l1.name
 
-    settled(call_op(active, light_split.key, {"lobes": {"visible_diffuse", "visible_glossy"}}))
+    settled(call_operator(active.name(bpy.types.Operator, light_split.key), {"lobes": {"visible_diffuse", "visible_glossy"}}))
     assert l1.hide_render
     children = [obj for obj in scene.objects if obj.parent == l1]
     assert {child.lightgroup for child in children} == {"KeyLight_diffuse visibility", "KeyLight_glossy visibility"}
 
-    settled(call_op(active, light_split_toggle.key))
+    settled(call_operator(active.name(bpy.types.Operator, light_split_toggle.key), {}))
     assert l1.hide_get(view_layer=view_layer)
     assert not any(child.hide_get(view_layer=view_layer) for child in children)
     l1.hide_set(state=False, view_layer=view_layer)
     l1.select_set(state=True)
-    settled(call_op(active, light_unsplit.key))
+    settled(call_operator(active.name(bpy.types.Operator, light_unsplit.key), {}))
     assert not scene.objects[l1.name].hide_render
     assert not any(obj.parent == l1 for obj in scene.objects)
 
-    sun_cfg = settled(sun_att.read(active, scene))
+    sun_cfg = settled(SUN_SETTINGS.read(active, scene))
     sun_cfg.latitude = 0.65
     sun_cfg.longitude = -1.5
     sun_cfg.timing = "DAY"
     sun_cfg.frames = 3
     sun_cfg.minutes = 60
-    settled(call_op(active, sun_place.key))
+    settled(call_operator(active.name(bpy.types.Operator, sun_place.key), {}))
     assert scene.frame_end == scene.frame_start + 2
     sun_objs = [obj for obj in scene.objects if isinstance(obj.data, bpy.types.SunLight)]
     assert len(sun_objs) == 1
@@ -176,5 +174,5 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, cal
         scene.frame_set(frame)
         directions.add((sun.evaluated_get(depsgraph).matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).to_tuple())
     assert len(directions) == 3
-    settled(call_op(active, sun_remove.key))
+    settled(call_operator(active.name(bpy.types.Operator, sun_remove.key), {}))
     assert not any(isinstance(obj.data, bpy.types.SunLight) for obj in scene.objects)

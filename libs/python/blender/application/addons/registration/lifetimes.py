@@ -1,0 +1,110 @@
+"""Host handles entered and released in pairs."""
+
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Protocol
+
+import bpy
+from expression import Error, Ok
+from expression.collections import seq
+
+from rasm.datablocks.errors import BlenderReason
+from rasm.records.faults import Fault, Outcome
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Listener = Callable[[*tuple[object, ...]], None]
+
+
+class Handlers(Protocol):
+    """One event list of `bpy.app.handlers`."""
+
+    def append(self, listener: Listener, /) -> None:
+        """Add a listener to the event."""
+        ...
+
+    def remove(self, listener: Listener, /) -> None:
+        """Detach a listener from the event."""
+        ...
+
+
+FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
+FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
+
+
+@dataclass(slots=True)
+class EventListeners:
+    """One persistent Blender function per event, calling every listener the add-on holds there."""
+
+    _events: dict[int, tuple[Listener, dict[object, Listener]]] = field(default_factory=dict, init=False)
+
+    @contextmanager
+    def joined(self, event: Handlers, called: Listener, /) -> Generator[None]:
+        """Hold a listener on the event until scope exit."""
+        key = id(event)
+        if key not in self._events:
+            listeners: dict[object, Listener] = {}
+
+            def dispatch(*arguments: object) -> None:
+                seq.iter(lambda token: listeners[token](*arguments))(token for token in tuple(listeners) if token in listeners)
+
+            bpy.app.handlers.persistent(dispatch)
+            event.append(dispatch)
+            self._events[key] = dispatch, listeners
+
+        native, listeners = self._events[key]
+        token = object()
+        listeners[token] = called
+        try:
+            yield
+        finally:
+            del listeners[token]
+            if not listeners:
+                del self._events[key]
+                event.remove(native)
+
+    def attached(self, stack: ExitStack, called: Listener, /, *events: Handlers) -> None:
+        """Keep the listener on each event until the stack closes."""
+        seq.iter(lambda event: stack.enter_context(self.joined(event, called)))(events)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def hook_draw[Owner](kind: type[Owner], draw: Callable[[Owner, bpy.types.Context], None], /, *, prepend: bool = False) -> Callable[[], None]:
+    """Add a draw function to a native menu, panel or header and return its removal."""
+    panel = bpy.types.Panel
+    method = panel.prepend if prepend else panel.append
+    install: Callable[[Callable[[Owner, bpy.types.Context], None]], None] = getattr(kind, method.__name__)
+    remove: Callable[[Callable[[Owner, bpy.types.Context], None]], None] = getattr(kind, panel.remove.__name__)
+    install(draw)
+    return partial(remove, draw)
+
+
+def timed(stack: ExitStack, tick: Callable[[], float | None], first_interval: float, /, *, persistent: bool = True) -> None:
+    """Register a Blender timer until it stops or the stack closes."""
+    timers = bpy.app.timers
+    timers.register(tick, first_interval=first_interval, persistent=persistent)
+
+    stack.callback(lambda: timers.unregister(tick) if timers.is_registered(tick) else None)
+
+
+@contextmanager
+def scoped[H](subject: object, acquired: Callable[[], H], released: Callable[[H], object], /, *, exception: type[Exception] = ValueError) -> Generator[Outcome[None]]:
+    """Acquire a host handle and release it at scope exit."""
+    try:
+        handle = acquired()
+    except exception as error:
+        yield Error(Fault.of(BlenderReason.UNREGISTERED, subject, error))
+    else:
+        try:
+            yield Ok(None)
+        finally:
+            released(handle)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ()

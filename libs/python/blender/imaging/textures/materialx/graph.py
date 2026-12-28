@@ -4,9 +4,9 @@ from collections.abc import Callable
 
 from expression import Error, Ok, option, Some
 from MaterialX.PyMaterialXCore import Document, Input, InterfaceElement, Node, NodeDef, NodeGraph, Output, PortElement
-from rasm.textures.errors import MaterialXError
 
 from rasm.records.faults import Outcome
+from rasm.textures.errors import MaterialXError
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ def selected_output(definition: InterfaceElement, name: str, /) -> Output:
 
 def graph_values[T](
     scope: Document | NodeGraph,
-    operation: Callable[[NodeDef, Output, Callable[[Input], T]], T],
+    operation: Callable[[Node, NodeDef, Output, Callable[[Input], T]], T],
     literal: Callable[[PortElement], T],
     /,
     *,
@@ -61,7 +61,7 @@ def graph_values[T](
 
     Args:
         scope: Document or implementation graph holding the nodes.
-        operation: Evaluates a node definition's output from a reader of its inputs.
+        operation: Evaluates an output of a placed node from its definition and a reader of its inputs.
         literal: Reads a value authored on an unconnected port.
         interface: Reads an input of the placed node that `scope` implements.
         connection: Applies a receiving port's metadata to its value, leaving the shared upstream output unchanged.
@@ -76,7 +76,7 @@ def graph_values[T](
         selected = selected_output(definition, output)
         key = path, selected.getName()
         if key not in values:
-            values[key] = operation(definition, selected, lambda port: resolve(node.getActiveInput(port.getName()) or port, ancestors))
+            values[key] = operation(node, definition, selected, lambda port: resolve(node.getActiveInput(port.getName()) or port, ancestors))
         return values[key]
 
     def source(port: PortElement, lineage: frozenset[str], /) -> T:

@@ -6,19 +6,19 @@ from typing import Annotated
 import bpy
 import msgspec
 import numpy
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import equal, menus, switched, where
-from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, vector, xyz
-from rasm.nodes.geometry.fields import column
-from rasm.nodes.geometry.matrices import cell, composed, inverted, matrix, transform, transformed
 
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.nodes.expressions import array_api
+from rasm.nodes.expressions.conditions import compare, menu_switches, switch, where
+from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, separate_matrix, transform_direction, transform_point
 from rasm.nodes.expressions.textures import MapRange
-from rasm.nodes.geometry.sampling import sampled
-from rasm.nodes.graphs.groups import grouped
-from rasm.nodes.interfaces.declarations import record_interface
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, math, mix, vector_math
+from rasm.nodes.geometry.attributes import named_attribute
+from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.groups.functions import node_group
+from rasm.nodes.interfaces.controls import decode_controls
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.records import decoded
+from rasm.nodes.interfaces.panels import Interface
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -49,7 +49,7 @@ class _OuterRecord(msgspec.Struct, frozen=True, kw_only=True):
     inner: _InnerRecord = _InnerRecord()
 
 
-@grouped(kind=bpy.types.GeometryNodeTree)
+@node_group(bpy.types.GeometryNodeTree)
 def _quadratic(x: Expr, a: float = 2.0, b: float = -3.0, c: float = 1.5) -> Expr:
     return a * x * x + b * x + c
 
@@ -57,7 +57,7 @@ def _quadratic(x: Expr, a: float = 2.0, b: float = -3.0, c: float = 1.5) -> Expr
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(identity: Identity) -> None:
+def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(addon: Addon) -> None:
     """Compare arithmetic and branch selection with NumPy, including unselected NaNs."""
     rng = numpy.random.default_rng(7)
     xs = rng.uniform(-3.0, 3.0, size=32).astype(numpy.float32)
@@ -69,24 +69,26 @@ def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(iden
     gate_arr = positive.astype(numpy.float32)
     off_values = numpy.where(positive, numpy.float32(numpy.nan), -3.0 * xs)
 
-    x = column("x")
-    y = column("y")
-    v = column("v", bpy.types.NodeSocketVector)
-    g = column("g")
-    off = column("off")
+    x = named_attribute("x")
+    y = named_attribute("y")
+    v = named_attribute("v", bpy.types.NodeSocketVector)
+    g = named_attribute("g")
+    off = named_attribute("off")
 
     poly = (x * y - (x + 2.0) / y) + (abs(x) % 1.5) - (-x)
-    vec_out = (v * 2.0 + (1.0, -0.5, 0.25))["X"] + vector("DOT_PRODUCT", v, (0.5, -1.0, 2.0))
+    vec_out = (v * 2.0 + (1.0, -0.5, 0.25))["X"] + vector_math("DOT_PRODUCT", v, (0.5, -1.0, 2.0))
     safe_branch = where(g, math("LOGARITHM", math("MAXIMUM", x, 0.0), numpy.e), math("SQRT", math("MAXIMUM", -x, 0.0)))
     nan_dropped = where(g, x * 2.0, off)
     vec_where = where(g, v * 2.0, v * -1.0)
-    eq_expr = equal(x, y)
-    mix_expr = mixed(0.25, x, y)
-    sw_expr = switched(g, x, y)
-    col_expr = rgba(x, y, x + y, 0.5)
+    eq_expr = compare("EQUAL", x, y, data_type=bpy.types.NodeSocketFloat, epsilon=0.0)
+    mix_expr = mix(0.25, x, y)
+    sw_expr = switch(g, x, y)
+    col_expr = combine_color(x, y, x + y, 0.5)
 
     out_poly, out_vec, out_safe, out_nan, out_off, out_vwhere, out_eq, out_mix, out_sw, out_col = settled(
-        sampled(identity.manifest.id, {"x": xs, "y": ys, "v": vecs, "g": gate_arr, "off": off_values}, poly, vec_out, safe_branch, nan_dropped, off, vec_where, eq_expr, mix_expr, sw_expr, col_expr)
+        evaluate_fields(
+            addon.manifest.id, {"x": xs, "y": ys, "v": vecs, "g": gate_arr, "off": off_values}, poly, vec_out, safe_branch, nan_dropped, off, vec_where, eq_expr, mix_expr, sw_expr, col_expr
+        )
     )
 
     numpy.testing.assert_allclose(out_poly, (xs * ys - (xs + 2.0) / ys) + numpy.mod(numpy.abs(xs), 1.5) + xs, rtol=1e-4, atol=1e-5)
@@ -102,32 +104,32 @@ def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(iden
     numpy.testing.assert_allclose(out_col, numpy.stack([xs, ys, xs + ys, numpy.full_like(xs, 0.5)], axis=-1), rtol=1e-4, atol=1e-5)
 
 
-def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: Identity) -> None:
+def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(addon: Addon) -> None:
     """Compare noncommuting matrices, array functions, and native group outputs."""
     pts = numpy.array([[1.0, 2.0, 3.0], [-2.0, 0.5, 4.0], [0.0, -3.0, 1.5]], dtype=numpy.float32)
     angles = numpy.array([-0.8, 0.0, 0.9], dtype=numpy.float32)
 
     m_vals = numpy.array([[2.0, 0.5, 0.0, 1.0], [-0.5, 1.5, 0.2, -2.0], [0.0, 0.3, 3.0, 0.5], [0.0, 0.0, 0.0, 1.0]], dtype=numpy.float64)
-    mat_expr = matrix({(r + 1, c + 1): float(m_vals[r, c]) for r in range(4) for c in range(4)})
-    inv_expr = inverted(mat_expr)
+    mat_expr = combine_matrix({(r + 1, c + 1): float(m_vals[r, c]) for r in range(4) for c in range(4)})
+    inv_expr = invert_matrix(mat_expr)
     translation = (4.0, -1.5, 2.0)
-    prod_expr = composed(mat_expr, transform(translation=translation))
+    prod_expr = multiply_matrices(mat_expr, combine_transform(translation=translation))
 
-    p = column("p", bpy.types.NodeSocketVector)
-    a = column("a")
-    xf_p = transformed(p, mat_expr)
-    rt_p = transformed(xf_p, inv_expr)
-    dir_p = transformed(p, mat_expr, kind=bpy.types.FunctionNodeTransformDirection)
-    composition = transformed(p, prod_expr)
-    matrix_offset = xyz(cell(prod_expr, 1, 4), cell(prod_expr, 2, 4), cell(prod_expr, 3, 4))
+    p = named_attribute("p", bpy.types.NodeSocketVector)
+    a = named_attribute("a")
+    xf_p = transform_point(p, mat_expr)
+    rt_p = transform_point(xf_p, inv_expr)
+    dir_p = transform_direction(p, mat_expr)
+    composition = transform_point(p, prod_expr)
+    matrix_offset = combine_xyz(separate_matrix(prod_expr, 1, 4), separate_matrix(prod_expr, 2, 4), separate_matrix(prod_expr, 3, 4))
 
-    math_terms = (EXPRESSIONS.hypot(EXPRESSIONS.sin(a), 2.0 * EXPRESSIONS.cos(a)), EXPRESSIONS.exp2(a), EXPRESSIONS.log(a + 1.0), EXPRESSIONS.less_equal(a, 0.0), EXPRESSIONS.greater_equal(a, 0.0))
+    math_terms = (array_api.hypot(array_api.sin(a), 2.0 * array_api.cos(a)), array_api.exp2(a), array_api.log(a + 1.0), array_api.less_equal(a, 0.0), array_api.greater_equal(a, 0.0))
     m_a, m_b = MenuItem(name="First"), MenuItem(name="Second")
-    selected = menus(m_b, {m_a: (10.0, 20.0), m_b: (30.0, 40.0)})
+    selected = menu_switches(m_b, {m_a: (10.0, 20.0), m_b: (30.0, 40.0)})
     grp_out = _quadratic(a)
 
     out_xf, out_rt, out_dir, out_composed, offset, *math_values, first, second, out_grp = settled(
-        sampled(identity.manifest.id, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, composition, matrix_offset, *math_terms, *selected, grp_out)
+        evaluate_fields(addon.manifest.id, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, composition, matrix_offset, *math_terms, *selected, grp_out)
     )
 
     linear, origin = m_vals[:3, :3], m_vals[:3, 3]
@@ -143,27 +145,27 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: 
     numpy.testing.assert_allclose(out_grp, 2.0 * angles * angles - 3.0 * angles + 1.5, atol=1e-5)
 
 
-def test_stock_node_links_keep_unlisted_field_values(identity: Identity) -> None:
+def test_stock_node_links_keep_unlisted_field_values(addon: Addon) -> None:
     """Keep the declared values of unlinked stock node inputs."""
     values = numpy.array([-0.5, 0.5, 2.5], dtype=numpy.float32)
     limits = numpy.array([8.0, 6.0, 4.0], dtype=numpy.float32)
-    mapped = MapRange(from_max=2.0, to_min=2.0, to_max=column("limits")).node(column("values"))
-    (output,) = settled(sampled(identity.manifest.id, {"values": values, "limits": limits}, mapped))
+    mapped = MapRange(from_max=2.0, to_min=2.0, to_max=named_attribute("limits")).node(named_attribute("values"))
+    (output,) = settled(evaluate_fields(addon.manifest.id, {"values": values, "limits": limits}, mapped))
     numpy.testing.assert_allclose(output, 2.0 + (limits - 2.0) * numpy.clip(values / 2.0, 0.0, 1.0))
 
 
 def test_fielded_and_decoded_roundtrip_nested_structs_enums_and_refuse_invalid() -> None:
     """Decode nested partial edits and reject values outside field bounds."""
     seed = _OuterRecord()
-    iface = record_interface(seed)
+    iface = Interface.from_record(seed)
     assert tuple(socket.key for socket in iface.inputs) == ("mix", "steps", "mode", "offset")
     (panel,) = iface.panels
     assert panel.key == "inner"
     assert tuple((socket.key, socket.base, socket.default_value) for socket in panel.inputs) == (("inner_gain", bpy.types.NodeSocketFloat, 2.0), ("inner_active", bpy.types.NodeSocketBool, True))
 
-    updated = settled(decoded(seed, {"mix": 0.75, "steps": 8, "mode": "Far", "offset": (-1.0, 2.5, 0.0), "inner_gain": 4.5, "inner_active": False}))
+    updated = settled(decode_controls(seed, {"mix": 0.75, "steps": 8, "mode": "Far", "offset": (-1.0, 2.5, 0.0), "inner_gain": 4.5, "inner_active": False}))
     assert updated == _OuterRecord(mix=0.75, steps=8, mode=_Choice.FAR, offset=(-1.0, 2.5, 0.0), inner=_InnerRecord(gain=4.5, active=False))
 
-    assert settled(decoded(updated, {"inner_active": True})) == _OuterRecord(mix=0.75, steps=8, mode=_Choice.FAR, offset=(-1.0, 2.5, 0.0), inner=_InnerRecord(gain=4.5))
-    refused(decoded(seed, {"mix": 5.0}), Reason.INVALID)
-    refused(decoded(seed, {"inner_gain": -1.0}), Reason.INVALID)
+    assert settled(decode_controls(updated, {"inner_active": True})) == _OuterRecord(mix=0.75, steps=8, mode=_Choice.FAR, offset=(-1.0, 2.5, 0.0), inner=_InnerRecord(gain=4.5))
+    refused(decode_controls(seed, {"mix": 5.0}), Reason.INVALID)
+    refused(decode_controls(seed, {"inner_gain": -1.0}), Reason.INVALID)

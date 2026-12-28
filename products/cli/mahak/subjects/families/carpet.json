@@ -1,9 +1,9 @@
 [
-    { "name": "ambientcg-carpet-016", "title": "Carpet 016_ambientCG", "formed": [{ "stage": "material_pile", "base": "carpet_loop" }] },
-    { "name": "polyhaven-dirty-carpet", "title": "Dirty Carpet_Poly Haven", "width": 0.6, "formed": [{ "stage": "material_pile", "base": "berber" }] },
+    { "name": "ambientcg-carpet-016", "reference": "Carpet 016_ambientCG", "formed": [{ "stage": "material_pile", "base": "carpet_loop" }] },
+    { "name": "polyhaven-dirty-carpet", "reference": "Dirty Carpet_Poly Haven", "width": 0.6, "formed": [{ "stage": "material_pile", "base": "berber" }] },
     {
         "name": "thick-pile",
-        "title": "Thick Carpet A - Plain Color_Textures",
+        "reference": "Thick Carpet A - Plain Color_Textures",
         "width": 0.2,
         "formed": [
             {
@@ -17,5 +17,5 @@
             }
         ]
     },
-    { "name": "polyhaven-tatami-mat", "title": "Tatami Mat_Poly Haven", "missing": "Cloth border strips along the edges of a mat, which a layout of units gives", "formed": [{ "stage": "material_plaiting", "base": "tatami", "ways": { "warps": { "pitch": 0.015 } } }] }
+    { "name": "polyhaven-tatami-mat", "reference": "Tatami Mat_Poly Haven", "missing": "Cloth border strips along the edges of a mat, which a layout of units gives", "formed": [{ "stage": "material_plaiting", "base": "tatami", "ways": { "warps": { "pitch": 0.015 } } }] }
 ]

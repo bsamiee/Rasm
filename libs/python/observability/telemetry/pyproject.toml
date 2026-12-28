@@ -1,0 +1,40 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-telemetry"
+version           = "0.1.0"
+description       = "Logs, traces and metrics of a program, or of one package inside a host: JSON lines in rotated files, exceptions and crashes, and OpenTelemetry export"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.telemetry"]
+import-namespaces = ["rasm"]
+requires-python   = ">=3.13"
+
+dependencies = [
+    "concurrent-log-handler",                # Size and time rotation with retention under one lock file every appending process takes
+    "msgspec",                               # `LOG_*` variables converted to each log setting's type
+    "opentelemetry-api",                     # Current span ids of each entry, a no-op without the SDK
+    "opentelemetry-instrumentation>=0.67b2", # Maps stdlib logging levels through the public OpenTelemetry logs API
+    "opentelemetry-semantic-conventions",    # Code, exception, event, and service attribute names of each record
+    "structlog",                             # Bound loggers over stdlib loggers, context-local fields, the formatter of stdlib handlers, and its call site, exception, and JSON processors
+]
+
+[project.optional-dependencies]
+faults        = ["expression", "rasm-records"]                                    # Faults a span states as its error
+export        = ["opentelemetry-sdk"]                                             # Traces of one package inside a host, apart from the providers of the process
+process       = ["opentelemetry-distro", "portalocker", "rasm-telemetry[export]"] # Providers and exporters of a whole program, and the lock each running one holds on its crash log
+otlp-http     = ["opentelemetry-exporter-otlp-proto-http"]                        # OTLP exporters over HTTP, `otlp_proto_http` and `otlp` under the `http/protobuf` protocol, and the collector of a host plug-in
+otlp-grpc     = ["opentelemetry-exporter-otlp-proto-grpc"]                        # OTLP exporters over gRPC, `otlp_proto_grpc` and `otlp` under the `grpc` protocol
+configuration = ["opentelemetry-configuration"]                                   # Declarative SDK configuration `OTEL_CONFIG_FILE` names
+metrics       = ["opentelemetry-instrumentation-system-metrics"]                  # Process and CPython metrics over psutil, registered by the process scope
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../.config/python/rasm-telemetry"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/telemetry" }

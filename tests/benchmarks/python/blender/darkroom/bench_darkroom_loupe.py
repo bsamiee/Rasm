@@ -1,6 +1,5 @@
 """Move Darkroom's image-editor loupe over a 4K frame."""
 
-from collections.abc import Generator
 from contextlib import ExitStack
 from itertools import cycle
 
@@ -10,17 +9,18 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.blender_host.events import UiPump
-from rasm.blender_host.plugin import Installed
-from rasm.datablocks.snapshots.restoration import temporary
-from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.framebuffer import pixel_projection, read_pixels
-from rasm.editors.drawing.offscreen import Offscreen
-from rasm.editors.drawing.overlays import Overlay
-from rasm.editors.drawing.state import depth_tested
-from rasm.editors.image_editor.viewers import image_rect
-from rasm.editors.rectangles import Rect
+from rasm.addons.addon import Addon
+from rasm.addons.drawing.canvas import Canvas
+from rasm.addons.drawing.framebuffer import pixel_projection, read_pixels
+from rasm.addons.drawing.offscreen import Offscreen
+from rasm.addons.drawing.overlays import Overlay
+from rasm.addons.drawing.state import depth_tested
+from rasm.addons.image_editor.viewers import image_rect
+from rasm.addons.rectangles import Rect
+from rasm.blender_host.plugin import Extension
+from rasm.blender_host.windows import Window
+from rasm.datablocks.rna.writes import write
+from rasm.records.transactions import unwrap
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
@@ -28,20 +28,19 @@ from rasm.testing.outcomes import settled
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@pytest.mark.blender_ui
-def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, installed: Installed, ui_pump: UiPump, monkeypatch: pytest.MonkeyPatch) -> Generator[float]:
+def test_image_loupe_moved(benchmark: BenchmarkFixture, addon: Addon, extension: Extension, window: Window, monkeypatch: pytest.MonkeyPatch) -> None:
     """Time the cursor overlay's installed lookup and draw with a warm native texture."""
-    area, _ = ui_pump.area()
+    area, _ = window.area()
     monkeypatch.setattr(area, "type", "IMAGE_EDITOR")
-    yield from ui_pump.step()
-    area, region = ui_pump.area("IMAGE_EDITOR")
+    window.step()
+    area, region = window.area("IMAGE_EDITOR")
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceImageEditor)
-    window = ui_pump.window
-    scopes, loupe = installed("review.scopes"), installed("review.loupe")
-    overlay = installed.symbol(Overlay)(area=scopes.IMAGE_AREA, read=lambda metrics: scopes.loupe_read(identity, metrics), draw=loupe.LoupeState.drawn)
-    _, draw = overlay.acquired(identity, region="WINDOW")
-    switches = settled(scopes.SETTINGS.bound(identity)).struct(window.screen)
+    shown = window.native
+    scopes, loupe = extension.module("review.scopes"), extension.module("review.loupe")
+    overlay = extension.vendored(Overlay)(area=scopes.IMAGE_AREA, read=lambda metrics: scopes.loupe_read(addon, metrics), draw=loupe.LoupeState.drawn)
+    _, draw = overlay.acquired(addon, region="WINDOW")
+    switches = settled(scopes.SETTINGS.bound(addon)).struct(shown.screen)
 
     width, height = 3840, 2160
     colors = ((0.125, 0.25, 0.5), (0.75, 0.375, 0.125))
@@ -54,17 +53,17 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, inst
         image.pixels.foreach_set(memoryview(plate.ravel()))
         del plate
         image.update()
-        temporary(editor, space, image=image)
-        temporary(editor, switches, loupe=True, loupe_zoom=loupe.LoupeZoom.X2.name)
-        with bpy.context.temp_override(window=window, area=area, region=region):
+        unwrap(write(space, {"image": image}, scope=editor))
+        unwrap(write(switches, {"loupe": True, "loupe_zoom": loupe.LoupeZoom.X2.name}, scope=editor))
+        with bpy.context.temp_override(window=shown, area=area, region=region):
             bpy.ops.image.view_all(fit_view=True)
         area.tag_redraw()
-        yield from ui_pump.until(lambda: Canvas.of(area, region).extent.contains(*image_rect(region).center), describe=lambda: (image_rect(region), Canvas.of(area, region).extent))
+        window.until(lambda: Canvas.of(area, region).extent.contains(*image_rect(region).center), describe=lambda: (image_rect(region), Canvas.of(area, region).extent))
         visible = Canvas.of(area, region).extent.intersection(image_rect(region)).translated(region.x, region.y)
         positions = tuple((round(x), round(y)) for x, y in (visible.at(0.25, 0.5), visible.at(0.75, 0.5)))
         pointers = cycle(positions)
         surface = Offscreen(width=region.x + region.width, height=region.y + region.height)
-        with bpy.context.temp_override(window=window, area=area, region=region), surface.opened() as target, pixel_projection(settled(target)) as framebuffer, depth_tested("NONE"):
+        with bpy.context.temp_override(window=shown, area=area, region=region), surface.opened() as target, pixel_projection(settled(target)) as framebuffer, depth_tested("NONE"):
 
             def prepare() -> tuple[tuple[object, ...], dict[str, object]]:
                 framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0))

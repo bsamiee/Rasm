@@ -38,11 +38,12 @@ class PassRole(IntEnum):
 
 
 class Pass(msgspec.Struct, frozen=True, kw_only=True):
-    """Pass to write."""
+    """Pass to write, one that is `empty` all zero with no plane to read."""
 
     layer: str
     channels: tuple[str, ...]
     role: PassRole
+    empty: bool = False
 
 
 class Layer(msgspec.Struct, frozen=True, kw_only=True):
@@ -236,14 +237,15 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
     ) -> Outcome[pathlib.Path]:
         """Writes each group of passes as one file part, a lone pass naming its part, `storage` setting color pass type and compression, each plane read once as its part writes.
 
-        `part_fields` overlays the text fields for each authored group of passes.
+        `part_fields` overlays the text fields for each authored group of passes. A part of empty passes alone
+        keeps one pixel at the origin, the first part excepted, whose size Blender gives every part it reads.
 
         Returns:
             Path, `OUTSIDE` for an unsupported encoding, or an output fault.
         """
         data = Storage()
 
-        def subimage(writer: Format, part: tuple[Pass, ...]) -> Outcome[Subimage]:
+        def subimage(writer: Format, index: int, part: tuple[Pass, ...]) -> Outcome[Subimage]:
             roles = {item.role for item in part}
             attributes = {**fields, **(part_fields or {}).get(part, {})}
             stored = replace(
@@ -253,6 +255,11 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             names, kinds = zip(*((f"{item.layer}.{channel}", OpenImageIO.TypeDesc(kept[item.role].depth.basetype)) for item in part for channel in item.channels))
             spec = OpenImageIO.ImageSpec(*size, len(names), kinds[0])
             spec.channelnames, spec.channelformats = names, kinds
+            spec.width, spec.height = (1, 1) if index and all(item.empty for item in part) else size
+
+            def filled(item: Pass, /) -> Outcome[NDArray[numpy.float32]]:
+                return Ok(numpy.zeros((spec.height, spec.width, len(item.channels)), numpy.float32)) if item.empty else plane(item)
+
             image = Subimage(
                 spec=spec,
                 attributes=(
@@ -260,7 +267,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
                     *((name, OpenImageIO.TypeString, text) for name, text in attributes.items()),
                     *stored.attributes,
                 ),
-                pixels=lambda: accumulated(plane(item).bind(kept[item.role].stored) for item in part).map(
+                pixels=lambda: accumulated(filled(item).map(kept[item.role].stored) for item in part).map(
                     lambda planes: numpy.ascontiguousarray(planes[0]) if len(planes) == 1 else numpy.concatenate(planes, axis=-1)
                 ),
             )
@@ -270,7 +277,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             writer, output = target
             if writer.name != "openexr":
                 return Error(Fault.of(Reason.OUTSIDE, path, writer.name, member="OpenEXR output"))
-            return accumulated(subimage(writer, part) for part in parts).bind(lambda images: atomic_write(path, lambda stage: encode_subimages(path, stage, output, images)))
+            return accumulated(subimage(writer, *part) for part in enumerate(parts)).bind(lambda images: atomic_write(path, lambda stage: encode_subimages(path, stage, output, images)))
 
         return Format.output(path).bind(encode)
 
@@ -370,14 +377,11 @@ def _write_exr(path: pathlib.Path, file: OpenEXR.File) -> Outcome[None]:
 
 
 def _lossless_compression(part: OpenEXR.Part) -> OpenEXR.Compression:
-    source = part.compression()
-    match source:
-        case (
-            OpenEXR.NO_COMPRESSION | OpenEXR.RLE_COMPRESSION | OpenEXR.ZIPS_COMPRESSION | OpenEXR.ZIP_COMPRESSION | OpenEXR.PIZ_COMPRESSION | OpenEXR.HTJ2K32_COMPRESSION | OpenEXR.HTJ2K256_COMPRESSION
-        ):
-            return source
-        case _:
-            return OpenEXR.ZIPS_COMPRESSION if part.type() in {OpenEXR.deepscanline, OpenEXR.deeptile} else OpenEXR.ZIP_COMPRESSION
+    match part.compression():
+        case OpenEXR.PXR24_COMPRESSION | OpenEXR.B44_COMPRESSION | OpenEXR.B44A_COMPRESSION | OpenEXR.DWAA_COMPRESSION | OpenEXR.DWAB_COMPRESSION:
+            return OpenEXR.ZIP_COMPRESSION
+        case lossless:
+            return lossless
 
 
 def _typed_parts(path: pathlib.Path, stage: pathlib.Path, edits: tuple[_PartEdit, ...]) -> Outcome[None]:

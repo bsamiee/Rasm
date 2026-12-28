@@ -1,10 +1,12 @@
 """Stages, fields, controls and surface properties of a compiled material shader library, decoded from the listing beside it."""
 
 from collections.abc import Iterable, Mapping
+from difflib import get_close_matches
 from enum import auto, StrEnum
 from functools import cache, cached_property, partial
 from itertools import chain
 from pathlib import Path
+import sys
 from types import MappingProxyType
 from typing import Final, Self
 
@@ -62,7 +64,7 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
     def number(self, value: float, /) -> int | float:
         """Returns the shortest number the shader's scalar type stores as it stores `value`, so 1.1 for the nearest single."""
         stored = numpy.dtype(self.scalar).type(value)
-        return (float if stored.dtype.kind == "f" else int)(str(stored))
+        return float(numpy.format_float_positional(stored)) if stored.dtype.kind == "f" else int(stored)
 
     def stated(self, lanes: Iterable[float], /) -> Value:
         """Returns lanes as a design states them, a lone one as it is and a choice by its name."""
@@ -77,10 +79,11 @@ class SlotKind(StrEnum):
     PICTURE = auto()
     GUIDE = auto()
     ROWS = auto()
+    RESPONSE = auto()
 
 
 class Slot(msgspec.Struct, frozen=True, kw_only=True):
-    """Place in a record for a picture, a prepared field or a list of any length, `part` naming the record of its entries."""
+    """Place in a record for a picture, a prepared field, an answer to a field or a list of any length, `part` naming the record of its entries."""
 
     path: str
     kind: SlotKind
@@ -122,9 +125,9 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Settings by name."""
         return {preset.name: preset for preset in self.settings}
 
-    def standard(self, base: str | None = None, /) -> Mapping[str, Value]:
-        """Returns every control by path as the named preset gives it, or at 0 without one."""
-        values = found(self.bases, base, self.name).values if base is not None else {}
+    def standard(self, preset: Preset | None = None, /) -> Mapping[str, Value]:
+        """Returns every control by path as one of its presets gives it, or at 0 without one."""
+        values = {} if preset is None else preset.values
         return {control.path: control.stated(values.get(control.path, (0,) * control.lanes)) for control in self.controls}
 
 
@@ -156,6 +159,20 @@ class Stage(Part, frozen=True, kw_only=True, eq=False, dict=True):
 # --- [PROPERTIES]
 
 
+class Transform(StrEnum):
+    """How a property answers when its surface is turned, mirrored, moved or raised."""
+
+    NONE = auto()
+    HEIGHT = auto()
+    GRADIENT = auto()
+    DIRECTION_UP = auto()
+    DIRECTION_DOWN = auto()
+    MOMENT = auto()
+    AXIS = auto()
+    POSITION = auto()
+    IDENTITY = auto()
+
+
 class Channel(msgspec.Struct, frozen=True, kw_only=True):
     """One property of a baked texel, its own `name` used in designs, named in files as `exchange` and in shading models as `inputs`, colors in linear Rec.709."""
 
@@ -166,6 +183,7 @@ class Channel(msgspec.Struct, frozen=True, kw_only=True):
     lanes: int
     color: bool
     derived: bool
+    transform: Transform
     code: str
     meaning: str
     least: float | None = None
@@ -174,11 +192,12 @@ class Channel(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """Everything a shader library offers."""
+    """Everything a shader library offers, `chains` the stages of materials and histories it ships by name, as a design states them."""
 
-    formations: tuple[Stage, ...] = msgspec.field(name="stages")
-    components: tuple[Part, ...] = msgspec.field(name="parts")
-    properties: tuple[Channel, ...] = msgspec.field(name="channels")
+    formations: tuple[Stage, ...] = msgspec.field(default=(), name="stages")
+    components: tuple[Part, ...] = msgspec.field(default=(), name="parts")
+    properties: tuple[Channel, ...] = msgspec.field(default=(), name="channels")
+    chains: Mapping[str, object] = MappingProxyType({})
     interface: Interface = Interface(digest="", records=MappingProxyType({}), scalars=MappingProxyType({}), cases=MappingProxyType({}))
 
     @classmethod
@@ -197,7 +216,8 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return Error(Fault.of(Reason.INVALID, "shader library", conflicts or "conflicting channel or interface definitions"))
             stages = tuple(part for part in records.values() if isinstance(part, Stage))
             components = tuple(part for part in records.values() if not isinstance(part, Stage))
-            return Ok(cls(formations=stages, components=components, properties=properties, interface=interface))
+            chains = {name: held for listing in listings for name, held in listing.chains.items()}
+            return Ok(cls(formations=stages, components=components, properties=properties, chains=chains, interface=interface))
 
         def decoded(path: Path, /) -> Outcome[Self]:
             return catch(Path.read_bytes, exception=OSError)(path).bind(catch(msgspec.json.Decoder(cls).decode, exception=msgspec.DecodeError)).map_error(partial(Fault.of, Reason.UNREADABLE, path))
@@ -218,6 +238,12 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def channels(self) -> Mapping[str, Channel]:
         """Properties by the name files use."""
         return {channel.exchange: channel for channel in self.properties}
+
+    def channel(self, name: str, /) -> Outcome[Channel]:
+        """Finds a property by the name files use, a fault telling that name where a design's own was given."""
+        own = next((channel.exchange for channel in self.properties if channel.name == name), None)
+        held = named(self.channels, name, "listing")
+        return held if own is None or held.is_ok() else Error(Fault.of(Reason.ABSENT, "listing", f"Files name it {own}", member=name))
 
     @cached_property
     def subchannels(self) -> Mapping[str, tuple[str, "slice[int, int, None]"]]:
@@ -247,20 +273,23 @@ def packaged_listing() -> Outcome[Listing]:
     return Listing.read((path,)) if path.is_file() else Error(Fault.of(Reason.ABSENT, path, member="material listing"))
 
 
-def found[T](held: Mapping[str, T], name: str, subject: str, /) -> T:
+def shipped_library(name: str, /) -> Path:
+    """Returns where this package holds a native library, under the file name of this platform."""
+    return SHIPPED.with_name({"darwin": f"lib{name}.dylib", "win32": f"{name}.dll"}.get(sys.platform, f"lib{name}.so"))
+
+
+def named[T](held: Mapping[str, T], name: str, subject: object, /) -> Outcome[T]:
     """Reads an entry by name.
 
     Returns:
-        The entry held under the name.
-
-    Raises:
-        LookupError: Unknown name, with those the subject holds.
+        The entry, or a fault listing the names the subject holds, the nearest of them where they are many.
     """
-    if name not in held:
-        raise LookupError(f"{subject} holds no {name}, but {', '.join(held)}")
-    return held[name]
+    if name in held:
+        return Ok(held[name])
+    near = get_close_matches(name, held, n=5, cutoff=0.0)
+    return Error(Fault.of(Reason.ABSENT, subject, f"Nearest: {', '.join(near)}" if len(held) > 2 * len(near) else f"Fits: {', '.join(held)}", member=name))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channel", "Choice", "Control", "Listing", "Member", "Part", "Plane", "Preset", "Role", "Slot", "SlotKind", "Stage", "Value", "packaged_listing"]
+__all__ = ["Channel", "Choice", "Control", "Listing", "Member", "Part", "Plane", "Preset", "Role", "Slot", "SlotKind", "Stage", "Transform", "Value", "named", "packaged_listing"]

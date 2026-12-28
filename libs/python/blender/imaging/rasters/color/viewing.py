@@ -127,6 +127,11 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Exponent of the display gamma, a zero gamma held at the smallest float32 step."""
         return 1.0 / max(self.gamma, float(numpy.spacing(numpy.float32(1))))
 
+    def luma(self, config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float64]]:
+        """Returns the luminance coefficients of `working` seen under the view's white balance."""
+        white = self.white_balance
+        return basis(config, working).map(lambda matrix: matrix[1] if white is None else bradford_matrix(white.xyz, matrix.sum(axis=1))[1] @ matrix)
+
     def exposed(self, stops: float, /) -> Self:
         """Returns the view brightened by `stops` beyond its own exposure."""
         return msgspec.structs.replace(self, exposure=self.exposure + stops)

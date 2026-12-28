@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-grate-002",
-        "title": "Grate 002_ambientCG",
+        "reference": "Grate 002_ambientCG",
         "missing": "A model, not a surface: frame, bars and the hole below. Its iron is the chain",
         "formed": [
             { "stage": "material_alloy", "base": "iron" },
@@ -13,7 +13,7 @@
     },
     {
         "name": "corrugated-rust",
-        "title": "Rusted Corrugated Metal_11651_Poliigon",
+        "reference": "Rusted Corrugated Metal_11651_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_profile", "base": "trapezoidal", "pitch": 0.25, "fasteners": { "radius": 0.01 } },
@@ -30,7 +30,7 @@
     },
     {
         "name": "peeling-paint-rust",
-        "title": "Peeling Paint Rusted Metal_11280_Poliigon",
+        "reference": "Peeling Paint Rusted Metal_11280_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
@@ -99,7 +99,7 @@
     },
     {
         "name": "peeling-metal-sheet",
-        "title": "Peeling Painted Metal Sheet, White And Rust_11110_Poliigon",
+        "reference": "Peeling Painted Metal Sheet, White And Rust_11110_Poliigon",
         "width": 2.5,
         "missing": "Flakes that stand off and hide what is under them: a height has one value a place, so a curl ends at its own edge",
         "formed": [
@@ -131,7 +131,7 @@
     },
     {
         "name": "peeling-paint-cyan",
-        "title": "Peeling Rusted Painted Metal, Aged Cyan_8728_Poliigon",
+        "reference": "Peeling Rusted Painted Metal, Aged Cyan_8728_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
@@ -160,7 +160,7 @@
     },
     {
         "name": "painted-steel-rusted",
-        "title": "Rusted Paint 5_Textures",
+        "reference": "Rusted Paint 5_Textures",
         "width": 2.7,
         "formed": [
             { "stage": "material_profile", "base": "lapped_plates", "sheet_width": 1.65, "sheet_length": 2.55, "pitch": 1.65, "gauge": 0.0018, "side_lap": 0.03, "end_lap": 0.045, "fasteners": { "base": "pan_screws", "place": 0.01, "radius": 0.011, "spacing": 0.45, "wander": 0.001 } },
@@ -191,7 +191,7 @@
     },
     {
         "name": "corten-panel",
-        "title": "Corten Weathering Steel Panel, Rust Orange_12544_Poliigon",
+        "reference": "Corten Weathering Steel Panel, Rust Orange_12544_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
@@ -201,7 +201,7 @@
     },
     {
         "name": "heavy-rust",
-        "title": "Heavy Rust 3_Textures",
+        "reference": "Heavy Rust 3_Textures",
         "width": 0.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
@@ -211,7 +211,7 @@
     },
     {
         "name": "rust-closeup",
-        "title": "Rust Closeup_Textures",
+        "reference": "Rust Closeup_Textures",
         "width": 0.25,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
@@ -221,7 +221,7 @@
     },
     {
         "name": "rusted-panel",
-        "title": "Rusted Metal Panel Wall_11647_Poliigon",
+        "reference": "Rusted Metal Panel Wall_11647_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
@@ -231,7 +231,7 @@
     },
     {
         "name": "diamond-plate-rusted",
-        "title": "Rusted Diamond Plate Metal_9353_Poliigon",
+        "reference": "Rusted Diamond Plate Metal_9353_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },

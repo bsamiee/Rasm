@@ -11,10 +11,10 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.compositing.color.transforms import AXES, extreme, nonnegative, preserved, spanned
-from rasm.nodes.expressions.choices import where
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, positive, rotated, vector, xyz
-from rasm.nodes.geometry.matrices import composed, inverted, matrix, transformed
-from rasm.nodes.graphs.groups import grouped
+from rasm.nodes.expressions.conditions import where
+from rasm.nodes.expressions.matrices import combine_matrix, invert_matrix, multiply_matrices, transform_direction
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
+from rasm.nodes.groups.functions import node_group
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.records.fields import Unit
 
@@ -32,7 +32,7 @@ class ToneCurve(msgspec.Struct, frozen=True, kw_only=True):
 
     def __call__(self, light: Expr, /) -> Expr:
         """Display light of three channels."""
-        return xyz(*(self.response(light[axis]) for axis in AXES))
+        return combine_xyz(*(self.response(light[axis]) for axis in AXES))
 
 
 class Sigmoid(ToneCurve, frozen=True, kw_only=True):
@@ -127,7 +127,7 @@ class Neutral(msgspec.Struct, frozen=True, kw_only=True):
         room = 1.0 - start
         compressed = 1.0 - room * room / (peak + room - start)
         whitened = 1.0 - 1.0 / (math("MULTIPLY_ADD", self.desaturation, peak - compressed, 1.0))
-        return where(peak < start, base, mixed(whitened, vector("SCALE", base, compressed / peak), xyz(compressed, compressed, compressed)))
+        return where(peak < start, base, mix(whitened, vector_math("SCALE", base, compressed / peak), combine_xyz(compressed, compressed, compressed)))
 
 
 # --- [RENDERING]
@@ -152,9 +152,8 @@ class Rendering(msgspec.Struct, frozen=True, kw_only=True):
     def __call__(self, color: Expr, basis: NDArray[numpy.float64], curve: Callable[[Expr], Expr], /) -> Expr:
         """Runs a curve on the rendering channels of straight RGB, `basis` the RGB-to-XYZ matrix of the space that color is in."""
         entering, leaving = self.matrices(basis)
-        kind = bpy.types.FunctionNodeTransformDirection
-        channels = transformed(nonnegative(color), entering, kind=kind)
-        return transformed(preserved(channels, curve(channels), positive(self.preserve_hue)), leaving, kind=kind)
+        channels = transform_direction(nonnegative(color), entering)
+        return transform_direction(preserved(channels, curve(channels), positive(self.preserve_hue)), leaving)
 
     def matrices(self, basis: NDArray[numpy.float64], /) -> tuple[Expr, Expr]:
         """Transforms into the rendering primaries and back out of them."""
@@ -170,21 +169,21 @@ class Rendering(msgspec.Struct, frozen=True, kw_only=True):
         planar = (float(white[0]), float(white[1]), 0.0)
 
         def moved(offset: NDArray[numpy.float64], primary: RenderingPrimary) -> tuple[Expr, Expr]:
-            turned = rotated((*map(float, offset), 0.0), primary.rotation * limit)
-            first, second, third = (vector("DOT_PRODUCT", turned, (*map(float, normal), 0.0)) for normal in normals)
-            edge = vector("MULTIPLY_ADD", turned, 1.0 / math("MAXIMUM", math("MAXIMUM", first, second), third), planar)
-            return mixed(1.0 - primary.inset, planar, edge), mixed(1.0 - self.recover_purity * primary.inset, planar, edge)
+            turned = vector_rotate((*map(float, offset), 0.0), primary.rotation * limit)
+            first, second, third = (vector_math("DOT_PRODUCT", turned, (*map(float, normal), 0.0)) for normal in normals)
+            edge = vector_math("MULTIPLY_ADD", turned, 1.0 / math("MAXIMUM", math("MAXIMUM", first, second), third), planar)
+            return mix(1.0 - primary.inset, planar, edge), mix(1.0 - self.recover_purity * primary.inset, planar, edge)
 
         insets, outsets = zip(*map(moved, offsets, (self.red, self.green, self.blue)), strict=True)
         white_point = tuple(map(float, white_xyz))
-        to_xyz, from_xyz = (matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(held)}) for held in (normalized, numpy.linalg.inv(normalized)))
-        return composed(from_xyz, spanned(insets, white_point)), composed(inverted(spanned(outsets, white_point)), to_xyz)
+        to_xyz, from_xyz = (combine_matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(held)}) for held in (normalized, numpy.linalg.inv(normalized)))
+        return multiply_matrices(from_xyz, spanned(insets, white_point)), multiply_matrices(invert_matrix(spanned(outsets, white_point)), to_xyz)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@grouped(kind=bpy.types.CompositorNodeTree)
+@node_group(bpy.types.CompositorNodeTree)
 def sigmoid(level: Expr, curve: Sigmoid = Sigmoid()) -> Expr:
     """Log-logistic curve holding scene zero at display black and middle gray in place."""
     skewed = math("POWER", 0.2, curve.skew)
@@ -202,7 +201,7 @@ def sigmoid(level: Expr, curve: Sigmoid = Sigmoid()) -> Expr:
     return ratio**skewed * curve.display_white
 
 
-@grouped(kind=bpy.types.CompositorNodeTree)
+@node_group(bpy.types.CompositorNodeTree)
 def piecewise_power(level: Expr, curve: PiecewisePower = PiecewisePower()) -> Expr:
     """Hable's toe, straight and shoulder segments, normalized at their white point."""
     toe_end = math("POWER", curve.toe_length, 2.2) * 0.5
@@ -227,7 +226,7 @@ def piecewise_power(level: Expr, curve: PiecewisePower = PiecewisePower()) -> Ex
     return where(normalized > 0.0, shaped, 0.0) / shoulder(1.0)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree)
+@node_group(bpy.types.CompositorNodeTree)
 def logarithm(level: Expr, curve: Logarithmic = Logarithmic()) -> Expr:
     """Drago's adaptive logarithm mapping scene white to display white."""
     white, clipped = math("POWER", 2.0, curve.white), positive(level)
@@ -241,7 +240,7 @@ def logarithm(level: Expr, curve: Logarithmic = Logarithmic()) -> Expr:
     return natural(clipped) / (natural(white) / log(10.0) * math("LOGARITHM", base, e)) * curve.display_white
 
 
-@grouped(kind=bpy.types.CompositorNodeTree)
+@node_group(bpy.types.CompositorNodeTree)
 def hable(level: Expr, curve: Hable = Hable()) -> Expr:
     """Hable's rational curve divided by its value at scene white."""
     slope, intercept = curve.rise

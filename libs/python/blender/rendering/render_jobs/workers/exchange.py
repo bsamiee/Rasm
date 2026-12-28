@@ -1,6 +1,6 @@
 """Programs run over files sent to a temporary folder, on this machine or another, each result brought back once it is finished."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import partial
 from io import BytesIO
 from pathlib import Path, PurePosixPath
@@ -8,13 +8,14 @@ import shlex
 import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
+import threading
 from typing import Final, IO
 
 from expression import Error
 from expression.collections import seq
 
 from rasm.records.faults import completed, Fault, Outcome, Reason
-from rasm.render_jobs.workers.processes import attended, shell_line, spawned
+from rasm.render_jobs.workers.processes import attended, shell_line, spawn, text_lines
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -28,7 +29,14 @@ done; exit "$(cat .status)\""""
 
 
 def run_with_files(
-    program: tuple[str, ...], files: Mapping[str, bytes | Path], received: Callable[[str, Path], Outcome[object]], /, *, command: tuple[str, ...] = (), scratch: Path | None = None
+    program: tuple[str, ...],
+    files: Mapping[str, bytes | Path],
+    received: Callable[[str, Path], Outcome[object]],
+    /,
+    *,
+    command: tuple[str, ...] = (),
+    scratch: Path | None = None,
+    stopped: threading.Event | None = None,
 ) -> Outcome[None]:
     """Runs a program in a temporary folder holding `files`, and hands over each result it names as soon as that result has arrived whole.
 
@@ -40,9 +48,10 @@ def run_with_files(
         received: Takes a result by the name printed and its path here, and moves it to where it stays, as that path is gone once the program ends.
         command: Program that runs a shell line given as its last argument, its standard streams joined to that line (`ssh host`, `docker exec -i box sh -c`), a shell of this machine when empty.
         scratch: Folder of this machine results arrive in, the system's temporary one when absent.
+        stopped: Ends the call once set, from any thread. A program on another machine ends as it names its next result.
 
     Returns:
-        Ok once the program has succeeded, the first fault of `received`, or a `FAILED` fault holding the exit status and last lines of what the command or the program printed. Results received before a fault stay with the caller.
+        Ok once the program has succeeded, the first fault of `received`, a `CANCELLED` fault once `stopped` is set, or a `FAILED` fault holding the exit status and last lines of what the command or the program printed. Results received before a fault stay with the caller.
     """
     argv = (*(command or ("sh", "-c")), SCRIPT.format(program=shell_line(program, {})))
 
@@ -56,7 +65,7 @@ def run_with_files(
             return Error(Fault.of(Reason.FAILED, shlex.join(program), error))
 
     with TemporaryDirectory(dir=scratch) as folder:
-        return spawned(argv, owned=True, stderr=subprocess.PIPE).bind(lambda child: attended(argv, child, partial(exchanged, Path(folder)), _printed, owned=True))
+        return spawn(argv, owned=True, stderr=subprocess.PIPE).bind(lambda child: attended(argv, child, partial(exchanged, Path(folder)), text_lines, owned=True, stopped=stopped))
 
 
 def _send(stream: IO[bytes], files: Mapping[str, bytes | Path], /) -> None:
@@ -89,10 +98,6 @@ def _results(stream: IO[bytes], folder: Path, received: Callable[[str, Path], Ou
                 case held, _:
                     archive.extract(member, folder, filter="data")
                     name = name or str(PurePosixPath(held))
-
-
-def _printed(lines: Iterable[bytes], /) -> Iterator[str]:
-    return (line.decode(errors="replace").rstrip() for line in lines)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

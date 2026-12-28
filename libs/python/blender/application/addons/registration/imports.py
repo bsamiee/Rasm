@@ -1,4 +1,4 @@
-"""Import-time reconciliation of local IDs claimed by an add-on."""
+"""Merge of data-blocks an extension owns that a link or append brought in twice."""
 
 from collections import defaultdict
 from collections.abc import Generator
@@ -8,23 +8,22 @@ from typing import Final, TYPE_CHECKING
 import bpy
 from expression import Ok
 
-from rasm.addons.lifecycle.callbacks import ImportHandler
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Tier
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnedIds, OwnershipTag, Persistence
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
-    from rasm.addons.registration.declarations import Acquisitions
+    from rasm.addons.registration.declarations import Declarations
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @contextmanager
-def merging(identity: Identity, /) -> Generator[defaultdict[type[bpy.types.ID], list[Identifier]]]:
+def merging(addon: Addon, /) -> Generator[defaultdict[type[bpy.types.ID], list[Identifier]]]:
     rows: defaultdict[type[bpy.types.ID], list[Identifier]] = defaultdict(list)
 
     def merged(context: bpy.types.BlendImportContext) -> Outcome[None]:
@@ -35,7 +34,7 @@ def merging(identity: Identity, /) -> Generator[defaultdict[type[bpy.types.ID], 
             (block, keeper)
             for kind, keys in rows.items()
             if kind in kinds
-            for local in (tuple((block, mark) for block, mark in OwnershipTag.local(database, identity.manifest.id, kind) if mark.key in keys),)
+            for local in (tuple((block, mark) for block, mark in OwnershipTag.local(database, addon.manifest.id, kind) if mark.key in keys),)
             for keepers in ({mark: block for block, mark in sorted(local, key=lambda pair: pair[0].session_uid, reverse=True)},)
             for block, mark in local
             if block in imported and block != (keeper := keepers[mark])
@@ -45,18 +44,18 @@ def merging(identity: Identity, /) -> Generator[defaultdict[type[bpy.types.ID], 
             block.user_remap(keeper)
         return remove_ids(tuple(dict.fromkeys(block for block, _ in duplicates)), data=database).map(lambda _: None)
 
-    with ImportHandler(handlers=bpy.app.handlers.blend_import_post, body=merged).held(identity):
+    with Handler(bpy.app.handlers.blend_import_post, merged).held(addon):
         yield rows
 
 
-def ownership_merge(ownership: OwnedIds, identity: Identity, /) -> "Acquisitions":
-    """Subscribes a saved single-holder policy to its extension's import merge."""
+def merged_imports(ownership: OwnedIds, addon: Addon, /) -> "Declarations":
+    """Keep one local data-block per mark after each import, for blocks saved with the file and held once."""
     if not ownership.single or ownership.persistence is Persistence.RUNTIME:
         return ()
 
     @contextmanager
     def held() -> Generator[Outcome[None]]:
-        rows = MERGES[identity]
+        rows = MERGES[addon]
         keys = rows[ownership.kind]
         keys.append(ownership.key)
         try:
@@ -66,7 +65,7 @@ def ownership_merge(ownership: OwnedIds, identity: Identity, /) -> "Acquisitions
             if not keys:
                 del rows[ownership.kind]
 
-    return MERGES, (Tier.APP_HANDLERS, held())
+    return MERGES, held()
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

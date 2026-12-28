@@ -64,6 +64,23 @@ def test_multilayer_keeps_data_lossless_in_mixed_and_separate_parts(tmp_path: pa
     assert path.stat().st_mtime_ns == mtime_before
 
 
+def test_empty_passes_keep_their_layers_in_one_pixel_behind_a_first_part_of_full_size(tmp_path: pathlib.Path) -> None:
+    """A sequence keeps every layer on each frame, and Blender reads each part at the size of the first."""
+    passes = tuple(Pass(layer=name, channels=("R", "A"), role=PassRole.COLOR, empty=name != "Chair") for name in ("Lamp", "Chair", "Table"))
+    chair = numpy.arange(96, dtype=numpy.float32).reshape(6, 8, 2)
+    path = tmp_path / "ids.exr"
+    settled(Multilayer.written(path, tuple((item,) for item in passes), Storage(depth=Depth.HALF), (8, 6), {}, {passes[1]: Ok(chair)}.__getitem__))
+
+    with OpenEXR.File(str(path), separate_channels=True) as delivered:
+        assert tuple(part.name() for part in delivered.parts) == ("Lamp", "Chair", "Table")
+        for part, corner in zip(delivered.parts, ((7, 5), (7, 5), (0, 0)), strict=True):
+            numpy.testing.assert_array_equal(part.header["dataWindow"], ((0, 0), corner))
+            numpy.testing.assert_array_equal(part.header["displayWindow"], ((0, 0), (7, 5)))
+    shown = settled(settled(Multilayer.read(path)).display_planes(tuple((index, f"{item.layer}.{channel}") for channel in item.channels) for index, item in enumerate(passes)))
+    for plane, expected in zip(shown, (chair * 0, chair, chair * 0), strict=True):
+        numpy.testing.assert_array_equal(plane, expected)
+
+
 @pytest.mark.parametrize("compression", [None, OpenEXR.ZIPS_COMPRESSION], ids=("preserve", "recompress"))
 def test_exr_rewrite_moves_the_windows_and_preserves_mixed_channel_samples(tmp_path: pathlib.Path, compression: OpenEXR.Compression | None) -> None:
     """Translate EXR windows without converting sample types."""

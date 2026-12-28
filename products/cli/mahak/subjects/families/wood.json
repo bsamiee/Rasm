@@ -1,7 +1,7 @@
 [
     {
         "name": "acacia-chevron",
-        "title": "Chevron Acacia Wood Veneer, Natural_11333_Poliigon",
+        "reference": "Chevron Acacia Wood Veneer, Natural_11333_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_units", "base": "chevron_veneer" },
@@ -12,11 +12,11 @@
             { "stage": "material_pointing", "base": "floor_dirt" }
         ]
     },
-    { "name": "ambientcg-wood-floor-051", "title": "Wood Floor 051_ambientCG", "width": 1.8, "formed": [{ "chain": "golden_oak_strip_floor" }] },
-    { "name": "polyhaven-wood-floor", "title": "Wood Floor_Poly Haven", "width": 1.7, "formed": [{ "chain": "worn_brown_oak_floor" }] },
+    { "name": "ambientcg-wood-floor-051", "reference": "Wood Floor 051_ambientCG", "width": 1.8, "formed": [{ "chain": "golden_oak_strip_floor" }] },
+    { "name": "polyhaven-wood-floor", "reference": "Wood Floor_Poly Haven", "width": 1.7, "formed": [{ "chain": "worn_brown_oak_floor" }] },
     {
         "name": "substance-bamboo-wood-varnished",
-        "title": "Bamboo Wood Varnished_Substance",
+        "reference": "Bamboo Wood Varnished_Substance",
         "width": 0.8,
         "formed": [
             { "stage": "material_units", "base": "plank_floor", "size": [1.8, 0.0196] },
@@ -25,14 +25,14 @@
             { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }
         ]
     },
-    { "name": "ambientcg-chipboard-004", "title": "Chipboard 004_ambientCG", "width": 0.5, "formed": [{ "stage": "material_panel", "base": "chipboard" }] },
-    { "name": "substance-natural-cross-laminated-wood-timber", "title": "Natural Cross Laminated Wood Timber_Substance", "width": 0.8, "formed": [{ "chain": "laminated_spruce" }] },
-    { "name": "polyhaven-oriented-strand-board", "title": "Oriented Strand Board_Poly Haven", "width": 2.51, "formed": [{ "stage": "material_panel", "base": "oriented" }] },
-    { "name": "polyhaven-plywood", "title": "Plywood_Poly Haven", "width": 0.5, "formed": [{ "chain": "rotary_meranti_veneer" }] },
-    { "name": "ambientcg-tree-end-005", "title": "Tree End 005_ambientCG", "width": 0.45, "formed": [{ "chain": "pine_log_end" }] },
+    { "name": "ambientcg-chipboard-004", "reference": "Chipboard 004_ambientCG", "width": 0.5, "formed": [{ "stage": "material_panel", "base": "chipboard" }] },
+    { "name": "substance-natural-cross-laminated-wood-timber", "reference": "Natural Cross Laminated Wood Timber_Substance", "width": 0.8, "formed": [{ "chain": "laminated_spruce" }] },
+    { "name": "polyhaven-oriented-strand-board", "reference": "Oriented Strand Board_Poly Haven", "width": 2.51, "formed": [{ "stage": "material_panel", "base": "oriented" }] },
+    { "name": "polyhaven-plywood", "reference": "Plywood_Poly Haven", "width": 0.5, "formed": [{ "chain": "rotary_meranti_veneer" }] },
+    { "name": "ambientcg-tree-end-005", "reference": "Tree End 005_ambientCG", "width": 0.45, "formed": [{ "chain": "pine_log_end" }] },
     {
         "name": "ambientcg-painted-wood-005",
-        "title": "Painted Wood 005_ambientCG",
+        "reference": "Painted Wood 005_ambientCG",
         "width": 0.8,
         "formed": [
             { "stage": "material_units", "base": "plank_floor", "size": [100, 100] },
@@ -43,10 +43,10 @@
             { "stage": "material_paint", "base": "road", "coats": { "color": { "film": { "thickness": 4e-5 }, "pigments": { "colorants": [{ "pigment": "pigment_ivory_black", "share": 0.12 }] }, "loss": { "age": 1.1 } } } }
         ]
     },
-    { "name": "fence-weathered", "title": "Old Weathered Vertical Wood Fence_11821_Poliigon", "width": 2.5, "formed": [{ "chain": "larch_fence" }] },
+    { "name": "fence-weathered", "reference": "Old Weathered Vertical Wood Fence_11821_Poliigon", "width": 2.5, "formed": [{ "chain": "larch_fence" }] },
     {
         "name": "polyhaven-weathered-brown-planks",
-        "title": "Weathered Brown Planks_Poly Haven",
+        "reference": "Weathered Brown Planks_Poly Haven",
         "width": 1.8,
         "formed": [
             { "chain": "larch_deck" },
@@ -70,7 +70,7 @@
     },
     {
         "name": "planks-scan",
-        "title": "Wooden Planks_Textures",
+        "reference": "Wooden Planks_Textures",
         "width": 2.0,
         "formed": [
             { "stage": "material_units", "base": "cladding", "size": [2.397, 0.195], "angle": 1.5708 },
@@ -82,21 +82,21 @@
             { "stage": "material_pointing", "base": "cladding_dirt" }
         ]
     },
-    { "name": "substance-carved-wood", "title": "Carved Wood_Substance", "width": 0.75, "formed": [{ "chain": "fluted_cherry" }] },
-    { "name": "chiseled-maple", "title": "Chiseled Maple Wood_Textures", "width": 0.6, "formed": [{ "chain": "chiseled_maple" }] },
-    { "name": "oak-hammered", "title": "Hammered Oak Wood_14482_Poliigon", "width": 2.5, "formed": [{ "chain": "hammered_oak" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }] },
-    { "name": "polyhaven-wood-table-worn", "title": "Wood Table Worn_Poly Haven", "width": 0.55, "formed": [{ "chain": "antique_mahogany_veneer" }, { "stage": "material_scratches", "base": "keys" }] },
-    { "name": "burl-natural", "title": "Burl Veneer Wood, Natural Oak_14163_Poliigon", "width": 2.5, "formed": [{ "chain": "maple_burl_veneer" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }] },
-    { "name": "burl-dark", "title": "Burl Wood Veneer, Dark Brown_14164_Poliigon", "width": 2.5, "formed": [{ "chain": "dark_maple_burl_veneer" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }] },
-    { "name": "cathedral-grain", "title": "Cathedral Grain Veneer Wood_14178_Poliigon", "width": 2.5, "formed": [{ "chain": "whitened_ash_veneer" }] },
-    { "name": "substance-cerused-pine-wood", "title": "Cerused Pine Wood_Substance", "width": 0.8, "formed": [{ "chain": "cerused_pine" }] },
-    { "name": "substance-natural-european-ash-wood", "title": "Natural European Ash Wood_Substance", "width": 0.8, "formed": [{ "chain": "waney_ash_boards" }] },
-    { "name": "polyhaven-oak-veneer-01", "title": "Oak Veneer 01_Poly Haven", "width": 1.83, "formed": [{ "chain": "bookmatched_oak_veneer" }] },
-    { "name": "polyhaven-rosewood-veneer1", "title": "Rosewood Veneer1_Poly Haven", "width": 2.43, "formed": [{ "chain": "rosewood_veneer" }] },
-    { "name": "flat-sawn-red", "title": "Satin Flat Sawn Figured Solid Wood Veneer_14200_Poliigon", "width": 2.5, "formed": [{ "chain": "red_ash_veneer" }] },
+    { "name": "substance-carved-wood", "reference": "Carved Wood_Substance", "width": 0.75, "formed": [{ "chain": "fluted_cherry" }] },
+    { "name": "chiseled-maple", "reference": "Chiseled Maple Wood_Textures", "width": 0.6, "formed": [{ "chain": "chiseled_maple" }] },
+    { "name": "oak-hammered", "reference": "Hammered Oak Wood_14482_Poliigon", "width": 2.5, "formed": [{ "chain": "hammered_oak" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }] },
+    { "name": "polyhaven-wood-table-worn", "reference": "Wood Table Worn_Poly Haven", "width": 0.55, "formed": [{ "chain": "antique_mahogany_veneer" }, { "stage": "material_scratches", "base": "keys" }] },
+    { "name": "burl-natural", "reference": "Burl Veneer Wood, Natural Oak_14163_Poliigon", "width": 2.5, "formed": [{ "chain": "maple_burl_veneer" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }] },
+    { "name": "burl-dark", "reference": "Burl Wood Veneer, Dark Brown_14164_Poliigon", "width": 2.5, "formed": [{ "chain": "dark_maple_burl_veneer" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }] },
+    { "name": "cathedral-grain", "reference": "Cathedral Grain Veneer Wood_14178_Poliigon", "width": 2.5, "formed": [{ "chain": "whitened_ash_veneer" }] },
+    { "name": "substance-cerused-pine-wood", "reference": "Cerused Pine Wood_Substance", "width": 0.8, "formed": [{ "chain": "cerused_pine" }] },
+    { "name": "substance-natural-european-ash-wood", "reference": "Natural European Ash Wood_Substance", "width": 0.8, "formed": [{ "chain": "waney_ash_boards" }] },
+    { "name": "polyhaven-oak-veneer-01", "reference": "Oak Veneer 01_Poly Haven", "width": 1.83, "formed": [{ "chain": "bookmatched_oak_veneer" }] },
+    { "name": "polyhaven-rosewood-veneer1", "reference": "Rosewood Veneer1_Poly Haven", "width": 2.43, "formed": [{ "chain": "rosewood_veneer" }] },
+    { "name": "flat-sawn-red", "reference": "Satin Flat Sawn Figured Solid Wood Veneer_14200_Poliigon", "width": 2.5, "formed": [{ "chain": "red_ash_veneer" }] },
     {
         "name": "oak-light",
-        "title": "Solid Wood Veneer, Light Oak_14147_Poliigon",
+        "reference": "Solid Wood Veneer, Light Oak_14147_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_sawing", "base": "crown_book" },
@@ -107,7 +107,7 @@
     },
     {
         "name": "pine-light",
-        "title": "Solid Wood Veneer, Light_14126_Poliigon",
+        "reference": "Solid Wood Veneer, Light_14126_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "plank_floor", "size": [100, 100] },
@@ -117,5 +117,5 @@
             { "stage": "material_pointing", "base": "floor_dirt" }
         ]
     },
-    { "name": "ambientcg-wood-051", "title": "Wood 051_ambientCG", "width": 0.8, "formed": [{ "chain": "ebonized_ash" }] }
+    { "name": "ambientcg-wood-051", "reference": "Wood 051_ambientCG", "width": 0.8, "formed": [{ "chain": "ebonized_ash" }] }
 ]

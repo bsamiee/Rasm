@@ -1,1 +1,1 @@
-[{ "name": "polyhaven-laminate-floor-02", "title": "Laminate Floor 02_Poly Haven", "width": 1.6999999284744263, "formed": [{ "chain": "honey_oak_floor" }, { "stage": "material_sheeting", "base": "melamine_overlay" }] }]
+[{ "name": "polyhaven-laminate-floor-02", "reference": "Laminate Floor 02_Poly Haven", "width": 1.6999999284744263, "formed": [{ "chain": "honey_oak_floor" }, { "stage": "material_sheeting", "base": "melamine_overlay" }] }]

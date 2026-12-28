@@ -1,5 +1,8 @@
 """CIE 1931 observer, Planckian blackbody, chromaticities, Robertson white points, RGB matching, and Bradford adaptation."""
 
+import subprocess
+import sys
+
 import colour
 from expression import NOTHING
 from hypothesis import example, given, strategies
@@ -14,6 +17,14 @@ from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
+
+
+def test_importing_the_package_leaves_how_numpy_prints() -> None:
+    """A fresh interpreter prints a float32 the same before and after the color modules load."""
+    code = "import numpy; before = str(numpy.float32(0.12345678)); import rasm.rasters.color.charts, rasm.rasters.analysis.scopes; print(before, numpy.float32(0.12345678))"
+    printed = subprocess.run((sys.executable, "-c", code), capture_output=True, check=True, text=True).stdout.split()
+    assert printed == ["0.12345678", "0.12345678"]
+
 
 # --- [WHITE_POINTS]
 

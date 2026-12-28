@@ -43,17 +43,16 @@ class History[T](msgspec.Struct, frozen=True, kw_only=True):
         source, distance = self.past if offset > 0 else self.future, abs(offset)
         return Some(source[distance - 1]) if 0 < distance <= len(source) else NOTHING
 
-    def step(self, offset: int, current: Dated[T], retention: Retention) -> Option[tuple[T, Self, Self]]:
-        """Returns the value at a signed one-based offset, the history arriving there, and the history a refused write keeps, both holding current."""
-        match self.at(offset):
-            case Some(entry):
-                order, distance = 1 if offset > 0 else -1, abs(offset)
-                source, other = (self.past, self.future)[::order]
-                histories = ((source[distance:], (*reversed(source[: distance - 1]), current, *other)), (source, (current, *other)))
-                arrived, kept = (msgspec.structs.replace(self, past=past, future=future) for near, far in histories for past, future in ((near, far[: retention.capacity])[::order],))
-                return Some((entry.value, arrived, kept))
-            case _:
-                return NOTHING
+    def step(self, offset: int, current: Dated[T], retention: Retention) -> "Option[Step[T]]":
+        """Returns the step to a signed one-based offset, past for positive and future for negative, `NOTHING` at zero or past either end."""
+        order, distance = 1 if offset > 0 else -1, abs(offset)
+        near, far = (self.past, self.future)[::order]
+
+        def holding(left: tuple[Dated[T], ...], *passed: Dated[T]) -> Self:
+            past, future = (left, (*passed, current, *far)[: retention.capacity])[::order]
+            return msgspec.structs.replace(self, past=past, future=future)
+
+        return self.at(offset).map(lambda entry: Step(value=entry.value, applied=holding(near[distance:], *reversed(near[: distance - 1])), refused=holding(near)))
 
     def remove(self, value: T) -> Self:
         """Removes the entries holding value."""
@@ -61,6 +60,14 @@ class History[T](msgspec.Struct, frozen=True, kw_only=True):
         return msgspec.structs.replace(self, past=past, future=future)
 
 
+class Step[T](msgspec.Struct, frozen=True, kw_only=True):
+    """Undo or redo to write, with the history to keep for each way the write can end, both holding the value it leaves."""
+
+    value: T
+    applied: History[T]
+    refused: History[T]
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Dated", "History", "Retention"]
+__all__ = ["Dated", "History", "Retention", "Step"]

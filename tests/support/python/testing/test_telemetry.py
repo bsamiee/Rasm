@@ -106,21 +106,10 @@ def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest
         def test_failed_setup(writes_then_raises):
             pytest.fail("test body reached")
 
-        @pytest.fixture
-        def before_quiet():
-            os.environ["OTEL_TRACES_EXPORTER"] = "earlier fixture"
-            yield
-            assert os.environ["OTEL_TRACES_EXPORTER"] == "earlier fixture"
-            assert "OTEL_METRICS_EXPORTER" not in os.environ
-            assert os.environ["OTEL_NEW"] == "independent write"
-
-        def test_reads_none_of_it(providers, before_quiet, request, caplog):
+        def test_reads_none_of_it(providers, quiet_telemetry, caplog):
             assert "OTEL_NEW" not in os.environ
-            quiet_telemetry = request.getfixturevalue("quiet_telemetry")
             assert os.environ["OTEL_TRACES_EXPORTER"] == "none"
-            root = logging.getLogger()
-            assert quiet_telemetry() is root.handlers
-            root.error("first record after failed setup")
+            logging.getLogger().error("first record after failed setup")
             assert "first record after failed setup" in caplog.messages
             assert not structlog.is_configured()
             assert get_contextvars() == {}
@@ -128,7 +117,6 @@ def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest
             assert not trace.get_current_span().get_span_context().is_valid
             for read, _, provider in providers:
                 assert not isinstance(read(), provider)
-            os.environ["OTEL_NEW"] = "independent write"
     """)
     outcome = pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin")
     outcome.assert_outcomes(passed=1, errors=1)

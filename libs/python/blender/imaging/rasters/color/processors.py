@@ -13,12 +13,12 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.rasters.color.identifiers import interop_space, named_space
-from rasm.rasters.errors import RasterReason
 from scipy.interpolate import make_interp_spline
 from scipy.linalg import block_diag
 
 from rasm.rasters.color.colorimetry import coordinates
+from rasm.rasters.color.identifiers import interop_space, named_space
+from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import applied
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Name

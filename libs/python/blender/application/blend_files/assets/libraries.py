@@ -1,26 +1,22 @@
-"""Project and preference asset libraries."""
+"""Asset libraries of the project, the preferences and Blender itself."""
 
-from collections.abc import Generator
-from contextlib import contextmanager, ExitStack
 from functools import partial
+from itertools import compress
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Self, TYPE_CHECKING
+from urllib.parse import SplitResult, urlsplit
+from uuid import UUID
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import option
 from expression.extra.result import catch
 import msgspec
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Tier
-from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.errors import BlenderReason
+from rasm.blend_files.libraries import LibraryFile
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import assigned
-from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.records.fields import Identifier
-from rasm.records.files import make_folder
-from rasm.records.transactions import remove_on_exit
+from rasm.datablocks.rna.values import Value
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -28,74 +24,93 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
-    """Scoped local preferences asset library over an extension's asset folder."""
+class AssetLibrary(msgspec.Struct, frozen=True, kw_only=True):
+    """Folder or online listing of assets and how Blender imports from it, `None` standing for Blender's own choice."""
 
-    title: str
-    folder: Identifier
-    method: Option["rna_enums.AssetImportMethodItems"] = NOTHING
-    enabled: bool = True
+    name: str
+    source: Path | SplitResult
+    uuid: UUID | None = None
+    import_method: "rna_enums.AssetImportMethodItems | None" = None
+    enabled: bool | None = None
+    use_relative_path: bool | None = None
 
-    def located(self, identity: Identity) -> Path:
-        """Returns library folder under extension user folder."""
-        return identity.folder / "assets" / self.folder
+    @classmethod
+    def of(cls, row: bpy.types.PreferencesAssetLibrary | bpy.types.ProjectAssetLibrary, /) -> Self:
+        """Copies a row of the preferences or a project."""
+        return cls(
+            name=row.name,
+            source=urlsplit(row.remote_url) if row.use_remote_url else Path(row.path),
+            uuid=UUID(row.uuid) if row.uuid else None,
+            import_method=row.import_method,
+            enabled=row.enabled,
+            use_relative_path=row.use_relative_path,
+        )
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Returns resource acquisition holding the library row."""
-        return ((Tier.RESOURCES, self.acquired(identity)),)
+    @classmethod
+    def essentials(cls) -> Outcome[Self]:
+        """Returns the library included with Blender, whose assets are packed into the file unless preferences turn packing off."""
+        source = Path(bpy.utils.resource_path("LOCAL")) / "datafiles" / "assets"
+        return context_member(bpy.context, bpy.types.Preferences).map(
+            lambda preferences: cls(name="Essentials", source=source, import_method="APPEND_REUSE" if preferences.experimental.no_data_block_packing else "PACK", use_relative_path=True)
+        )
 
-    @contextmanager
-    def acquired(self, identity: Identity) -> Generator[Outcome[None]]:
-        """Holds the extension's asset library row in preferences until release."""
-        with ExitStack() as lifetime:
+    @property
+    def settings(self) -> dict[str, Value]:
+        """Import settings the library states, by Blender's member name."""
+        stated = (("import_method", self.import_method), ("enabled", self.enabled), ("use_relative_path", self.use_relative_path))
+        return {name: value for name, value in stated if value is not None}
 
-            def held(folder: Path, preferences: bpy.types.Preferences) -> Outcome[None]:
-                rows = preferences.filepaths.asset_libraries
+    @property
+    def folder(self) -> Path | None:
+        """Folder on disk, `None` for an online library or a path holding project variables."""
+        match self.source:
+            case Path() as source if (text := str(source)) and bpy.path.template_escape(text) == text:
+                return Path(bpy.path.abspath(text))
+            case _:
+                return None
 
-                def configured(row: bpy.types.UserAssetLibrary) -> Outcome[None]:
-                    return remove_on_exit(lifetime, rows.remove, Ok(row)).bind(
-                        lambda item: assigned(item, {("enabled",): self.enabled, ("import_method",): self.method.default_value(item.import_method)})
-                    )
+    def load[T: bpy.types.ID](self, kind: type[T], name: str, /) -> Outcome[T]:
+        """Imports the first asset of that type and name below the folder, by the library's import method."""
 
-                return (
-                    Ok(None)
-                    if any(isinstance(row, bpy.types.PreferencesAssetLibrary) and library_root(row) == Some(folder) for row in rows)
-                    else catch(rows.new, exception=RuntimeError)(name=self.title, directory=str(folder))
-                    .map_error(partial(Fault.of, BlenderReason.REFUSED, rows))
-                    .bind(lambda row: option.of_optional(row).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=self.title)))
-                    .bind(configured)
-                )
+        def held(path: Path) -> Outcome[bool]:
+            return LibraryFile(path).contents(assets_only=True).map(lambda contents: name in contents.names(kind))
 
-            yield combined(make_folder(self.located(identity)), context_member(bpy.context, bpy.types.Preferences)).bind(held)
+        def first(root: Path, paths: list[Path]) -> Outcome[Path]:
+            found = accumulated(map(held, paths)).map(lambda matches: next(compress(paths, matches), None))
+            return found.bind(lambda path: option.of_optional(path).to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=name)))
+
+        def listed(root: Path) -> Outcome[Path]:
+            return catch(lambda: sorted(root.rglob("*.blend")), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, root)).bind(partial(first, root))
+
+        folder = option.of_optional(self.folder).to_result_with(lambda: Fault.of(Reason.ABSENT, self.name, member="local folder"))
+        return folder.bind(listed).bind(lambda path: import_block(path, kind, name, self))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def asset_libraries(context: bpy.types.Context | None = None, /, *, data: bpy.types.BlendData | None = None) -> tuple[bpy.types.PreferencesAssetLibrary | bpy.types.ProjectAssetLibrary, ...]:
-    """Returns native user and project rows, borrowed until the owning preferences or project changes."""
+def asset_libraries(context: bpy.types.Context | None = None, /, *, data: bpy.types.BlendData | None = None) -> tuple[AssetLibrary, ...]:
+    """Lists the libraries of the preferences, then those of the open project."""
     project = (bpy.data if data is None else data).project
+    preferences = context_member(bpy.context if context is None else context, bpy.types.Preferences).to_option()
     return (
-        *(
-            row
-            for preferences in context_member(bpy.context if context is None else context, bpy.types.Preferences).to_option().to_list()
-            for row in preferences.filepaths.asset_libraries
-            if isinstance(row, bpy.types.PreferencesAssetLibrary)
-        ),
-        *(project.asset_libraries if project is not None else ()),
+        *(AssetLibrary.of(row) for held in preferences.to_list() for row in held.filepaths.asset_libraries if isinstance(row, bpy.types.PreferencesAssetLibrary)),
+        *(map(AssetLibrary.of, project.asset_libraries) if project is not None else ()),
     )
 
 
-def library_root(row: bpy.types.UserAssetLibrary, /) -> Option[Path]:
-    """Returns the disk root of a local library whose native path is already resolved."""
-    match row:
-        case bpy.types.PreferencesAssetLibrary() | bpy.types.ProjectAssetLibrary() if not row.use_remote_url and row.path:
-            raw = row.path
-            return Some(Path(bpy.path.abspath(raw))) if bpy.path.template_escape(raw) == raw else NOTHING
+def import_block[T: bpy.types.ID](path: Path, kind: type[T], name: str, library: AssetLibrary, /) -> Outcome[T]:
+    """Imports one asset of a file as Blender's asset browser does for its library."""
+    file, selection = LibraryFile(path), {kind: (name,)}
+    method = library.import_method or Descriptor.of(bpy.types.UserAssetLibrary, "import_method", bpy.types.EnumProperty).prop.default
+    match method:
+        case "LINK" | "PACK":
+            blocks = file.link(selection, pack=method == "PACK", relative=bool(library.use_relative_path))
         case _:
-            return NOTHING
+            blocks = file.append(selection, recursive=True, clear_asset_data=True, reuse_local_id=method == "APPEND_REUSE")
+    return blocks.map(lambda held: held[0])
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["UserLibrary", "asset_libraries", "library_root"]
+__all__ = ["AssetLibrary", "asset_libraries"]

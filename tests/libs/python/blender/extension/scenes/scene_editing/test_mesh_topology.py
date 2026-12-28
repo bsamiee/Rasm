@@ -3,7 +3,7 @@
 import bpy
 import numpy
 
-from rasm.scene_editing.objects.geometry import shaped
+from rasm.datablocks.objects.geometry import shaped
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

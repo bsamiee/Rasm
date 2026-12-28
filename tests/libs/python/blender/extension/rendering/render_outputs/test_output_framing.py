@@ -13,25 +13,25 @@ import msgspec
 import numpy
 import PyOpenColorIO
 import pytest
-from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
+from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
-from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.blender_host.plugin import BlendFile
+from rasm.blender_host.scenes import add_file_output
 from rasm.datablocks.errors import BlenderReason
+from rasm.image_data.proxies import use_original, use_proxy
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Rectangle
+from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Reason
+from rasm.render.errors import OutputReason
+from rasm.render.formats.images import code_step, OutputFormat, rounds_straight
+from rasm.render.formats.video import validate_hdr_video, VideoFormat
+from rasm.render.paths.templates import OutputPath, ScenePaths
+from rasm.render.resolution.overscan import base_framing, FrameSize
+from rasm.render.resolution.regions import capacity, Framing, RenderRegion, Whole
 from rasm.render_jobs.outputs import Output
-from rasm.render_outputs.errors import OutputReason
-from rasm.render_outputs.formats.images import code_step, OutputFormat, rounds_straight
-from rasm.render_outputs.formats.video import validate_hdr_video, VideoFormat
-from rasm.render_outputs.framing.overscan import FrameSize
-from rasm.render_outputs.framing.regions import capacity, Framing, RenderRegion, Whole
-from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -85,12 +85,12 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
     bigger, covered = settled(framed.grown(scene))
     assert covered == bigger.size == (scene.render.resolution_x, scene.render.resolution_y) == (120, 60)
     assert (cam_data.sensor_width, cam_data.shift_x, cam_data.shift_y) == pytest.approx((43.2, 1.0 / 6.0, -0.125), rel=1e-4)
-    assert settled(framed.base(scene)).is_some()
+    assert settled(base_framing(scene, active.manifest.id)) is not None
 
-    assert settled(framed.recovery.reverted(scene)) is True
+    assert settled(framed.recovery.revert(scene)) is not None
     assert (scene.render.resolution_x, scene.render.resolution_y) == (100, 50)
     assert (cam_data.sensor_width, cam_data.shift_x, cam_data.shift_y) == pytest.approx((36.0, 0.2, -0.15), rel=1e-4)
-    assert settled(framed.base(scene)) == NOTHING
+    assert settled(base_framing(scene, active.manifest.id)) is None
 
     bordered = Framing(
         resolution_x=200,
@@ -132,7 +132,7 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
             device_limit = gpu.capabilities.max_texture_size_get()
             native_gpu_final_limit = 8192
             compare_limits(device_limit, min(device_limit, native_gpu_final_limit))
-            attach_exr_compositor_sink(camera_scene, directory=tmp_path)
+            add_file_output(camera_scene, tmp_path)
             camera_scene.render.resolution_x, camera_scene.render.resolution_y = native_gpu_final_limit + 1, 32
             camera_scene.render.resolution_percentage = 100
             camera_scene.render.use_border = camera_scene.render.use_crop_to_border = True
@@ -147,7 +147,7 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
 # --- [OUTPUTS]
 
 
-def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, blend_file: BlendFile) -> None:
+def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_directory: Path, blend_file: BlendFile) -> None:
     """Compose literal paths and advance the latest existing take."""
     paths_ext = ScenePaths()
     active = registered((paths_ext,))
@@ -161,9 +161,9 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
 
     day = datetime.date(2026, 5, 1)
 
-    path = settled(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(source.path), day))
+    path = settled(OutputPath.of(outputs, scene, (render_output_directory.as_posix(), render_output_directory), Some(source.path), day))
     literal_path = settled(path.literal("ViewLayer", Output.BEAUTY, Some("Image"), 12, suffix=Some(".exr")))
-    assert literal_path == render_output_dir / "ACME" / "sh010" / "v002" / "ViewLayer" / "Image" / "0012.exr"
+    assert literal_path == render_output_directory / "ACME" / "sh010" / "v002" / "ViewLayer" / "Image" / "0012.exr"
 
     assert settled(path.literal("ViewLayer", Output.BEAUTY, Some("Color {camera}"), 12, suffix=Some(".exr"))) == literal_path.parent.parent / "Color {camera}" / literal_path.name
     old = literal_path.parent.parent.parent.parent / "v009" / "ViewLayer" / "Diffuse" / literal_path.name
@@ -174,14 +174,14 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
 
     layered = settled(pathed.node(path, "ViewLayer", Output.BEAUTY, ("Image", "Diffuse"), layered=True))
     assert layered.items == ("Image", "Diffuse")
-    assert layered.members[pathed.directory] == render_output_dir.as_posix()
+    assert layered.members[pathed.directory] == render_output_directory.as_posix()
     assert layered.members[pathed.file_name] == "ACME/sh010/v002/ViewLayer/beauty/####"
 
     split = settled(pathed.node(path, "ViewLayer", Output.DATA, ("Depth", "Normal"), layered=False))
     assert not split.members[pathed.file_name]
     assert split.items == ("ACME/sh010/v002/ViewLayer/Depth/####", "ACME/sh010/v002/ViewLayer/Normal/####")
 
-    refused(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), BlenderReason.REQUIRED)
+    refused(OutputPath.of(outputs, scene, (render_output_directory.as_posix(), render_output_directory), NOTHING, day), BlenderReason.REQUIRED)
 
 
 @pytest.mark.parametrize(
@@ -208,7 +208,7 @@ def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.
     assert validate_hdr_video(scene).map_error(lambda faults: faults[0].reason) == expected
 
 
-def test_output_format_held_restoration_and_proxies(identity: Identity, scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
+def test_output_format_held_restoration_and_proxies(scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
     """Restore scoped output settings and reload both proxy dimensions."""
     data = settled(OutputFormat.exr(Output.DATA, layered=False))
     settings = scene.render.image_settings
@@ -225,20 +225,16 @@ def test_output_format_held_restoration_and_proxies(identity: Identity, scene: b
         assert not rounds_straight(settings)
     assert (scene.render.image_settings.file_format, scene.render.image_settings.color_depth) == ("PNG", "8")
 
-    assert Scaled().fitted(10, 5) == Some((5, 3))
-    assert LongestSide(pixels=4).fitted(8, 4) == Some((4, 2))
-    assert LongestSide(pixels=16).fitted(8, 4) == NOTHING
-
     src = tmp_path / "plate.png"
     pixels = numpy.full((8, 12, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
     settled(ImageFile(pixels=pixels, colorspace="sRGB").written(src, Storage(depth=Depth.UINT8), {}, ocio_config))
 
     img = bpy.data.images.load(str(src))
-    proxy_path = settled(proxied(img, identity.manifest.id, LongestSide(pixels=6), ocio_config))
-    assert proxy_path.is_some()
-    assert Path(img.filepath) == Path(proxy_path.value)
+    proxy_path = settled(use_proxy(img, 6, ocio_config))
+    assert proxy_path is not None
+    assert Path(img.filepath) == proxy_path
     assert tuple(img.size) == (6, 4)
 
-    settled(restored(img, identity.manifest.id))
+    settled(use_original(img))
     assert Path(img.filepath) == src
     assert tuple(img.size) == (12, 8)

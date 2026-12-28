@@ -51,11 +51,11 @@ def find_struct[K: BpyStruct](holder: BpyStruct, kind: type[K], /) -> Outcome[K]
     """Returns the holder itself when it is of kind, else the first struct of kind its pointers hold, one its settings disable left out."""
     hidden = tuple(disabled(holder))
     members = (
-        (prop.identifier,)
+        prop.identifier
         for prop in rna_definition(holder).properties
         if isinstance(prop, bpy.types.PointerProperty) and prop not in hidden and (target := target_type(prop)) is not None and issubclass(target, kind)
     )
-    found = (struct for path in ((), *members) for struct in struct_at(holder, path, kind).to_list())
+    found = (struct for path in ("", *members) for struct in struct_at(holder, path, kind).to_list())
     return option.of_optional(next(found, None)).to_result_with(lambda: Fault.of(Reason.ABSENT, holder, member=kind))
 
 

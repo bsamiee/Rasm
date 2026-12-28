@@ -11,7 +11,7 @@ from rasm.compositing.color.film import Characteristic, Dyes, Laboratory, Negati
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.expressions.values import Expr
 from rasm.rasters.color.film import Film
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.records.faults import Outcome

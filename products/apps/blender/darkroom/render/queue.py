@@ -7,16 +7,15 @@ import bpy
 from cycles.presets import AddPresetIntegrator, AddPresetPerformance, AddPresetSampling, AddPresetViewportSampling
 from expression import Some
 
-from rasm.addons.commands.placements import PopupKind, PopupTarget
-from rasm.editors.elements.menus import Append
-from rasm.editors.layout.buttons import Opens, OperatorButton
-from rasm.editors.layout.sections import Section
-from rasm.render_outputs.framing.regions import Framing
-from rasm.render_sessions.execution.preflight import Preflight
-from rasm.render_sessions.queues.dispatch import QueueRun
-from rasm.render_sessions.setups.effects import EffectSetups
-from rasm.render_sessions.setups.members import Category
-from rasm.render_sessions.setups.sets import RenderSet
+from rasm.addons.layout.buttons import Button
+from rasm.addons.menus import Append
+from rasm.addons.operators.calls import PopupTarget
+from rasm.render.execution.preflight import Preflight
+from rasm.render.queues.commands import QueueRun
+from rasm.render.resolution.regions import Framing
+from rasm.render.sets.effects import EffectSetups
+from rasm.render.sets.members import Category
+from rasm.render.sets.sets import RenderSet
 
 from ..catalog import effect_chain
 from .temporal import temporal_denoise
@@ -80,13 +79,5 @@ sets: Final = RenderSet(
     ),
 )
 batch: Final = QueueRun(sets=sets, render=effect_chain.render, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
-sections: Final[tuple[Section, *tuple[Section, ...]]] = (batch.section, sets.section, Preflight().section, temporal_denoise.section)
-rows: Final = (
-    sets,
-    batch,
-    temporal_denoise,
-    Append(
-        target=TOPBAR_MT_render,
-        rows=(Opens(target=PopupTarget(RenderSet.key, PopupKind.MENU)), OperatorButton(target=batch.dispatching), *(OperatorButton(target=command) for command in batch.controls)),
-    ),
-)
+panels: Final = (sets.panel, Preflight().panel, temporal_denoise.panel)
+declarations: Final = (sets, batch, temporal_denoise, Append(target=TOPBAR_MT_render, items=(Button(PopupTarget.menu(RenderSet.key)), Button(batch.dispatching), *map(Button, batch.controls))))

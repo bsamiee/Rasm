@@ -10,6 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.rasters.frames import Rectangle
 from scipy.cluster.vq import kmeans, vq
 from scipy.spatial.distance import cdist
 
@@ -17,7 +18,6 @@ from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import srgb_eotf, WhitePoint, xyz_to_oklab
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import fitted
-from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Outcome
 from rasm.records.fields import AtLeastOne, Count, NonNegative, Percent, Positive, Unit
 from rasm.records.structs import ArrayRecord

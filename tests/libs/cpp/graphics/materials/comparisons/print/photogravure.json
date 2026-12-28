@@ -1,0 +1,14 @@
+[
+    {
+        "name": "mountain",
+        "medium": "print",
+        "families": ["intaglio", "gravure", "heliogravure", "aquatint"],
+        "source": "No published measurement was found. Values of the plate, the ink and the press are estimates within the range of each control",
+        "formed": [
+            { "stage": "picture", "file": "pictures/mountain.jpg", "width": 0.2 },
+            { "stage": "print_process", "base": "mezzotint", "stock": { "spread": 9e-5 } },
+            { "stage": "print_plates", "base": "mezzotint", "0": { "ink": { "base": "ink_bone_black" }, "screen": { "ruling": 150, "lattice": { "columns": 34, "aspect": 1 }, "grain": "screen_grain_aquatint" }, "press": { "film": 1.2e-5, "depth": 0.9, "bite": -1e-5, "roughness": 0.85 } } },
+            { "stage": "paper_sheet", "base": "intaglio", "size": [0.28, 0.2], "plate_mark": { "size": [0.225, 0.115] } }
+        ]
+    }
+]

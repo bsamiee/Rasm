@@ -1,7 +1,7 @@
 [
     {
         "name": "cracked-rock",
-        "title": "Cracked Limestone Rock_12408_Poliigon",
+        "reference": "Cracked Limestone Rock_12408_Poliigon",
         "width": 2.5,
         "missing": "Slabs that crazed in place, their pieces still fitting along the cracks, beside the fines they crumble to: stones are strewn alone, never broken from one slab",
         "formed": [
@@ -49,7 +49,7 @@
     },
     {
         "name": "striated-rock",
-        "title": "Striated Limestone Rock Wall_12470_Poliigon",
+        "reference": "Striated Limestone Rock Wall_12470_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -66,7 +66,7 @@
     },
     {
         "name": "honed-panel",
-        "title": "Honed Panel Limestone_12995_Poliigon",
+        "reference": "Honed Panel Limestone_12995_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.835, 3.0], "joint": [0.004, 0.004], "depth": 0.007, "cell": "stack", "cut": [1.6, 1.6, 1.6] },
@@ -76,7 +76,7 @@
     },
     {
         "name": "polished-slab",
-        "title": "Polished Limestone Slab_13398_Poliigon",
+        "reference": "Polished Limestone Slab_13398_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -92,7 +92,7 @@
     },
     {
         "name": "slim-block-wall",
-        "title": "Slim Weathered Limestone Stone Block Wall_12469_Poliigon",
+        "reference": "Slim Weathered Limestone Stone Block Wall_12469_Poliigon",
         "width": 2.5,
         "formed": [
             {

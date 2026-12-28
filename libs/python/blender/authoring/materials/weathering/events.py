@@ -9,10 +9,10 @@ import bpy
 import msgspec.structs
 
 from rasm.materials.weathering.attributes import geometry_attribute
-from rasm.nodes.expressions.choices import compare, switched
-from rasm.nodes.expressions.terms import Expr, math, Term, xyz
-from rasm.nodes.geometry.fields import at_index, capture, column, INDEX, stored
-from rasm.nodes.geometry.meshes import EdgeFaces, on_corner, selected
+from rasm.nodes.expressions.conditions import compare, switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math
+from rasm.nodes.geometry.attributes import capture_attribute, evaluate_at_index, INDEX, named_attribute, store_named_attribute
+from rasm.nodes.geometry.meshes import EdgeFaces, next_edge_value, separate_geometry
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -35,18 +35,18 @@ class Stored(msgspec.Struct, frozen=True, kw_only=True):
         return cls(**{held.name: field(held.name, next(iter(getattr(held.type, "__metadata__", ())), bpy.types.NodeSocketFloat)) for held in msgspec.structs.fields(cls)})
 
     @classmethod
-    def under(cls, prefix: Term, /) -> Self:
+    def under(cls, prefix: Input, /) -> Self:
         """Reads the fields stored under a prefix in the receiving geometry context."""
-        return cls.read(lambda name, kind: column(prefixed(prefix, name), kind))
+        return cls.read(lambda name, kind: named_attribute(prefixed(prefix, name), kind))
 
     @classmethod
     def shaded(cls, prefix: str, /) -> Self:
         """Reads the fields stored under a prefix in a shader, zero where a mesh lacks them."""
         return cls.read(lambda name, kind: geometry_attribute(f"{prefix}_{name}", kind))
 
-    def published(self, geometry: Expr, prefix: Term, domain: "rna_enums.AttributeDomainItems", /) -> Expr:
+    def published(self, geometry: Expr, prefix: Input, domain: "rna_enums.AttributeDomainItems", /) -> Expr:
         """Stores the fields under a prefix on a geometry domain."""
-        return reduce(lambda held, field: stored(held, prefixed(prefix, field[0]), field[1], domain=domain), msgspec.structs.asdict(self).items(), geometry)
+        return reduce(lambda held, field: store_named_attribute(held, prefixed(prefix, field[0]), field[1], domain=domain), msgspec.structs.asdict(self).items(), geometry)
 
 
 # --- [LOADS]
@@ -78,15 +78,15 @@ class Packet(Load, frozen=True, kw_only=True):
     share: Expr = ZERO
     start: Expr = ZERO
     duration: Expr = ZERO
-    launch: Annotated[Expr, bpy.types.NodeSocketVector] = xyz()
+    launch: Annotated[Expr, bpy.types.NodeSocketVector] = combine_xyz()
     fate: Annotated[Expr, bpy.types.NodeSocketInt] = Expr.of(bpy.types.FunctionNodeInputInt, members={"integer": Fate.RELEASED.value}, socket_type=bpy.types.NodeSocketInt)
     face: Annotated[Expr, bpy.types.NodeSocketInt] = Expr.of(bpy.types.FunctionNodeInputInt, socket_type=bpy.types.NodeSocketInt)
 
     @classmethod
-    def arriving(cls, geometry: Term, prefix: Term, fate: Fate, /) -> tuple[Expr, Self]:
+    def arriving(cls, geometry: Input, prefix: Input, fate: Fate, /) -> tuple[Expr, Self]:
         """Selects the points of a geometry whose packets under a prefix met one fate, and reads those packets."""
         packet, cloud = cls.under(prefix), Expr.of(bpy.types.GeometryNodeSeparateComponents, geometry, socket="Point Cloud", socket_type=bpy.types.NodeSocketGeometry)
-        return selected(cloud, compare("EQUAL", packet.fate, fate.value)), packet
+        return separate_geometry(cloud, compare("EQUAL", packet.fate, fate.value)), packet
 
 
 class Received(Stored, frozen=True, kw_only=True):
@@ -105,7 +105,7 @@ class Contents(Received, frozen=True, kw_only=True):
     residue: Expr
     pore_solute: Expr
     contact: Expr
-    direction: Annotated[Expr, bpy.types.NodeSocketVector] = xyz()
+    direction: Annotated[Expr, bpy.types.NodeSocketVector] = combine_xyz()
     velocity: Expr = ZERO
     evaporated_water: Expr = ZERO
 
@@ -130,20 +130,20 @@ class Crossing(msgspec.Struct, frozen=True, kw_only=True):
     boundary: Expr
 
     @classmethod
-    def captured(cls, mesh: Term, chart: Term, /) -> tuple[Expr, "Crossing"]:
+    def captured(cls, mesh: Input, chart: Input, /) -> tuple[Expr, "Crossing"]:
         """Finds the face beside each corner's edge and the corner it meets there, shared where both faces lie in one chart."""
         edges = EdgeFaces.of(chart)
-        forward = compare("EQUAL", INDEX, on_corner(edges.first))
-        beside, opposite = (switched(forward, on_corner(before), on_corner(after)) for before, after in ((edges.left, edges.right), (edges.first, edges.second)))
-        return capture(mesh, "CORNER", cls(beside=beside, opposite=opposite, shared=on_corner(edges.shared), boundary=on_corner(edges.boundary)))
+        forward = compare("EQUAL", INDEX, next_edge_value(edges.first))
+        beside, opposite = (switch(forward, next_edge_value(before), next_edge_value(after)) for before, after in ((edges.left, edges.right), (edges.first, edges.second)))
+        return capture_attribute(mesh, "CORNER", cls(beside=beside, opposite=opposite, shared=next_edge_value(edges.shared), boundary=next_edge_value(edges.boundary)))
 
-    def facing(self, value: Term, /) -> Expr:
+    def facing(self, value: Input, /) -> Expr:
         """Reads a face field on the other side."""
-        return at_index(value, "FACE", self.beside)
+        return evaluate_at_index(value, "FACE", self.beside)
 
-    def across(self, value: Term, /) -> Expr:
+    def across(self, value: Input, /) -> Expr:
         """Reads a corner field as the face on the other side states it."""
-        return at_index(value, "CORNER", self.opposite)
+        return evaluate_at_index(value, "CORNER", self.opposite)
 
     def net(self, leaving: Expr, /) -> Expr:
         """Takes what enters over shared edges from what leaves, so whatever one face gives another receives."""
@@ -153,7 +153,7 @@ class Crossing(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def prefixed(prefix: Term, suffix: str, /) -> Expr:
+def prefixed(prefix: Input, suffix: str, /) -> Expr:
     """Joins an attribute prefix and field name within a node tree."""
     string = bpy.types.NodeSocketString
     text = f"{prefix}_{suffix}" if isinstance(prefix, str) else suffix

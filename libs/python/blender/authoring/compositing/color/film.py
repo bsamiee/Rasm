@@ -8,9 +8,9 @@ import msgspec
 import numpy
 
 from rasm.compositing.color.transforms import AXES, extreme
-from rasm.nodes.expressions.terms import clamped, Expr, Input, math, mixed, positive, Term, vector, xyz
-from rasm.nodes.geometry.matrices import inverted, matrix, transformed
-from rasm.nodes.graphs.groups import grouped
+from rasm.nodes.expressions.matrices import combine_matrix, invert_matrix, transform_direction
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.groups.functions import node_group
 from rasm.rasters.color.film import Film
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Unit
@@ -74,18 +74,18 @@ class Characteristic(msgspec.Struct, frozen=True, kw_only=True):
     across: Annotated[Input[float], msgspec.Meta(ge=0.01, le=0.99, description="Exposure the straight line crosses, of what is left")] = STOCK.across
     up: Annotated[Input[float], msgspec.Meta(ge=0.01, le=0.99, description="Density the straight line gains, of what is left")] = STOCK.up
 
-    def __call__(self, light: Expr, speed: Term, /) -> Expr:
+    def __call__(self, light: Expr, speed: Input, /) -> Expr:
         """Density share each layer forms under straight light."""
-        exposed = vector("SCALE", light, math("POWER", 2.0, speed)) + math("POWER", 2.0, self.low)
-        stops = xyz(*(math("LOGARITHM", exposed[axis], 2.0) for axis in AXES))
-        position = clamped((stops - self.low) / self.span)
+        exposed = vector_math("SCALE", light, math("POWER", 2.0, speed)) + math("POWER", 2.0, self.low)
+        stops = combine_xyz(*(math("LOGARITHM", exposed[axis], 2.0) for axis in AXES))
+        position = clamp((stops - self.low) / self.span)
         relative = positive(position - self.toe_x) / (1.0 - self.toe_x)
         rise = math("DIVIDE", self.up, self.across)
         bent = math("MULTIPLY", rise, (1.0 - self.toe_y) * self.toe_x / (self.toe_y * (1.0 - self.toe_x)))
         rounded = math("MULTIPLY", rise, (1.0 - self.across) / (1.0 - self.up))
-        toe = vector("POWER", vector("MINIMUM", position, self.toe_x) / self.toe_x, bent) * self.toe_y
-        line = vector("MINIMUM", relative, self.across) * rise
-        shoulder = (1.0 - vector("POWER", vector("MINIMUM", (1.0 - relative) / (1.0 - self.across), 1.0), rounded)) * (1.0 - self.up)
+        toe = vector_math("POWER", vector_math("MINIMUM", position, self.toe_x) / self.toe_x, bent) * self.toe_y
+        line = vector_math("MINIMUM", relative, self.across) * rise
+        shoulder = (1.0 - vector_math("POWER", vector_math("MINIMUM", (1.0 - relative) / (1.0 - self.across), 1.0), rounded)) * (1.0 - self.up)
         return toe + (line + shoulder) * (1.0 - self.toe_y)
 
 
@@ -136,41 +136,40 @@ class Laboratory(msgspec.Struct, frozen=True, kw_only=True):
 
 def layers(dyes: Dyes) -> Expr:
     """Matrix from RGB to the light each layer takes in."""
-    sectors = (vector("MODULO", vector("MULTIPLY_ADD", dyes.hue, (6.0 / tau,) * 3, (5.0 - 2.0 * column, 7.0 - 2.0 * column, 9.0 - 2.0 * column)), (6.0, 6.0, 6.0)) for column in range(3))
-    red, green, blue = (1.0 - clamped(vector("MINIMUM", sector, 4.0 - sector)) / dyes.purity for sector in sectors)
+    sectors = (vector_math("MODULO", vector_math("MULTIPLY_ADD", dyes.hue, (6.0 / tau,) * 3, (5.0 - 2.0 * column, 7.0 - 2.0 * column, 9.0 - 2.0 * column)), (6.0, 6.0, 6.0)) for column in range(3))
+    red, green, blue = (1.0 - clamp(vector_math("MINIMUM", sector, 4.0 - sector)) / dyes.purity for sector in sectors)
     total = red + green + blue
-    return matrix({(row, column): (held / total)[axis] for column, held in enumerate((red, green, blue), 1) for row, axis in enumerate(AXES, 1)})
+    return combine_matrix({(row, column): (held / total)[axis] for column, held in enumerate((red, green, blue), 1) for row, axis in enumerate(AXES, 1)})
 
 
-@grouped(kind=bpy.types.CompositorNodeTree)
+@node_group(bpy.types.CompositorNodeTree)
 def developed(color: Expr, laboratory: Laboratory = Laboratory()) -> Expr:
     """Exposes a negative, prints it, and projects the print."""
     negative, printer, print_, dyes, curve = laboratory.negative, laboratory.printer, laboratory.print, laboratory.dyes, laboratory.characteristic
     sensitivity = layers(dyes)
-    kind = bpy.types.FunctionNodeTransformDirection
-    weights = vector("SCALE", dyes.weights, 1.0 / vector("DOT_PRODUCT", dyes.weights, (1.0, 1.0, 1.0)))
+    weights = vector_math("SCALE", dyes.weights, 1.0 / vector_math("DOT_PRODUCT", dyes.weights, (1.0, 1.0, 1.0)))
 
-    def taken(light: Term) -> Expr:
-        return transformed(light, sensitivity, kind=kind) * dyes.gain
+    def taken(light: Input) -> Expr:
+        return transform_direction(light, sensitivity) * dyes.gain
 
     def transmitted(density: Expr | float, peak: Input[float]) -> Expr:
-        return vector("POWER", (2.0, 2.0, 2.0), vector("SCALE", (1.0, 1.0, 1.0), math("MULTIPLY", peak, -1.0)) * density)
+        return vector_math("POWER", (2.0, 2.0, 2.0), vector_math("SCALE", (1.0, 1.0, 1.0), math("MULTIPLY", peak, -1.0)) * density)
 
-    lamp = taken(vector("POWER", (2.0, 2.0, 2.0), vector("SCALE", printer.lights, -1.0 / POINTS_PER_STOP)))
+    lamp = taken(vector_math("POWER", (2.0, 2.0, 2.0), vector_math("SCALE", printer.lights, -1.0 / POINTS_PER_STOP)))
     white = curve(lamp * transmitted(1.0, negative.density), print_.speed)
-    exposed = curve(taken(vector("MULTIPLY", positive(color), negative.filter)), math("ADD", negative.speed, negative.exposure))
+    exposed = curve(taken(vector_math("MULTIPLY", positive(color), negative.filter)), math("ADD", negative.speed, negative.exposure))
     projected = transmitted(curve(lamp * transmitted(exposed, negative.density), print_.speed) - white, print_.density)
-    darkest = vector("DOT_PRODUCT", transmitted(curve(lamp, print_.speed) - white, print_.density), weights)
-    level = vector("DOT_PRODUCT", projected, weights)
+    darkest = vector_math("DOT_PRODUCT", transmitted(curve(lamp, print_.speed) - white, print_.density), weights)
+    level = vector_math("DOT_PRODUCT", projected, weights)
     floor = darkest - print_.black
-    luminance = clamped((level - floor) / (1.0 - floor))
-    dyed = transformed(vector("SCALE", projected / dyes.gain, luminance / level), inverted(sensitivity), kind=kind)
-    formed = vector("MINIMUM", positive(dyed) * print_.filter, (1.0, 1.0, 1.0))
+    luminance = clamp((level - floor) / (1.0 - floor))
+    dyed = transform_direction(vector_math("SCALE", projected / dyes.gain, luminance / level), invert_matrix(sensitivity))
+    formed = vector_math("MINIMUM", positive(dyed) * print_.filter, (1.0, 1.0, 1.0))
     peak = extreme("MAXIMUM", formed)
     chroma = peak - formed
-    saturated = peak - vector("MINIMUM", chroma * print_.saturation, chroma * (peak / extreme("MAXIMUM", chroma)))
-    midtone = positive(1.0 - abs(vector("DOT_PRODUCT", formed, weights) - 0.5) / 0.45)
-    return mixed(midtone, formed, saturated)
+    saturated = peak - vector_math("MINIMUM", chroma * print_.saturation, chroma * (peak / extreme("MAXIMUM", chroma)))
+    midtone = positive(1.0 - abs(vector_math("DOT_PRODUCT", formed, weights) - 0.5) / 0.45)
+    return mix(midtone, formed, saturated)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

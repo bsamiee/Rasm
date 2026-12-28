@@ -47,6 +47,7 @@ def _installed(requirement: Requirement, /) -> bool:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+pytest_plugins = (f"{__name__.rpartition('.')[0]}.hosting",)
 settings.register_profile("default", settings.get_profile("default"), max_examples=40, deadline=None, database=None)
 settings.register_profile("thorough", settings.get_profile("default"), max_examples=250)
 

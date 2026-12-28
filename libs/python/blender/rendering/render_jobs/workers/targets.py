@@ -1,19 +1,22 @@
-"""B-Renderon queues and job files."""
+"""Where a queue goes: machines reached by a command, B-Renderon, or a job file for another program."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from functools import partial
 from pathlib import Path, PurePath
-from typing import Final
+import shlex
+from typing import Annotated, Final
 
 from expression import Error, Ok, option
 import msgspec
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.files import atomic_write, RecordFile
+from rasm.records.files import atomic_write, make_folder, RecordFile
 from rasm.records.structs import Case
-from rasm.render_jobs.queues.files import RunFile
+from rasm.render_jobs.queues.files import QueueFile, QueueFiles, RunFile
 from rasm.render_jobs.queues.inventory import Job, RENDER_QUEUE_DECODER, RenderQueue
-from rasm.render_jobs.workers.commands import HostCommands, Program
-from rasm.render_jobs.workers.supervision import Machine
+from rasm.render_jobs.workers.commands import HostCommands, Program, RunCommand
+from rasm.render_jobs.workers.processes import attended, last_words, shell_line, spawn, text_lines
+from rasm.render_jobs.workers.supervision import Run, RunSettings
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -22,16 +25,85 @@ LINES: Final = msgspec.json.Encoder()
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class Machine(msgspec.Struct, frozen=True, kw_only=True):
+    """Machine that renders a saved queue: this one, or one a command reaches that sees the queue's folder and its job files at the same paths.
+
+    Attributes:
+        command: Program that runs a POSIX shell line given as its last argument on the machine (`ssh render-01`), this machine when empty.
+        blender: Blender program there, this machine's when absent.
+    """
+
+    command: tuple[str, ...] = ()
+    blender: str | None = None
+
+    @property
+    def name(self) -> str:
+        """Command that reaches the machine, for people to tell it by."""
+        return shlex.join(self.command) or "This machine"
+
+    def start(self, run: Run, host: HostCommands) -> Outcome[None]:
+        """Has the machine take part in a run, on its own from then on. One that already does stays as it is.
+
+        What its supervisor prints is added to `RunFile.SUPERVISORS` in the queue's folder.
+
+        Returns:
+            Ok once it has started, or a `FAILED` fault holding what the command said, as for a machine it does not reach or one that does not see the folder.
+        """
+        return self.launch(run, host).bind(lambda started: started())
+
+    def launch(self, run: Run, host: HostCommands) -> Outcome[Callable[[], Outcome[None]]]:
+        """Starts as `start` does and answers at once, with what waits for its result, so one machine that is away holds up no other."""
+        there = msgspec.structs.replace(host, binary=self.blender or host.binary)
+        folder = run.file.folder
+        if not self.command:
+            return there.supervise(run, output=folder / RunFile.SUPERVISORS).map(lambda _: lambda: Ok(None))
+        program = shell_line(there.argv(RunCommand.SUPERVISE, run), host.environment or {})
+        argv = (*self.command, f"cd {shlex.quote(str(folder))} && {{ nohup {program} >>{RunFile.SUPERVISORS} 2>&1 </dev/null & }}")
+        return spawn(argv).map(lambda child: partial(attended, argv, child, lambda _: Ok(None), text_lines, owned=False))
+
+
+class Machines(Case, frozen=True, kw_only=True):
+    """Machines that share a queue, each taking the next task once it is free.
+
+    Attributes:
+        machines: Machines that start with the queue. Others can join later through `Machine.start`.
+        folder: Folder every machine reaches, which holds the queue, its progress and logs. This machine's own when absent.
+        settings: How they share the work.
+    """
+
+    machines: Annotated[tuple[Machine, ...], msgspec.Meta(min_length=1)] = (Machine(),)
+    folder: str | None = None
+    settings: RunSettings = RunSettings()
+
+    def submit(self, queue: RenderQueue, host: HostCommands) -> "Outcome[Submission]":
+        """Saves the queue and starts every machine on it, going on without those that cannot start as long as one can."""
+        files = host.files if self.folder is None else QueueFiles(folder=Path(self.folder).absolute())
+        return files.record(queue).bind(lambda file: self.start(file, host))
+
+    def resume(self, file: QueueFile, host: HostCommands) -> "Outcome[Submission]":
+        """Goes on with a stopped, failed or edited queue on these machines, whoever sent it and wherever it was stopped."""
+        return file.resume().bind(lambda _: self.start(file, host))
+
+    def start(self, file: QueueFile, host: HostCommands) -> "Outcome[Submission]":
+        """Has every machine take part in a saved queue."""
+        run = Run(queue=str(file.path), settings=self.settings)
+        launched = tuple(machine.launch(run, host) for machine in self.machines)
+        started = tuple(answer.bind(lambda confirmed: confirmed()) for answer in launched)
+        away = tuple(f"{machine.name}: {last_words(faults)}" for machine, answer in zip(self.machines, started, strict=True) for faults in answer.swap().to_option().to_list())
+        submission = Submission(target=self, file=str(file.path), away=away)
+        return Ok(submission) if any(answer.is_ok() for answer in started) else accumulated(started).map(lambda _: submission)
+
+
 class Renderon(Case, frozen=True, kw_only=True):
     """Jobs written as B-Renderon queue."""
 
     executable: str | None = None
     blender: str = "Default"
 
-    def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
+    def submit(self, queue: RenderQueue, host: HostCommands) -> "Outcome[Submission]":
         """Writes animation jobs and optionally starts B-Renderon under a detached supervisor."""
-        stem = queue.stem
-        path = host.files.path(stem, RunFile.RENDERON).absolute()
+        saved = host.files.queue(queue.stem)
+        path = host.files.path(queue.stem, RunFile.RENDERON).absolute()
 
         def ranges(job: Job) -> Iterable[tuple[int, int]]:
             frames = job.frames
@@ -59,13 +131,14 @@ class Renderon(Case, frozen=True, kw_only=True):
                 stream.writelines(LINES.encode(item) + b"\n" for item in items)
             return Ok(None)
 
-        def launch(written: Path) -> Outcome[str]:
-            file = str(written)
+        def launch(written: Path) -> Outcome[Submission]:
+            submission = Submission(target=self, file=str(written))
             match self.executable:
                 case None:
-                    return Ok(file)
+                    return Ok(submission)
                 case program:
-                    return host.supervised(Program(key=stem, argv=(program, "-sq", file)), file)
+                    log = saved.log(host.machine).absolute()
+                    return make_folder(log.parent).bind(lambda _: host.supervise(Program(log=str(log), argv=(program, "-sq", submission.file)))).map(lambda _: submission)
 
         return (
             accumulated(
@@ -89,20 +162,36 @@ class JobFile(Case, frozen=True, kw_only=True):
     command: str | None = None
     arguments: tuple[str, ...] = ()
 
-    def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
-        """Writes queue file into folder when set, then runs command over the file when set, its output relayed into the run log, returning the queue file path."""
-        stem = queue.stem
-        path = Path(self.folder or host.files.folder, f"{stem}.json").absolute()
+    def submit(self, queue: RenderQueue, host: HostCommands) -> "Outcome[Submission]":
+        """Writes the queue file into the folder when set, then runs the command over it when set, its output written to the run's log."""
+        path = Path(self.folder or host.files.folder, f"{queue.stem}.json").absolute()
+        log = host.files.queue(queue.stem).log(host.machine)
         return (
             RecordFile(path=path, decoder=RENDER_QUEUE_DECODER)
-            .written(queue)
-            .bind(lambda written: option.of_optional(self.command).map(lambda program: host.run(stem, (program, *self.arguments, str(written)))).default_value(Ok(None)))
-            .map(lambda _: str(path))
+            .write(queue)
+            .bind(lambda _: option.of_optional(self.command).map(lambda program: make_folder(log.parent).bind(lambda _: host.run(log, (program, *self.arguments, str(path))))).default_value(Ok(None)))
+            .map(lambda _: Submission(target=self, file=str(path)))
         )
 
 
-type Target = Machine | Renderon | JobFile
+type Target = Machines | Renderon | JobFile
+
+
+class Submission(msgspec.Struct, frozen=True, kw_only=True):
+    """Where a queue went, the file it was written to, and what kept a machine from starting on it."""
+
+    target: Target
+    file: str
+    away: tuple[str, ...] = ()
+
+    @property
+    def queue(self) -> QueueFile | None:
+        """Saved queue to watch and direct, none for B-Renderon, which keeps its own."""
+        return None if isinstance(self.target, Renderon) else QueueFile(path=Path(self.file))
+
+
+SUBMISSION_DECODER: Final = msgspec.json.Decoder(Submission)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["JobFile", "Renderon", "Target"]
+__all__ = ["JobFile", "Machine", "Machines", "Renderon", "Submission", "Target"]

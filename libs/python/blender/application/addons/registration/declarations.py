@@ -1,215 +1,210 @@
-"""Extension registration and reverse release across ordered Blender acquisition bands."""
+"""Registration of an extension's declarations and their release in reverse order."""
 
 from collections.abc import Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, ExitStack
+from enum import auto, Enum
 from functools import partial
 from itertools import chain
 from typing import Protocol, runtime_checkable, TypeIs
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 from expression.extra.result import catch
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Acquisition, each, Tier
-from rasm.addons.registration.classes import entered
-from rasm.addons.registration.imports import ownership_merge
-from rasm.addons.registration.registries import ManualMap, mapped
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler, Subscription, Timer
+from rasm.addons.lifecycle.logs import Log
+from rasm.addons.registration.classes import entered, Groups, Interface
+from rasm.addons.registration.imports import merged_imports
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.ids.ownership import OwnedIds
 from rasm.datablocks.rna.structs import context_member
-from rasm.records.faults import Fault, Outcome, Reason
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_EAGER = (Tier.GROUPS, Tier.ATTACHMENTS, Tier.RESOURCES)
-_BANDS: dict[type, Tier] = {
-    bpy.types.PropertyGroup: Tier.GROUPS,
-    bpy.types.AddonPreferences: Tier.PREFERENCES,
-    bpy.types.KeyConfigPreferences: Tier.PREFERENCES,
-    bpy.types.Operator: Tier.OPERATORS,
-    bpy.types.Macro: Tier.OPERATORS,
-    bpy.types.bpy_struct: Tier.INTERFACE,
-}
+from rasm.records.faults import completed, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Declaration = Registrable | OwnedIds | _Held
-type Acquisitions = tuple[Declaration | type | tuple[Tier, Acquisition], ...]
-type RegistrationRow = Declaration | Gathering | type | tuple[Tier, Acquisition]
-type _Answer = Acquisitions | Outcome[Acquisitions] | AbstractContextManager[Acquisitions | Outcome[Acquisitions]]
+type Declaration = Registrable | Gathering | Dependent | Handler | Subscription | Timer | Interface | OwnedIds | type | AbstractContextManager[Outcome[None]]
+type Declarations = tuple[Declaration, ...]
+type _Answer = Declarations | Outcome[Declarations] | AbstractContextManager[Declarations | Outcome[Declarations]]
+type _Entry = type | Interface | AbstractContextManager[Outcome[None]]
 
 
 @runtime_checkable
 class Registrable(Protocol):
-    """Row building its acquisitions under extension identity."""
+    """Value standing for further declarations, which may bind what the add-on already registered.
 
-    def acquisitions(self, identity: Identity, /) -> _Answer:
-        """Declare the registrations required by this extension member."""
+    It returns them, or a context manager yielding them that holds state for as long as they stay registered.
+    """
+
+    def declarations(self, addon: Addon, /) -> _Answer:
+        """Return what registers in the value's place."""
         ...
 
 
 @runtime_checkable
 class Dependent(Protocol):
-    """Row whose build reads declarations the scope builds before every row."""
+    """Value whose prerequisites register before it, and before its own declarations are asked for."""
 
     @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """List declarations that must be registered first."""
+    def prerequisites(self) -> Declarations:
+        """What must be registered first."""
         ...
 
 
 @runtime_checkable
 class Gathering(Protocol):
-    """Row building its acquisitions over every declaration the scope built before it."""
+    """Value whose declarations depend on every other one of the add-on, such as a preferences page over all settings forms."""
 
-    def gathered(self, identity: Identity, declared: "tuple[Declaration | Gathering, ...]", /) -> _Answer:
-        """Builds acquisitions over the declarations of every other row, in build order."""
+    def gathered(self, addon: Addon, declared: Declarations, /) -> _Answer:
+        """Return what registers in the value's place, given what every other declaration came to."""
+        ...
 
 
-@runtime_checkable
-class _Held(Protocol):
-    @property
-    def tier(self) -> Tier: ...
+class _Stage(Enum):
+    """Classes and host state waiting until every declaration is known, in registration order."""
 
-    def held(self, identity: Identity, /) -> AbstractContextManager[Outcome[None]]: ...
+    PREFERENCES = auto()
+    OPERATORS = auto()
+    INTERFACE = auto()
+    CALLBACKS = auto()
+
+    @classmethod
+    def of(cls, kind: type, /) -> "_Stage":
+        """Return the stage of a native class other than a property group, which registers where it is declared."""
+        return (
+            cls.PREFERENCES
+            if issubclass(kind, bpy.types.AddonPreferences | bpy.types.KeyConfigPreferences)
+            else cls.OPERATORS
+            if issubclass(kind, bpy.types.Operator | bpy.types.Macro)
+            else cls.INTERFACE
+        )
 
 
 class Registration:
-    """Register and unregister callbacks of one extension over its rows, rebuilt on each registration.
+    """`register` and `unregister` of one extension over its declarations.
 
-    Prerequisites precede their rows, resources are held once built, and gathering rows build last.
-    Equal declarations build once, each class acquires in the band of its host base, and a manifest website registers a `ManualMap` over the extension.
-    Host registration raises rendered faults after partial acquisitions release; scoped registration returns typed faults.
+    Settings and resources register as they are reached, then preferences, operators, interface classes with shortcuts, and last the callbacks.
+    Equal declarations register once. A refusal releases everything registered before it, `register` raising its faults and `opened` returning them.
     """
 
-    __slots__ = ("_held", "package", "rows")
+    __slots__ = ("_held", "declarations", "log", "package")
 
-    def __init__(self, package: str, rows: tuple[RegistrationRow, ...], /) -> None:
-        """Collect the declarations owned by the extension package."""
-        self.package, self.rows, self._held = package, rows, ExitStack()
+    def __init__(self, package: str, declarations: Declarations, /, *, log: type[Log] = Log) -> None:
+        """Take the extension's `__name__`, its declarations and the log it writes, `Telemetry` for one with spans."""
+        self.package, self.declarations, self.log, self._held = package, declarations, log, ExitStack()
 
     def register(self) -> None:
-        """Holds the acquired scope until unregister, raising rendered registration faults after cleanup."""
+        """Register the declarations until `unregister`."""
         with ExitStack() as stack:
             match stack.enter_context(self.opened()):
                 case Error(faults):
-                    raise RuntimeError("\n".join(text for _, text in tuple(map(report, faults))))
+                    raise RuntimeError("\n".join(report(fault)[1] for fault in faults))
                 case Ok():
                     self._held.push(stack.pop_all())
 
     @contextmanager
-    def opened(self) -> Generator[Outcome[Identity]]:
-        """Yields the acquired identity or registration faults, releasing acquisitions in reverse at scope exit."""
+    def opened(self) -> Generator[Outcome[Addon]]:
+        """Yield the enabled add-on, or the faults that refused it, releasing everything at scope exit."""
         with ExitStack() as stack:
 
-            def acquired(identity: Identity) -> Outcome[Identity]:
+            def acquired(addon: Addon) -> Outcome[Addon]:
                 return (
-                    catch(stack.enter_context, exception=OSError)(identity.telemetry)
-                    .map_error(partial(Fault.of, Reason.UNWRITABLE, identity.folder))
-                    .map(lambda _: stack.enter_context(identity.scheduler))
-                    .bind(lambda _: self._installed(stack, identity))
-                    .map(lambda _: identity)
+                    catch(stack.enter_context, exception=OSError)(addon.log)
+                    .map_error(partial(Fault.of, Reason.UNWRITABLE, addon.folder))
+                    .map(lambda _: stack.enter_context(addon.scheduler))
+                    .bind(lambda _: self._installed(stack, addon))
+                    .map(lambda _: addon)
                 )
 
-            result = Identity.read(self.package).bind(acquired)
+            result = Addon.read(self.package, log=self.log).bind(acquired)
             if result.is_error():
                 stack.close()
             yield result
 
-    def _installed(self, stack: ExitStack, identity: Identity, /) -> Outcome[None]:
-        stack.callback(lambda: context_member(bpy.context, bpy.types.WindowManager).to_option().map(lambda manager: manager.keyconfigs.update(keep_properties=True)))
-        scopes = {band: stack.enter_context(ExitStack()) for band in Tier}
-        pending: dict[Tier, list[Acquisition]] = {band: [] for band in Tier}
-        installed = dict.fromkeys(Tier, 0)
-        groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = {}
-        declared: list[Declaration | Gathering] = []
-        building: set[int] = set()
+    def _installed(self, stack: ExitStack, addon: Addon, /) -> Outcome[None]:
+        stack.callback(lambda: context_member(bpy.context, bpy.types.WindowManager).map(lambda manager: manager.keyconfigs.update(keep_properties=True)))
+        settings = stack.enter_context(ExitStack())
+        stages = {stage: stack.enter_context(ExitStack()) for stage in _Stage}
+        waiting: dict[_Stage, dict[_Entry, None]] = {stage: {} for stage in _Stage}
+        groups: Groups = {}
+        declared: list[Declaration] = []
+        expanding: set[int] = set()
 
-        def acquired(band: Tier) -> Outcome[None]:
-            items, mark = pending[band], installed[band]
-            return Ok(None) if mark == len(items) else entered(identity, scopes[band], tuple(items[mark:]), scoped_groups=groups).map(lambda _: installed.update({band: len(items)}))
+        def expanded(declarations: Iterable[Declaration]) -> Outcome[None]:
+            held = tuple(declarations)
+            forms = tuple(item for item in held if isinstance(item, type) and issubclass(item, bpy.types.PropertyGroup))
+            return entered(addon, settings, forms, groups).bind(lambda _: completed(map(reached, held))).map(lambda _: None)
 
-        def prepared(rows: Iterable[RegistrationRow]) -> Outcome[None]:
-            return each(built, rows).bind(lambda _: each(acquired, _EAGER))
-
-        def queued(band: Tier, item: Acquisition) -> Outcome[None]:
-            items = pending[band]
-            if item not in items:
-                items.append(item)
-            return Ok(None)
-
-        def built(row: RegistrationRow) -> Outcome[None]:
-            match row:
-                case type() as cls:
-                    tier = next((_BANDS[base] for base in cls.__mro__ if base in _BANDS), None)
-                    return option.of_optional(tier).to_result_with(lambda: Fault.of(Reason.ABSENT, cls, member="registrable host base")).bind(lambda found: queued(found, cls))
-                case _Held() | OwnedIds() | Gathering() | Registrable():
-                    return resolved(row)
-                case band, item:
-                    return queued(band, item)
-
-        def resolved(row: Declaration | Gathering) -> Outcome[None]:
-            match row:
-                case _ if row in declared:
+        def reached(item: Declaration) -> Outcome[None]:
+            match item:
+                case type() as kind:
+                    if not issubclass(kind, bpy.types.PropertyGroup):
+                        waiting[_Stage.of(kind)][kind] = None
                     return Ok(None)
-                case _ if id(row) in building:
-                    return Error(Fault.of(BlenderReason.UNREGISTERED, type(row).__name__, member="cyclic declaration prerequisites"))
+                case Interface():
+                    waiting[_Stage.INTERFACE][item] = None
+                    return Ok(None)
+                case AbstractContextManager():
+                    return settings.enter_context(item)
+                case _ if item in declared:
+                    return Ok(None)
+                case _ if id(item) in expanding:
+                    return Error(Fault.of(BlenderReason.UNREGISTERED, type(item).__name__, member="cyclic declaration prerequisites"))
                 case _:
-                    building.add(id(row))
+                    expanding.add(id(item))
                     try:
-                        return prepared(prerequisites_of(row)).bind(lambda _: expanded(row))
+                        return expanded(item.prerequisites if isinstance(item, Dependent) else ()).bind(lambda _: resolved(item))
                     finally:
-                        building.remove(id(row))
+                        expanding.remove(id(item))
 
-        def expanded(row: Declaration | Gathering) -> Outcome[None]:
-            match row:
-                case _Held() as event:
-                    answer: _Answer = ((event.tier, event.held(identity)),)
-                case OwnedIds() as ownership:
-                    answer = ownership_merge(ownership, identity)
-                case Gathering() as gathering:
-                    answer = gathering.gathered(identity, tuple(declared))
-                case Registrable() as registrable:
-                    answer = registrable.acquisitions(identity)
-
-            declared.append(row)
+        def resolved(item: Registrable | Gathering | Dependent | Handler | Subscription | Timer | OwnedIds) -> Outcome[None]:
+            answer: _Answer = ()
+            match item:
+                case Handler() | Subscription() | Timer():
+                    waiting[_Stage.CALLBACKS][item.held(addon)] = None
+                case OwnedIds():
+                    answer = merged_imports(item, addon)
+                case Gathering():
+                    answer = item.gathered(addon, tuple(declared))
+                case Registrable():
+                    answer = item.declarations(addon)
+                case _:
+                    pass
+            declared.append(item)
             held = stack.enter_context(answer) if _is_scope(answer) else answer
-            rows: Outcome[Acquisitions] = Ok(held) if isinstance(held, tuple) else held
-            return rows.bind(prepared)
+            return (Ok(held) if isinstance(held, tuple) else held).bind(expanded)
 
-        manual = option.of_optional(identity.manifest.website).map(lambda url: ManualMap(hook=partial(mapped, identity, url), subject=url))
-        classes = tuple(row for row in self.rows if isinstance(row, type))
-        rows = sorted((row for row in self.rows if not isinstance(row, type)), key=lambda row: isinstance(row, Gathering))
-        prerequisites = chain.from_iterable(map(prerequisites_of, rows))
-        return each(built, (*classes, *manual.to_list(), *prerequisites, *rows)).bind(lambda _: each(acquired, Tier))
+        def staged(stage: _Stage) -> Outcome[None]:
+            return entered(addon, stages[stage], tuple(waiting[stage]), groups)
+
+        gathering = tuple(item for item in self.declarations if isinstance(item, Gathering))
+        others = tuple(item for item in self.declarations if not isinstance(item, Gathering))
+        first = chain.from_iterable(item.prerequisites for item in others if isinstance(item, Dependent))
+        return (
+            expanded((*(item for item in others if isinstance(item, type)), *first))
+            .bind(lambda _: expanded(others))
+            .bind(lambda _: expanded(gathering))
+            .bind(lambda _: completed(map(staged, _Stage)))
+            .map(lambda _: None)
+        )
 
     def unregister(self) -> None:
-        """Releases this extension's native acquisitions."""
+        """Release everything the extension registered."""
         self._held.close()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _is_scope(answer: _Answer, /) -> TypeIs[AbstractContextManager[Acquisitions | Outcome[Acquisitions]]]:
+def _is_scope(answer: _Answer, /) -> TypeIs[AbstractContextManager[Declarations | Outcome[Declarations]]]:
     return isinstance(answer, AbstractContextManager)
 
 
-def acquired_rows(rows: Iterable[object]) -> tuple[Declaration, ...]:
-    """Returns prerequisites of rows that register nothing, then the rows that register."""
-    held = tuple(rows)
-    return (
-        *(declaration for row in held if isinstance(row, Dependent) and not isinstance(row, Registrable | OwnedIds) for declaration in row.prerequisites),
-        *(row for row in held if isinstance(row, Registrable | OwnedIds)),
-    )
-
-
-def prerequisites_of(row: object, /) -> tuple[Declaration, ...]:
-    """Declarations a dependent row reads, none for any other row."""
-    return row.prerequisites if isinstance(row, Dependent) else ()
+def declared_by(items: Iterable[object], /) -> Declarations:
+    """Return the items that declare something, leaving out draw functions, native operators and other plain values."""
+    return tuple(item for item in items if isinstance(item, Registrable | Gathering | Dependent | OwnedIds))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Acquisitions", "Declaration", "Dependent", "Gathering", "Registrable", "Registration", "RegistrationRow", "acquired_rows"]
+__all__ = ["Declaration", "Declarations", "Registration"]

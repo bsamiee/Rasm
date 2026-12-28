@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-candy-001",
-        "title": "Candy 001_ambientCG",
+        "reference": "Candy 001_ambientCG",
         "width": 0.1,
         "formed": [
             {
@@ -22,7 +22,7 @@
     },
     {
         "name": "ambientcg-candy-003",
-        "title": "Candy 003_ambientCG",
+        "reference": "Candy 003_ambientCG",
         "width": 0.1,
         "formed": [
             {

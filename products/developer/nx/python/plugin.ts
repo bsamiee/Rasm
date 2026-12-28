@@ -473,16 +473,19 @@ const plugin = Plugin({
                       ]
                     : [];
                 const { builds = [], pure = false, compiles = false } = manifests[member.id] ?? {};
-                const packed = builds.filter(({ platform }) => platform === undefined || platform === `${process.platform}-${process.arch}`).map((build) => ({ ...Struct.pick(build, ['configuration']), projects: [...build.projects], target: context.targetName('build') }));
+                const buildable = builds.filter(({ platform }) => platform === undefined || platform === `${process.platform}-${process.arch}`);
+                const wheelBuild = Array.make('uv', 'build', '--project', '.', '--package', member.name, '--no-sources', '--no-create-gitignore', ...flag('--python', range), '--out-dir', posix.relative(root, folder));
+                const packed = buildable.map((build) => ({ ...Struct.pick(build, ['configuration']), projects: [...build.projects], target: context.targetName('build') }));
                 const build = packaged
                     ? [
                           {
                               verb: 'build',
                               release: versioned,
                               target: {
-                                  executor: 'nx:run-commands',
+                                  ...(buildable.some(({ platform }) => platform !== undefined)
+                                      ? { executor: context.nxExecutor('run'), options: { commands: [wheelBuild, { command: [...wheelBuild, '--wheel'], env: { WHEEL_PLATFORM: 'any' } }], cwd: root } }
+                                      : { executor: 'nx:run-commands', options: { command: wheelBuild, cwd: root } }),
                                   cache: true,
-                                  options: { command: ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', '--no-create-gitignore', ...flag('--python', range), '--out-dir', posix.relative(root, folder)], cwd: root },
                                   ...(packed.length > 0 && { dependsOn: packed }),
                                   inputs: [
                                       ...projectFiles,

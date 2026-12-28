@@ -1,11 +1,8 @@
 language: cpp
 severity: error
-files: ['**/*.{metal,h}']
+files: ['**/*.{h,hpp,metal}']
 utils:
     c-view: { kind: type_definition, has: { field: type, kind: &tag 'struct_specifier, union_specifier, enum_specifier', has: &body { field: body, kind: 'field_declaration_list, enumerator_list' } } }
-    host-header:
-        inside: { stopBy: end, kind: translation_unit, all: [{ has: { kind: preproc_call, regex: '^#\s*pragma\s+once\b' } }, { not: { has: { kind: preproc_include, has: { field: path, regex: '^<metal_' } } } }] }
-        not: { inside: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' }, regex: '^#\s*ifdef' } }
 rule:
     kind: type_identifier
     pattern: $NAME
@@ -15,7 +12,7 @@ rule:
         - inside: { matches: c-view, field: declarator }
     not:
         any:
-            - matches: host-header
+            - matches: cpp-host-header
             - follows: { regex: '^:$' }
             - regex: '^$'
             - regex: '^[A-Z](?:_?[a-z0-9]+)*$'

@@ -1,0 +1,26 @@
+[
+    {
+        "name": "macaque",
+        "medium": "print",
+        "reference": "engraving",
+        "families": ["intaglio", "copperplate", "burin engraving", "line engraving"],
+        "formed": [
+            { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.15 },
+            { "stage": "print_process", "base": "engraving" },
+            { "stage": "print_plates", "base": "engraving", "0": { "screen": { "layout": "screen_layout_form", "relief": 0 } } },
+            { "stage": "paper_sheet", "base": "intaglio", "size": [0.194, 0.252], "plate_mark": { "size": [0.172, 0.23] } }
+        ]
+    },
+    {
+        "name": "macaque-warm-black",
+        "medium": "print",
+        "reference": "engraving",
+        "families": ["intaglio", "copperplate", "burin engraving", "line engraving"],
+        "formed": [
+            { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.15 },
+            { "stage": "print_process", "base": "engraving", "registration": { "draw": 1 }, "press": { "draw": 1 }, "paper": { "draw": 1 }, "stock": { "reflectance": "reflectance_natural_paper" } },
+            { "stage": "print_plates", "base": "engraving", "0": { "ink": "ink_bone_black", "screen": { "ruling": 75, "layout": "screen_layout_form", "relief": 0, "mark": "screen_mark_crossed_lines" } } },
+            { "stage": "paper_sheet", "base": "intaglio", "size": [0.194, 0.252], "plate_mark": { "size": [0.172, 0.23] } }
+        ]
+    }
+]

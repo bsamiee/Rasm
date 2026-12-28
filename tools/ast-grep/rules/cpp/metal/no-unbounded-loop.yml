@@ -1,6 +1,7 @@
 language: cpp
 severity: error
-files: ['**/*.{metal,h}']
+files: ['**/*.{h,hpp,metal}']
+ignores: ['**/emulation/**'] # Shader dialect that runs on a processor
 utils:
     below: { kind: binary_expression, all: [{ has: { field: operator, regex: '^<$' } }, { has: { field: right, kind: identifier, pattern: $LIMIT } }] }
     capped: { kind: init_declarator, all: [{ has: { field: declarator, pattern: $LIMIT } }, { has: { field: value, kind: call_expression, all: [{ has: { field: function, regex: '^metal::min$' } }, { has: { field: arguments, has: { pattern: $MOST } } }] } }] }
@@ -14,6 +15,6 @@ utils:
             inside: { kind: template_declaration, has: { field: parameters, has: { kind: parameter_declaration, has: { field: declarator, pattern: $MOST } } } }
 rule:
     kind: 'while_statement, for_statement, do_statement'
-    any: [{ matches: cpp-worklist }, { matches: cpp-c-function, inside: { stopBy: end, kind: translation_unit, has: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' } } } }]
+    any: [{ matches: cpp-worklist, not: { matches: cpp-host-header } }, { matches: cpp-c-function, inside: { stopBy: end, kind: translation_unit, has: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' } } } }]
     not: { any: [{ matches: counted }, { inside: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' }, regex: '^#\s*ifndef' } }] }
 message: 'Loop whose rounds the compiler cannot bound can hold the GPU until the Mac restarts, count to the smaller of the wanted rounds and a template parameter, as `fold` over `Steps<Most>` does'

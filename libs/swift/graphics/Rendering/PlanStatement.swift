@@ -1,5 +1,5 @@
 @unsafe @preconcurrency internal import Metal
-internal import SchedulingLayout
+package import SchedulingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -100,6 +100,7 @@ struct PlanStatement: Sendable {
         let unit: scheduling_unit
         let group: MTLSize?
         let counted: (place: Int, offset: Int)?
+        let weight: Double
 
         fileprivate var touches: [(place: Int, access: scheduling_access, usage: MTLTextureUsage)] {
             let bound = arguments.compactMap { argument in argument.place.map { ($0, argument.access, argument.access.usage) } }
@@ -172,7 +173,7 @@ struct PlanStatement: Sendable {
 }
 
 extension RenderingError {
-    fileprivate init(_ refusal: scheduling_refusal) {
+    package init(_ refusal: scheduling_refusal) {
         let (limits, value, row) = unsafe (refusal.least...refusal.most, refusal.value, refusal.row)
         self =
             switch unsafe refusal.control.map({ unsafe String(cString: $0) }) {
@@ -273,6 +274,7 @@ extension PlanStatement.Step {
         origin = unsafe SIMD3(stated.origin.0, stated.origin.1, stated.origin.2)
         unit = unsafe stated.unit
         group = unsafe stated.group.0 == 0 ? nil : MTLSize(width: Int(stated.group.0), height: max(Int(stated.group.1), 1), depth: max(Int(stated.group.2), 1))
+        weight = unsafe stated.weight > 0 ? Double(stated.weight) : 1
         counted = unsafe index(counted: stated.counted).map { unsafe ($0, Int(clamping: stated.counted_offset)) }
     }
 }

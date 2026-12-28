@@ -63,7 +63,7 @@ const packExecutor = executor(
             install.stage((projectFiles[project.name] ?? []).map(({ file }) => [path.relative(project.data.root, file), path.join(root, file)] as const).filter(([staged]) => staged !== Pyproject.file && staged !== BlenderManifest.lockFile)),
         ]);
         const bundled = yield* Option.match(python, {
-            onNone: () => Effect.succeed([]),
+            onNone: () => Effect.succeed({ wheels: Array.empty<string>(), divided: false }),
             onSome: Effect.fnUntraced(function* (table) {
                 const supplied = hostDistributions === 'constraints' ? (lock?.manifest?.constraints ?? []).filter(({ specifier, marker }) => marker === undefined && specifier !== undefined && UvWorkspace.isExactPin(specifier)).map(Struct.get('name')) : hostDistributions.map(UvWorkspace.normalize);
                 const [{ stdout: pylock }, upstream] = yield* Effect.all(
@@ -106,12 +106,12 @@ const packExecutor = executor(
                     }, Effect.scoped),
                     { concurrency: 16, discard: true },
                 );
-                return selectedWheels.map(({ file }) => `./wheels/${file}`);
+                return { wheels: selectedWheels.map(({ file }) => `./wheels/${file}`), divided: upstream.some((file) => !file.endsWith('-any.whl')) };
             }),
         });
-        const wheels = Array.dedupe([...(declared.wheels ?? []), ...bundled]).toSorted();
+        const wheels = Array.dedupe([...(declared.wheels ?? []), ...bundled.wheels]).toSorted();
         yield* fs.writeFileString(path.join(stage, BlenderManifest.file), patch(text, { ...declared.document, ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(wheels) && { wheels }) }));
-        yield* runProcess(['uv', '--color', 'never', ...BlenderManifest.extensionCommand, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms) && Array.isReadonlyArrayNonEmpty(wheels) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', buildFolder, ...__unparsed__], { cwd: root });
+        yield* runProcess(['uv', '--color', 'never', ...BlenderManifest.extensionCommand, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms) && (wheels.length > 0 || bundled.divided) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', buildFolder, ...__unparsed__], { cwd: root });
         const archives = yield* Effect.filterOrFail(fs.glob(archivePattern, { root: buildFolder }), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'completed Blender extension archives' }, manifest));
         yield* runProcess([...BUNDLE, 'seal', delivery, ...archives.map((file) => path.join(buildFolder, file))], { cwd: root });
         const stale = Array.difference(yield* fs.glob(archivePattern, { root: output }), archives);

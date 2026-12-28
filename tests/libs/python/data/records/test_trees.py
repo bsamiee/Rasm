@@ -55,7 +55,7 @@ def edited_trees() -> tuple[Tree[int, str, str], Tree[int, str, str], tuple[tupl
 
 @given(before=_trees(), after=_trees())
 def test_tree_diff_and_patched_satisfy_identity_and_exact_reconstruction_laws(before: Tree[int, str, str], after: Tree[int, str, str]) -> None:
-    """`diff(t, t) == ()`, `merge(t, ()) == t`, and `before.patched(before.diff(after))` reconstructs `after`'s roots, children, places, and value maps for arbitrary keyed trees."""
+    """`diff(t, t) == ()`, `t.patched(()) == t`, and `before.patched(before.diff(after))` reconstructs `after`'s roots, children, places, and value maps for arbitrary keyed trees."""
     assert not before.diff(before)
     assert before.patched(()) == before
 
@@ -67,14 +67,14 @@ def test_tree_diff_and_patched_satisfy_identity_and_exact_reconstruction_laws(be
     }
 
 
-def test_tree_diff_keeps_longest_matching_sibling_block_stationary() -> None:
-    """Rotating one sibling to the front among four children moves only that sibling rather than rewriting the whole list."""
-    nodes = tuple((key, Node[int, str, str]()) for key in ("a", "b", "c", "d"))
-    before = Tree(roots=("a", "b", "c", "d"), rows=nodes)
-    after = Tree(roots=("d", "a", "b", "c"), rows=nodes)
-
-    edits = before.diff(after)
-    assert edits == (Moved(key="d", before=Position(parent=NOTHING, index=3), position=Position(parent=NOTHING, index=0)),)
+@pytest.mark.parametrize("order,moves", [("dabc", 1), ("bcda", 1), ("fgacebd", 4), ("cba", 2)], ids=["last-to-front", "first-to-back", "scattered-run-over-adjacent-pair", "reversed"])
+def test_tree_diff_moves_the_fewest_siblings(order: str, moves: int) -> None:
+    """The longest run of siblings that keep their order stays, adjacent or not, so every other one is the only one to move."""
+    nodes = tuple((key, Node[int, str, str]()) for key in sorted(order))
+    before = Tree(roots=tuple(sorted(order)), rows=nodes)
+    edits = before.diff(Tree(roots=tuple(order), rows=nodes))
+    assert [type(edit) for edit in edits] == [Moved] * moves
+    assert before.patched(edits).roots == tuple(order)
 
 
 def test_tree_diff_handles_simultaneous_parent_delete_promotion_and_new_parent_adoption() -> None:

@@ -5,15 +5,15 @@ from pathlib import Path
 import bpy
 import pytest
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.materials.exchange.imports.materials import import_material
+from rasm.addons.addon import Addon
+from rasm.materials.interchange.imports.materials import import_material
 from rasm.nodes.trees.editing import tree_of
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_materialx_unlit_import_preserves_emission_transmission_and_cutout(identity: Identity, tmp_path: Path) -> None:
+def test_materialx_unlit_import_preserves_emission_transmission_and_cutout(addon: Addon, tmp_path: Path) -> None:
     """Preserve distinct cutout, emission, and transmission in an imported surface."""
     path = tmp_path / "unlit.mtlx"
     path.write_text(
@@ -32,7 +32,7 @@ def test_materialx_unlit_import_preserves_emission_transmission_and_cutout(ident
         encoding="utf-8",
     )
 
-    tree = settled(tree_of(settled(import_material(path, identity.manifest.id))))
+    tree = settled(tree_of(settled(import_material(path, addon.manifest.id))))
     output = tree.get_output_node("ALL")
     assert output is not None
     producers = {link.to_socket: link.from_node for link in tree.links}

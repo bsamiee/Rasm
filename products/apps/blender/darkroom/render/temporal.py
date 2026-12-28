@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 
 from rasm.rasters.analysis import temporal
 from rasm.records.faults import Outcome
-from rasm.render_sessions.queues.follow_up import FollowUp, FollowUpSettings
+from rasm.render.queues.temporal import FollowUp, FollowUpSettings
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
