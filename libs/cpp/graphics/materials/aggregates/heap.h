@@ -132,7 +132,8 @@ struct Heap {
     }
 
     [[gnu::always_inline]] auto joined(const Heap other) const -> Heap {
-        const Heap whole = fold(Steps<material_heap_layers>(), *this, [&](const uint place, const Heap held) { return other.holds(place) ? held.laid(other.pieces[place]) : held; });
+        const Heap whole =
+            fold(Steps<material_heap_layers>(), *this, [&](const uint place, const Heap& held) __attribute__((always_inline)) { return other.holds(place) ? held.laid(other.pieces[place]) : held; });
         return with<&Heap::edge>(whole, metal::min(edge, other.edge));
     }
 
