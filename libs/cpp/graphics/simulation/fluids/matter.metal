@@ -261,11 +261,11 @@ struct Standing {
     const auto traveled = [&] {
         const Flow flow = Moment::of(step, velocity, velocity, faces).flow;
         const float3 rate = smoke * flow(flow.grid.place(point));
-        const auto since = [&](const uint lane) {
+        const auto since = [&](const int lane) {
             const float elapsed = float2(step.elapsed)[lane];
             return elapsed <= interval ? elapsed * rate : retained * given.travel[lane] + interval * rate;
         };
-        return metal::float2x3(since(0U), since(1U));
+        return metal::float2x3(since(0), since(1));
     };
     const bool open = standing.open(faces, cell);
     const Stained changed = open ? Stained{with<&Matter::smoke>(fire.matter, smoke), stained, metal::is_null_texture(output_origin) ? metal::float2x3(0.0F) : traveled()} : Stained{rest, float4(0.0F)};
