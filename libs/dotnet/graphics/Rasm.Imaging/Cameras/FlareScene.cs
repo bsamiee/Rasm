@@ -61,7 +61,6 @@ public sealed partial record FlareScene : IEffect<FlareScene>, IDomains<FlareSce
 
     private bool Casts => Shafts.Light != Vector3.Zero || Shafts.Shade is not 0f;
     private bool Gathers => Casts || Ghosts.Count > 0;
-    private Lamp Unstated => Elements.IsEmpty && !Glass.Faces.IsEmpty ? Lamp.Sun : Lamp.Default;
     private Seq<FlareSource> Shining => Casts || !Glass.Faces.IsEmpty || Elements.Exists(static element => element.Light != Vector3.Zero) ? Lamps : [];
 
     public bool Idle => Ghosts.Count is 0 && Shining.IsEmpty;
@@ -79,7 +78,8 @@ public sealed partial record FlareScene : IEffect<FlareScene>, IDomains<FlareSce
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         (_, NodaTime.Duration time, uint period) = Clock.At(context);
-        return from found in Shining.Traverse(lamp => lamp.Located(context, Unstated)).As()
+        Lamp unstated = Elements.IsEmpty && !Glass.Faces.IsEmpty ? Lamp.Sun : Lamp.Default;
+        return from found in Shining.Traverse(lamp => lamp.Located(context, unstated)).As()
                let lamps = found.Somes().Strict()
                from whole in context.Entire(input)
                from coverage in Gathers ? From.Plane(whole.Input, whole.Context) : Option<Picture>.None
