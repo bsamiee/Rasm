@@ -33,7 +33,7 @@ typedef struct SUBJECT(light) material_flakes {
     float shell_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction of the shell");
     uint32_t seed SEED("Draw of the flakes");
 #ifdef __METAL_VERSION__
-    auto over(const Surface_state held, const Surface_location at, const Dual<2> carrier) const -> Surface_state;
+    auto over(const Surface_state& held, const Surface_location at, const Dual<2> carrier) const -> Surface_state;
 #endif
 } material_flakes;
 
@@ -41,7 +41,7 @@ typedef struct SUBJECT(light) material_flakes {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto material_flakes::over(const Surface_state held, const Surface_location at, const Dual<2> carrier) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_flakes::over(const Surface_state& held, const Surface_location at, const Dual<2> carrier) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         struct Flake {
             Dual<2> plane;

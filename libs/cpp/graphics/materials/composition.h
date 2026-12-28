@@ -22,8 +22,8 @@ typedef struct material_contribution {
     MEANING("Meters of relief it wants evened out in both surfaces") auto spanned() const -> float { return detail; }
 
     auto lanes() const -> bool4;
-    auto broad(const Surface_state held, const Surface_state second, const Surface_state held_level, const Surface_state second_level) const -> Surface_state;
-    auto joined(const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift) const -> Surface_state;
+    auto broad(const Surface_state& held, const Surface_state& second, const Surface_state& held_level, const Surface_state& second_level) const -> Surface_state;
+    auto joined(const Surface_state& held, const Surface_state& second, const Dual<2> share, const Dual<2> lift) const -> Surface_state;
 #endif
 } material_contribution;
 
@@ -168,7 +168,7 @@ static inline auto restored(const Field_sample sample, const T) -> T {
     return sample.lane(field_lane_x);
 }
 
-[[gnu::always_inline]] static inline auto spread_of(const Surface_state first, const Surface_state second, const float4 share, const float4 occupied) -> float4 {
+[[gnu::always_inline]] static inline auto spread_of(const Surface_state& first, const Surface_state& second, const float4 share, const float4 occupied) -> float4 {
     const float4 step = second.spreading() - first.spreading();
     return ((1.0F - share) * (1.0F - share) + occupied) * first.spread + (share * share + occupied) * second.spread + occupied * step * step;
 }
@@ -190,7 +190,7 @@ inline auto material_contribution::lanes() const -> bool4 {
     return lane >= first && lane < first + material_property_lanes(uint(property));
 }
 
-[[gnu::always_inline]] inline auto material_contribution::broad(const Surface_state held, const Surface_state second, const Surface_state held_level, const Surface_state second_level) const
+[[gnu::always_inline]] inline auto material_contribution::broad(const Surface_state& held, const Surface_state& second, const Surface_state& held_level, const Surface_state& second_level) const
     -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const uint named = uint(property);
@@ -219,7 +219,7 @@ inline auto material_contribution::lanes() const -> bool4 {
     });
 }
 
-[[gnu::always_inline]] inline auto material_contribution::joined(const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_contribution::joined(const Surface_state& held, const Surface_state& second, const Dual<2> share, const Dual<2> lift) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const uint named = uint(property);
         const bool replaces = operation == field_operation_over;
@@ -310,7 +310,7 @@ inline auto material_contribution::lanes() const -> bool4 {
     });
 }
 
-[[gnu::always_inline]] static inline auto contributed(const material_contribution_rows gives, const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift = 0.0F)
+[[gnu::always_inline]] static inline auto contributed(const material_contribution_rows gives, const Surface_state& held, const Surface_state& second, const Dual<2> share, const Dual<2> lift = 0.0F)
     -> Surface_state {
     return fold(Steps<field_rows_limit>(gives.count), held, [&](const uint index, const Surface_state& before) __attribute__((always_inline)) {
         const material_contribution own = gives.first[index];
@@ -321,13 +321,13 @@ inline auto material_contribution::lanes() const -> bool4 {
 template <typename Join, typename = decltype(Join::gives)>
 [[gnu::always_inline]] static inline auto broadened(const Join& join, const Surface_state held, const Surface_state second, const Surface_state held_level, const Surface_state second_level, const int)
     -> Surface_state {
-    return fold(Steps<field_rows_limit>(join.gives.count), second, [&](const uint index, const Surface_state before) __attribute__((always_inline)) {
+    return fold(Steps<field_rows_limit>(join.gives.count), second, [&](const uint index, const Surface_state& before) __attribute__((always_inline)) {
         const material_contribution own = join.gives.first[index];
         return own.detail > 0.0F ? own.broad(held, before, held_level, second_level) : before;
     });
 }
 
-[[gnu::always_inline]] static inline auto stated_surface(const Surface_state held, const uint property, const Field_sample sample, const uint name) -> Surface_state {
+[[gnu::always_inline]] static inline auto stated_surface(const Surface_state& held, const uint property, const Field_sample sample, const uint name) -> Surface_state {
     const float4 lanes = sample.value;
     const auto& around = held.surroundings;
     const uint first = property % 4U;
@@ -368,7 +368,7 @@ template <typename Join, typename = decltype(Join::gives)>
 }
 
 MEANING("One property stated without a second surface, an identity by its name") [[gnu::always_inline]] static inline auto adjusted(
-    const Surface_state held, const material_property property, const field_operation operation, const Field_sample value, const uint name, const Dual<2> share) -> Surface_state {
+    const Surface_state& held, const material_property property, const field_operation operation, const Field_sample value, const uint name, const Dual<2> share) -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         return material_contribution{property, operation, 0.0F}.joined(held, stated_surface(held, uint(property), value, name), share, 0.0F);
     });
@@ -383,7 +383,7 @@ MEANING("One property stated without a second surface, an identity by its name")
 #define AROUND_MIXED(name, number, lanes, start, weight, ...) , weight(a.name, b.name)
 #define HELD_MIXED(name, number, lanes, start, weight, type, member, ...) , weight(first.member, second.member)
 
-[[gnu::always_inline]] static inline auto blended(const Surface_state first, const Surface_state second, const Dual<2> share, const float carried = 0.0F) -> Surface_state {
+[[gnu::always_inline]] static inline auto blended(const Surface_state& first, const Surface_state& second, const Dual<2> share, const float carried = 0.0F) -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const auto weighed = [&](const float x, const float y) { return Mixture::of(share.value, {first.surface.opacity * x, second.surface.opacity * y}); };
         const auto held_by = [&](const float x, const float y) {
@@ -446,7 +446,7 @@ MEANING("One property stated without a second surface, an identity by its name")
     });
 }
 
-[[gnu::always_inline]] static inline auto covered(const Surface_state first, const Surface_state second, const Dual<2> area, const float carried = 0.0F) -> Surface_state {
+[[gnu::always_inline]] static inline auto covered(const Surface_state& first, const Surface_state& second, const Dual<2> area, const float carried = 0.0F) -> Surface_state {
     return blended(first, second, with<&Dual<2>::variance>(area, area.value * (1.0F - area.value)), carried);
 }
 

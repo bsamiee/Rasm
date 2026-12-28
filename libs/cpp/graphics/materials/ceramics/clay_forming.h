@@ -52,7 +52,7 @@ typedef struct SUBJECT(form) material_forming {
     material_clay_crack crack;
     uint32_t seed SEED("Draw of the mold");
 #ifdef __METAL_VERSION__
-    auto shaped(const Surface_state held, const float skin, const float cracked = 0.0F) const -> Surface_state;
+    auto shaped(const Surface_state& held, const float skin, const float cracked = 0.0F) const -> Surface_state;
 #endif
 } material_forming;
 
@@ -65,7 +65,7 @@ struct Opened_body {
     Dual<2> broken MEANING("Share of the texel broken or cut open");
     Dual<2> depth MEANING("Meters from the open part to the nearest side the piece was made with");
 
-    [[gnu::always_inline]] static auto of(const Surface_state held) -> Opened_body {
+    [[gnu::always_inline]] static auto of(const Surface_state& held) -> Opened_body {
         const Dual<2> broken = held.unit.broken.field();
         return {max(held.surroundings.worn, 0.0F), broken, safe_div(held.unit.break_depth.field(), broken)};
     }
@@ -91,7 +91,7 @@ inline auto material_clay_crack::opened(const Surface_state& held, const float c
     return draw.x < share + cracked && gape > 0.0F && metal::all(metal::isfinite(half_extent)) ? split() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_forming::shaped(const Surface_state held, const float skin, const float cracked) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_forming::shaped(const Surface_state& held, const float skin, const float cracked) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Opened_body body = Opened_body::of(held);
         const Dual<2> face = 1.0F - body.deeper(0.0F, metal::max(skin, finest_relief));

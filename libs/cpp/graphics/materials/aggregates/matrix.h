@@ -74,7 +74,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_matrix {
 
     auto colored(const float3 color) const -> material_matrix;
 
-    auto formed(const Surface_state held, const Matrix_face face = {}) const -> Particle_bed;
+    auto formed(const Surface_state& held, const Matrix_face& face = {}) const -> Particle_bed;
 #endif
     STAGE
 } material_matrix;
@@ -89,7 +89,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
     return with<&material_matrix::body>(*this, with<&material_constituent::color>(body, packed_float3(color)));
 }
 
-[[gnu::always_inline]] inline auto material_matrix::formed(const Surface_state held, const Matrix_face face) const -> Particle_bed {
+[[gnu::always_inline]] inline auto material_matrix::formed(const Surface_state& held, const Matrix_face& face) const -> Particle_bed {
     return by_reference([&]() __attribute__((always_inline)) -> Particle_bed {
         constexpr float steadiness = 3.0F;
         constexpr uint speckles = 4U;

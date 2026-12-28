@@ -226,7 +226,7 @@ struct Constituent_stack {
         });
     }
 
-    [[gnu::always_inline]] auto laid(const Surface_state held, const uint kind) const -> Surface_state {
+    [[gnu::always_inline]] auto laid(const Surface_state& held, const uint kind) const -> Surface_state {
         return held
             .with<&Surface_state::surface,
                 &Surface_state::color_ior,
@@ -322,7 +322,7 @@ struct Embedded_body {
         };
     }
 
-    auto seen_in(const Surface_state held, const uint kind) const -> Surface_state;
+    auto seen_in(const Surface_state& held, const uint kind) const -> Surface_state;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -594,7 +594,7 @@ material_constituent::over(const shading_surface_properties bed, const float dep
 }
 
 template <typename Absorption>
-[[gnu::always_inline]] static inline auto redyed(const Surface_state held, const Absorption absorption) -> Surface_state {
+[[gnu::always_inline]] static inline auto redyed(const Surface_state& held, const Absorption absorption) -> Surface_state {
     return held.with<&Surface_state::surface>(graphics::shading::repigmented(held.surface, [&](const Pigment own) {
         const Band_spectrum ratio = own.absorption.mapped(own.scattering, [](const float4 absorbed, const float4 turned) { return safe_div(absorbed, turned); });
         return Pigment{absorption(ratio) * own.scattering, own.scattering};
@@ -603,7 +603,7 @@ template <typename Absorption>
 
 // --- [EMBEDDED_BODIES]
 
-[[gnu::always_inline]] static inline auto immersed(const Surface_state held, const shading_surface_properties body, const Clear_matter matter, const float depth, const Dual<2> share, const uint kind)
+[[gnu::always_inline]] static inline auto immersed(const Surface_state& held, const shading_surface_properties body, const Clear_matter matter, const float depth, const Dual<2> share, const uint kind)
     -> Surface_state {
     const auto seen = depth > 0.0F ? matter.medium.over(body, depth, matter.roughness) : body;
     return held.replaced(seen, share, kind).with<&Surface_state::height>(select(held.height, held.coat - depth, share.value > 0.5F));
@@ -617,7 +617,7 @@ suspended(const shading_surface_properties body, const Clear_matter own, const f
     return matter.attenuating(left * float3(matter.absorption) + rate * absorbed, left * (1.0F - matter.asymmetry) * float3(matter.scattering) + rate * turned, 0.0F).filling(body, own.thickness);
 }
 
-[[gnu::always_inline]] inline auto Embedded_body::seen_in(const Surface_state held, const uint kind) const -> Surface_state {
+[[gnu::always_inline]] inline auto Embedded_body::seen_in(const Surface_state& held, const uint kind) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float alike = 0x1p-12F;
         const Clear_matter host = Clear_matter::of(held.surface);

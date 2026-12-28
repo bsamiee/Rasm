@@ -129,7 +129,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     material_bond_fit fit SUPPLIED("Pitch and closure of courses worked out once for the tile");
 #ifdef __METAL_VERSION__
     template <typename Distort = struct Unit_distortion>
-    auto laid(const Surface_state held, const Distort distorted = {}) const -> Surface_state;
+    auto laid(const Surface_state& held, const Distort distorted = {}) const -> Surface_state;
 
     auto coursed() const -> bool { return bond.tiling.outlines.count == 0U && bond.divisions.count > 0U; }
 
@@ -326,7 +326,7 @@ inline auto Surface_corner::distance() const -> Dual<2> { return Outline_corner{
 
 static inline auto unit_coverage(const Dual<2> edge, const float blend = 0.0F) -> Dual<2> { return shape_coverage(edge, metal::sqrt(blend * blend + metal::max(edge.slope_variance(), 0.0F))); }
 
-[[gnu::always_inline]] static inline auto broken_off(const Surface_state held, const Chipped chip) -> Surface_state { return chip.marked(held).raised(-chip.loss); }
+[[gnu::always_inline]] static inline auto broken_off(const Surface_state& held, const Chipped chip) -> Surface_state { return chip.marked(held).raised(-chip.loss); }
 
 inline auto material_edge_section::fall(const Dual<2> across) const -> Dual<2> {
     struct Eased_shape {
@@ -1224,16 +1224,16 @@ inline auto material_units::drawn(const Unit_place& unit, const material_unit_ob
 
 // --- [STAGES]
 
-MEANING("Cuts a gap that waits for it, or takes the cut back") [[gnu::always_inline]] static inline auto gapped(const Surface_state unit, const float cut) -> Surface_state {
+MEANING("Cuts a gap that waits for it, or takes the cut back") [[gnu::always_inline]] static inline auto gapped(const Surface_state& unit, const float cut) -> Surface_state {
     const float depth = metal::max(cut * unit.gap_depth, 0.0F);
     return unit.raised(unit_coverage(-unit.edge).without_unresolved_variance() * (-cut * depth)).with<&Surface_state::gap_depth>(-cut * metal::abs(unit.gap_depth));
 }
 
-[[gnu::always_inline]] static inline auto recessed(const Surface_state unit) -> Surface_state { return gapped(unit, 1.0F); }
+[[gnu::always_inline]] static inline auto recessed(const Surface_state& unit) -> Surface_state { return gapped(unit, 1.0F); }
 
-[[gnu::always_inline]] static inline auto faced(const Surface_state unit) -> Surface_state { return gapped(unit, -1.0F); }
+[[gnu::always_inline]] static inline auto faced(const Surface_state& unit) -> Surface_state { return gapped(unit, -1.0F); }
 
-[[gnu::always_inline]] static inline auto pierced(const Surface_state unit, const float solid = 1.0F) -> Surface_state {
+[[gnu::always_inline]] static inline auto pierced(const Surface_state& unit, const float solid = 1.0F) -> Surface_state {
     return unit.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(unit.surface, unit.surface.opacity * shape_coverage(-unit.unit.opening).value * solid));
 }
 
@@ -1260,7 +1260,7 @@ static inline auto from_corner(const Surface_state& held) -> Surface_location {
 }
 
 template <typename Distort>
-[[gnu::always_inline]] inline auto material_units::laid(const Surface_state held, const Distort distorted) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_units::laid(const Surface_state& held, const Distort distorted) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const auto finished =
             [&](const Unit unit, const Unit neighbor, const bool joined, const Dual<2> outline, const Dual<2> opening, const Surface_corner corner, const uint side, const float soundness)

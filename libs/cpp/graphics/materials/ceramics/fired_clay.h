@@ -66,7 +66,7 @@ typedef struct SUBJECT(form) material_clay {
 
     auto hardened(const Dual<2> left) const -> Dual<2> { return exp((1.0F - left) * (hardening * body.matrix.porosity)); }
 
-    auto fired(const float3 own, const Dual<2> porosity, const Dual<2> hardness, const struct Kiln_heat heat) const -> struct Fired_body;
+    auto fired(const float3 own, const Dual<2> porosity, const Dual<2> hardness, const struct Kiln_heat& heat) const -> struct Fired_body;
 
 private:
     auto raw() const -> float { return pores.knots.count > 0U ? pores.knots.first[0].value[0] : 1.0F; }
@@ -166,11 +166,11 @@ typedef struct SUBJECT(color) material_kiln {
     auto exposure(const Unit_identity unit) const -> struct Kiln_exposure;
     auto distorted(const Unit_identity unit, const material_clay_rows& clays) const -> Unit_distortion;
     MEANING("Pieces laid before their fire, each as long, as high and as bent as its heat left it, the joints around them taking up the rest. A side that was cut stays where the cut left it") auto
-    shrunk(const Surface_state laid, const material_clay_rows& clays) const -> Surface_state;
-    auto fired(const Surface_state held, const struct Kiln_exposure piece, const material_clay_rows& clays, const struct Clay_drawing drawing) const -> Surface_state;
+    shrunk(const Surface_state& laid, const material_clay_rows& clays) const -> Surface_state;
+    auto fired(const Surface_state& held, const struct Kiln_exposure& piece, const material_clay& first, const material_clay_rows& clays, const struct Clay_drawing& drawing) const -> Surface_state;
 
 private:
-    auto reached(const Surface_state held, const struct Kiln_exposure piece) const -> struct Kiln_heat;
+    auto reached(const Surface_state& held, const struct Kiln_exposure& piece) const -> struct Kiln_heat;
 #endif
 } material_kiln;
 
@@ -252,7 +252,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     return {float2(strain), float2(bend), clay.hardened(1.0F + own - middle).value};
 }
 
-[[gnu::always_inline]] inline auto material_kiln::shrunk(const Surface_state laid, const material_clay_rows& clays) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_kiln::shrunk(const Surface_state& laid, const material_clay_rows& clays) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Surface_location wall = laid.site * wall_axes;
         const Surface_unit unit = laid.unit;
@@ -284,7 +284,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
 
 // --- [FIRE]
 
-[[gnu::always_inline]] inline auto material_kiln::reached(const Surface_state held, const Kiln_exposure piece) const -> Kiln_heat {
+[[gnu::always_inline]] inline auto material_kiln::reached(const Surface_state& held, const Kiln_exposure& piece) const -> Kiln_heat {
     return by_reference([&]() __attribute__((always_inline)) -> Kiln_heat {
         constexpr float most = 0.99F;
         const auto bordered = [](const Dual<2> share) { return metal::max(4.0F * share.value * (1.0F - share.value) - math_tau * share.variance, 0.0F); };
@@ -334,7 +334,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     });
 }
 
-[[gnu::always_inline]] inline auto material_clay::fired(const float3 own, const Dual<2> porosity, const Dual<2> hardness, const Kiln_heat heat) const -> Fired_body {
+[[gnu::always_inline]] inline auto material_clay::fired(const float3 own, const Dual<2> porosity, const Dual<2> hardness, const Kiln_heat& heat) const -> Fired_body {
     return by_reference([&]() __attribute__((always_inline)) -> Fired_body {
         const Dual<2> kelvin = heat.temperature;
         const float lost = kelvin.variance + metal::length_squared(kelvin.slope) / 12.0F;
@@ -349,24 +349,25 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     });
 }
 
-[[gnu::always_inline]] inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure piece, const material_clay_rows& clays, const Clay_drawing drawing) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_kiln::fired(
+    const Surface_state& held, const Kiln_exposure& piece, const material_clay& first, const material_clay_rows& clays, const Clay_drawing& drawing) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float glass_index = 1.52F;
         const material_fired_lot lot = piece.lot;
         const Kiln_heat heat = reached(held, piece);
-        const material_clay first = entry_named<material_clay>(clays, lot.clay);
         const auto shade = [&](const material_clay& clay) { return clay.body.matrix.body.stated() ? float3(clay.body.matrix.body.solved().color) : held.surface.base.rgb; };
-        const auto throughout = [&](const material_clay& clay) __attribute__((always_inline)) { return clay.fired(shade(clay), held.pores, held.hardness, heat); };
-        const Fired_body own = throughout(first);
+        const float3 base = shade(first);
+        const Fired_body own = first.fired(base, held.pores, held.hardness, heat);
         const auto kneaded = [&]() __attribute__((always_inline)) {
             const bool even = lot.streak <= 0.0F;
             const Dual<2> share = even ? Dual<2>(lot.mixture) : patches(rough(held.stock, lot.streak, heat_hurst, branch(seed, 3U)), lot.mixture, 1.0F);
-            return own.joined(throughout(entry_named<material_clay>(clays, lot.second)), share, even);
+            const material_clay second = entry_named<material_clay>(clays, lot.second);
+            return own.joined(second.fired(shade(second), held.pores, held.hardness, heat), share, even);
         };
         const Fired_body body = lot.mixture > 0.0F ? kneaded() : own;
         const Band_spectrum grain = Pigment::from(held.bands()).absorption;
         const Band_spectrum burnt =
-            Pigment::from(body.color).absorption.mapped(Pigment::from(shade(first)).absorption, [](const float4 fired, const float4 stated) { return fired / metal::max(stated, FLT_EPSILON); });
+            Pigment::from(body.color).absorption.mapped(Pigment::from(base).absorption, [](const float4 fired, const float4 stated) { return fired / metal::max(stated, FLT_EPSILON); });
         const Fired_body grained = with<&Fired_body::color>(body, Pigment{grain * burnt, 1.0F}.opaque());
         const auto figured = [&]() __attribute__((always_inline)) {
             const material_clay clay = entry_named<material_clay>(clays, drawing.clay);
@@ -377,17 +378,19 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         const float3 color = tinted(clay.color.color(), float3(metal::exp(lot.stray * piece.departure.x)));
         const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::metamerism>(
             recolored(held.surface, color), mixed_roughness(held.surface.roughness, sintered, glass.value), clay.color.metamerism());
+        struct Finish {
+            shading_surface_properties surface;
+            Dual<2> coat;
+        };
         const auto ashed = [&]() __attribute__((always_inline)) {
             const material_flame flame = flames.first[heat.flame];
             const Dual<2> melted = heat.ashed * glass;
             const Dual<2> thickness = max(flame.ash + flame.peel(held.stock, branch(seed, flame.licked.seed)) - max(held.surroundings.worn, 0.0F), 0.0F);
-            return held.with<&Surface_state::surface, &Surface_state::coat>(
-                phase_mixed(face, overlaid(face, float3(flame.glass), glass_index, sintered, thickness.value), melted.value), held.coat + melted * thickness);
+            return Finish{phase_mixed(face, overlaid(face, float3(flame.glass), glass_index, sintered, thickness.value), melted.value), held.coat + melted * thickness};
         };
-        const Surface_state shown = heat.ashed.value > 0.0F ? ashed() : held.with<&Surface_state::surface>(face);
-        return shown.raised(-heat.shed)
-            .with<&Surface_state::pores, &Surface_state::hardness, &Surface_state::heat, &Surface_state::age>(
-                clay.pores, clay.hardness, heat.temperature.value, lot.age > 0.0F ? metal::min(held.age, lot.age) : held.age);
+        const Finish shown = heat.ashed.value > 0.0F ? ashed() : Finish{face, held.coat};
+        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::hardness, &Surface_state::heat, &Surface_state::age>(
+            shown.surface, held.height - heat.shed, shown.coat - heat.shed, clay.pores, clay.hardness, heat.temperature.value, lot.age > 0.0F ? metal::min(held.age, lot.age) : held.age);
     });
 }
 
@@ -436,7 +439,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         });
     };
     const Clay_drawing drawing = figures.count > 0U ? drawn() : Clay_drawing{};
-    return pierced(kiln.fired(shaped.raised(drawing.rise), fire, clays, drawing), 1.0F - hole.value);
+    return pierced(kiln.fired(shaped.raised(drawing.rise), fire, clay, clays, drawing), 1.0F - hole.value);
 }
 
 #endif

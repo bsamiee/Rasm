@@ -153,7 +153,7 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_spots {
     float penetration PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth a spot goes below the face, which later wear takes with it, 0 for one that goes through the body") USUAL(0.000001F, 0.005F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a spot");
 #ifdef __METAL_VERSION__
-    auto settled(const Surface_state held, const Dual<2> kept = 1.0F, const Dual<2> amplitude = 1.0F, const Dual<2> laid = INFINITY) const -> Surface_state;
+    auto settled(const Surface_state& held, const Dual<2> kept = 1.0F, const Dual<2> amplitude = 1.0F, const Dual<2> laid = INFINITY) const -> Surface_state;
 #endif
     STAGE
 } material_spots;
@@ -187,7 +187,7 @@ struct Impression {
         return with<&Impression::rise>(shown(next.pressed, next.tone), rise * (1.0F - next.pressed) + next.rise * (1.0F - pressed) + farther).bounded(next.wall, next.depth, next.name);
     }
 
-    [[gnu::always_inline]] auto marked(const Surface_state held) const -> Surface_state {
+    [[gnu::always_inline]] auto marked(const Surface_state& held) const -> Surface_state {
         const Dual<2> edge = metal::isfinite(wall.value) ? max(held.edge, -abs(wall)) : held.edge;
         const bool parted = name != 0U && depth > 0.0F && 2.0F * depth >= held.pieces.within.depth;
         return held.with<&Surface_state::edge, &Surface_state::pieces>(edge, parted ? held.pieces.parted(name, depth) : held.pieces);
@@ -366,7 +366,7 @@ template <typename Rich>
     });
 }
 
-[[gnu::always_inline]] static inline auto pierced(const Surface_state held, const Impression marks, const Local_loss taken = {}) -> Surface_state {
+[[gnu::always_inline]] static inline auto pierced(const Surface_state& held, const Impression marks, const Local_loss taken = {}) -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const float thickness = held.surface.thickness;
         const auto opened = [&]() __attribute__((always_inline)) {
@@ -409,14 +409,14 @@ template <typename Rich>
 // --- [SPOTS]
 
 MEANING("Opened to liquids over a share of the solid face, by pits as deep as the mean over the texel says") [[gnu::always_inline]] static inline auto hollowed(
-    const Surface_state held, const Dual<2> share, const Dual<2> sunk) -> Surface_state {
+    const Surface_state& held, const Dual<2> share, const Dual<2> sunk) -> Surface_state {
     const Dual<2> left = 1.0F - share;
     const Dual<2> open = held.opened();
     return held.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::pore_light>(
         mix(held.pores, 1.0F, share), safe_div(held.pore_depth * open * left + sunk, mix(open, 1.0F, share)), held.pore_light * left);
 }
 
-[[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude, const Dual<2> laid) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_spots::settled(const Surface_state& held, const Dual<2> kept, const Dual<2> amplitude, const Dual<2> laid) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Dual<2> left = penetration > 0.0F ? kept * (1.0F - held.surroundings.pierced(penetration)) : kept;
         const Dual<2> retained = film > 0.0F ? left * smoothstep(0.5F * film, film, laid) : left;

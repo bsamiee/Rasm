@@ -122,10 +122,10 @@ typedef struct SUBJECT(form) material_coating {
     auto worked(const Surface_location at, const Pattern_period period, const Application_ground ground) const -> Application_sample;
 
     template <typename Body>
-    auto filmed(const Surface_state ground, const Application_sample hand, const Layer_section section, const Dual<2> lifted, const Body body, const float fused = 0.0F) const -> Surface_state;
+    auto filmed(const Surface_state& ground, const Application_sample hand, const Layer_section section, const Dual<2> lifted, const Body body, const float fused = 0.0F) const -> Surface_state;
 
     template <typename Body, typename Top>
-    auto applied(const Surface_state bare, const struct Film_laying laying, const Body body, const Top top, const Layer_loss torn = {}) const -> struct Coating_sample;
+    auto applied(const Surface_state& bare, const struct Film_laying laying, const Body body, const Top top, const Layer_loss torn = {}) const -> struct Coating_sample;
 #endif
 } material_coating;
 
@@ -141,7 +141,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_paint {
 
     [[gnu::always_inline]] auto torn(const Layer_loss top, const uint above) const -> Layer_loss { return above == 0U || undercoat > 0.0F ? top.before(loss.age - years(above)) : Layer_loss{}; }
 
-    auto over(const Surface_state bare, const struct Film_laying laying, const Layer_loss top, const Dual<2> through = 0.0F) const -> Surface_state;
+    auto over(const Surface_state& bare, const struct Film_laying laying, const Layer_loss top, const Dual<2> through = 0.0F) const -> Surface_state;
 #endif
     STAGE
 } material_paint;
@@ -186,7 +186,7 @@ struct Coating_sample {
 
 // --- [GROUND]
 
-[[gnu::always_inline]] static inline auto laid_over(const Surface_state bare, const material_film film) -> Film_laying {
+[[gnu::always_inline]] static inline auto laid_over(const Surface_state& bare, const material_film film) -> Film_laying {
     return by_reference([&]() __attribute__((always_inline)) -> Film_laying {
         const float spanned = bare.surroundings.spanned;
         const float radius = 0.5F * M_1_PI_F * spanned;
@@ -208,7 +208,7 @@ struct Coating_sample {
     });
 }
 
-[[gnu::always_inline]] static inline auto drained(const material_film film, const Surface_state bare, const Film_laying laying, const uint seed) -> Dual<2> {
+[[gnu::always_inline]] static inline auto drained(const material_film film, const Surface_state& bare, const Film_laying laying, const uint seed) -> Dual<2> {
     const float4 draws = unit_draws(int4(as_type<int>(bare.element), 0, 0, 0), seed);
     const float thinned = 1.0F - film.cling;
     const auto edged = [&]() __attribute__((always_inline)) {
@@ -328,7 +328,7 @@ inline auto material_pigmentation::dissolved(const float reduction) const -> Pig
 
 [[gnu::always_inline]] static inline auto shade_film(const material_film film,
     const Film_mixture layer,
-    const Surface_state bare,
+    const Surface_state& bare,
     const Band_spectrum ground,
     const float closed,
     const float thickness,
@@ -385,7 +385,7 @@ static inline auto rolled_back(const Layer_loss& gone, const material_fracture_m
 
 template <typename Body>
 [[gnu::always_inline]] inline auto material_coating::filmed(
-    const Surface_state ground, const Application_sample hand, const Layer_section section, const Dual<2> lifted, const Body body, const float fused) const -> Surface_state {
+    const Surface_state& ground, const Application_sample hand, const Layer_section section, const Dual<2> lifted, const Body body, const float fused) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float hidden = 1.0F / 256.0F;
         const Dual<2> area = section.area;
@@ -448,7 +448,7 @@ template <typename Body>
 }
 
 template <typename Body, typename Top>
-[[gnu::always_inline]] inline auto material_coating::applied(const Surface_state bare, const Film_laying laying, const Body body, const Top top, const Layer_loss torn) const -> Coating_sample {
+[[gnu::always_inline]] inline auto material_coating::applied(const Surface_state& bare, const Film_laying laying, const Body body, const Top top, const Layer_loss torn) const -> Coating_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Coating_sample {
         constexpr float uneven_hand = 0.15F;
         constexpr float thinnest = 0x1p-4F;
@@ -531,7 +531,7 @@ template <typename Body, typename Top>
 
 // --- [PAINT]
 
-[[gnu::always_inline]] inline auto material_paint::over(const Surface_state bare, const Film_laying laying, const Layer_loss top, const Dual<2> through) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_paint::over(const Surface_state& bare, const Film_laying laying, const Layer_loss top, const Dual<2> through) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         struct Painted {
             Surface_state sealed MEANING("Ground with every coat so far whole on it");

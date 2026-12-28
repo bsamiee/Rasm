@@ -255,7 +255,7 @@ typedef struct SUBJECT(pattern) material_layup {
     auto missed(const Surface_location& at, const uint element, const uint line, const Dual<2> parting = 0.0F) const -> Dual<2>;
 
     template <typename Form>
-    auto cut(const Surface_state held, const uint joint, const Form form, const Dual<2> depth, const Dual<2> parting = 0.0F) const -> Surface_state;
+    auto cut(const Surface_state& held, const uint joint, const Form form, const Dual<2> depth, const Dual<2> parting = 0.0F) const -> Surface_state;
 
 private:
     struct Run {
@@ -949,7 +949,7 @@ inline auto Laid_ply::piece(const Surface_location& seat, const uint key) const 
 }
 
 template <typename Form>
-[[gnu::always_inline]] inline auto material_layup::cut(const Surface_state held, const uint joint, const Form form, const Dual<2> depth, const Dual<2> parting) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_layup::cut(const Surface_state& held, const uint joint, const Form form, const Dual<2> depth, const Dual<2> parting) const -> Surface_state {
     constexpr float easing = 8.0F;
     const Surface_location at = held.stock;
     const Ply_stack stack = whole();
@@ -983,7 +983,7 @@ template <typename Form>
                 adhesive.stated() ? adhesive.surface() : held.surface, joint, branch(pressed, 2U * line + 1U), open, adhesive.resistance(held.hardness), held.local_visibility * (1.0F - hidden))
             .raised(relief - open * gap);
     };
-    const auto joined = [&](const uint step, const Surface_state section) __attribute__((always_inline)) {
+    const auto joined = [&](const uint step, const Surface_state& section) __attribute__((always_inline)) {
         const Laid_ply ply = step > 0U ? laid(beside, stack) : own;
         const Surface_location seat = ply.seat(flat);
         const Laid_ply::Piece piece = ply.piece(seat, branch(pressed, 2U * ply.index));

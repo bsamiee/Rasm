@@ -61,7 +61,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_face {
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location& at, const uint field) const -> Dual<2>;
 
-    MEANING("The body with its face that much higher, and thicker by it where light passes through") [[gnu::always_inline]] static auto thickened(const Surface_state held, const Dual<2> rise)
+    MEANING("The body with its face that much higher, and thicker by it where light passes through") [[gnu::always_inline]] static auto thickened(const Surface_state& held, const Dual<2> rise)
         -> Surface_state {
         const float thickness = held.surface.thickness;
         return held.with<&Surface_state::surface>(with<&shading_surface_properties::thickness>(held.surface, metal::max(thickness + rise.value, 0.0F) * float(thickness > 0.0F))).raised(rise);
@@ -113,11 +113,11 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_clefts {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of its walls, 0 for a clean break that mirrors what stands behind it") USUAL(0.0F, 0.3F);
 #ifdef __METAL_VERSION__
     template <typename Older>
-    auto over(const Surface_state held, const Older older) const -> Surface_state;
+    auto over(const Surface_state& held, const Older older) const -> Surface_state;
 
 private:
-    auto parted(const Surface_state held, const struct Fractured& found) const -> Surface_state;
-    auto opened(const Surface_state body, const struct Fractured& found) const -> Surface_state;
+    auto parted(const Surface_state& held, const struct Fractured& found) const -> Surface_state;
+    auto opened(const Surface_state& body, const struct Fractured& found) const -> Surface_state;
 
 public:
 #endif
@@ -141,10 +141,10 @@ typedef struct ROLE(substance, 0.2F) SUBJECT(light) material_solid {
     material_face faces MEANING("Near face and far face")[2];
     material_roughness cords MEANING("Streaks of unequal melt, their height the path they add through the body");
 #ifdef __METAL_VERSION__
-    auto formed(const Surface_state held, const Dual<2> relief = 0.0F) const -> Surface_state;
+    auto formed(const Surface_state& held, const Dual<2> relief = 0.0F) const -> Surface_state;
 
     template <uint Count = material_solid_clefts, typename Body>
-    auto cleaved(const Surface_state held, const Body body) const -> Surface_state;
+    auto cleaved(const Surface_state& held, const Body body) const -> Surface_state;
 #endif
     STAGE
 } material_solid;
@@ -263,7 +263,7 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
     });
 }
 
-[[gnu::always_inline]] inline auto material_clefts::parted(const Surface_state held, const Fractured& found) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_clefts::parted(const Surface_state& held, const Fractured& found) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const auto healed = [&](const Surface_wall wall) {
             const Dual<2> away = wall.distance.field();
@@ -337,7 +337,7 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
     });
 }
 
-[[gnu::always_inline]] inline auto material_clefts::opened(const Surface_state body, const Fractured& found) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_clefts::opened(const Surface_state& body, const Fractured& found) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Dual<2> mouth = found.presence.value > 0.0F ? found.presence * found.within(found.opening) : Dual<2>();
         return material_face::thickened(mineralized(body, filled(cracks, found), uint2(uint(material_solid_constituent_crack))), mouth * -groove);
@@ -345,7 +345,7 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
 }
 
 template <typename Older>
-[[gnu::always_inline]] inline auto material_clefts::over(const Surface_state held, const Older older) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_clefts::over(const Surface_state& held, const Older older) const -> Surface_state {
     const bool splits = depth > 0.0F && cracks.network.active();
     const Fractured found = splits ? fractures(cracks, held) : Fractured{};
     const Surface_state body = older(splits ? parted(held, found) : held);
@@ -353,7 +353,7 @@ template <typename Older>
 }
 
 [[gnu::always_inline]] inline auto material_clefts::operator()(const Surface_state held) const -> Surface_state {
-    return over(held, [](const Surface_state body) __attribute__((always_inline)) { return body; });
+    return over(held, [](const Surface_state& body) __attribute__((always_inline)) { return body; });
 }
 
 // --- [LAYERING]
@@ -364,7 +364,7 @@ template <typename Older>
     return share * body.transmission.a * below > 0.0F ? Embedded_body{}.behind(float3(color), share, below).seen_in(held, held.constituent) : held;
 }
 
-[[gnu::always_inline]] inline auto material_solid::formed(const Surface_state held, const Dual<2> relief) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_solid::formed(const Surface_state& held, const Dual<2> relief) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Dual<2> front = faces[0](held.stock, faces[0].seed);
         const Dual<2> back = faces[1](held.stock, branch(faces[1].seed, uint(material_solid_figures) + 1U));
@@ -390,11 +390,11 @@ template <typename Older>
 }
 
 template <uint Count, typename Body>
-[[gnu::always_inline]] inline auto material_solid::cleaved(const Surface_state held, const Body body) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_solid::cleaved(const Surface_state& held, const Body body) const -> Surface_state {
     if constexpr (Count == 0U) {
         return body(held);
     } else {
-        const auto older = [&](const Surface_state before) __attribute__((always_inline)) { return cleaved<Count - 1U>(before, body); };
+        const auto older = [&](const Surface_state& before) __attribute__((always_inline)) { return cleaved<Count - 1U>(before, body); };
         const Surface_state cut = clefts[Count - 1U].over(held, older);
         return cut.with<&Surface_state::stock>(held.stock);
     }

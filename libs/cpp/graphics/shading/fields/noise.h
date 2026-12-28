@@ -322,11 +322,20 @@ struct Gradient_lattice {
             };
             const auto blend = [&](const int axis, const Value low, const Value high) __attribute__((always_inline)) {
                 const Value fade = sampled(smootherstep(Dual<L>::variable(lattice.local[axis], axis)));
-                const Value step = high - low;
-                if constexpr (metal::is_same_v<Value, float4>) {
+                if constexpr (metal::is_same_v<Value, Dual<L>>) {
+                    const float step = high.value - low.value;
+                    const auto change = high.slope - low.slope;
+                    const auto mixed = Dual<L>::outer(fade.slope, change);
+                    return Value{
+                        low.value + fade.value * step,
+                        low.slope + (fade.slope * step + change * fade.value),
+                        low.curvature + (fade.curvature * step + (high.curvature - low.curvature) * fade.value + mixed + metal::transpose(mixed))
+                    };
+                } else if constexpr (metal::is_same_v<Value, float4>) {
+                    const float4 step = high - low;
                     return low + fade.w * step + float4(fade.xyz * step.w, 0.0F);
                 } else {
-                    return low + fade * step;
+                    return low + fade * (high - low);
                 }
             };
             constexpr bool leaning = Tiled && Rank > 1;

@@ -72,8 +72,14 @@ auto cut_column(const constant material_region& region, const uint column, const
     const Bake_pixel texel{region};
     const auto listed = [&] { return Raster_place::over(place_of(points[texel.index]), region); };
     const Dual<2> share = seam_weight([&](const uint along) { return cuts[along]; }, region, material_has_points() ? listed() : Raster_place{graphics::shading::sample_position(texel.pixel)});
-    const auto continued = [&]()
-                               __attribute__((always_inline)) -> Surface_state { return share.value > 0.0F ? blended(continuation[texel.index], own[texel.index], share) : continuation[texel.index]; };
+    const auto continued = [&]() __attribute__((always_inline)) -> Surface_state {
+        const Surface_state next = continuation[texel.index];
+        const auto joined = [&]() __attribute__((always_inline)) {
+            const Surface_state here = own[texel.index];
+            return blended(next, here, share);
+        };
+        return share.value > 0.0F ? joined() : next;
+    };
     share.value < 1.0F ? void(own[texel.index] = continued()) : void();
 }
 

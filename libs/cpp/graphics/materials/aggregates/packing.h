@@ -497,9 +497,9 @@ typedef struct ROLE(substance, 0.1F) material_mix {
 #ifdef __METAL_VERSION__
     auto crest() const -> float { return metal::max(matrix.crest() - exposure.recess, 0.0F); }
 
-    auto cast(const Surface_state held, const Matrix_face face = {}) const -> Surface_state;
+    auto cast(const Surface_state& held, const Matrix_face& face = {}) const -> Surface_state;
 
-    auto formed(const Surface_state held, const Matrix_face face = {}) const -> Surface_state;
+    auto formed(const Surface_state& held, const Matrix_face& face = {}) const -> Surface_state;
 #endif
     STAGE
 } material_mix;
@@ -1657,7 +1657,7 @@ template <typename Finish, typename... Around>
 
 // --- [MIX]
 
-[[gnu::always_inline]] inline auto material_mix::cast(const Surface_state held, const Matrix_face face) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_mix::cast(const Surface_state& held, const Matrix_face& face) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const material_packing sown = aggregate.packing;
         const float coarsest = sown.volume > 0.0F ? sown.grading.coarsest() : 0.0F;
@@ -1682,7 +1682,7 @@ template <typename Finish, typename... Around>
     });
 }
 
-[[gnu::always_inline]] inline auto material_mix::formed(const Surface_state held, const Matrix_face face) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_mix::formed(const Surface_state& held, const Matrix_face& face) const -> Surface_state {
     return cast(held, face).with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent>(held.stock, held.element, held.edge, held.constituent);
 }
 

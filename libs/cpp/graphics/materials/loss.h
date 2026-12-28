@@ -121,7 +121,7 @@ constant bool material_has_losses [[function_constant(3)]];
 
 // --- [SURFACES]
 
-[[gnu::always_inline]] static inline auto lowered(const Surface_state held, const Dual<2> loss) -> Surface_state {
+[[gnu::always_inline]] static inline auto lowered(const Surface_state& held, const Dual<2> loss) -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Dual<2> cut = -loss;
         const float bare = 1.0F - held.surface.coat.a;
@@ -217,7 +217,7 @@ struct Stage_history {
 };
 
 template <typename Event>
-[[gnu::always_inline]] static inline auto finished(const Event& event, const Surface_state held, const Stage_history past) -> Surface_state {
+[[gnu::always_inline]] static inline auto finished(const Event& event, const Surface_state& held, const Stage_history past) -> Surface_state {
     if constexpr (Event::moves) {
         return event(held, past.found(), past.taken());
     } else {
