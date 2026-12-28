@@ -461,6 +461,14 @@ auto accepted(const Film_photograph& photograph, const scheduling_request& reque
         burns(photograph) ? accepted(burning_of(photograph, frame)) : std::expected<void, scheduling_refusal>{});
 }
 
+auto changed_speed(const Film_photograph& photograph, const Film_frame& frame) -> float {
+    const auto since = std::abs(static_cast<float>(frame.index - photograph.first));
+    const auto left = static_cast<float>(photograph.length) - 1.0F - since;
+    const auto settled = photograph.settling > 0.0F ? photograph.settling : 1.0F;
+    const auto climbed = photograph.length > 0U && left >= 0.0F ? std::max(1.0F - (left / std::max(photograph.slowing, 1.0F)), 0.0F) : 0.0F;
+    return (photograph.starting * std::exp2(-2.0F * since / settled)) + (photograph.ending * climbed);
+}
+
 auto photographed(const Film_photograph& photograph, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_film_role_picture};
     const auto image = plan.picture(scheduling_format_rgba16_float);
@@ -503,7 +511,7 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto taking = over_moved_film(loaded, through_lens(camera.frame, imaging_film_gate_moved(loaded.gate)));
     const auto taken = passed_through(plan, taking, marks, image, scene);
     auto exposure = photograph.exposure;
-    exposure.flicker += photograph.starting * std::exp2(-2.0F * std::abs(static_cast<float>(negative_frame.index - photograph.first)));
+    exposure.flicker += changed_speed(photograph, negative_frame);
     const auto light =
         exposed(plan, exposure, taking.gate, {taken, spectrum, leaked(plan, photograph, camera.frame, taking.gate.marking.frame, image), table}, as_role(imaging_film_role_light, image));
     const auto negative = strip_image(plan, camera, imaging_film_role_negative, light);

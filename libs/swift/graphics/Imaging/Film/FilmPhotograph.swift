@@ -64,6 +64,10 @@ public import ShadingLayout
     public var seconds: Double = 0
     public var first: Int32 = 0
     public var starting: Float = 0
+    public var settling: Float = 1
+    public var length: Int = 0
+    public var ending: Float = 0
+    public var slowing: Float = 5
     public var stop: imaging_film_stop? = nil
     public var burn: Imaging_film_burn? = nil
     public var origin: metal_grid_origin = .init()
@@ -110,7 +114,8 @@ public import ShadingLayout
         return Pass.Plan(size: size, reading: held.merging(reading) { _, given in given }, writing: writing, making: making, stream: stream, library: .imaging) { request, storage, bytes, refusal in
             let arena = RecordArena()
             let photograph = unsafe Film_photograph(
-                process: process, gauge: gauge, print_gauge: printGauge, exposure: exposure, seconds: seconds, first: first, starting: starting, stop: arena.list([stop].compactMap(\.self)),
+                process: process, gauge: gauge, print_gauge: printGauge, exposure: exposure, seconds: seconds, first: first, starting: starting, settling: settling,
+                length: UInt32(clamping: length), ending: ending, slowing: slowing, stop: arena.list([stop].compactMap(\.self)),
                 burn: arena.list([burn].compactMap(\.self)), before: before, origin: origin, straight: straight ? 1 : 0, whole: metal_grid_origin(x: frame.x, y: frame.y), finish: finish,
                 camera: camera.record(in: arena), print: print.record(in: arena), taking: taking.record(in: arena), showing: showing.record(in: arena),
                 leaks: arena.list(leaks), leak_count: leaks.count)
