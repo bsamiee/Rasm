@@ -441,8 +441,9 @@ def _amended(origin: Expr, found: Mapping[str, Input], changed: frozenset[str], 
     returned = reduce(carried, sorted(changed & found.keys()), origin)
     if returned is not None or origin.kind is not bpy.types.ShaderNodeBsdfPrincipled:
         return returned
-    whole = replace(bsdf(found), members=origin.members)
-    after = stated(whole)
+    made = bsdf({name: term for name, term in found.items() if shows(found, name)})
+    whole = replace(origin, inputs=tuple({**dict(origin.inputs), **dict(made.inputs)}.items()))
+    after = stated(whole) if made.kind is origin.kind else {}
     return whole if all(_is_alike(_term(after, name), term) for name, term in found.items() if shows(found, name)) else None
 
 
