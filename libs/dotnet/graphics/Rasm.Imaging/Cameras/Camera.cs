@@ -111,8 +111,13 @@ public sealed partial record Lens {
     [Description("This lens closed to another f-number. Its opening and its glass stay as stated for its widest one, and whatever is drawn through it lets them follow")]
     public Lens Stopped(float number) => this with { Focus = Focus with { FNumber = number }, Widest = Widest > 0f ? Widest : Focus.FNumber };
 
-    [Description("Star a light in focus becomes behind this opening, for a picture so many of its shorter sides high")]
-    public Fin<Diffraction> Star(double height = 1d) => Focus.Ring(height).Map(ring => new Diffraction { Iris = Pupil.Iris, Glass = Glass, Radius = ring });
+    [Description("Star a light in focus becomes behind this lens, which follows its f-number")]
+    public Fin<Diffraction> Star() => Focus.Focusing.Map(_ => Diffraction.Default with { Lens = this });
+}
+
+public sealed partial record Diffraction {
+    [Description("Lens the light came through. Its opening, its glass and its f-number make the star, in place of the opening, the glass and the radius stated here")]
+    public Option<Lens> Lens { get; init; }
 }
 
 [ComplexValueObject]

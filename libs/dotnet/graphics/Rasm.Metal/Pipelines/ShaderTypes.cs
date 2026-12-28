@@ -92,8 +92,11 @@ public static partial class ShaderTypes {
 
     public static Lens_glass Parameters(this LensGlass glass) => glass.Parameters(new HashSeed(glass.Seed, 0u, 0u).Parameters());
 
-    public static imaging_diffraction Parameters(this Diffraction star, PixelExtent frame, Gamut working)
-        => star.Parameters(star.Iris.Circumradius, new HashSeed(star.Glass.Seed, 0u, 0u).Parameters(), frame.ShortSide, working);
+    public static imaging_diffraction Parameters(this Diffraction star, PixelExtent frame, Gamut working) {
+        imaging_diffraction stated = star.Parameters(star.Iris.Circumradius, new HashSeed(star.Glass.Seed, 0u, 0u).Parameters(), frame.ShortSide, working);
+        return star.Lens.Map(lens => StarTypes.imaging_diffraction_through(
+            stated, lens.Parameters(default(shading_camera_lens), lens.Pupil.Iris.Circumradius, new HashSeed(lens.Glass.Seed, 0u, 0u).Parameters()), (float)frame.Height / frame.ShortSide)).IfNone(stated);
+    }
 
     extension(GamutCompression compression) {
         internal Vector3 Scale {
