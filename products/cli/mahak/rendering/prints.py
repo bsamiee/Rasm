@@ -129,6 +129,7 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
 
     look: Mapping[str, object]
     pictures: tuple[Picture, ...]
+    strokes: tuple[Mapping[str, object], ...]
     size: tuple[float, float]
     impression: int
     beneath: int
@@ -138,8 +139,9 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
         """Writes it as the program reads it."""
         size, place = self.pictures[0].placed(planes[0], self.size) if self.pictures else (self.size, (0.0, 0.0))
         pictures = ", ".join(f'{{imaging_print_role_{picture.role}, "{picture.role}{at}", {plane.shape[1]}, {plane.shape[0]}}}' for picture, plane in zip(self.pictures, planes, strict=True))
+        strokes = ", ".join(f"imaging_warp_stroke_sheet{at}_stroke{index}" for index in range(len(self.strokes)))
         placed = f".size = {{{size[0]}F, {size[1]}F}}, .place = {{{place[0]}F, {place[1]}F}}, .impression = {self.impression}, .beneath = {self.beneath}, .back = {self.back}"
-        return f"{{.proof = &{PROOF}_sheet{at}, .pictures = {{{pictures}}}, {placed}}}"
+        return f"{{.proof = &{PROOF}_sheet{at}, .pictures = {{{pictures}}}, .strokes = {{{strokes}}}, {placed}}}"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -156,8 +158,9 @@ def printed(design: Print, source: Shaders, subject: str, /) -> Outcome[Drawing]
         """Has the native library resolve every look into constants."""
         with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
             header, out = Path(scratch, "design.h"), Path(scratch, "looks.h")
-            header.write_bytes(b'#include "graphics/imaging/print/proof.h"\n')
-            header.with_suffix(".json").write_bytes(msgspec.json.encode({PROOF: {f"sheet{at}": sheet.look for at, sheet in enumerate(held)}}))
+            header.write_bytes(b'#include "graphics/imaging/print/proof.h"\n#include "graphics/imaging/warping/strokes.h"\n')
+            strokes = {f"sheet{at}_stroke{index}": stroke for at, sheet in enumerate(held) for index, stroke in enumerate(sheet.strokes)}
+            header.with_suffix(".json").write_bytes(msgspec.json.encode({PROOF: {f"sheet{at}": sheet.look for at, sheet in enumerate(held)}, "imaging_warp_stroke": strokes}))
             return source.listed(out, header).map(lambda _: re.sub(r"^#(?:pragma|include) .*\n", "", out.read_text(encoding="utf-8"), flags=re.MULTILINE))
 
     def given(picture: Picture, /) -> Outcome[tuple[str, NDArray[numpy.float16]]]:
@@ -207,11 +210,12 @@ def sheets(stages: Sequence[Mapping[str, object]], before: tuple[Sheet, ...] = (
         return sheets(msgspec.convert(look[key], tuple[dict[str, object], ...]), held, size) if key in look else held
 
     pictures = msgspec.convert(tuple(stage for stage in stages if stage.get("stage") == "picture"), tuple[Picture, ...])
-    match tuple(stage for stage in stages if stage.get("stage") != "picture"):
+    strokes = tuple(msgspec.convert(stage.get("stroke"), dict[str, object]) for stage in stages if stage.get("stage") == "stroke")
+    match tuple(stage for stage in stages if stage.get("stage") not in {"picture", "stroke"}):
         case ({"stage": "print", **look},):
             pass
         case _:
-            raise ValueError("a print is its pictures and one stage named print")
+            raise ValueError("a print is its pictures, strokes and one stage named print")
     match look, face:
         case {"sheet": {"paper": {"size": [float() | int() as across, float() | int() as down]}}}, None:
             sheet, size = look["sheet"], (float(across), float(down))
@@ -226,6 +230,7 @@ def sheets(stages: Sequence[Mapping[str, object]], before: tuple[Sheet, ...] = (
         Sheet(
             look={**{key: value for key, value in look.items() if key not in {"on", "back", "impression"}}, "sheet": sheet},
             pictures=pictures,
+            strokes=strokes,
             size=size,
             impression=msgspec.convert(look.get("impression", 0), int),
             beneath=len(under) if "on" in look else 0,

@@ -462,6 +462,8 @@ Print designs hold the picture and the print it becomes. Lengths are in meters.
 ```
 
 - `picture` names a file beside the design, or `title/file` in the `--library`. `width` is its printed width and `corner` its top left on the sheet, which cover the sheet and center when left out. `"role": "artwork"` gives plates drawn by hand
+- A `stroke` stage gives the press one brush movement, oldest first. For example, `{"stage":"stroke","stroke":{"base":"soft","travel":[0.1,-0.03]}}` pulls right and up by fractions of the short side. A screen with `layout` set to `form` follows the direction. The `pulled` screen stretches the dots as well. Its `bend` is the share of the movement to follow. A picture supplied as `bends` gives that shift directly in meters
+- For a stain, set the press's `wash` to `receding`. The water level falls by `retreat` meters at each layer. With zero retreat each layer starts a fresh pool
 - `print` takes the words of the print library's own documents, `graphics/imaging/print/*.json` under `--source`. `base` names a print it holds, such as `offset`, `engraving` or `woodblock`
 - Parts are `process` with its stock, `plates`, `head` for an inkjet, `lamp`, `light` and `sheet`. Values stated change what the print has, and a `base` inside a part starts that part anew. `sheet.paper.size` is always stated
 - Plates go by name (`black`) or by place (`[0]`), in print order with the first ink lowest. `null` takes one out, and a list in place of the names states all of them

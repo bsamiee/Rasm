@@ -125,7 +125,7 @@ public import ShadingLayout
     ) throws(RenderingError) -> Pass.Plan {
         let own: [imaging_print_role: any MTLTexture] = picture.map { picture in [.picture: picture] } ?? [:]
         let reading = held.merging(own) { stated, _ in stated }
-        let drawn = [imaging_print_role.picture, .toner, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
+        let drawn = [imaging_print_role.picture, .toner, .separations, .artwork, .form, .bends, .strokes].lazy.compactMap { role in reading[role] ?? planes[role] }.first
         let sheets = imaging_print_role.bare_sheet.rawValue..<imaging_print_role.rows.rawValue
         let shown = planes.first { role, _ in sheets.contains(role.rawValue) && role != .inks }?.value ?? drawn
         let extent = SIMD2<Int>(shown?.width ?? 1, shown?.height ?? 1)

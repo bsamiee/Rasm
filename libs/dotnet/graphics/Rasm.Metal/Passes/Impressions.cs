@@ -55,12 +55,12 @@ internal static unsafe class Impressions {
     private static PictureCopies Stacked(Seq<Picture> pictures) => new(pictures) { Layered = true, Format = MTLPixelFormat.RGBA32Float };
 
     private static Seq<(imaging_print_role Role, PlannedSource Source)> Plates(PrintedSheet sheet)
-        => [.. Pictured(sheet), (imaging_print_role.toner, sheet.Toner), (imaging_print_role.bends, sheet.Bends), (imaging_print_role.tooth, sheet.Relief), (imaging_print_role.mark, sheet.ScreenPicture), .. sheet.Motion.Match(
-            Some: motion => Guides(sheet).Add((imaging_print_role.motion, motion.Vectors)),
+        => [.. Pictured(sheet), (imaging_print_role.toner, sheet.Toner), (imaging_print_role.bends, sheet.Bends), (imaging_print_role.tooth, sheet.Relief), (imaging_print_role.mark, sheet.ScreenPicture), .. Guides(sheet), .. sheet.Motion.Match(
+            Some: motion => Seq<(imaging_print_role, PlannedSource)>((imaging_print_role.motion, motion.Vectors)),
             None: () => sheet.Rows.Bind(static rows => Seq(0, 1).Map(plane => ((imaging_print_role)(First(rows.Field) + (uint)plane), new PlannedSource(new PictureCopies([rows.Laid]) { Layer = plane })))))];
 
     private static Seq<(imaging_print_role Role, PlannedSource Source)> Guides(PrintedSheet sheet)
-        => sheet.Rows.IsEmpty ? [] : [
+        => [
             (imaging_print_role.strokes, sheet.Strokes.IsEmpty ? None : Some<Picture>(new Picture.Filtered(sheet.Picture, new Brushwork(sheet.Strokes)))), (imaging_print_role.positions, sheet.Positions),
             (imaging_print_role.normals, sheet.Normals), (imaging_print_role.outlines, sheet.Outlines),
         ];

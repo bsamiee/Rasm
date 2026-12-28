@@ -197,7 +197,11 @@ auto shop_of(imaging_print_proof proof, const scheduling_request& request) -> st
         seed.draw += proof.impression;
         return seed;
     };
-    const auto ruled = [](imaging_print_screen screen) static {
+    auto& process = proof.process;
+    process.size = std::min(process.size.x, process.size.y) > 0.0F ? process.size : proof.sheet.paper.size;
+    const float scale = includes(request.held, imaging_print_role_bends) ? 1.0F : -std::min(process.size.x, process.size.y);
+    const auto ruled = [scale](imaging_print_screen screen) {
+        screen.bend *= scale;
         screen.ruling = imaging_screen_ruling(screen);
         return screen;
     };
@@ -209,14 +213,12 @@ auto shop_of(imaging_print_proof proof, const scheduling_request& request) -> st
     auto plates = laid(proof.plates) | std::views::transform(worn) | std::ranges::to<std::vector>();
     auto screens = plates | std::views::transform(&imaging_print_plate::screen) | std::ranges::to<std::vector>();
     screens.append_range(laid(proof.screens) | std::views::transform(ruled));
-    auto& process = proof.process;
     process.alternatives = static_cast<std::uint32_t>(laid(proof.screens).size());
     process.time = proof.time;
     process.paper = after(proof.sheet.paper.seed);
     process.registration = after(process.registration);
     process.press = after(process.press);
     process.count = static_cast<std::uint32_t>(plates.size());
-    process.size = std::min(process.size.x, process.size.y) > 0.0F ? process.size : proof.sheet.paper.size;
     process.texel_size = process.texel_size > 0.0F ? process.texel_size : process.size.x / static_cast<float>(request.width);
     process.stock.flecks = includes(request.held, imaging_print_role_stock) ? imaging_paper_marks{} : process.stock.flecks;
     proof.sheet.paper.seed = process.paper;
@@ -808,7 +810,7 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
     const Exposing from{
         .tones = tones,
         .thresholds = threshold_tiles(plan, shop),
-        .bends = plan.supplied(imaging_print_role_bends, pictured),
+        .bends = plan.supplied(plan.holds(imaging_print_role_bends) ? imaging_print_role_bends : imaging_print_role_strokes, pictured),
         .tooth = plan.supplied(imaging_print_role_tooth),
         .toner = plan.supplied(imaging_print_role_toner, pictured),
         .rows = rows_along_form(plan, shop, plan.supplied(imaging_print_role_picture, pictured), tones),

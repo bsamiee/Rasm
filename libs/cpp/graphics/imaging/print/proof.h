@@ -62,7 +62,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_print_role : uint
     imaging_print_role_passed MEANING("Light the inks of a print pass once, without their sheet"),
     imaging_print_role_back MEANING("Print on the back of the sheet, as imaging_print_role_passed of its own plan holds it for the place seen from behind, whose center lies across from this one"),
     imaging_print_role_strokes
-    MEANING("Drawn directions in red and green, 0 where nothing is drawn, over the size of the picture. They lead the rows of a screen, the farther the longer the vectors are"),
+    MEANING("Drawn directions in red and green, 0 where nothing is drawn, over the size of the picture. They lead the rows of a screen, the farther the longer the vectors are. Without bends, bend also pulls a straight screen by these offsets in short sides"),
     imaging_print_role_positions MEANING("Positions of a surface with coverage in alpha, whose bending leads where no stroke does"),
     imaging_print_role_normals MEANING("Normal map that leads where neither says anything. The picture leads where none of these does"),
     imaging_print_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row of a screen passes"),

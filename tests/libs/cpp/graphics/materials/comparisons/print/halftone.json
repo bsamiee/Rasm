@@ -40,11 +40,14 @@
         "medium": "print",
         "reference": "01.Artistic Overlays/03.Digital Style Effects/00.Halftone Effects/Package 1/01.Curved/05.jpg#render,sheet",
         "families": ["halftone", "bent dots", "warped screen"],
-        "source": "Round dots turn with the contours of a face and crowd together in shadow. Look where the rows turn back on themselves",
-        "missing": "The overlay stretches a screen along a drawn gesture. Our dots follow the form of a photograph",
+        "source": "Two sweeps pull a screen of black dots over a white sheet. Follow a row from the round dots through the narrow neck of each stroke and out again",
         "formed": [
-            { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.146 },
-            { "stage": "print", "base": "black_newsprint", "plates": { "black": { "screen": { "base": "dots_sliding_along_form", "ruling": 60, "angle": 0 } } }, "sheet": { "paper": { "size": [0.1, 0.1] } } }
+            { "stage": "stroke", "stroke": { "base": "soft", "center": [0.25, 0.24], "travel": [0.31, -0.13], "radius": 0.21, "turn": -0.42 } },
+            { "stage": "stroke", "stroke": { "base": "soft", "center": [0.54, 0.09], "travel": [0.27, -0.17], "radius": 0.23, "turn": 0.64 } },
+            { "stage": "stroke", "stroke": { "base": "soft", "center": [0.29, 0.78], "travel": [0.37, -0.04], "radius": 0.22, "turn": -0.5 } },
+            { "stage": "stroke", "stroke": { "base": "soft", "center": [0.51, 0.6], "travel": [-0.12, -0.21], "radius": 0.18, "turn": 1.1 } },
+            { "stage": "stroke", "stroke": { "base": "soft", "center": [0.71, 0.53], "travel": [0.32, 0.08], "radius": 0.28, "turn": 0.62 } },
+            { "stage": "print", "base": "offset", "plates": [{ "name": "black", "ink": "carbon_black", "tones": "sheet", "screen": { "base": "pulled", "angle": 0.24 }, "press": { "base": "offset", "film": 0.000022, "land": 0.54 } }], "sheet": { "paper": { "size": [0.1, 0.1] } } }
         ]
     }
 ]

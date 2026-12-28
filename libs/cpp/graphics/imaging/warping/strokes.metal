@@ -72,14 +72,14 @@ struct Strokes {
     };
     const auto moved = [&] {
         const Warp_brushed brushed = strokes.laid(
-            Warp_brushed{start, float2(0.0F), brushwork.kept},
+            Warp_brushed{start, float2(0.0F), 1.0F},
             [](const Warp_brushed held) { return held.at; },
             [&](const imaging_warp_stroke stroke, const Warp_brushed held) { return stroke.undone(held, shape, 1.0F - still(held.at)); });
         const auto below = [&] {
             const Texture_filter even{shading_texture_filter_cubic, 2, shading_texture_wrap_clamp, shading_texture_wrap_clamp, false, catmull_rom_bend};
-            return brushed.kept * sampled(earlier, brushed.at / shape * float2(texture_extent(earlier)), even).xy;
+            return brushwork.kept * brushed.kept * sampled(earlier, brushed.at / shape * float2(texture_extent(earlier)), even).xy;
         };
-        return float4(brushed.way + (brushed.kept > 0.0F && !metal::is_null_texture(earlier) ? below() : float2(0.0F)), 0.0F, 1.0F);
+        return float4(brushed.way + (brushwork.kept * brushed.kept > 0.0F && !metal::is_null_texture(earlier) ? below() : float2(0.0F)), 0.0F, 1.0F);
     };
     output.write(warp_freezing ? frozen() : moved(), pixel);
 }
