@@ -279,15 +279,13 @@ auto fill_of(decltype(Displays::drawings)& drawings, const rhino_path_fill& fill
 }
 
 auto path_of(decltype(Displays::drawings)& drawings, const rhino_path_drawing& path) -> std::expected<Drawing, values::Rhino_error> {
-    return require(path.fill.kind != rhino_path_fill_kind_none || path.stroke != nullptr, values::Rhino_error::invalid).and_then([&] {
-        return build_from(
-            [](auto outline, auto pen, Path::Fill fill) static {
-                return Drawing{Path{.outline = std::move(outline), .stroke = std::move(pen).transform([](auto held) static { return Path::Stroke{.pen = std::move(held)}; }), .fill = std::move(fill)}};
-            },
-            values::elements_of(path.segments, path.count).and_then(outline_of),
-            decode_optional(borrowed(path.stroke), make_pen),
-            fill_of(drawings, path.fill));
-    });
+    return build_from(
+        [](auto outline, auto pen, Path::Fill fill) static {
+            return Drawing{Path{.outline = std::move(outline), .stroke = std::move(pen).transform([](auto held) static { return Path::Stroke{.pen = std::move(held)}; }), .fill = std::move(fill)}};
+        },
+        values::elements_of(path.segments, path.count).and_then(outline_of),
+        decode_optional(borrowed(path.stroke), make_pen),
+        fill_of(drawings, path.fill));
 }
 
 auto draw(Path& path, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {

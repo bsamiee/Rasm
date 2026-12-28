@@ -180,7 +180,8 @@ public closed record DisplayImage {
     private static unsafe rhino_status Outlined(rhino_session* session, Path path, Option<rhino_handle> texture, rhino_handle* handle) {
         rhino_path_segment[] segments = [.. path.Segments];
         float[] pattern = path.Stroke.Map(static pen => pen.PatternAsArray()).IfNone([]);
-        ColorStop[] stops = path.Fill.Bind(static fill => fill switch {
+        Option<PathFill> paint = path.Fill.Filter(static fill => fill is not ColorGradient gradient || gradient.Enabled);
+        ColorStop[] stops = paint.Bind(static fill => fill switch {
             ColorGradient gradient => Some(gradient.GetColorStops()),
             System.Drawing.Color or PathFill.Texture => Option<ColorStop[]>.None,
         }).IfNone([]);
@@ -199,7 +200,7 @@ public closed record DisplayImage {
                         segments = rows,
                         count = (nuint)segments.Length,
                         stroke = path.Stroke.IsSome ? &pen : null,
-                        fill = path.Fill.Match(
+                        fill = paint.Match(
                             Some: fill => Filled(fill, texture, tinted, placed, (nuint)stops.Length),
                             None: static () => new rhino_path_fill { kind = rhino_path_fill_kind.none }),
                     },
@@ -222,7 +223,7 @@ public closed record DisplayImage {
                         from = new Vector2d(gradient.StartPoint.X, gradient.StartPoint.Y),
                         to = new Vector2d(gradient.EndPoint.X, gradient.EndPoint.Y),
                         repeat = (float)gradient.Repeat,
-                        radial = gradient.GradientType is GradientType.Radial or GradientType.RadialDisabled,
+                        radial = gradient.GradientType is GradientType.Radial,
                     },
                 },
             },

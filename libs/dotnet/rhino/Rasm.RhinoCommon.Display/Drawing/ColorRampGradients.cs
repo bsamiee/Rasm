@@ -7,6 +7,10 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ColorRampGradients {
+    extension(ColorGradient gradient) {
+        internal bool Enabled => gradient.GradientType is GradientType.Linear or GradientType.Radial;
+    }
+
     extension(ColorRamp) {
         public static Fin<ColorRamp> Of(ColorGradient gradient)
             => toSeq(gradient.GetColorStops())

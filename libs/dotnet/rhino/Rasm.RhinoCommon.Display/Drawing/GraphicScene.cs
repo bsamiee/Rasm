@@ -154,6 +154,12 @@ file sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, Rec
             GrasshopperDisplayMaterial pattern => drawn.Shapes.MapM(piece => piece.DuplicateFaces(drawn.Faces).Bind(part => Meshes(part, drawn.Meshing)))
                 .Map(static parts => parts.Flatten().Strict())
                 .Map<Func<DisplayPipeline, Fin<Unit>>>(meshes => pipeline => pipeline.DrawPattern(meshes, pattern)),
+            Finish.Gradient fill when !fill.Value.Enabled => Batch(drawn.Shapes, piece => piece.DuplicateFaces(drawn.Faces).Bind(part => (part, fill.Boundary.ToSeq()) switch {
+                (Hatch hatch, [var pen]) => Batch(Seq(true, false), outer => Framed(() => hatch.Get3dCurves(outer), pen, drawn.Width)),
+                (LineCurve line, [var pen]) => Curves([line], pen, drawn.Width),
+                (Hatch or LineCurve or Mesh, _) => IO.pure<Func<DisplayPipeline, Fin<Unit>>>(static _ => unit),
+                _ => Unsupported(part.GetType()),
+            })),
             Finish.Gradient fill => Batch(drawn.Shapes, piece => piece.DuplicateFaces(drawn.Faces).Bind(part => Gradient(part, fill, drawn.Width))),
             Finish.VertexColors => Batch(drawn.Shapes, piece => piece.DuplicateFaces(drawn.Faces).Bind(static part => part is Mesh mesh
                 ? Paint(pipeline => pipeline.DrawMeshFalseColors(mesh)) : Unsupported(part.GetType()))),
@@ -178,7 +184,7 @@ file sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, Rec
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Gradient(GeometryBase piece, Finish.Gradient fill, Option<DrawnLength> width) {
         (ColorStop[] stops, Point3d start, Point3d end, float repeat) = (fill.Value.GetColorStops(), fill.Value.StartPoint, fill.Value.EndPoint, (float)fill.Value.Repeat);
-        bool linear = fill.Value.GradientType is GradientType.Linear or GradientType.LinearDisabled;
+        bool linear = fill.Value.GradientType is GradientType.Linear;
         return piece switch {
             Hatch hatch => fill.Boundary.Match(
                 Some: pen => Paint(pipeline => pipeline.DrawGradientHatch(hatch, stops, start, end, linear, repeat, pipeline.PenOf(pen, width), fill.Background)),
