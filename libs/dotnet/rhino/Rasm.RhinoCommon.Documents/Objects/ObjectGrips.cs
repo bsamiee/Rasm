@@ -186,7 +186,7 @@ public abstract class DefinedObjectGrips<TSelf, T> : CustomObjectGrips
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static unsafe class Grips {
+public static unsafe class ObjectGrips {
     private readonly record struct GripPose(Point3d Original, Point3d Current, double Weight, bool Moved, Option<Transform> Full) {
         internal static Fin<GripPose> Of(RhinoDoc doc, GripObject grip) {
             GripPose Pose(Option<Transform> full) => new(grip.OriginalLocation, grip.CurrentLocation, grip.Weight, grip.Moved, full);

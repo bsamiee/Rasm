@@ -61,7 +61,7 @@ public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>
         Option<Func<Committed<GripPublication>, IO<Unit>>> published = default)
         => new((_, _, viewport) => (
             from references in source
-            from addresses in Grips.Capture(document, references)
+            from addresses in ObjectGrips.Capture(document, references)
             from primary in IO.lift(addresses.Head.ToFin(Fault.Of(RhinoReason.Missing, name)))
             from same in IO.lift(() => Fault.Unless(addresses.ForAll(address => address.OwnerSerial == primary.OwnerSerial), RhinoReason.Mismatched, references))
             from grips in addresses.MapM(address => address.Find(document))
@@ -78,7 +78,7 @@ public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>
             })
             let mode = publication is GripCommit.InPlace && move.Edits is GumballEdits.Copy ? GripCommit.Copies : publication
             from written in transform.Traverse(affine => (
-                from receipt in Grips.PublishMotion(document, addresses.Map<GripReference>(static address => address), affine,
+                from receipt in ObjectGrips.PublishMotion(document, addresses.Map<GripReference>(static address => address), affine,
                     GripOrigin.Current, mode, name, new Redraw.AllViews(), expectedCurrent: Some(origins))
                 from sent in published.Map(send => send(receipt)).IfNone(unitIO)
                 from accepted in receipt.Value.Refusal.Match(Some: IO.fail<Unit>, None: () => unitIO)
