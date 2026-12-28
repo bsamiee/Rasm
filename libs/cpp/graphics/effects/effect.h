@@ -1,6 +1,5 @@
 #pragma once
 
-#include "fields.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
@@ -10,6 +9,7 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
+#include "fields.h"
 #include "graphics/imaging/filters/blur.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"

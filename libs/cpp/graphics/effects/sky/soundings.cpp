@@ -63,7 +63,7 @@ struct Sounding {
             .height = above_ground,
             .temperature = mixed(low.temperature, high.temperature),
             .dew_point = mixed(low.dew_point, high.dew_point),
-            .wind = {mixed(low.wind.x, high.wind.x), mixed(low.wind.y, high.wind.y), mixed(low.wind.z, high.wind.z)}
+            .wind = {.x = mixed(low.wind.x, high.wind.x), .y = mixed(low.wind.y, high.wind.y), .z = mixed(low.wind.z, high.wind.z)}
         };
     }
 

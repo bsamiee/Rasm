@@ -16,6 +16,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/star_crack.h"
+#include "graphics/shading/vectors.h"
 #include "shatter.h"
 
 namespace graphics::effects {

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "graphics/effects/storm.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/sources.h"

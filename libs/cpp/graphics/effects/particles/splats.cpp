@@ -6,7 +6,6 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/viewport/view.h"
 #include "sprites.h"
 
 namespace graphics::effects {

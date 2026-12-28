@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+#endif
+
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"

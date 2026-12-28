@@ -16,10 +16,15 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/effects/volumes/fire.h"
 #include "graphics/reconstruction/history.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/vectors.h"
 #include "matter.hpp"
 
 namespace graphics::effects {

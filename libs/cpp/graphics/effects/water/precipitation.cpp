@@ -17,6 +17,8 @@
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/weather.h"
@@ -116,7 +118,7 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
     effect_precipitation_population population{
         .cells = {},
         .place = {},
-        .velocity = {wind.x - scene.travel.x, -fallen - scene.travel.y, wind.z - scene.travel.z},
+        .velocity = {.x = wind.x - scene.travel.x, .y = -fallen - scene.travel.y, .z = wind.z - scene.travel.z},
         .slant = slant,
         .cell = cell,
         .side = side,

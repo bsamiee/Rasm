@@ -7,6 +7,7 @@
 #include <limits>
 #include <numbers>
 
+#include "graphics/effects/particles/populations.h"
 #include "graphics/effects/particles/visits.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"

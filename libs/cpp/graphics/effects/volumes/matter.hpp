@@ -1,7 +1,6 @@
 #pragma once
 
 #include "fire.h"
-#include "froxels.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/light/media.h"
