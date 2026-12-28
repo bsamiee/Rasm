@@ -72,6 +72,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     internal PacedQueue Paced { get; }
     internal PipelineCache Pipelines { get; }
     public TexturePool Textures { get; }
+    [Description("Draws pictures into render passes of the caller's own")]
+    public FramePresenter Presenter => new(Pipelines, Textures);
     public GpuSupport Support { get; }
     public PixelExtent Largest { get; } = PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail();
     internal MpsKernelCache MpsKernels { get; }

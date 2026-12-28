@@ -53,7 +53,7 @@ internal static class RenderPicture {
     public static Func<Size, IO<CameraFrame>> Shown(PictureCache cache, Workspace workspace, GradedFrame frame, PictureKind kind)
         => size => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                    from texture in Render(cache, workspace, frame, kind, extent)
-                   select new CameraFrame(texture) { Tones = kind is PictureKind.Channel ? None : workspace.Picture.Tones, ColorSpace = Some(s_srgb) };
+                   select new CameraFrame(texture.Detached(), texture) { Tones = kind is PictureKind.Channel ? None : workspace.Picture.Tones, ColorSpace = Some(s_srgb) };
 
     private static IO<TextureLease> Render(PictureCache cache, Workspace workspace, GradedFrame frame, PictureKind kind, PixelExtent extent,
         Option<Rectangle> crop = default)
@@ -97,7 +97,7 @@ internal static class RenderPicture {
            let extent = frame.Extent.Fitted(bound)
            let key = new PictureKey(workspace.Picture.SourceId, workspace.Picture.Revision, new PictureKind.Graded(stack), s_whole, extent) { Comparison = Some(page) }
            from texture in PictureCache.Of(workspace.Document).GetOrRender(key, () => Displayed(frame, stack, extent))
-           select new CameraFrame(texture) { Tones = workspace.Picture.Tones, ColorSpace = Some(s_srgb) };
+           select new CameraFrame(texture.Detached(), texture) { Tones = workspace.Picture.Tones, ColorSpace = Some(s_srgb) };
 
     private static IO<TextureLease> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent, Option<Rectangle> crop = default)
         => IO.lift(AvailableGrade(frame, stack)).Bind(grade => frame.Run(grade, extent, crop: crop,
@@ -119,7 +119,7 @@ internal static class RenderPicture {
                from pixels in styled.Whole(workspace.Document, tile => tile.Picture((view, _) => view.Upload(renderer.Textures)))
                from uploaded in IO.lift(pixels)
                select uploaded)
-           select new CameraFrame(texture) { ColorSpace = Some(s_srgb) };
+           select new CameraFrame(texture.Detached(), texture) { ColorSpace = Some(s_srgb) };
 
     public static IO<(Rasm.Skia.Media.ImageSource Image, DifferenceReach Reach)> Film(PictureCache cache,
         Workspace workspace, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)

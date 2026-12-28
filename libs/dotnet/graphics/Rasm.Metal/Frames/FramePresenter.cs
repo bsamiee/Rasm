@@ -1,9 +1,12 @@
+using System.ComponentModel;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using Foundation;
 using Metal;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -14,71 +17,160 @@ namespace Rasm.Metal.Frames;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct PresentTarget(
-    MTLPixelFormat Color0, MTLPixelFormat Color1, MTLPixelFormat Depth, MTLPixelFormat Stencil,
-    nuint SampleCount, bool Blend, MTLCompareFunction DepthCompare = MTLCompareFunction.LessEqual);
+[Description("A render pass its owner has open")]
+public readonly union RenderEncoder(IMTLRenderCommandEncoder, IMTL4RenderCommandEncoder);
 
-public sealed record ProjectedFrame(
-    Matrix4x4 WorldToClip, Camera Camera, float SheetDepth,
-    int Columns, int Rows, float SilhouetteThreshold, bool FlipY = false) {
-    public ReadOnlyMemory<Vector4> ClipPlanes { get; init; }
+[Description("Attachments of a render pass. A picture goes into the first color, and the others keep what they hold")]
+public sealed record PassAttachments(
+    Seq<MTLPixelFormat> Colors, MTLPixelFormat Depth = MTLPixelFormat.Invalid, MTLPixelFormat Stencil = MTLPixelFormat.Invalid, nuint Samples = 1) {
+    private const int MostColors = 8;
+
+    public static PassAttachments Of(MTLRenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture);
+
+    public static PassAttachments Of(MTL4RenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture);
+
+    private static PassAttachments Of(MTLRenderPassColorAttachmentDescriptorArray colors, IMTLTexture? depth, IMTLTexture? stencil) {
+        Seq<Option<IMTLTexture>> drawn = toSeq(Range(0, MostColors)).Map(slot => Optional(colors[slot].Texture)).Strict();
+        return new(drawn.Map(static color => color.Map(static texture => texture.PixelFormat).IfNone(MTLPixelFormat.Invalid)).Strict(),
+            depth?.PixelFormat ?? MTLPixelFormat.Invalid, stencil?.PixelFormat ?? MTLPixelFormat.Invalid,
+            (drawn.Somes() + Seq(Optional(depth), Optional(stencil)).Somes()).Head.Map(static texture => texture.SampleCount).IfNone(1));
+    }
 }
 
-[SmartEnum]
-public sealed partial class LineSide {
-    public static readonly LineSide Left = new(static edge => edge);
-    public static readonly LineSide Right = new(static edge => new UnitLine(edge.To, edge.From));
+[Description("Camera a picture was taken with, and how the pass sees the world it stood in, with positions in meters")]
+public sealed record PictureView(Matrix4x4 WorldToClip, Camera Camera) {
+    [Description("Planes in clip coordinates, each hiding what lies on its positive side")]
+    public ReadOnlyMemory<Vector4> Sections { get; init; }
 
-    [UseDelegateFromConstructor]
-    internal partial UnitLine Directed(UnitLine edge);
+    [Description("Which depths show the picture before what the pass has drawn, such as greater or equal where near is 1")]
+    public MTLCompareFunction DepthCompare { get; init; } = MTLCompareFunction.LessEqual;
+
+    [Description("Whether the picture hides what the pass draws behind it later")]
+    public bool WritesDepth { get; init; }
 }
 
-public readonly record struct HalfPlane(UnitLine Edge, LineSide Shown);
+public closed record PicturePlace {
+    [Description("Over the whole target")]
+    public sealed record Whole : PicturePlace;
 
-public sealed class FramePresenter(IMTLDevice device) : IDisposable {
-    private enum Geometry { Fullscreen, Placed, Projected, Clipped }
+    [Description("Between its first and last corner in clip coordinates")]
+    public sealed record Sheet(Vector2 First, Vector2 Last) : PicturePlace;
 
-    private readonly PipelineCache _functions = new(device);
+    [Description("Upright across the view of its camera, this far before it")]
+    public sealed record Standing(PictureView View, UnitsNet.Length Distance) : PicturePlace;
 
-    private readonly IScopedCache<(PresentTarget Target, Geometry Geometry, Option<metal_pixel_alpha> Output), IMTLRenderPipelineState> _pipelines =
-        PipelineCache.Scoped<(PresentTarget, Geometry, Option<metal_pixel_alpha>), IMTLRenderPipelineState>(32);
-    private readonly IScopedCache<MTLCompareFunction, IMTLDepthStencilState> _depth =
-        PipelineCache.Scoped<MTLCompareFunction, IMTLDepthStencilState>(Enum.GetValues<MTLCompareFunction>().Length);
+    [Description("Worn by the scene whose distance from the camera a texture holds in meters. A cell of the grid stays open where its corners lie further apart than the jump")]
+    public sealed record Worn(PictureView View, IMTLTexture Depth, int Columns, int Rows, UnitsNet.Length Jump) : PicturePlace;
+}
 
-    public Fin<Unit> Draw(
-        IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,
-        float opacity = 1f, bool flipY = false, Option<HalfPlane> halfPlane = default, Option<UnitRect> clip = default,
-        Option<(ColorMetadata Source, ColorMetadata Destination)> color = default, Option<Vector4> destinationClip = default)
-        => Submit(encoder, target, source, Presentation(source, opacity, flipY, halfPlane, clip), destinationClip.IsSome ? 6u : 3u, color, destinationClip: destinationClip);
+public sealed record PresentedPicture(IMTLTexture Texture, PicturePlace Place) {
+    [Description("Part of the picture to show")]
+    public Option<UnitRect> Crop { get; init; }
 
-    public Fin<Unit> DrawProjected(
-        IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,
-        Option<IMTLTexture> depth, ProjectedFrame projection, float opacity = 1f, Option<HalfPlane> halfPlane = default, Option<UnitRect> clip = default,
-        Option<(ColorMetadata Source, ColorMetadata Destination)> color = default) {
-        (int columns, int rows) = depth.IsSome ? (projection.Columns, projection.Rows) : (1, 1);
-        return from valid in Fault.Unless(columns > 0 && rows > 0 && (long)columns * rows <= uint.MaxValue / 6
-                    && (depth.IsSome ? projection.SilhouetteThreshold >= 0f : projection.SheetDepth is > 0f and < float.PositiveInfinity), ImagingReason.Range, projection)
-               from readable in Fault.Unless(depth.ForAll(texture => texture.Supports(device, MTLTextureUsage.ShaderRead)), ImagingReason.Unsupported, projection)
-               let presentation = Presentation(source, opacity, projection.FlipY, halfPlane, clip)
-               from drawn in Submit(encoder, target, source, presentation, 6 * (nuint)columns * (nuint)rows, color, (depth.IfNone(source), new Present_projected_uniforms {
-                   presentation = presentation,
-                   world_to_clip = projection.WorldToClip, camera = projection.Camera.Parameters(),
-                   sheet_depth = projection.SheetDepth, silhouette_threshold = projection.SilhouetteThreshold,
-                   columns = (uint)columns, rows = (uint)rows, worn = depth.IsSome.Flag,
-               }), clipping: projection.ClipPlanes)
-               select drawn;
+    [Description("Line across the picture that shows what lies to its left and hides the rest")]
+    public Option<UnitLine> Edge { get; init; }
+
+    public float Opacity { get; init; } = 1f;
+
+    [Description("Whether the first row of the texture is the bottom of the picture")]
+    public bool BottomUp { get; init; }
+
+    [Description("Whether the picture blends over what the pass holds, by its alpha")]
+    public bool Blends { get; init; } = true;
+
+    [Description("Colors of the texture and of the target, where they differ")]
+    public Option<(ColorMetadata Source, ColorMetadata Destination)> Color { get; init; }
+
+    [Description("Frames shown so far, which moves the dither of a target that stores codes")]
+    public uint Frame { get; init; }
+}
+
+// --- [PRESENTER] -----------------------------------------------------------------------
+
+public sealed class FramePresenter {
+    private const int RecordAlignment = 16;
+
+    private readonly record struct Record(MTLRenderStages Stage, nuint Slot, ReadOnlyMemory<byte> Bytes);
+
+    private sealed record Drawing(string Vertex, nuint Vertices, Present_uniforms Uniforms) {
+        internal Option<Record> Placed { get; init; }
+        internal Option<IMTLTexture> Depth { get; init; }
+        internal Option<PictureView> View { get; init; }
+
+        internal ReadOnlyMemory<Vector4> Sections => View.Map(static view => view.Sections).IfNone(ReadOnlyMemory<Vector4>.Empty);
+
+        internal Seq<Record> Records
+            => (Placed.ToSeq() + Seq(new Record(MTLRenderStages.Fragment, 0, Parameters.Of(Uniforms with { sections = (uint)Sections.Length }).Bytes))
+                + (Sections.IsEmpty ? [] : Seq(new Record(MTLRenderStages.Fragment, 1, MemoryMarshal.AsBytes(Sections.Span).ToArray())))).Strict();
+
+        internal Seq<(MTLRenderStages Stage, IMTLTexture Texture)> Textures(IMTLTexture source)
+            => Depth.ToSeq().Map(static depth => (Stage: MTLRenderStages.Vertex, Texture: depth)).Add((MTLRenderStages.Fragment, source)).Strict();
     }
 
-    private Present_uniforms Presentation(IMTLTexture source, float opacity, bool flipY, Option<HalfPlane> halfPlane, Option<UnitRect> clip)
+    private readonly PipelineCache _pipelines;
+    private readonly TexturePool _textures;
+
+    internal FramePresenter(PipelineCache pipelines, TexturePool textures) => (_pipelines, _textures) = (pipelines, textures);
+
+    [Description("Draws a picture into an open pass, and changes the pipeline, depth and cull state of the pass. Commands of Metal 4 need what this returns until they end")]
+    public Fin<FrameResources> Draw(RenderEncoder encoder, PassAttachments pass, PresentedPicture picture)
+        => from color in Converted(picture.Color, picture.Texture.PixelFormat, pass.Colors.Head.IfNone(MTLPixelFormat.Invalid))
+           from drawing in Placed(picture, Stated(picture, color))
+           from bounded in Fault.Unless(drawing.Sections.Length <= InternalMetalTypes.present_most_sections, ImagingReason.Range, drawing.Sections.Length)
+           from readable in Fault.Unless(encoder switch {
+               IMTLRenderCommandEncoder metal3 => metal3.Device.Handle == _textures.Device.Handle,
+               IMTL4RenderCommandEncoder metal4 => metal4.CommandBuffer?.Device.Handle == _textures.Device.Handle,
+           } && drawing.Textures(picture.Texture).ForAll(row => row.Texture.Supports(_textures.Device, MTLTextureUsage.ShaderRead)),
+               ImagingReason.Unsupported, (picture.Texture.PixelFormat, picture.Texture.Usage))
+           let tested = drawing.View.Filter(_ => pass.Depth is not MTLPixelFormat.Invalid)
+           from depth in _pipelines.DepthTest(tested.Map(static view => view.DepthCompare).IfNone(MTLCompareFunction.Always), tested.Exists(static view => view.WritesDepth))
+           from pipeline in _pipelines.Presenting(new PresentKey(pass, drawing.Vertex, drawing.Sections.IsEmpty ? "present_fragment" : "present_sectioned_fragment",
+               color.Map(static mapping => mapping.destination.alpha), picture.Blends, encoder is IMTL4RenderCommandEncoder)).MapFail(error => fun(depth.Dispose)().Return(error))
+           from drawn in encoder switch {
+               IMTLRenderCommandEncoder metal3 => Encoded(metal3, drawing, picture.Texture, pipeline, depth),
+               IMTL4RenderCommandEncoder metal4 => Encoded(metal4, drawing, picture.Texture, pipeline, depth),
+           }
+           select drawn;
+
+    // --- [PLACES]
+
+    private Present_uniforms Stated(PresentedPicture picture, Option<Present_color> color)
         => new() {
-            opacity = opacity,
-            flipped = flipY.Flag,
-            software_linear = (!device.Supports32BitFloatFiltering && source.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
-            half_plane = halfPlane.Map(static plane => plane.Shown.Directed(plane.Edge))
-                .Map(static edge => new Present_half_plane { start = edge.From.Vector, end = edge.To.Vector })
-                .IfNone(default(Present_half_plane)),
-            clip = clip.Map(static area => new Vector4(area.Low.Vector, (float)area.High.X, (float)area.High.Y)).IfNone(new Vector4(0f, 0f, 1f, 1f)),
+            opacity = picture.Opacity,
+            flipped = picture.BottomUp.Flag,
+            software_linear = (!_textures.Device.Supports32BitFloatFiltering
+                && picture.Texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
+            half_plane = picture.Edge.Map(static edge => new Present_half_plane { start = edge.From.Vector, end = edge.To.Vector }).IfNone(default(Present_half_plane)),
+            clip = picture.Crop.Map(static area => new Vector4(area.Low.Vector, (float)area.High.X, (float)area.High.Y)).IfNone(new Vector4(0f, 0f, 1f, 1f)),
+            color = color.Map(mapping => mapping with { frame = picture.Frame }).IfNone(default(Present_color)),
         };
+
+    private static Fin<Drawing> Placed(PresentedPicture picture, Present_uniforms uniforms)
+        => picture.Place switch {
+            PicturePlace.Whole => new Drawing("present_vertex", 3, uniforms),
+            PicturePlace.Sheet sheet => new Drawing("present_placed_vertex", 6, uniforms) {
+                Placed = new Record(MTLRenderStages.Vertex, 1, Parameters.Of(new Vector4(sheet.First, sheet.Last.X, sheet.Last.Y)).Bytes),
+            },
+            PicturePlace.Standing { Distance: var distance } standing => Fault.Unless((float)distance.Meters is > 0f and < float.PositiveInfinity, ImagingReason.Range, distance)
+                .Map(_ => Projected(standing.View, uniforms, new Present_projected_uniforms { columns = 1, rows = 1, sheet_depth = (float)distance.Meters }, picture.Texture)),
+            PicturePlace.Worn { Columns: var columns, Rows: var rows, Jump: var jump } worn => Fault.Unless(
+                    columns > 0 && rows > 0 && (long)columns * rows <= uint.MaxValue / 6 && (float)jump.Meters >= 0f, ImagingReason.Range, (columns, rows, jump))
+                .Map(_ => Projected(worn.View, uniforms, new Present_projected_uniforms {
+                    columns = (uint)columns, rows = (uint)rows, silhouette_threshold = (float)jump.Meters, worn = true.Flag,
+                }, worn.Depth)),
+        };
+
+    private static Drawing Projected(PictureView view, Present_uniforms uniforms, Present_projected_uniforms grid, IMTLTexture depth)
+        => new("present_projected_vertex", 6 * (nuint)grid.columns * grid.rows, uniforms) {
+            Placed = new Record(MTLRenderStages.Vertex, 0, Parameters.Of(grid with {
+                presentation = uniforms,
+                world_to_clip = view.WorldToClip,
+                camera = view.Camera.Parameters(),
+            }).Bytes),
+            Depth = Some(depth), View = view,
+        };
+
+    // --- [COLORS]
 
     private static Option<metal_pixel_encoding> Encoding(ColorMetadata metadata, MTLPixelFormat format) {
         ColorEncoding color = metadata.Encoding;
@@ -113,87 +205,69 @@ public sealed class FramePresenter(IMTLDevice device) : IDisposable {
                                   })).ToFin(Fault.Of(ImagingReason.Unsupported, mapping)),
             None: static () => Option<Present_color>.None);
 
-    private Fin<Unit> Submit(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, Present_uniforms presentation, nuint vertices,
-        Option<(ColorMetadata Source, ColorMetadata Destination)> color, Option<(IMTLTexture Depth, Present_projected_uniforms Record)> projection = default,
-        Option<Vector4> destinationClip = default, ReadOnlyMemory<Vector4> clipping = default)
-        => (from valid in Fault.Unless(encoder.Device.Handle == device.Handle && source.Supports(device, MTLTextureUsage.ShaderRead),
-                ImagingReason.Unsupported, (source.PixelFormat, source.Usage))
-            from bounded in Fault.Unless(clipping.Length <= InternalMetalTypes.present_most_sections, ImagingReason.Range, clipping.Length)
-            from converted in Converted(color, source.PixelFormat, target.Color0)
-            let geometry = !clipping.IsEmpty ? Geometry.Clipped : projection.IsSome ? Geometry.Projected : destinationClip.IsSome ? Geometry.Placed : Geometry.Fullscreen
-            from pipeline in PipelineCache.Cached(_pipelines,
-                (Target: target with { DepthCompare = default }, Geometry: geometry, Output: converted.Map(static colors => colors.destination.alpha)), CreatePipeline)
-            select (Pipeline: pipeline, Uniforms: presentation with { sections = (uint)clipping.Length, color = converted.IfNone(presentation.color) })).Bind(held => {
-                using Lifetime<IMTLRenderPipelineState> pipeline = held.Pipeline;
-                MTLCompareFunction comparison = projection.IsSome && target.Depth is not MTLPixelFormat.Invalid ? target.DepthCompare : MTLCompareFunction.Always;
-                return PipelineCache.Cached(_depth, comparison, CreateDepthState).Bind(depth => {
-                    using Lifetime<IMTLDepthStencilState> state = depth;
-                    return DrawTriangles(encoder, vertices, clipping, () => {
-                        encoder.SetDepthStencilState(state.Value);
-                        encoder.SetRenderPipelineState(pipeline.Value);
-                        encoder.SetCullMode(MTLCullMode.None);
-                        encoder.SetFragmentTexture(source, 0);
-                        unsafe {
-                            Present_uniforms uniforms = held.Uniforms;
-                            encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(Present_uniforms), 0);
-                            projection.Iter(projected => {
-                                Present_projected_uniforms record = projected.Record;
-                                encoder.SetVertexTexture(projected.Depth, 0);
-                                encoder.SetVertexBytes((nint)(&record), (nuint)sizeof(Present_projected_uniforms), 0);
-                            });
-                            destinationClip.Iter(destination => encoder.SetVertexBytes((nint)(&destination), (nuint)sizeof(Vector4), 1));
-                        }
-                    });
-                });
-            });
+    // --- [ENCODING]
 
-    private Fin<Unit> DrawTriangles(IMTLRenderCommandEncoder encoder, nuint vertices, ReadOnlyMemory<Vector4> clipping, Action bind) {
-        unsafe {
-            fixed (Vector4* planes = clipping.Span) {
-                nuint length = (nuint)clipping.Length * (nuint)sizeof(Vector4);
-                if (length > 0)
-                    encoder.SetFragmentBytes((nint)planes, length, 1);
-                bind();
-                encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, vertices);
-                return unit;
+    private static Fin<FrameResources> Encoded(
+        IMTLRenderCommandEncoder encoder, Drawing drawing, IMTLTexture source, Lifetime<IMTLRenderPipelineState> pipeline, Lifetime<IMTLDepthStencilState> depth) {
+        using FrameResources states = new(pipeline, depth);
+        encoder.SetRenderPipelineState(pipeline.Value);
+        encoder.SetDepthStencilState(depth.Value);
+        encoder.SetCullMode(MTLCullMode.None);
+        drawing.Records.Iter(record => {
+            using System.Buffers.MemoryHandle pinned = record.Bytes.Pin();
+            unsafe {
+                (record.Stage is MTLRenderStages.Vertex ? encoder.SetVertexBytes : (Action<nint, nuint, nuint>)encoder.SetFragmentBytes)(
+                    (nint)pinned.Pointer, (nuint)record.Bytes.Length, record.Slot);
             }
+        });
+        drawing.Textures(source).Iter(row => (row.Stage is MTLRenderStages.Vertex ? encoder.SetVertexTexture : (Action<IMTLTexture, nuint>)encoder.SetFragmentTexture)(row.Texture, 0));
+        encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, drawing.Vertices);
+        return new FrameResources();
+    }
+
+    private Fin<FrameResources> Encoded(
+        IMTL4RenderCommandEncoder encoder, Drawing drawing, IMTLTexture source, Lifetime<IMTLRenderPipelineState> pipeline, Lifetime<IMTLDepthStencilState> depth) {
+        Seq<Record> records = drawing.Records;
+        Seq<int> offsets = records.Scan(0, static (offset, record) => offset + (record.Bytes.Length + RecordAlignment - 1) / RecordAlignment * RecordAlignment).Strict();
+        Seq<(MTLRenderStages Stage, IMTLTexture Texture)> textures = drawing.Textures(source);
+        byte[] packed = new byte[offsets[^1]];
+        records.Zip(offsets).Iter(row => row.First.Bytes.CopyTo(packed.AsMemory(row.Second)));
+        FrameResources states = new(pipeline, depth);
+        return (from commands in Optional(encoder.CommandBuffer).ToFin(Fault.Of(MetalReason.Missing, nameof(IMTL4CommandEncoder.CommandBuffer)))
+                from values in _textures.Leased<byte>(packed)
+                from bound in (from tables in records.Map(static record => record.Stage).Distinct().Traverse(stage => Table(stage, values.Buffer)).As()
+                               from resident in Resident([values.Buffer, .. textures.Map(static row => row.Texture)])
+                               select Drawn(commands, new FrameResources([states, values, resident, .. tables.Map(static row => row.Table)]), resident, tables))
+                    .MapFail(error => fun(values.Dispose)().Return(error))
+                select bound).MapFail(error => fun(states.Dispose)().Return(error));
+
+        Fin<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> Table(MTLRenderStages stage, IMTLBuffer values) {
+            Seq<(Record First, int Second)> bound = records.Zip(offsets).Filter(row => row.First.Stage == stage).Strict();
+            using MTL4ArgumentTableDescriptor descriptor = new() { MaxBufferBindCount = bound.Fold((nuint)0, static (most, row) => nuint.Max(most, row.First.Slot + 1)), MaxTextureBindCount = 1 };
+            return PipelineCache.Refused(_textures.Device.CreateArgumentTable(descriptor, out NSError? error), error, stage).Map(table => {
+                bound.Iter(row => table.SetAddress(values.GpuAddress + (ulong)row.Second, row.First.Slot));
+                textures.Filter(row => row.Stage == stage).Iter(row => table.SetTexture(row.Texture.GpuResourceId, 0));
+                return (stage, table);
+            });
+        }
+
+        FrameResources Drawn(IMTL4CommandBuffer commands, FrameResources held, IMTLResidencySet resident, Seq<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> tables) {
+            commands.UseResidencySet(resident);
+            encoder.SetRenderPipelineState(pipeline.Value);
+            encoder.SetDepthStencilState(depth.Value);
+            encoder.SetCullMode(MTLCullMode.None);
+            tables.Iter(row => encoder.SetArgumentTable(row.Table, row.Stage));
+            encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, drawing.Vertices);
+            return held;
         }
     }
 
-    private Fin<IMTLDepthStencilState> CreateDepthState(MTLCompareFunction comparison) {
-        using MTLDepthStencilDescriptor descriptor = new() { DepthCompareFunction = comparison, DepthWriteEnabled = false };
-        return Optional(device.CreateDepthStencilState(descriptor)).ToFin(Fault.Of(MetalReason.Refused, comparison));
-    }
-
-    private Fin<IMTLRenderPipelineState> CreatePipeline((PresentTarget Target, Geometry Geometry, Option<metal_pixel_alpha> Output) key) {
-        PresentTarget target = key.Target;
-        string vertexName = key.Geometry switch {
-            Geometry.Fullscreen => "present_vertex",
-            Geometry.Placed => "present_placed_vertex",
-            _ => "present_projected_vertex",
-        };
-        string fragmentName = key.Geometry is Geometry.Clipped ? "present_sectioned_fragment" : "present_fragment";
-        using MTLRenderPipelineDescriptor descriptor = new() {
-            DepthAttachmentPixelFormat = target.Depth, StencilAttachmentPixelFormat = target.Stencil, RasterSampleCount = target.SampleCount,
-        };
-        MTLRenderPipelineColorAttachmentDescriptor color = descriptor.ColorAttachments[0];
-        color.PixelFormat = target.Color0;
-        color.BlendingEnabled = target.Blend;
-        color.SourceRgbBlendFactor = key.Output == Some(metal_pixel_alpha.straight) ? MTLBlendFactor.SourceAlpha : MTLBlendFactor.One;
-        color.DestinationRgbBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
-        color.DestinationAlphaBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
-        descriptor.ColorAttachments[1].PixelFormat = target.Color1;
-        descriptor.ColorAttachments[1].WriteMask = MTLColorWriteMask.None;
-        return _functions.WithFunction(typeof(FramePresenter).Assembly, vertexName, [], vertex =>
-            _functions.WithFunction(typeof(FramePresenter).Assembly, fragmentName, key.Output.ToSeq().Map(static alpha => ((int)InternalMetalTypes.present_constant_alpha, (uint)alpha)), fragment => {
-                (descriptor.VertexFunction, descriptor.FragmentFunction) = (vertex, fragment);
-                return PipelineCache.Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, target);
-            }));
-    }
-
-    public void Dispose() {
-        _depth.Clear();
-        _pipelines.Clear();
-        _functions.Dispose();
+    private Fin<IMTLResidencySet> Resident(IMTLAllocation[] allocations) {
+        using MTLResidencySetDescriptor descriptor = new() { InitialCapacity = (nuint)allocations.Length };
+        return PipelineCache.Refused(_textures.Device.CreateResidencySet(descriptor, out NSError error), error, allocations.Length).Map(resident => {
+            resident.AddAllocations(allocations);
+            resident.Commit();
+            return resident;
+        });
     }
 }

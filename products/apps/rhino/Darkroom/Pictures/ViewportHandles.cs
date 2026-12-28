@@ -159,7 +159,8 @@ internal static class ViewportHandles {
         CameraPicture active = new(frame.Camera, typeof(ViewportHandles), (state.Picture.SourceId, state.Picture.Revision, kind, state.Picture.Previous),
             RenderPicture.Shown(cache, state, frame, kind)) {
             Projection = screen.IfNone(() => walking
-                ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(IO.lift(() => held.GuideTexture(GuideRole.Depth)), 0.35f, 128, 96, 0.08f))
+                ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(
+                    IO.lift(() => held.GuideTexture(GuideRole.Depth).Map(static depth => new CameraFrame(depth.Detached(), depth))), 0.35f, 128, 96, 0.08f))
                 : new PictureProjection.Matched()),
             Opacity = view.CornerHeld ? 0.9f : 1f,
         };
