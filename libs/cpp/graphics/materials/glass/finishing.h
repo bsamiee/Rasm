@@ -218,7 +218,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_framing {
         const auto painted = [&] {
             const auto aged = spoiled.stated() ? phase_mixed(matter(body), matter(spoiled), bitten) : matter(body);
             const auto sulfide = with<&material_tarnish::thickness>(tarnish, tarnish.thickness * metal::mix(veil, 1.0F, bitten));
-            const auto sound = body.metalness > 0.0F ? sulfide.over(held.with<&Surface_state::surface>(aged), 0.0F).surface : aged;
+            const auto reached = with<&Surface_surroundings::worn>(held.surroundings, held.surroundings.worn * (1.0F - depth));
+            const auto sound = body.metalness > 0.0F ? sulfide.over(held.with<&Surface_state::surface, &Surface_state::surroundings>(aged, reached), 0.0F).surface : aged;
             return behind_glass(held, depth, phase_mixed(sound, matter(backing), gone), area * share, gone > 0.5F ? material_glass_constituent_backing : material_glass_constituent_coating)
                 .with<&Surface_state::oxide>(metal::max(held.oxide, bitten * area.value))
                 .raised(area * (1.0F - lost.share) * (thickness * micrometer * (1.0F - depth)));

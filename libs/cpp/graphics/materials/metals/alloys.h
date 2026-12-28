@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
@@ -35,18 +36,22 @@ typedef struct ROLE(substance, 0.2F) material_alloy {
 
 inline auto material_tarnish::over(const Surface_state held, const float relief) const -> Surface_state {
     const auto filmed = [&] {
-        constexpr float roughest = 0.5F;
         constexpr float micrometer = 1.0e-6F;
         const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
-        const bool varied = size > 0.0F && (spread > 0.0F || matter.separation > 0.0F);
-        const Wander patches = varied ? wander(held.stock.point, size, roughest, 1.0F, held.stock.footprint(), seed) : Wander{.seen = 0.0F};
-        const float film = micrometer * thickness * patches.uneven(0)(M_LN2_F * spread) * metal::exp2(sheltered);
-        const float2 local = safe_div(patches.standard().yz, float2(metal::sqrt(patches.seen)));
-        const float separation = matter.separation * metal::sqrt(patches.seen / (1.0F + matter.separation * matter.separation * (1.0F - patches.seen)));
+        const float film = micrometer * thickness * uneven(held.stock, size, M_LN2_F * spread, seed).value * metal::exp2(sheltered);
+        const bool parted = size > 0.0F && matter.separation > 0.0F;
+        const auto strewn = [&](const uint lane) { return parted ? rough(held.stock, size, brownian, branch(seed, lane)) : Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 1.0F); };
+        const Dual<2> first = strewn(1U);
+        const Dual<2> second = strewn(2U);
+        const float seen = 1.0F - first.variance;
+        const float2 local = safe_div(float2(first.value, second.value), float2(metal::sqrt(seen)));
+        const float separation = matter.separation * metal::sqrt(seen / (1.0F + matter.separation * matter.separation * (1.0F - seen)));
         const Deposit layer{film, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
         const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
         const metal_surface_properties oxidized = shade_deposit(held.surface, with<&material_deposit::separation>(matter, separation), layer, reflected);
-        const auto surface = with<&metal_surface_properties::roughness>(oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F));
+        const auto whole = with<&metal_surface_properties::roughness>(oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F));
+        const float gone = metal::saturate(safe_div(held.surroundings.worn.value, film));
+        const auto surface = gone > 0.0F ? phase_mixed(whole, held.surface, gone) : whole;
         return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
     };
     return thickness > 0.0F ? filmed() : held;
