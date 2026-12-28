@@ -90,6 +90,14 @@ struct Item {
     packed_float4 view;
 };
 
+struct Fissure {
+    float distance;
+    float depth;
+    float side;
+    float followed;
+    bool mirrors;
+};
+
 struct Strike {
     float metal;
     float roughness;
