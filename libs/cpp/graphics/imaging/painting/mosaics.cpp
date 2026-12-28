@@ -325,7 +325,7 @@ auto carried(const imaging_mosaic& work, const scheduling_request& request) -> s
         supplies(request, imaging_mosaic_role_tesserae, "tesserae", part && cuts),
         supplies(request, imaging_mosaic_role_drawing, "drawing", !brought && !measured),
         supplies(request, imaging_mosaic_role_points, "points", pointed),
-        within("numbers", work.numbers, measured ? 0.0 : 1.0, double{numbers_across} * grid_longest_side),
+        within("numbers", work.numbers, measured ? 0.0 : 1.0, double{numbers_across} * double{grid_longest_side}),
         within("texels", std::min(work.texels.x, work.texels.y), pointed || (cuts && stood) ? 1.0 : 0.0, widest),
         within("size", measured ? double{work.size} : pixel, pixel, longest),
         within("proportion", measured ? double{work.proportion} : 1.0, 1.0 / proportions, proportions),

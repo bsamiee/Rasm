@@ -15,6 +15,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 
 namespace graphics::imaging {
 
@@ -71,12 +72,11 @@ auto shaped(const imaging_neural_layer& layer, std::uint32_t before, std::uint32
 }
 
 auto gridded(const imaging_neural_grade& grade, std::uint32_t slices, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr auto widest = 16384.0;
     return every(supplies(request, imaging_neural_role_picture, "picture"),
         within("layers.targets", slices, std::max(4U, (slices + 1U) / 2U * 2U), neural_pictures),
-        within("grade.across", grade.across, 1.0, widest),
-        within("grade.down", grade.down, 1.0, widest),
-        within("grade.range", std::abs(double{grade.range.y} - grade.range.x), least_normal, greatest_finite),
+        within("grade.across", grade.across, 1.0, grid_longest_side),
+        within("grade.down", grade.down, 1.0, grid_longest_side),
+        within("grade.range", std::abs(double{grade.range.y} - double{grade.range.x}), least_normal, greatest_finite),
         within("grade.stops.x", grade.stops.x, -greatest_finite, greatest_finite),
         within("grade.stops.y", grade.stops.y, -greatest_finite, greatest_finite),
         within("grade.strength", grade.strength, 0.0, 1.0));
